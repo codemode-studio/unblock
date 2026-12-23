@@ -225,10 +225,19 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
     if (!originStream) originStream = subscribe("extensions.sources", {});
   }
 
-  function start() {
+  function start(target) {
     dismiss();
-    tab = "extensions-installed";
+    tab = target?.change ? "extensions-changes" : "extensions-installed";
     refresh();
+    if (target?.change) reveal(target.change);
+  }
+
+  function reveal(change) {
+    const target = { id: change };
+    review = target;
+    run("diff", change ? { change } : {}, ({ diff }) => {
+      target.diff = diff;
+    });
   }
 
   function disconnect() {
@@ -816,17 +825,6 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
     const key = "extension-change-" + index;
     const selected = review?.id === change?.id && !!review;
     const busy = !!pending || !ctx.connected;
-    const reveal = () => {
-      if (selected) {
-        review = null;
-        return;
-      }
-      const target = { id: change?.id };
-      review = target;
-      run("diff", change ? { change: change.id } : {}, ({ diff }) => {
-        target.diff = diff;
-      });
-    };
     return card({ key, padded: true }, [
       row({ w: "full", align: "center", gap: 10 }, [
         tile(icon("diff", "icon-strong", 14)),
@@ -851,7 +849,10 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
           key: key + "-reveal",
           title: selected ? "Hide changes" : "View changes",
           disabled: !selected && busy,
-          onPress: reveal,
+          onPress: () => {
+            if (selected) review = null;
+            else reveal(change?.id);
+          },
         }),
       ]),
       selected && review.diff !== undefined

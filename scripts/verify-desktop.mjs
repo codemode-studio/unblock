@@ -82,6 +82,13 @@ function duration(elements, runId) {
 function inspector(call) {
   const wait = (params) => call("wait", { timeout: 10, ...params });
   const input = (...events) => call("input", { events });
+  const gone = async (key) => {
+    const { frame } = await wait({ frame: 1 });
+    const { tree } = await call("tree");
+    if (!tree.elements.some((e) => e.key === key && !e.exiting)) return;
+    await wait({ frame: frame + 1 });
+    await gone(key);
+  };
   const tap = async (key, text) => {
     await wait({ key, text });
     await input({ type: "tap", key });
@@ -145,7 +152,7 @@ function inspector(call) {
     assert.deepEqual(await run("scripted.next-response"), { requestId, decision });
     return { id: requestId, state: "resolved", decision };
   };
-  return { wait, tap, type, input, send, capture, decide };
+  return { wait, gone, tap, type, input, send, capture, decide };
 }
 
 function primary(elements, label) {
@@ -200,7 +207,7 @@ await verify(async (socket) => {
   const gitUser = credentialHelper(join(SCRATCH, "tmp", name, "user"), server.host);
 
   const drive = async (call) => {
-    const { wait, tap, type, input, send, capture, decide } = inspector(call);
+    const { wait, gone, tap, type, input, send, capture, decide } = inspector(call);
     const inspectConnection = async () => {
       await tap("developer");
       await wait({ key: "kernel-status", text: "Connected" });
@@ -883,6 +890,7 @@ await verify(async (socket) => {
         .find((e) => e.text === "Greeting")
         .key.replace(/-name$/, "");
       await tap(greetingCard + "-toggle");
+      await wait({ key: greetingCard + "-toggle", text: "Disable Greeting" });
       release("0.2.0", ["secrets"]);
       await tap(greetingCard + "-options");
       await tap("extension-update");
@@ -899,6 +907,38 @@ await verify(async (socket) => {
       assert.equal(await run("greeting.total"), "0");
       await escape();
       passed("Added a private HTTPS extension and updated it after approving a new capability");
+
+      await tap(loose.threadId);
+      await wait({ key: "composer-" + loose.threadId });
+      await run("threads.send", {
+        threadId: loose.threadId,
+        text: "Show what a thread cost on its row.",
+      });
+      const builder = await nextTurn(loose.threadId);
+      const costs = { id: "thread-costs", name: "Thread costs" };
+      const { path: costsFolder } = await builder.run("extensions.create", costs);
+      const change = await builder.run("extensions.commit", {
+        id: costs.id,
+        title: "Show costs on thread rows",
+      });
+      await assert.rejects(
+        builder.run("extensions.keep", { change: change.id }),
+        /Ask the person to review it/,
+      );
+      await finish(builder, "costs", "Each row now shows its cost.");
+      const changeKey = "change-" + change.id;
+      await wait({ key: changeKey, text: "Live" });
+      await capture("extension-change");
+      await tap(changeKey + "-code");
+      await wait({ key: "extension-undo" });
+      const code = await capture("extension-change-code");
+      once(code, "Show costs on thread rows");
+      await tap(loose.threadId);
+      await tap(changeKey + "-undo");
+      await gone(changeKey);
+      assert.ok(!existsSync(costsFolder));
+      await capture("extension-change-undone");
+      passed("An agent's change to Unblock showed in its thread, opened its code and was undone");
 
       await tap("spaces");
       await tap("open-machines");

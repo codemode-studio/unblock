@@ -293,7 +293,7 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 - **Access picker:** Ask for approval, Accept edits, Approve for me, Full access. Full access is in `status-warning`.
 - **Turns rail** (**Paper only**): on the right edge of the transcript, one bar of the same size per message, the turns in view brighter with a thin accent line beside them.
 - **Rich content** renders in the thread: images, HTML previews, diagrams, tables, code and diffs.
-- **A change to Unblock itself** is asked for in an ordinary thread, and Changes in Extensions can undo it. **Paper only:** the thread ends with a change card: the extension's name, lines added and removed, a Live badge, a view-code icon, Before and After of the real part, and Undo and Keep. The change is already live while the user decides. There is no "Change with agent" menu anywhere.
+- **A change to Unblock itself** is asked for in an ordinary thread. Each change its agent records shows as a card after the run that made it: the extension's name, lines added and removed, its state (Live, Failed or Off, as colored text), View code, and Undo and Keep. The change is already live while the user decides. View code opens that change in Changes, so the thread never draws a diff. Keeping it leaves the card without its buttons, and undoing it removes the card. **Paper only:** Before and After of the real part, which waits until an older version of a view can be drawn. There is no "Change with agent" menu anywhere.
 - **A bot's chat** is a chat, not a coding transcript: images and pages rendered, no thoughts, tool calls or terminal output. Its column is the composer's 640. Your bubbles are `surface-3` on the right, the bot's `surface-1` on the left, 12 apart and up to 460 and 480 wide, with no border. A message's time and actions show beside its bubble on hover. While the bot works, its 28px avatar and “Thinking”, or “Starting {agent}” the first time, sit 4px above the composer with the highlight sweeping across the text. They move with the composer on Send, go away once the bot answers, return only if it starts more work, and stand in for “Working for”. Another bot it messaged shows as a small note, and a thread it started as a card that opens the thread.
 
 ## Pages
@@ -345,7 +345,7 @@ Each was tried and rejected. When a design reaches for one, rework the part so i
 - A bare pencil as the new-thread icon.
 - The space switcher in the titlebar, or a space's name beside its avatar.
 - Thread groups drawn as a tree or as lineage.
-- A diff card inside a thread.
+- A diff inside a thread. A change card names a change and opens its code elsewhere.
 - Turn-rail bars of varying width.
 - A "Change with agent" menu, button or special mode.
 - Extensions shown as a settings list.

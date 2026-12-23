@@ -27,6 +27,7 @@ const scriptedTurn = S.decodeUnknownSync(
     accessMode: S.String,
   }),
 );
+const agentShell = S.decodeUnknownSync(S.Struct({ environment: S.Record(S.String, S.String) }));
 
 export const verification = (prefix: string) => {
   const name = prefix + "-" + randomUUID().slice(0, 8);
@@ -53,10 +54,10 @@ export const verification = (prefix: string) => {
     XDG_CONFIG_HOME: path.join(folder, ".config"),
     UNBLOCK_HOME: home,
   });
-  const execute = async (file: string, args: string[]) => {
+  const execute = async (file: string, args: string[], more: Record<string, string> = {}) => {
     const { stdout } = await promisify(execFile)(process.execPath, [file, ...args], {
       cwd: root,
-      env,
+      env: { ...env, ...more },
       timeout: 60_000,
     });
     return stdout.trim();
@@ -71,9 +72,20 @@ export const verification = (prefix: string) => {
   const run = (id: string, input: object = {}) => un("run", id, "--input", JSON.stringify(input));
   const nextTurn = async (threadId?: string) => {
     const args = ["run", "scripted.next-turn", "--input", JSON.stringify({ threadId })];
-    const turn = scriptedTurn(JSON.parse(await execute("apps/cli/src/main.ts", args)));
+    const answer: unknown = JSON.parse(await execute("apps/cli/src/main.ts", args));
+    const turn = scriptedTurn(answer);
     steps.push({ action: "scripted.next-turn (selected fields)", result: turn });
-    return turn;
+    const { environment } = agentShell(answer);
+    /** Runs a command as this turn's agent, with its thread's credential. */
+    const asAgent = async (id: string, input: object = {}): Promise<unknown> =>
+      JSON.parse(
+        await execute(
+          "apps/cli/src/main.ts",
+          ["run", id, "--input", JSON.stringify(input)],
+          environment,
+        ),
+      );
+    return { ...turn, run: asAgent };
   };
   const status = async (...required: string[]) => {
     const state = S.decodeUnknownSync(

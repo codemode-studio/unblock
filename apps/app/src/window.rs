@@ -1059,6 +1059,10 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
         thread_sources(extension_view!("threads/views/live.js"))
             .with("queue.js", extension_view!("threads/views/queue.js"))
             .with("context.js", extension_view!("threads/views/context.js"))
+            .with(
+                "change-card.js",
+                extension_view!("extensions/views/change-card.js"),
+            )
             .with("session.js", extension_view!("terminal/views/session.js"))
             .with("browser.js", extension_view!("browser/views/browser.js"))
             .with(
@@ -2669,6 +2673,8 @@ mod tests {
             json!({"id":"machines.status","input":{}})
         );
         let git = checkout_read(rx, "/repo");
+        let changes = rx.try_recv().expect("follow the changes agents make");
+        assert_eq!(changes["params"]["id"], "extensions.changes");
         reply(rt, &machine, json!({"name":"Studio"}));
         reply(rt, &git, json!({"isRepo":false}));
         (subscribe["id"].as_str().unwrap().to_owned(), agents)

@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 
 import { ExtensionContext } from "./extension-context.ts";
+import { crashed } from "./crash.ts";
 import * as ExtensionPoint from "./extension-point.ts";
 import { jsonSchema } from "./json-schema.ts";
 
@@ -199,7 +200,7 @@ export const handle = Effect.fnUntraced(function* <Input, Output, R>(
               ),
             ),
             Effect.catchDefect((defect) =>
-              Effect.fail(new CommandFailed({ id, reason: `it crashed: ${String(defect)}` })),
+              Effect.fail(new CommandFailed({ id, reason: crashed(id, defect) })),
             ),
           );
         }),

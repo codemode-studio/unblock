@@ -204,6 +204,8 @@ function makeReplyTarget(message) {
   };
 }
 
+let extensionChanges = [];
+
 function patch(threadId, fields) {
   patched++;
   unacknowledged.push({ version: patched, threadId, fields });
@@ -1626,7 +1628,24 @@ function staysVisible(item) {
   );
 }
 
-function timeline(detail, messages, request, bot) {
+/** Each change to an extension under the run its agent recorded it in. */
+function changesByRun(changes, runs) {
+  const found = new Map();
+  for (const change of changes) {
+    let owner = null;
+    for (const run of runs?.values() ?? []) {
+      const started = run.startedAt ?? run.requestedAt;
+      if (!started || Date.parse(started) > Date.parse(change.at)) continue;
+      if (!owner || Date.parse(started) > Date.parse(owner.started))
+        owner = { id: run.id, started };
+    }
+    if (owner) found.set(owner.id, [...(found.get(owner.id) ?? []), change]);
+  }
+  return found;
+}
+
+function timeline(detail, messages, request, bot, changes) {
+  const byRun = changesByRun(changes, detail.runs);
   const items = withApprovals(
     messages.map((item) => (item.type === "command_execution" ? { ...item } : item)),
     detail.working,
@@ -1731,6 +1750,9 @@ function timeline(detail, messages, request, bot) {
       }
     }
     if (active && working) addWorking();
+    if (last)
+      for (const change of byRun.get(run.runId) ?? [])
+        rows.push({ key: "change-" + change.id, change });
   }
   if (detail.submitted) rows.push({ key: "user-pending", user: detail.submitted });
   if (working) rows.push({ key: "working-" + working.id, working });
@@ -2136,6 +2158,7 @@ function drawRow(entry, first, last, threadId, links) {
   const frame = { w: "full", pt: first ? 32 - itemGap : 0, pb: last ? 16 : gap };
   const bumpRow = () => bumpRowKey(threadId, entry.key);
   if (entry.agent) return fold(frame, [place(drawBlock(entry, links, bumpRow))]);
+  if (entry.change) return fold(frame, [place(links.drawChange(entry.change))]);
   if (entry.working) {
     const open = opened.has(entry.key);
     const thought = entry.fold?.findLast((item) => item.type === "reasoning");
@@ -2910,7 +2933,7 @@ function rowDrawn(entry, index, count, detail) {
       last,
     ];
   }
-  if (entry.agent || (entry.working && entry.fold)) return null;
+  if (entry.agent || entry.change || (entry.working && entry.fold)) return null;
   if (entry.working) {
     return [
       "working",
@@ -2984,7 +3007,8 @@ function derive(threadId, find, bot = false) {
   if (
     state.derived?.version === state.version &&
     state.derived.hit === find?.hit &&
-    state.derived.bot === bot
+    state.derived.bot === bot &&
+    state.derived.changes === extensionChanges
   )
     return state.derived;
   const previous = state.derived;
@@ -2999,13 +3023,20 @@ function derive(threadId, find, bot = false) {
     : detail?.older?.size
       ? [...detail.older.values(), ...items]
       : items;
-  const { rows, streams } = timeline(find?.history ? {} : (detail ?? {}), messages, request, bot);
+  const { rows, streams } = timeline(
+    find?.history ? {} : (detail ?? {}),
+    messages,
+    request,
+    bot,
+    extensionChanges.filter(({ by }) => by.thread === threadId),
+  );
   const edits = state.version - state.received;
   const kept = keepsRows(previous, rows, find, edits) ? previous : null;
   const keptAt = kept && new Map(kept.rows.map((entry, index) => [entry.key, index]));
   const drawnRowsSnapshot = rows.map((entry, index) => rowDrawn(entry, index, rows.length, detail));
   state.derived = {
     bot,
+    changes: extensionChanges,
     hit: find?.hit,
     history: !!find?.history,
     version: state.version,
@@ -4415,6 +4446,9 @@ module.exports = {
     state.version++;
     state.received++;
   },
+  setChanges(changes) {
+    extensionChanges = changes;
+  },
   column,
   appendText,
   render(view, { thread, cwd }, providers, actions) {
@@ -4558,6 +4592,7 @@ module.exports = {
                   forking: actions?.forking,
                   unavailable: actions?.unavailable,
                   rewind: actions?.rewind,
+                  drawChange: actions?.drawChange,
                   detail: transcripts[threadId],
                 },
               );

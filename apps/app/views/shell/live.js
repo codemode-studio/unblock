@@ -846,6 +846,7 @@ module.exports = {
       if (patch.botUpdated) pages.updateBot(patch.botUpdated);
       if (patch.placed) placed.set(id, patch.placed);
       if (patch.openThread) select(patch.openThread);
+      if (patch.openChange) pages.open("extensions", { change: patch.openChange });
       if (patch.openBot) pages.chooseBot(patch.openBot);
       if (patch.openPairChat) pages.openPairChat(patch.openPairChat);
       if (patch.openRoutine) pages.openRoutine(patch.openRoutine);

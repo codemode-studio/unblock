@@ -1,3 +1,5 @@
+import * as NodeURL from "node:url";
+
 import { Caller } from "@unblock/contracts/caller";
 import type { CommandExposure } from "@unblock/contracts/command";
 import {
@@ -45,6 +47,7 @@ const Change = Schema.Struct({
   update: Schema.optional(Schema.Struct({ from: Schema.String })),
 });
 type Change = typeof Change.Type;
+const madeByThread = ({ by }: Change) => by.thread !== undefined;
 
 const Changes = Collection.make("changes", { schema: Change, key: "id" });
 
@@ -58,6 +61,9 @@ const Removal = Schema.Struct({
 });
 
 const Removals = Collection.make("removals", { schema: Removal, key: "change" });
+const GUIDE = NodeURL.fileURLToPath(
+  new URL("../../../docs/writing-an-extension.md", import.meta.url),
+);
 const REMOVED_KEPT = 20;
 const UPDATE_EVERY = "6 hours";
 
@@ -138,7 +144,7 @@ const Update = Command.make("extensions.update", {
 const Create = Command.make("extensions.create", {
   title: "Create an extension",
   description:
-    "Scaffolds one command and returns the folder. Edit, run extensions.check, then extensions.commit.",
+    "The way to change or add to Unblock itself. Scaffolds an extension and returns its folder and a guide to read first. Files go live when saved. Run extensions.check, then extensions.commit.",
   access: "admin",
   expose,
   input: Schema.Struct({
@@ -146,7 +152,12 @@ const Create = Command.make("extensions.create", {
     name: Schema.optional(Schema.String),
     description: Schema.optional(Schema.String),
   }),
-  output: Schema.Struct({ id: ExtensionId, path: Schema.String }),
+  output: Schema.Struct({
+    id: ExtensionId,
+    path: Schema.String,
+    /** The guide to writing an extension, when this installation has it. */
+    guide: Schema.optional(Schema.String),
+  }),
 });
 
 const Check = Command.make("extensions.check", {
@@ -240,7 +251,8 @@ const CompleteSetup = Command.make("extensions.completeSetup", {
 
 const ChangesStream = Stream.make("extensions.changes", {
   title: "Recorded changes to extensions",
-  input: Schema.Struct({}),
+  description: "Every recorded change, or with byThreads only those the agents of threads made.",
+  input: Schema.Struct({ byThreads: Schema.optional(Schema.Boolean) }),
   item: Collection.Change(Change),
   access: "read",
 });
@@ -540,7 +552,7 @@ export default Extension.make({
           yield* fs.writeFileString(path.join(root, "src", "index.ts"), files.entry);
           yield* fs.writeFileString(path.join(root, "extension.json"), files.manifest);
           yield* sources.delete(id);
-          return { id, path: root };
+          return { id, path: root, ...((yield* fs.exists(GUIDE)) ? { guide: GUIDE } : {}) };
         }),
       ),
     );
@@ -743,9 +755,20 @@ export default Extension.make({
       }).pipe(Effect.mapError(asFailure)),
     );
 
-    yield* Stream.handle(ChangesStream, (_, { after }) =>
-      changes.watch(after === undefined ? {} : { after }),
-    );
+    yield* Stream.handle(ChangesStream, ({ byThreads }, { after }) => {
+      const all = changes.watch(after === undefined ? {} : { after });
+      if (!byThreads) return all;
+      return all.pipe(
+        EffectStream.map(({ sequence, item }) => ({
+          sequence,
+          item:
+            item._tag === "Snapshot"
+              ? { ...item, documents: item.documents.filter(madeByThread) }
+              : item,
+        })),
+        EffectStream.filter(({ item }) => item._tag !== "Put" || madeByThread(item.document)),
+      );
+    });
 
     yield* Stream.handle(SourcesStream, (_, { after }) =>
       sources.watch(after === undefined ? {} : { after }),

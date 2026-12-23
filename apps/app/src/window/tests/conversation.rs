@@ -5345,3 +5345,79 @@ fn live_drag_and_drop_files_shows_overlay_and_attaches_on_draft_and_thread() {
     rt.frame(0.1);
     assert!(rx.try_recv().is_err());
 }
+
+#[test]
+fn an_extension_change_stays_under_the_run_that_made_it_until_the_user_decides() {
+    let (mut rt, rx) = live_runtime();
+    restore_sidebar(&mut rt);
+    let calls: Vec<Value> = rx.try_iter().collect();
+    let followed = |id: &str| {
+        let call = calls.iter().find(|call| call["params"]["id"] == id);
+        call.unwrap()["id"].as_str().unwrap().to_owned()
+    };
+    let (stream, changes) = (followed("threads.thread"), followed("extensions.changes"));
+    let turn = |run: &str, text: &str| json!({"item":{"type":"assistant_message","id":format!("answer-{run}"),"messageId":run,"runId":run,"text":text}});
+    let run = |id: &str, ordinal: u8| json!({"id":id,"ordinal":ordinal,"status":"completed","startedAt":format!("2026-01-01T12:0{ordinal}:00Z"),"completedAt":format!("2026-01-01T12:0{ordinal}:30Z")});
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[run("one", 1), run("two", 2)],"visibleTurnItems":[turn("one", "Added it."), turn("two", "Anything else?")]}}),
+    );
+    let change = |id: &str, thread: &str| json!({"id":id,"extension":"costs","title":"Show costs","by":{"level":"full-access","who":"agent","thread":thread},"at":"2026-01-01T12:01:20Z","added":18,"removed":2,"reviewed":false});
+    while rx.try_recv().is_ok() {}
+    deliver(
+        &mut rt,
+        &changes,
+        json!({"_tag":"Snapshot","documents":[change("aaa", "t"), change("bbb", "other")]}),
+    );
+    let watch = rx.try_recv().expect("follow the extension's state");
+    assert_eq!(watch["method"], "extension.watch");
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":watch["id"],"chunk":true,"result":[
+            {"_tag":"Snapshot","extensions":[{"id":"costs","name":"Thread costs","state":"active","enabled":true}]}
+        ]})),
+    );
+    rt.frame(0.3);
+    assert!(rt.find("change-bbb").is_none(), "another thread's change");
+    let top = |text: &str| {
+        let shown = rt.elements();
+        let found = shown.iter().find(|e| e.text.as_deref() == Some(text));
+        found.unwrap_or_else(|| panic!("missing {text}")).rect[1]
+    };
+    let card = rect(&rt, "change-aaa")[1];
+    assert!(top("Added it.") < card && card < top("Anything else?"));
+    for text in ["Thread costs", "+18", "−2", "Live"] {
+        assert!(shows(&rt, text), "{text}");
+    }
+
+    rt.click("change-aaa-undo");
+    let undo = rx.try_recv().unwrap();
+    assert_eq!(
+        undo["params"],
+        json!({"id":"extensions.undo","input":{"change":"aaa"}})
+    );
+    rt.click("change-aaa-keep");
+    assert!(rx.try_recv().is_err(), "one decision at a time");
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":undo["id"],"error":{"data":[
+            {"_tag":"Fail","error":{"_tag":"CommandFailed","reason":"A later change edits the same lines."}}
+        ]}})),
+    );
+    rt.frame(0.3);
+    assert!(shows(&rt, "A later change edits the same lines."));
+
+    rt.click("change-aaa-keep");
+    let keep = rx.try_recv().unwrap();
+    assert_eq!(keep["params"]["id"], "extensions.keep");
+    let mut kept = change("aaa", "t");
+    kept["reviewed"] = json!(true);
+    reply(&mut rt, &keep, kept);
+    rt.frame(0.3);
+    assert!(rt.find("change-aaa").is_some());
+    assert!(rt.find("change-aaa-keep").is_none() && rt.find("change-aaa-undo").is_none());
+    deliver(&mut rt, &changes, json!({"_tag":"Deleted","key":"aaa"}));
+    rt.frame(0.6);
+    assert!(rt.find("change-aaa").is_none());
+}

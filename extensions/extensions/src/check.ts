@@ -1,4 +1,5 @@
 import * as NodeModule from "node:module";
+import * as NodeVM from "node:vm";
 
 import { ExtensionManifest } from "@unblock/contracts/extension";
 import { LocaleCatalog, LocaleCode } from "@unblock/contracts/locale";
@@ -72,6 +73,20 @@ const packageName = (specifier: string) =>
     .join("/");
 
 const escape = (text: string) => text.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Where a view does not parse. It is compiled and never run. */
+const viewSyntax = (source: string) => {
+  try {
+    void new NodeVM.Script(`(function (require, module, exports) {${source}\n})`, {
+      filename: "view.js",
+    });
+    return undefined;
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    const line = /^view\.js:(\d+)/.exec(error.stack ?? "")?.[1];
+    return { message: String(error), ...(line === undefined ? {} : { line: Number(line) }) };
+  }
+};
 
 /**
  * Finds the problems an agent can act on in the extension at `root`: its
@@ -261,7 +276,10 @@ export const check = Effect.fnUntraced(function* (id: string, root: string) {
           file: viewFile,
           message: `View "${viewId}" entry "${viewEntry}" does not exist.`,
         });
-      } else yield* validAsset(viewFile, 256 * 1024);
+      } else if (yield* validAsset(viewFile, 256 * 1024)) {
+        const problem = viewSyntax(yield* fs.readFileString(viewFile));
+        if (problem !== undefined) problems.push({ file: viewFile, ...problem });
+      }
     }
   }
 

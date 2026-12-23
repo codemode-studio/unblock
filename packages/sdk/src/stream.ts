@@ -14,6 +14,7 @@ import * as Schema from "effect/Schema";
 import * as EffectStream from "effect/Stream";
 
 import { ExtensionContext } from "./extension-context.ts";
+import { crashed } from "./crash.ts";
 import * as ExtensionPoint from "./extension-point.ts";
 import { jsonSchema } from "./json-schema.ts";
 
@@ -161,9 +162,7 @@ export const handle = Effect.fnUntraced(function* <
                 EffectStream.provideContext(services),
                 EffectStream.mapError((error) => new StreamFailed({ id, reason: error.message })),
                 EffectStream.catchDefect((defect) =>
-                  EffectStream.fail(
-                    new StreamFailed({ id, reason: `it crashed: ${String(defect)}` }),
-                  ),
+                  EffectStream.fail(new StreamFailed({ id, reason: crashed(id, defect) })),
                 ),
               ),
             );

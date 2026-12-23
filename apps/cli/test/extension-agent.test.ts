@@ -1,0 +1,132 @@
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
+import * as KernelClient from "@unblock/client";
+import type { Caller } from "@unblock/contracts/caller";
+import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import { expect, it } from "vite-plus/test";
+
+import {
+  SLOW,
+  onSocket,
+  simpleExtension,
+  startSpace,
+  stopSpace,
+  waitForExtension,
+} from "./extension-cli.ts";
+import { invoke, invokeAs, why } from "./scripted-kernel.ts";
+import { withShortFolder } from "./short-folder.ts";
+
+interface Problem {
+  readonly file: string;
+  readonly line?: number;
+  readonly message: string;
+}
+interface Change {
+  readonly id: string;
+  readonly added: number;
+}
+type ChangeEvent =
+  | { readonly _tag: "Snapshot"; readonly documents: ReadonlyArray<Change> }
+  | { readonly _tag: "Put"; readonly document: Change }
+  | { readonly _tag: "Deleted"; readonly key: string };
+
+/** What `extensions.changes` sends about the changes threads made, one at a time. */
+const threadChanges = Effect.gen(function* () {
+  const client = yield* KernelClient.KernelClient;
+  const events = yield* Queue.unbounded<ChangeEvent>();
+  yield* client["stream.subscribe"]({ id: "extensions.changes", input: { byThreads: true } }).pipe(
+    Stream.runForEach(({ item }) => Queue.offer(events, item as ChangeEvent)),
+    Effect.forkScoped,
+  );
+  return Queue.take(events);
+});
+
+it(
+  "tells a thread's agent where its extension is broken, and offers its change to that thread for the person to decide",
+  SLOW,
+  () =>
+    withShortFolder(async (runtime) => {
+      const home = NodePath.join(runtime, "home");
+      const env = { XDG_RUNTIME_DIR: runtime };
+      try {
+        const { socket } = await startSpace(home, env);
+        await onSocket(
+          socket,
+          Effect.gen(function* () {
+            const agent: Caller = { who: "agent", level: "full-access", thread: "thread-a" };
+            const as = <A>(id: string, input: object) => invokeAs<A>(agent, id, input);
+            const created = yield* as<{ path: string; guide: string }>("extensions.create", {
+              id: "greet",
+            });
+            expect(NodeFS.readFileSync(created.guide, "utf8")).toContain("# Writing an extension");
+
+            const write = (file: string, text: string) => {
+              const at = NodePath.join(created.path, file);
+              NodeFS.mkdirSync(NodePath.dirname(at), { recursive: true });
+              NodeFS.writeFileSync(at, text);
+              return at;
+            };
+            const working = simpleExtension("greet", "hi").replace('"cli"]', '"cli", "agent"]');
+            const crashing = working.replace(
+              'Effect.succeed("hi")',
+              'Effect.sync((): string => {\n    throw new Error("no greeting");\n  })',
+            );
+            write("src/index.ts", crashing);
+            const view = write(
+              "views/panel.js",
+              "module.exports = {\n  render( { return null; },\n};\n",
+            );
+            write(
+              "extension.json",
+              JSON.stringify({
+                name: "Greet",
+                version: "0.2.0",
+                views: [{ id: "greet.panel", entry: "views/panel.js" }],
+              }),
+            );
+            yield* waitForExtension((all) => all.get("greet")?.version === "0.2.0");
+
+            const line = crashing.split("\n").findIndex((text) => text.includes("throw")) + 1;
+            expect(yield* why(as("greet.ping", {}))).toContain(
+              `it crashed: Error: no greeting (src/index.ts:${line})`,
+            );
+            const { problems } = yield* as<{ problems: ReadonlyArray<Problem> }>(
+              "extensions.check",
+              { id: "greet" },
+            );
+            expect(problems).toEqual([
+              { file: view, line: 2, message: expect.stringContaining("SyntaxError") },
+            ]);
+            expect(yield* why(as("extensions.commit", { id: "greet" }))).toContain("panel.js:2");
+
+            write("views/panel.js", "module.exports = { render: () => null };\n");
+            write("src/index.ts", working);
+            const change = yield* as<Change>("extensions.commit", { id: "greet" });
+            for (const id of ["extensions.keep", "extensions.undo"]) {
+              expect(yield* why(as(id, { change: change.id }))).toContain("Ask the person");
+            }
+
+            yield* invoke("extensions.create", { id: "mine" });
+            yield* invoke("extensions.commit", { id: "mine" });
+            const theirs = yield* threadChanges;
+            expect(yield* theirs).toMatchObject({
+              _tag: "Snapshot",
+              documents: [{ id: change.id, by: { thread: "thread-a" }, reviewed: false }],
+            });
+            yield* invoke("extensions.keep", { change: change.id });
+            expect(yield* theirs).toMatchObject({
+              _tag: "Put",
+              document: { id: change.id, reviewed: true },
+            });
+            yield* invoke("extensions.undo", { change: change.id });
+            expect(yield* theirs).toEqual({ _tag: "Deleted", key: change.id });
+          }),
+        );
+      } finally {
+        await stopSpace(home, env);
+      }
+    }),
+);

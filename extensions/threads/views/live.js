@@ -266,6 +266,18 @@ function interrupt(requestId) {
   outgoing.push({ method: "@effect/rpc/Interrupt", params: { requestId } });
 }
 
+const changeCards = require("./change-card")({
+  subscribe: (id, input) => call("stream.subscribe", id, input),
+  watch() {
+    const id = String(++serial);
+    outgoing.push({ id, method: "extension.watch" });
+    return id;
+  },
+  invoke: (id, input) => call("command.invoke", id, input),
+  changed: timeline.setChanges,
+  open: (change) => timeline.patch(active, { openChange: change.id }),
+});
+
 function subscribe(threadId) {
   if (stream) interrupt(stream);
   resetThread(threadId);
@@ -1494,6 +1506,7 @@ function receive(answer) {
     else away.set(active, frame.away);
     if (!frame.result.length) return;
   }
+  if (changeCards.receive(frame)) return;
   for (const known of catalogs.values()) {
     if (!known.key || known.key !== frame.id) continue;
     known.key = null;
@@ -1870,6 +1883,7 @@ function retryLater(pending) {
 }
 
 function offline() {
+  changeCards.disconnect();
   remote.clear();
   away.clear();
   catalogs.clear();
@@ -2395,6 +2409,7 @@ function content(view, input, drawing) {
           submitToBot(bot, threadId, text, mentions, !!running && steering === false)
       : (text, primary, _mentions, reply) => submit(threadId, text, primary, reply),
     stop: pending ? undefined : () => command("threads.interrupt", { threadId, runId: running.id }),
+    drawChange: changeCards.draw,
     fork: bot
       ? null
       : (runId) => {
@@ -2925,6 +2940,7 @@ module.exports = {
       details = { threadId: thread.threadId, folder: input.cwd, noProject: thread.noProject };
       refreshDetails();
     }
+    if (connected && thread && !draft) changeCards.follow();
     if (!draft) timeline.resetDraft();
     if (connected) reconnected();
     return col(frame, [content(view, input, drawing)]);
