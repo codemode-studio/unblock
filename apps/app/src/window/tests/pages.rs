@@ -40,6 +40,33 @@ fn next_page_rpc(rx: &Receiver<Value>, expected_command: &str) -> Value {
     call
 }
 
+/// Answers the inspector's reads of a bot's routines and returns the stream it follows them on.
+fn answer_routines(
+    rt: &mut Runtime<Window>,
+    calls: impl IntoIterator<Item = Value>,
+    automations: Value,
+) -> String {
+    let calls: Vec<_> = calls.into_iter().collect();
+    let asked = |id: &str| {
+        calls
+            .iter()
+            .find(|call| call["params"]["id"] == id)
+            .unwrap_or_else(|| panic!("expected {id} for a bot with routines"))
+    };
+    reply(
+        rt,
+        asked("automations.triggers"),
+        json!({"kinds": [{"kind": "schedule", "title": "On a schedule", "icon": "clock"}]}),
+    );
+    let stream = asked("automations.all")["id"].as_str().unwrap().to_owned();
+    deliver(
+        rt,
+        &stream,
+        json!({"_tag": "Snapshot", "documents": automations}),
+    );
+    stream
+}
+
 /// The next subscription to the selected theme, past the interrupt of the one before it.
 fn next_theme(rx: &Receiver<Value>) -> Value {
     rx.try_iter()
@@ -541,11 +568,10 @@ fn live_bots_lists_inspects_memory_sends_and_manages_bots_without_showing_model(
         &machine,
         json!({"machine":"ed25519:opaque-machine-key","name":"Studio"}),
     );
-    let routines = next_page_rpc(&rx, "automations.list");
-    reply(
+    answer_routines(
         &mut rt,
-        &routines,
-        json!({"automations":[{"id":"auto-1","name":"Nightly check","enabled":true,"triggers":[]}]}),
+        rx.try_iter(),
+        json!([{"id":"auto-1","name":"Nightly check","enabled":true,"triggers":[]}]),
     );
     assert!(shows(&rt, "Studio"));
     assert!(shows(&rt, "Connected"));
@@ -1193,20 +1219,16 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
         &get,
         json!({"bot": bot, "index": "Tracks repos.", "notes": ["deps.md"]}),
     );
-    let routines_req = rx
-        .try_iter()
-        .find(|f| f["params"]["id"] == "automations.list")
-        .expect("expected automations.list when bot has routines");
-    reply(
-        &mut rt,
-        &routines_req,
-        json!({"automations": [{
-            "id": "auto-1",
-            "name": "Dependency sweep",
-            "enabled": true,
-            "triggers": [{"id": "tr-1", "kind": "schedule", "timeOfDay": "08:00", "weekdays": [1]}]
-        }]}),
-    );
+    let sweep = json!({
+        "id": "auto-1",
+        "name": "Dependency sweep",
+        "enabled": true,
+        "missedGraceMinutes": 360,
+        "action": {"kind": "command", "command": "bots.send", "input": {"bot": "bot-chief", "text": "Sweep deps"}},
+        "triggers": [{"id": "tr-1", "kind": "schedule", "timeOfDay": "08:00", "weekdays": [1]}]
+    });
+    let routines = answer_routines(&mut rt, rx.try_iter(), json!([sweep]));
+    for _ in rx.try_iter() {}
 
     // Chat bubbles + artifacts check
     assert!(shows(&rt, "Morning! Opened upgrade thread."));
@@ -1273,7 +1295,7 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
 
     // Inspector routines: toggle + add + run
     assert!(shows(&rt, "Dependency sweep"));
-    assert!(shows(&rt, "Mondays 08:00"));
+    assert!(shows(&rt, "Mondays at 8:00"));
     rt.click("bot-routine-toggle-auto-1");
     rt.frame(0.2);
     let toggle = next_page_rpc(&rx, "automations.setEnabled");
@@ -1281,15 +1303,13 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
         toggle["params"]["input"],
         json!({"automationId": "auto-1", "enabled": false})
     );
-    reply(
+    let mut sweep = sweep;
+    sweep["enabled"] = false.into();
+    reply(&mut rt, &toggle, json!({"automation": sweep}));
+    deliver(
         &mut rt,
-        &toggle,
-        json!({"automation": {
-            "id": "auto-1",
-            "name": "Dependency sweep",
-            "enabled": false,
-            "triggers": [{"id": "tr-1", "kind": "schedule", "timeOfDay": "08:00", "weekdays": [1]}]
-        }}),
+        &routines,
+        json!({"_tag": "Put", "document": sweep}),
     );
 
     // Add routine via Routine modal
@@ -1323,19 +1343,6 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
                 &req,
                 json!({"bot": bot, "index": "Tracks repos.", "notes": ["index.md", "deps.md"]}),
             );
-        } else if req["params"]["id"] == "automations.list" {
-            reply(
-                &mut rt,
-                &req,
-                json!({"automations": [{
-                    "id": "auto-1",
-                    "name": "Dependency sweep",
-                    "enabled": false,
-                    "missedGraceMinutes": 360,
-                    "action": {"kind": "command", "command": "bots.send", "input": {"bot": "bot-chief", "text": "Sweep deps"}},
-                    "triggers": [{"id": "tr-1", "kind": "schedule", "timeOfDay": "08:00", "weekdays": [1]}]
-                }]}),
-            );
         }
     }
 
@@ -1348,16 +1355,40 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
     assert!(rt.find("modal-bot-routine").is_some());
     assert!(rt.find("routine-delete").is_some());
     assert!(rt.find("routine-run-now").is_some());
+    let runs_req = next_page_rpc(&rx, "automations.runs");
     rt.click("routine-tab-runs");
     rt.frame(0.2);
-    let runs_req = next_page_rpc(&rx, "automations.runs");
     assert_eq!(runs_req["params"]["input"]["automationId"], "auto-1");
     reply(
         &mut rt,
         &runs_req,
         json!({"runs": [{"id": "run-1", "automationId": "auto-1", "triggerId": "tr-1", "triggerKind": "schedule", "status": "succeeded", "createdAt": 1700000000000_i64, "scheduledFor": null, "startedAt": 1700000000000_i64, "finishedAt": 1700000045000_i64, "threadId": null, "error": null, "eventKey": null, "depth": 0}]}),
     );
-    assert!(shows(&rt, "Passed · schedule"));
+    assert!(shows(&rt, "Passed"));
+
+    // A run that fails while the modal is open shows without reopening it.
+    sweep["lastRun"] = json!({"id": "run-2", "status": "failed", "createdAt": 1700000100000_i64});
+    deliver(
+        &mut rt,
+        &routines,
+        json!({"_tag": "Put", "document": sweep}),
+    );
+    let runs_again = next_page_rpc(&rx, "automations.runs");
+    reply(
+        &mut rt,
+        &runs_again,
+        json!({"runs": [{"id": "run-2", "automationId": "auto-1", "triggerId": "tr-1", "triggerKind": "schedule", "status": "failed", "createdAt": 1700000100000_i64, "startedAt": 1700000100000_i64, "finishedAt": 1700000101000_i64, "threadId": null, "error": "Chief of Staff is not available.", "eventKey": null, "depth": 0}]}),
+    );
+    assert!(shows(&rt, "Chief of Staff is not available."));
+    rt.click("routine-tab-settings");
+    rt.frame(0.2);
+    rt.click("routine-submit");
+    rt.frame(0.2);
+    let refused = next_page_rpc(&rx, "automations.update");
+    fail_page_rpc(&mut rt, &refused, "This caller has read-only.");
+    assert!(shows(&rt, "This caller has read-only."));
+    rt.click("routine-tab-runs");
+    rt.frame(0.2);
     rt.click("routine-done");
     rt.frame(0.2);
     assert!(rt.find("modal-bot-routine").is_none());
@@ -1438,9 +1469,7 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
         json!({"bot": bot, "index": "Tracks repos.", "notes": ["index.md", "deps.md"]}),
     );
     for req in rx.try_iter() {
-        if req["params"]["id"] == "automations.list" {
-            reply(&mut rt, &req, json!({"automations": []}));
-        } else if req["params"]["id"] == "bots.activity" {
+        if req["params"]["id"] == "bots.activity" {
             reply(
                 &mut rt,
                 &req,
@@ -1535,8 +1564,9 @@ fn bot_mentions_pair_chat_and_event_topic_routine_work_end_to_end() {
     rt.click("bot-chief");
     rt.frame(0.2);
 
-    // Reply to bots.get, bots.activity, automations.list and threads.thread snapshot
+    // Reply to bots.get, bots.activity, the routines and threads.thread snapshot
     let mut thread_sub = None;
+    let mut routine_calls = Vec::new();
     for req in rx.try_iter() {
         if req["method"] == "stream.subscribe" && req["params"]["id"] == "threads.thread" {
             thread_sub = req["id"].as_str().map(str::to_string);
@@ -1574,19 +1604,20 @@ fn bot_mentions_pair_chat_and_event_topic_routine_work_end_to_end() {
                     ]
                 }),
             );
-        } else if req["params"]["id"] == "automations.list" {
-            reply(
-                &mut rt,
-                &req,
-                json!({"automations": [{
-                    "id": "auto-ev",
-                    "name": "Triage CI failures",
-                    "enabled": true,
-                    "triggers": [{"id": "tr-ev", "kind": "events.topic", "topic": "ci.failed", "match": {"repo": "donnes/monodrive"}}]
-                }]}),
-            );
+        } else {
+            routine_calls.push(req);
         }
     }
+    answer_routines(
+        &mut rt,
+        routine_calls,
+        json!([{
+            "id": "auto-ev",
+            "name": "Triage CI failures",
+            "enabled": true,
+            "triggers": [{"id": "tr-ev", "kind": "events.topic", "topic": "ci.failed", "match": {"repo": "donnes/monodrive"}}]
+        }]),
+    );
     if let Some(sub_id) = thread_sub {
         deliver(
             &mut rt,
@@ -1736,13 +1767,17 @@ fn bot_mentions_pair_chat_and_event_topic_routine_work_end_to_end() {
     rt.frame(0.2);
     rt.click("routine-add-events.topic");
     rt.frame(0.2);
-    rt.click("routine-name-2");
+    let name_field = automations::field(&rt, "routine-name-");
+    rt.click(&name_field);
     rt.paste("Watch deploy");
-    rt.click("routine-field-1-topic-2");
+    let topic_field = automations::field(&rt, "routine-field-1-topic-");
+    rt.click(&topic_field);
     rt.paste("deploy.failed");
-    rt.click("routine-field-1-match-2");
+    let match_field = automations::field(&rt, "routine-field-1-match-");
+    rt.click(&match_field);
     rt.paste("repo=donnes/monodrive");
-    rt.click("routine-prompt-2");
+    let prompt_field = automations::field(&rt, "routine-prompt-");
+    rt.click(&prompt_field);
     rt.paste("Alert on failed deploy");
     rt.frame(0.2);
     rt.click("routine-submit");

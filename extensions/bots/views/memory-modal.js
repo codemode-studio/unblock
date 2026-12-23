@@ -140,7 +140,7 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
     if (key === readKey) {
       readKey = null;
       if (frame.error) {
-        error = rpc.message(frame.error, "Could not read note.");
+        error = rpc.reason(frame.error, "Could not read note.");
       } else {
         if (Array.isArray(frame.result?.notes)) notes = sortNotes(frame.result.notes);
         if (frame.result?.path === selectedPath) {
@@ -154,7 +154,7 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
     if (key === saveKey) {
       saveKey = null;
       if (frame.error) {
-        error = rpc.message(frame.error, "Could not save note.");
+        error = rpc.reason(frame.error, "Could not save note.");
       } else {
         const savedPath =
           frame.result?.path ?? (creating ? normalizePath(newPathDraft) : selectedPath);
@@ -171,7 +171,7 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
       deleteKey = null;
       confirmingDelete = false;
       if (frame.error) {
-        error = rpc.message(frame.error, "Could not delete note.");
+        error = rpc.reason(frame.error, "Could not delete note.");
       } else {
         if (Array.isArray(frame.result?.notes)) notes = sortNotes(frame.result.notes);
         const fallback = notes[0] ?? "index.md";
@@ -183,7 +183,7 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
     if (key === consolidateKey) {
       consolidateKey = null;
       if (frame.error) {
-        notice = rpc.message(frame.error, "Could not consolidate memory.");
+        notice = rpc.reason(frame.error, "Could not consolidate memory.");
       } else {
         const { consolidated, messageCount = 0, reason } = frame.result ?? {};
         notice = consolidated

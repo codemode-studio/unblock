@@ -1,5 +1,11 @@
 const rpc = require("./rpc");
 const {
+  createTriggerKinds,
+  projectNames,
+  startsWhen,
+  triggerSymbol,
+} = require("./automation-triggers");
+const {
   accessLevels,
   anchored,
   avatar,
@@ -27,69 +33,11 @@ const {
 
 const AVATAR_COLORS = ["orange", "yellow", "cyan", "green", "red", "pink", "blue", "purple"];
 
-const WEEKDAYS = [
-  "Sundays",
-  "Mondays",
-  "Tuesdays",
-  "Wednesdays",
-  "Thursdays",
-  "Fridays",
-  "Saturdays",
-];
-
 const WIDTH = { initial: 320, min: 280, max: 560 };
 const MIN_CHAT_WIDTH = 400;
 const GUTTER = 8;
 
 const ACCESS_ORDER = ["approval-required", "auto-accept-edits", "auto", "full-access"];
-
-function routineIcon(automation) {
-  const trigger = automation?.triggers?.[0];
-  if (!trigger) return "clock";
-  if (trigger.kind === "events.topic") return "automations";
-  if (trigger.kind === "inbox.item" || trigger.kind === "github") return "github";
-  if (trigger.kind === "webhook") return "link";
-  if (trigger.kind === "thread-finished") return "comment";
-  if (trigger.kind === "manual") return "play";
-  return "clock";
-}
-
-function summarizeTrigger(automation) {
-  const trigger = automation?.triggers?.[0];
-  if (!trigger) return "Manual";
-  if (trigger.kind === "schedule") {
-    if (typeof trigger.timeOfDay === "string") {
-      if (Array.isArray(trigger.weekdays) && trigger.weekdays.length === 1) {
-        return (WEEKDAYS[trigger.weekdays[0]] ?? "Weekly") + " " + trigger.timeOfDay;
-      }
-      if (Array.isArray(trigger.weekdays) && trigger.weekdays.length === 5) {
-        return "Weekdays " + trigger.timeOfDay;
-      }
-      return "Daily " + trigger.timeOfDay;
-    }
-    if (typeof trigger.everyMinutes === "number") {
-      return trigger.everyMinutes === 60 ? "Every hour" : "Every " + trigger.everyMinutes + "m";
-    }
-    if (typeof trigger.cron === "string") return trigger.cron;
-    if (typeof trigger.once === "string") return "Once";
-    return "Scheduled";
-  }
-  if (trigger.kind === "events.topic") {
-    return typeof trigger.topic === "string" && trigger.topic
-      ? "Event · " + trigger.topic
-      : "Event topic";
-  }
-  if (trigger.kind === "inbox.item") {
-    const k =
-      trigger.itemKind === "pull_request" ? "PR" : trigger.itemKind === "issue" ? "Issue" : "Inbox";
-    return trigger.repository ? "GitHub · " + trigger.repository : "GitHub · " + k;
-  }
-  if (trigger.kind === "webhook") return "Webhook";
-  if (trigger.kind === "github") return "GitHub";
-  if (trigger.kind === "thread-finished") return "When thread finishes";
-  if (trigger.kind === "manual") return "Manual";
-  return trigger.kind || "Manual";
-}
 
 function machineDisplay(bot, machine) {
   if (
@@ -105,8 +53,12 @@ function machineDisplay(bot, machine) {
 
 module.exports = function createBotInspector({
   invoke,
+  subscribe,
+  unsubscribe,
+  ctx,
   onBotUpdated,
   onRefreshBot,
+  onRoutineChanged,
   onAddRoutine,
   onEditRoutine,
   onOpenMemory,
@@ -127,8 +79,10 @@ module.exports = function createBotInspector({
   let permissionsOpen = false;
   let permissionsKey = null;
 
-  let routines = [];
-  let routinesKey = null;
+  let routines = new Map();
+  let routinesStream = null;
+  const kinds = createTriggerKinds(invoke);
+  const nameProject = projectNames(ctx);
   let routineMenuId = null;
   let routineActionKey = null;
   let confirmDeleteRoutine = null;
@@ -166,21 +120,33 @@ module.exports = function createBotInspector({
     }
   }
 
-  function fetchRoutines(botId, routineIds) {
-    if (!botId) return;
-    if (!routineIds?.length) {
-      routines = [];
-      return;
-    }
-    routinesKey = invoke("automations.list", {});
+  const summarize = (automation) => startsWhen(automation, kinds, { name: nameProject });
+
+  function followRoutines() {
+    if (routinesStream) return;
+    routinesStream = subscribe("automations.all", {});
+    kinds.load();
+  }
+
+  function hide() {
+    if (routinesStream) unsubscribe(routinesStream);
+    routinesStream = null;
+  }
+
+  function routineChange(item) {
+    if (item._tag === "Snapshot") {
+      routines = new Map(item.documents.map((each) => [each.id, each]));
+      for (const each of item.documents) onRoutineChanged(each);
+    } else if (item._tag === "Put") {
+      routines.set(item.document.id, item.document);
+      onRoutineChanged(item.document);
+    } else if (item._tag === "Deleted") routines.delete(item.key);
   }
 
   function clear() {
     activeBotId = null;
     identityOpen = false;
     permissionsOpen = false;
-    routines = [];
-    routinesKey = null;
     routineMenuId = null;
     confirmDeleteRoutine = null;
     error = null;
@@ -190,7 +156,7 @@ module.exports = function createBotInspector({
     if (key === identityKey) {
       identityKey = null;
       if (frame.error) {
-        error = rpc.message(frame.error, "Could not update bot.");
+        error = rpc.reason(frame.error, "Could not update bot.");
       } else {
         identityOpen = false;
         error = null;
@@ -201,7 +167,7 @@ module.exports = function createBotInspector({
     if (key === instructionsKey) {
       instructionsKey = null;
       if (frame.error) {
-        error = rpc.message(frame.error, "Could not save instructions.");
+        error = rpc.reason(frame.error, "Could not save instructions.");
       } else if (frame.result?.bot) {
         instructionsBase = frame.result.bot.instructions ?? "";
         instructionsDraft = instructionsBase;
@@ -214,7 +180,7 @@ module.exports = function createBotInspector({
     if (key === permissionsKey) {
       permissionsKey = null;
       if (frame.error) {
-        error = rpc.message(frame.error, "Could not update permissions.");
+        error = rpc.reason(frame.error, "Could not update permissions.");
       } else {
         permissionsOpen = false;
         error = null;
@@ -222,26 +188,18 @@ module.exports = function createBotInspector({
       }
       return true;
     }
-    if (key === routinesKey) {
-      routinesKey = null;
-      if (!frame.error) {
-        routines = frame.result?.automations ?? [];
-      }
+    if (routinesStream && key === routinesStream) {
+      if (frame.chunk) for (const { item } of frame.result) routineChange(item);
+      else routinesStream = null;
       return true;
     }
+    if (kinds.receive(frame)) return true;
     if (key === routineActionKey) {
       routineActionKey = null;
       if (frame.error) {
-        error = rpc.message(frame.error, "Could not update routine.");
+        error = rpc.reason(frame.error, "Could not update routine.");
       } else {
-        const updated = frame.result?.automation;
-        if (updated) {
-          routines = routines.map((item) => (item.id === updated.id ? updated : item));
-        } else if (frame.result?.removed) {
-          const removedId = frame.result.automationId;
-          routines = routines.filter((item) => item.id !== removedId);
-          onRefreshBot?.(activeBotId);
-        }
+        if (frame.result?.removed) onRefreshBot?.(activeBotId);
       }
       return true;
     }
@@ -255,10 +213,7 @@ module.exports = function createBotInspector({
     const width = clamp(preferredWidth);
     const machineLabel = machineDisplay(bot, machine);
     const machineConnected = connected && !!machine?.machine && machine.machine === bot.machine;
-    const botRoutines = (bot.routines ?? []).map((id) => {
-      const found = routines.find((a) => a.id === id);
-      return found ?? { id, name: id, enabled: true, triggers: [] };
-    });
+    const botRoutines = (bot.routines ?? []).flatMap((id) => routines.get(id) ?? []);
     const instructionsDirty = instructionsDraft !== instructionsBase;
     const accessInfo = accessLevels[bot.accessMode] ?? {
       title: bot.accessMode,
@@ -344,9 +299,14 @@ module.exports = function createBotInspector({
     botRoutines.forEach((item, idx) => {
       if (idx > 0) routineRows.push(divider());
       const lastFailed = item.lastRun?.status === "failed";
+      const needsYou = item.lastRun?.status === "waiting";
       const subtitle = lastFailed
         ? item.lastRun.error || "Last run failed"
-        : summarizeTrigger(item);
+        : needsYou
+          ? "Needs you"
+          : ["pending", "running"].includes(item.lastRun?.status)
+            ? "Running"
+            : summarize(item);
       routineRows.push(
         row(
           {
@@ -369,7 +329,7 @@ module.exports = function createBotInspector({
           },
           [
             icon(
-              routineIcon(item),
+              triggerSymbol(item.triggers[0], kinds.of(item.triggers[0]?.kind)),
               lastFailed ? "status-danger" : item.enabled === false ? "icon-weaker" : "icon-base",
               14,
             ),
@@ -379,7 +339,7 @@ module.exports = function createBotInspector({
                 truncate: true,
               }),
               label(subtitle, "meta", {
-                color: lastFailed ? "status-danger" : "text-weaker",
+                color: lastFailed ? "status-danger" : needsYou ? "status-warning" : "text-weaker",
                 truncate: true,
               }),
             ]),
@@ -792,7 +752,7 @@ module.exports = function createBotInspector({
               ? confirmDialog({
                   key: "bot-inspector-routine-delete-dialog",
                   title: "Delete “" + (confirmDeleteRoutine.name || "routine") + "”?",
-                  message: "This permanently deletes the routine and its run history.",
+                  message: "Its run history goes too.",
                   cancelKey: "bot-inspector-routine-delete-cancel",
                   confirmKey: "bot-inspector-routine-delete-confirm",
                   confirmTitle: "Delete",
@@ -823,7 +783,8 @@ module.exports = function createBotInspector({
     identityKey = null;
     instructionsKey = null;
     permissionsKey = null;
-    routinesKey = null;
+    routinesStream = null;
+    kinds.disconnect();
     routineActionKey = null;
   }
 
@@ -833,17 +794,21 @@ module.exports = function createBotInspector({
       const width = saved?.botInspectorWidth;
       if (Number.isFinite(width)) preferredWidth = Math.max(WIDTH.min, Math.min(WIDTH.max, width));
     },
-    fetchRoutines,
-    routinesFor: (botId) =>
-      activeBotId === botId
-        ? routines.map((r) => ({
-            automationId: r.id,
-            name: r.name,
-            detail: summarizeTrigger(r),
-            triggerKind: r.triggers?.[0]?.kind ?? "schedule",
-          }))
-        : [],
-    findRoutine: (automationId) => routines.find((r) => r.id === automationId) ?? null,
+    followRoutines,
+    hide,
+    routinesOf: (bot) =>
+      (bot.routines ?? []).flatMap((id) => {
+        const found = routines.get(id);
+        return found
+          ? {
+              automationId: id,
+              name: found.name,
+              detail: summarize(found),
+              triggerKind: found.triggers[0]?.kind ?? "schedule",
+            }
+          : [];
+      }),
+    findRoutine: (automationId) => routines.get(automationId) ?? null,
     clear,
     receive: (frame) => handle(frame?.id, frame),
     disconnect,

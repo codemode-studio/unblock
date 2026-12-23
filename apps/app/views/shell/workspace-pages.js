@@ -511,7 +511,8 @@ function hidePage(page) {
       inbox.allStream = null;
       inbox.allStreamSynced = false;
     }
-  } else pages.get(page)?.hide?.();
+  } else if (page === "bots") botInspectorView.hide();
+  else pages.get(page)?.hide?.();
 }
 
 function showThread() {
@@ -2196,7 +2197,7 @@ function receive(frame) {
       bots.items = bots.items.map((entry) => (entry.id === bot.id ? bot : entry));
       botMemoryModal.syncBot(bot, frame.result.notes ?? []);
       if (bot.routines?.length && enabled("automations")) {
-        botInspectorView.fetchRoutines(bot.id, bot.routines);
+        botInspectorView.followRoutines();
       }
     } else if (targetBotId) {
       bots.details.delete(targetBotId);
@@ -2648,6 +2649,7 @@ const newBotModal = require("./new-bot")({
 
 const botRoutineModal = require("./bot-routine-modal")({
   invoke,
+  ctx,
   onSaved(botId) {
     if (botId) fetchBotDetail(botId);
   },
@@ -2666,6 +2668,10 @@ const botMemoryModal = require("./bot-memory-modal")({
 
 const botInspectorView = require("./bot-inspector")({
   invoke,
+  subscribe,
+  unsubscribe,
+  ctx,
+  onRoutineChanged: (automation) => botRoutineModal.sync(automation),
   onBotUpdated: updateBotLocal,
   onRefreshBot: fetchBotDetail,
   onAddRoutine(bot) {
@@ -2773,7 +2779,7 @@ function buildMentionTargets(selected) {
       name: b.name,
       color: b.avatar?.color ?? "blue",
     }));
-  const routines = botInspectorView.routinesFor(selected.id);
+  const routines = botInspectorView.routinesOf(selected);
   const threads = [];
   for (const t of ctx.threads.values()) {
     if (!t?.threadId || botThreadIds.has(t.threadId)) continue;
