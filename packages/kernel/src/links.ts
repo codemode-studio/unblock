@@ -17,6 +17,7 @@ import {
   type LinkState,
   type NotSentReason,
   type PendingUnlink,
+  WatchFailed,
 } from "@unblock/contracts/link";
 import {
   codeFingerprint,
@@ -35,12 +36,21 @@ import * as Exit from "effect/Exit";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
+import * as RcMap from "effect/RcMap";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 
 import { MachineIdentity } from "./machine-identity.ts";
-import { type Accepted, type DialFailed, RemoteDialer } from "./remote-dialer.ts";
+import {
+  type Accepted,
+  type DialFailed,
+  RemoteDialer,
+  STREAM_LINE_LIMIT,
+} from "./remote-dialer.ts";
 import { SecretStore } from "./settings.ts";
 
 const HOUR = 60 * 60_000;
@@ -57,6 +67,11 @@ const LEAVE_DEADLINE = "10 seconds";
 /** How often a machine that was away when it was unlinked is asked again to forget this one. */
 export const UNLINK_RETRY = "5 minutes";
 const NAME_DEADLINE = "10 seconds";
+/** How soon a machine that went away is dialed again for its streams, doubling up to the most. */
+const WATCH_RETRY = 1000;
+const WATCH_RETRY_MOST = 30_000;
+/** Items of one stream held for a reader before the other machine is asked to wait. */
+const WATCH_BUFFER = 16;
 
 export class LinksConfig extends Context.Service<
   LinksConfig,
@@ -149,6 +164,14 @@ const sentAs = (caller: Caller): Caller => ({
 const expired = (link: Link, now: number) =>
   link.ended !== undefined || now - link.lastReachedAt > UNUSED_LIMIT;
 
+/** What ends a stream only until the machine behind it answers again. */
+const passing = (error: { readonly _tag: string; readonly reason?: string }) =>
+  error._tag === "DialLost" ||
+  error._tag === "KernelStopping" ||
+  error._tag === "StreamEnded" ||
+  error._tag === "ConnectionBusy" ||
+  (error._tag === "CallNotSent" && (error.reason === "unreachable" || error.reason === "stopping"));
+
 const stateOf = (link: Link, now: number): LinkState =>
   expired(link, now)
     ? {
@@ -163,7 +186,14 @@ const stateOf = (link: Link, now: number): LinkState =>
 
 const forbidden = (extension: ExtensionIdentity): Machine.Links["Service"] => {
   const no = Effect.fail(new Machine.MachineNotAllowed({ id: extension.id, capability: "links" }));
-  return { list: no, link: () => no, call: () => no, unlink: () => no };
+  return {
+    list: no,
+    changes: Stream.fromEffect(no),
+    link: () => no,
+    call: () => no,
+    watch: () => Stream.fromEffect(no),
+    unlink: () => no,
+  };
 };
 
 const make = Effect.gen(function* () {
@@ -194,8 +224,11 @@ const make = Effect.gen(function* () {
     ? (loaded.success.unlinking ?? [])
     : [];
 
-  /** Each link's calls in flight, by its key: what tells each one its link was removed. */
+  const changed = yield* PubSub.unbounded<void>();
+
+  /** Each link's calls and streams, by its key: what tells each one its link was removed. */
   const calls = new Map<MachineId, Set<Deferred.Deferred<void>>>();
+  const watches = new Map<MachineId, Set<Deferred.Deferred<void>>>();
 
   /**
    * Writes the links and pending unlinks the changes make, one change at a
@@ -224,6 +257,7 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError((error) => unavailable(error.reason)));
         records = next;
         unlinking = pending;
+        yield* PubSub.publish(changed, undefined);
       }),
     );
 
@@ -237,34 +271,45 @@ const make = Effect.gen(function* () {
   const find = (name: string) =>
     records.find((link) => link.name === name || link.machine === name);
 
-  /**
-   * Counts a call against its link's open connections, refusing past
-   * `OPEN_PER_LINK`, and gives the link as it stands now: one removed,
-   * ended or expired is not dialed.
-   */
-  const register = (name: string, machine: MachineId) =>
+  /** The link as it stands now: one removed, ended or expired is not dialed. */
+  const standing = (name: string, machine: MachineId) =>
+    Effect.gen(function* () {
+      const current = records.find((link) => link.machine === machine);
+      if (current === undefined) return yield* new LinkNotFound({ name });
+      const notSent = (reason: NotSentReason) =>
+        new CallNotSent({ machine: current.name, reason, detail: "" });
+      if (current.ended !== undefined) return yield* notSent(current.ended.reason);
+      if (expired(current, yield* Clock.currentTimeMillis)) return yield* notSent("expired");
+      return current;
+    });
+
+  /** Adds to `all` what tells its holder that the link to `machine` was removed. */
+  const removal = (all: typeof calls, machine: MachineId) =>
     Effect.acquireRelease(
-      Effect.gen(function* () {
-        const current = records.find((link) => link.machine === machine);
-        if (current === undefined) return yield* new LinkNotFound({ name });
-        const notSent = (reason: NotSentReason) =>
-          new CallNotSent({ machine: current.name, reason, detail: "" });
-        if (current.ended !== undefined) return yield* notSent(current.ended.reason);
-        if (expired(current, yield* Clock.currentTimeMillis)) return yield* notSent("expired");
-        const open = calls.get(machine) ?? new Set();
-        if (open.size >= OPEN_PER_LINK) return yield* notSent("busy");
+      Effect.sync(() => {
+        const open = all.get(machine) ?? new Set();
         const removed = Deferred.makeUnsafe<void>();
         open.add(removed);
-        calls.set(machine, open);
-        return { link: current, removed };
+        all.set(machine, open);
+        return removed;
       }),
-      ({ removed }) =>
+      (removed) =>
         Effect.sync(() => {
-          const open = calls.get(machine);
+          const open = all.get(machine);
           open?.delete(removed);
-          if (open?.size === 0) calls.delete(machine);
+          if (open?.size === 0) all.delete(machine);
         }),
     );
+
+  /** Counts a call against its link's open connections, refusing past `OPEN_PER_LINK`. */
+  const register = (name: string, machine: MachineId) =>
+    Effect.gen(function* () {
+      const link = yield* standing(name, machine);
+      if ((calls.get(machine)?.size ?? 0) >= OPEN_PER_LINK) {
+        return yield* new CallNotSent({ machine: link.name, reason: "busy", detail: "" });
+      }
+      return { link, removed: yield* removal(calls, machine) };
+    });
 
   const notDialed = (name: string, failure: DialFailed, link?: Link) => {
     const notSent = (reason: NotSentReason, detail: string) =>
@@ -310,10 +355,11 @@ const make = Effect.gen(function* () {
       );
     });
 
-  const connect = (current: Link) =>
+  const connect = (current: Link, options: { readonly lineLimit?: number } = {}) =>
     Effect.gen(function* () {
       const dialed = yield* dialer
         .dial({
+          ...options,
           urls: current.addresses.map((address) => address.url),
           pin: { _tag: "Key", id: current.machine },
           open: { _tag: "Connect" },
@@ -388,6 +434,85 @@ const make = Effect.gen(function* () {
         ),
       );
     });
+
+  /** One connection per machine for every stream followed there, open while any is. */
+  const watching = yield* RcMap.make({
+    lookup: (machine: MachineId) =>
+      Effect.flatMap(standing(machine, machine), (current) =>
+        connect(current, { lineLimit: STREAM_LINE_LIMIT }),
+      ),
+  });
+
+  const watch: Machine.Links["Service"]["watch"] = (name, { stream: id, input, after, caller }) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        if (caller.origin !== undefined) return yield* new LinkChainRefused({ via: "link" });
+        if (caller.device !== undefined) return yield* new LinkChainRefused({ via: "device" });
+        yield* ready;
+        const link = find(name);
+        if (link === undefined) return yield* new LinkNotFound({ name });
+        const { machine } = link;
+        if (inputSize(input) > INPUT_LIMIT) {
+          return yield* new CallNotSent({ machine: link.name, reason: "too-large", detail: "" });
+        }
+        const failed = (detail: string) =>
+          new WatchFailed({ machine: link.name, stream: id, detail });
+        const removed = yield* removal(watches, machine);
+
+        return Stream.callback<Machine.Watched, LinkNotFound | CallNotSent | WatchFailed>(
+          (queue) =>
+            Effect.gen(function* () {
+              let applied = after;
+              let retry = WATCH_RETRY;
+              let away = false;
+              const follow = Effect.gen(function* () {
+                yield* standing(name, machine);
+                const dialed = yield* RcMap.get(watching, machine);
+                yield* dialed
+                  .subscribe(
+                    { id, input, ...(applied === undefined ? {} : { after: applied }) },
+                    sentAs(caller),
+                  )
+                  .pipe(
+                    Stream.runForEach((item) => {
+                      applied = item.sequence;
+                      retry = WATCH_RETRY;
+                      away = false;
+                      return Queue.offer(queue, item);
+                    }),
+                    Effect.tapErrorTag("DialLost", () => RcMap.invalidate(watching, machine)),
+                  );
+              }).pipe(Effect.scoped, Effect.result);
+              while (true) {
+                const outcome = yield* follow;
+                if (Result.isSuccess(outcome)) return;
+                const error = outcome.failure;
+                if (!passing(error)) {
+                  return yield* error._tag === "CallNotSent" || error._tag === "LinkNotFound"
+                    ? error
+                    : failed(error.message);
+                }
+                if (!away) {
+                  away = true;
+                  applied = undefined;
+                  yield* Queue.offer(queue, { away: error.message });
+                }
+                yield* Effect.sleep(retry);
+                retry = Math.min(retry * 2, WATCH_RETRY_MOST);
+              }
+            }).pipe(
+              Effect.raceFirst(
+                Effect.flatMap(Deferred.await(removed), () => failed("it was unlinked.")),
+              ),
+              Effect.matchEffect({
+                onFailure: (error) => Queue.fail(queue, error),
+                onSuccess: () => Queue.end(queue),
+              }),
+            ),
+          { bufferSize: WATCH_BUFFER, strategy: "suspend" },
+        );
+      }),
+    );
 
   const link: Machine.Links["Service"]["link"] = (options) =>
     Effect.gen(function* () {
@@ -582,8 +707,10 @@ const make = Effect.gen(function* () {
           ...(pending === undefined ? [] : [pending]),
         ],
       });
-      for (const removed of calls.get(found.machine) ?? []) {
-        Deferred.doneUnsafe(removed, Effect.void);
+      for (const all of [calls, watches]) {
+        for (const removed of all.get(found.machine) ?? []) {
+          Deferred.doneUnsafe(removed, Effect.void);
+        }
       }
       const there = yield* leave({ machine, addresses, pairedAt });
       if (there !== "unreachable") {
@@ -597,6 +724,14 @@ const make = Effect.gen(function* () {
 
   const list = Effect.andThen(ready, Clock.currentTimeMillis).pipe(
     Effect.map((now) => records.map((each) => stateOf(each, now))),
+  );
+
+  const changes = Stream.unwrap(
+    Effect.map(PubSub.subscribe(changed), (saved) =>
+      Stream.concat(Stream.make(undefined), Stream.fromSubscription(saved)).pipe(
+        Stream.mapEffect(() => list),
+      ),
+    ),
   );
 
   const refresh = (by: Caller) =>
@@ -631,7 +766,7 @@ const make = Effect.gen(function* () {
       return results;
     });
 
-  const service: Machine.Links["Service"] = { list, refresh, link, call, unlink };
+  const service: Machine.Links["Service"] = { list, changes, refresh, link, call, watch, unlink };
 
   return Links.of({
     forExtension: (extension) => (allows(extension) ? service : forbidden(extension)),
@@ -639,6 +774,7 @@ const make = Effect.gen(function* () {
       allows(extension)
         ? {
             list: Effect.succeed([]),
+            changes: Stream.succeed([]),
             link: (options) =>
               Effect.fail(
                 new CallNotSent({
@@ -648,6 +784,7 @@ const make = Effect.gen(function* () {
                 }),
               ),
             call: (name) => Effect.fail(new LinkNotFound({ name })),
+            watch: (name) => Stream.fail(new LinkNotFound({ name })),
             unlink: (name) => Effect.fail(new LinkNotFound({ name })),
           }
         : forbidden(extension),

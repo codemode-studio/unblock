@@ -1,3 +1,4 @@
+const remote = require("./remote");
 const rpc = require("./rpc");
 const {
   divider,
@@ -69,6 +70,11 @@ let projectsReady = false;
 let browserWatch = null;
 const browserRevealSeq = new Map();
 let notificationsWatch = null;
+let linkedWatch = null;
+/** The linked machines, by name, each with the threads its own sidebar lists. */
+const machines = new Map();
+/** The machine of a thread its sidebar has not listed yet. */
+const placed = new Map();
 let windowFocused = true;
 const notificationQueue = [];
 let addingFrom = null;
@@ -76,10 +82,14 @@ const projectEdits = new Map();
 const groupEdits = new Map();
 const threadEdits = new Map();
 
-function invoke(id, input) {
+function invoke(id, input, machine = machineOf(input.threadId)) {
   const key = "shell:" + ++serial;
-  outgoing.push({ id: key, method: "command.invoke", params: { id, input } });
+  outgoing.push(remote.to(machine, { id: key, method: "command.invoke", params: { id, input } }));
   return key;
+}
+
+function machineOf(threadId) {
+  return snapshot.threads.get(threadId)?.machine ?? placed.get(threadId);
 }
 
 function listedProjects(frame) {
@@ -146,7 +156,111 @@ function watchNotifications() {
   });
 }
 
-function receive(frame) {
+function watchLinked() {
+  if (!connected || linkedWatch || !pages.running("machines")) return;
+  linkedWatch = "shell:" + ++serial;
+  outgoing.push({
+    id: linkedWatch,
+    method: "stream.subscribe",
+    params: { id: "machines.linked", input: {} },
+  });
+}
+
+function follow(name) {
+  const key = "shell:" + ++serial;
+  machines.set(name, { rows: [], projects: [], ...machines.get(name), key });
+  outgoing.push(
+    remote.to(name, {
+      id: key,
+      method: "stream.subscribe",
+      params: { id: "threads.sidebar", input: {} },
+    }),
+  );
+}
+
+function unfollow(name) {
+  const { key } = machines.get(name);
+  machines.delete(name);
+  if (key) outgoing.push({ method: "@effect/rpc/Interrupt", params: { requestId: key } });
+}
+
+function linksChanged(frame) {
+  if (!frame.chunk) {
+    linkedWatch = null;
+    return true;
+  }
+  const names = new Set(
+    frame.result.at(-1).item.links.flatMap((link) => (link.ended ? [] : [link.name])),
+  );
+  for (const name of machines.keys()) if (!names.has(name)) unfollow(name);
+  for (const name of names) if (!machines.get(name)?.key) follow(name);
+  reindex();
+  return true;
+}
+
+/** A row or project of the machine `name`, told apart from this machine's own. */
+function fromMachine(name, { projectId, ...thread }) {
+  return { ...thread, projectId: name + "/" + projectId, machine: name };
+}
+
+function projectFrom(name, project) {
+  return { ...project, id: name + "/" + project.id, machine: name };
+}
+
+function linkedSidebar(name, machine, frame) {
+  if (!frame.chunk) {
+    machine.key = null;
+    machine.rows = [];
+    machine.projects = [];
+    reindex();
+    return true;
+  }
+  machine.away = frame.away;
+  for (const { item } of frame.result) {
+    switch (item.kind) {
+      case "snapshot":
+        machine.rows = item.rows.map((each) => fromMachine(name, each));
+        machine.projects = item.projects.map((each) => projectFrom(name, each));
+        for (const each of machine.rows) placed.delete(each.threadId);
+        break;
+      case "row.updated":
+        placed.delete(item.row.threadId);
+        update(machine.rows, "threadId", item.row.threadId, fromMachine(name, item.row));
+        break;
+      case "row.removed":
+        deleting.delete(item.threadId);
+        update(machine.rows, "threadId", item.threadId);
+        if (selection !== item.threadId) panels.remove(item.threadId);
+        break;
+      case "project.updated":
+        update(
+          machine.projects,
+          "id",
+          name + "/" + item.project.id,
+          projectFrom(name, item.project),
+        );
+        break;
+      case "project.removed":
+        update(machine.projects, "id", name + "/" + item.projectId);
+        break;
+    }
+  }
+  const previous = snapshot.threads.get(selection);
+  const previousProject = snapshot.projectById.get(previous?.projectId);
+  reindex();
+  if (snapshot.threads.has(selection)) offPage = null;
+  else if (previous?.machine === name) {
+    offPage = { thread: previous, project: previousProject };
+    existenceCheck ??= invoke("threads.exists", { threadId: selection }, name);
+  }
+  return true;
+}
+
+function receive(answer) {
+  const frame = remote.from(answer);
+  if (linkedWatch && frame.id === linkedWatch) return linksChanged(frame);
+  for (const [name, machine] of machines)
+    if (machine.key === frame.id) return linkedSidebar(name, machine, frame);
   if (frame.id.startsWith("devtools:")) return developer?.receive?.(frame) ?? false;
   if (frame.id.startsWith("project-picker:")) return picker.receive(frame);
   if (notificationsWatch && frame.id === notificationsWatch) {
@@ -211,6 +325,7 @@ function receive(frame) {
     let result = pages.receive(frame);
     watchBrowser();
     watchNotifications();
+    watchLinked();
     if (before !== pages.preferences()) {
       const next = Object.fromEntries(pages.preferences().map((entry) => [entry.id, entry.value]));
       const grouping = next["threads.sidebarGrouping"];
@@ -310,18 +425,31 @@ function moreSettled() {
   outgoing.push(paging);
 }
 
+function everyRow() {
+  if (!machines.size) return data.rows;
+  const here = new Set(data.rows.map((item) => item.threadId));
+  return data.rows.concat(
+    ...machines.values().map(({ rows }) => rows.filter((item) => !here.has(item.threadId))),
+  );
+}
+
 function reindex() {
+  const listedRows = everyRow();
   const visibleRows =
     preferences["threads.separateWorking"] === false && layout === "by-status"
-      ? data.rows.map((item) =>
+      ? listedRows.map((item) =>
           item.section === "working" ? { ...item, section: "active" } : item,
         )
-      : data.rows;
+      : listedRows;
   const [leaving, staying] = [true, false].map((left) =>
     visibleRows.filter((item) => deleting.has(item.threadId) === left),
   );
   snapshot = sidebar.indexSidebar(
-    { ...data, rows: staying },
+    {
+      ...data,
+      rows: staying,
+      projects: data.projects.concat(...machines.values().map((machine) => machine.projects)),
+    },
     [],
     null,
     null,
@@ -342,7 +470,7 @@ function reindex() {
   }
   const activity = new Map();
   if (order === "activity") {
-    for (const item of data.rows) {
+    for (const item of listedRows) {
       if (item.updatedAt > (activity.get(item.projectId) ?? ""))
         activity.set(item.projectId, item.updatedAt);
     }
@@ -450,7 +578,11 @@ function editGroup(group, name) {
   const title = (name === null ? "Ungroup" : "Rename") + " “" + group.name + "”";
   groupEdits.set(group.id, {
     title,
-    key: invoke("threads.editGroup", { groupId: group.id, name }),
+    key: invoke(
+      "threads.editGroup",
+      { groupId: group.id, name },
+      everyRow().find((item) => item.group?.id === group.id)?.machine,
+    ),
   });
 }
 
@@ -480,6 +612,9 @@ function disconnect() {
   browserWatch = null;
   browserRevealSeq.clear();
   notificationsWatch = null;
+  linkedWatch = null;
+  for (const machine of machines.values()) machine.key = null;
+  remote.clear();
   linkedSurfaces.clear();
   for (const edits of [projectEdits, groupEdits, threadEdits]) {
     const message =
@@ -669,6 +804,7 @@ module.exports = {
     const group = selection === "new" ? draftMember?.group?.id : undefined;
     return JSON.stringify({
       selection,
+      machine: machineOf(selection),
       project,
       group,
       draftDetached: (group && draftDetached) || undefined,
@@ -683,6 +819,7 @@ module.exports = {
     panels.remove(id);
     if (snapshot.threads.has(id)) {
       update(data.rows, "threadId", id);
+      for (const { rows } of machines.values()) update(rows, "threadId", id);
       reindex();
     }
     if (selection !== id) return;
@@ -697,6 +834,7 @@ module.exports = {
       if (patch.botThread) pages.botThread(id, patch.botThread);
       if (patch.botSent) pages.refreshBotActivity(id);
       if (patch.botUpdated) pages.updateBot(patch.botUpdated);
+      if (patch.placed) placed.set(id, patch.placed);
       if (patch.openThread) select(patch.openThread);
       if (patch.openBot) pages.chooseBot(patch.openBot);
       if (patch.openPairChat) pages.openPairChat(patch.openPairChat);
@@ -854,6 +992,7 @@ module.exports = {
       restoring = null;
       if (typeof saved.selection === "string" && saved.selection) {
         selection = saved.selection;
+        if (typeof saved.machine === "string") placed.set(selection, saved.machine);
         if (selection === "new") {
           draftVersion++;
           draftTarget = noProject;
@@ -876,7 +1015,8 @@ module.exports = {
       existenceCheck = null;
     } else if (checkSelection && selection && selection !== "new") {
       if (previous) offPage = { thread: previous, project: previousProject };
-      if (!existenceCheck) existenceCheck = invoke("threads.exists", { threadId: selection });
+      if (!existenceCheck && !placed.has(selection))
+        existenceCheck = invoke("threads.exists", { threadId: selection });
     }
     if (
       current &&
@@ -892,10 +1032,13 @@ module.exports = {
   },
   render(view, chrome) {
     const known = snapshot.threads.get(selection) ?? offPage?.thread;
-    if (known) last = known;
+    if (known && !known.machine) last = known;
     const draft = selection === "new";
     const thread =
-      known ?? (selection && !draft ? { threadId: selection, title: "New thread" } : null);
+      known ??
+      (selection && !draft
+        ? { threadId: selection, title: "New thread", machine: placed.get(selection) }
+        : null);
     const project =
       projects?.get(thread?.projectId) ??
       snapshot.projectById.get(thread?.projectId) ??
@@ -912,6 +1055,8 @@ module.exports = {
           project: draftProject(),
           group: draftMember?.group,
           projects: projects ? [...projects.values()] : null,
+          machines: [...machines.keys()],
+          placement: preferences["threads.placement"],
           projectReady: connected && !projectsList && !listError && !!projects,
           projectError: listError,
         }
@@ -923,8 +1068,8 @@ module.exports = {
     const hasLinkedItems = linked ? linked.hasLinkedItems : Boolean(known?.issues?.length);
     const panel = panels.layout(inline ? null : known, project, chrome, {
       connected,
-      terminal: pages.enabled("terminal"),
-      browser: pages.enabled("browser"),
+      terminal: pages.enabled("terminal") && !known?.machine,
+      browser: pages.enabled("browser") && !known?.machine,
       confirmEnd: preferences["terminal.confirmEnd"] !== false,
       projects: projects ? [...projects.values()] : [],
       hasPullRequest,
@@ -1075,6 +1220,7 @@ module.exports = {
           projectId: known.projectId,
           noProject: known.noProject,
           title: known.title,
+          machine: known.machine,
           section: known.section,
           needsYou: known.needsYou,
           unread: known.unread,
@@ -1090,6 +1236,8 @@ module.exports = {
           projectId: thread.projectId,
           noProject: thread.noProject,
           title: thread.title,
+          machine: thread.machine,
+          away: machines.get(thread.machine)?.away,
           branch: thread.branch,
           worktreePath: thread.worktreePath,
           modelSelection: thread.modelSelection,
@@ -1127,8 +1275,8 @@ module.exports = {
                           selected: selection,
                           panel: panel.active,
                           project,
-                          terminal: pages.enabled("terminal"),
-                          browser: pages.enabled("browser"),
+                          terminal: pages.enabled("terminal") && !known?.machine,
+                          browser: pages.enabled("browser") && !known?.machine,
                           ...draftInput,
                           compact: panel.compact || chrome.width - panel.sidebarSize - 16 < 520,
                           connected,

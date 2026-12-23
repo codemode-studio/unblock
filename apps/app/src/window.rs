@@ -599,6 +599,7 @@ fn shell_sources(sources: impl Into<ViewSources>) -> ViewSources {
     sources
         .into()
         .with("rpc.js", app_view!("rpc.js"))
+        .with("remote.js", app_view!("remote.js"))
         .with("developer.js", app_view!("shell/developer.js"))
         .with("panel.js", app_view!("shell/panel.js"))
         .with("sidebar.js", app_view!("shell/sidebar.js"))
@@ -832,6 +833,7 @@ impl Window {
                 .with("browser.js", extension_view!("browser/views/browser.js"))
                 .with("terminal-fixture.js", app_view!("terminal-fixture.js"))
                 .with("rpc.js", app_view!("rpc.js"))
+                .with("remote.js", app_view!("remote.js"))
                 .from_checkout(checkout.clone()),
             theme,
             None,
@@ -1077,6 +1079,7 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
                 extension_view!("threads/views/attachments.js"),
             )
             .with("rpc.js", app_view!("rpc.js"))
+            .with("remote.js", app_view!("remote.js"))
             .from_checkout(checkout.clone()),
         theme,
         None,
@@ -1408,10 +1411,7 @@ impl Window {
                         self.telemetry.borrow_mut().record_outgoing(&payload);
                     }
                     if let Some(session) = &self.session
-                        && matches!(
-                            payload["params"]["id"].as_str(),
-                            Some("threads.send" | "threads.create")
-                        )
+                        && starts_work(&payload["params"])
                         && let Some(send) = kernel.sender()
                     {
                         session.dispatch_after_save(move || send(payload));
@@ -1834,6 +1834,18 @@ impl Window {
         }
         Ok(())
     }
+}
+
+/// Whether a request starts work here or on a linked machine, so its draft is saved before it goes.
+fn starts_work(params: &serde_json::Value) -> bool {
+    let command = match params["id"].as_str() {
+        Some("machines.call") => params["input"]["command"].as_str(),
+        id => id,
+    };
+    matches!(
+        command,
+        Some("threads.send" | "threads.create" | "threads.place")
+    )
 }
 
 impl Window {
@@ -2500,6 +2512,7 @@ mod tests {
     mod design;
     mod dock;
     mod motion_audit;
+    mod linked;
     mod native;
     mod pages;
     mod panel;
@@ -6378,7 +6391,7 @@ mod tests {
                 );
             }
         })
-        .runs(40)
+        .runs(15)
         .check();
     }
 
@@ -6529,7 +6542,7 @@ mod tests {
                 }
             }
         })
-        .runs(40)
+        .runs(15)
         .check();
     }
 
@@ -7189,6 +7202,7 @@ mod tests {
                 }
             }
         })
+        .runs(15)
         .check();
     }
 

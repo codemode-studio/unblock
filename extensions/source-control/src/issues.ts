@@ -186,7 +186,7 @@ const Candidates = Command.make("source-control.issueCandidates", {
   title: "List issue label and assignee candidates",
   description: "Labels and assignees that can be applied to issues in folder's repository.",
   access: "read",
-  expose: human,
+  expose: [...human, "link"],
   input: Schema.Struct({
     folder: Folder,
     query: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),

@@ -59,7 +59,7 @@ const EditGroup = Command.make("threads.editGroup", {
   description:
     "Gives every thread in a group the group's new name, or with name null takes every thread out of it.",
   access: "write",
-  expose: ["palette", "cli"],
+  expose: ["palette", "cli", "link"],
   acceptsLinks: true,
   input: Schema.Struct({ groupId: GroupId, name: Schema.NullOr(GroupName) }),
   output: Schema.Struct({ threadIds: Schema.Array(ThreadId) }),

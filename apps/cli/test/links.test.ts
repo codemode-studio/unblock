@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
@@ -307,6 +308,7 @@ const scripted = { instanceId: "scripted", model: "scripted-model" };
 
 interface Turn {
   readonly turn: number;
+  readonly text: string;
   readonly runId: string;
   readonly mcp?: { readonly url: string; readonly authorization: string };
 }
@@ -462,6 +464,7 @@ describe("links between kernels", () => {
         links: links.stdout.startsWith("  bot-box  "),
         created: created.machine,
         waited: waited.output.status,
+        noted: turn.text.startsWith("[Unblock: this message came through Unblock's tools"),
         origin,
         status: status.machines.links,
       }).toEqual({
@@ -492,6 +495,7 @@ describe("links between kernels", () => {
         links: true,
         created: b.machine,
         waited: "completed",
+        noted: true,
         origin: a.machine,
         status: { count: 1, expired: 0 },
       });
@@ -1462,6 +1466,126 @@ describe("a machine that stops and comes back", () => {
         freed: "Listening",
         listed: true,
         fromDevice: 0,
+      });
+    },
+  );
+
+  it(
+    "goes on with the streams followed there over one connection, says once that it is away, and ends them when it is unlinked",
+    SLOW,
+    async () => {
+      const port = await steadyPort(27_000);
+      const [a, b] = await Promise.all([startKernel("fsearch"), startKernel("bot-box", { port })]);
+      await link(a, b, "full-access");
+      const before = admitted(b);
+      const followed = await a.run(
+        Effect.gen(function* () {
+          const client = yield* KernelClient.KernelClient;
+          const follow = Effect.fnUntraced(function* (stream: string, input: object = {}) {
+            const seen = yield* Queue.unbounded<object>();
+            const watch = yield* Effect.forkScoped(
+              client["stream.subscribe"]({
+                id: "machines.watch",
+                input: { machine: "bot-box", stream, input },
+              }).pipe(
+                Stream.runForEach(({ item }) => Queue.offer(seen, item as object)),
+                why,
+              ),
+            );
+            return { seen, watch };
+          });
+          /** Reads on until an item says `text`, giving how many said the machine was away. */
+          const until = Effect.fnUntraced(function* (seen: Queue.Dequeue<object>, text: string) {
+            let away = 0;
+            while (true) {
+              const item = yield* Queue.take(seen);
+              if ("away" in item) away += 1;
+              if (JSON.stringify(item).includes(text)) return away;
+            }
+          });
+          const create = (title: string) =>
+            call<{ threadId: string }>("bot-box", "threads.create", {
+              folder: b.folder,
+              modelSelection: scripted,
+              accessMode: "auto-accept-edits",
+              title,
+            });
+          const sidebar = yield* follow("threads.sidebar");
+          yield* create("Before the restart");
+          yield* until(sidebar.seen, "Before the restart");
+          const thread = yield* create("Followed");
+          const timeline = yield* follow("threads.thread", { threadId: thread.threadId });
+          yield* until(timeline.seen, thread.threadId);
+          const connections = admitted(b) - before;
+          yield* call("bot-box", "threads.send", { threadId: thread.threadId, text: "Typed here" });
+          const { attachmentId } = yield* call<{ attachmentId: string }>(
+            "bot-box",
+            "threads.attachmentBegin",
+            {
+              name: "note.txt",
+              mimeType: "text/plain",
+              size: 9,
+              sha256: "e46fea125442d9c9609bfb41b1473255fc235e47eb7b0b7f9454567d4cc6c0a4",
+            },
+          );
+          yield* call("bot-box", "threads.attachmentChunk", {
+            attachmentId,
+            index: 0,
+            data: "ZnJvbSBoZXJl",
+          });
+          yield* call("bot-box", "threads.attachmentFinish", { attachmentId });
+          yield* call("bot-box", "threads.send", {
+            threadId: thread.threadId,
+            text: "With a file",
+            attachments: [attachmentId],
+          });
+          const read = yield* call<{ projection: { thread: { title: string } } }>(
+            "bot-box",
+            "threads.get",
+            { threadId: thread.threadId },
+          );
+          yield* call("bot-box", "threads.visit", { threadId: thread.threadId });
+          const terminal = yield* why(
+            call("bot-box", "terminal.list", { threadId: thread.threadId }),
+          );
+          const typed = (yield* Effect.promise(() => b.run(nextTurn(thread.threadId)))).text;
+
+          yield* Effect.promise(() => un(b.home, ["stop"]));
+          yield* until(sidebar.seen, `"away"`);
+          yield* Effect.promise(() => startKernel("bot-box", { home: b.home }));
+          yield* until(timeline.seen, `"away"`);
+          yield* until(timeline.seen, "Followed");
+          yield* create("After the restart");
+          const awayAgain = yield* until(sidebar.seen, "After the restart");
+          const missing = yield* Effect.flatMap(follow("threads.nothing"), ({ watch }) =>
+            Fiber.join(watch),
+          );
+          yield* Effect.promise(() => un(a.home, ["unlink", "bot-box"]));
+          return {
+            connections,
+            typed,
+            read: read.projection.thread.title,
+            terminal,
+            awayAgain,
+            missing,
+            unlinked: [yield* Fiber.join(sidebar.watch), yield* Fiber.join(timeline.watch)],
+          };
+        }),
+      );
+
+      expect(followed).toEqual({
+        connections: 3,
+        typed: "Typed here",
+        read: "Followed",
+        terminal:
+          "machines.call failed: bot-box refused terminal.list: terminal.list is not available to agents.",
+        awayAgain: 0,
+        missing:
+          "machines.watch failed: threads.nothing on bot-box stopped: No stream named threads.nothing.",
+        unlinked: [
+          "machines.watch failed: threads.sidebar on bot-box stopped: it was unlinked.",
+          "machines.watch failed: threads.thread on bot-box stopped: it was unlinked.",
+        ],
       });
     },
   );

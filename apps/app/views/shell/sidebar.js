@@ -341,16 +341,17 @@ function groupOptions({ key, members }, select, edit, live) {
     { anchor: "options-" + key, side: "bottom", align: "end", gap: 4, onDismiss: closeMenu },
     [
       menu({ key: "group-options-menu", width: 220, label: "Group options" }, [
-        option({
-          key: "group-new-thread",
-          symbol: "compose",
-          title: "New thread in group",
-          disabled,
-          onPress: act(() => {
-            if (live) select("new", null, first);
-            else select("new:" + first.projectId + "/" + first.group.id);
+        !first.machine &&
+          option({
+            key: "group-new-thread",
+            symbol: "compose",
+            title: "New thread in group",
+            disabled,
+            onPress: act(() => {
+              if (live) select("new", null, first);
+              else select("new:" + first.projectId + "/" + first.group.id);
+            }),
           }),
-        }),
         menuDivider(),
         ...(live ? [] : demoGroupActions(members, edit, option, act)),
         option({
@@ -1733,20 +1734,32 @@ function render(
     }
     const menuOpen = projectMenu === key;
     const held = menuOpen || settlingHeader === key;
-    const trailing = hoverActions(
-      [urgent, label(String(members.length), "meta")],
-      actions(menuOpen, () => {
-        if (projectMenu === key) {
-          settlingHeader = key;
-          projectMenu = null;
-        } else {
-          settlingHeader = null;
-          projectMenu = key;
-        }
-        groupMenu = null;
-      }),
-      held,
-    );
+    const count = label(String(members.length), "meta");
+    const trailing = project.machine
+      ? row({ shrink: false, align: "center", gap: 6 }, [
+          urgent,
+          count,
+          icon("machines", "icon-weak", 13, "grid", "text-strong"),
+        ])
+      : hoverActions(
+          [urgent, count],
+          actions(menuOpen, () => {
+            if (projectMenu === key) {
+              settlingHeader = key;
+              projectMenu = null;
+            } else {
+              settlingHeader = null;
+              projectMenu = key;
+            }
+            groupMenu = null;
+          }),
+          held,
+        );
+    const name = label(project.title, "body", {
+      truncate: true,
+      color: open ? "text-strong" : "text-weak",
+      hoverGroupColor: "text-strong",
+    });
     return item(
       key,
       project.title,
@@ -1755,11 +1768,12 @@ function render(
       [
         lead(tile(project, sidebarLayout.lead)),
         disclosureTitle(
-          label(project.title, "body", {
-            truncate: true,
-            color: open ? "text-strong" : "text-weak",
-            hoverGroupColor: "text-strong",
-          }),
+          project.machine
+            ? row({ minW: 0, gap: 6, align: "center" }, [
+                name,
+                label(project.machine, "meta", { color: "text-weaker", truncate: true, minW: 0 }),
+              ])
+            : name,
           members.length ? open : undefined,
         ),
         trailing,

@@ -205,7 +205,7 @@ const Diff = Command.make("source-control.diff", {
   title: "Read a pull request's diff",
   description: "A page of a pull request's patch.",
   access: "read",
-  expose: human,
+  expose: [...human, "link"],
   input: Schema.Struct({
     folder: Folder,
     number: Number,
@@ -418,7 +418,7 @@ const Refresh = Command.make("source-control.refresh", {
   title: "Read a pull request again",
   description: "Reads a pull request now, for its streams and threads.",
   access: "read",
-  expose: human,
+  expose: [...human, "link"],
   acceptsAutomations: true,
   input: Schema.Struct({
     folder: Folder,

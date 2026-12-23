@@ -1,0 +1,166 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { headlessDisplay, settledFrame, withApp } from "../apps/app/inspector.mjs";
+import { SCRATCH } from "./git-isolation.ts";
+import { verification } from "./verification.ts";
+
+const here = verification("linked-here");
+const there = verification("linked-there");
+const out = join(SCRATCH, "proof", here.name);
+const model = { instanceId: "scripted", model: "scripted-model" };
+const origin = (repo, env) =>
+  execFileSync(
+    "git",
+    ["-C", repo, "remote", "add", "origin", "https://github.com/example/monodrive.git"],
+    { env },
+  );
+const timing = {};
+const timed = async (name, work) => {
+  const from = performance.now();
+  const value = await work();
+  timing[name] = Math.round(performance.now() - from);
+  return value;
+};
+
+await there.verify(async () => {
+  await there.run("settings.set", { id: "machines.name", value: "studio" });
+  await there.run("settings.set", {
+    id: "machines.listen",
+    value: { enabled: true, host: "127.0.0.1", port: 0 },
+  });
+  origin(there.repo, there.env);
+  writeFileSync(join(there.repo, "only-on-studio.md"), "# There\n");
+  for (const args of [
+    ["add", "."],
+    ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "there"],
+  ])
+    execFileSync("git", ["-C", there.repo, ...args], { env: there.env });
+  await there.run("projects.add", { folder: there.repo, title: "Monodrive" });
+  const old = await there.run("threads.create", {
+    folder: there.repo,
+    title: "Benchmark startup on Linux",
+    modelSelection: model,
+    accessMode: "auto-accept-edits",
+  });
+  await here.verify(
+    async (socket) => {
+      origin(here.repo, here.env);
+      await here.run("projects.add", { folder: here.repo, title: "Monodrive" });
+      await here.run("threads.create", {
+        folder: here.repo,
+        title: "Speed up thread reads",
+        modelSelection: model,
+        accessMode: "auto-accept-edits",
+      });
+      mkdirSync(out, { recursive: true });
+      await using display = await headlessDisplay();
+      await withApp(
+        ["--kernel-socket", socket],
+        out,
+        async (call) => {
+          const elements = async () => (await call("tree")).tree.elements;
+          const wait = async (params) => {
+            try {
+              return await call("wait", { timeout: 6, ...params });
+            } catch (error) {
+              const seen = (await elements()).filter((e) => e.key || e.text);
+              writeFileSync(
+                join(out, "failure.txt"),
+                seen.map((e) => [e.key, e.text, e.label].join(" | ")).join("\n"),
+              );
+              await call("snap", { path: join(out, "failure.png") });
+              throw new Error("no " + JSON.stringify(params) + ": " + error.message, {
+                cause: error,
+              });
+            }
+          };
+          const input = (...events) => call("input", { events });
+          const tap = async (key) => {
+            await wait({ key });
+            await input({ type: "tap", key });
+          };
+          const shot = async (label) => {
+            const tree = await settledFrame(
+              call,
+              (e) => e.moving && (e.text || e.key?.startsWith("thread:")),
+            );
+            writeFileSync(join(out, label + ".json"), JSON.stringify(tree));
+            await call("snap", { path: join(out, label + ".png") });
+            await call("clock", { mode: "wall" });
+            return tree.elements.filter((e) => !e.exiting);
+          };
+          await wait({ text: "Speed up thread reads" });
+          const { link } = await there.run("machines.pair", { kind: "link", level: "full-access" });
+          await here.run("machines.link", { link, name: "studio" });
+          await timed("listed after linking", () => wait({ text: "Benchmark startup on Linux" }));
+          await shot("1-sidebar");
+
+          await tap(old.threadId);
+          await tap("composer-" + old.threadId);
+          await input({ type: "type", text: "Where is the time going?", every: 0 });
+          await tap("send");
+          const turn = await timed("send reaches the other machine", () =>
+            there.nextTurn(old.threadId),
+          );
+          assert.equal(turn.text, "Where is the time going?");
+          await there.run("scripted.text", {
+            turn: turn.turn,
+            itemId: "a",
+            text: "Mostly in the first read.",
+            completed: true,
+          });
+          await timed("answer shows here", () => wait({ text: "Mostly in the first read." }));
+          await there.run("scripted.complete", { turn: turn.turn });
+          await shot("2-remote-thread");
+
+          await tap("right-panel");
+          await tap("surface-folder");
+          await wait({ text: "only-on-studio.md" });
+          await shot("2b-files");
+          await tap("panel-new");
+          await wait({ key: "surface-folder" });
+          const offered = new Set((await elements()).map((e) => e.key));
+          assert.ok(!offered.has("surface-terminal") && !offered.has("surface-globe"));
+          await tap("right-panel");
+          await here.run("settings.set", {
+            id: "threads.sidebarGrouping",
+            value: "by-project",
+            layer: "user",
+          });
+          await wait({ text: "Projects" });
+          await shot("2d-by-project");
+          await tap("new-thread");
+          await tap("draft-machine");
+          await wait({ key: "draft-machine-studio", text: "busy" });
+          await shot("3-runs-on");
+          await tap("draft-machine-studio");
+          await tap("composer-new");
+          await input({ type: "type", text: "Profile cold start", every: 0 });
+          await tap("send");
+          const placed = await timed("new thread starts there", () => there.nextTurn());
+          assert.equal(placed.text, "Profile cold start");
+          const mine = await here.run("threads.list", {});
+          assert.ok(!JSON.stringify(mine).includes(placed.threadId), "the thread was made here");
+          await there.run("scripted.text", {
+            turn: placed.turn,
+            itemId: "b",
+            text: "Starting there.",
+            completed: true,
+          });
+          await wait({ text: "Starting there." });
+          await shot("4-placed");
+
+          await there.un("stop");
+          await timed("says it is away", () => wait({ key: "machine-away" }));
+          await shot("5-away");
+          console.log("timing", timing);
+          here.passed("Linked threads list, open, answer, start and go away in a real window");
+        },
+        display.env,
+      );
+    },
+    () => ({ timing }),
+  );
+});

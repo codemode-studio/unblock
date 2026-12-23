@@ -36,6 +36,7 @@ import type {
   LinkOutcomeUnknown,
   LinksUnavailable,
   LinkState,
+  WatchFailed,
 } from "@unblock/contracts/link";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
@@ -186,6 +187,11 @@ export class Machine extends Context.Service<
   }
 >()("unblock/sdk/Machine") {}
 
+/** An item of a stream on another machine, or why that machine is away for now. */
+export type Watched =
+  | { readonly sequence: number; readonly item: unknown }
+  | { readonly away: string };
+
 /**
  * The machines this one links to, and calls to them. Everything needs the
  * `links` capability; linking and unlinking also need a person at this machine.
@@ -194,6 +200,8 @@ export class Links extends Context.Service<
   Links,
   {
     readonly list: Effect.Effect<ReadonlyArray<LinkState>, MachineNotAllowed | LinksUnavailable>;
+    /** The links once, then again after each change to them. */
+    readonly changes: Stream.Stream<ReadonlyArray<LinkState>, MachineNotAllowed | LinksUnavailable>;
     /** Checks saved links with an authenticated handshake, without sending a command. */
     readonly refresh?: (
       by: Caller,
@@ -239,7 +247,29 @@ export class Links extends Context.Service<
       | AnswerTooLarge
     >;
     /**
-     * Removes the link here, ends its calls in flight, and asks the other machine to forget it.
+     * Follows one stream on the machine linked as `name`, as `caller` at no more than its level
+     * there, resuming after `after`. While that machine is away it says so once and keeps
+     * trying, then starts again from a snapshot, so it ends only when the stream or the link does.
+     */
+    readonly watch: (
+      name: string,
+      options: {
+        readonly stream: string;
+        readonly input: unknown;
+        readonly after?: number | undefined;
+        readonly caller: Caller;
+      },
+    ) => Stream.Stream<
+      Watched,
+      | MachineNotAllowed
+      | LinksUnavailable
+      | LinkNotFound
+      | LinkChainRefused
+      | CallNotSent
+      | WatchFailed
+    >;
+    /**
+     * Removes the link here, ends its calls and streams in flight, and asks the other machine to forget it.
      * With `retryUntil`, a machine that didn't answer is asked again until then.
      */
     readonly unlink: (

@@ -66,6 +66,8 @@ export class CommandInputInvalid extends Schema.TaggedError<CommandInputInvalid>
 export class CommandFailed extends Schema.TaggedError<CommandFailed>()("CommandFailed", {
   id: Schema.String,
   reason: Schema.String,
+  /** The command went to another machine and its answer was lost, so it may have run there. */
+  mayHaveRun: Schema.optional(Schema.Literal(true)),
 }) {
   override get message() {
     return invokeFailures.CommandFailed(this);

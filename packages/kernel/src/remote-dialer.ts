@@ -2,10 +2,12 @@ import type { Caller } from "@unblock/contracts/caller";
 import type { CommandError } from "@unblock/contracts/command";
 import type { ConnectionBusy, KernelStopping } from "@unblock/contracts/kernel";
 import { type MachineId, type Open, RefusalReason, type Reply } from "@unblock/contracts/machine";
+import type { StreamError, StreamItem, StreamSubscription } from "@unblock/contracts/stream";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import type * as Stream from "effect/Stream";
 
 /** What the other kernel's key must be: a link's saved key, or the one a code names. */
 export type Pin =
@@ -16,6 +18,8 @@ export type Accepted = Extract<Reply, { readonly _tag: "Accepted" }>;
 
 /** The most one answer line may take, newline aside. */
 export const ANSWER_LIMIT = 4 * 1024 * 1024;
+/** The most one line of a stream may take: a conversation's snapshot comes as one. */
+export const STREAM_LINE_LIMIT = 16 * 1024 * 1024;
 
 /** The connection ended after the request was written, so the command may have run. */
 export class DialLost extends Schema.TaggedError<DialLost>()("DialLost", {
@@ -26,13 +30,13 @@ export class DialLost extends Schema.TaggedError<DialLost>()("DialLost", {
   }
 }
 
-/** The answer was longer than `ANSWER_LIMIT`, so the connection was cut: the command ran. */
+/** The answer was longer than the connection's limit, so it was cut: the command ran. */
 export class DialAnswerTooLarge extends Schema.TaggedError<DialAnswerTooLarge>()(
   "DialAnswerTooLarge",
   { url: Schema.String },
 ) {
   override get message() {
-    return `The answer from ${this.url} was over 4 MiB.`;
+    return `The answer from ${this.url} was too large.`;
   }
 }
 
@@ -71,6 +75,14 @@ export interface Dialed {
     unknown,
     CommandError | ConnectionBusy | KernelStopping | DialLost | DialAnswerTooLarge
   >;
+  /** Follows one stream there until it ends or the connection does. */
+  readonly subscribe: (
+    subscription: Omit<StreamSubscription, "caller">,
+    caller: Caller,
+  ) => Stream.Stream<
+    StreamItem,
+    StreamError | ConnectionBusy | KernelStopping | DialLost | DialAnswerTooLarge
+  >;
 }
 
 /**
@@ -89,6 +101,8 @@ export class RemoteDialer extends Context.Service<
       readonly urls: ReadonlyArray<string>;
       readonly pin: Pin;
       readonly open: Open;
+      /** The most one line may take; `ANSWER_LIMIT` when left out. */
+      readonly lineLimit?: number;
     }) => Effect.Effect<Dialed, DialFailed, Scope.Scope>;
     /**
      * Asks the kernel with key `id`, at the first of `urls` that answers, to unpair this machine,

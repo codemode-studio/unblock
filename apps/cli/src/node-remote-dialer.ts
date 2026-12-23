@@ -4,6 +4,7 @@ import { RemoteDialer } from "@unblock/kernel";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 
 import type { KeyPair } from "./identity.ts";
 import * as Remote from "./remote.ts";
@@ -50,11 +51,11 @@ const elsewhere = (error: Failure) => error._tag === "CantReach" || error._tag =
 /**
  * Dials other kernels with this kernel's `key`: `Remote.connect` at each
  * address, moving past one that can't be reached or where another machine
- * answers, with every answer line cut at `ANSWER_LIMIT`.
+ * answers, with every answer line cut at `lineLimit`.
  */
 export const layer = (key: KeyPair) =>
   Layer.succeed(RemoteDialer.RemoteDialer, {
-    dial: ({ urls, pin, open }) =>
+    dial: ({ urls, pin, open, lineLimit = ANSWER_LIMIT }) =>
       Effect.gen(function* () {
         let openingAt: string | undefined;
         const found = yield* Remote.firstOf(
@@ -69,7 +70,7 @@ export const layer = (key: KeyPair) =>
                 return open;
               },
               ...turn,
-              answerLimit: ANSWER_LIMIT,
+              answerLimit: lineLimit,
             }),
           elsewhere,
         ).pipe(
@@ -98,6 +99,7 @@ export const layer = (key: KeyPair) =>
         }
         const { url, value } = found;
         const client = Context.get(value.client, KernelClient.KernelClient);
+        const lost = () => (value.cut() ? new DialAnswerTooLarge({ url }) : new DialLost({ url }));
         return {
           machine: value.kernel,
           accepted: value.accepted,
@@ -108,10 +110,13 @@ export const layer = (key: KeyPair) =>
           ),
           invoke: (id, input, caller) =>
             client["command.invoke"]({ id, input, caller }).pipe(
-              Effect.catchTag("RpcClientError", () =>
-                Effect.fail(value.cut() ? new DialAnswerTooLarge({ url }) : new DialLost({ url })),
-              ),
+              Effect.catchTag("RpcClientError", () => Effect.fail(lost())),
               Effect.catchTag("CredentialInvalid", () => Effect.fail(new DialLost({ url }))),
+            ),
+          subscribe: (subscription, caller) =>
+            client["stream.subscribe"]({ ...subscription, caller }).pipe(
+              Stream.catchTag("RpcClientError", () => Stream.fail(lost())),
+              Stream.catchTag("CredentialInvalid", () => Stream.fail(new DialLost({ url }))),
             ),
         };
       }),

@@ -330,7 +330,7 @@ function options(thread, invoke, find, panelSearch, autoSettle, canDelete, delet
       "handoff",
       "handoff",
       "Continue on another machine",
-      thread.working || waitsOnYou(thread) || (!invoke && thread.move)
+      thread.working || waitsOnYou(thread) || thread.machine || (!invoke && thread.move)
         ? undefined
         : invoke
           ? run(() => ctrl.onHandoff())

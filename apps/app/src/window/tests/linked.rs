@@ -1,0 +1,282 @@
+use super::*;
+
+/// The draft window with the linked machine `studio` running, and the stream of its sidebar.
+fn linked() -> (Runtime<Window>, Receiver<Value>, String) {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect_thread(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+    );
+    let mut calls: Vec<Value> = rx.try_iter().collect();
+    let settings = calls
+        .iter()
+        .find(|f| f["params"]["id"] == "settings.changes")
+        .expect("watch settings")
+        .clone();
+    deliver(
+        &mut rt,
+        settings["id"].as_str().unwrap(),
+        json!({"_tag":"Snapshot","settings":[]}),
+    );
+    calls.extend(rx.try_iter());
+    let extensions = calls
+        .iter()
+        .find(|f| f["method"] == "extension.watch")
+        .expect("watch extensions")
+        .clone();
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":extensions["id"],"chunk":true,"result":[
+            {"_tag":"Snapshot","extensions":[
+                {"id":"threads","state":"active"},{"id":"machines","state":"active"}
+            ]}
+        ]})),
+    );
+    calls.extend(rx.try_iter());
+    for call in calls {
+        if call["params"]["id"] == "projects.list" {
+            reply(
+                &mut rt,
+                &call,
+                json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}]}),
+            );
+        } else if call["params"]["id"] == "machines.linked" {
+            deliver(
+                &mut rt,
+                call["id"].as_str().unwrap(),
+                json!({"links":[
+                    {"name":"studio","label":"Studio","level":"full-access","ended":false},
+                    {"name":"gone","label":"Gone","level":"full-access","ended":true}
+                ]}),
+            );
+        }
+    }
+    let follow = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "machines.watch")
+        .expect("follow the linked machine's threads");
+    assert_eq!(
+        follow["params"]["input"],
+        json!({"machine":"studio","stream":"threads.sidebar","input":{}})
+    );
+    let id = follow["id"].as_str().unwrap().to_owned();
+    deliver(
+        &mut rt,
+        &id,
+        json!({"item":{"kind":"snapshot","projects":[
+            {"id":"p","title":"Project","workspaceRoot":"/there/repo"}
+        ],"rows":[
+            {"threadId":"far","projectId":"p","title":"Far away","section":"active","orderKey":"b",
+             "updatedAt":"2026-12-15T10:10:00Z","providerInstanceId":"scripted",
+             "modelSelection":{"instanceId":"scripted","model":"scripted-model"}}
+        ],"olderSettled":[]}}),
+    );
+    rt.frame(0.5);
+    (rt, rx, id)
+}
+
+fn there(rx: &Receiver<Value>, command: &str) -> Value {
+    let calls: Vec<Value> = rx.try_iter().collect();
+    calls
+        .iter()
+        .find(|f| {
+            f["params"]["input"]["command"] == command || f["params"]["input"]["stream"] == command
+        })
+        .unwrap_or_else(|| panic!("{command} went nowhere near studio: {calls:?}"))
+        .clone()
+}
+
+/// Opens the thread on `studio` with one message in it, returning its stream.
+fn open_far(rt: &mut Runtime<Window>, rx: &Receiver<Value>) -> String {
+    rt.click("far");
+    rt.frame(0.3);
+    let opened = there(rx, "threads.thread");
+    assert_eq!(opened["params"]["id"], "machines.watch");
+    assert_eq!(opened["params"]["input"]["machine"], "studio");
+    assert_eq!(opened["params"]["input"]["input"]["threadId"], "far");
+    let stream = opened["id"].as_str().unwrap().to_owned();
+    deliver(
+        rt,
+        &stream,
+        json!({"item":{"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[{"item":{
+            "id":"a","type":"assistant_message","text":"Hello from the studio","messageId":"m"
+        }}]}}}),
+    );
+    stream
+}
+
+#[test]
+fn threads_of_a_linked_machine_are_listed_and_everything_they_ask_goes_there() {
+    let (mut rt, rx, sidebar) = linked();
+    assert!(rt.find("t").is_some() && rt.find("far").is_some());
+
+    let stream = open_far(&mut rt, &rx);
+    let stream = stream.as_str();
+    assert!(shows(&rt, "Hello from the studio"));
+
+    rt.click("composer-far");
+    rt.paste("Go on");
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.2);
+    let send = there(&rx, "threads.send");
+    assert_eq!(send["params"]["id"], "machines.call");
+    assert_eq!(send["params"]["input"]["machine"], "studio");
+    assert_eq!(send["params"]["input"]["input"]["threadId"], "far");
+    assert_eq!(send["params"]["input"]["input"]["text"], "Go on");
+    reply(
+        &mut rt,
+        &send,
+        json!({"machine":"key","output":{"delivery":"started","runId":"r","messageId":"n"}}),
+    );
+
+    chord(&mut rt, 'k', rune::Mods::default());
+    let listing = rx
+        .try_iter()
+        .find(|f| f["method"] == "command.list")
+        .expect("list kernel commands");
+    reply(&mut rt, &listing, json!([]));
+    rt.frame(0.3);
+    assert!(
+        rt.find("palette-threads.handoff").is_none() && rt.find("palette-panel.browser").is_none()
+    );
+    rt.paste("Pin thread");
+    rt.frame(0.3);
+    rt.click("palette-threads.pin");
+    rt.frame(0.2);
+    let pin = there(&rx, "threads.pin");
+    assert_eq!(pin["params"]["id"], "machines.call");
+    assert_eq!(pin["params"]["input"]["machine"], "studio");
+    reply(&mut rt, &pin, json!({"machine":"key","output":{}}));
+    rt.frame(0.3);
+
+    deliver(&mut rt, stream, json!({"away":"The connection ended."}));
+    assert!(shows(
+        &rt,
+        "studio isn’t answering. This thread continues when it does."
+    ));
+    assert!(shows(&rt, "Hello from the studio"));
+    deliver(&mut rt, stream, json!({"item":{"kind":"synchronized"}}));
+    assert!(rt.find("machine-away").is_none());
+
+    rt.click("t");
+    rt.frame(0.3);
+    let _ = rx.try_iter().count();
+    deliver(
+        &mut rt,
+        &sidebar,
+        json!({"item":{"kind":"row.removed","threadId":"far"}}),
+    );
+    rt.frame(0.5);
+    assert!(rt.find("far").is_none() && rt.find("t").is_some());
+}
+
+#[test]
+fn a_file_attached_to_a_thread_elsewhere_is_uploaded_there() {
+    let (mut rt, rx, _) = linked();
+    open_far(&mut rt, &rx);
+    let _ = rx.try_iter().count();
+    let (wake, ready) = channel();
+    rt.update(|s, _| {
+        s.rows.script.set_waker(std::sync::Arc::new(move || {
+            let _ = wake.send(());
+        }))
+    });
+    rt.click("attach");
+    rt.frame(0.1);
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/brands/github.svg");
+    rt.resolve_file_dialog_files(Some(vec![file.parent().unwrap().into(), file.clone()]))
+        .unwrap();
+    rt.frame(0.1);
+    let begin = loop {
+        if let Ok(request) = rx.try_recv() {
+            break request;
+        }
+        ready
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .expect("the file worker did not wake Rune");
+        rt.frame(0.1);
+    };
+    assert_eq!(
+        begin["params"]["input"]["command"],
+        "threads.attachmentBegin"
+    );
+    assert_eq!(begin["params"]["input"]["machine"], "studio");
+}
+
+#[test]
+fn a_new_thread_starts_on_the_machine_picked_under_the_composer() {
+    let (mut rt, rx, _) = linked();
+    rt.click("new-thread");
+    rt.frame(0.5);
+    for call in rx.try_iter().collect::<Vec<_>>() {
+        if call["params"]["id"] == "projects.list" {
+            reply(
+                &mut rt,
+                &call,
+                json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo",
+                    "defaultModelSelection":{"instanceId":"agent","model":"demo"}}]}),
+            );
+        }
+    }
+    assert_eq!(
+        element(&rt, "draft-machine").label.as_deref(),
+        Some("This machine")
+    );
+    rt.click("draft-machine");
+    rt.frame(0.3);
+    let look = rx.try_recv().expect("ask where it could run");
+    assert_eq!(look["params"]["id"], "threads.placeOptions");
+    assert_eq!(look["params"]["input"]["folder"], "/repo");
+    let height = rect(&rt, "draft-machine-menu")[3];
+    reply(
+        &mut rt,
+        &look,
+        json!({"auto":"studio","candidates":[
+            {"machine":"here","label":"PC","weight":"normal","eligible":true,"reason":"3 of 16 busy"},
+            {"machine":"studio","label":"Studio","weight":"chosen","eligible":true,"reason":"1 of 8 busy"}
+        ]}),
+    );
+    assert!(shows(&rt, "1 of 8 busy") && shows(&rt, "3 of 16 busy"));
+    assert_eq!(rect(&rt, "draft-machine-menu")[3], height);
+    rt.click("draft-machine-studio");
+    rt.frame(0.3);
+    assert_eq!(
+        element(&rt, "draft-machine").label.as_deref(),
+        Some("studio")
+    );
+
+    rt.click("composer-new");
+    rt.paste("Build it there");
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.2);
+    let place = rx.try_recv().expect("place the thread");
+    assert_eq!(place["params"]["id"], "threads.place");
+    assert_eq!(place["params"]["input"]["machine"], "studio");
+    receive(&mut rt, interrupted_there(&place));
+    rt.frame(0.1);
+    let again = rx.try_recv().expect("a lost answer asks again");
+    assert_eq!(
+        again["params"], place["params"],
+        "the same request, so one thread"
+    );
+    reply(
+        &mut rt,
+        &again,
+        json!({"threadId":"made","machine":"studio","reason":"chosen by name"}),
+    );
+    rt.frame(0.3);
+    let send = there(&rx, "threads.send");
+    assert_eq!(send["params"]["input"]["machine"], "studio");
+    assert_eq!(send["params"]["input"]["input"]["threadId"], "made");
+    assert_eq!(send["params"]["input"]["input"]["text"], "Build it there");
+}
+
+fn interrupted_there(call: &Value) -> Data {
+    Data::from_json(
+        &json!({"id":call["id"],"error":{"_tag":"Cause","data":[{"_tag":"Fail","error":{
+            "_tag":"CommandFailed","id":"threads.place","reason":"studio stopped answering","mayHaveRun":true
+        }}]}}),
+    )
+}

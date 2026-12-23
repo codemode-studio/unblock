@@ -143,6 +143,7 @@ const explain = (machine: string) => (error: { readonly _tag: string; readonly m
   error._tag === "CallOutcomeUnknown"
     ? new Command.Failure({
         reason: `${machine} stopped answering after the thread was sent, so it may have started there. Run this again with the same requestId: it asks ${machine} again and never starts the thread anywhere else.`,
+        mayHaveRun: true,
       })
     : error instanceof Command.Failure
       ? error

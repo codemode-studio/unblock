@@ -192,7 +192,8 @@ module.exports = function createPalette({
       const project = !thread.noProject
         ? (ctx.projects?.get(thread.projectId) ?? ctx.projectById.get(thread.projectId))
         : null;
-      if (!thread.noProject && thread.projectId) values.projectId = thread.projectId;
+      if (!thread.noProject && !thread.machine && thread.projectId)
+        values.projectId = thread.projectId;
       const folder = thread.worktreePath ?? project?.workspaceRoot;
       if (folder) {
         values.folder = folder;
@@ -220,9 +221,11 @@ module.exports = function createPalette({
     state.revision++;
   }
 
+  /** Runs a command, on the machine of the open thread when it is about that thread or its folder. */
   function invokeKernel(id, input) {
     state.error = null;
-    state.runKey = invoke(id, input);
+    const about = input.threadId ?? input.folder ?? input.cwd;
+    state.runKey = invoke(id, input, undefined, about && ctx.activeThread?.machine);
   }
 
   function search(text) {

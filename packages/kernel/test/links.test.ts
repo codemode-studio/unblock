@@ -26,6 +26,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import type * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, it } from "vite-plus/test";
@@ -104,6 +105,7 @@ class FakeDialer {
           Effect.sync(() => this.invoked.push({ id, input, caller })),
           invoke(id, input, caller),
         ),
+      subscribe: () => Stream.never,
     };
   }
 

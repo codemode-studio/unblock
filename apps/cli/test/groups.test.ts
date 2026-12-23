@@ -407,7 +407,7 @@ describe("thread groups and tags", () => {
         mixedNames: ["Mixed", "Mixed"],
         linkOwn: "Linked",
         linkOther: expect.stringContaining("wasn't started through bot-box's link"),
-        linkEdit: expect.stringContaining("not available to agents"),
+        linkEdit: expect.stringContaining("wasn't started through bot-box's link"),
         otherGroup: "Elsewhere",
       });
     },

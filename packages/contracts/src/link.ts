@@ -172,6 +172,17 @@ export class CallFailed extends Schema.TaggedError<CallFailed>()("CallFailed", {
   }
 }
 
+/** A stream on another machine that can't go on: it isn't there, isn't allowed or ended. */
+export class WatchFailed extends Schema.TaggedError<WatchFailed>()("WatchFailed", {
+  machine: Schema.String,
+  stream: Schema.String,
+  detail: Schema.String,
+}) {
+  override get message() {
+    return `${this.stream} on ${this.machine} stopped: ${this.detail}`;
+  }
+}
+
 /** A link code was sent and the answer was lost: the other machine may hold the link. */
 export class LinkOutcomeUnknown extends Schema.TaggedError<LinkOutcomeUnknown>()(
   "LinkOutcomeUnknown",

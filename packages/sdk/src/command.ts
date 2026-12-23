@@ -65,6 +65,8 @@ export const readOnlyTools = Effect.map(ExtensionPoint.descriptors(point), (all)
 
 export class Failure extends Schema.TaggedError<Failure>()("CommandFailure", {
   reason: Schema.String,
+  /** The work went to another machine and its answer was lost, so it may have run there. */
+  mayHaveRun: Schema.optional(Schema.Literal(true)),
 }) {
   override get message() {
     return this.reason;
@@ -188,7 +190,13 @@ export const handle = Effect.fnUntraced(function* <Input, Output, R>(
             }),
             Effect.provideContext(services),
             Effect.catchTag("CommandFailure", (failure) =>
-              Effect.fail(new CommandFailed({ id, reason: failure.reason })),
+              Effect.fail(
+                new CommandFailed({
+                  id,
+                  reason: failure.reason,
+                  ...(failure.mayHaveRun === undefined ? {} : { mayHaveRun: true }),
+                }),
+              ),
             ),
             Effect.catchDefect((defect) =>
               Effect.fail(new CommandFailed({ id, reason: `it crashed: ${String(defect)}` })),

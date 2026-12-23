@@ -7,6 +7,7 @@ import {
   approvesShell,
   type Caller,
   fenced,
+  linkConnection,
   type LinkOrigin,
   mayGrant,
 } from "@unblock/contracts/caller";
@@ -544,7 +545,7 @@ const Exists = Command.make("threads.exists", {
   title: "Check whether a thread exists",
   description: "Includes threads outside the current sidebar page and archived threads.",
   access: "read",
-  expose: ["palette", "cli"],
+  expose: ["palette", "cli", "link"],
   input: Schema.Struct({ threadId: ThreadId }),
   output: Schema.Struct({ exists: Schema.Boolean }),
 });
@@ -554,7 +555,7 @@ const Get = Command.make("threads.get", {
   description:
     "The thread's detail snapshot with its latest history, as the threads.thread stream starts; threads.read is the form that fits an agent's context.",
   access: "read",
-  expose: ["palette", "cli"],
+  expose: ["palette", "cli", "link"],
   acceptsLinks: true,
   input: Schema.Struct({ threadId: ThreadId }),
   output: Schema.Struct({
@@ -592,10 +593,14 @@ const digest = (...parts: ReadonlyArray<string>) =>
 const storedMessageId = (threadId: ThreadId, clientId: string) =>
   MessageId.make(`sent:${digest(threadId, clientId)}`);
 
+/** The person at a machine linked at full access: the link says when it calls for an agent. */
+export const linkedPerson = (caller: Caller) =>
+  linkConnection(caller) && caller.level === "full-access";
+
 export const provenance = (caller: Caller) =>
-  caller.who === "agent"
+  caller.who === "agent" && !linkedPerson(caller)
     ? ({ createdBy: "agent", creationSource: "mcp" } as const)
-    : caller.who === undefined || caller.who === "person"
+    : caller.who === undefined || caller.who === "person" || linkedPerson(caller)
       ? ({ createdBy: "user", creationSource: "web" } as const)
       : ({ createdBy: "system", creationSource: "server" } as const);
 

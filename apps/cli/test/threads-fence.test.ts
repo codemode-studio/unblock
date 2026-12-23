@@ -252,6 +252,8 @@ const readOnly = (id: string, needs: string) =>
 const needsAuto = (id: string) => `${id} needs the auto level; this caller has auto-accept-edits.`;
 const onlyLists = (id: string) =>
   `${id} failed: A thread's agent cannot change or refresh the inbox. Use inbox_list to read this project's items.`;
+const READ_STATE =
+  "Only the person using Unblock marks a thread read or unread; an agent reading a thread leaves its unread state as it is.";
 const fence = (threadId: string) =>
   `Thread ${threadId} wasn't started through monodrive's link, so work from that link can't change it.`;
 
@@ -1073,8 +1075,8 @@ describe("work from a link", () => {
           setAutoSettle: fence(other),
           setLimitRecovery: fence(other),
           rename: fence(other),
-          visit: "threads.visit is not available to agents.",
-          markUnread: "threads.markUnread is not available to agents.",
+          visit: READ_STATE,
+          markUnread: READ_STATE,
           delete: needsAuto("threads.delete"),
           editQueued: fence(other),
           moveQueued: fence(other),

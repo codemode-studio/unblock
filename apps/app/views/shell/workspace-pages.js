@@ -1,3 +1,4 @@
+const remote = require("./remote");
 const rpc = require("./rpc");
 const onlyPage = require("@unblock/onlyPage");
 const inboxView = require("./inbox");
@@ -460,14 +461,14 @@ function updatesFrame(frame) {
   return true;
 }
 
-function request(method, params, space) {
+function request(method, params, space, machine) {
   const key = "pages:" + ++serial;
-  outgoing.push({ id: key, method, params, ...(space ? { space } : {}) });
+  outgoing.push(remote.to(machine, { id: key, method, params, ...(space ? { space } : {}) }));
   return key;
 }
 
-function invoke(id, input, space) {
-  return request("command.invoke", { id, input }, space);
+function invoke(id, input, space, machine) {
+  return request("command.invoke", { id, input }, space, machine);
 }
 
 function close(result) {
@@ -730,7 +731,7 @@ function contextActions(runCommand, openSubmenu) {
         },
       });
     }
-    if (enabled("machines")) {
+    if (enabled("machines") && !thread.machine) {
       actions.push({
         id: "threads.handoff",
         title: "Move thread to another machine",
@@ -763,7 +764,7 @@ function contextActions(runCommand, openSubmenu) {
           ctx.openPanel("gallery");
         },
       });
-      if (enabled("browser")) {
+      if (enabled("browser") && !thread.machine) {
         actions.push({
           id: "panel.browser",
           title: "Open browser",
@@ -797,7 +798,8 @@ function contextActions(runCommand, openSubmenu) {
         });
       }
     }
-    const scripts = enabled("terminal") && ctx.openPanel ? (project?.scripts ?? []) : [];
+    const scripts =
+      enabled("terminal") && ctx.openPanel && !thread.machine ? (project?.scripts ?? []) : [];
     if (scripts.length) {
       const runScript = (script) => {
         close();
@@ -840,7 +842,7 @@ function contextActions(runCommand, openSubmenu) {
         });
       }
     }
-    if (project) {
+    if (project && !project.machine) {
       actions.push({
         id: "project.settings",
         title: "Project settings: " + project.title,

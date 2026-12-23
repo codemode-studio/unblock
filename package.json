@@ -18,6 +18,7 @@
     "verify:persistent": "node scripts/verify-persistent.mjs",
     "verify:desktop": "node scripts/verify-desktop.mjs",
     "verify:inbox": "node scripts/verify-inbox.ts",
+    "verify:linked": "node scripts/verify-linked.mjs",
     "scratch": "node scripts/scratch.ts",
     "stable": "node scripts/stable.ts",
     "bench": "node scripts/bench/main.ts"

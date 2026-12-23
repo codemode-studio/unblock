@@ -1,3 +1,4 @@
+const remote = require("./remote");
 const rpc = require("./rpc");
 const { button, col, feedback, keymap, motion, noProject, emptyState } = require("./view");
 const timeline = require("./thread");
@@ -77,6 +78,7 @@ const QUEUE_COMMANDS = new Set([
   "threads.startQueued",
   "threads.steerQueued",
 ]);
+const STARTS = new Set(["threads.create", "threads.place"]);
 const pendings = new Map();
 let awaitingRun;
 let activeBot;
@@ -114,10 +116,43 @@ const presetCalls = new Map();
 let pendingPresets = null;
 let seenModelPresets = null;
 
-function call(method, id, input, after) {
+/** The machine each thread that isn't on this one runs on. */
+const placed = new Map();
+/** Threads whose machine can't be reached for now, with why. */
+const away = new Map();
+/** The agents of each linked machine a thread was opened on. */
+const catalogs = new Map();
+let placing = null;
+
+function call(method, id, input, after, target = placed.get(input?.threadId)) {
   const key = String(++serial);
-  outgoing.push({ id: key, method, params: { id, input, ...(after != null && { after }) } });
+  outgoing.push(
+    remote.to(target, {
+      id: key,
+      method,
+      params: { id, input, ...(after != null && { after }) },
+    }),
+  );
   return key;
+}
+
+/** `call` for what belongs to `threadId` but names a folder or a file instead. */
+function callFor(threadId) {
+  const target = placed.get(threadId);
+  return target ? (method, id, input, after) => call(method, id, input, after, target) : call;
+}
+
+/** The agents where `threadId` runs. */
+function agentsOf(threadId) {
+  const target = placed.get(threadId);
+  if (!target) return providers;
+  let known = catalogs.get(target);
+  if (!known) {
+    known = { providers: [] };
+    known.key = call("command.invoke", "threads.providers", {}, undefined, target);
+    catalogs.set(target, known);
+  }
+  return known.providers;
 }
 
 function command(id, input, text, rollback) {
@@ -309,7 +344,7 @@ function startingAgent() {
     selectedThread?.modelSelection ??
     (created?.threadId === threadId ? created.modelSelection : null);
   const id = working?.providerInstanceId ?? selection?.instanceId;
-  const provider = providers.find((each) => each.id === id);
+  const provider = agentsOf(threadId).find((each) => each.id === id);
   if (!provider) return null;
   let opened;
   for (const each of providerSessions.values()) if (each.providerInstanceId === id) opened = each;
@@ -516,6 +551,7 @@ function recover(submission, reason, interrupted) {
     reason,
     groupId: threadId === "new" ? created?.input.groupId : undefined,
     clientId: interrupted ? clientId : null,
+    checkOnReconnect: !!preview && placed.has(threadId),
     preview,
     reattach: interrupted ? files?.map((file) => file.name) : undefined,
     reply,
@@ -722,12 +758,12 @@ function resend(send) {
 
 function reconnected() {
   for (const [threadId, send] of recoveries) {
-    if (!send.checkOnReconnect) continue;
+    if (!send.checkOnReconnect || away.has(threadId)) continue;
     send.checkOnReconnect = false;
     send.key = call("command.invoke", "threads.checkSend", { threadId, messageId: send.clientId });
   }
   for (const send of overtaken) {
-    if (!send.checkOnReconnect) continue;
+    if (!send.checkOnReconnect || away.has(send.threadId)) continue;
     send.checkOnReconnect = false;
     const { threadId, clientId: messageId } = send;
     send.key = call("command.invoke", "threads.checkSend", { threadId, messageId });
@@ -795,7 +831,7 @@ function submit(threadId, text, primary, reply) {
     submission.draftVersion = activeDraft;
     submission.draftId = key;
     submission.choiceKey = created.choiceKey;
-    command("threads.create", created.input, text);
+    command(created.input.machine ? "threads.place" : "threads.create", created.input, text);
   } else {
     sendSubmitted(submission, queued);
   }
@@ -808,7 +844,10 @@ function loadDiff(state) {
   state.error = null;
   state.git = null;
   state.rest = null;
-  state.key = call("command.invoke", "git.diff", { folder: state.folder, baseRef: state.baseRef });
+  state.key = callFor(state.threadId)("command.invoke", "git.diff", {
+    folder: state.folder,
+    baseRef: state.baseRef,
+  });
   state.turnKey =
     state.turn == null
       ? null
@@ -824,7 +863,7 @@ function loadRest(state) {
   state.rest = {
     source,
     files,
-    key: call("command.invoke", "git.diff", {
+    key: callFor(state.threadId)("command.invoke", "git.diff", {
       folder: state.folder,
       ...(baseRef && { baseRef }),
       ...(source.mergeBase && { mergeBase: source.mergeBase }),
@@ -1012,9 +1051,12 @@ function gallery(input) {
       const tab = { kind: "code", id, path: entry.path.slice(slash + 1) };
       const cwd = entry.path.slice(0, slash) || "/";
       if (reader?.id !== id)
-        reader = Object.assign(checkout({ threadId: input.threadId, cwd, tab }, call), {
-          gallery: true,
-        });
+        reader = Object.assign(
+          checkout({ threadId: input.threadId, cwd, tab }, callFor(input.threadId)),
+          {
+            gallery: true,
+          },
+        );
       return reader.render({ ...input, ...size, tab, cwd, bare: true }, () => {});
     },
   });
@@ -1078,7 +1120,7 @@ function panel(view, input) {
     comparison = null;
     reader = null;
     if (input.tab.kind === "issue") {
-      issue ??= issueView.session(input, call, interrupt);
+      issue ??= issueView.session(input, callFor(threadId), interrupt);
       const canBuild =
         Array.isArray(input.projects) &&
         input.projects.length > 0 &&
@@ -1096,7 +1138,7 @@ function panel(view, input) {
       ]);
     }
     if (linked?.threadId !== threadId) {
-      linked = linkedView.session({ threadId, cwd: folder }, call, open);
+      linked = linkedView.session({ threadId, cwd: folder }, callFor(threadId), open);
     }
     return motion({ w: "full", grow: 1, minH: 0 }, [linked.render({ ...input, thread })]);
   }
@@ -1123,7 +1165,7 @@ function panel(view, input) {
       terminal.tabId !== input.tab.id
     ) {
       terminal?.detach();
-      terminal = session(input, call, interrupt, open);
+      terminal = session(input, callFor(threadId), interrupt, open);
     }
     return terminal.render(input);
   }
@@ -1142,7 +1184,7 @@ function panel(view, input) {
       pullRequest.projectId !== input.tab.link?.projectId
     ) {
       pullRequest?.detach();
-      pullRequest = pullRequestSession(input, call, interrupt);
+      pullRequest = pullRequestSession(input, callFor(threadId), interrupt);
     }
     return motion({ w: "full", grow: 1, minH: 0 }, [
       pullRequest.render({ ...input, thread, comments: timeline.comments(threadId) }, open),
@@ -1155,7 +1197,7 @@ function panel(view, input) {
   if (input.tab.kind !== "diff") {
     comparison = null;
     if (reader?.threadId !== threadId || reader.cwd !== folder || reader.id !== input.tab.id)
-      reader = checkout(input, call);
+      reader = checkout(input, callFor(threadId));
     return motion({ w: "full", grow: 1, minH: 0 }, [reader.render(input, open)]);
   }
   reader = null;
@@ -1345,7 +1387,7 @@ function found(frame) {
 function refreshDetails() {
   if (!details?.folder || details.noProject || details.gitKey) return;
   details.gitError = null;
-  details.gitKey = call("command.invoke", "git.refresh", {
+  details.gitKey = callFor(details.threadId)("command.invoke", "git.refresh", {
     folder: details.folder,
     omitFiles: true,
   });
@@ -1434,7 +1476,25 @@ function checkedDeletion(frame) {
   deletion = parseDeletion(deletion, frame);
 }
 
-function receive(frame) {
+function receive(answer) {
+  const frame = remote.from(answer);
+  if (frame.id === stream && frame.chunk && "away" in frame) {
+    if (frame.away === null) away.delete(active);
+    else away.set(active, frame.away);
+    if (!frame.result.length) return;
+  }
+  for (const known of catalogs.values()) {
+    if (!known.key || known.key !== frame.id) continue;
+    known.key = null;
+    if (!frame.error) known.providers = namedAgents(frame.result.providers);
+    return { providersUpdated: true };
+  }
+  if (placing?.key && placing.key === frame.id) {
+    placing.key = null;
+    if (frame.error) placing.error = rpc.reason(frame.error, "Couldn’t read the linked machines.");
+    else Object.assign(placing, frame.result);
+    return;
+  }
   const settled = !frame.chunk && overtaken.find((send) => send.key && send.key === frame.id);
   if (settled) return settleOvertaken(settled, frame);
   if (!frame.chunk && recoveries.size) {
@@ -1698,7 +1758,9 @@ function receive(frame) {
   } else {
     const owner = [...pendings.keys()].find((each) => pendings.get(each).key === frame.id);
     if (owner === undefined) return;
-    const { id, text, model, rollback } = pendings.get(owner);
+    const pending = pendings.get(owner);
+    const { id, text, model, rollback } = pending;
+    if (id === "threads.place" && rpc.interrupted(frame.error) && retryLater(pending)) return;
     pendings.delete(owner);
     const submission = submissions.get(owner);
     if (frame.error) {
@@ -1706,9 +1768,9 @@ function receive(frame) {
       const reason = interrupted
         ? unknownOutcome
         : rpc.reason(frame.error, "Command failed. Check the thread before trying again.");
-      if (id === "threads.create" || id === "threads.send") {
+      if (STARTS.has(id) || id === "threads.send") {
         const restore = recover(submission, reason, interrupted);
-        if (id === "threads.create") created = null;
+        if (STARTS.has(id)) created = null;
         return restore;
       }
       if (id === "threads.rollback" && rollbackDialog?.threadId === owner) {
@@ -1744,8 +1806,12 @@ function receive(frame) {
     } else if (id === "threads.setModel") {
       if (active === owner && modelChoice && !sameModel(modelChoice, model))
         chooseModel(modelChoice);
-    } else if (id === "threads.create") {
-      const { threadId } = frame.result;
+    } else if (STARTS.has(id)) {
+      const { threadId, machine: chosen } = frame.result;
+      if (chosen && chosen !== "here") {
+        placed.set(threadId, chosen);
+        timeline.patch(threadId, { placed: chosen });
+      }
       const source = submission.draftId;
       const choiceKey = submission.choiceKey;
       recoveries.delete(source);
@@ -1762,6 +1828,10 @@ function receive(frame) {
     } else if (id === "threads.fork") {
       const forkedId = frame.result?.threadId;
       if (forkedId && (!active || active === owner)) {
+        if (placed.has(owner)) {
+          placed.set(forkedId, placed.get(owner));
+          timeline.patch(forkedId, { placed: placed.get(owner) });
+        }
         timeline.patch(owner, { openThread: forkedId });
       }
     } else if (id === "threads.send") {
@@ -1778,7 +1848,20 @@ function receive(frame) {
   }
 }
 
+/** Whether a lost start goes out again: it keeps its request id, which starts one thread. */
+function retryLater(pending) {
+  if ((pending.retries ?? 0) >= RESENDS_MOST) return false;
+  pending.retries = (pending.retries ?? 0) + 1;
+  pending.lost = true;
+  pending.key = null;
+  return true;
+}
+
 function offline() {
+  remote.clear();
+  away.clear();
+  catalogs.clear();
+  placing = null;
   machine = null;
   details = null;
   ctxDeletion = null;
@@ -1806,14 +1889,9 @@ function offline() {
   let restore;
   for (const [threadId, pending] of pendings) {
     const { id, text } = pending;
-    if (id === "threads.create" && (pending.retries ?? 0) < RESENDS_MOST) {
-      pending.retries = (pending.retries ?? 0) + 1;
-      pending.lost = true;
-      pending.key = null;
-      continue;
-    }
+    if (STARTS.has(id) && retryLater(pending)) continue;
     pendings.delete(threadId);
-    if (id === "threads.send" || id === "threads.create")
+    if (id === "threads.send" || STARTS.has(id))
       restore = recover(submissions.get(threadId), unknownOutcome, true);
     else if (id === "threads.rollback" && rollbackDialog?.pending) {
       rollbackDialog = { ...rollbackDialog, pending: false, error: unknownOutcome };
@@ -1842,12 +1920,16 @@ function offline() {
   return restore;
 }
 
-function listAgents(list) {
-  providers = list ?? [];
-  for (const provider of providers) {
+function namedAgents(list) {
+  for (const provider of list ?? []) {
     provider.name ??= provider.id;
     provider.models ??= [];
   }
+  return list ?? [];
+}
+
+function listAgents(list) {
+  providers = namedAgents(list);
 }
 
 function followAgents() {
@@ -1952,6 +2034,11 @@ function parseModelSelection(value) {
   };
 }
 
+/** What the details and the hover card call the machine `threadId` runs on. */
+function machineOf(threadId, name = placed.get(threadId)) {
+  return name ? { name } : machine;
+}
+
 function parseRuntimeMode(value) {
   return typeof value === "string" && ACCESS_MODES.has(value) ? value : undefined;
 }
@@ -2046,7 +2133,8 @@ function draftComposer(view, input) {
     model(selection) {
       setDraftChoice(activeChoiceKey, { modelSelection: selection });
     },
-    create(selected, worktree, text, { modelSelection, runtimeMode }, groupId) {
+    machines: base.group ? undefined : placements(input),
+    create(selected, worktree, text, { modelSelection, runtimeMode }, groupId, runsOn) {
       const workspace =
         selected.noProject || worktree === undefined
           ? undefined
@@ -2065,11 +2153,26 @@ function draftComposer(view, input) {
           modelSelection,
           accessMode: runtimeMode,
           ...(workspace && { workspace }),
+          ...(runsOn && runsOn !== "here" && { machine: runsOn }),
         },
       };
       submit("new", text, false);
     },
   });
+}
+
+/** Where a new thread can run, or nothing when no machine is linked. */
+function placements({ machines, placement = {} }) {
+  if (!machines?.length) return undefined;
+  const uses = (name) => (placement[name] ?? "chosen") !== "chosen";
+  return {
+    names: machines,
+    preferred: machines.some(uses) ? "auto" : "here",
+    found: placing,
+    look(input) {
+      placing = { key: call("command.invoke", "threads.placeOptions", input) };
+    },
+  };
 }
 
 function commandErrorFor(threadId) {
@@ -2119,7 +2222,8 @@ function content(view, input, drawing) {
   const activeSelection = bot?.modelSelection ?? current.modelSelection;
   if (!savingModel && modelChoice && sameModel(modelChoice, activeSelection)) modelChoice = null;
   const modelSelection = modelChoice ?? activeSelection ?? running?.modelSelection;
-  const provider = providers.find((p) => p.id === modelSelection?.instanceId);
+  const agents = agentsOf(threadId);
+  const provider = agents.find((p) => p.id === modelSelection?.instanceId);
   const steering = steeringCapability(provider);
   const recovery = recoveries.get(threadId);
   const holdingSnapshot = !!recovery?.preview && !recovery.canonical;
@@ -2177,7 +2281,7 @@ function content(view, input, drawing) {
     (loaded || emptyThreads.has(threadId)) &&
     !submission &&
     !recovery?.preview;
-  const orderedProviders = orderProviders(providers, input.modelOrder);
+  const orderedProviders = orderProviders(agents, input.modelOrder);
   const shownProviders = visibleProviders(orderedProviders, input.hiddenModels);
   const currentPresets = resolvePresets(input);
   const rewindBusy = unavailable || !!pending || !!running || !!rewinding;
@@ -2263,7 +2367,7 @@ function content(view, input, drawing) {
     draftId: draft ? draftId : undefined,
     ...attachments.controls(
       draft ? draftId : threadId,
-      call,
+      callFor(threadId),
       !!pending || !!awaitingRun || unavailable,
     ),
     running,
@@ -2333,6 +2437,11 @@ function headerError(threadId, connected) {
         onPress: () => subscribe(threadId),
       },
     };
+  if (active === threadId && away.has(threadId))
+    return {
+      key: "machine-away",
+      reason: placed.get(threadId) + " isn’t answering. This thread continues when it does.",
+    };
   const edit = edits.get(threadId);
   if (edit?.error)
     return { key: "edit-error", reason: edit.error, dismiss: () => edits.delete(threadId) };
@@ -2398,7 +2507,9 @@ module.exports = {
     return threadRow(view, { ...input, driver });
   },
   preview(view, input) {
-    return threadPreview(view, input, machine, providers);
+    const { threadId, machine: name } = input.thread;
+    const there = name && catalogs.get(name)?.providers;
+    return threadPreview(view, input, machineOf(threadId, name), there ?? providers);
   },
   changes: timeline.changes,
   panel,
@@ -2413,6 +2524,7 @@ module.exports = {
         send.preview || timeline.replyTarget(key) === send.reply?.target ? send.reply : undefined;
       sends.push({
         key,
+        machine: placed.get(key),
         text,
         clientId,
         edited,
@@ -2423,11 +2535,20 @@ module.exports = {
       });
     }
     for (const { threadId, id, text, clientId, reattach } of overtaken)
-      sends.push({ key: threadId + "#" + id, threadId, id, text, clientId, reattach });
+      sends.push({
+        key: threadId + "#" + id,
+        machine: placed.get(threadId),
+        threadId,
+        id,
+        text,
+        clientId,
+        reattach,
+      });
     for (const submission of submissions.values()) {
       if (submission.messageId) continue;
       sends.push({
         key: submission.draftId ?? submission.threadId,
+        machine: placed.get(submission.threadId),
         text: submission.text,
         reply: submission.reply,
         clientId: submission.clientId,
@@ -2460,6 +2581,7 @@ module.exports = {
     for (const send of state.sends) {
       if (typeof send?.key !== "string" || !send.key || typeof send.text !== "string") continue;
       const { key, text } = send;
+      if (typeof send.machine === "string") placed.set(send.threadId ?? key, send.machine);
       const reply =
         typeof send.reply?.text === "string" &&
         typeof send.reply.target?.quote === "string" &&
@@ -2510,6 +2632,7 @@ module.exports = {
     return outgoing.splice(0);
   },
   header(view, input) {
+    if (input.thread?.machine) placed.set(input.thread.threadId, input.thread.machine);
     if (!input.thread) {
       details = null;
       header.reset();
@@ -2559,7 +2682,7 @@ module.exports = {
             timeline.patch(threadId, { openPanel: "diff" });
           }
         : undefined;
-    return header(view, { ...input, project }, machine, {
+    return header(view, { ...input, project }, machineOf(threadId), {
       details,
       scripts: input.terminal !== false && project?.scripts?.length ? project.scripts : [],
       notice: headerFeedback(threadId, connected),
@@ -2606,6 +2729,7 @@ module.exports = {
     }
     const { thread, connected } = input;
     const { threadId } = thread;
+    if (thread.machine) placed.set(threadId, thread.machine);
     const project = input.project ?? (created?.threadId === threadId ? created.project : null);
     const folder = thread.worktreePath ?? project?.workspaceRoot;
     const isActive = active === threadId;
@@ -2708,6 +2832,7 @@ module.exports = {
     if (drawnThread && drawnThread.drawing === drawing) return col(frame, [drawnThread.draw(view)]);
     drawnThread = null;
     const { thread, connected, draft } = input;
+    if (thread?.machine) placed.set(thread.threadId, thread.machine);
     if (
       terminal &&
       (!connected ||

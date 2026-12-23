@@ -57,6 +57,11 @@ module.exports = function render(
         color: selected ? "text-strong" : "text-weak",
         hoverGroupColor: "text-strong",
       }),
+      thread.machine && !byProject && !actionsOpen
+        ? hideOnHover([
+            tooltip({ text: thread.machine, side: "right" }, [icon("machines", "icon-weak", 13)]),
+          ])
+        : null,
       trailing && !actionsOpen ? hideOnHover([trailing]) : null,
     ],
   );

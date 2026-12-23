@@ -26,6 +26,7 @@ const {
   iconButton,
   label,
   menu,
+  menuDivider,
   menuItem,
   menuLayout,
   radius,
@@ -3208,6 +3209,48 @@ function toolbarButton(key, title, leading, onPress) {
   ]);
 }
 
+const machineTitle = (name) => (name === "auto" ? "Auto" : name === "here" ? "This machine" : name);
+
+function machineMenu({ names, found }, marked, carriesFiles, choose) {
+  const reasons = new Map(found?.candidates?.map((each) => [each.machine, each]));
+  const option = (name) => {
+    const candidate = reasons.get(name);
+    const blocked = (carriesFiles && name !== "here") || candidate?.eligible === false;
+    return menuItem({
+      key: "draft-machine-" + name,
+      symbol: "machines",
+      title: machineTitle(name),
+      detail:
+        carriesFiles && name !== "here" ? "Attached files stay here" : (candidate?.reason ?? " "),
+      marked: name === marked,
+      disabled: blocked,
+      onPress: choose(name),
+    });
+  };
+  const auto = found?.auto;
+  return menu({ key: "draft-machine-menu", width: 240, label: "Runs on" }, [
+    menuItem({
+      key: "draft-machine-auto",
+      symbol: "machines",
+      title: "Auto",
+      detail: carriesFiles
+        ? "Attached files stay here"
+        : auto === null
+          ? "No machine can take it"
+          : auto === undefined
+            ? " "
+            : machineTitle(auto),
+      marked: marked === "auto",
+      disabled: carriesFiles || auto === null,
+      onPress: choose("auto"),
+    }),
+    option("here"),
+    menuDivider(),
+    ...names.map(option),
+    found?.error ? label(found.error, "meta", { color: "status-danger", wrap: true }) : null,
+  ]);
+}
+
 function startThread(project, title, selection, { group = null, worktree = true, draft: initial }) {
   drafting.started++;
   const threadId = "thread-new-" + drafting.started;
@@ -3273,11 +3316,21 @@ function draft(view, input, providers, actions) {
         runtimeMode: template.runtimeMode,
       };
   const field = "composer-" + thread.threadId;
+  const places = actions?.machines;
+  const carriesFiles = !!actions?.attachments.length;
+  const machine =
+    !places || carriesFiles
+      ? "here"
+      : drafting.machine === "auto" ||
+          drafting.machine === "here" ||
+          places.names.includes(drafting.machine)
+        ? drafting.machine
+        : places.preferred;
   const submit = (message, selection) => {
     if (!message.trim() && !actions?.attachments.length) return;
     if (actions) {
       const workspace = drafting.worktree ?? (preferred ? undefined : false);
-      return actions.create(project, workspace, message, selection, drafting.group?.id);
+      return actions.create(project, workspace, message, selection, drafting.group?.id, machine);
     }
     const threadId = startThread(project, firstLine(message.trim()), selection, drafting);
     send({ threadId }, message, selection);
@@ -3332,6 +3385,22 @@ function draft(view, input, providers, actions) {
                   toggleMenu("draft-group"),
                 )
               : null,
+            places
+              ? toolbarButton(
+                  "draft-machine",
+                  machineTitle(machine),
+                  icon("machines", "text-weaker", 13),
+                  () => {
+                    if (drafting.open === "draft-machine") return dismiss();
+                    drafting.open = "draft-machine";
+                    places.look({
+                      folder: project.noProject ? null : project.workspaceRoot,
+                      modelSelection: thread.modelSelection,
+                      accessMode: thread.runtimeMode,
+                    });
+                  },
+                )
+              : null,
           ],
   );
   const strip = fallbackStrip(
@@ -3355,7 +3424,8 @@ function draft(view, input, providers, actions) {
                 title: entry.title,
                 marked: entry.id === project.id,
                 onPress: choose(() => {
-                  if (actions && drafting.projectId !== entry.id) drafting.worktree = undefined;
+                  if (actions && drafting.projectId !== entry.id)
+                    drafting.worktree = drafting.machine = undefined;
                   drafting.projectId = entry.id;
                   if (actions) patch("new", { draftProject: entry.id });
                 }),
@@ -3405,7 +3475,13 @@ function draft(view, input, providers, actions) {
                   }),
                 }),
               ])
-            : null;
+            : drafting.open === "draft-machine" && places
+              ? machineMenu(places, machine, carriesFiles, (name) =>
+                  choose(() => {
+                    drafting.machine = name;
+                  }),
+                )
+              : null;
   const draftKey = actions?.draftId ?? "draft";
   const dropTarget = !!actions?.pick;
   const dropOver = dropTarget && dropOverTarget === draftKey;

@@ -12,7 +12,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { type Drive, newId, notMoved, notOwnAgent, refuse } from "./commands.ts";
+import { type Drive, linkedPerson, newId, notMoved, notOwnAgent, refuse } from "./commands.ts";
 
 type Upstream = Parameters<Drive["dispatch"]>[0];
 
@@ -30,7 +30,7 @@ const lifecycleCommand = <Input extends { readonly threadId: ThreadId }>(
     readonly title: string;
     readonly description: string;
     readonly input: Schema.Codec<Input, unknown>;
-    readonly expose?: ReadonlyArray<"palette" | "cli" | "agent">;
+    readonly expose?: ReadonlyArray<"palette" | "cli" | "agent" | "link">;
   },
 ) =>
   Command.make(id, {
@@ -129,7 +129,7 @@ const Visit = lifecycleCommand("threads.visit", {
   description:
     "Records that the person using Unblock has seen the thread as it is now, which clears its unread state. Not for agents.",
   input: OnThread,
-  expose: ["palette", "cli"],
+  expose: ["palette", "cli", "link"],
 });
 
 const MarkUnread = lifecycleCommand("threads.markUnread", {
@@ -137,12 +137,12 @@ const MarkUnread = lifecycleCommand("threads.markUnread", {
   description:
     "Marks the thread's last completed run as not seen yet. Not for agents, and refused for a thread with no completed run.",
   input: OnThread,
-  expose: ["palette", "cli"],
+  expose: ["palette", "cli", "link"],
 });
 
 /** Read state is what a person has seen; an agent reading a thread must never clear it. */
 const personOnly = (caller: Caller) =>
-  (caller.who ?? "person") === "person" && caller.thread === undefined
+  ((caller.who ?? "person") === "person" && caller.thread === undefined) || linkedPerson(caller)
     ? Effect.void
     : refuse(
         "Only the person using Unblock marks a thread read or unread; an agent reading a thread leaves its unread state as it is.",

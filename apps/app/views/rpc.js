@@ -50,4 +50,4 @@ function reason(error, fallback) {
   return typeof message === "string" && message.trim() ? message : fallback;
 }
 
-module.exports = { interrupted, reason };
+module.exports = { failure, interrupted, reason };

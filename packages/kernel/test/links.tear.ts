@@ -21,6 +21,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as Scope from "effect/Scope";
 
 import { Links, MachineIdentity, RemoteDialer, Settings } from "../src/index.ts";
@@ -120,6 +121,7 @@ class LinksApp {
       accepted,
       url,
       name: Effect.undefined,
+      subscribe: () => Stream.never,
       invoke: (_, input) =>
         Effect.gen({ self: this }, function* () {
           const { id, mode } = input as { id: number; mode: Mode };
