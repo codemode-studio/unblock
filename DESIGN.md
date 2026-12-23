@@ -290,7 +290,7 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 - **Turns rail** (**Paper only**): on the right edge of the transcript, one bar of the same size per message, the turns in view brighter with a thin accent line beside them.
 - **Rich content** renders in the thread: images, HTML previews, diagrams, tables, code and diffs.
 - **A change to Unblock itself** is asked for in an ordinary thread, and Changes in Extensions can undo it. **Paper only:** the thread ends with a change card: the extension's name, lines added and removed, a Live badge, a view-code icon, Before and After of the real part, and Undo and Keep. The change is already live while the user decides. There is no "Change with agent" menu anywhere.
-- **A bot's chat** is a chat, not a coding transcript: bubbles on both sides, images and pages rendered, no tool calls or terminal output. Another bot it messaged shows as a small note, and a thread it started as a card that opens the thread.
+- **A bot's chat** is a chat, not a coding transcript: bubbles on both sides, images and pages rendered, no tool calls or terminal output. A sent message and “Working for” appear at once, with the same motion as in a thread. Another bot it messaged shows as a small note, and a thread it started as a card that opens the thread.
 
 ## Pages
 

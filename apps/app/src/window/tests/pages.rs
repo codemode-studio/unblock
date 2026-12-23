@@ -644,10 +644,17 @@ fn live_bots_lists_inspects_memory_sends_and_manages_bots_without_showing_model(
     rt.click("bot-radar");
     rt.frame(0.2);
     assert_eq!(element(&rt, "composer-bot-radar").text, draft);
-    assert!(
-        !shows(&rt, "Summarize CI"),
-        "the bot view must not invent a transcript"
+    let bubbles: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter_map(|e| e.key.filter(|key| key.starts_with("user-bubble-")))
+        .collect();
+    assert_eq!(
+        bubbles,
+        ["user-bubble-u", "user-bubble-user-pending"],
+        "the bot view adds the sent message and invents nothing else"
     );
+    assert!(shows(&rt, "Summarize CI"));
     rt.click("bot-options");
     rt.frame(0.2);
 
@@ -664,6 +671,106 @@ fn live_bots_lists_inspects_memory_sends_and_manages_bots_without_showing_model(
     rt.frame(0.2);
     assert!(rt.find("page-bots").is_none());
     assert!(rt.find("composer-t-radar").is_some());
+}
+
+#[test]
+fn a_message_to_a_bot_shows_with_its_work_at_once_and_lands_in_place() {
+    let bot = |id: &str, thread: Value| {
+        json!({"id":id,"name":id,"avatar":{"color":"cyan"},"accessMode":"approval-required",
+            "modelSelection":{"instanceId":"scripted","model":"scripted-model"},"threadId":thread})
+    };
+    let (mut rt, rx) = live_header();
+    for _ in 0..2 {
+        rt.click("Bots");
+        rt.frame(0.2);
+    }
+    let list = next_page_rpc(&rx, "bots.list");
+    reply(
+        &mut rt,
+        &list,
+        json!({"bots":[bot("radar", json!("t-radar")), bot("fresh", Value::Null)]}),
+    );
+    let bubbles = |rt: &Runtime<Window>| {
+        rt.elements()
+            .iter()
+            .filter(|e| !e.exiting && e.text.as_deref() == Some("Summarize CI"))
+            .count()
+    };
+    let next = |method: &str| {
+        rx.try_iter()
+            .find(|f| f["method"] == method || f["params"]["id"] == method)
+            .unwrap_or_else(|| panic!("missing {method}"))
+    };
+    let send = |rt: &mut Runtime<Window>, id: &str| {
+        rt.click(&format!("composer-{id}"));
+        rt.paste("Summarize CI");
+        rt.click("send");
+        rt.frame(1. / 60.);
+        assert_eq!(bubbles(rt), 1, "{id}");
+        assert!(rt.find("working-elapsed").is_some(), "{id}");
+        assert!(rt.find("starting-agent").is_none(), "{id}");
+        next("bots.send")
+    };
+    let answer =
+        |thread: &str| json!({"botId":"b","threadId":thread,"runId":"run","sequence":1,"depth":0});
+    let landed = json!({"id":"m","messageId":"sent:hashed","type":"user_message","runId":"run",
+        "text":"<bot-instructions>\nWatch CI.\n</bot-instructions>\n\nSummarize CI"});
+    let run = json!({"id":"run","ordinal":1,"status":"running","userMessageId":"sent:hashed"});
+
+    rt.click("radar");
+    rt.frame(0.2);
+    let stream = next("stream.subscribe")["id"].as_str().unwrap().to_owned();
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t-radar"},"runs":[],"visibleTurnItems":[]}}),
+    );
+    let refused = send(&mut rt, "radar");
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":refused["id"],"error":{"message":"Radar is paused."}})),
+    );
+    rt.frame(0.3);
+    assert_eq!(bubbles(&rt), 0);
+    assert!(rt.find("working-elapsed").is_none());
+    assert!(shows(&rt, "Radar is paused") && rt.find("copy-unsent").is_some());
+    rt.click("command-error-dismiss");
+
+    let sent = send(&mut rt, "radar");
+    let timer = rect(&rt, "working-elapsed");
+    reply(&mut rt, &sent, answer("t-radar"));
+    for (kind, payload) in [("turn-item.updated", &landed), ("run.created", &run)] {
+        assert_eq!(bubbles(&rt), 1, "before {kind}");
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"event","event":{"type":kind,"payload":payload}}),
+        );
+        assert_eq!(bubbles(&rt), 1, "after {kind}");
+        assert_eq!(
+            rect(&rt, "working-elapsed")[..2],
+            timer[..2],
+            "after {kind}"
+        );
+    }
+    assert!(rt.find("user-bubble-m").is_some());
+
+    rt.click("fresh");
+    rt.frame(0.2);
+    assert_eq!(bubbles(&rt), 0, "another bot shows the message");
+    let sent = send(&mut rt, "fresh");
+    reply(&mut rt, &sent, answer("t-fresh"));
+    rt.frame(0.2);
+    assert_eq!(bubbles(&rt), 1, "while its new thread loads");
+    assert!(rt.find("working-elapsed").is_some());
+    let stream = next("stream.subscribe")["id"].as_str().unwrap().to_owned();
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t-fresh"},"runs":[run],"visibleTurnItems":[{"item":landed}]}}),
+    );
+    assert_eq!(bubbles(&rt), 1);
+    assert!(rt.find("user-bubble-m").is_some() && rt.find("working-elapsed").is_some());
 }
 
 include!("settings.rs");
