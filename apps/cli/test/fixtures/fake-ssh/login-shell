@@ -1,0 +1,5 @@
+#!/bin/sh
+# The login shell of a host in ssh: `login-shell -lc COMMAND`. It reads no profile, since the only
+# one here is this machine's, which can put programs on PATH that write to the host's home.
+shift
+exec sh -c "$@"

@@ -36,4 +36,4 @@ if [ -n "$forward" ]; then
     socket.on("close", () => process.exit(0));
   ' "$forward"
 fi
-exec env -i HOME="$home" PATH="$PATH" sh -c "$*"
+exec env -i HOME="$home" PATH="$PATH" SHELL="${0%/*}/login-shell" sh -c "$*"
