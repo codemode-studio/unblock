@@ -32,6 +32,75 @@ const Total = Command.make("cost-on-rows.total", {
 export default Extension.make({ activate: Command.handle(Total, () => Effect.succeed(0)) });
 `;
 
+const standupExtension = `import { Command, Extension, Stream } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as EffectStream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+
+const State = Schema.Struct({ notes: Schema.Array(Schema.String) });
+const Notes = Stream.make("standup.notes", {
+  title: "Standup notes",
+  access: "read",
+  input: Schema.Struct({}),
+  item: State,
+});
+const Add = Command.make("standup.add", {
+  title: "Add a note",
+  access: "write",
+  expose: ["cli"],
+  input: Schema.Struct({ note: Schema.String }),
+  output: Schema.Struct({}),
+});
+
+export default Extension.make({
+  activate: Effect.gen(function* () {
+    const state = yield* SubscriptionRef.make<typeof State.Type>({ notes: ["Ship the page"] });
+    yield* Stream.handle(Notes, () =>
+      SubscriptionRef.changes(state).pipe(
+        EffectStream.zipWithIndex,
+        EffectStream.map(([item, index]) => ({ sequence: index + 1, item })),
+      ),
+    );
+    yield* Command.handle(Add, ({ note }) =>
+      SubscriptionRef.update(state, ({ notes }) => ({ notes: [...notes, note] })).pipe(
+        Effect.as({}),
+      ),
+    );
+  }),
+});
+`;
+const standupView = `const ui = require("@rune/ui");
+const { run } = require("@unblock/extension");
+const text = (value, color, size) => ui.text(value, { size: size || 14, lineHeight: size ? 16 : 18, color });
+module.exports = {
+  render(view, { item }) {
+    const notes = item ? item.notes : [];
+    return ui.col({ w: "full", gap: 12 }, [
+      text(notes.length === 1 ? "1 note" : notes.length + " notes", "text-weak", 13),
+      ...notes.map((note) =>
+        ui.row({ w: "full", px: 14, py: 12, radius: 12, fill: "surface-1" }, [text(note, "text-strong")]),
+      ),
+      ui.row(
+        {
+          key: "standup-add",
+          role: "button",
+          label: "Add note",
+          focusable: true,
+          h: 32,
+          px: 12,
+          align: "center",
+          radius: 8,
+          fill: "surface-hover",
+          onPress: () => run("standup.add", { note: "Record the demo" }),
+        },
+        [text("Add note", "text-strong", 13)],
+      ),
+    ]);
+  },
+};
+`;
+
 const waitForRun = async ({ threadId, runId }, expected) => {
   const result = await run("threads.wait", { threadId, runId, timeoutSeconds: 15 });
   assert.equal(result.timedOut, false);
@@ -940,6 +1009,66 @@ await verify(async (socket) => {
       assert.ok(!existsSync(costsFolder));
       await capture("extension-change-undone");
       passed("An agent's change to Unblock showed in its thread, opened its code and was undone");
+
+      const board = join(home, "spaces", "default", "extensions", "standup");
+      mkdirSync(join(board, "src"), { recursive: true });
+      mkdirSync(join(board, "views"));
+      writeFileSync(join(board, "src", "index.ts"), standupExtension);
+      writeFileSync(join(board, "views", "board.js"), standupView);
+      const declareBoard = (version) =>
+        writeFileSync(
+          join(board, "extension.json"),
+          JSON.stringify({
+            name: "Standup",
+            version,
+            icon: "calendar-down",
+            views: [
+              {
+                id: "standup.page",
+                entry: "views/board.js",
+                slot: "page",
+                stream: "standup.notes",
+              },
+              {
+                id: "standup.panel",
+                entry: "views/board.js",
+                slot: "panel",
+                title: "Notes",
+                stream: "standup.notes",
+              },
+            ],
+          }),
+        );
+      declareBoard("0.1.0");
+      await tap("view:standup.page");
+      await wait({ key: "page-extension-view", text: "1 note" });
+      await tap("standup-add");
+      await wait({ text: "2 notes" });
+      await capture("extension-page");
+      await tap(loose.threadId);
+      await tap("right-panel");
+      await wait({ key: "panel-tabs" });
+      await tap("panel-new");
+      await tap("surface-view:standup.panel");
+      await wait({ key: "panel-tab-view:standup.panel" });
+      await wait({ text: "2 notes" });
+      await capture("extension-panel");
+      writeFileSync(join(board, "views", "board.js"), "module.exports = { render: () => nope() };");
+      declareBoard("0.1.1");
+      await wait({ key: "extension-view-failed" });
+      assert.ok(
+        (await call("tree")).tree.elements.some((e) => e.key === "composer-" + loose.threadId),
+      );
+      writeFileSync(join(board, "views", "board.js"), standupView);
+      declareBoard("0.1.2");
+      await gone("extension-view-failed");
+      await run("extensions.setEnabled", { id: "standup", enabled: false });
+      await gone("panel-tab-view:standup.panel");
+      await gone("view:standup.page");
+      await capture("extension-view-gone");
+      passed(
+        "An extension's page and panel drew its stream, survived a broken view and left with it",
+      );
 
       await tap("spaces");
       await tap("open-machines");

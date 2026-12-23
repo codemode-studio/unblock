@@ -28,7 +28,7 @@ greeting/
     index.ts
   locales/          # optional translations with en.json baseline
     en.json
-  views/            # optional Settings views
+  views/            # optional pages, panels and Settings views
     panel.js
   icons/            # optional SVG icons
     greeting.svg
@@ -190,7 +190,7 @@ export default Extension.make({
 | Files on disk                 | `DataDirectory` + Effect `FileSystem`                                   | Survives both             |
 | Ephemeral in-memory state     | `Ref` / `PubSub` created in `activate`                                  | Reset on reload           |
 
-## 5. Add icons and Settings views
+## 5. Add icons, pages, panels and Settings views
 
 Place the extension icon in `icons/icon.svg`, or set `"icon": "logo"` in `extension.json` to select `icons/logo.svg`. Use lowercase kebab-case file names. A built-in icon name also works. Each SVG can be up to 64 KiB.
 
@@ -202,16 +202,58 @@ For a custom page or section, declare the same view id in the Settings contribut
 }
 ```
 
-The desktop loads the local module in an isolated Rune VM. Keep each file under 256 KiB. Its render function receives the contribution's id, title and description. Use the shared theme tokens from [DESIGN.md](../DESIGN.md).
+The desktop loads the local module in an isolated Rune VM. Keep each file under 256 KiB. `render` is called with Rune's view and then the contribution's id, title and description. Use the shared theme tokens from [DESIGN.md](../DESIGN.md).
 
 ```js
 const ui = require("@rune/ui");
 module.exports = {
-  render: ({ title }) => ui.text(title, { size: 14, color: "text-strong" }),
+  render: (_view, { title }) => ui.text(title, { size: 14, lineHeight: 18, color: "text-strong" }),
 };
 ```
 
-These modules render content only. Keep editable controls in declarative settings rows. The local CLI exposes active assets through `un run extensions.icons` and `un run extensions.views`.
+A Settings view renders content only. Keep editable controls in declarative settings rows. The local CLI exposes active assets through `un run extensions.icons` and `un run extensions.views`.
+
+### A page or a panel
+
+Give a view a `slot` to show it on its own. A `page` fills the main pane and gets an entry in the sidebar and the command palette. A `panel` is a tab in the right panel of every thread. The app draws the title and icon around it, and both default to the extension's own.
+
+```json
+{
+  "views": [
+    {
+      "id": "standup.board",
+      "entry": "views/board.js",
+      "slot": "page",
+      "title": "Standup",
+      "icon": "calendar-down",
+      "stream": "standup.notes"
+    }
+  ]
+}
+```
+
+- **Read:** `stream` names one of the extension's own streams. Send the whole state as each item, as a `SubscriptionRef` does, since the view draws the latest one.
+- **Draw:** `render(view, input)` gets Rune's view and then `{ id, title, width, height, item }`. A panel's input also has `thread` with its `threadId` and `projectId`. `item` is `null` until the stream answers. Colors are theme tokens. Give text both `size` and `lineHeight`: 14 and 18 for a title, 14 and 22 for reading, 13 and 16 for a control, 12 and 16 for a detail. The app scrolls what doesn't fit.
+- **Act:** `run(command, input)` from `@unblock/extension` calls one of the extension's own commands as the person at the window. Read the result from the stream. A refusal shows above the view.
+
+```js
+const ui = require("@rune/ui");
+const { run } = require("@unblock/extension");
+
+module.exports = {
+  render: (_view, { item, width }) =>
+    ui.col({ w: width, gap: 8 }, [
+      ...(item?.notes ?? []).map((note) =>
+        ui.text(note, { size: 14, lineHeight: 22, color: "text-strong" }),
+      ),
+      ui.row({ key: "clear", role: "button", onPress: () => run("standup.clear", {}) }, [
+        ui.text("Clear", { size: 13, lineHeight: 16, color: "text-weak" }),
+      ]),
+    ]),
+};
+```
+
+A view has 20 ms and 4 MB for each drawing, and no access to files, the network or other extensions. One that fails shows why in its own space and leaves the rest of the window alone. Removing or turning off the extension closes its pages and tabs.
 
 Automation trigger kinds can provide form fields and a live options resolver through [automations/trigger](../extensions/automations/src/trigger.ts). The editor gets its choices from `automations.triggerOptions`. For example, the Inbox trigger delegates repository lookup to the selected source control provider.
 

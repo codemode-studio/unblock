@@ -1078,7 +1078,10 @@ module.exports = {
     const linked = known ? linkedSurfaces.get(known.threadId) : null;
     const hasPullRequest = linked ? linked.hasPullRequest : Boolean(known?.pullRequest);
     const hasLinkedItems = linked ? linked.hasLinkedItems : Boolean(known?.issues?.length);
+    pages.beginViews();
+    panels.contribute(pages.viewPanels());
     const panel = panels.layout(inline ? null : known, project, chrome, {
+      drawView: pages.drawViewPanel,
       connected,
       terminal: pages.enabled("terminal") && !known?.machine,
       browser: pages.enabled("browser") && !known?.machine,
@@ -1260,7 +1263,7 @@ module.exports = {
           move: thread.move,
         }
       : null;
-    return panels.frame(
+    const drawing = panels.frame(
       panel,
       left,
       inline
@@ -1335,6 +1338,8 @@ module.exports = {
       picker.render(chrome, (answer) => addProject(answer, source)),
       toasts(draft, chrome, panel),
     );
+    pages.settleViews();
+    return drawing;
   },
   perfHud(_view, devtools) {
     return developer?.hud?.(devtools) ?? null;

@@ -1,4 +1,5 @@
 mod audio;
+mod extension_views;
 mod files;
 mod frame_log;
 mod icons;

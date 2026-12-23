@@ -2396,6 +2396,7 @@ module.exports = {
   fieldAction: ui.fieldAction,
   submitField: ui.submitField,
   copyText: ui.copyText,
+  extensionView: ui.extensionView,
   wrapAnywhere: ui.wrapAnywhere,
   pickFiles: ui.pickFiles,
   dropFiles: ui.dropFiles,

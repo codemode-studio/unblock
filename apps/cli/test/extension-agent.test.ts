@@ -10,11 +10,13 @@ import { expect, it } from "vite-plus/test";
 
 import {
   SLOW,
+  active,
   onSocket,
   simpleExtension,
   startSpace,
   stopSpace,
   waitForExtension,
+  writeSpaceExtension,
 } from "./extension-cli.ts";
 import { invoke, invokeAs, why } from "./scripted-kernel.ts";
 import { withShortFolder } from "./short-folder.ts";
@@ -123,6 +125,75 @@ it(
             });
             yield* invoke("extensions.undo", { change: change.id });
             expect(yield* theirs).toEqual({ _tag: "Deleted", key: change.id });
+          }),
+        );
+      } finally {
+        await stopSpace(home, env);
+      }
+    }),
+);
+
+it(
+  "offers an extension's page under its own name until it is turned off, and only over its own streams",
+  SLOW,
+  () =>
+    withShortFolder(async (runtime) => {
+      const home = NodePath.join(runtime, "home");
+      const env = { XDG_RUNTIME_DIR: runtime };
+      const root = writeSpaceExtension(home, "default", "board", {
+        code: simpleExtension("board", "one"),
+      });
+      const declare = (version: string, stream: string) =>
+        NodeFS.writeFileSync(
+          NodePath.join(root, "extension.json"),
+          JSON.stringify({
+            name: "Team board",
+            version,
+            icon: "grid",
+            views: [{ id: "board.page", entry: "views/page.js", slot: "page", stream }],
+          }),
+        );
+      NodeFS.mkdirSync(NodePath.join(root, "views"));
+      NodeFS.writeFileSync(
+        NodePath.join(root, "views", "page.js"),
+        "exports.render = () => null;\n",
+      );
+      declare("0.1.0", "board.notes");
+      const views = Effect.map(
+        invoke<{ views: ReadonlyArray<object> }>("extensions.views", {}),
+        (each) => each.views,
+      );
+      try {
+        const { socket } = await startSpace(home, env);
+        await onSocket(
+          socket,
+          Effect.gen(function* () {
+            yield* active("board");
+            const page = {
+              id: "board.page",
+              extensionId: "board",
+              slot: "page",
+              title: "Team board",
+              icon: "grid",
+              stream: "board.notes",
+            };
+            expect(yield* views).toMatchObject([page]);
+
+            declare("0.2.0", "threads.sidebar");
+            yield* waitForExtension((all) => all.get("board")?.error !== undefined);
+            const { problems } = yield* invoke<{ problems: ReadonlyArray<Problem> }>(
+              "extensions.check",
+              { id: "board" },
+            );
+            expect(problems).toMatchObject([
+              { message: expect.stringContaining("can only follow a stream of board") },
+            ]);
+            expect(yield* views).toMatchObject([page]);
+
+            declare("0.3.0", "board.notes");
+            yield* waitForExtension((all) => all.get("board")?.version === "0.3.0");
+            yield* invoke("extensions.setEnabled", { id: "board", enabled: false });
+            expect(yield* views).toEqual([]);
           }),
         );
       } finally {

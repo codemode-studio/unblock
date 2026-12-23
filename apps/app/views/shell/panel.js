@@ -36,9 +36,36 @@ const liveSurfaces = surfaces.filter(
 );
 const choices = surfaces.filter((entry) => entry.kind);
 const kinds = new Map(choices.map((entry) => [entry.kind, entry]));
+const isView = (kind) => typeof kind === "string" && kind.startsWith("view:");
 kinds.set("picker", { title: "New tab", symbol: "grid" });
 kinds.set("issue", { title: "Issue", symbol: "issue" });
 kinds.set("code", { title: "Code", symbol: "file" });
+
+let contributed = [];
+
+/** The tabs extensions add. A tab whose extension is gone closes in every thread. */
+function contribute(views) {
+  if (!views) return;
+  for (const { kind } of contributed) kinds.delete(kind);
+  contributed = views.map(({ id, title, icon: symbol }) => ({
+    kind: "view:" + id,
+    title,
+    symbol: symbol ?? "extensions",
+  }));
+  for (const entry of contributed) kinds.set(entry.kind, entry);
+  for (const panel of panels.values()) {
+    panel.tabs = panel.tabs.filter((tab) => !isView(tab.kind) || kinds.has(tab.kind));
+    for (const tab of panel.tabs) {
+      if (!isView(tab.kind)) continue;
+      const { title, symbol } = kinds.get(tab.kind);
+      Object.assign(tab, { title, symbol });
+    }
+    if (panel.active && !panel.tabs.includes(panel.active)) {
+      panel.active = panel.tabs.at(-1) ?? null;
+      if (!panel.active) panel.visible = panel.full = false;
+    }
+  }
+}
 
 function state(id) {
   const existing = panels.get(id);
@@ -152,18 +179,20 @@ function picker(
 ) {
   const { threadId, noProject } = thread;
   const available = live
-    ? liveSurfaces.filter(
-        ({ kind }) =>
-          (!noProject || (kind !== "diff" && kind !== "pull-request")) &&
-          (terminal || kind !== "terminal") &&
-          (browser || kind !== "browser"),
-      )
+    ? liveSurfaces
+        .filter(
+          ({ kind }) =>
+            (!noProject || (kind !== "diff" && kind !== "pull-request")) &&
+            (terminal || kind !== "terminal") &&
+            (browser || kind !== "browser"),
+        )
+        .concat(contributed)
     : surfaces;
   const isEnabled = (kind) =>
     Boolean(kind) &&
     (kind !== "pull-request" || hasPullRequest) &&
     (kind !== "linked" || hasLinkedItems);
-  const shortcuts = available.filter(({ kind }) => isEnabled(kind));
+  const shortcuts = available.filter(({ kind, key }) => key && isEnabled(kind));
   function choose(kind) {
     panel.tabs = panel.tabs.filter((tab) => tab.kind !== "picker");
     openSurface(panel, threadId, kind, live, preview);
@@ -175,7 +204,7 @@ function picker(
       const color = enabled ? "text-weak" : "text-weaker";
       return row(
         {
-          key: "surface-" + symbol,
+          key: "surface-" + (isView(kind) ? kind : symbol),
           h: ui.tabSize,
           w: "full",
           px: 10,
@@ -197,8 +226,8 @@ function picker(
               }),
         },
         [
-          icon(symbol, enabled ? "icon-base" : "icon-weaker", 14),
-          label(title, "control", { color, grow: 1 }),
+          icon(symbol, enabled ? "icon-base" : "icon-weaker", 14, "extensions"),
+          label(title, "control", { color, grow: 1, minW: 0, truncate: true }),
           !live && enabled && (kind === "diff" || kind === "pull-request")
             ? ui.slot({
                 name: "git.summary",
@@ -206,10 +235,19 @@ function picker(
                 input: { threadId, kind },
               })
             : null,
-          row(
-            { w: 20, h: 20, radius: radius.sm, center: true, fill: "surface-1", shadow: "ring" },
-            [label(key, "meta", { color })],
-          ),
+          key
+            ? row(
+                {
+                  w: 20,
+                  h: 20,
+                  radius: radius.sm,
+                  center: true,
+                  fill: "surface-1",
+                  shadow: "ring",
+                },
+                [label(key, "meta", { color })],
+              )
+            : null,
         ],
       );
     }),
@@ -362,6 +400,7 @@ function layout(
     hasPullRequest,
     hasLinkedItems,
     onCloseTab,
+    drawView,
   },
 ) {
   const live = connected !== undefined;
@@ -544,11 +583,13 @@ function layout(
                     pullRequestLinked,
                     linkedItemsPresent,
                   )
-                : ui.slot({
-                    name: "panel.right",
-                    id: "surface-" + threadId + "-" + active.id,
-                    input: slotInput,
-                  }),
+                : isView(active.kind)
+                  ? drawView(active.kind.slice(5), panelWidth, panelHeight, thread)
+                  : ui.slot({
+                      name: "panel.right",
+                      id: "surface-" + threadId + "-" + active.id,
+                      input: slotInput,
+                    }),
             ]),
           ]),
         ],
@@ -692,6 +733,7 @@ function frame(panel, sidebar, children, ...overlays) {
 module.exports = {
   frame,
   layout,
+  contribute,
   toggleInset,
   open(id, tab) {
     const panel = state(id);
@@ -783,7 +825,8 @@ module.exports = {
         let maxBrowser = 0;
         for (const raw of entry.tabs) {
           const info = kinds.get(raw?.kind);
-          if (!info || raw.kind === "picker" || typeof raw.id !== "string") continue;
+          if ((!info && !isView(raw?.kind)) || raw.kind === "picker" || typeof raw.id !== "string")
+            continue;
           const terminalMatch = /^terminal-(\d+)$/.exec(raw.id);
           if (terminalMatch) maxTerminal = Math.max(maxTerminal, Number(terminalMatch[1]));
           const browserMatch = /^browser-(\d+)$/.exec(raw.id);
@@ -791,8 +834,8 @@ module.exports = {
           restoredTabs.push({
             id: raw.id,
             kind: raw.kind,
-            title: typeof raw.title === "string" ? raw.title : info.title,
-            symbol: typeof raw.symbol === "string" ? raw.symbol : info.symbol,
+            title: typeof raw.title === "string" ? raw.title : (info?.title ?? "Extension"),
+            symbol: typeof raw.symbol === "string" ? raw.symbol : (info?.symbol ?? "extensions"),
             serial: 1,
             ...(typeof raw.path === "string" ? { path: raw.path } : {}),
             ...(typeof raw.url === "string" ? { url: raw.url } : {}),

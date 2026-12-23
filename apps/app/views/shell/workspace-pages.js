@@ -231,6 +231,9 @@ const loaders = {
   extensions: () => require("./extensions"),
 };
 const spaceManager = require("./spaces")({ ctx, invoke, open });
+const extensionViews = require("./extension-views")({ ctx, invoke, subscribe, unsubscribe });
+const VIEW = "view:";
+const isView = (page) => typeof page === "string" && page.startsWith(VIEW);
 let extensionWatch;
 const assets = new Map();
 let iconsKey, viewsKey;
@@ -321,6 +324,15 @@ function extensionChanges(events) {
   }
   iconsKey = loadAssets("icons");
   viewsKey = loadAssets("views");
+  for (const event of events)
+    if (event._tag === "Updated") extensionViews.reloaded(event.status.id);
+  if (
+    isView(currentPage) &&
+    !Array.from(assets.values()).some(({ views }) =>
+      views?.includes(currentPage.slice(VIEW.length)),
+    )
+  )
+    currentPage = null;
   if (hadMachines && !enabled("machines")) {
     ctx.localMachine = ctx.machineKey = settings.linksKey = null;
     settings.links = [];
@@ -622,6 +634,15 @@ function pageActions() {
     pageAction("extensions", "Open extensions", "extensions"),
     pageAction("automations", "Open automations", "automations"),
     pageAction("machines", "Open machines", "machines"),
+    ...extensionViews.list("page").map((view) => ({
+      id: VIEW + view.id,
+      title: "Open " + view.title,
+      symbol: view.icon ?? "extensions",
+      run() {
+        close();
+        open(VIEW + view.id);
+      },
+    })),
     pageAction("new-space", "New space", "plus", "spaces"),
     pageAction("spaces", "Manage spaces", "group"),
     pageAction("setup", "Open setup", "book"),
@@ -1754,7 +1775,7 @@ function open(page, target) {
   if (!enabled(page)) return;
   if (currentDialog === "settings") clearSettingsScope();
   setupCheck = null;
-  if (inlinePages.has(page)) {
+  if (inlinePages.has(page) || isView(page)) {
     if (currentPage !== page) hidePage(currentPage);
     currentDialog = null;
     currentPage = page;
@@ -1871,6 +1892,8 @@ function receive(frame) {
   if (frame.id === viewsKey) {
     viewsKey = null;
     ctx.views = frame.result?.views ?? [];
+    if (isView(currentPage) && !extensionViews.find(currentPage.slice(VIEW.length)))
+      currentPage = null;
     return true;
   }
   if (frame.id === extensionWatch) {
@@ -1890,6 +1913,7 @@ function receive(frame) {
     return true;
   }
   if (paletteView.receive(frame)) return true;
+  if (extensionViews.receive(frame)) return true;
   if (frame.id === setupCheck) {
     setupCheck = null;
     if (
@@ -2492,7 +2516,7 @@ function disconnect() {
   assets.clear();
   ctx.icons = [];
   setExtensionIcons([]);
-  ctx.views = [];
+  extensionViews.disconnect();
   themeStream = followedTheme = iconsKey = viewsKey = null;
   extensionWatch = null;
   ctx.extensionStates = null;
@@ -3295,6 +3319,7 @@ function render(chrome, select, thread) {
   onSelect = select;
   activeThread = thread ?? null;
   if (!currentPage) return null;
+  if (isView(currentPage)) return extensionViews.page(currentPage.slice(VIEW.length), chrome);
   if (pages.has(currentPage)) return pages.get(currentPage).render(chrome);
   if (currentPage === "inbox") return inboxController.render(chrome);
   if (currentPage === "bots") return renderBots(chrome);
@@ -3377,6 +3402,12 @@ module.exports = {
   receive,
   disconnect,
   drain: () => outgoing.splice(0),
+  viewPages: () => extensionViews.list("page").map((view) => ({ ...view, page: VIEW + view.id })),
+  viewPanels: () =>
+    viewsKey || !ctx.views || !ctx.extensionStates ? null : extensionViews.list("panel"),
+  drawViewPanel: extensionViews.panel,
+  beginViews: extensionViews.begin,
+  settleViews: extensionViews.settle,
   select: activateThread,
   open,
   toggle,
@@ -3398,7 +3429,7 @@ module.exports = {
     if (typeof kept?.source === "string") inbox.source = kept.source;
     if (kept?.views && typeof kept.views === "object") inbox.views = kept.views;
     if (Number.isFinite(kept?.listWidth)) inbox.listWidth = kept.listWidth;
-    if (inlinePages.has(saved?.page)) {
+    if (inlinePages.has(saved?.page) || isView(saved?.page)) {
       if (saved.page === "bots" && typeof saved.bot === "string") bots.selectedId = saved.bot;
       currentPage = saved.page;
     }

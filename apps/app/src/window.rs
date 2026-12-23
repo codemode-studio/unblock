@@ -1181,6 +1181,7 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
             extension_view!("shortcuts/views/settings.js"),
         )
         .with("settings-views.js", app_view!("shell/settings-views.js"))
+        .with("extension-views.js", app_view!("shell/extension-views.js"))
         .with("about.js", extension_view!("settings/views/about.js"))
         .with("settings.js", app_view!("shell/settings.js"))
         .with("palette.js", app_view!("shell/palette.js"))

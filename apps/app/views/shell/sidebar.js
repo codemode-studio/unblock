@@ -1402,10 +1402,10 @@ function render(
   const pageNames = live
     ? navigationPages.filter((name) => live.pages?.enabled(name.toLowerCase()))
     : navigationPages;
-  const navigationHeight = pageNames.length
-    ? pageNames.length * navigationRowHeight +
-      (pageNames.length - 1) * navigationRowGap +
-      navigationGap
+  const viewPages = live?.pages?.viewPages?.() ?? [];
+  const pageCount = pageNames.length + viewPages.length;
+  const navigationHeight = pageCount
+    ? pageCount * navigationRowHeight + (pageCount - 1) * navigationRowGap + navigationGap
     : 0;
   const roster = liveBotsEnabled ? (live.pages.botRoster?.() ?? []) : [];
   const botRows = roster.map((bot) =>
@@ -1833,6 +1833,37 @@ function render(
       { height: navigationRowHeight, top: 0, bottom: 0 },
     );
   });
+  for (const { page, title, icon: symbol } of viewPages) {
+    const selected = activePage === page;
+    pageRows.push(
+      item(
+        page,
+        title,
+        selected,
+        live.connected ? () => live.pages.toggle(page) : undefined,
+        [
+          lead(
+            icon(
+              symbol ?? "extensions",
+              selected ? "text-strong" : "icon-base",
+              16,
+              "extensions",
+              "text-strong",
+              selected,
+            ),
+          ),
+          label(title, "body", {
+            grow: 1,
+            minW: 0,
+            truncate: true,
+            color: selected ? "text-strong" : "text-weak",
+            hoverGroupColor: "text-strong",
+          }),
+        ],
+        { height: navigationRowHeight, top: 0, bottom: 0 },
+      ),
+    );
+  }
   const body = virtualRows(
     {
       switching,

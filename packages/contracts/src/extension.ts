@@ -6,9 +6,25 @@ export const ExtensionId = Schema.String.pipe(
 );
 export type ExtensionId = typeof ExtensionId.Type;
 
+/** Where a view shows: a page of its own with a sidebar entry, or a tab in a thread's right panel. */
+export const ExtensionViewSlot = Schema.Literals(["page", "panel"]);
+export type ExtensionViewSlot = typeof ExtensionViewSlot.Type;
+
+const placement = {
+  /** Left out by a view the extension places in Settings. */
+  slot: Schema.optional(ExtensionViewSlot),
+  /** The page's or tab's name. The extension's own when left out. */
+  title: Schema.optional(Schema.String),
+  /** As `ExtensionManifest.icon`. The extension's own when left out. */
+  icon: Schema.optional(Schema.String),
+  /** One of this extension's streams. The view draws its latest item as `item`. */
+  stream: Schema.optional(Schema.String),
+};
+
 export const ExtensionViewManifest = Schema.Struct({
   id: Schema.String,
   entry: Schema.String,
+  ...placement,
 });
 export type ExtensionViewManifest = typeof ExtensionViewManifest.Type;
 
@@ -24,6 +40,7 @@ export const ExtensionViewSource = Schema.Struct({
   extensionId: ExtensionId,
   entry: Schema.String,
   source: Schema.String,
+  ...placement,
 });
 export type ExtensionViewSource = typeof ExtensionViewSource.Type;
 

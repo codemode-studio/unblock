@@ -167,12 +167,12 @@ const sameStatus = (a: ExtensionStatus, b: ExtensionStatus) =>
 const ICON_STEM = /^[a-z0-9][a-z0-9-]*$/;
 const resolveIcon = (
   id: ExtensionId,
-  manifest: ExtensionManifest,
+  wanted: string | undefined,
   icons: ReadonlyArray<ExtensionIcon>,
 ): string | undefined => {
   const byName = new Set(icons.map((each) => each.name));
-  if (manifest.icon !== undefined && manifest.icon.trim() !== "") {
-    const raw = manifest.icon.trim();
+  if (wanted !== undefined && wanted.trim() !== "") {
+    const raw = wanted.trim();
     const qualified = raw.includes("/") ? raw : `${id}/${raw}`;
     return byName.has(qualified) ? qualified : raw;
   }
@@ -637,7 +637,12 @@ const make = Effect.gen(function* () {
           reason: `View "${viewId}" at ${entry} exceeds the ${MAX_VIEW_BYTES} byte limit.`,
         });
       }
-      views.push({ id: viewId, extensionId: id, entry, source });
+      if (item.stream !== undefined && !item.stream.startsWith(`${id}.`)) {
+        return yield* new ExtensionLoadError({
+          reason: `View "${viewId}" can only follow a stream of ${id}, not "${item.stream}".`,
+        });
+      }
+      views.push({ ...item, id: viewId, extensionId: id, entry, source });
     }
     return views as ReadonlyArray<ExtensionViewSource>;
   });
@@ -655,8 +660,12 @@ const make = Effect.gen(function* () {
             manifest,
             locales,
             icons,
-            views,
-            icon: resolveIcon(id, manifest, icons),
+            views: views.map((view) => {
+              if (view.slot === undefined) return view;
+              const icon = resolveIcon(id, view.icon ?? manifest.icon, icons);
+              return { ...view, title: view.title ?? manifest.name, ...(icon && { icon }) };
+            }),
+            icon: resolveIcon(id, manifest.icon, icons),
             extension,
           })),
         ),

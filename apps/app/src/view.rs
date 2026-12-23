@@ -1,4 +1,5 @@
 use crate::{
+    extension_views::ExtensionViews,
     icons, images,
     markdown::{self, LightboxImage, MarkdownState},
     theme::{Palette, Radius, Theme},
@@ -40,8 +41,10 @@ pub struct View {
     max_draw_us: Cell<u64>,
     total_draw_us: Cell<u64>,
     structure: Cell<(u64, u64)>,
+    extensions_seen: Cell<u64>,
     around_page: Cell<u64>,
     only_page: Rc<Cell<bool>>,
+    extension_views: Rc<ExtensionViews>,
     slot_hits: Cell<u64>,
     slot_misses: Cell<u64>,
 }
@@ -1572,57 +1575,6 @@ fn window_drag() -> HostNode {
             .map_err(|_| "Expected one child")?;
         Ok(child.window_drag())
     })
-}
-
-fn extension_view() -> HostNode {
-    let cache = RefCell::new(std::collections::VecDeque::<(String, Script)>::new());
-    HostNode::new("extensionView", move |args| {
-        let fallback = std::mem::take(&mut args.children)
-            .into_iter()
-            .next()
-            .unwrap_or_else(el);
-        let Some(source) = args.string("source") else {
-            return Ok(fallback);
-        };
-        let mut cache = cache.borrow_mut();
-        if let Some(i) = cache.iter().position(|(old, _)| old == source) {
-            let item = cache.remove(i).unwrap();
-            cache.push_front(item);
-        } else {
-            cache.truncate(7);
-            let options = ScriptOptions::new()
-                .time_limit(Duration::from_millis(20))
-                .memory_limit(4 * 1024 * 1024);
-            cache.push_front((
-                source.to_owned(),
-                Script::with_options("extension", Sources::single(source.to_owned()), options),
-            ));
-        }
-        let (_, script) = cache.front().unwrap();
-        let colors: HashMap<_, _> = Theme::fixture()
-            .colors
-            .keys()
-            .filter_map(|key| args.palette(key).map(|v| (key.clone(), v)))
-            .collect();
-        script.set_palette(Rc::new(move |key, _| colors.get(key).copied()));
-        script.set_reduced_motion(args.reduced_motion());
-        let render = script
-            .module()
-            .and_then(|m| script.with_ctx(|ctx| m.get_fn(ctx, "render")).flatten());
-        let Some(render) = render else {
-            return Ok(fallback);
-        };
-        Ok(script
-            .try_render_fn::<Window>(
-                args.dark(),
-                &render,
-                &[args.data("input").unwrap_or_default()],
-            )
-            .ok()
-            .flatten()
-            .unwrap_or(fallback))
-    })
-    .props(|key| matches!(key, "source" | "input"))
 }
 
 fn image() -> HostNode {
@@ -3622,6 +3574,8 @@ impl View {
         let picker = crate::files::Picker::default();
         let reader = picker.clone();
         let only_page = Rc::new(Cell::new(false));
+        let extension_views = Rc::new(ExtensionViews::default());
+        let asked = extension_views.clone();
         let page_changed = only_page.clone();
         let mut options = ScriptOptions::new()
             .setup(move |host| {
@@ -3678,6 +3632,7 @@ impl View {
                     .to_val(ctx))
                 });
                 host.register_module("@unblock/appInfo", app_info);
+                asked.register(host);
                 reader.register(host)?;
                 Ok(())
             })
@@ -3785,7 +3740,7 @@ impl View {
                 sizes.clone(),
             ))
             .node(web_surface::node(current.clone()))
-            .node(extension_view())
+            .node(crate::extension_views::node(extension_views.clone()))
             .node(icons::node());
         if let Some(node) = slot {
             options = options.node(node);
@@ -3829,8 +3784,10 @@ impl View {
             max_draw_us: Cell::default(),
             total_draw_us: Cell::default(),
             structure: Cell::default(),
+            extensions_seen: Cell::default(),
             around_page: Cell::default(),
             only_page,
+            extension_views,
             slot_hits: Cell::default(),
             slot_misses: Cell::default(),
         }
@@ -3851,7 +3808,8 @@ impl View {
     pub(crate) fn structure(&self) -> u64 {
         let (seen, revision) = self.structure.get();
         let version = self.script.version();
-        if version == seen {
+        let extensions = self.extension_views.revision();
+        if self.extensions_seen.replace(extensions) == extensions && version == seen {
             return revision;
         }
         let revision = revision.wrapping_add(1);

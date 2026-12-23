@@ -1924,6 +1924,7 @@ include!("writer.rs");
 include!("spaces.rs");
 include!("setup.rs");
 include!("management.rs");
+include!("extension_views.rs");
 
 #[test]
 fn settings_and_search_keep_the_selected_bot_and_its_draft_mounted() {

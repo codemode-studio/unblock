@@ -3,9 +3,33 @@ import * as Struct from "effect/Struct";
 
 import { ThemeColors } from "./theme.ts";
 
+/** What a page or panel an extension adds draws from. `item` is its stream's latest, or null. */
+export const ViewExtensionSurface = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  width: Schema.Finite,
+  height: Schema.Finite,
+  item: Schema.Json,
+  thread: Schema.optionalKey(
+    Schema.Struct({ threadId: Schema.String, projectId: Schema.NullOr(Schema.String) }),
+  ),
+});
+export type ViewExtensionSurface = typeof ViewExtensionSurface.Type;
+
+/**
+ * Draws an extension's view module in a VM of its own, with its single child in place of a
+ * drawing that fails, and why under it with `explain`, naming its `file`. `id` keeps the view's own state apart
+ * from another's with the same source.
+ */
 export const ViewExtensionView = Schema.Struct({
+  id: Schema.optionalKey(Schema.String),
   source: Schema.String,
-  input: Schema.Struct({ id: Schema.String, title: Schema.String, description: Schema.String }),
+  explain: Schema.optionalKey(Schema.Boolean),
+  file: Schema.optionalKey(Schema.String),
+  input: Schema.Union([
+    ViewExtensionSurface,
+    Schema.Struct({ id: Schema.String, title: Schema.String, description: Schema.String }),
+  ]),
 });
 export type ViewExtensionView = typeof ViewExtensionView.Type;
 
