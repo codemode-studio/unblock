@@ -1921,6 +1921,7 @@ function receive(frame) {
   if (frame.id === inbox.unreadStream) {
     if (frame.chunk && Array.isArray(frame.result)) {
       const latest = frame.result.at(-1)?.item;
+      if (currentPage !== "inbox") fetchInbox();
       if (latest?.count === inbox.unread) return { sameStructure: true };
       if (typeof latest?.count === "number") inbox.unread = latest.count;
     } else if (frame.done || frame.error) {
@@ -1949,7 +1950,7 @@ function receive(frame) {
     inbox.choicesKey = null;
     inbox.choices = frame.error ? null : (frame.result ?? null);
     if (JSON.stringify(inboxView.listInput(inbox)) !== inbox.listedInput) listInbox();
-    return true;
+    return currentPage === "inbox" || { sameStructure: true };
   }
 
   if (frame.id === inbox.listKey) {
@@ -1962,7 +1963,7 @@ function receive(frame) {
       inbox.items = frame.result?.items ?? [];
       inbox.more = frame.result?.next != null;
       inbox.matchingUnread = frame.result?.unread ?? 0;
-      if (inbox.global && typeof frame.result?.unread === "number") {
+      if (currentPage === "inbox" && inbox.global && typeof frame.result?.unread === "number") {
         inbox.unread = frame.result.unread;
       }
       if (frame.result?.counts) {
@@ -1998,6 +1999,7 @@ function receive(frame) {
       }
     }
     listChangedInbox();
+    if (currentPage !== "inbox") return { sameStructure: true };
     onlyPage();
     return true;
   }

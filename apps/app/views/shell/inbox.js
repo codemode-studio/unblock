@@ -1,4 +1,5 @@
 const {
+  afterFrame,
   anchored,
   box,
   button,
@@ -294,6 +295,7 @@ function createView({
   let menuItemId = null;
   let dragStart;
   let visible = false;
+  let listDrawn = false;
   let onePane = false;
   let reading = false;
   let detailSession = null;
@@ -480,6 +482,7 @@ function createView({
 
   function hide() {
     visible = false;
+    listDrawn = false;
     reading = false;
     openMenu = null;
     filterSub = null;
@@ -1798,7 +1801,7 @@ function createView({
       chrome?.pageWidth ?? (chrome?.width || 1440) - (sidebarHidden ? 16 : 288),
     );
     onePane = paneWidth < MIN_LIST_WIDTH + SPLIT_HANDLE_WIDTH + MIN_DETAIL_WIDTH;
-    const showDetail = !onePane || (reading && !!selected);
+    const showDetail = listDrawn && (!onePane || (reading && !!selected));
     if (!showDetail) detachSession();
     const maxListWidth = Math.max(
       MIN_LIST_WIDTH,
@@ -2177,6 +2180,15 @@ function createView({
                     ]),
                 )
               : null,
+            listDrawn
+              ? null
+              : afterFrame({
+                  key: "inbox-list-drawn",
+                  onFrame: () => {
+                    listDrawn = true;
+                    onlyPage();
+                  },
+                }),
           ]),
     ]);
 

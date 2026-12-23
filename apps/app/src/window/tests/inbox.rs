@@ -1628,3 +1628,47 @@ fn inbox_menus_and_answers_redraw_the_page_and_nothing_around_it() {
     assert!(rt.find("inbox-more-menu").is_some());
     assert_ne!(around(&rt), before, "any other change draws the whole window");
 }
+
+#[test]
+fn the_inbox_opens_with_the_list_it_read_while_it_was_closed() {
+    let (mut rt, rx) = live_runtime();
+    sidebar_change(
+        &mut rt,
+        json!({"kind":"snapshot","rows":[],"projects":[],"olderSettled":[]}),
+    );
+    rt.frame(0.3);
+    let settings = rx.try_iter().find(|call| call["params"]["id"] == "settings.changes").unwrap();
+    deliver(&mut rt, settings["id"].as_str().unwrap(), json!({"_tag":"Snapshot","settings":[]}));
+    let watch = rx.try_iter().find(|call| call["method"] == "extension.watch").unwrap();
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":watch["id"],"chunk":true,"result":[
+            {"_tag":"Snapshot","extensions":[{"id":"inbox","state":"active"}]}]})),
+    );
+    let sent = |rx: &Receiver<Value>, id: &str| {
+        rx.try_iter().filter(|call| call["params"]["id"] == id).last().unwrap_or_else(|| panic!("expected {id}"))
+    };
+    let unread = sent(&rx, "inbox.unread");
+    let unread = unread["id"].as_str().unwrap();
+    let page = |title: &str| {
+        json!({"items": [inbox_issue_in(1, "donnes/unblock", "p", title)], "unread": 2, "sources": []})
+    };
+    deliver(&mut rt, unread, json!({"count": 0}));
+    let list = sent(&rx, "inbox.list");
+    reply(&mut rt, &list, page("Read ahead"));
+    deliver(&mut rt, unread, json!({"count": 1}));
+    let list = sent(&rx, "inbox.list");
+    let drawn = rt.state.shell.drawn();
+    reply(&mut rt, &list, page("Changed since"));
+    assert_eq!(rt.state.shell.drawn(), drawn, "a list nobody sees draws nothing");
+    deliver(&mut rt, unread, json!({"count": 2}));
+    let elements = rt.elements();
+    let badge = elements.iter().find(|e| e.path.contains("/inbox-count/") && e.text.is_some());
+    assert_eq!(badge.and_then(|e| e.text.as_deref()), Some("2"));
+
+    rt.click("Inbox");
+    assert!(shows(&rt, "Changed since"), "the first frame shows the list");
+    rt.frame(1. / 120.);
+    rt.frame(1. / 120.);
+    assert!(rt.find("inbox-detail-toolbar").is_some(), "the item follows");
+}
