@@ -13,6 +13,7 @@ fn management_extensions_protect_required_entries_and_review_only_the_selected_c
     rt.frame(0.2);
     let list = next_page_rpc(&rx, "extensions.list");
     let changes = management_stream(&rx, "extensions.changes");
+    management_stream(&rx, "extensions.sources");
     no_loading_text(&rt, "opening extensions");
     let folder = "/home/user/.un/spaces/default/extensions/averylongunbrokenextensionfoldername";
     let mut terminal = json!({"id":"terminal","source":"builtin","name":"Terminal","version":"1.0","path":"/private-sample/terminal","state":"active","enabled":true,"canDisable":true});
@@ -133,6 +134,7 @@ fn management_open_extensions(rt: &mut Runtime<Window>, rx: &Receiver<Value>) {
     rt.frame(0.2);
     let list = next_page_rpc(rx, "extensions.list");
     management_stream(rx, "extensions.changes");
+    management_stream(rx, "extensions.sources");
     reply(rt, &list, json!([]));
 }
 
@@ -148,15 +150,64 @@ fn management_add_from(rt: &mut Runtime<Window>, source: &str) {
 }
 
 #[test]
+fn management_approves_the_held_update_of_the_extension_it_shows() {
+    let (mut rt, rx) = live_header();
+    rt.set_viewport((1600., 1240.), 1.);
+    workspace_action(&mut rt, "open-extensions");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "extensions.list");
+    management_stream(&rx, "extensions.changes");
+    let sources = management_stream(&rx, "extensions.sources");
+    let entry = |id: &str| json!({"id":id,"name":id,"source":"space","version":"0.1.0","path":format!("/private-sample/{id}"),"state":"active","enabled":true,"canDisable":true});
+    reply(&mut rt, &list, json!([entry("alpha"), entry("beta")]));
+    let mut beta = json!({"extension":"beta","url":"https://example.com/donnes/beta.git","protocol":"https","ref":{"kind":"branch","name":"main"},"commit":"one","tree":"t","checkedAt":"2026-01-01T12:00:00Z","held":{"commit":"two","version":"0.2.0","rewritten":true,"capabilities":["secrets"]}});
+    deliver(
+        &mut rt,
+        &sources,
+        json!({"_tag":"Snapshot","documents":[beta]}),
+    );
+    rt.frame(0.2);
+    assert!(shows(&rt, "Update needs approval"));
+    rt.click("extension-local-1-details");
+    rt.frame(0.2);
+    for text in [
+        "example.com/donnes/beta · main",
+        "0.2.0 needs your approval",
+        "The history of main was rewritten",
+        "Wants to read its saved secrets",
+    ] {
+        assert!(shows(&rt, text), "{text}");
+    }
+    rt.click("extension-details-approve");
+    let update = next_page_rpc(&rx, "extensions.update");
+    assert_eq!(
+        update["params"]["input"],
+        json!({"id":"beta","approve":"two"})
+    );
+    beta["commit"] = json!("two");
+    beta.as_object_mut().unwrap().remove("held");
+    reply(&mut rt, &update, json!({"source":beta}));
+    rt.frame(0.2);
+    assert!(!shows(&rt, "Update needs approval"));
+    assert!(rt.find("extension-details-approve").is_none());
+}
+
+#[test]
 fn management_extensions_fills_the_main_pane_until_a_thread_opens() {
     let (mut rt, rx) = live_header();
     rt.set_viewport((1600., 1240.), 1.);
     management_open_extensions(&mut rt, &rx);
     rt.frame(0.3);
-    assert!(rt.find("header-t").is_none(), "Extensions replaces the thread");
+    assert!(
+        rt.find("header-t").is_none(),
+        "Extensions replaces the thread"
+    );
     let page = rect(&rt, "page-extensions");
     let sidebar = rect(&rt, "t");
-    assert!(page[0] >= sidebar[0] + sidebar[2], "{page:?} covers {sidebar:?}");
+    assert!(
+        page[0] >= sidebar[0] + sidebar[2],
+        "{page:?} covers {sidebar:?}"
+    );
     press(&mut rt, rune::Key::Escape);
     rt.frame(0.3);
     assert!(rt.find("page-extensions").is_some());
@@ -234,10 +285,15 @@ fn management_adds_extensions_from_each_source_in_a_dialog_over_the_page() {
     assert!(shows(&rt, "Git URL"));
     let url = "https://example.com/donnes/greeting.git";
     rt.paste(url);
+    rt.click("extension-ref");
+    rt.paste("v1.2.0");
     rt.frame(0.2);
     press(&mut rt, rune::Key::Enter);
     let git = next_page_rpc(&rx, "extensions.import");
-    assert_eq!(git["params"]["input"], json!({"kind":"git","source":url}));
+    assert_eq!(
+        git["params"]["input"],
+        json!({"kind":"git","source":url,"ref":"v1.2.0"})
+    );
     reply(
         &mut rt,
         &git,

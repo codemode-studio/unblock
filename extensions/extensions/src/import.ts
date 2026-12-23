@@ -6,7 +6,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 export const ImportKind = Schema.Literals(["folder", "git", "github"]);
-export type GitProtocol = "https" | "ssh";
+export const GitProtocol = Schema.Literals(["https", "ssh"]);
+export type GitProtocol = typeof GitProtocol.Type;
 
 const githubRepository = /^([a-z0-9][a-z0-9-]{0,38})\/([\w.-]+?)(?:\.git)?$/i;
 const githubUrl = /^https:\/\/github\.com\/([^/]+\/[^/]+?)\/?$/i;
@@ -19,6 +20,8 @@ const pathSegment = /^[a-z0-9._+-]+$/i;
 const sshHomeSegment = /^~(?:[a-z0-9_][a-z0-9._-]*)?$/i;
 const invalidGitUrl =
   "Enter an HTTPS or SSH Git URL, like https://host/team/repo.git or git@host:team/repo.git.";
+/** A branch or tag name Git accepts that cannot read as an option or another kind of revision. */
+const refName = /^(?![-/.])(?!.*(?:\.\.|\/\/|\/\.|@\{))[^\s\p{Cc}~^:?*[\\]{1,200}(?<![/.])$/u;
 const fail = (reason: string) => new Command.Failure({ reason });
 const manifest = Schema.decodeUnknownEffect(Schema.fromJsonString(ExtensionManifest));
 const isId = Schema.is(ExtensionId);
@@ -179,6 +182,14 @@ export const importSource = Effect.fnUntraced(function* (
       return yield* fail("Enter an absolute folder path or an HTTPS or SSH Git URL.");
   }
 });
+
+export const importRef = (ref: string | undefined) => {
+  const name = ref?.trim();
+  if (!name) return Effect.succeed(undefined);
+  return refName.test(name)
+    ? Effect.succeed(name)
+    : Effect.fail(fail("Enter the name of a branch or tag, like main or v1.2.0."));
+};
 
 export const stageImport = Effect.fnUntraced(function* (source: string, target: string) {
   const fs = yield* FileSystem.FileSystem;

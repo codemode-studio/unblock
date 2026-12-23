@@ -737,7 +737,7 @@ const make = Effect.gen(function* () {
       let activating = true;
       const whileActivating: Extensions.Extensions["Service"] = {
         ...extensions,
-        tryActivate: (other) =>
+        tryActivate: (other, folder) =>
           activating
             ? Effect.fail(
                 new Extensions.ActivationFailed({
@@ -745,7 +745,16 @@ const make = Effect.gen(function* () {
                   reason: `${id} tried to activate ${other} while activating. Try it from a command instead.`,
                 }),
               )
-            : extensions.tryActivate(other),
+            : extensions.tryActivate(other, folder),
+        swap: (other, folder) =>
+          activating
+            ? Effect.fail(
+                new Extensions.ExtensionSwapFailed({
+                  id: other,
+                  reason: `${id} tried to swap ${other} while activating. Try it from a command instead.`,
+                }),
+              )
+            : extensions.swap(other, folder),
         setEnabled: (other, enabled) =>
           activating
             ? Effect.fail(
@@ -1236,17 +1245,51 @@ const make = Effect.gen(function* () {
     [...loaded.values()].flatMap((entry) => entry.active?.views ?? []),
   );
 
-  const tryActivate = (id: string) =>
+  const swap = (id: ExtensionId, folder: string) =>
+    oneAtATime
+      .withPermit(
+        Effect.gen(function* () {
+          const failSwap = (reason: string) => new Extensions.ExtensionSwapFailed({ id, reason });
+          const location = yield* locate(id);
+          if (location?.source !== "space") {
+            return yield* failSwap(`No extension named ${id} in the space's extension folder.`);
+          }
+          const { root } = location;
+          const aside = `${folder}.replaced`;
+          yield* fs.rename(root, aside);
+          yield* fs
+            .rename(folder, root)
+            .pipe(Effect.onError(() => Effect.ignore(fs.rename(aside, root))));
+          yield* fs.rename(aside, folder);
+          yield* syncAndTell(id);
+          return (
+            loaded.get(id)?.status ??
+            (yield* failSwap(`${id} was removed while its new version loaded.`))
+          );
+        }).pipe(
+          Effect.mapError((error) =>
+            error instanceof Extensions.ExtensionSwapFailed
+              ? error
+              : new Extensions.ExtensionSwapFailed({
+                  id,
+                  reason: `Could not replace the files of ${id}: ${error.message}`,
+                }),
+          ),
+        ),
+      )
+      .pipe(Effect.uninterruptible);
+
+  const tryActivate = (id: string, folder?: string) =>
     Effect.gen(function* () {
       const notFound = new ExtensionLoadError({ reason: `No extension named ${id}.` });
       if (!isExtensionId(id)) return yield* notFound;
-      const location = yield* locate(id);
-      if (location === undefined) return yield* notFound;
-      const manifest = yield* readManifest(location.root);
-      const locales = yield* readLocales(location.root);
-      yield* readIcons(location.root, id);
-      yield* readViews(location.root, id, manifest);
-      const extension = yield* load(id, location.root, manifest);
+      const root = folder ?? (yield* locate(id))?.root;
+      if (root === undefined) return yield* notFound;
+      const manifest = yield* readManifest(root);
+      const locales = yield* readLocales(root);
+      yield* readIcons(root, id);
+      yield* readViews(root, id, manifest);
+      const extension = yield* load(id, root, manifest);
       const trial = KernelRegistry.make();
       const trialSettings = (yield* settings.forTrial(trial))({ id, manifest });
       yield* Effect.gen(function* () {
@@ -1299,6 +1342,7 @@ const make = Effect.gen(function* () {
     sources,
     started: Deferred.await(loadedAtStart),
     tryActivate,
+    swap,
     setEnabled,
     disableMissing,
     typechecker,

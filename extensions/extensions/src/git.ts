@@ -45,7 +45,7 @@ const readSshEnvironment = SSH_ENV_CONFIG.pipe(
   Effect.orElseSucceed((): Readonly<Record<string, string>> => ({})),
 );
 
-const cloneFailure = (protocol: GitProtocol, stderr: string) => {
+const remoteFailure = (protocol: GitProtocol, stderr: string) => {
   if (protocol === "ssh") {
     if (SSH_HOST_KEY_FAILED.test(stderr)) {
       return new Command.Failure({
@@ -75,6 +75,11 @@ const cloneFailure = (protocol: GitProtocol, stderr: string) => {
       "Couldn’t download the extension. Check your connection and that the repository is reachable, or use an SSH Git URL for private repositories.",
   });
 };
+
+interface Remote {
+  readonly url: string;
+  readonly protocol: GitProtocol;
+}
 
 const failed = (
   what: string,
@@ -106,8 +111,12 @@ export const makeRepository = Effect.fnUntraced(function* (directory: string) {
     LC_ALL: "C",
   };
 
-  const clone = Effect.fnUntraced(function* (url: string, cwd: string, protocol: GitProtocol) {
-    const folder = path.join(cwd, "checkout");
+  /** Runs Git against a server, never showing what the server or a helper printed. */
+  const remote = Effect.fnUntraced(function* (
+    { protocol }: Remote,
+    args: ReadonlyArray<string>,
+    cwd: string,
+  ) {
     const env =
       protocol === "ssh"
         ? {
@@ -121,24 +130,10 @@ export const makeRepository = Effect.fnUntraced(function* (directory: string) {
             ...environment,
             GIT_ALLOW_PROTOCOL: "https",
           };
-    const result = yield* run(
-      "git",
-      [
-        ...CONFIG,
-        "-c",
-        "http.followRedirects=false",
-        "clone",
-        "--quiet",
-        "--depth=1",
-        "--no-tags",
-        "--no-recurse-submodules",
-        "--template=",
-        "--",
-        url,
-        folder,
-      ],
-      { cwd, env },
-    ).pipe(
+    const output = yield* run("git", [...CONFIG, "-c", "http.followRedirects=false", ...args], {
+      cwd,
+      env,
+    }).pipe(
       Effect.timeoutOrElse({
         duration: "1 minute",
         orElse: () =>
@@ -147,11 +142,84 @@ export const makeRepository = Effect.fnUntraced(function* (directory: string) {
           ),
       }),
     );
-    if (result.exitCode !== 0) {
-      return yield* cloneFailure(protocol, result.stderr);
-    }
-    return folder;
+    if (output.exitCode !== 0) return yield* remoteFailure(protocol, output.stderr);
+    return output.stdout;
   });
+
+  /** Git's own answer about a checkout made by `clone`. */
+  const inCheckout = (folder: string, args: ReadonlyArray<string>) =>
+    run("git", ["-C", folder, ...CONFIG, ...args], { cwd: folder, env: environment });
+
+  /** Checks out one branch or tag, the server's default branch when none is named. */
+  const clone = Effect.fnUntraced(function* (
+    source: Remote & { readonly ref?: string | undefined },
+    cwd: string,
+    history = false,
+  ) {
+    const folder = path.join(cwd, "checkout");
+    yield* remote(
+      source,
+      [
+        "clone",
+        "--quiet",
+        "--single-branch",
+        history ? "--filter=blob:none" : "--depth=1",
+        ...(source.ref === undefined ? [] : [`--branch=${source.ref}`]),
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--template=",
+        "--",
+        source.url,
+        folder,
+      ],
+      cwd,
+    );
+    const [head, branch] = yield* Effect.all([
+      inCheckout(folder, ["rev-parse", "--verify", "HEAD"]),
+      inCheckout(folder, ["symbolic-ref", "--quiet", "--short", "HEAD"]),
+    ]);
+    const name = branch.stdout.trim();
+    const ref =
+      name !== ""
+        ? { kind: "branch" as const, name }
+        : { kind: "tag" as const, name: source.ref ?? "" };
+    if (head.exitCode !== 0 || ref.name === "") {
+      return yield* new Command.Failure({ reason: "That repository has no commits yet." });
+    }
+    return { folder, commit: head.stdout.trim(), ref };
+  });
+
+  /** The commit a branch or tag is at on the server now. */
+  const tip = Effect.fnUntraced(function* (
+    source: Remote & { readonly ref: { readonly kind: "branch" | "tag"; readonly name: string } },
+  ) {
+    const { kind, name } = source.ref;
+    const ref = `refs/${kind === "branch" ? "heads" : "tags"}/${name}`;
+    const listed = yield* remote(
+      source,
+      ["ls-remote", "--quiet", "--", source.url, ref, `${ref}^{}`],
+      directory,
+    );
+    const commits = new Map(
+      listed
+        .trim()
+        .split("\n")
+        .map((line) => line.split("\t"))
+        .map(([commit = "", found = ""]) => [found, commit] as const),
+    );
+    const commit = commits.get(`${ref}^{}`) ?? commits.get(ref);
+    if (commit === undefined) {
+      return yield* new Command.Failure({
+        reason: `The repository no longer has the ${kind} ${name}.`,
+      });
+    }
+    return commit;
+  });
+
+  const contains = (checkout: string, commit: string) =>
+    Effect.map(inCheckout(checkout, ["rev-list", "HEAD"]), ({ stdout }) =>
+      stdout.split("\n").includes(commit),
+    );
 
   const result = (args: ReadonlyArray<string>, env: Readonly<Record<string, string>> = {}) =>
     run("git", ["--git-dir", gitDirectory, "--work-tree", directory, ...CONFIG, ...args], {
@@ -228,6 +296,10 @@ export const makeRepository = Effect.fnUntraced(function* (directory: string) {
   const tracks = (folder: string) =>
     Effect.map(git(["ls-files", "--", folder]), (files) => files.trim() !== "");
 
+  /** The Git tree recorded for `folder`, the same for the same files. */
+  const treeOf = (folder: string, commit = "HEAD") =>
+    Effect.map(git(["rev-parse", "--verify", `${commit}:${folder}`]), (tree) => tree.trim());
+
   const isClean = (folder: string) =>
     Effect.map(git(["status", "--porcelain", "--", folder]), (status) => status.trim() === "");
 
@@ -261,5 +333,19 @@ export const makeRepository = Effect.fnUntraced(function* (directory: string) {
     return yield* git(["diff", "--cached", "--no-color", "HEAD"], scratchIndex);
   });
 
-  return { ensure, clone, record, drop, lineCounts, tracks, isClean, revert, diff };
+  return {
+    ensure,
+    clone,
+    tip,
+    contains,
+    record,
+    drop,
+    lineCounts,
+    tracks,
+    treeOf,
+    isClean,
+    revert,
+    diff,
+  };
 });
+export type Repository = Effect.Success<ReturnType<typeof makeRepository>>;

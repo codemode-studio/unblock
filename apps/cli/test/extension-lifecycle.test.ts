@@ -8,6 +8,7 @@ import type { ExtensionStatus } from "@unblock/contracts/extension";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vite-plus/test";
 
+import { fakeGitServer, publish } from "./fake-git-server.ts";
 import { gitIn, invoke, invokeAs, why } from "./scripted-kernel.ts";
 import { withShortFolder } from "./short-folder.ts";
 import {
@@ -195,37 +196,6 @@ esac
   return { bin, calls };
 };
 
-const fakeGit = (runtime: string, remotes: Readonly<Record<string, string>>) => {
-  const bin = NodePath.join(runtime, "bin");
-  const clones = NodePath.join(runtime, "clones");
-  NodeFS.mkdirSync(bin);
-  const cases = Object.entries(remotes)
-    .map(([url, folder]) => `      ${JSON.stringify(url)}) cp -R ${JSON.stringify(folder)} "$2" ;;`)
-    .join("\n");
-  NodeFS.writeFileSync(
-    NodePath.join(bin, "git"),
-    `#!/bin/sh
-PATH="${process.env["PATH"]}"
-for arg do
-  if [ "$arg" = clone ]; then
-    test "$GIT_CONFIG_GLOBAL" = /dev/null && test "$GIT_CONFIG_NOSYSTEM" = 1 && test "$GIT_TERMINAL_PROMPT" = 0 && test "$GIT_ALLOW_PROTOCOL" = https || exit 1
-    while [ "$#" -gt 2 ]; do shift; done
-    printf '%s\\n' "$1" >> ${JSON.stringify(clones)}
-    case "$1" in
-${cases}
-      *) exit 128 ;;
-    esac
-    mkdir "$2/.git"
-    exit $?
-  fi
-done
-exec git "$@"
-`,
-    { mode: 0o700 },
-  );
-  return { bin, clones };
-};
-
 describe("extension lifecycle and per-space setup", () => {
   it(
     "imports a folder as one disabled, undoable extension without running its code",
@@ -291,9 +261,14 @@ describe("extension lifecycle and per-space setup", () => {
     async () => {
       await withShortFolder(async (runtime) => {
         const home = NodePath.join(runtime, "home");
-        const library = (id: string) =>
-          writeSpaceExtension(runtime, "library", id, { code: simpleExtension(id, id) });
-        const { bin, clones } = fakeGit(runtime, {
+        const library = (id: string) => {
+          const folder = writeSpaceExtension(runtime, "library", id, {
+            code: simpleExtension(id, id),
+          });
+          publish(folder, { ".env": "ignored" });
+          return folder;
+        };
+        const { bin, calls } = fakeGitServer(runtime, {
           "https://github.com/donnes/welcome.git": library("welcome"),
           "https://github.com/donnes/Greeter.git": library("greeter"),
           "https://github.com/donnes/notes.git": library("notes"),
@@ -348,12 +323,12 @@ describe("extension lifecycle and per-space setup", () => {
               }
             }),
           );
-          expect(NodeFS.readFileSync(clones, "utf8").trim().split("\n")).toEqual([
-            "https://github.com/donnes/welcome.git",
-            "https://github.com/donnes/Greeter.git",
-            "https://github.com/donnes/notes.git",
-            "https://git.example.test:8443/team/tools/kit.git",
-            "https://code.example.test/~alice/My%20Project/_git/widgets",
+          expect(calls()).toEqual([
+            "clone https://github.com/donnes/welcome.git",
+            "clone https://github.com/donnes/Greeter.git",
+            "clone https://github.com/donnes/notes.git",
+            "clone https://git.example.test:8443/team/tools/kit.git",
+            "clone https://code.example.test/~alice/My%20Project/_git/widgets",
           ]);
         } finally {
           await stopSpace(home, env);
@@ -556,7 +531,7 @@ describe("extension lifecycle and per-space setup", () => {
       });
       const link = NodePath.join(source, "outside");
       NodeFS.symlinkSync(home, link);
-      const { bin, clones } = fakeGit(runtime, {});
+      const { bin, calls } = fakeGitServer(runtime, {});
       env.PATH = `${bin}:${process.env["PATH"]}`;
       try {
         const { socket } = await startSpace(home, env);
@@ -648,7 +623,7 @@ describe("extension lifecycle and per-space setup", () => {
             ).toBe(false);
           }),
         );
-        expect(NodeFS.existsSync(clones)).toBe(false);
+        expect(calls()).toEqual([]);
       } finally {
         await stopSpace(home, env);
       }

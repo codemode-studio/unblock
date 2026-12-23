@@ -12,6 +12,7 @@ import {
   DataDirectory,
   Extension,
   Extensions,
+  Setting,
   Store,
   Stream,
 } from "@unblock/sdk";
@@ -20,13 +21,16 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as EffectStream from "effect/Stream";
 
 import { check, Problem } from "./check.ts";
 import { makeRepository } from "./git.ts";
-import { ImportKind, importSource, stageImport } from "./import.ts";
+import { ImportKind, importRef, importSource, stageImport } from "./import.ts";
 import { template } from "./template.ts";
+import { makeUpdates, Source, Sources } from "./updates.ts";
 
 const Change = Schema.Struct({
   id: Schema.String,
@@ -37,6 +41,8 @@ const Change = Schema.Struct({
   added: Schema.Number,
   removed: Schema.Number,
   reviewed: Schema.Boolean,
+  /** The commit of the extension's own repository an update replaced. */
+  update: Schema.optional(Schema.Struct({ from: Schema.String })),
 });
 type Change = typeof Change.Type;
 
@@ -48,10 +54,29 @@ const Removal = Schema.Struct({
   folder: Schema.optional(Schema.String),
   at: Schema.String,
   disabled: Schema.Boolean,
+  source: Schema.optional(Source),
 });
 
 const Removals = Collection.make("removals", { schema: Removal, key: "change" });
 const REMOVED_KEPT = 20;
+const UPDATE_EVERY = "6 hours";
+
+const AutoUpdate = Setting.make("extensions.autoUpdate", {
+  title: "Update extensions automatically",
+  description:
+    "Installs new versions of the extensions added from Git or GitHub, each as a change that can be undone.",
+  schema: Schema.Boolean,
+  default: true,
+  ui: {
+    page: "general",
+    sectionKey: "section.extensions",
+    sectionOrder: 90,
+    order: 10,
+    scopes: ["user", "space"],
+    labelKey: "setting.autoUpdate.label",
+    control: "switch",
+  },
+});
 
 const expose: ReadonlyArray<CommandExposure> = ["palette", "cli", "agent"];
 const localOnly: ReadonlyArray<CommandExposure> = ["palette", "cli"];
@@ -91,8 +116,23 @@ const Import = Command.make("extensions.import", {
   description: "Copies a folder or Git repository into this space as a disabled extension.",
   access: "admin",
   expose: localOnly,
-  input: Schema.Struct({ source: Schema.String, kind: Schema.optionalKey(ImportKind) }),
+  input: Schema.Struct({
+    source: Schema.String,
+    kind: Schema.optionalKey(ImportKind),
+    /** The branch or tag to add and follow. The repository's default branch when left out. */
+    ref: Schema.optionalKey(Schema.String),
+  }),
   output: Change,
+});
+
+const Update = Command.make("extensions.update", {
+  title: "Update an extension",
+  description:
+    "Checks the branch or tag an extension was added from and installs a new version that passes extensions.check. A version that rewrites history or asks for new capabilities waits until its commit is passed as approve.",
+  access: "admin",
+  expose: localOnly,
+  input: Schema.Struct({ id: ExtensionId, approve: Schema.optional(Schema.String) }),
+  output: Schema.Struct({ change: Schema.optional(Change), source: Source }),
 });
 
 const Create = Command.make("extensions.create", {
@@ -205,6 +245,16 @@ const ChangesStream = Stream.make("extensions.changes", {
   access: "read",
 });
 
+const SourcesStream = Stream.make("extensions.sources", {
+  title: "Where extensions were added from",
+  description: "The repository, branch or tag of each extension added from Git, and its updates.",
+  input: Schema.Struct({}),
+  item: Collection.Change(Source),
+  access: "read",
+});
+
+const UPDATER: Caller = { who: "extension", extension: "extensions", level: "full-access" };
+
 const failure = (reason: string) => new Command.Failure({ reason });
 const asFailure = (error: { readonly message: string }) =>
   error instanceof Command.Failure ? error : failure(error.message);
@@ -258,6 +308,7 @@ export default Extension.make({
     const repository = yield* makeRepository(space);
     const changes = yield* Store.collection(Changes);
     const removals = yield* Store.collection(Removals);
+    const sources = yield* Store.collection(Sources);
     const removedFolders = path.join((yield* DataDirectory).path, "removed");
     const removedFolder = (name: string | undefined) => {
       const base = name === undefined ? "" : path.basename(name);
@@ -319,6 +370,7 @@ export default Extension.make({
       id: ExtensionId,
       title: string,
       caller: Caller,
+      update?: Change["update"],
     ) {
       const change: Change = {
         id: commit,
@@ -328,6 +380,7 @@ export default Extension.make({
         at: DateTime.formatIso(yield* DateTime.now),
         ...(yield* repository.lineCounts(commit)),
         reviewed: false,
+        ...(update === undefined ? {} : { update }),
       };
       yield* changes.put(change);
       return change;
@@ -341,6 +394,23 @@ export default Extension.make({
     const undoing = Effect.ignore({
       log: "Warn",
       message: "Could not roll back an extension change",
+    });
+
+    const sourceOf = (id: ExtensionId) => Effect.map(sources.get(id), Option.getOrUndefined);
+
+    const updates = yield* makeUpdates({
+      space,
+      repository,
+      put: sources.put,
+      find: sourceOf,
+      inRepository,
+      record: Effect.fnUntraced(function* (id, title, caller, update) {
+        const commit = yield* repository.record(id, commitMessage(title, id, caller), true);
+        if (commit === undefined) return undefined;
+        return yield* store(commit, id, title, caller, update).pipe(
+          Effect.onError(() => undoing(repository.drop(commit))),
+        );
+      }),
     });
 
     const prune = Effect.gen(function* () {
@@ -382,10 +452,14 @@ export default Extension.make({
       ),
     );
 
-    yield* Command.handle(Import, ({ source, kind }, caller) =>
+    yield* Command.handle(Import, ({ source, kind, ref }, caller) =>
       Effect.gen(function* () {
         yield* requireLocalPerson(caller, "import extensions");
         const imported = yield* importSource(source, kind);
+        const wanted = yield* importRef(ref);
+        if (wanted !== undefined && !("url" in imported)) {
+          return yield* failure("A folder has no branch or tag to follow. Leave it out.");
+        }
         const { id, title } = imported;
         const root = path.join(space, id);
         const available = Effect.gen(function* () {
@@ -399,10 +473,11 @@ export default Extension.make({
           prefix: ".import-",
         });
         const staged = path.join(scratch, "extension");
-        const from =
+        const checkout =
           "url" in imported
-            ? yield* repository.clone(imported.url, scratch, imported.protocol)
-            : imported.folder;
+            ? yield* repository.clone({ ...imported, ref: wanted }, scratch)
+            : undefined;
+        const from = "url" in imported ? checkout!.folder : imported.folder;
         yield* stageImport(from, staged).pipe(
           Effect.catchTag("PlatformError", () =>
             Effect.fail(
@@ -424,13 +499,33 @@ export default Extension.make({
               yield* extensions.setEnabled(id, false);
               const commit = yield* repository.record(id, commitMessage(title, id, caller), true);
               if (!commit) return yield* failure(`Couldn’t record the import of ${id}.`);
-              return yield* store(commit, id, title, caller).pipe(
-                Effect.onError(() => undoing(repository.drop(commit))),
-              );
+              return yield* Effect.gen(function* () {
+                if ("url" in imported && checkout !== undefined) {
+                  yield* sources.put({
+                    extension: id,
+                    url: imported.url,
+                    protocol: imported.protocol,
+                    ref: checkout.ref,
+                    commit: checkout.commit,
+                    tree: yield* repository.treeOf(id),
+                  });
+                } else yield* sources.delete(id);
+                return yield* store(commit, id, title, caller);
+              }).pipe(Effect.onError(() => undoing(repository.drop(commit))));
             }).pipe(Effect.onError(() => undoing(fs.rename(root, staged))));
           }).pipe(Effect.uninterruptible),
         );
       }).pipe(Effect.scoped, Effect.mapError(asFailure)),
+    );
+
+    yield* Command.handle(Update, ({ id, approve }, caller) =>
+      Effect.gen(function* () {
+        yield* requireLocalPerson(caller, "update extensions");
+        const change = yield* updates.update(id, caller, { byHand: true, approved: approve });
+        const source = yield* sourceOf(id);
+        if (source === undefined) return yield* failure(`${id} was removed while it updated.`);
+        return { source, ...(change === undefined ? {} : { change }) };
+      }).pipe(Effect.mapError(asFailure)),
     );
 
     yield* Command.handle(Create, ({ id, name, description }) =>
@@ -445,6 +540,7 @@ export default Extension.make({
           yield* fs.makeDirectory(path.join(root, "src"), { recursive: true });
           yield* fs.writeFileString(path.join(root, "src", "index.ts"), files.entry);
           yield* fs.writeFileString(path.join(root, "extension.json"), files.manifest);
+          yield* sources.delete(id);
           return { id, path: root };
         }),
       ),
@@ -537,13 +633,16 @@ export default Extension.make({
               }
               return yield* Effect.gen(function* () {
                 const stored = yield* store(commit, id, title, caller);
+                const source = yield* sourceOf(id);
                 yield* removals.put({
                   change: commit,
                   extension: id,
                   folder: name,
                   at: DateTime.formatIso(now),
                   disabled: status?.enabled === false,
+                  ...(source === undefined ? {} : { source }),
                 });
+                yield* sources.delete(id);
                 return stored;
               }).pipe(
                 Effect.onError(() =>
@@ -590,7 +689,22 @@ export default Extension.make({
             } else {
               yield* repository.revert(change.id, message);
             }
-            if (removal !== undefined) yield* removals.delete(change.id);
+            if (removal !== undefined) {
+              yield* removals.delete(change.id);
+              if (removal.source !== undefined) yield* sources.put(removal.source);
+            } else if (!(yield* fs.exists(root))) yield* sources.delete(change.extension);
+            else if (change.update !== undefined) {
+              const source = yield* sourceOf(change.extension);
+              const updated = yield* repository.treeOf(change.extension, change.id);
+              if (source?.tree === updated) {
+                yield* sources.put({
+                  ...source,
+                  commit: change.update.from,
+                  tree: yield* repository.treeOf(change.extension, `${change.id}^`),
+                  held: source.held?.undone ? source.held : { commit: source.commit, undone: true },
+                });
+              }
+            }
             yield* changes.delete(change.id);
             return change;
           }),
@@ -632,6 +746,30 @@ export default Extension.make({
 
     yield* Stream.handle(ChangesStream, (_, { after }) =>
       changes.watch(after === undefined ? {} : { after }),
+    );
+
+    yield* Stream.handle(SourcesStream, (_, { after }) =>
+      sources.watch(after === undefined ? {} : { after }),
+    );
+
+    yield* Setting.declare(AutoUpdate);
+    const updateAll = Effect.gen(function* () {
+      if (!(yield* Setting.get(AutoUpdate))) return;
+      for (const { extension: id } of yield* sources.query()) {
+        if (!(yield* updates.enabled(id))) continue;
+        yield* Effect.ignore(updates.update(id, UPDATER, { byHand: false }));
+      }
+    }).pipe(Effect.ignore({ log: "Warn", message: "Could not update extensions" }));
+    yield* extensions.started.pipe(
+      Effect.andThen(Effect.repeat(updateAll, Schedule.spaced(UPDATE_EVERY))),
+      Effect.forkScoped,
+    );
+    yield* EffectStream.unwrap(Setting.changes()).pipe(
+      EffectStream.filter(
+        ({ item }) => item._tag === "Changed" && item.setting.id === AutoUpdate.id,
+      ),
+      EffectStream.runForEach(() => updateAll),
+      Effect.forkScoped,
     );
   }),
 });

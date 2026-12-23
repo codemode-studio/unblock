@@ -30,6 +30,18 @@ export class ExtensionToggleFailed extends Schema.TaggedError<ExtensionToggleFai
   }
 }
 
+export class ExtensionSwapFailed extends Schema.TaggedError<ExtensionSwapFailed>()(
+  "ExtensionSwapFailed",
+  {
+    id: Schema.String,
+    reason: Schema.String,
+  },
+) {
+  override get message() {
+    return this.reason;
+  }
+}
+
 /** The kernel's extension host, as any extension sees it. */
 export class Extensions extends Context.Service<
   Extensions,
@@ -57,7 +69,19 @@ export class Extensions extends Context.Service<
      * for an agent's program, waits for it so the kernel answers sooner.
      */
     readonly started: Effect.Effect<void>;
-    readonly tryActivate: (id: string) => Effect.Effect<void, ActivationFailed>;
+    /** With `folder`, it tries the version there in place of the installed one. */
+    readonly tryActivate: (id: string, folder?: string) => Effect.Effect<void, ActivationFailed>;
+    /**
+     * Puts the version in `folder` in place of a space extension's and loads it,
+     * as one step that never leaves the extension without a folder. The version
+     * it replaced ends up in `folder`, so a second swap brings it back. When the
+     * new version cannot load, the last good one keeps running and the returned
+     * status has the `error`. `folder` must be on the same disk as the space.
+     */
+    readonly swap: (
+      id: ExtensionId,
+      folder: string,
+    ) => Effect.Effect<ExtensionStatus, ExtensionSwapFailed>;
     /** Enables or disables an extension in this space across restarts. */
     readonly setEnabled: (
       id: ExtensionId,

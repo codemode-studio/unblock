@@ -44,6 +44,16 @@ const errors = {
   diff: "Couldn’t read the changes.",
   keep: "Couldn’t keep the change.",
   undo: "Couldn’t undo the change. Record any outstanding edits first.",
+  update: "Couldn’t update the extension.",
+};
+
+const capabilities = {
+  secrets: "read its saved secrets",
+  settings: "change other extensions’ settings",
+  credentials: "issue sign-ins to this machine",
+  devices: "pair and remove devices",
+  links: "link and call other machines",
+  commands: "run other extensions’ commands",
 };
 
 const DIFF_LINES = 300;
@@ -117,6 +127,39 @@ function diffLines(diff) {
     : shown;
 }
 
+function repositoryName({ url, ref }) {
+  const name = url
+    .replace(/^[a-z]+:\/\//, "")
+    .replace(/^[^@/]+@/, "")
+    .replace(/\.git$/, "");
+  return name + " · " + ref.name;
+}
+
+function follow(documents, key, frame) {
+  for (const { item } of frame.result) {
+    if (item._tag === "Snapshot") {
+      documents.clear();
+      for (const document of item.documents) documents.set(document[key], document);
+    } else if (item._tag === "Put") documents.set(item.document[key], item.document);
+    else if (item._tag === "Deleted") documents.delete(item.key);
+  }
+}
+
+function needsApproval({ held } = {}) {
+  return !!held && !held.problem && !held.undone;
+}
+
+function updateStatus({ held, error, edited, checkedAt }) {
+  if (error) return { text: error, color: "status-danger" };
+  if (edited) return { text: "Paused by your edits" };
+  const version = held?.version ?? "New version";
+  if (held?.problem) return { text: version + " failed. " + held.problem, color: "status-danger" };
+  if (held?.undone) return { text: "Undone version skipped" };
+  if (held) return { text: version + " needs your approval", color: "status-warning" };
+  if (checkedAt) return { text: "Up to date · " + ago(Date.parse(checkedAt)) };
+  return null;
+}
+
 function extensionIcon(entry) {
   return icon(entry.icon ?? "extensions", "icon-strong", 14, "extensions");
 }
@@ -151,7 +194,9 @@ function sourceItem(source, onPress) {
 module.exports = function createPage({ invoke, subscribe, ctx }) {
   let installed = [];
   const changes = new Map();
+  const origins = new Map();
   let stream = null;
+  let originStream = null;
   let list = null;
   let pending = null;
   let error = null;
@@ -177,6 +222,7 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
     error = null;
     if (!list) list = invoke("extensions.list", {});
     if (!stream) stream = subscribe("extensions.changes", {});
+    if (!originStream) originStream = subscribe("extensions.sources", {});
   }
 
   function start() {
@@ -189,7 +235,8 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
     dismiss();
     installed = [];
     changes.clear();
-    list = stream = pending = null;
+    origins.clear();
+    list = stream = originStream = pending = null;
     error = null;
   }
 
@@ -200,19 +247,15 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
   }
 
   function receive(frame) {
-    if (frame.id === stream) {
-      if (!frame.chunk) {
-        stream = null;
-        error = { message: "Couldn’t follow extension changes.", retry: true };
+    if (frame.id === stream || frame.id === originStream) {
+      if (frame.chunk) {
+        if (frame.id === stream) follow(changes, "id", frame);
+        else follow(origins, "extension", frame);
         return true;
       }
-      for (const { item } of frame.result) {
-        if (item._tag === "Snapshot") {
-          changes.clear();
-          for (const change of item.documents) changes.set(change.id, change);
-        } else if (item._tag === "Put") changes.set(item.document.id, item.document);
-        else if (item._tag === "Deleted") changes.delete(item.key);
-      }
+      if (frame.id === stream) stream = null;
+      else originStream = null;
+      error = { message: "Couldn’t follow extension changes.", retry: true };
       return true;
     }
     if (frame.id === list) {
@@ -241,7 +284,7 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
     dismiss();
     tab = "extensions-installed";
     error = null;
-    draft = { source, text: "", version: 0, error: null };
+    draft = { source, text: "", ref: "", version: 0, error: null };
   }
 
   function closeAdd() {
@@ -285,9 +328,15 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
       const text = form.text.trim();
       if (!text || draft !== form) return;
       form.error = null;
-      run("import", { kind: source.kind, source: text }, recorded, (issue) => {
-        form.error = rpc.reason(issue, errors.import);
-      });
+      const ref = form.ref.trim();
+      run(
+        "import",
+        { kind: source.kind, source: text, ...(ref ? { ref } : {}) },
+        recorded,
+        (issue) => {
+          form.error = rpc.reason(issue, errors.import);
+        },
+      );
     };
     const browse = iconTextButton({
       key: "extension-choose-folder",
@@ -365,6 +414,23 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
                   [browse],
                 ),
         ]),
+        source.kind === "folder"
+          ? null
+          : textInput({
+              id: "extension-ref",
+              name: "Branch or tag",
+              symbol: "branch",
+              placeholder: "Branch or tag (optional)",
+              mono: true,
+              transient: true,
+              keepText: true,
+              onChange: ({ text }) => {
+                form.ref = text;
+                form.error = null;
+              },
+              onSubmit: submit,
+              onEscape: cancel,
+            }),
         form.error
           ? feedback("extension-source-error", form.error)
           : label(
@@ -385,8 +451,61 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
     });
   }
 
+  function update(entry, approve) {
+    const target = { id: entry.id };
+    options = null;
+    detail = target;
+    run(
+      "update",
+      { id: entry.id, ...(approve ? { approve } : {}) },
+      ({ change, source }) => {
+        origins.set(entry.id, source);
+        if (change) changes.set(change.id, change);
+      },
+      (issue) => {
+        if (detail === target) target.failed = rpc.reason(issue, errors.update);
+      },
+    );
+  }
+
+  function updateFact(origin) {
+    const { held } = origin;
+    const status = detail.failed
+      ? { text: detail.failed, color: "status-danger" }
+      : pending?.action === "update"
+        ? { text: "Checking…" }
+        : updateStatus(origin);
+    if (!status) return null;
+    return fact("Updates", [
+      label(status.text, "meta", {
+        key: "extension-details-update",
+        wrap: true,
+        exit: "none",
+        color: status.color ?? "text-strong",
+      }),
+      ...(needsApproval(origin)
+        ? [
+            held.rewritten
+              ? label(
+                  origin.ref.kind === "tag"
+                    ? "The tag " + origin.ref.name + " moved to another commit"
+                    : "The history of " + origin.ref.name + " was rewritten",
+                  "meta",
+                  { wrap: true },
+                )
+              : null,
+            ...(held.capabilities ?? []).map((each) =>
+              label("Wants to " + (capabilities[each] ?? "use " + each), "meta", { wrap: true }),
+            ),
+          ]
+        : []),
+    ]);
+  }
+
   function details(entry, anchor, height) {
     const { problems } = detail;
+    const origin = origins.get(entry.id);
+    const approval = needsApproval(origin) && !origin.error && !origin.edited;
     const local = entry.source === "space";
     const busy = !!pending || !ctx.connected;
     const failed = entry.state === "failed" || !!entry.error;
@@ -419,8 +538,16 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
             ? fact("Version", [label(entry.version, "meta", { color: "text-strong" })])
             : null,
           fact("Source", [
-            label(local ? "Added by you" : "Built in", "meta", { color: "text-strong" }),
+            origin
+              ? wrapAnywhere({}, [
+                  label(repositoryName(origin), "meta", {
+                    key: "extension-details-source",
+                    color: "text-strong",
+                  }),
+                ])
+              : label(local ? "Added by you" : "Built in", "meta", { color: "text-strong" }),
           ]),
+          origin ? updateFact(origin) : null,
           fact("Folder", [
             wrapAnywhere({}, [
               label(entry.path, "reference", {
@@ -455,22 +582,33 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
         ]),
         local
           ? dialogActions(
-              [
-                button({
-                  key: "extension-details-record",
-                  title: "Record change",
-                  compact: true,
-                  disabled: busy,
-                  onPress: () => run("commit", { id: entry.id }, recorded),
-                }),
-                button({
-                  key: "extension-details-check",
-                  title: "Check extension",
-                  compact: true,
-                  disabled: busy,
-                  onPress: () => check(entry),
-                }),
-              ],
+              approval
+                ? [
+                    button({
+                      key: "extension-details-approve",
+                      title: "Approve update",
+                      primary: true,
+                      compact: true,
+                      disabled: busy,
+                      onPress: () => update(entry, origin.held.commit),
+                    }),
+                  ]
+                : [
+                    button({
+                      key: "extension-details-record",
+                      title: "Record change",
+                      compact: true,
+                      disabled: busy,
+                      onPress: () => run("commit", { id: entry.id }, recorded),
+                    }),
+                    button({
+                      key: "extension-details-check",
+                      title: "Check extension",
+                      compact: true,
+                      disabled: busy,
+                      onPress: () => check(entry),
+                    }),
+                  ],
               { key: "extension-details-actions" },
             )
           : null,
@@ -502,6 +640,15 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
             disabled: busy,
             onPress: () => check(entry),
           }),
+          origins.has(entry.id)
+            ? menuItem({
+                key: "extension-update",
+                title: "Check for updates",
+                symbol: "update",
+                disabled: busy || !entry.enabled,
+                onPress: () => update(entry),
+              })
+            : null,
           menuItem({
             key: "extension-record",
             title: "Record change",
@@ -572,9 +719,12 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
       detail = selected ? null : { id: entry.id };
     };
     const failed = entry.state === "failed" || !!entry.error;
+    const waiting = !failed && needsApproval(origins.get(entry.id));
     const subtitle = failed
       ? "Check failed"
-      : entry.description || (entry.version ? "v" + entry.version : entry.state);
+      : waiting
+        ? "Update needs approval"
+        : entry.description || (entry.version ? "v" + entry.version : entry.state);
     return card({ key, w: cardWidth, minW: 0 }, [
       row({ w: "full", h: 56, px: 12, gap: 10, align: "center" }, [
         tile(
@@ -602,7 +752,7 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
             label(subtitle, "meta", {
               exit: "none",
               truncate: true,
-              color: failed ? "status-danger" : "text-weaker",
+              color: failed ? "status-danger" : waiting ? "status-warning" : "text-weaker",
             }),
           ],
         ),

@@ -347,7 +347,7 @@ export const check = Effect.fnUntraced(function* (id: string, root: string) {
   }
 
   if (manifest._tag === "Success") {
-    const activation = yield* Effect.result(extensions.tryActivate(id));
+    const activation = yield* Effect.result(extensions.tryActivate(id, root));
     if (activation._tag === "Failure") {
       const { reason } = activation.failure;
       const frame = new RegExp(
