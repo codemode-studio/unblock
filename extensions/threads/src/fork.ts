@@ -12,6 +12,7 @@ import {
 } from "@unblock/orchestration-contracts";
 import * as ThreadWorkspaces from "@unblock/orchestration/host/thread-workspaces";
 import * as ProjectionStore from "@unblock/orchestration/orchestration/ProjectionStore";
+import * as ThreadManagementService from "@unblock/orchestration/orchestration/ThreadManagementService";
 import { Command } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -91,13 +92,13 @@ const sourceRun = (runs: ReadonlyArray<OrchestrationV2Run>, runId: RunId | undef
 const forkable = (thread: OrchestrationV2AppThread) =>
   isDelegatedAppThread(thread)
     ? refuse(
-        `Thread ${thread.id} is a task ${thread.lineage.parentThreadId ?? "another thread"} delegated, and a task isn't forked. Fork the thread that delegated it.`,
+        "This thread is a task another thread delegated, so it can't be forked. Fork the thread that delegated it.",
       )
     : thread.lineage.sideChat === true
-      ? refuse(`Thread ${thread.id} is a side chat, and a side chat isn't forked.`)
+      ? refuse("This thread is a side chat, and side chats can't be forked.")
       : thread.workflowRun !== undefined
         ? refuse(
-            `Thread ${thread.id} is a step of ${thread.workflowRun.workflow}'s run ${thread.workflowRun.runId}, and a step isn't forked: its run decides what it does.`,
+            `This thread is a step of ${thread.workflowRun.workflow}'s run ${thread.workflowRun.runId}, which decides what it does, so it can't be forked.`,
           )
         : Effect.void;
 
@@ -107,7 +108,7 @@ const adoptedIfArrived = (thread: OrchestrationV2AppThread) =>
   thread.linkOrigin !== undefined &&
   thread.linkOrigin.adopted !== true
     ? refuse(
-        `Thread ${thread.id} arrived from ${thread.linkOrigin.label} and isn't adopted yet. Adopt it first with threads.adopt, then fork it.`,
+        `This thread arrived from ${thread.linkOrigin.label} and isn't adopted yet. Adopt it, then fork it.`,
       )
     : Effect.void;
 
@@ -144,7 +145,7 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
       if (run === undefined) {
         return yield* refuse(
           runId === undefined
-            ? `Thread ${threadId} has no completed run to fork from yet. Wait for its run with threads.wait.`
+            ? "This thread has nothing to fork yet. Wait for its first reply, then fork it."
             : `Thread ${threadId} has no run ${runId}.`,
         );
       }
@@ -208,7 +209,7 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
       const parentThreadId = fork.lineage.parentThreadId;
       if (fork.lineage.relationshipToParent !== "fork" || parentThreadId === null) {
         return yield* refuse(
-          `Thread ${threadId} isn't a fork; only a thread made with threads.fork merges back into the thread it came from.`,
+          "This thread isn't a fork, so there is no thread to merge it back into.",
         );
       }
       const parent = yield* projections
@@ -216,7 +217,7 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
         .pipe(Effect.orElseSucceed(() => null));
       if (parent === null || parent.deletedAt !== null) {
         return yield* refuse(
-          `Thread ${parentThreadId}, which fork ${threadId} came from, was deleted, so there is nothing to merge it back into.`,
+          "The thread this was forked from was deleted, so there is nothing to merge it back into.",
         );
       }
       yield* notMoved(parent, "merging a fork into it");
@@ -228,6 +229,33 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
         parent.runtimeMode,
         `Thread ${parentThreadId} runs at ${parent.runtimeMode}, so merging a fork into it`,
       );
+      const runsOf = (id: ThreadId) =>
+        projections.getThreadRecords(id, ["runs"]).pipe(
+          Effect.map(({ runs }) => runs),
+          Effect.mapError(drive.failure),
+        );
+      const mergeable = (yield* runsOf(threadId)).some((run) =>
+        runId === undefined
+          ? run.status === "completed" && run.checkpointId !== null
+          : run.id === runId,
+      );
+      if (!mergeable) {
+        return yield* refuse(
+          runId === undefined
+            ? "This fork has nothing to merge back yet. Send it a message and wait for the reply, then merge it back."
+            : `Thread ${threadId} has no run ${runId}.`,
+        );
+      }
+      const parentRuns = yield* runsOf(parentThreadId);
+      if (
+        parentRuns.some(
+          (run) => ThreadManagementService.isActiveRun(run) || run.status === "queued",
+        )
+      ) {
+        return yield* refuse(
+          "The thread this was forked from is still working or has queued messages. Wait for it to finish, or stop it and clear its queue, then merge back.",
+        );
+      }
       const { sequence } = yield* drive.dispatch({
         type: "thread.merge_back",
         ...provenance(caller),

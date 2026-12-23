@@ -437,14 +437,19 @@ describe("forks", () => {
   );
 
   it(
-    "merges a fork back as context for its parent's next turn, refused while the parent runs or for a thread that is no fork",
+    "merges a fork back as context for its parent's next turn, refused with nothing to fork or merge, while the parent runs or for a thread that is no fork",
     SLOW,
     async () => {
       const repo = freshRepo();
       const result = await kernel.run(
         Effect.gen(function* () {
+          const empty = yield* create(repo);
+          const nothingToFork = yield* why(invoke("threads.fork", { threadId: empty.threadId }));
           const parent = yield* threadWith(repo, [["Plan the release", "Planned."]]);
           const fork = yield* invoke<Forked>("threads.fork", { threadId: parent.threadId });
+          const nothingToMerge = yield* why(
+            invoke("threads.mergeBack", { threadId: fork.threadId }),
+          );
           yield* send(fork.threadId, "Try the risky approach");
           const forkTurn = yield* nextTurn(fork.threadId);
           yield* answer(forkTurn.turn, "The risky approach works: use fsearch-cache.");
@@ -468,6 +473,8 @@ describe("forks", () => {
           yield* answer(after.turn, "It found fsearch-cache.");
           yield* wait(parent.threadId);
           return {
+            nothingToFork,
+            nothingToMerge,
             whileRunning,
             notAFork,
             merged: merged.parentThreadId === parent.threadId,
@@ -480,7 +487,13 @@ describe("forks", () => {
       );
 
       expect(result).toEqual({
-        whileRunning: expect.stringContaining("Finish or stop the target thread's active work"),
+        nothingToFork: expect.stringContaining("Wait for its first reply, then fork it."),
+        nothingToMerge: expect.stringContaining(
+          "Send it a message and wait for the reply, then merge it back.",
+        ),
+        whileRunning: expect.stringContaining(
+          "Wait for it to finish, or stop it and clear its queue, then merge back.",
+        ),
         notAFork: expect.stringContaining("isn't a fork"),
         merged: true,
         next: expect.stringContaining("send it a message with threads.send"),
@@ -642,7 +655,7 @@ describe("forks", () => {
 
     expect(result).toEqual({
       step: expect.stringContaining("is a step of scripted's run release-run"),
-      task: expect.stringContaining("a task isn't forked"),
+      task: expect.stringContaining("Fork the thread that delegated it."),
     });
   });
 

@@ -794,7 +794,7 @@ describe("receiving a moved thread", () => {
         }),
       );
       expect(result).toEqual({
-        forkFirst: expect.stringContaining("Adopt it first with threads.adopt"),
+        forkFirst: expect.stringContaining("Adopt it, then fork it"),
         fromLink: "threads.adopt is not available to agents.",
         offered: false,
         notMoved: `Thread ${result.local} didn't arrive from another machine, so there is nothing to adopt.`,
