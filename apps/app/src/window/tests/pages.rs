@@ -708,14 +708,14 @@ fn a_message_to_a_bot_shows_with_its_work_at_once_and_lands_in_place() {
         rt.frame(1. / 60.);
         assert_eq!(bubbles(rt), 1, "{id}");
         assert!(rt.find("working-elapsed").is_some(), "{id}");
-        assert!(rt.find("starting-agent").is_none(), "{id}");
+        assert!(shows(rt, "Starting scripted"), "{id}");
         next("bots.send")
     };
     let answer =
         |thread: &str| json!({"botId":"b","threadId":thread,"runId":"run","sequence":1,"depth":0});
     let landed = json!({"id":"m","messageId":"sent:hashed","type":"user_message","runId":"run",
         "text":"<bot-instructions>\nWatch CI.\n</bot-instructions>\n\nSummarize CI"});
-    let run = json!({"id":"run","ordinal":1,"status":"running","userMessageId":"sent:hashed"});
+    let run = json!({"id":"run","ordinal":1,"status":"running","providerInstanceId":"scripted","userMessageId":"sent:hashed"});
 
     rt.click("radar");
     rt.frame(0.2);
@@ -723,7 +723,7 @@ fn a_message_to_a_bot_shows_with_its_work_at_once_and_lands_in_place() {
     deliver(
         &mut rt,
         &stream,
-        json!({"kind":"snapshot","projection":{"thread":{"id":"t-radar"},"runs":[],"visibleTurnItems":[]}}),
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t-radar","modelSelection":{"instanceId":"scripted","model":"scripted-model"}},"runs":[],"visibleTurnItems":[]}}),
     );
     let refused = send(&mut rt, "radar");
     receive(
@@ -754,6 +754,31 @@ fn a_message_to_a_bot_shows_with_its_work_at_once_and_lands_in_place() {
         );
     }
     assert!(rt.find("user-bubble-m").is_some());
+    assert!(shows(&rt, "Starting scripted"));
+    for (kind, payload) in [
+        (
+            "provider-session.attached",
+            json!({"id":"s","providerInstanceId":"scripted","status":"ready"}),
+        ),
+        (
+            "turn-item.updated",
+            json!({"id":"think","type":"reasoning","runId":"run","status":"running","text":"Private thought"}),
+        ),
+        (
+            "turn-item.updated",
+            json!({"id":"tool","type":"command_execution","runId":"run","status":"running","input":"git status"}),
+        ),
+    ] {
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"event","event":{"type":kind,"payload":payload}}),
+        );
+        for hidden in ["Starting scripted", "Private thought", "git status"] {
+            assert!(!shows(&rt, hidden), "{hidden} after {kind}");
+        }
+        assert!(rt.find("working-elapsed").is_some());
+    }
 
     rt.click("fresh");
     rt.frame(0.2);

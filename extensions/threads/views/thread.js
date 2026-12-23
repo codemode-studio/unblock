@@ -2142,7 +2142,7 @@ function drawRow(entry, first, last, threadId, links) {
     ]);
     const current = col({ w: "full", gap: 4 }, [
       line,
-      entry.working.agent && !links.bot
+      entry.working.agent
         ? row({ key: "starting-agent", h: 22, gap: 6, align: "center", shrink: false }, [
             agentIcon(
               entry.working.agent.driver,

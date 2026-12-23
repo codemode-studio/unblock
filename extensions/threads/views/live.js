@@ -305,6 +305,7 @@ function startingAgent() {
   const working = activeRun();
   if (!working && !isStarting(threadId)) return null;
   const selection =
+    submissions.get(threadId)?.modelSelection ??
     selectedThread?.modelSelection ??
     (created?.threadId === threadId ? created.modelSelection : null);
   const id = working?.providerInstanceId ?? selection?.instanceId;
@@ -753,13 +754,15 @@ function begin(threadId, text, queued) {
 }
 
 function submitToBot(bot, threadId, text, mentions, queued) {
-  if (pendings.has(bot)) return;
+  if (pendings.has(bot.id)) return;
   const named = mentions?.length ? { mentions } : {};
   const shown = named.mentions
     ? "<bot-mentions>" + JSON.stringify(mentions) + "</bot-mentions>\n\n" + text
     : text;
-  begin(threadId, shown, queued).bot = bot;
-  command("bots.send", { bot, text, ...named, messageId: crypto.randomUUID() }, text);
+  const submission = begin(threadId, shown, queued);
+  submission.bot = bot.id;
+  submission.modelSelection = bot.modelSelection;
+  command("bots.send", { bot: bot.id, text, ...named, messageId: crypto.randomUUID() }, text);
   refresh();
 }
 
@@ -2271,7 +2274,7 @@ function content(view, input, drawing) {
     canCenterEmpty: !thread || canCenterEmpty,
     send: bot
       ? (text, _primary, mentions) =>
-          submitToBot(bot.id, threadId, text, mentions, !!running && steering === false)
+          submitToBot(bot, threadId, text, mentions, !!running && steering === false)
       : (text, primary, _mentions, reply) => submit(threadId, text, primary, reply),
     stop: pending ? undefined : () => command("threads.interrupt", { threadId, runId: running.id }),
     fork: bot
