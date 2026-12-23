@@ -16,6 +16,7 @@ const {
   openUrl,
   pickFiles,
   popover,
+  providerIcon,
   dialogActions,
   divider,
   fold,
@@ -1996,10 +1997,22 @@ function drawRow(entry, first, last, threadId, links) {
   if (entry.working)
     return fold(frame, [
       centered(
-        row({ key: "working-indicator", align: "center", h: 24 }, [
-          elapsed("working-elapsed", workingSince(threadId, entry.working), "body", {
-            shimmer: label("Working for", "body", { key: "working-label" }),
-          }),
+        col({ key: "working-indicator", w: "full", gap: 4 }, [
+          row({ align: "center", h: 24 }, [
+            elapsed("working-elapsed", workingSince(threadId, entry.working), "body", {
+              shimmer: label("Working for", "body", { key: "working-label" }),
+            }),
+          ]),
+          entry.working.agent && !links.bot
+            ? row({ key: "starting-agent", h: 22, gap: 6, align: "center", shrink: false }, [
+                providerIcon(
+                  { providerInstanceId: entry.working.agent.id },
+                  entry.working.agent.driver,
+                  14,
+                ),
+                label(entry.working.agent.text, "control", { color: "text-weak" }),
+              ])
+            : null,
         ]),
       ),
     ]);
@@ -2655,6 +2668,7 @@ function rowDrawn(entry, index, count, detail) {
       "working",
       entry.working.id,
       entry.working.startedAt ?? entry.working.requestedAt,
+      entry.working.agent?.text,
       first,
       last,
     ];
@@ -3867,7 +3881,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       actions ? commentChips(threadId, actions.attachments, actions.removeAttachment) : null,
       box({
         key: "prompt-" + nextLaunch(threadId),
-        matched: "prompt-" + nextLaunch(threadId),
+        matched: actions?.unavailable ? undefined : "prompt-" + nextLaunch(threadId),
         pin: { top: 4, left: 2, right: 2, bottom: 40 },
       }),
       textField({
@@ -4006,6 +4020,7 @@ module.exports = {
     decisions,
     working,
     starting,
+    agent,
     runs,
     submitted,
     older,
@@ -4018,6 +4033,7 @@ module.exports = {
     if (submitted?.sentAt) state.launched = submitted;
     if (!working && starting && state.launched?.launch)
       working = { id: "starting", startedAt: state.launched.sentAt };
+    if (working && agent) working = { ...working, agent };
     answers = decisions;
     runtimeRequests = requests ?? new Map();
     const activeIds = new Set();

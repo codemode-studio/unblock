@@ -1196,3 +1196,128 @@ fn a_follow_up_flies_from_the_composer_and_changing_threads_never_does() {
     assert!(start[0] + 200. < bubble.target[0] && start[1] > bubble.target[1]);
     assert!(rt.find("working-elapsed").is_some());
 }
+
+#[test]
+fn a_send_names_the_agent_it_starts_until_the_agent_is_up() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect_thread(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{
+            "thread":{"id":"t","modelSelection":{"instanceId":"scripted","model":"scripted-model"}},
+            "runs":[],"visibleTurnItems":[]}}),
+    );
+    let _ = rx.try_iter().count();
+    let shown = |rt: &Runtime<Window>| {
+        rt.elements()
+            .iter()
+            .filter(|e| !e.exiting && e.path.contains("starting-agent"))
+            .filter_map(|e| e.text.clone())
+            .next_back()
+    };
+    let event = |rt: &mut Runtime<Window>, kind: &str, payload: Value| {
+        deliver(
+            rt,
+            &stream,
+            json!({"kind":"event","event":{"type":kind,"payload":payload}}),
+        )
+    };
+    let send = |rt: &mut Runtime<Window>, run: &str, ordinal: u8| {
+        rt.click("composer-t");
+        rt.paste("Check the queue");
+        rt.click("send");
+        rt.frame(1. / 60.);
+        let at_once = shown(rt);
+        let send = rx
+            .try_iter()
+            .find(|f| f["params"]["id"] == "threads.send")
+            .unwrap();
+        let id = send["params"]["input"]["messageId"].clone();
+        reply(
+            rt,
+            &send,
+            json!({"messageId":id,"runId":run,"delivery":"started","status":"starting"}),
+        );
+        event(
+            rt,
+            "turn-item.updated",
+            json!({"id":format!("m-{run}"),"messageId":id,"type":"user_message","runId":run,"text":"Check the queue"}),
+        );
+        event(
+            rt,
+            "run.created",
+            json!({"id":run,"ordinal":ordinal,"status":"running","providerInstanceId":"scripted","userMessageId":id}),
+        );
+        at_once
+    };
+    let session = |status: &str, step: Value| json!({"id":"s","providerInstanceId":"scripted","status":status,"startupPhase":step});
+
+    assert_eq!(
+        send(&mut rt, "one", 1).as_deref(),
+        Some("Starting scripted")
+    );
+    assert_eq!(shown(&rt).as_deref(), Some("Starting scripted"));
+    let timer = rect(&rt, "working-elapsed");
+    event(
+        &mut rt,
+        "provider-session.attached",
+        session("starting", json!("mcp")),
+    );
+    assert_eq!(shown(&rt).as_deref(), Some("Starting scripted MCP servers"));
+    event(
+        &mut rt,
+        "provider-session.updated",
+        session("running", Value::Null),
+    );
+    assert_eq!(shown(&rt), None);
+    assert_eq!(rect(&rt, "working-elapsed")[..2], timer[..2]);
+
+    event(
+        &mut rt,
+        "run.updated",
+        json!({"id":"one","ordinal":1,"status":"completed","providerInstanceId":"scripted"}),
+    );
+    event(
+        &mut rt,
+        "provider-session.updated",
+        session("ready", Value::Null),
+    );
+    assert_eq!(send(&mut rt, "two", 2), None);
+    assert!(rt.find("working-elapsed").is_some());
+    assert_eq!(shown(&rt), None);
+
+    event(
+        &mut rt,
+        "run.updated",
+        json!({"id":"two","ordinal":2,"status":"completed","providerInstanceId":"scripted"}),
+    );
+    event(
+        &mut rt,
+        "provider-session.detached",
+        json!({"providerSessionId":"s"}),
+    );
+    assert_eq!(
+        send(&mut rt, "three", 3).as_deref(),
+        Some("Starting scripted")
+    );
+}
+
+#[test]
+fn an_empty_thread_centers_its_composer_on_load_without_a_flight() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect_thread(&mut rt, &rx);
+    let loading = rect(&rt, "composer")[1];
+    let snapshot = json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":[]}});
+    rt.update(|s, tx| {
+        s.thread_frame(chunk(&stream, snapshot)).unwrap();
+        tx.animated();
+    });
+    let mut flights = rt.matched_handovers();
+    for _ in 0..3 {
+        rt.frame(1. / 60.);
+        flights.extend(rt.matched_handovers());
+    }
+    assert!(flights.is_empty(), "{flights:?}");
+    assert!(rect(&rt, "composer")[1] + 200. < loading);
+}

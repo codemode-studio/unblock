@@ -61,6 +61,15 @@ const emptyThreads = new Set();
 let run;
 const runs = new Map();
 const ACTIVE_RUN_STATUSES = new Set(["preparing", "starting", "running", "waiting"]);
+const LIVE_SESSION_STATUSES = new Set(["ready", "running", "waiting"]);
+const STARTUP_STEPS = {
+  plugins: (name) => "Loading " + name + " plugins",
+  mcp: (name) => "Starting " + name + " MCP servers",
+  hooks: (name) => "Loading " + name + " hooks",
+  skills: (name) => "Loading " + name + " rules and skills",
+  resume: (name) => "Resuming " + name + " session",
+  connecting: (name) => "Connecting to " + name,
+};
 const QUEUE_COMMANDS = new Set([
   "threads.editQueued",
   "threads.moveQueued",
@@ -282,6 +291,32 @@ function hasQueuedRuns() {
   return false;
 }
 
+function isStarting(threadId) {
+  return submissions.has(threadId) || !!awaitingRun;
+}
+
+function startingAgent() {
+  const threadId = active ?? "new";
+  const working = activeRun();
+  if (!working && !isStarting(threadId)) return null;
+  const selection =
+    selectedThread?.modelSelection ??
+    (created?.threadId === threadId ? created.modelSelection : null);
+  const id = working?.providerInstanceId ?? selection?.instanceId;
+  const provider = providers.find((each) => each.id === id);
+  if (!provider) return null;
+  let opened;
+  for (const each of providerSessions.values()) if (each.providerInstanceId === id) opened = each;
+  const step =
+    (opened?.startupPhaseThreadId ?? threadId) === threadId ? opened?.startupPhase : undefined;
+  if (!step && LIVE_SESSION_STATUSES.has(opened?.status)) return null;
+  if (working)
+    for (const item of items.values())
+      if (item.runId === working.id && item.type !== "user_message") return null;
+  const describe = STARTUP_STEPS[step] ?? ((name) => "Starting " + name);
+  return { id, driver: provider.driver, text: describe(provider.name) };
+}
+
 function markOccupied(threadId) {
   if (!threadId || threadId === "new") return;
   occupiedThreads.add(threadId);
@@ -407,9 +442,11 @@ function apply(item) {
       messages.set(payload.id, payload);
       return payload.role === "user";
     }
-    if (type === "provider-session.updated") {
-      providerSessions.set(payload.id, payload);
-      return hasQueuedRuns();
+    if (type.startsWith("provider-session.")) {
+      const shown = startingAgent()?.text;
+      if (type === "provider-session.detached") providerSessions.delete(payload.providerSessionId);
+      else providerSessions.set(payload.id, payload);
+      return hasQueuedRuns() || startingAgent()?.text !== shown;
     }
     if (type === "runtime-request.updated") {
       recordDecision(payload);
@@ -621,7 +658,8 @@ function refresh() {
     list,
     decisions,
     activeRun(),
-    submissions.has(current) || !!awaitingRun,
+    isStarting(current),
+    startingAgent(),
     runs,
     preview,
     older?.items,
@@ -1569,7 +1607,7 @@ function receive(frame) {
       else if (
         item.kind !== "text-delta" &&
         (item.kind !== "event" ||
-          item.event.type === "provider-session.updated" ||
+          item.event.type.startsWith("provider-session.") ||
           meter?.usage !== usage ||
           selectedThread !== thread)
       )
