@@ -73,7 +73,7 @@ const Queue = Command.make("threads.queue", {
 
 const changesQueue = {
   access: "write",
-  expose: ["palette", "cli", "agent"],
+  expose: ["cli", "agent"],
   acceptsLinks: true,
   output: OrchestrationV2DispatchCommandResult,
 } as const;

@@ -74,7 +74,7 @@ const Open = Command.make("terminal.open", {
   }),
   output: Terminal,
   access: "destructive",
-  expose: ["palette", "cli"],
+  expose: ["cli"],
 });
 
 const Write = Command.make("terminal.write", {

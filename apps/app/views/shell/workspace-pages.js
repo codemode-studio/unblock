@@ -405,6 +405,13 @@ function updateStep() {
   return null;
 }
 
+function runUpdate({ command }) {
+  updates.pending = {
+    command,
+    key: invoke(command, command === "updater.restart" ? { window: true } : {}),
+  };
+}
+
 function updateTitle() {
   const { phase, available } = updates.state ?? {};
   if (phase === "checking") return "Checking for updates…";
@@ -581,7 +588,14 @@ function settingsAction(id, title, symbol, group, extension = "settings") {
 }
 
 function pageActions() {
+  const update = updateStep();
   return [
+    update && {
+      id: "update",
+      title: update.title,
+      symbol: "update",
+      run: () => runUpdate(update),
+    },
     ctx.connected && {
       id: "add-project",
       title: "Add project",
@@ -636,7 +650,7 @@ function snoozeChoices(threadId, runCommand) {
   }));
 }
 
-function contextActions(runCommand, openSubmenu) {
+function contextActions(runCommand, openSubmenu, confirm) {
   const actions = [];
   const thread = activeThread;
   const project =
@@ -712,13 +726,59 @@ function contextActions(runCommand, openSubmenu) {
               }),
           },
     );
-    if (!thread.unread) {
+    actions.push(
+      thread.unread
+        ? {
+            id: "threads.visit",
+            title: "Mark thread read",
+            detail: thread.title,
+            symbol: "chat",
+            run: () => runCommand("threads.visit", { threadId }),
+          }
+        : {
+            id: "threads.markUnread",
+            title: "Mark thread unread",
+            detail: thread.title,
+            symbol: "chat",
+            run: () => runCommand("threads.markUnread", { threadId }),
+          },
+    );
+    if (!thread.machine) {
       actions.push({
-        id: "threads.markUnread",
-        title: "Mark thread unread",
+        id: "threads.fork",
+        title: "Fork thread",
         detail: thread.title,
-        symbol: "chat",
-        run: () => runCommand("threads.markUnread", { threadId }),
+        symbol: "branch",
+        run: () =>
+          runCommand("threads.fork", { threadId }, (forked) => activateThread(forked.threadId)),
+      });
+    }
+    if (thread.forkOf) {
+      actions.push({
+        id: "threads.mergeBack",
+        title: "Merge fork back",
+        detail: thread.title,
+        symbol: "branch",
+        run: () => runCommand("threads.mergeBack", { threadId }),
+      });
+    }
+    if (thread.arrived?.fenced) {
+      const title = "Adopt moved thread";
+      actions.push({
+        id: "threads.adopt",
+        title,
+        detail: "From " + thread.arrived.from,
+        symbol: "machines",
+        run: () =>
+          confirm(
+            {
+              id: "threads.adopt",
+              title,
+              detail:
+                "Its agent will no longer be limited by the link to " + thread.arrived.from + ".",
+            },
+            () => runCommand("threads.adopt", { threadId }),
+          ),
       });
     }
     if (ctx.renameThread) {
@@ -778,6 +838,24 @@ function contextActions(runCommand, openSubmenu) {
         });
       }
       if (ctx.hasPullRequest) {
+        const folder = thread.worktreePath ?? project?.workspaceRoot;
+        const title = "Re-run failing checks";
+        if (folder)
+          actions.push({
+            id: "source-control.rerunChecks",
+            title,
+            detail: thread.branch ?? undefined,
+            symbol: "reload",
+            run: () =>
+              confirm(
+                {
+                  id: "source-control.rerunChecks",
+                  title,
+                  detail: "Starts them again on the code host.",
+                },
+                () => runCommand("source-control.rerunChecks", { folder }),
+              ),
+          });
         actions.push({
           id: "panel.pullRequest",
           title: "Open pull request",
@@ -3313,14 +3391,8 @@ module.exports = {
   updateTitle,
   update() {
     const step = updateStep();
-    if (!step) {
-      if (updates.state?.phase === "unsupported" || !updates.state) openSettings("about");
-      return;
-    }
-    updates.pending = {
-      command: step.command,
-      key: invoke(step.command, step.command === "updater.restart" ? { window: true } : {}),
-    };
+    if (step) runUpdate(step);
+    else if (updates.state?.phase === "unsupported" || !updates.state) openSettings("about");
   },
   takeQuit() {
     const quit = updates.quit;

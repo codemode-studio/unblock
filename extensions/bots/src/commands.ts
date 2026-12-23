@@ -154,7 +154,7 @@ const Consolidate = Command.make("bots.consolidate", {
   description:
     "Reviews messages since the last consolidation pass and prompts the bot to file durable notes into its memory folder.",
   access: "write",
-  expose: everyone,
+  expose: ["cli", "agent"],
   acceptsAutomations: true,
   input: Schema.Struct({
     bot: Schema.optional(BotRef),
@@ -243,7 +243,7 @@ const StartThread = Command.make("bots.startThread", {
   description:
     "Starts an ordinary coding thread in a project on behalf of a bot, capped at the bot's and caller's access level.",
   access: "write",
-  expose: everyone,
+  expose: ["cli", "agent"],
   acceptsAutomations: true,
   input: Schema.Struct({
     bot: Schema.optional(BotRef),

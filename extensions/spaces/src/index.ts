@@ -36,7 +36,7 @@ const Create = Command.make("spaces.create", {
   title: "Create a space",
   description: "Creates an isolated space by name or id. Start it with `un serve --space <id>`.",
   access: "admin",
-  expose: everyone,
+  expose: ["cli", "agent"],
   input: Schema.Struct({
     id: Schema.optionalKey(SpaceId),
     name: Schema.optionalKey(SpaceName),

@@ -147,7 +147,7 @@ const Pair = Command.make("machines.pair", {
   description:
     "Makes a five-minute one-use code. With an explicit level from a local full-access person (except auto), pairs a device or links a machine. Without level, pairs one read-only device. Pass kind to restrict to client or link.",
   access: "admin",
-  expose: ["palette", "cli", "agent"],
+  expose: ["cli", "agent"],
   input: Schema.Struct({
     level: Schema.optional(AccessLevel),
     forDevice: Schema.optional(DeviceId),
@@ -267,7 +267,7 @@ const Link = Command.make("machines.link", {
   description:
     "Links this machine to another with a pairing link from Share or `un pair --level <level>` there, or with its code and the candidates to dial, best first. Every agent here can then run commands there through machines.call. Only a person at this machine can link.",
   access: "admin",
-  expose: ["palette", "cli"],
+  expose: ["cli"],
   input: Schema.Struct({
     link: Schema.optional(Schema.String),
     candidates: Schema.optional(

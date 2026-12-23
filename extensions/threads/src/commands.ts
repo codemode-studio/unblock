@@ -337,7 +337,7 @@ const Interrupt = Command.make("threads.interrupt", {
   description:
     "Stops the active run or the one named by runId. With followRestart, stops that run's continuation. Holds a pending send until threads.startQueued. Returns no_active_run if idle. With holdQueue, also holds queued messages. Omit threadId for this thread.",
   access: "write",
-  expose: ["palette", "cli", "agent"],
+  expose: ["cli", "agent"],
   acceptsLinks: true,
   input: Schema.Struct({
     threadId: OwnThreadId,

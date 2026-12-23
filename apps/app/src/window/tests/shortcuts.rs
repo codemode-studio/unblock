@@ -333,6 +333,71 @@ fn palette_binds_active_thread_context_confirms_destructive_commands_and_opens_s
 }
 
 #[test]
+fn the_palette_offers_thread_actions_only_where_they_apply_and_opens_the_fork() {
+    let (mut rt, rx) = live_header();
+    let row = |extra: Value| {
+        let mut row = json!({
+            "threadId":"t","projectId":"p","title":"Live","section":"active",
+            "orderKey":"a","updatedAt":"2026-12-15T10:12:00Z"
+        });
+        row.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        json!({"kind":"row.updated","row":row})
+    };
+    let gated = [
+        ("threads.interrupt", json!({"working": true})),
+        ("threads.visit", json!({"unread": true})),
+        ("threads.mergeBack", json!({"forkOf": {"threadId": "source"}})),
+        ("threads.adopt", json!({"arrived": {"from": "Studio", "fenced": true}})),
+    ];
+    chord(&mut rt, 'k', rune::Mods::default());
+    let listing = rx.try_recv().expect("list the kernel's commands");
+    reply(&mut rt, &listing, json!([]));
+    rt.paste(">");
+    rt.frame(0.2);
+    for (id, _) in &gated {
+        assert!(rt.find(&format!("palette-{id}")).is_none(), "{id} has nothing to act on");
+    }
+    for (id, extra) in &gated {
+        sidebar_change(&mut rt, row(extra.clone()));
+        rt.frame(0.2);
+        assert!(rt.find(&format!("palette-{id}")).is_some(), "{id} applies");
+    }
+
+    rt.paste("adopt");
+    rt.frame(0.2);
+    rt.click("palette-threads.adopt");
+    rt.frame(0.2);
+    assert!(
+        !rx.try_iter().any(|call| call["params"]["id"] == "threads.adopt"),
+        "adopting asks first"
+    );
+    rt.click("palette-confirm-threads.adopt");
+    rt.frame(0.2);
+    let adopt = next_page_rpc(&rx, "threads.adopt");
+    assert_eq!(adopt["params"]["input"], json!({"threadId": "t"}));
+    reply(&mut rt, &adopt, json!({"adopted": true}));
+    assert!(rt.find("page-palette").is_none());
+
+    chord(&mut rt, 'k', rune::Mods::default());
+    let _ = rx.try_recv();
+    rt.paste(">fork thread");
+    rt.frame(0.2);
+    rt.click("palette-threads.fork");
+    rt.frame(0.2);
+    let fork = next_page_rpc(&rx, "threads.fork");
+    assert_eq!(fork["params"]["input"], json!({"threadId": "t"}));
+    reply(&mut rt, &fork, json!({"threadId": "forked"}));
+    rt.frame(0.2);
+    assert!(rt.find("page-palette").is_none());
+    assert!(
+        rx.try_iter().any(|call| call["method"] == "stream.subscribe"
+            && call["params"]["id"] == "threads.thread"
+            && call["params"]["input"]["threadId"] == "forked"),
+        "the fork opens"
+    );
+}
+
+#[test]
 fn search_shortcut_opens_and_closes_the_palette() {
     let (mut rt, rx) = live_header();
     let shift = rune::Mods {

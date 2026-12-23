@@ -533,10 +533,16 @@ function canAddProject() {
   return connected && layout === "by-project" && !projectEdits.get(null)?.key && !revealProject;
 }
 
+function addProjectToDraft(trigger) {
+  if (!connected || projectEdits.get(null)?.key) return;
+  addingFrom = "draft";
+  picker.open(trigger);
+}
+
 function projectAdded(from, project) {
   if (from === "settings") pages.projectAdded(project.id);
   else if (from === "sidebar") revealProject = project.id;
-  else if (from === "palette") {
+  else if (from === "draft") {
     projects?.set(project.id, project);
     select("new", project);
   }
@@ -865,6 +871,7 @@ module.exports = {
       restoringProject = null;
       draftTarget = projects?.get(patches.new.draftProject) ?? noProject;
     }
+    if (patches.new?.addProject) addProjectToDraft("draft-project");
     const opened = patches[selection]?.opened;
     if (opened && !snapshot.threads.has(selection)) {
       const project = snapshot.projectById.get(opened.projectId) ?? projects?.get(opened.projectId);
@@ -1121,11 +1128,7 @@ module.exports = {
         addingFrom = "settings";
         picker.open("projects-add");
       },
-      addProjectFromPalette: () => {
-        if (!connected || projectEdits.get(null)?.key) return;
-        addingFrom = "palette";
-        picker.open("search");
-      },
+      addProjectFromPalette: () => addProjectToDraft("search"),
       addProjectFromPage: (trigger) => {
         if (!connected || projectEdits.get(null)?.key) return;
         addingFrom = "page";

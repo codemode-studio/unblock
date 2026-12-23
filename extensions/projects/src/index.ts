@@ -106,7 +106,7 @@ const Remove = Command.make("projects.remove", {
   description:
     "Forgets a project that has no threads left. Its folder and files are never touched.",
   access: "destructive",
-  expose: ["palette", "cli"],
+  expose: ["cli"],
   input: Schema.Struct({ projectId: ProjectId }),
   output: Schema.Struct({ removed: Schema.Boolean }),
 });

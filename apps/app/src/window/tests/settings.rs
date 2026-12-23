@@ -1957,7 +1957,10 @@ fn the_update_button_downloads_and_restarts_in_place() {
             .unwrap()
     };
     assert_eq!(element(&rt, "update").label.as_deref(), Some("Download version 0.2.0-nightly.1"));
-    rt.click("update");
+    chord(&mut rt, 'k', rune::Mods::default());
+    rt.paste(">version");
+    rt.frame(0.2);
+    rt.click("palette-page-update");
     rt.frame(0.2);
     assert!(rt.find("page-settings").is_none(), "the update button acts in place");
     let prepare = updater_call(&rx);

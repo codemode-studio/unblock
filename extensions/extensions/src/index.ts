@@ -193,7 +193,7 @@ const CompleteSetup = Command.make("extensions.completeSetup", {
   title: "Complete first-run setup",
   description: "Marks first-run setup as completed for this space.",
   access: "admin",
-  expose: localOnly,
+  expose: ["cli"],
   input: Schema.Struct({}),
   output: Schema.Struct({ completed: Schema.Literal(true) }),
 });

@@ -32,7 +32,7 @@ const Fork = Command.make("threads.fork", {
   description:
     "Starts a thread that continues this one's conversation from a run that ended (runId, default the latest completed), with its agent, model and access mode, in a worktree and branch of its own with that run's files. threads.mergeBack brings its work back.",
   access: "write",
-  expose: ["palette", "cli", "agent"],
+  expose: ["cli", "agent"],
   acceptsLinks: true,
   input: Schema.Struct({
     threadId: ThreadId,
@@ -61,7 +61,7 @@ const MergeBack = Command.make("threads.mergeBack", {
   description:
     "Gives the thread a fork came from what the fork did (up to runId, default its latest completed run) as context for that thread's next turn. Refused while that thread runs or has a queue.",
   access: "write",
-  expose: ["palette", "cli", "agent"],
+  expose: ["cli", "agent"],
   acceptsLinks: true,
   input: Schema.Struct({ threadId: ThreadId, runId: Schema.optional(RunId) }),
   output: Schema.Struct({

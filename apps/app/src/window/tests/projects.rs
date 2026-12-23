@@ -659,3 +659,60 @@ fn the_palette_adds_a_project_while_the_sidebar_groups_by_status() {
         "adding it opens a new thread there"
     );
 }
+
+#[test]
+fn the_new_thread_project_menu_adds_a_project_and_keeps_the_draft() {
+    let (mut rt, rx) = live_draft();
+    rt.click("composer-new");
+    rt.paste("Keep my draft");
+    rt.click("draft-project");
+    rt.frame(0.3);
+    rt.click("draft-add-project");
+    rt.frame(0.3);
+    assert!(rt.find("draft-project-menu").is_none());
+    assert!(rt.find("add-project-dialog").is_some());
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.3);
+    assert!(rt.find("add-project-dialog").is_none() && shows(&rt, "Keep my draft"));
+
+    rt.click("draft-project");
+    rt.frame(0.3);
+    rt.click("draft-add-project");
+    choose_project_in_files(&mut rt, &rx);
+    rt.resolve_file_dialog(Some("/work/monodrive".into())).unwrap();
+    rt.frame(0.2);
+    let add = rx
+        .try_iter()
+        .find(|call| call["params"]["id"] == "projects.add")
+        .expect("projects.add");
+    let added = json!({"id": "monodrive", "title": "monodrive", "workspaceRoot": "/work/monodrive"});
+    reply(&mut rt, &add, json!({"project": added}));
+    rt.frame(0.3);
+    assert_eq!(
+        element(&rt, "draft-project").label.as_deref(),
+        Some("monodrive")
+    );
+    assert!(shows(&rt, "Keep my draft"), "the draft moves to the added project");
+}
+
+#[test]
+fn add_project_stays_in_view_below_a_long_project_menu() {
+    let (mut rt, rx) = live_header();
+    rt.click("new-thread");
+    rt.frame(0.3);
+    let list = rx
+        .try_iter()
+        .find(|call| call["params"]["id"] == "projects.list")
+        .expect("projects.list");
+    let projects = (0..60)
+        .map(|n| json!({"id": format!("p{n}"), "title": format!("Project {n}"), "workspaceRoot": format!("/work/{n}")}))
+        .collect::<Vec<_>>();
+    reply(&mut rt, &list, json!({"projects": projects}));
+    rt.frame(0.3);
+    rt.click("draft-project");
+    rt.frame(0.3);
+    let [_, top, _, height] = rect(&rt, "draft-project-menu");
+    let [_, add_top, _, add_height] = rect(&rt, "draft-add-project");
+    assert!(top >= 0. && add_top + add_height <= top + height);
+    assert!(rect(&rt, "draft-project-p59")[1] >= add_top, "the projects scroll above it");
+}

@@ -70,7 +70,7 @@ const Prepare = Command.make("updater.prepare", {
   description:
     "Checks out the newest release on the update track beside the running version and builds it there, in the background. updater.state follows its steps.",
   access: "admin",
-  expose: ["palette", "cli"],
+  expose: ["cli"],
   input: Schema.Struct({}),
   output: State,
 });
@@ -80,7 +80,7 @@ const Restart = Command.make("updater.restart", {
   description:
     "Stops the kernel, switches to the prepared release and starts it, going back to the running version when it does not start. With window, opens the desktop again.",
   access: "admin",
-  expose: ["palette", "cli"],
+  expose: ["cli"],
   input: Schema.Struct({ window: Schema.optional(Schema.Boolean) }),
   output: State,
 });

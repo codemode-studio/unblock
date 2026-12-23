@@ -214,7 +214,7 @@ const Adopt = Command.make("threads.adopt", {
   description:
     "Makes a thread that arrived over a limited link a normal thread of this machine: its agent is no longer held to that link's threads, and it may be moved on.",
   access: "admin",
-  expose: ["palette", "cli"],
+  expose: ["cli"],
   input: Schema.Struct({ threadId: ThreadId }),
   output: Schema.Struct({ adopted: Schema.Boolean }),
 });
@@ -276,7 +276,7 @@ const HandoffCancel = Command.make("threads.handoffCancel", {
   description:
     "Stops a thread's move and keeps it here, dismisses a failed one, or learns that it arrived. A move whose import was sent is settled by asking that machine; when it can't answer, force keeps the thread here anyway, at the risk of a second copy there.",
   access: "write",
-  expose: ["palette", "cli", "agent"],
+  expose: ["cli", "agent"],
   input: Schema.Struct({ threadId: ThreadId, force: Schema.optional(Schema.Boolean) }),
   output: Schema.Struct({
     outcome: Schema.Literals(["released", "departed", "dismissed"]),

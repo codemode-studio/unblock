@@ -247,7 +247,7 @@ const WriteCommitMessage = Command.make("git.writeCommitMessage", {
   description:
     "Has the agent threads.writer names write a message for committing every change, or only files, as git.commit would. Sends the changes to that agent and commits nothing.",
   access: "write",
-  expose: ["palette", "cli"],
+  expose: ["cli"],
   input: Schema.Struct({
     folder: Folder,
     files: Schema.optional(Files),

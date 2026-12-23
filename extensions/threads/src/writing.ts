@@ -49,7 +49,7 @@ const WriteBranchName = Command.make("threads.writeBranchName", {
   description:
     "Has the agent threads.writer names write a Git branch name from a thread's first message, for git.createBranch. Sends that message to the agent and changes nothing.",
   access: "write",
-  expose: ["palette", "cli"],
+  expose: ["cli"],
   input: Schema.Struct({
     threadId: ThreadId,
     timeoutSeconds: Schema.optional(GitWriter.TimeoutSeconds),

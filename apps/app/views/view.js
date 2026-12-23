@@ -307,7 +307,7 @@ function titlebar(children) {
   );
 }
 
-function menu({ key, width, height, label: name, header }, children) {
+function menu({ key, width, height, label: name, header, footer }, children) {
   return ui.col(
     {
       key,
@@ -334,6 +334,12 @@ function menu({ key, width, height, label: name, header }, children) {
         },
         children,
       ),
+      ...(footer
+        ? [
+            ui.box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
+            ui.col({ w: "full", shrink: false, pad: menuLayout.pad }, [footer]),
+          ]
+        : []),
     ],
   );
 }

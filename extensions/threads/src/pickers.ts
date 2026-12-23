@@ -23,7 +23,7 @@ const Branches = Command.make("threads.branches", {
   title: "List a repository's branches",
   description: `The current branch of the Git repository a folder is in, its default branch, and up to ${BRANCHES_MAX} of its local and remote-tracking branches, the current and default ones first, then the most recently committed to. Pass one as baseBranch to threads.create. Work from a link sees only local branches.`,
   access: "write",
-  expose: ["palette", "cli", "agent"],
+  expose: ["cli", "agent"],
   acceptsLinks: true,
   input: Schema.Struct({ folder: TrimmedNonEmptyString }),
   output: ThreadWorkspaces.Branches,

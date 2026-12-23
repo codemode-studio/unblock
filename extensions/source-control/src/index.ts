@@ -265,7 +265,7 @@ const WritePullRequest = Command.make("source-control.writePullRequest", {
   description:
     "Has threads.writer's agent draft a title and body for the checked-out branch into base, from its commits and diff. Opens nothing.",
   access: "write",
-  expose: human,
+  expose: ["cli"],
   input: Schema.Struct({
     folder: Folder,
     base: Schema.optional(Branch),
@@ -327,7 +327,7 @@ const Respond = Command.make("source-control.respond", {
   description:
     "Replies to reviewThreadId, sets its resolved, or without it comments on the pull request.",
   access: "destructive",
-  expose: agents,
+  expose: ["cli", "agent"],
   input: Schema.Struct({
     folder: Folder,
     number: Schema.optional(Number),
@@ -343,7 +343,7 @@ const RerunChecks = Command.make("source-control.rerunChecks", {
   title: "Re-run checks",
   description: "Re-runs a pull request's failing checks, or one named check.",
   access: "destructive",
-  expose: agents,
+  expose: ["cli", "agent"],
   input: Schema.Struct({
     folder: Folder,
     number: Schema.optional(Number),
@@ -392,7 +392,7 @@ const Update = Command.make("source-control.update", {
   title: "Edit a pull request",
   description: "Changes a pull request's title, body or base, or its draft state with ready.",
   access: "destructive",
-  expose: agents,
+  expose: ["cli", "agent"],
   input: Schema.Struct({
     folder: Folder,
     number: Schema.optional(Number),

@@ -36,7 +36,7 @@ const Storage = Command.make("threads.storage", {
   description:
     "What threads keep on disk, what threads.cleanup would remove and what it keeps because a live thread still reads it.",
   access: "admin",
-  expose: ["palette", "cli"],
+  expose: ["cli"],
   input: Schema.Struct({}),
   output: Schema.Struct({
     database: Schema.Struct({

@@ -176,7 +176,7 @@ const MarkSeen = Command.make("inbox.markSeen", {
 });
 
 const MarkAllSeen = Command.make("inbox.markAllSeen", {
-  title: "Mark every matching inbox item seen",
+  title: "Mark all inbox items seen",
   description: "Takes inbox.list's filters; without any, marks the whole active inbox.",
   access: "write",
   expose: everyone,

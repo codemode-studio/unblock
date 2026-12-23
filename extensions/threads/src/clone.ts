@@ -47,7 +47,7 @@ const CloneCancel = Command.make("threads.cloneCancel", {
   description:
     "Stops the clone running into folder, as threads.clone named it, and removes what it wrote.",
   access: "admin",
-  expose: ["palette", "cli", "agent"],
+  expose: ["cli", "agent"],
   acceptsLinks: true,
   input: Schema.Struct({ folder: Schema.String }),
   output: Schema.Struct({ cancelled: Schema.Boolean, message: Schema.String }),

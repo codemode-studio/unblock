@@ -1121,7 +1121,7 @@ describe("extension lifecycle and per-space setup", () => {
           expect(scopeChecks.exposures).toEqual({
             setEnabled: ["palette", "cli"],
             setupStatus: ["palette", "cli"],
-            completeSetup: ["palette", "cli"],
+            completeSetup: ["cli"],
           });
           expect(scopeChecks.access).toEqual({
             setEnabled: "admin",

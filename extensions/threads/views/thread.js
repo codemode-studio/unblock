@@ -3483,7 +3483,19 @@ function draft(view, input, providers, actions) {
       ? null
       : drafting.open === "draft-project"
         ? menu(
-            { key: "draft-project-menu", width: 220, label: "Project" },
+            {
+              key: "draft-project-menu",
+              width: 220,
+              label: "Project",
+              footer:
+                actions &&
+                menuItem({
+                  key: "draft-add-project",
+                  symbol: "plus",
+                  title: "Add project",
+                  onPress: choose(() => patch("new", { addProject: true })),
+                }),
+            },
             projects.map((entry) =>
               menuItem({
                 key: "draft-project-" + (entry.noProject ? "none" : entry.id),

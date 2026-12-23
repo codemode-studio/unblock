@@ -30,14 +30,14 @@ const lifecycleCommand = <Input extends { readonly threadId: ThreadId }>(
     readonly title: string;
     readonly description: string;
     readonly input: Schema.Codec<Input, unknown>;
-    readonly expose?: ReadonlyArray<"palette" | "cli" | "agent" | "link">;
+    readonly expose?: ReadonlyArray<"cli" | "agent" | "link">;
   },
 ) =>
   Command.make(id, {
     title: options.title,
     description: options.description,
     access: "write",
-    expose: options.expose ?? ["palette", "cli", "agent"],
+    expose: options.expose ?? ["cli", "agent"],
     acceptsLinks: true,
     input: options.input,
     output: OrchestrationV2DispatchCommandResult,
@@ -129,7 +129,7 @@ const Visit = lifecycleCommand("threads.visit", {
   description:
     "Records that the person using Unblock has seen the thread as it is now, which clears its unread state. Not for agents.",
   input: OnThread,
-  expose: ["palette", "cli", "link"],
+  expose: ["cli", "link"],
 });
 
 const MarkUnread = lifecycleCommand("threads.markUnread", {
@@ -137,7 +137,7 @@ const MarkUnread = lifecycleCommand("threads.markUnread", {
   description:
     "Marks the thread's last completed run as not seen yet. Not for agents, and refused for a thread with no completed run.",
   input: OnThread,
-  expose: ["palette", "cli", "link"],
+  expose: ["cli", "link"],
 });
 
 /** Read state is what a person has seen; an agent reading a thread must never clear it. */

@@ -176,6 +176,7 @@ module.exports = function createPalette({
     listKey: null,
     runKey: null,
     running: null,
+    done: null,
     error: null,
     searchKey: null,
     searching: null,
@@ -223,8 +224,34 @@ module.exports = function createPalette({
     state.revision++;
   }
 
+  function confirm({ id, title, detail }, onConfirm) {
+    openSubmenu({
+      title: "Confirm: " + title,
+      placeholder: "Type to filter or press Enter to confirm",
+      confirm: true,
+      items: [
+        {
+          key: "palette-confirm-" + id,
+          title,
+          detail: detail ?? "This action cannot be undone.",
+          symbol: "attention",
+          danger: true,
+          run: onConfirm,
+        },
+        {
+          key: "palette-cancel-" + id,
+          title: "Cancel",
+          symbol: "close",
+          stayOpen: true,
+          run: exitSubmenu,
+        },
+      ],
+    });
+  }
+
   /** Runs a command, on the machine of the open thread when it is about that thread or its folder. */
-  function invokeKernel(id, input) {
+  function invokeKernel(id, input, done) {
+    state.done = done;
     const about = input.threadId ?? input.folder ?? input.cwd;
     state.runKey = invoke(id, input, undefined, about && ctx.activeThread?.machine);
   }
@@ -268,7 +295,10 @@ module.exports = function createPalette({
     if (frame.id === state.runKey) {
       state.runKey = null;
       if (frame.error) state.error = rpc.reason(frame.error, "Couldn’t run the command.");
-      else close();
+      else {
+        close();
+        state.done?.(frame.result);
+      }
       return true;
     }
     if (frame.id === state.searchKey) {
@@ -326,7 +356,7 @@ module.exports = function createPalette({
         symbol: ACTION_ICONS[id],
         run: () => keymap.run(id),
       }));
-    const contextual = (contextActions?.(invokeKernel, openSubmenu) ?? [])
+    const contextual = (contextActions?.(invokeKernel, openSubmenu, confirm) ?? [])
       .filter((item) => searching || !item.searchOnly)
       .map((item) => Object.assign(item, { key: "palette-" + item.id }));
     const covered = new Set([...local, ...pages, ...contextual].map((item) => item.id));
@@ -358,32 +388,9 @@ module.exports = function createPalette({
           extensionId,
           symbol: extensionIcon(extensionId) ?? "extensions",
           run() {
-            if (dangerous) {
-              openSubmenu({
-                title: "Confirm: " + title,
-                placeholder: "Type to filter or press Enter to confirm",
-                confirm: true,
-                items: [
-                  {
-                    key: "palette-confirm-" + id,
-                    title,
-                    detail: description ?? "This action cannot be undone.",
-                    symbol: "attention",
-                    danger: true,
-                    run: () => invokeKernel(id, input),
-                  },
-                  {
-                    key: "palette-cancel-" + id,
-                    title: "Cancel",
-                    symbol: "close",
-                    stayOpen: true,
-                    run: exitSubmenu,
-                  },
-                ],
-              });
-              return;
-            }
-            invokeKernel(id, input);
+            const invokeIt = () => invokeKernel(id, input);
+            if (dangerous) confirm({ id, title, detail: description }, invokeIt);
+            else invokeIt();
           },
         };
       });

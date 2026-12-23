@@ -70,7 +70,7 @@ const Reset = Command.make("shortcuts.reset", {
   input: Schema.Struct({ command: Schema.optional(Schema.String), layer: LayerInput }),
   output: Bindings.Snapshot,
   access: "write",
-  expose: ["palette", "cli", "agent"],
+  expose: ["cli", "agent"],
 });
 
 const Changes = Stream.make("shortcuts.bindings", {

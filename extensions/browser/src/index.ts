@@ -31,7 +31,7 @@ const Open = Command.make("browser.open", {
   description:
     "Shows url in a thread's browser panel. Reuses your tab, or tabId's; reuseExistingTab false opens another.",
   access: "write",
-  expose: agents,
+  expose: ["cli", "agent"],
   input: Schema.Struct({
     threadId: Schema.optional(ThreadId.annotate({ description: "Omit for your own thread." })),
     url: Schema.optional(Url),
@@ -59,7 +59,7 @@ const Back = Command.make("browser.back", {
   title: "Go back in browser",
   description: "Navigates back one entry in a thread's browser tab history.",
   access: "write",
-  expose: people,
+  expose: ["cli"],
   input: Schema.Struct({
     threadId: Schema.optional(ThreadId.annotate({ description: "Omit for your own thread." })),
     tabId: Schema.optional(TabId),
@@ -71,7 +71,7 @@ const Forward = Command.make("browser.forward", {
   title: "Go forward in browser",
   description: "Navigates forward one entry in a thread's browser tab history.",
   access: "write",
-  expose: people,
+  expose: ["cli"],
   input: Schema.Struct({
     threadId: Schema.optional(ThreadId.annotate({ description: "Omit for your own thread." })),
     tabId: Schema.optional(TabId),
@@ -83,7 +83,7 @@ const Reload = Command.make("browser.reload", {
   title: "Reload a browser tab",
   description: "Reloads the current page in a thread's browser tab.",
   access: "write",
-  expose: people,
+  expose: ["cli"],
   input: Schema.Struct({
     threadId: Schema.optional(ThreadId.annotate({ description: "Omit for your own thread." })),
     tabId: Schema.optional(TabId),

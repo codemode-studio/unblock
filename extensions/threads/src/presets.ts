@@ -121,7 +121,7 @@ const ResetPresets = Command.make("threads.resetPresets", {
   title: "Reset model presets",
   description: 'Restores shared presets here. Layer "user" clears shared presets.',
   access: "write",
-  expose: ["palette", "cli", "agent"],
+  expose: ["cli", "agent"],
   input: Schema.Struct({
     layer: LayerInput,
   }),
