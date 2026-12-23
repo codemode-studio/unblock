@@ -79,11 +79,17 @@ const INBOX_FILTERS: ReadonlyArray<Source.Filter> = [
 ];
 
 const INBOX_SORTS: ReadonlyArray<Source.Sort> = [
-  { id: "updated", title: "Recently updated", icon: "clock", rank: "updated", descending: true },
+  {
+    id: "updated",
+    title: "Recently updated",
+    icon: "calendar-down",
+    rank: "updated",
+    descending: true,
+  },
   {
     id: "oldest",
     title: "Least recently updated",
-    icon: "clock",
+    icon: "calendar-up",
     rank: "updated",
     descending: false,
   },

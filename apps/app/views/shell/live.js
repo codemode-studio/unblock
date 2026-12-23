@@ -2,7 +2,6 @@ const remote = require("./remote");
 const rpc = require("./rpc");
 const {
   divider,
-  row,
   label,
   button,
   feedback,
@@ -11,6 +10,7 @@ const {
   openFolder,
   motion,
   noProject,
+  pageHeader,
   slot,
   windowDrag,
   emptyState,
@@ -393,10 +393,7 @@ function receive(answer) {
       } else {
         edits.delete(id);
         if (project) {
-          if (id === null) {
-            if (edit.from === "settings") pages.projectAdded(frame.result.project.id);
-            else if (edit.from === "sidebar") revealProject = frame.result.project.id;
-          }
+          if (id === null) projectAdded(edit.from, frame.result.project);
           refreshProjects(true);
         }
       }
@@ -536,6 +533,15 @@ function canAddProject() {
   return connected && layout === "by-project" && !projectEdits.get(null)?.key && !revealProject;
 }
 
+function projectAdded(from, project) {
+  if (from === "settings") pages.projectAdded(project.id);
+  else if (from === "sidebar") revealProject = project.id;
+  else if (from === "palette") {
+    projects?.set(project.id, project);
+    select("new", project);
+  }
+}
+
 function addProject({ folder, project: created, commitError, error: pickerError }, source) {
   const from = addingFrom;
   if (source !== connection || !connected || (from === "sidebar" && !canAddProject())) return;
@@ -543,8 +549,7 @@ function addProject({ folder, project: created, commitError, error: pickerError 
   if (created) {
     projectEdits.delete(null);
     projectValidation = commitError ?? null;
-    if (from === "settings") pages.projectAdded(created.id);
-    else if (from === "sidebar") revealProject = created.id;
+    projectAdded(from, created);
     refreshProjects(true);
     return;
   }
@@ -557,8 +562,7 @@ function addProject({ folder, project: created, commitError, error: pickerError 
   projectEdits.delete(null);
   for (const project of projects?.values() ?? []) {
     if (project.workspaceRoot === folder) {
-      if (from === "settings") pages.projectAdded(project.id);
-      else if (from === "sidebar") revealProject = project.id;
+      projectAdded(from, project);
       return;
     }
   }
@@ -1117,6 +1121,11 @@ module.exports = {
         addingFrom = "settings";
         picker.open("projects-add");
       },
+      addProjectFromPalette: () => {
+        if (!connected || projectEdits.get(null)?.key) return;
+        addingFrom = "palette";
+        picker.open("search");
+      },
       addProjectFromPage: (trigger) => {
         if (!connected || projectEdits.get(null)?.key) return;
         addingFrom = "page";
@@ -1254,16 +1263,12 @@ module.exports = {
         ? [page]
         : [
             windowDrag([
-              row(
+              pageHeader(
                 {
                   key: "page-header",
-                  h: 48,
-                  w: "full",
-                  pl: panel.headerInset,
+                  inset: panel.headerInset,
                   pr: known && !panel.visible ? panels.toggleInset : 12,
-                  align: "center",
                   gap: 10,
-                  shrink: false,
                 },
                 [
                   selection

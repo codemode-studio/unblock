@@ -672,6 +672,39 @@ function iconButton({
   return withTooltip(node, tipText, { side: tooltipSide, keys: tooltipKeys });
 }
 
+function pageHeader(
+  { key = "page-header", h = 48, inset = 20, pr = 12, gap = 8, justify, ...rest },
+  children,
+) {
+  const extra = Math.max(0, inset - 20);
+  return ui.row(
+    {
+      ...rest,
+      key,
+      w: "full",
+      h,
+      pl: 20,
+      pr,
+      align: "center",
+      shrink: false,
+    },
+    [
+      ui.slideWidth({ id: "header-inset", width: extra }, [ui.box({ h: 1, shrink: false })]),
+      ui.row(
+        {
+          grow: 1,
+          minW: 0,
+          h: "full",
+          align: "center",
+          ...(justify ? { justify } : {}),
+          gap,
+        },
+        children,
+      ),
+    ],
+  );
+}
+
 function feedback(key, message, { dismiss, action: controlButton, inline, title } = {}) {
   if (!message) return null;
   return ui.row(
@@ -2322,6 +2355,7 @@ module.exports = {
   toolbar,
   toolbarLayout,
   toolbarActions,
+  pageHeader,
   divider,
   card,
   chip,

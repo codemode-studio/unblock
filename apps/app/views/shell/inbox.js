@@ -19,6 +19,7 @@ const {
   menuDivider,
   menuItem,
   menuItems,
+  pageHeader,
   radius,
   row,
   selection,
@@ -1804,16 +1805,12 @@ function createView({
     const minute = Math.floor(Date.now() / 60_000);
 
     const header = windowDrag([
-      row(
+      pageHeader(
         {
           key: "page-inbox-header",
-          w: "full",
-          h: 48,
-          pl: chrome?.headerInset ?? 20,
+          inset: chrome?.headerInset ?? 20,
           pr: 12,
           gap: 8,
-          align: "center",
-          shrink: false,
         },
         [
           row({ key: "inbox-header-title", align: "center", gap: 8, shrink: false }, [

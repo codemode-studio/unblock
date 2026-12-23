@@ -161,16 +161,12 @@ module.exports = {
       (patches) => module.exports.patch(patches),
       panel.sidebarWidth,
     );
-    const header = ui.row(
+    const header = ui.pageHeader(
       {
         key: "page-header",
-        w: "full",
-        h: 48,
-        shrink: false,
-        align: "center",
-        gap: 8,
-        pl: panel.headerInset,
+        inset: panel.headerInset,
         pr: current && !panel.visible ? panels.toggleInset : 12,
+        gap: 8,
       },
       [
         current || drafting

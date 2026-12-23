@@ -33,6 +33,7 @@ const {
   label,
   menuItem,
   openUrl,
+  pageHeader,
   popover,
   radius,
   row,
@@ -581,13 +582,14 @@ function settingsAction(id, title, symbol, group, extension = "settings") {
 
 function pageActions() {
   return [
-    ctx.addSidebarProject && {
+    ctx.connected && {
       id: "add-project",
       title: "Add project",
       symbol: "folder",
+      terms: "new create open folder clone git",
       run() {
         close();
-        ctx.addSidebarProject();
+        ctx.addProjectFromPalette();
       },
     },
     pageAction("inbox", "Open inbox", "inbox"),
@@ -2778,15 +2780,12 @@ function renderPairChat(chrome, pair) {
 
   return col({ key: "page-bots-pair", grow: 1, minH: 0, w: "full", exit: "none" }, [
     windowDrag([
-      row(
+      pageHeader(
         {
           key: "pair-header",
-          w: "full",
           h: 52,
-          shrink: false,
-          align: "center",
           justify: "center",
-          pl: chrome.headerInset,
+          inset: chrome.headerInset,
           pr: 16,
         },
         [
@@ -2852,15 +2851,11 @@ function renderBots(chrome) {
   const current = ctx.threads.get(selected?.threadId);
   return col({ key: "page-bots", grow: 1, minH: 0, w: "full", exit: "none" }, [
     windowDrag([
-      row(
+      pageHeader(
         {
           key: "page-header",
-          w: "full",
-          h: 48,
-          shrink: false,
-          align: "center",
           gap: 10,
-          pl: chrome.headerInset,
+          inset: chrome.headerInset,
           pr: 12,
         },
         [
@@ -3244,7 +3239,7 @@ function sync(snapshot, usageOpen) {
     }
   }
   ctx.addProject = snapshot?.live?.addProjectFromSettings;
-  ctx.addSidebarProject = snapshot?.live?.addProject;
+  ctx.addProjectFromPalette = snapshot?.live?.addProjectFromPalette;
   ctx.openAddProject = snapshot?.live?.addProjectFromPage;
   ctx.projectsChanged = snapshot?.live?.projectsChanged;
   ctx.openPanel = snapshot?.live?.openPanel;

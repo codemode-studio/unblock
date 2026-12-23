@@ -1,8 +1,7 @@
-use rune::{Anim, Curve, Easing, Icon, Spring, el, icon, row};
+use rune::{Anim, Curve, Easing, Icon, el, icon, row};
 use rune_psychoscript::HostNode;
 
 const WORKING_DOT_SCALE: f32 = 0.62;
-const ACTIVE_INACTIVE_SCALE: f32 = 0.88;
 
 struct IconEntry {
     name: &'static str,
@@ -107,7 +106,7 @@ static ICONS: &[IconEntry] = &[
     myna_icon!("regenerate"),
     myna_icon!("rename"),
     myna_icon!("edit"),
-    myna_solid!("theme"),
+    myna_icon!("theme"),
     myna_icon!("palette"),
     myna_icon!("thought"),
     myna_icon!("account"),
@@ -123,7 +122,10 @@ static ICONS: &[IconEntry] = &[
     myna_icon!("send"),
     myna_icon!("stop"),
     myna_icon!("arrow-down"),
-    myna_solid!("attention"),
+    myna_icon!("attention"),
+    myna_icon!("blocked"),
+    myna_icon!("calendar-down"),
+    myna_icon!("calendar-up"),
     myna_icon!("automations"),
     myna_icon!("branch"),
     myna_icon!("clock"),
@@ -196,31 +198,33 @@ fn glyph_el(
         return row().w(size).h(size).center().shrink_by(0.).child(dot);
     }
     if let (Some(active), Some(solid)) = (active, &entry.solid) {
-        let fade: Anim = if reduced {
+        let fade_in: Anim = if reduced {
             Anim::INSTANT
         } else {
-            Curve::tween(0.16, Easing::EASE_OUT).into()
+            Curve::tween(0.14, Easing::EASE_OUT).into()
         };
-        let pop: Anim = if reduced {
+        let fade_out: Anim = if reduced {
             Anim::INSTANT
         } else {
-            Spring::new(0.22, 0.12).into()
+            Curve::tween(0.16, Easing::EASE_IN).into()
         };
         let mut regular_layer = icon(&entry.regular, size)
             .color(color)
             .absolute(0., 0.)
+            .animated_changes()
+            .instant_entrances()
+            .frame_motion(Anim::INSTANT)
             .opacity(if active { 0. } else { 1. })
-            .opacity_motion(fade)
-            .scale(if active { ACTIVE_INACTIVE_SCALE } else { 1. })
-            .scale_motion(pop);
+            .opacity_motion(if active { fade_out } else { fade_in });
         let mut solid_layer = icon(solid, size)
             .role("presentation")
             .color(color)
             .absolute(0., 0.)
+            .animated_changes()
+            .instant_entrances()
+            .frame_motion(Anim::INSTANT)
             .opacity(if active { 1. } else { 0. })
-            .opacity_motion(fade)
-            .scale(if active { 1. } else { ACTIVE_INACTIVE_SCALE })
-            .scale_motion(pop);
+            .opacity_motion(if active { fade_in } else { fade_out });
         if let Some(hover) = hover_group_color {
             regular_layer = regular_layer.group_color(hover);
             solid_layer = solid_layer.group_color(hover);
@@ -325,7 +329,16 @@ mod tests {
         let entry = ICONS.iter().find(|e| e.name == "inbox").unwrap();
         let mut rt = Runtime::new(
             (entry, false, false),
-            |&(entry, active, reduced), _| glyph_el(entry, 16., Color::WHITE, None, Some(active), reduced),
+            |&(entry, active, reduced), _| {
+                rune::el().instant_changes().child(glyph_el(
+                    entry,
+                    16.,
+                    Color::WHITE,
+                    None,
+                    Some(active),
+                    reduced,
+                ))
+            },
             (64., 64.),
             Env::new(true, 1.),
         );

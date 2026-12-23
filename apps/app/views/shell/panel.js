@@ -597,7 +597,7 @@ function layout(
     headerInset: sidebar ? 20 : toggleLeft + ui.toolbarLayout.size,
     sidebarToggle: expanded
       ? null
-      : row({ pin: { left: toggleLeft, top: 18 } }, [
+      : row({ key: "sidebar-toggle", pin: { left: toggleLeft, top: 18 } }, [
           ui.shortcuts({ commands: ["sidebar.toggle"], onPress: toggleSidebar }, [
             iconButton({
               key: "toggle",

@@ -125,7 +125,7 @@ export const filters: ReadonlyArray<InboxSource.Filter> = [
 
 export const sorts: ReadonlyArray<InboxSource.Sort> = [
   { id: "readiness", title: "Merge readiness", icon: "merge", rank: "readiness", descending: true },
-  { id: "blocked", title: "Blocked on me", icon: "attention", rank: "blocked", descending: true },
+  { id: "blocked", title: "Blocked on me", icon: "blocked", rank: "blocked", descending: true },
 ];
 
 const facetsOf = (entries: Record<string, ReadonlyArray<string | null | undefined>>) =>

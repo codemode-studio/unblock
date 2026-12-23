@@ -25,6 +25,7 @@ const {
   menu,
   menuDivider,
   menuItem,
+  pageHeader,
   popover: sharedPopover,
   radius,
   row,
@@ -1848,16 +1849,12 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       },
       [
         windowDrag([
-          row(
+          pageHeader(
             {
               key: "page-machines-header",
-              w: "full",
-              h: 48,
-              pl: chrome.headerInset,
+              inset: chrome.headerInset,
               pr: 12,
               gap: 8,
-              align: "center",
-              shrink: false,
             },
             [
               icon("machines"),

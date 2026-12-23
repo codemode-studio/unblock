@@ -1339,6 +1339,146 @@ fn a_starting_agent_shows_which_of_its_accounts_runs() {
 }
 
 #[test]
+fn active_icons_crossfade_smoothly_inside_instant_window() {
+    let (mut rt, rx) = live_runtime();
+    let _stream = connect(&mut rt, &rx);
+    rt.frame(0.5);
+
+    // Clicking Machines inside the instant_changes() shell must animate its icon from regular to solid.
+    tap(&mut rt, "Machines");
+    rt.frame(0.05);
+    let machines_layers: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.path.contains("Machines") && matches!(e.role, "icon" | "presentation"))
+        .collect();
+    assert_eq!(machines_layers.len(), 2, "expected regular + solid layers");
+    assert!(
+        machines_layers[0].opacity > 0. && machines_layers[0].opacity < 1.,
+        "Machines regular icon snapped instead of fading out: {}",
+        machines_layers[0].opacity
+    );
+    assert!(
+        machines_layers[1].opacity > 0. && machines_layers[1].opacity < 1.,
+        "Machines solid icon snapped instead of fading in: {}",
+        machines_layers[1].opacity
+    );
+
+    // Toggling the sidebar must also crossfade its icon button smoothly.
+    rt.frame(0.5);
+    tap(&mut rt, "toggle");
+    rt.frame(0.05);
+    let toggle_layers: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.path.contains("/toggle/") && matches!(e.role, "icon" | "presentation"))
+        .collect();
+    assert_eq!(
+        toggle_layers.len(),
+        2,
+        "expected toggle regular + solid layers"
+    );
+    assert!(
+        toggle_layers[0].opacity > 0. && toggle_layers[0].opacity < 1.,
+        "toggle regular icon snapped: {}",
+        toggle_layers[0].opacity
+    );
+    assert!(
+        toggle_layers[1].opacity > 0. && toggle_layers[1].opacity < 1.,
+        "toggle solid icon snapped: {}",
+        toggle_layers[1].opacity
+    );
+
+    // Reopen the sidebar so the spaces menu is visible, then switch Settings nav items inside modal().instant_changes().
+    rt.frame(0.5);
+    tap(&mut rt, "toggle");
+    rt.frame(0.5);
+    workspace_action(&mut rt, "open-settings");
+    let ui = next_rpc(&rx, "settings.ui");
+    reply(
+        &mut rt,
+        &ui,
+        json!({
+            "pages": [
+                {"id": "general", "title": "General", "icon": "settings", "order": 10},
+                {"id": "providers", "title": "Providers", "icon": "circuitry", "view": "providers.settings", "order": 20}
+            ],
+            "sections": []
+        }),
+    );
+    rt.frame(0.5);
+    tap(&mut rt, "settings-nav-providers");
+    rt.frame(0.05);
+    let settings_layers: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| {
+            e.path.contains("settings-nav-providers") && matches!(e.role, "icon" | "presentation")
+        })
+        .collect();
+    assert_eq!(
+        settings_layers.len(),
+        2,
+        "expected settings nav regular + solid layers"
+    );
+    assert!(
+        settings_layers[0].opacity > 0. && settings_layers[0].opacity < 1.,
+        "settings nav regular icon snapped: {}",
+        settings_layers[0].opacity
+    );
+    assert!(
+        settings_layers[1].opacity > 0. && settings_layers[1].opacity < 1.,
+        "settings nav solid icon snapped: {}",
+        settings_layers[1].opacity
+    );
+}
+
+#[test]
+fn toggling_sidebar_slides_header_inset_without_overlapping_toggle() {
+    let (mut rt, rx) = live_runtime();
+    let _stream = connect(&mut rt, &rx);
+    rt.frame(0.5);
+    tap(&mut rt, "Inbox");
+    rt.frame(0.5);
+
+    let toggle_right = {
+        let r = rect(&rt, "toggle");
+        r[0] + r[2]
+    };
+    let title_x = |rt: &Runtime<Window>| rect(rt, "inbox-header-title")[0];
+
+    // Close sidebar and settle.
+    tap(&mut rt, "toggle");
+    rt.frame(0.8);
+    let closed_x = title_x(&rt);
+    assert!(
+        closed_x >= toggle_right,
+        "closed header title ({closed_x}) overlapped sidebar toggle right ({toggle_right})"
+    );
+
+    // Reopen sidebar and step frame-by-frame: header title must never jump left under the toggle.
+    tap(&mut rt, "toggle");
+    let mut prev_x = closed_x;
+    for step in 0..30 {
+        rt.frame(1. / 60.);
+        let x = title_x(&rt);
+        assert!(
+            x >= toggle_right - 0.5,
+            "frame {step}: header title ({x}) jumped under sidebar toggle ({toggle_right})"
+        );
+        assert!(
+            x >= prev_x - 0.5,
+            "frame {step}: header title jumped backward ({prev_x} -> {x})"
+        );
+        prev_x = x;
+    }
+    assert!(
+        prev_x > closed_x + 150.,
+        "header title should have moved right with open sidebar: {closed_x} -> {prev_x}"
+    );
+}
+
+#[test]
 fn an_answer_sits_right_under_its_timer() {
     let (mut rt, _rx, stream) = active_thread();
     let gap = |rt: &Runtime<Window>, timer: &str| {

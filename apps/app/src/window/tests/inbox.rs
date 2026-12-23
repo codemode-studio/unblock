@@ -115,8 +115,8 @@ fn inbox_choices(sorts: &[(&str, &str)], filters: Value) -> Value {
     );
     all.extend(filters.as_array().cloned().unwrap_or_default());
     let mut listed = vec![
-        json!({"id": "updated", "title": "Recently updated", "icon": "clock"}),
-        json!({"id": "oldest", "title": "Least recently updated", "icon": "clock"}),
+        json!({"id": "updated", "title": "Recently updated", "icon": "calendar-down"}),
+        json!({"id": "oldest", "title": "Least recently updated", "icon": "calendar-up"}),
     ];
     listed.extend(
         sorts
