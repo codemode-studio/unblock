@@ -552,6 +552,34 @@ describe("the inbox", () => {
     expect(change).toMatchObject({ _tag: "Put", document: { id: first.id, seenAt: null } });
   });
 
+  it("puts a snoozed item back to sleep until the same time when its Done is undone", async () => {
+    const wakesAt = later(24 * 60);
+    const { done, listedDone, undone, awake } = await kernel.run(
+      Effect.gen(function* () {
+        yield* invoke("inbox.refresh", {});
+        const { id } = (yield* listed()).items.find((item) => item.doneAt === null)!;
+        const mark = (command: string, input: object = {}) =>
+          Effect.map(
+            invoke<{ items: ReadonlyArray<InboxItem> }>(command, { ids: [id], ...input }),
+            ({ items }) => items[0]!,
+          );
+        yield* mark("inbox.snooze", { until: wakesAt });
+        const marked = yield* mark("inbox.markDone");
+        const { items } = yield* invoke<Listed>("inbox.list", { done: true });
+        return {
+          done: marked,
+          listedDone: items.some((item) => item.id === id),
+          undone: yield* mark("inbox.reopen"),
+          awake: yield* mark("inbox.reopen"),
+        };
+      }),
+    );
+    expect(done.doneAt).not.toBeNull();
+    expect(listedDone).toBe(true);
+    expect(undone).toMatchObject({ doneAt: null, snoozedUntil: wakesAt });
+    expect(awake).toMatchObject({ doneAt: null, snoozedUntil: null });
+  });
+
   it(
     "lets people list at any level and mark from auto-accept-edits, an automation and an agent acting for a person mark and refresh, and a thread's agent only list its own project's repositories",
     SLOW,

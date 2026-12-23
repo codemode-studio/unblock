@@ -220,7 +220,8 @@ const MarkDone = Command.make("inbox.markDone", {
 
 const Reopen = Command.make("inbox.reopen", {
   title: "Bring inbox items back",
-  description: "Undoes done and snoozed.",
+  description:
+    "Undoes done, back to its snooze if that has not ended. Ends the snooze of one that is not done.",
   access: "write",
   expose: everyone,
   acceptsAutomations: true,

@@ -186,6 +186,10 @@ function formatWake(iso) {
   return months[date.getMonth()] + " " + date.getDate() + " " + time;
 }
 
+function wakeOf(item) {
+  return item.snoozedUntil && !item.doneAt ? formatWake(item.snoozedUntil) : "";
+}
+
 function itemReference(item) {
   if (item.repository && item.number != null) return item.repository + " #" + item.number;
   return item.ref;
@@ -800,7 +804,7 @@ function createView({
     const muted = !unseen && !selected;
     const age = formatAge(item.updatedAt);
     const state = item.state && item.state !== "open" ? stateInfo(item) : null;
-    const wake = item.snoozedUntil ? formatWake(item.snoozedUntil) : "";
+    const wake = wakeOf(item);
     const checked = inbox.selectedIds?.has(item.id) ?? false;
 
     return row(
@@ -1318,7 +1322,7 @@ function createView({
     const unseen = !selected.seenAt && !selected.doneAt;
     const canSnooze = !selected.doneAt && !selected.snoozedUntil;
     const canReopen = !!selected.doneAt || !!selected.snoozedUntil;
-    const wake = selected.snoozedUntil ? formatWake(selected.snoozedUntil) : "";
+    const wake = wakeOf(selected);
 
     const detailToolbar = row(
       {

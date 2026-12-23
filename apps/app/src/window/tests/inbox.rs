@@ -361,6 +361,7 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     assert!(rt.find("inbox-filters-menu").is_none());
     let mut done_item = pr_item.clone();
     done_item["doneAt"] = json!("2026-12-15T10:20:00Z");
+    done_item["snoozedUntil"] = json!("2027-01-20T12:00:00Z");
     reply(
         &mut rt,
         &done_list,
@@ -368,6 +369,10 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     );
     assert!(rt.find("inbox-reopen").is_some());
     assert!(rt.find("inbox-mark-done").is_none());
+    assert!(
+        !rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains("Jan 20"))),
+        "a done item does not say when its snooze would have ended"
+    );
     assert_eq!(
         element(&rt, "inbox-filters-count").text.as_deref(),
         Some("1")

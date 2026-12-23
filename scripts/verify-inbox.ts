@@ -136,6 +136,43 @@ const checkInbox = async () => {
   assert.equal(mcpListed.items.length, 2);
   passed("CLI and MCP sorted and filtered by the code host's own sorts and filters");
 
+  const marked = S.decodeUnknownSync(
+    S.Struct({
+      items: S.Array(
+        S.Struct({
+          id: S.String,
+          doneAt: S.NullOr(S.String),
+          snoozedUntil: S.NullOr(S.String),
+        }),
+      ),
+    }),
+  );
+  const until = new Date(Date.now() + 24 * 60 * 60 * 1_000).toISOString();
+  const ids = [missing.id];
+  await run("inbox.snooze", { ids, until });
+  await run("inbox.markDone", { ids });
+  const undone = await overMcp(
+    home,
+    async (request) => {
+      const params = { name: "inbox_reopen", arguments: { ids } };
+      const result = await request("tools/call", params);
+      steps.push({ action: "un mcp --level auto " + JSON.stringify(params), result });
+      const reply = S.decodeUnknownSync(
+        S.Struct({ content: S.Array(S.Struct({ text: S.String })) }),
+      )(result);
+      return marked(JSON.parse(reply.content[0]?.text ?? "{}"));
+    },
+    "auto",
+    env,
+  );
+  assert.deepEqual(undone.items, [{ id: missing.id, doneAt: null, snoozedUntil: until }]);
+  await run("inbox.markDone", { ids });
+  assert.deepEqual(marked(await run("inbox.reopen", { ids })), undone);
+  assert.deepEqual(marked(await run("inbox.reopen", { ids })).items, [
+    { id: missing.id, doneAt: null, snoozedUntil: null },
+  ]);
+  passed("Undoing Done over MCP and the CLI put a snoozed issue back until the same time");
+
   const input = {
     modelSelection: { instanceId: "scripted", model: "scripted-model" },
     accessMode: "auto",

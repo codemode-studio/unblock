@@ -108,7 +108,7 @@ export const merged = (
     updatedAt: found.updatedAt,
     seenAt:
       previous === undefined || reopened || changedSince(previous.seenAt) ? null : previous.seenAt,
-    snoozedUntil: previous?.snoozedUntil ?? null,
+    snoozedUntil: reopened ? null : (previous?.snoozedUntil ?? null),
     doneAt: reopened ? null : (previous?.doneAt ?? null),
     goneAt: null,
     ...(found.facets === undefined ? {} : { facets: found.facets }),
@@ -238,9 +238,11 @@ const marked = (item: Item, mark: Mark, now: string): Item => {
     case "snooze":
       return { ...item, snoozedUntil: mark.until };
     case "done":
-      return { ...item, doneAt: now, snoozedUntil: null };
+      return { ...item, doneAt: now };
     case "reopen":
-      return { ...item, doneAt: null, snoozedUntil: null, goneAt: null };
+      return item.doneAt === null
+        ? { ...item, snoozedUntil: null, goneAt: null }
+        : { ...item, doneAt: null, goneAt: null };
   }
 };
 
@@ -583,8 +585,9 @@ export const make = Effect.fnUntraced(function* (options: Options) {
       const visible = base.filter((item) =>
         filter.status !== undefined
           ? statusOf(item) === filter.status
-          : (filter.done === true || item.doneAt === null) &&
-            (filter.snoozed === true || item.snoozedUntil === null),
+          : statusOf(item) === "active" ||
+            (filter.done === true && statusOf(item) === "done") ||
+            (filter.snoozed === true && statusOf(item) === "snoozed"),
       );
       let active = 0;
       let snoozed = 0;

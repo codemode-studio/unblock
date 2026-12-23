@@ -384,6 +384,45 @@ describe("inbox engine", () => {
       }),
     ));
 
+  it("brings back active a snoozed item marked done whose snooze ended, or that changed upstream, before the undo", () =>
+    run(
+      Effect.gen(function* () {
+        const source = fakeSource("source-control");
+        source.lists([found(1, "2026-01-01T00:00:00.000Z"), found(2, "2026-01-01T00:00:00.000Z")]);
+        const { engine, all } = yield* setup({ sources: [source.contribution], background: 0 });
+        yield* TestClock.setTime(Date.parse("2026-02-01T00:00:00.000Z"));
+        yield* engine.refresh(true);
+        const ids = new Map((yield* all).map((item) => [item.number, item.id]));
+        const now = yield* Clock.currentTimeMillis;
+        for (const [number, minutes] of [
+          [1, 30],
+          [2, 90],
+        ] as const) {
+          yield* engine.mark([ids.get(number)!], {
+            _tag: "snooze",
+            until: new Date(now + minutes * MINUTE).toISOString(),
+          });
+        }
+        yield* engine.mark([...ids.values()], { _tag: "done" });
+        yield* advance(30 * MINUTE);
+        expect((yield* engine.list({ limit: 10 })).counts).toEqual({
+          active: 0,
+          snoozed: 0,
+          done: 2,
+        });
+        yield* engine.mark([ids.get(1)!], { _tag: "reopen" });
+        source.lists([
+          found(1, "2026-01-01T00:00:00.000Z"),
+          found(2, new Date(now + 20 * MINUTE).toISOString()),
+        ]);
+        yield* engine.refresh(true);
+        expect(yield* engine.list({ limit: 10 })).toMatchObject({
+          unread: 2,
+          counts: { active: 2, snoozed: 0, done: 0 },
+        });
+      }),
+    ));
+
   it("brings a done item back unseen when it changes upstream, keeps a done one that left its source, and drops the rest", () =>
     run(
       Effect.gen(function* () {
