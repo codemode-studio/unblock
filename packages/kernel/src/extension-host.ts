@@ -915,6 +915,9 @@ const make = Effect.gen(function* () {
     const keepPrevious = (reason: string, active: Active | undefined) =>
       Effect.gen(function* () {
         if (active !== undefined) updateManifestRequires(id, active.manifest);
+        const manifest =
+          active?.manifest ??
+          Option.getOrUndefined(yield* Effect.option(readManifest(location.root)));
         yield* publish(id, {
           active,
           status:
@@ -923,6 +926,7 @@ const make = Effect.gen(function* () {
                   ...place,
                   state: "failed",
                   generation: 0,
+                  ...(manifest === undefined ? {} : described(manifest)),
                   error: reason,
                   enabled: true,
                   canDisable: disableRefusal(id) === undefined,

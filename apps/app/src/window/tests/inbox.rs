@@ -545,17 +545,7 @@ fn adding_an_inbox_source_opens_extensions() {
     rt.frame(0.3);
     assert!(rt.find("page-extensions-header").is_some());
     assert!(rt.find("page-settings").is_none());
-    assert!(
-        rt.find("inbox-list").is_some(),
-        "Extensions opens over the Inbox"
-    );
-    press(&mut rt, rune::Key::Escape);
-    rt.frame(0.3);
-    assert!(rt.find("page-extensions").is_none());
-    assert!(
-        rt.find("inbox-list").is_some(),
-        "closing Extensions returns to the Inbox"
-    );
+    assert!(rt.find("inbox-list").is_none());
 }
 
 fn empty_workspace() -> (Runtime<Window>, Receiver<Value>) {
@@ -621,17 +611,7 @@ fn an_inbox_without_sources_offers_extensions_instead_of_empty_controls() {
     rt.click("inbox-browse-extensions");
     rt.frame(0.3);
     assert!(rt.find("page-extensions-header").is_some());
-    assert!(
-        rt.find("inbox-empty").is_some(),
-        "Extensions opens over the Inbox"
-    );
-    rt.click("extensions-close");
-    rt.frame(0.3);
-    assert!(rt.find("page-extensions").is_none());
-    assert!(
-        rt.find("inbox-empty").is_some(),
-        "closing Extensions returns to the Inbox"
-    );
+    assert!(rt.find("inbox-empty").is_none());
 }
 
 #[test]

@@ -809,7 +809,7 @@ await verify(async (socket) => {
       await escape();
       await wait({ idle: true });
       passed(
-        "Add extension listed each source and opened GitHub repository in front of Extensions",
+        "Add extension listed each source and opened GitHub repository over the Extensions page",
       );
       await input({ type: "move", key: "page-extensions" });
       await input({ type: "wheel", key: "page-extensions", dy: -4000, precise: true });
@@ -845,8 +845,6 @@ await verify(async (socket) => {
       assert.ok(existsSync(join(added, "extension.json")));
       assert.equal(await run("cost-on-rows.total"), "0");
       passed("Removed an extension added by hand from its menu and brought it back from Changes");
-      await tap("extensions-close");
-      await wait({ idle: true });
 
       await tap("spaces");
       await tap("open-machines");

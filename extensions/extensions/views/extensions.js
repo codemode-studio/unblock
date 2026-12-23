@@ -20,6 +20,7 @@ const {
   menuDivider,
   menuItem,
   menuLayout,
+  pageHeader,
   pickFolder,
   popover,
   radius,
@@ -27,6 +28,7 @@ const {
   segments,
   settingsControls,
   settingsSwitch,
+  windowDrag,
   wrapAnywhere,
 } = require("./view");
 const rpc = require("./rpc");
@@ -45,6 +47,7 @@ const errors = {
 };
 
 const DIFF_LINES = 300;
+const PAGE_WIDTH = 980;
 
 const sources = [
   {
@@ -145,7 +148,7 @@ function sourceItem(source, onPress) {
   );
 }
 
-module.exports = function createPage({ invoke, subscribe, ctx, close }) {
+module.exports = function createPage({ invoke, subscribe, ctx }) {
   let installed = [];
   const changes = new Map();
   let stream = null;
@@ -624,6 +627,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, close }) {
                 key: key + "-options",
                 title: "Extension options",
                 size: 22,
+                iconSize: 16,
                 symbol: "more",
                 pressed: open,
                 onPress: () => {
@@ -770,17 +774,15 @@ module.exports = function createPage({ invoke, subscribe, ctx, close }) {
   }
 
   function render(chrome) {
-    const dialogW = Math.min(1016, Math.max(320, chrome.width - 48));
-    const dialogH = Math.min(880, Math.max(240, chrome.height - 48));
-    const pad = dialogW < 640 ? 14 : 24;
-    const inner = dialogW - 2 * pad;
+    const pad = chrome.pageWidth < 640 ? 16 : 32;
+    const inner = Math.min(PAGE_WIDTH, Math.max(280, chrome.pageWidth - 2 * pad));
     const columns = inner >= 900 ? 3 : inner >= 560 ? 2 : 1;
     const grid = {
       columns,
-      height: dialogH,
+      height: chrome.height,
       cardWidth: (inner - 12 * (columns - 1)) / columns,
     };
-    const compact = dialogW < 560;
+    const compact = chrome.pageWidth - chrome.headerInset < 560;
     const tabs = [
       { key: "extensions-installed", title: "Installed", count: compact ? 0 : installed.length },
       {
@@ -789,40 +791,34 @@ module.exports = function createPage({ invoke, subscribe, ctx, close }) {
         count: Array.from(changes.values()).filter((change) => !change.reviewed).length,
       },
     ];
-    return dialog(
+    return col(
       {
-        modalKey: "extensions",
         key: "page-extensions",
-        label: "Extensions",
-        width: dialogW,
-        height: dialogH,
-        focusReturn: "spaces",
-        onDismiss: close,
-        header: row(
-          {
-            key: "page-extensions-header",
-            w: "full",
-            h: 48,
-            shrink: false,
-            pl: pad,
-            pr: 12,
-            gap: 8,
-            align: "center",
-          },
-          [
+        w: "full",
+        h: "full",
+        grow: 1,
+        minW: 0,
+        minH: 0,
+        clip: true,
+        radius: radius.panel,
+        exit: "none",
+      },
+      [
+        windowDrag([
+          pageHeader({ key: "page-extensions-header", inset: chrome.headerInset }, [
             icon("extensions"),
-            !compact ? label("Extensions", "card") : null,
+            compact ? null : label("Extensions", "card"),
             segments(tabs, tab, (next) => {
               dismiss();
               tab = next;
             }),
             box({ grow: 1 }),
-            iconTextButton({
+            button({
               key: "extensions-add",
-              title: compact ? "Add" : "Add extension",
+              title: "Add extension",
               symbol: "plus",
               primary: true,
-              compact: true,
+              showTitle: !compact,
               disabled: !ctx.connected || !!pending,
               onPress: () => {
                 const open = !adding;
@@ -830,76 +826,75 @@ module.exports = function createPage({ invoke, subscribe, ctx, close }) {
                 adding = open;
               },
             }),
-            iconButton({
-              key: "extensions-close",
-              title: "Close",
-              symbol: "close",
-              size: 28,
-              iconSize: 14,
-              corner: radius.lg,
-              onPress: close,
-            }),
+          ]),
+        ]),
+        divider(),
+        col(
+          {
+            key: "extensions-scroll-" + tab,
+            w: "full",
+            grow: 1,
+            minH: 0,
+            scrollY: true,
+            align: "center",
+            px: pad,
+            py: chrome.pageWidth < 640 ? 24 : 36,
+            enter: "none",
+            exit: "none",
+          },
+          [
+            col({ w: inner, gap: 28, shrink: false }, [
+              error
+                ? feedback("extensions-error", error.message, {
+                    action:
+                      error.retry && ctx.connected
+                        ? button({
+                            key: "extensions-retry",
+                            title: "Retry",
+                            compact: true,
+                            onPress: refresh,
+                          })
+                        : null,
+                    dismiss: () => {
+                      error = null;
+                    },
+                  })
+                : null,
+              ...(tab === "extensions-installed"
+                ? [
+                    group(
+                      "Always on",
+                      "lock",
+                      installed.filter((e) => e.source === "builtin" && !e.canDisable),
+                      grid,
+                    ),
+                    group(
+                      "Built in",
+                      "grid",
+                      installed.filter((e) => e.source === "builtin" && e.canDisable),
+                      grid,
+                    ),
+                    group(
+                      "Added by you",
+                      "extensions",
+                      installed.filter((e) => e.source === "space"),
+                      grid,
+                    ),
+                  ]
+                : [
+                    col({ w: "full", gap: 12, shrink: false }, [
+                      changeCard(null, 0),
+                      ...Array.from(changes.values())
+                        .toSorted((a, b) => b.at.localeCompare(a.at))
+                        .map((change, index) => changeCard(change, index + 1)),
+                    ]),
+                  ]),
+            ]),
           ],
         ),
-        scrollY: true,
-        overlay: [adding ? addMenu() : null, draft ? sourceDialog(draft) : null, removal()],
-      },
-      [
-        col({ w: "full", gap: 24, shrink: false }, [
-          error
-            ? feedback("extensions-error", error.message, {
-                action:
-                  error.retry && ctx.connected
-                    ? button({
-                        key: "extensions-retry",
-                        title: "Retry",
-                        compact: true,
-                        onPress: refresh,
-                      })
-                    : null,
-                dismiss: () => {
-                  error = null;
-                },
-              })
-            : null,
-          col(
-            {
-              key: "extensions-tab-" + tab,
-              w: "full",
-              gap: 24,
-              shrink: false,
-              enter: "none",
-              exit: "none",
-            },
-            tab === "extensions-installed"
-              ? [
-                  group(
-                    "Always on",
-                    "lock",
-                    installed.filter((e) => e.source === "builtin" && !e.canDisable),
-                    grid,
-                  ),
-                  group(
-                    "Built in",
-                    "grid",
-                    installed.filter((e) => e.source === "builtin" && e.canDisable),
-                    grid,
-                  ),
-                  group(
-                    "Added by you",
-                    "extensions",
-                    installed.filter((e) => e.source === "space"),
-                    grid,
-                  ),
-                ]
-              : [
-                  changeCard(null, 0),
-                  ...Array.from(changes.values())
-                    .toSorted((a, b) => b.at.localeCompare(a.at))
-                    .map((change, index) => changeCard(change, index + 1)),
-                ],
-          ),
-        ]),
+        adding ? addMenu() : null,
+        draft ? sourceDialog(draft) : null,
+        removal(),
       ],
     );
   }

@@ -1053,8 +1053,10 @@ describe("ExtensionHost", () => {
         const states = all.map((entry) => `${entry.id}:${entry.state}`).toSorted();
         const outside = all.find((entry) => entry.id === "outside")?.error;
         const crashed = all.find((entry) => entry.id === "crashes")?.error;
+        const bad = all.find((entry) => entry.id === "bad");
         return {
           states,
+          bad: [bad?.name, bad?.version],
           outside,
           crashed: crashed?.includes("The loader crashed."),
           good: yield* say("good"),
@@ -1064,6 +1066,7 @@ describe("ExtensionHost", () => {
 
     expect(result).toEqual({
       states: ["bad:failed", "crashes:failed", "good:active", "outside:failed"],
+      bad: ["bad", "1.0.0"],
       outside: "extension.json is invalid: its entry must be a file inside the extension's folder.",
       crashed: true,
       good: "fine",

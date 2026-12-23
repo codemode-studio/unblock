@@ -30,27 +30,23 @@ fn management_extensions_protect_required_entries_and_review_only_the_selected_c
     );
     assert_eq!(rect(&rt, "page-extensions-header")[3], 48.);
     assert_eq!(rect(&rt, "extension-terminal")[3], 56.);
-    let dialog = rect(&rt, "page-extensions");
+    let page = rect(&rt, "page-extensions");
     let card = rect(&rt, "extension-terminal");
     assert!(
-        card[2] * 3. < dialog[2] && card[2] * 4. > dialog[2],
+        (card[2] - (980. - 24.) / 3.).abs() < 1.,
         "three columns: {card:?}"
     );
-    rt.set_viewport((900., 784.), 1.);
+    assert!(
+        (card[0] - (page[0] + (page[2] - 980.) / 2.)).abs() < 1.,
+        "the cards are centered in the page: {card:?} in {page:?}"
+    );
+    rt.set_viewport((1000., 784.), 1.);
     rt.frame(0.3);
-    let dialog = rect(&rt, "page-extensions");
+    let page = rect(&rt, "page-extensions");
     let card = rect(&rt, "extension-terminal");
     assert!(
-        dialog[0] >= 16. && dialog[0] + dialog[2] <= 884.,
-        "{dialog:?}"
-    );
-    assert!(
-        dialog[1] >= 16. && dialog[1] + dialog[3] <= 768.,
-        "{dialog:?}"
-    );
-    assert!(
-        card[2] * 2. < dialog[2] && card[2] * 3. > dialog[2],
-        "two columns: {card:?}"
+        (card[2] - (page[2] - 64. - 12.) / 2.).abs() < 1.,
+        "two columns: {card:?} in {page:?}"
     );
     assert_eq!(rect(&rt, "extension-terminal-toggle")[2..], [26., 16.]);
     assert!(rt.find("extension-threads-toggle").is_none());
@@ -152,33 +148,26 @@ fn management_add_from(rt: &mut Runtime<Window>, source: &str) {
 }
 
 #[test]
-fn management_extensions_is_a_modal_that_closes_with_its_button_and_escape() {
+fn management_extensions_fills_the_main_pane_until_a_thread_opens() {
     let (mut rt, rx) = live_header();
     rt.set_viewport((1600., 1240.), 1.);
     management_open_extensions(&mut rt, &rx);
     rt.frame(0.3);
-    let dialog = rect(&rt, "page-extensions");
-    assert!((dialog[0] + dialog[2] / 2. - 800.).abs() < 1., "{dialog:?}");
-    assert!((dialog[1] + dialog[3] / 2. - 620.).abs() < 1., "{dialog:?}");
-    assert!(
-        rt.find("header-t").is_some(),
-        "the thread stays behind Extensions"
-    );
-    rt.click("extensions-close");
-    rt.frame(0.3);
-    assert!(rt.find("page-extensions").is_none());
-    workspace_action(&mut rt, "open-extensions");
-    rt.frame(0.3);
-    let list = next_page_rpc(&rx, "extensions.list");
-    reply(&mut rt, &list, json!([]));
-    assert!(rt.find("page-extensions").is_some());
+    assert!(rt.find("header-t").is_none(), "Extensions replaces the thread");
+    let page = rect(&rt, "page-extensions");
+    let sidebar = rect(&rt, "t");
+    assert!(page[0] >= sidebar[0] + sidebar[2], "{page:?} covers {sidebar:?}");
     press(&mut rt, rune::Key::Escape);
     rt.frame(0.3);
+    assert!(rt.find("page-extensions").is_some());
+    rt.click("t");
+    rt.frame(0.3);
     assert!(rt.find("page-extensions").is_none());
+    assert!(rt.find("header-t").is_some());
 }
 
 #[test]
-fn management_adds_extensions_from_each_source_in_a_dialog_over_extensions() {
+fn management_adds_extensions_from_each_source_in_a_dialog_over_the_page() {
     let (mut rt, rx) = live_header();
     management_open_extensions(&mut rt, &rx);
     assert!(rt.find("extensions-import").is_none());
@@ -680,8 +669,6 @@ fn management_navigation_follows_extension_availability_without_a_restart() {
         json!({"_tag":"Updated","status":{"id":"machines","state":"disabled"}}),
     );
     assert!(rt.find("Machines").is_none());
-    rt.click("extensions-close");
-    rt.frame(0.3);
     workspace_action(&mut rt, "open-setup");
     rt.frame(0.2);
     assert!(rt.find("page-setup").is_some());

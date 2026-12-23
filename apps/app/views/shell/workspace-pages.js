@@ -210,7 +210,7 @@ const handoff = {
 };
 
 const pages = new Map();
-const inlinePages = new Set(["inbox", "bots", "machines"]);
+const inlinePages = new Set(["inbox", "bots", "machines", "extensions"]);
 let external;
 
 function openExternal(url) {
