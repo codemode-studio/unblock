@@ -325,6 +325,31 @@ mod tests {
     }
 
     #[test]
+    fn a_settled_icon_is_not_repainted_when_something_else_changes() {
+        let repaints = |active: Option<bool>| {
+            let entry = ICONS.iter().find(|e| e.name == "inbox").unwrap();
+            let mut rt = Runtime::new(
+                (entry, active, 10.),
+                |&(entry, active, width), _| {
+                    rune::row()
+                        .child(glyph_el(entry, 16., Color::WHITE, None, active, false))
+                        .child(rune::el().w(width).h(10.).fill(Color::WHITE))
+                },
+                (64., 64.),
+                Env::new(true, 1.),
+            );
+            rt.frame(0.);
+            rt.frame(1.);
+            rt.update(|state, _| state.2 = 20.);
+            rt.frame(1.);
+            rt.frame_cache_counts().paint_misses
+        };
+        let plain = repaints(None);
+        assert_eq!(repaints(Some(false)), plain);
+        assert_eq!(repaints(Some(true)), plain);
+    }
+
+    #[test]
     fn active_icon_crossfades_from_regular_to_solid_and_respects_reduced_motion() {
         let entry = ICONS.iter().find(|e| e.name == "inbox").unwrap();
         let mut rt = Runtime::new(
