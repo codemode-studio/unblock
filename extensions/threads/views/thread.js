@@ -50,6 +50,7 @@ const dock = require("./dock");
 
 const column = 744;
 const itemGap = 20;
+const timerGap = 4;
 let transcripts = {};
 
 const opened = new Set();
@@ -1730,6 +1731,8 @@ function timeline(detail, messages, request, bot) {
   }
   if (detail.submitted) rows.push({ key: "user-pending", user: detail.submitted });
   if (working) rows.push({ key: "working-" + working.id, working });
+  for (const [index, entry] of rows.entries())
+    if ((entry.working || entry.worked) && rows[index + 1]?.message) entry.answered = true;
   return { rows, streams };
 }
 
@@ -2122,7 +2125,8 @@ function workingSince(threadId, { startedAt, requestedAt, userMessageId }) {
 }
 
 function drawRow(entry, first, last, threadId, links) {
-  const frame = { w: "full", pt: first ? 32 - itemGap : 0, pb: last ? 16 : itemGap };
+  const gap = entry.answered && !opened.has(entry.key) ? timerGap : itemGap;
+  const frame = { w: "full", pt: first ? 32 - itemGap : 0, pb: last ? 16 : gap };
   const bumpRow = () => bumpRowKey(threadId, entry.key);
   if (entry.agent) return fold(frame, [centered(drawBlock(entry, links, bumpRow))]);
   if (entry.working) {
@@ -2851,6 +2855,7 @@ function rowDrawn(entry, index, count, detail) {
       entry.working.id,
       entry.working.startedAt ?? entry.working.requestedAt,
       entry.working.agent?.text,
+      entry.answered,
       first,
       last,
     ];
@@ -2879,7 +2884,7 @@ function rowDrawn(entry, index, count, detail) {
   }
   if (entry.fold) {
     if (opened.has(entry.key) || entry.fold.some(botToolName)) return null;
-    return ["fold", entry.worked, entry.fold.length, first, last];
+    return ["fold", entry.worked, entry.answered, entry.fold.length, first, last];
   }
   if (entry.tools && !entry.notice) {
     if (opened.has(entry.key) || entry.tools.some(botToolName)) return null;
@@ -2898,7 +2903,7 @@ function rowDrawn(entry, index, count, detail) {
     return ["thought", thought, thought.text.length, openedTools.has(thought.id), first, last];
   }
   if (!entry.notice && !entry.activity) {
-    return ["worked", entry.worked, first, last];
+    return ["worked", entry.worked, entry.answered, first, last];
   }
   return null;
 }

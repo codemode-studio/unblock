@@ -1275,8 +1275,9 @@ fn a_send_names_the_agent_it_starts_until_the_agent_is_up() {
         json!({"providerSessionId":"s"}),
     );
     assert_eq!(
-        send(&mut rt, "three", 3).as_deref(),
-        Some("Starting scripted")
+        send(&mut rt, "three", 3),
+        None,
+        "a restart announced the agent again"
     );
 }
 
@@ -1335,4 +1336,34 @@ fn a_starting_agent_shows_which_of_its_accounts_runs() {
         line.iter().any(|e| e.rect[2..] == [6., 6.]),
         "the account's color dot is missing"
     );
+}
+
+#[test]
+fn an_answer_sits_right_under_its_timer() {
+    let (mut rt, _rx, stream) = active_thread();
+    let gap = |rt: &Runtime<Window>, timer: &str| {
+        let [_, y, _, h] = rect(rt, timer);
+        rect(rt, "assistant-msg-a")[1] - (y + h)
+    };
+    let deliver_turn = |rt: &mut Runtime<Window>, status: &str, streaming: bool| {
+        deliver(
+            rt,
+            &stream,
+            json!({"kind":"snapshot","projection":{
+            "runs":[{"id":"r","ordinal":1,"status":status,"startedAt":"2026-01-01T00:00:00Z","completedAt":"2026-01-01T00:00:07Z"}],
+            "visibleTurnItems":[
+                {"item":{"id":"u","type":"user_message","runId":"r","text":"Question"}},
+                {"item":{"id":"think","type":"reasoning","runId":"r","status":"completed","text":"A thought"}},
+                {"item":{"id":"a","type":"assistant_message","runId":"r","phase":"final_answer","streaming":streaming,"text":"Answer"}}
+            ]}}),
+        );
+        rt.frame(0.5);
+    };
+    deliver_turn(&mut rt, "running", true);
+    assert_eq!(gap(&rt, "working-indicator"), 4.);
+    deliver_turn(&mut rt, "completed", false);
+    assert_eq!(gap(&rt, "fold-r"), 4.);
+    rt.click("fold-r");
+    rt.frame(0.5);
+    assert_eq!(gap(&rt, "work-log-fold-r"), 20.);
 }

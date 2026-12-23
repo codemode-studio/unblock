@@ -346,6 +346,8 @@ function startingAgent() {
   const id = working?.providerInstanceId ?? selection?.instanceId;
   const provider = agentsOf(threadId).find((each) => each.id === id);
   if (!provider) return null;
+  for (const each of runs.values())
+    if (each.id !== working?.id && each.providerInstanceId === id) return null;
   let opened;
   for (const each of providerSessions.values()) if (each.providerInstanceId === id) opened = each;
   const step =
