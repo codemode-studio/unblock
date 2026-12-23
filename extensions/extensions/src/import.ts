@@ -6,8 +6,6 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 export const ImportKind = Schema.Literals(["folder", "git", "github"]);
-export const GitProtocol = Schema.Literals(["https", "ssh"]);
-export type GitProtocol = typeof GitProtocol.Type;
 
 const githubRepository = /^([a-z0-9][a-z0-9-]{0,38})\/([\w.-]+?)(?:\.git)?$/i;
 const githubUrl = /^https:\/\/github\.com\/([^/]+\/[^/]+?)\/?$/i;
@@ -83,7 +81,6 @@ const fromGitHub = Effect.fnUntraced(function* (source: string) {
     id: yield* idFrom(match[2]),
     title: `Import ${repository} from GitHub`,
     url: `https://github.com/${repository}.git`,
-    protocol: "https" as const,
   };
 });
 
@@ -104,7 +101,6 @@ const fromGit = Effect.fnUntraced(function* (source: string) {
       id: yield* idFrom(parsed.name),
       title: `Import ${host}/${parsed.repository} from Git`,
       url: `${user}@${host}:${parsed.cleanPath}`,
-      protocol: "ssh" as const,
     };
   }
   const url = URL.parse(source);
@@ -122,7 +118,7 @@ const fromGit = Effect.fnUntraced(function* (source: string) {
   if (url.protocol === "https:") {
     if (url.username || url.password || authority.includes("@")) {
       return yield* fail(
-        "Remove the username or token from the URL. Use SSH or a public HTTPS URL instead.",
+        "Remove the username or token from the URL. Git uses the sign-in your credential helper has saved.",
       );
     }
     if (!isValidHost(url.hostname)) return yield* fail(invalidGitUrl);
@@ -137,7 +133,6 @@ const fromGit = Effect.fnUntraced(function* (source: string) {
       id: yield* idFrom(name),
       title: `Import ${url.host}${repository} from Git`,
       url: `${url.origin}${path}`,
-      protocol: "https" as const,
     };
   }
   if (authority.includes("@")) {
@@ -158,7 +153,6 @@ const fromGit = Effect.fnUntraced(function* (source: string) {
     id: yield* idFrom(parsed.name),
     title: `Import ${url.host}/${parsed.repository} from Git`,
     url: `ssh://${userPrefix}${url.host}${parsed.cleanPath}`,
-    protocol: "ssh" as const,
   };
 });
 

@@ -1,3 +1,4 @@
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -20,6 +21,7 @@ import {
   waitForExtension,
 } from "./extension-cli.ts";
 import { fakeGitServer, publish } from "./fake-git-server.ts";
+import { credentialHelper, privateGitServer } from "./private-git-server.ts";
 import { gitIn, invoke, invokeAs, why } from "./scripted-kernel.ts";
 import { withShortFolder } from "./short-folder.ts";
 
@@ -356,7 +358,7 @@ describe("updates of an extension added from Git", () => {
         for (const call of ["ls-remote", "clone"] as const) {
           server.away(call);
           const reason = yield* why(update());
-          expect(reason).toContain("Couldn’t download the extension");
+          expect(reason).toContain("Couldn’t download from git.example.test");
           expect(reason).not.toContain("secret-marker");
           expect(
             yield* sourceWhen(({ error }) => error !== undefined && reason.endsWith(error)),
@@ -432,5 +434,65 @@ describe("updates of an extension added from Git", () => {
           }),
         { ref: "v1", prepare: (upstream) => gitIn(upstream, "tag", "v1") },
       ),
+  );
+
+  it(
+    "adds and updates a private HTTPS repository with the sign-in the user's Git has, and keeps it out of everything else",
+    SLOW,
+    async () => {
+      await withShortFolder(async (runtime) => {
+        const home = NodePath.join(runtime, "home");
+        const served = NodePath.join(runtime, "served");
+        const upstream = NodePath.join(served, "greet.git");
+        publish(upstream, answers("0.1.0"));
+        await using server = await privateGitServer(served, { ana: "s3cret-right" });
+        const git = credentialHelper(NodePath.join(runtime, "user"), server.host);
+        const env = { XDG_RUNTIME_DIR: runtime, GIT_CONFIG_GLOBAL: git.config };
+        const said: Array<string> = [];
+        try {
+          const { socket, log } = await startSpace(home, env);
+          await onSocket(
+            socket,
+            Effect.gen(function* () {
+              yield* invoke("settings.set", { id: "extensions.autoUpdate", value: false });
+              const refused = Effect.fnUntraced(function* (repository: string) {
+                const reason = yield* why(
+                  invoke("extensions.import", { source: server.url(repository) }),
+                );
+                said.push(reason);
+                return reason;
+              });
+              expect(yield* refused("greet.git")).toContain(`no saved sign-in for ${server.host}`);
+              git.signInAs("ana", "s3cret-wrong");
+              expect(yield* refused("greet.git")).toContain("refused Git’s saved sign-in");
+              git.signInAs("ana", "s3cret-right");
+              expect(yield* refused("forbidden/greet.git")).toContain("can’t read this repository");
+              expect(yield* refused("missing.git")).toContain("no such repository");
+              expect(yield* refused("moved/greet.git")).toContain("somewhere else");
+              expect(yield* statusOf("greet")).toEqual({ source: undefined, state: undefined });
+
+              yield* invoke("extensions.import", { source: server.url("greet.git") });
+              yield* invoke("extensions.setEnabled", { id: "greet", enabled: true });
+              publish(upstream, answers("0.2.0"));
+              said.push(JSON.stringify(yield* update()));
+              expect(yield* runningVersion).toBe("0.2.0");
+
+              publish(upstream, answers("0.3.0"));
+              git.signInAs("ana", "s3cret-wrong");
+              expect(yield* why(update())).toContain("refused Git’s saved sign-in");
+              expect(yield* runningVersion).toBe("0.2.0");
+              said.push(JSON.stringify(yield* sourceWhen(({ error }) => error !== undefined)));
+              said.push(NodeFS.readFileSync(log, "utf8"));
+            }),
+          );
+        } finally {
+          await stopSpace(home, env);
+        }
+        expect(server.signIns).toContain("ana:s3cret-right");
+        const { stdout } = NodeChildProcess.spawnSync("grep", ["-rl", "s3cret", home]);
+        expect(stdout.toString()).toBe("");
+        expect(said.filter((text) => text.includes("s3cret"))).toEqual([]);
+      });
+    },
   );
 });

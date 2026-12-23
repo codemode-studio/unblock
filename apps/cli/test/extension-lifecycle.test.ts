@@ -125,14 +125,12 @@ const fakeSsh = (
     NodePath.join(bin, "ssh"),
     `#!/bin/sh
 PATH=${JSON.stringify(process.env["PATH"] ?? "")}
-test "$GIT_CONFIG_GLOBAL" = /dev/null || { echo "bad GIT_CONFIG_GLOBAL" >&2; exit 2; }
-test "$GIT_CONFIG_NOSYSTEM" = 1 || { echo "bad GIT_CONFIG_NOSYSTEM" >&2; exit 2; }
 test "$GIT_TERMINAL_PROMPT" = 0 || { echo "bad GIT_TERMINAL_PROMPT" >&2; exit 2; }
-test "$GIT_ALLOW_PROTOCOL" = ssh || { echo "bad GIT_ALLOW_PROTOCOL=$GIT_ALLOW_PROTOCOL" >&2; exit 2; }
+test "$GIT_ALLOW_PROTOCOL" = https:ssh || { echo "bad GIT_ALLOW_PROTOCOL=$GIT_ALLOW_PROTOCOL" >&2; exit 2; }
 test "$SSH_ASKPASS_REQUIRE" = never || { echo "bad SSH_ASKPASS_REQUIRE" >&2; exit 2; }
 test "$HOME" = ${JSON.stringify(expected.home)} || { echo "bad HOME=$HOME" >&2; exit 2; }
 test "$SSH_AUTH_SOCK" = ${JSON.stringify(expected.authSock)} || { echo "bad SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >&2; exit 2; }
-test -z "$GITHUB_TOKEN" && test -z "$GIT_ASKPASS" && test -z "$SSH_ASKPASS" && test -z "$GIT_SSH" || { echo "leaked env" >&2; exit 2; }
+test -z "$GIT_ASKPASS" && test -z "$SSH_ASKPASS" && test -z "$GIT_SSH" || { echo "prompting env" >&2; exit 2; }
 batch=0
 no_update=0
 port=""
@@ -256,7 +254,7 @@ describe("extension lifecycle and per-space setup", () => {
   );
 
   it(
-    "imports from GitHub and other HTTPS Git hosts without borrowing the user's Git settings or copying checkout metadata",
+    "imports from GitHub and other HTTPS Git hosts without copying checkout metadata",
     SLOW,
     async () => {
       await withShortFolder(async (runtime) => {
@@ -377,7 +375,6 @@ describe("extension lifecycle and per-space setup", () => {
           XDG_RUNTIME_DIR: runtime,
           HOME: userHome,
           SSH_AUTH_SOCK: authSock,
-          GITHUB_TOKEN: "must-not-leak-token",
           GIT_ASKPASS: "/bin/false",
           SSH_ASKPASS: "/bin/false",
           GIT_SSH: "/bin/false",
@@ -501,7 +498,7 @@ describe("extension lifecycle and per-space setup", () => {
                   source: "git@denied.invalid:team/private.git",
                 }),
               );
-              expect(authError).toContain("SSH key");
+              expect(authError).toContain("refused your SSH key");
               expect(authError).not.toContain("leaked-stderr-marker");
               expect(yield* sourceOf("blocked")).toBeUndefined();
               expect(yield* sourceOf("private")).toBeUndefined();

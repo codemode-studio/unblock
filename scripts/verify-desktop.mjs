@@ -3,10 +3,12 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { join } from "node:path";
 
 import { headlessDisplay, settledFrame, withApp } from "../apps/app/inspector.mjs";
-import { SCRATCH } from "./git-isolation.ts";
+import { publish } from "../apps/cli/test/fake-git-server.ts";
+import { credentialHelper, privateGitServer } from "../apps/cli/test/private-git-server.ts";
+import { SCRATCH, gitEnvWith } from "./git-isolation.ts";
 import { verification } from "./verification.ts";
 
-const { verify, name, home, repo, status, run, un, nextTurn, steps, passed } =
+const { verify, name, home, repo, env, status, run, un, nextTurn, steps, passed } =
   verification("desktop");
 const out = join(SCRATCH, "proof", name);
 const projectTitle = "Monodrive";
@@ -180,6 +182,22 @@ await verify(async (socket) => {
   const initialRun = await fromCli(threadId, question, "initial", history);
   mkdirSync(out, { mode: 0o700 });
   console.log("Desktop evidence", out);
+
+  const served = join(SCRATCH, "tmp", name, "served");
+  const greeting = join(served, "greeting.git");
+  const release = (version, capabilities) =>
+    publish(greeting, {
+      "src/index.ts": handMadeExtension.replaceAll("cost-on-rows", "greeting"),
+      "extension.json": JSON.stringify({
+        name: "Greeting",
+        version,
+        description: "Says hello to each thread",
+        capabilities,
+      }),
+    });
+  release("0.1.0", []);
+  await using server = await privateGitServer(served, { ana: "scratch-token" });
+  const gitUser = credentialHelper(join(SCRATCH, "tmp", name, "user"), server.host);
 
   const drive = async (call) => {
     const { wait, tap, type, input, send, capture, decide } = inspector(call);
@@ -368,6 +386,7 @@ await verify(async (socket) => {
       const offline = await capture("offline");
       once(offline, folders);
       assert.ok(offline.some((e) => e.key === "composer-" + threadId));
+      Object.assign(env, gitEnvWith(gitUser.settings));
       await un("serve", "--detach");
       assert.notEqual(await status(), firstPid);
       const afterRestart = await checkHistory(threadId, project.id, messages, runs, approved);
@@ -845,6 +864,41 @@ await verify(async (socket) => {
       assert.ok(existsSync(join(added, "extension.json")));
       assert.equal(await run("cost-on-rows.total"), "0");
       passed("Removed an extension added by hand from its menu and brought it back from Changes");
+
+      const addGreeting = async () => {
+        await tap("extensions-add");
+        await tap("extensions-add-git");
+        await wait({ key: "extension-source" });
+        await input({ type: "type", text: server.url("greeting.git"), every: 0 });
+        await tap("extension-source-submit");
+      };
+      await addGreeting();
+      await wait({ key: "extension-source-error", text: "no saved sign-in" });
+      await escape();
+      gitUser.signInAs("ana", "scratch-token");
+      await addGreeting();
+      await wait({ text: "Greeting" });
+      await wait({ idle: true });
+      const greetingCard = (await capture("extensions-private"))
+        .find((e) => e.text === "Greeting")
+        .key.replace(/-name$/, "");
+      await tap(greetingCard + "-toggle");
+      release("0.2.0", ["secrets"]);
+      await tap(greetingCard + "-options");
+      await tap("extension-update");
+      await wait({ key: "extension-details-approve" });
+      await capture("extensions-update-approval");
+      const greetingVersion = () =>
+        JSON.parse(readFileSync(join(home, "spaces/default/extensions/greeting/extension.json")))
+          .version;
+      assert.equal(greetingVersion(), "0.1.0");
+      await tap("extension-details-approve");
+      await wait({ key: "extension-details-update", text: "Up to date" });
+      await capture("extensions-updated");
+      assert.equal(greetingVersion(), "0.2.0");
+      assert.equal(await run("greeting.total"), "0");
+      await escape();
+      passed("Added a private HTTPS extension and updated it after approving a new capability");
 
       await tap("spaces");
       await tap("open-machines");

@@ -2,10 +2,8 @@ import { Command } from "@unblock/sdk";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
-import type { GitProtocol } from "./import.ts";
 import { firstLine, run } from "./run.ts";
 
 const NAME = "Unblock";
@@ -20,66 +18,71 @@ const CONFIG = [
   "core.fsmonitor=false",
 ];
 
-const SSH_ENV_CONFIG = Config.all({
-  HOME: Config.String("HOME").pipe(Config.option),
-  SSH_AUTH_SOCK: Config.String("SSH_AUTH_SOCK").pipe(Config.option),
-  USER: Config.String("USER").pipe(Config.option),
-  LOGNAME: Config.String("LOGNAME").pipe(Config.option),
-  TMPDIR: Config.String("TMPDIR").pipe(Config.option),
+/** Variables that point Git at some other repository, open a prompt or print what it sends. */
+const NOT_THE_USERS =
+  /^(?:GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|PREFIX|ASKPASS|SSH|TRACE\w*|CURL_VERBOSE)|SSH_ASKPASS)$/;
+
+/** The user's own Git: their config, credential helpers, proxy and SSH setup, never a prompt. */
+const usersEnvironment = () => ({
+  ...Object.fromEntries(
+    Object.entries(process.env).flatMap(([name, value]) =>
+      value === undefined || NOT_THE_USERS.test(name) ? [] : [[name, value]],
+    ),
+  ),
+  GCM_INTERACTIVE: "never",
+  GIT_ALLOW_PROTOCOL: "https:ssh",
+  GIT_LFS_SKIP_SMUDGE: "1",
+  GIT_TERMINAL_PROMPT: "0",
+  LC_ALL: "C",
+  SSH_ASKPASS_REQUIRE: "never",
 });
 
-const SSH_HOST_KEY_FAILED = /host key verification failed/i;
-const SSH_AUTH_FAILED =
-  /permission denied \(|permission denied, please try again|authentication failed|could not read (?:username|password)/i;
-const HTTPS_AUTH_FAILED =
-  /authentication failed|could not read (?:username|password)|terminal prompts disabled/i;
+const hostOf = (url: string) =>
+  URL.parse(url)?.host || (/^(?:[^@/]+@)?(\[[^\]]+\]|[^:/]+):/.exec(url)?.[1] ?? "The Git server");
 
-const readSshEnvironment = SSH_ENV_CONFIG.pipe(
-  Effect.map((entries) => {
-    const env: Record<string, string> = {};
-    for (const [key, value] of Object.entries(entries)) {
-      if (Option.isSome(value) && value.value !== "") env[key] = value.value;
-    }
-    return env;
-  }),
-  Effect.orElseSucceed((): Readonly<Record<string, string>> => ({})),
-);
-
-const remoteFailure = (protocol: GitProtocol, stderr: string) => {
-  if (protocol === "ssh") {
-    if (SSH_HOST_KEY_FAILED.test(stderr)) {
-      return new Command.Failure({
-        reason:
-          "Couldn’t verify the Git server’s SSH host key. Add the host to known_hosts, then try again.",
-      });
-    }
-    if (SSH_AUTH_FAILED.test(stderr)) {
-      return new Command.Failure({
-        reason:
-          "Couldn’t authenticate with the Git server over SSH. Check your SSH key or agent, then try again.",
-      });
-    }
-    return new Command.Failure({
-      reason:
-        "Couldn’t download the extension over SSH. Check your connection, SSH access and the repository URL.",
-    });
-  }
-  if (HTTPS_AUTH_FAILED.test(stderr)) {
-    return new Command.Failure({
-      reason:
-        "Couldn’t authenticate with the Git server over HTTPS. Use an SSH Git URL for private repositories.",
-    });
-  }
+/** Says why a server could not be read without repeating anything it or a helper printed. */
+const remoteFailure = (url: string, stderr: string) => {
+  const host = hostOf(url);
+  const reasons: ReadonlyArray<readonly [RegExp, string]> = [
+    [
+      /host key verification failed/i,
+      `${host}’s SSH host key isn’t in known_hosts. Connect to it once with ssh, then try again.`,
+    ],
+    [
+      /permission denied \(|permission denied, please try again/i,
+      `${host} refused your SSH key. Check that your key is loaded and has access to the repository.`,
+    ],
+    [
+      /could not read (?:username|password)|terminal prompts disabled/i,
+      `Git has no saved sign-in for ${host}. ${
+        host === "github.com" ? "Run gh auth setup-git" : "Set up a Git credential helper for it"
+      }, or use an SSH URL.`,
+    ],
+    [
+      /authentication failed/i,
+      `${host} refused Git’s saved sign-in. Sign in again, or use an SSH URL.`,
+    ],
+    [
+      /returned error: 403|access denied/i,
+      `Your account on ${host} can’t read this repository. Ask its owner for access.`,
+    ],
+    [/remote branch .* not found/i, "The repository has no branch or tag with that name."],
+    [
+      /repository .*not found|returned error: 404|does not appear to be a git repository/i,
+      `${host} has no such repository, or your account can’t see it. Check the URL and your access.`,
+    ],
+    [
+      /redirect|returned error: 30\d/i,
+      `${host} sends this URL somewhere else. Use the address it moved to.`,
+    ],
+    [/certificate/i, `Couldn’t verify the certificate of ${host}.`],
+  ];
   return new Command.Failure({
     reason:
-      "Couldn’t download the extension. Check your connection and that the repository is reachable, or use an SSH Git URL for private repositories.",
+      reasons.find(([pattern]) => pattern.test(stderr))?.[1] ??
+      `Couldn’t download from ${host}. Check your connection and the repository URL.`,
   });
 };
-
-interface Remote {
-  readonly url: string;
-  readonly protocol: GitProtocol;
-}
 
 const failed = (
   what: string,
@@ -111,29 +114,20 @@ export const makeRepository = Effect.fnUntraced(function* (directory: string) {
     LC_ALL: "C",
   };
 
-  /** Runs Git against a server, never showing what the server or a helper printed. */
+  /** Runs Git against a server as the user does, except that it never asks for anything. */
   const remote = Effect.fnUntraced(function* (
-    { protocol }: Remote,
+    url: string,
     args: ReadonlyArray<string>,
     cwd: string,
   ) {
-    const env =
-      protocol === "ssh"
-        ? {
-            ...environment,
-            ...(yield* readSshEnvironment),
-            GIT_ALLOW_PROTOCOL: "ssh",
-            GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o UpdateHostKeys=no",
-            SSH_ASKPASS_REQUIRE: "never",
-          }
-        : {
-            ...environment,
-            GIT_ALLOW_PROTOCOL: "https",
-          };
-    const output = yield* run("git", [...CONFIG, "-c", "http.followRedirects=false", ...args], {
-      cwd,
-      env,
-    }).pipe(
+    const env = usersEnvironment();
+    const configured = yield* run("git", ["config", "--get", "core.sshCommand"], { cwd, env });
+    const ssh = process.env.GIT_SSH_COMMAND || configured.stdout.trim() || "ssh";
+    const output = yield* run(
+      "git",
+      [...CONFIG, "-c", "core.askPass=", "-c", "http.followRedirects=false", ...args],
+      { cwd, env: { ...env, GIT_SSH_COMMAND: `${ssh} -o BatchMode=yes -o UpdateHostKeys=no` } },
+    ).pipe(
       Effect.timeoutOrElse({
         duration: "1 minute",
         orElse: () =>
@@ -142,7 +136,7 @@ export const makeRepository = Effect.fnUntraced(function* (directory: string) {
           ),
       }),
     );
-    if (output.exitCode !== 0) return yield* remoteFailure(protocol, output.stderr);
+    if (output.exitCode !== 0) return yield* remoteFailure(url, output.stderr);
     return output.stdout;
   });
 
@@ -152,13 +146,13 @@ export const makeRepository = Effect.fnUntraced(function* (directory: string) {
 
   /** Checks out one branch or tag, the server's default branch when none is named. */
   const clone = Effect.fnUntraced(function* (
-    source: Remote & { readonly ref?: string | undefined },
+    source: { readonly url: string; readonly ref?: string | undefined },
     cwd: string,
     history = false,
   ) {
     const folder = path.join(cwd, "checkout");
     yield* remote(
-      source,
+      source.url,
       [
         "clone",
         "--quiet",
@@ -190,13 +184,14 @@ export const makeRepository = Effect.fnUntraced(function* (directory: string) {
   });
 
   /** The commit a branch or tag is at on the server now. */
-  const tip = Effect.fnUntraced(function* (
-    source: Remote & { readonly ref: { readonly kind: "branch" | "tag"; readonly name: string } },
-  ) {
+  const tip = Effect.fnUntraced(function* (source: {
+    readonly url: string;
+    readonly ref: { readonly kind: "branch" | "tag"; readonly name: string };
+  }) {
     const { kind, name } = source.ref;
     const ref = `refs/${kind === "branch" ? "heads" : "tags"}/${name}`;
     const listed = yield* remote(
-      source,
+      source.url,
       ["ls-remote", "--quiet", "--", source.url, ref, `${ref}^{}`],
       directory,
     );

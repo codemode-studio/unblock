@@ -504,7 +504,6 @@ export default Extension.make({
                   yield* sources.put({
                     extension: id,
                     url: imported.url,
-                    protocol: imported.protocol,
                     ref: checkout.ref,
                     commit: checkout.commit,
                     tree: yield* repository.treeOf(id),

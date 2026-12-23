@@ -1,7 +1,15 @@
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { gitIn } from "./scripted-kernel.ts";
+import { GIT_ENV } from "../../../scripts/git-isolation.ts";
+
+export const git = (cwd: string, ...args: ReadonlyArray<string>) =>
+  NodeChildProcess.execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, ...GIT_ENV },
+  }).trim();
 
 /**
  * A `git` that reaches the given URLs as folders on this machine and is otherwise the real one.
@@ -28,7 +36,7 @@ for arg do
   last="$arg"
 done
 if [ -z "$call" ]; then exec git "$@"; fi
-test "$GIT_CONFIG_GLOBAL" = /dev/null && test "$GIT_CONFIG_NOSYSTEM" = 1 && test "$GIT_TERMINAL_PROMPT" = 0 && test "$GIT_ALLOW_PROTOCOL" = https || exit 1
+test "$GIT_TERMINAL_PROMPT" = 0 && test "$GIT_ALLOW_PROTOCOL" = https:ssh || exit 1
 printf '%s %s\\n' "$call" "$url" >> ${JSON.stringify(log)}
 if [ "$call" = "$(cat ${JSON.stringify(down)} 2>/dev/null)" ]; then
   if [ "$call" = clone ]; then mkdir "$last" && echo half > "$last/extension.json"; fi
@@ -52,13 +60,13 @@ exec git ${config} "$@"
 export const publish = (folder: string, files: Readonly<Record<string, string>>) => {
   if (!NodeFS.existsSync(NodePath.join(folder, ".git"))) {
     NodeFS.mkdirSync(folder, { recursive: true });
-    gitIn(folder, "init", "-q", "--initial-branch=main");
+    git(folder, "init", "-q", "--initial-branch=main");
   }
   for (const [name, contents] of Object.entries(files)) {
     NodeFS.mkdirSync(NodePath.dirname(NodePath.join(folder, name)), { recursive: true });
     NodeFS.writeFileSync(NodePath.join(folder, name), contents);
   }
-  gitIn(folder, "add", ".");
-  gitIn(folder, "commit", "-q", "-m", "publish");
-  return gitIn(folder, "rev-parse", "HEAD");
+  git(folder, "add", ".");
+  git(folder, "commit", "-q", "-m", "publish");
+  return git(folder, "rev-parse", "HEAD");
 };

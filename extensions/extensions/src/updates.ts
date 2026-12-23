@@ -11,7 +11,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import { check } from "./check.ts";
 import type { Repository } from "./git.ts";
-import { GitProtocol, stageImport } from "./import.ts";
+import { stageImport } from "./import.ts";
 
 /** The commit an update would install, and what keeps it from being installed on its own. */
 const Held = Schema.Struct({
@@ -30,7 +30,6 @@ const Held = Schema.Struct({
 export const Source = Schema.Struct({
   extension: ExtensionId,
   url: Schema.String,
-  protocol: GitProtocol,
   ref: Schema.Struct({ kind: Schema.Literals(["branch", "tag"]), name: Schema.String }),
   commit: Schema.String,
   /** The Git tree of the files as installed. Anything else in the folder is the user's edits. */
