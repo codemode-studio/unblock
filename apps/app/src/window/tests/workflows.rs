@@ -111,7 +111,7 @@ fn templates() -> Value {
     json!({"templates": [
         model("ship-release", "Ship a release", json!({})),
         model("fix-bug", "Fix a reported bug", json!({"trigger": {"kind": "github.issueOpened"}})),
-        model("update-dependencies", "Update dependencies", json!({
+        model("weekly-check", "Weekly check", json!({
             "category": "Maintenance",
             "trigger": {"kind": "schedule", "timeOfDay": "08:00", "weekdays": [1]}
         })),
@@ -697,7 +697,7 @@ fn a_template_is_set_up_and_added_as_it_is_without_an_agent() {
         page.rt.find("workflow-template-fix-bug").is_none(),
         "a template whose source isn’t connected stays hidden"
     );
-    page.click("workflow-template-update-dependencies");
+    page.click("workflow-template-weekly-check");
     assert!(page.shows("Mondays at 8:00") && page.shows("Write the release notes"));
     assert!(page.shows("Stops at “Not yet”") && page.shows("Demo model"));
     assert!(
@@ -713,7 +713,7 @@ fn a_template_is_set_up_and_added_as_it_is_without_an_agent() {
     assert_eq!(
         input,
         json!({
-            "template": "update-dependencies", "project": "p", "title": "Update dependencies",
+            "template": "weekly-check", "project": "p", "title": "Weekly check",
             "models": [{"instanceId": "agent", "model": "demo"}], "accessMode": "auto",
             "triggers": [{"kind": "schedule", "timeOfDay": "08:00", "weekdays": [1]}]
         })
@@ -739,7 +739,7 @@ fn a_template_is_set_up_and_added_as_it_is_without_an_agent() {
 
     page.answer(
         &again,
-        json!({"workflow": "update-p", "title": "Update dependencies", "change": "c"}),
+        json!({"workflow": "update-p", "title": "Weekly check", "change": "c"}),
     );
     let listed = page.call("workflows.list");
     assert!(
@@ -750,12 +750,12 @@ fn a_template_is_set_up_and_added_as_it_is_without_an_agent() {
         &listed,
         json!({"workflows": [
             definition("other", "Another", json!({})),
-            definition("update-p", "Update dependencies", json!({}))
+            definition("update-p", "Weekly check", json!({}))
         ], "engine": "idle"}),
     );
     assert!(page.rt.find("workflow-setup").is_none());
     assert!(
-        element(&page.rt, "workflow-title").text.as_deref() == Some("Update dependencies"),
+        element(&page.rt, "workflow-title").text.as_deref() == Some("Weekly check"),
         "it opens on what was added"
     );
 }

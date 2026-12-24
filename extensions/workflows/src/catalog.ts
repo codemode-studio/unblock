@@ -6,7 +6,6 @@ import * as Workflow from "./workflow.ts";
 export const TemplateId = Schema.Literals([
   "ship-release",
   "fix-bug",
-  "update-dependencies",
   "land-stack",
   "second-opinion",
 ]);
@@ -70,19 +69,6 @@ export const templates: Record<TemplateId, Template> = {
     modelFields: ["model"],
     files: ["command.ts", "other-people.ts", "pull-requests.ts", "repository.ts", "settings.ts"],
     load: () => import("./templates/fix-bug.ts"),
-  },
-  "update-dependencies": {
-    category: "Maintenance",
-    title: "Update dependencies",
-    summary: "Take the safe updates, run the checks and open a pull request.",
-    symbol: "update",
-    trigger: { kind: "schedule", timeOfDay: "08:00", weekdays: [1] },
-    accessMode: "auto",
-    choosesAccess: true,
-    models: ["Model"],
-    modelFields: ["model"],
-    files: ["command.ts", "other-people.ts", "pull-requests.ts", "repository.ts", "settings.ts"],
-    load: () => import("./templates/update-dependencies.ts"),
   },
   "land-stack": {
     category: "Code review",

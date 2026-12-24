@@ -23,42 +23,6 @@ const levelOf = async (workflow: string) => {
   return workflows.find((each) => each.name === workflow)?.accessMode;
 };
 
-describe("Update dependencies", () => {
-  it(
-    "opens one pull request with the safe updates and waits for it before opening another",
-    SLOW,
-    async () => {
-      const { path, bare, repository } = await kernel.project("bot-box");
-      const { workflow, automationId } = await kernel.add("update-dependencies", { project: path });
-      const { automation } = await kernel.call<{ automation: { triggers: unknown } }>(
-        "automations.get",
-        { automationId },
-      );
-      expect(automation.triggers).toMatchObject([
-        { kind: "schedule", timeOfDay: "08:00", weekdays: [1] },
-      ]);
-      const nothing = await kernel.start(workflow);
-      await kernel.say(await kernel.turn(nothing), { updated: [], majorsLeft: ["vite 8 → 9"] });
-      await kernel.ended(nothing, "skipped");
-
-      const runId = await kernel.start(workflow);
-      const updating = await kernel.turn(runId);
-      expect(updating.cwd).not.toBe(path);
-      const number = await kernel.openPull(updating, bare, "Update dependencies");
-      await kernel.say(updating, { updated: ["effect 4.1.0 → 4.2.0"], majorsLeft: [] });
-      const done = await kernel.ended(runId, "completed");
-      expect(done.steps.at(-1)?.text).toBe(
-        `[#${number} Update dependencies](https://github.com/${LOGIN}/bot-box/pull/${number})`,
-      );
-      expect(repository.pulls).toHaveLength(1);
-
-      const next = await kernel.ended(await kernel.start(workflow), "skipped");
-      expect(next.steps.map((step) => step.name)).toEqual(["last"]);
-      expect(next.steps[0]?.text).toContain(`#${number}`);
-    },
-  );
-});
-
 describe("Land a stack", () => {
   it(
     "merges each pull request in order into the base of the first, and stops at the one that fails",

@@ -651,7 +651,7 @@ const runSingle = async (
         if (want.has("workflows-setup")) {
           await tap("workflow-new");
           await measure("workflows-setup", async () => {
-            await inSequence(["ship-release", "update-dependencies"], async (template) => {
+            await inSequence(["ship-release", "land-stack"], async (template) => {
               await tap(`workflow-template-${template}`);
               await wait({ key: "workflow-setup-then", idle: true });
               await sleep(300);

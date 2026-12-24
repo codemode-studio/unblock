@@ -49,24 +49,24 @@ it(
   async () => {
     const vorea = await kernel.project("vorea");
     const fsearch = await kernel.project("fsearch");
-    const first = await kernel.add("update-dependencies", { project: vorea.id, key: "one" });
-    const again = await kernel.add("update-dependencies", { project: vorea.id, key: "one" });
+    const first = await kernel.add("fix-bug", { project: vorea.id, key: "one" });
+    const again = await kernel.add("fix-bug", { project: vorea.id, key: "one" });
     expect(again).toEqual(first);
-    const second = await kernel.add("update-dependencies", { project: "FSEARCH" });
+    const second = await kernel.add("fix-bug", { project: "FSEARCH" });
     expect((await workflows()).map(({ title, project }) => [title, project])).toEqual([
-      ["Update dependencies", vorea.path],
-      ["Update dependencies in fsearch", fsearch.path],
+      ["Fix a reported bug", vorea.path],
+      ["Fix a reported bug in fsearch", fsearch.path],
     ]);
     expect(second.workflow).not.toBe(first.workflow);
     expect((await automations()).map((each) => each.name).toSorted()).toEqual([
-      "Update dependencies",
-      "Update dependencies in fsearch",
+      "Fix a reported bug",
+      "Fix a reported bug in fsearch",
     ]);
     expect(
       await kernel.refused("workflows.add", {
         template: "land-stack",
         project: vorea.path,
-        title: "update dependencies",
+        title: "fix a reported bug",
       }),
     ).toContain("There is already a workflow called");
   },
