@@ -9,7 +9,7 @@ import * as NodeZlib from "node:zlib";
 
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
-import { CLAUDE_SDK } from "./claude-sdk.ts";
+import { CLAUDE_SDK } from "./claude-sdk-location.ts";
 import { fetchNpmPackage } from "./npm-package.ts";
 
 const cleanups: Array<() => void> = [];

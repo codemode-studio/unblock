@@ -6,20 +6,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import {
-  archiveName,
-  fetchNpmPackage,
-  type NpmPackage,
-  NpmPackageUnavailable,
-} from "./npm-package.ts";
-
-/** Anthropic's licence doesn't let a download of Unblock carry it. pnpm-lock.yaml has the same version and hash. */
-export const CLAUDE_SDK = {
-  name: "@anthropic-ai/claude-agent-sdk",
-  version: "0.3.326",
-  integrity:
-    "sha512-BUTSky/4YWfL/MxC+4kV0NDbJFjbJPoQMFEk/s9G6hV9LUfYPMbsWz94bFQ7ZIo2ubj2xwJ2c2NVxkNlQhVw+Q==",
-} as const satisfies NpmPackage;
+import { CLAUDE_SDK, loadClaudeSdkFrom } from "./claude-sdk-location.ts";
+import { archiveName, fetchNpmPackage, NpmPackageUnavailable } from "./npm-package.ts";
 
 export class ClaudeSdkMissing extends Schema.TaggedError<ClaudeSdkMissing>()("ClaudeSdkMissing", {
   message: Schema.String,
@@ -59,12 +47,6 @@ export const fetchClaudeSdk = (home: string) =>
         });
       },
     });
-    const url = NodeURL.pathToFileURL(NodePath.join(unpacked, "sdk.mjs")).href;
-    NodeModule.registerHooks({
-      resolve: (specifier, context, nextResolve) =>
-        specifier === CLAUDE_SDK.name
-          ? { url, format: "module", shortCircuit: true }
-          : nextResolve(specifier, context),
-    });
+    loadClaudeSdkFrom(NodeURL.pathToFileURL(NodePath.join(unpacked, "sdk.mjs")).href);
     ready = true;
   }).pipe(fetching.withPermit);
