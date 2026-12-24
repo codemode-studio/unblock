@@ -1,12 +1,21 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
-import { setTimeout } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
+import { APP_ID, addToLauncher, notify, openSwitchedWindow, openWindow } from "./desktop.ts";
 import { format, newest, releases, type Track, versionOf } from "./release-tags.ts";
+import {
+  type Failure,
+  firstLine,
+  holding,
+  type Ran,
+  reasonOf,
+  SwitchRefused,
+  switchVersion,
+  type WentBack,
+} from "./switch.ts";
 
 const REPO = path.join(import.meta.dirname, "..");
 const DATA = process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share");
@@ -25,17 +34,11 @@ const APP =
         binary: path.join(APP_PATH, "Contents/MacOS/unblock"),
       }
     : undefined;
-const APP_ID = "studio.codemode.unblock";
-const WINDOW_SOCKET = path.join(
-  process.env.XDG_RUNTIME_DIR || "/nonexistent",
-  `rune-instance-${APP_ID}.sock`,
-);
-const WINDOW_CLOSES_WITHIN = 5_000;
 const DESKTOP_ENTRY =
   process.platform === "linux" && DIR === DEFAULT_DIR
     ? path.join(DATA, "applications", `${APP_ID}.desktop`)
     : undefined;
-const WINDOW_LOG = path.join(DIR, ".scratch/desktop.log");
+const LOCK = `${DIR}.update.lock`;
 const SLOTS = [`${DIR}.a`, `${DIR}.b`] as const;
 const REPORT = `${DIR}.update.json`;
 const CI_REPOSITORY = "codemode-studio/unblock";
@@ -70,13 +73,6 @@ The home is $UNBLOCK_HOME, or ~/.un: your real Unblock.`;
 
 class StableError extends Error {}
 
-const firstLine = (text: string | Buffer | null | undefined) =>
-  text
-    ?.toString()
-    .split("\n")
-    .map((line) => line.trim())
-    .find(Boolean) ?? "";
-
 const git = (cwd: string, ...args: string[]) => {
   const ran = spawnSync("git", args, { cwd, encoding: "utf8" });
   if (ran.status !== 0) {
@@ -98,7 +94,7 @@ const build = (cwd: string, command: string, args: string[], env: Record<string,
   }
 };
 
-const runCli = (main: string, ...args: string[]) =>
+const runCli = (main: string, ...args: ReadonlyArray<string>): Ran =>
   spawnSync(process.execPath, [main, ...args], {
     cwd: os.homedir(),
     env: { ...process.env, UNBLOCK_HOME: HOME, UNBLOCK_STABLE_CHECKOUT: DIR },
@@ -106,18 +102,12 @@ const runCli = (main: string, ...args: string[]) =>
     stdio: ["ignore", "pipe", "pipe"],
   });
 
-const un = (...args: string[]) => runCli(MAIN, ...args);
+const un = (...args: ReadonlyArray<string>) => runCli(MAIN, ...args);
 
 interface Kernel {
   readonly running: boolean;
   readonly pid?: number;
 }
-
-const reasonOf = (ran: ReturnType<typeof spawnSync>) =>
-  firstLine(ran.stderr) ||
-  firstLine(ran.stdout) ||
-  ran.error?.message ||
-  (ran.signal ? `killed by ${ran.signal}` : `exited with code ${ran.status ?? 1}`);
 
 const existsAt = (target: string) => fs.lstatSync(target, { throwIfNoEntry: false }) !== undefined;
 
@@ -329,30 +319,9 @@ const assembleApp = (checkout: string) => {
   }
 };
 
-/** xdg-open runs a quoted program only through some desktops, so quote just a path that needs it. */
-const program = /^[\w@+=:,./-]+$/.test(BINARY)
-  ? BINARY
-  : `"${BINARY.replaceAll(/["`$\\]/g, "\\$&")
-      .replaceAll("\\", "\\\\")
-      .replaceAll("%", "%%")}"`;
-
-const desktopEntry = () => `[Desktop Entry]
-Type=Application
-Name=Unblock
-Exec=${program} %u
-Icon=${path.join(DIR, "assets/app-icons/unblock-1024.png")}
-Terminal=false
-Categories=Development;
-MimeType=x-scheme-handler/unblock;
-`;
-
 const placeApp = () => {
   if (DESKTOP_ENTRY !== undefined) {
-    fs.mkdirSync(path.dirname(DESKTOP_ENTRY), { recursive: true });
-    fs.writeFileSync(DESKTOP_ENTRY, desktopEntry());
-    spawnSync("xdg-mime", ["default", path.basename(DESKTOP_ENTRY), "x-scheme-handler/unblock"], {
-      stdio: "ignore",
-    });
+    addToLauncher(DESKTOP_ENTRY, BINARY, path.join(DIR, "assets/app-icons/unblock-1024.png"));
   }
   if (APP === undefined || !fs.existsSync(APP.next)) return;
   fs.rmSync(APP.path, { recursive: true, force: true });
@@ -433,44 +402,13 @@ const pin = (ref: string | undefined, force: boolean) => {
   console.log(JSON.stringify({ path: DIR, commit, subject, ci }, null, 2));
 };
 
-const windowAnswers = () =>
-  new Promise<boolean>((resolve) => {
-    const socket = net.connect(WINDOW_SOCKET, () => {
-      socket.destroy();
-      resolve(true);
-    });
-    socket.once("error", () => resolve(false));
-  });
+const window = () => ({
+  binary: APP !== undefined && fs.existsSync(APP.binary) ? APP.binary : BINARY,
+  home: HOME,
+  log: path.join(inUse(), ".scratch/desktop.log"),
+});
 
-/**
- * Opens the window of the version just switched to. The one before is closing, and a launch that
- * reaches it would be handed to the old version, so this waits for it. If it stays, the new window
- * opens beside it.
- */
-const openSwitchedWindow = async (space: string | undefined) => {
-  if (space !== undefined && space !== "default") return openWindow(space);
-  for (let waited = 0; waited < WINDOW_CLOSES_WITHIN; waited += 100) {
-    if (!(await windowAnswers())) return openWindow();
-    await setTimeout(100);
-  }
-  return openWindow("default");
-};
-
-const openWindow = (space?: string) => {
-  const log = fs.openSync(WINDOW_LOG, "a", 0o600);
-  const binary = APP !== undefined && fs.existsSync(APP.binary) ? APP.binary : BINARY;
-  const child = spawn(binary, space === undefined ? [] : ["--space", space], {
-    cwd: os.homedir(),
-    env: { ...process.env, UNBLOCK_HOME: HOME },
-    detached: true,
-    stdio: ["ignore", log, log],
-  });
-  fs.closeSync(log);
-  child.unref();
-  return { pid: child.pid ?? null, log: WINDOW_LOG };
-};
-
-const start = (window: boolean) => {
+const start = (opening: boolean) => {
   if (THREAD_VARIABLES.some((key) => process.env[key])) {
     throw new StableError("Run `vp run stable start` outside a thread or remote shell.");
   }
@@ -489,7 +427,7 @@ const start = (window: boolean) => {
         commit,
         home: HOME,
         kernel: { pid, started: !before.running },
-        window: window ? openWindow() : null,
+        window: opening ? openWindow(window()) : null,
       },
       null,
       2,
@@ -545,12 +483,6 @@ const labelOf = (list: ReturnType<typeof tagged>, commit: string) => {
   const release = versionOf(list, commit);
   return release ? format(release.version) : null;
 };
-
-interface Failure {
-  readonly version: string;
-  readonly commit: string;
-  readonly reason: string;
-}
 
 const failedStart = () => {
   if (!fs.existsSync(REPORT)) return undefined;
@@ -648,9 +580,11 @@ const prepare = (track: Track) => {
   console.log(JSON.stringify({ ...state, prepared: true }));
 };
 
-const spaceArgs = (space: string | undefined) => (space === undefined ? [] : ["--space", space]);
+const dropApp = () => {
+  if (APP !== undefined) fs.rmSync(APP.next, { recursive: true, force: true });
+};
 
-const switchTo = async (window: boolean, space: string | undefined) => {
+const switchTo = async (opening: boolean, space: string | undefined) => {
   const from = pinned();
   const slot = spare();
   const commit = preparedCommit(slot, from);
@@ -663,48 +597,58 @@ const switchTo = async (window: boolean, space: string | undefined) => {
   const list = tagged();
   const version = labelOf(list, commit) ?? commit.slice(0, 8);
   const before = labelOf(list, from) ?? from.slice(0, 8);
-  assembleApp(slot);
-  const stopped = un("stop", ...spaceArgs(space));
-  if (stopped.status !== 0) {
-    if (APP !== undefined) fs.rmSync(APP.next, { recursive: true, force: true });
-    throw new StableError(reasonOf(stopped));
-  }
   const previous = inUse();
-  const rollback = (reason: string): never => {
-    if (APP !== undefined) fs.rmSync(APP.next, { recursive: true, force: true });
-    if (inUse() === slot) pointAt(previous === DIR ? SLOTS[0] : previous);
-    else if (previous === DIR && !existsAt(DIR)) git(slot, "worktree", "move", SLOTS[0], DIR);
-    const restarted = un("serve", "--detach", ...spaceArgs(space));
-    writeJson(REPORT, { failed: { version, commit, reason } });
-    if (window && restarted.status === 0) openWindow(space === "default" ? undefined : space);
-    throw new StableError(
-      `${version} didn’t start, so the stable checkout went back to ${before}: ${reason}` +
-        (restarted.status === 0 ? "" : ` ${before} didn’t start either: ${reasonOf(restarted)}`),
-    );
-  };
+  assembleApp(slot);
+  let wentBack: WentBack | undefined;
   try {
-    if (previous === DIR) git(slot, "worktree", "move", DIR, SLOTS[0]);
-    pointAt(slot);
+    wentBack = await switchVersion({
+      home: HOME,
+      space,
+      un,
+      point: () => {
+        if (previous === DIR) git(slot, "worktree", "move", DIR, SLOTS[0]);
+        pointAt(slot);
+      },
+      back: () => {
+        if (inUse() === slot) pointAt(previous === DIR ? SLOTS[0] : previous);
+        else if (previous === DIR && !existsAt(DIR)) git(slot, "worktree", "move", SLOTS[0], DIR);
+      },
+    });
   } catch (error) {
-    rollback(error instanceof Error ? error.message : String(error));
+    dropApp();
+    if (opening) await openSwitchedWindow(window(), space);
+    throw error instanceof SwitchRefused ? new StableError(error.message) : error;
   }
-  const started = un("serve", "--detach", ...spaceArgs(space));
-  if (started.status === 0) {
-    placeApp();
-    writeJson(path.join(slot, ".scratch/stable.json"), { commit });
-    writeJson(REPORT, { updated: { from: before, to: version } });
-    console.log(
-      JSON.stringify({
-        path: DIR,
-        from: before,
-        to: version,
-        window: window ? await openSwitchedWindow(space) : null,
-      }),
+  if (wentBack !== undefined) {
+    const { reason } = wentBack;
+    dropApp();
+    writeJson(REPORT, { failed: { version, commit, reason } });
+    if (opening && wentBack.recovered) await openSwitchedWindow(window(), space);
+    else if (opening) notify("Unblock couldn’t go back", reason);
+    throw new StableError(
+      `${version} didn’t start, so the stable checkout went back to ${before}: ${reason}`,
     );
-    return;
   }
-  rollback(reasonOf(started));
+  placeApp();
+  writeJson(path.join(slot, ".scratch/stable.json"), { commit });
+  writeJson(REPORT, { updated: { from: before, to: version } });
+  console.log(
+    JSON.stringify({
+      path: DIR,
+      from: before,
+      to: version,
+      window: opening ? await openSwitchedWindow(window(), space) : null,
+    }),
+  );
 };
+
+const alone = <A>(body: () => A | Promise<A>) =>
+  holding(
+    [LOCK],
+    0,
+    "Another update of the stable checkout is running. Wait for it to finish.",
+    body,
+  );
 
 const parsed = <T>(parse: () => T) => {
   try {
@@ -722,7 +666,7 @@ const main = () => {
         parseArgs({ args, allowPositionals: true, options: { force: { type: "boolean" } } }),
       );
       if (positionals.length > 1) throw new StableError(USAGE);
-      return pin(positionals[0], values.force === true);
+      return alone(() => pin(positionals[0], values.force === true));
     }
     case "start": {
       const { values, positionals } = parsed(() =>
@@ -741,7 +685,9 @@ const main = () => {
     case "prepare": {
       const { values } = parsed(() => parseArgs({ args, options: { track: { type: "string" } } }));
       const track = readTrack(values.track);
-      return command === "check" ? console.log(JSON.stringify(check(track))) : prepare(track);
+      return command === "check"
+        ? console.log(JSON.stringify(check(track)))
+        : alone(() => prepare(track));
     }
     case "build":
       buildCheckout(REPO, step);
@@ -750,7 +696,7 @@ const main = () => {
       const { values } = parsed(() =>
         parseArgs({ args, options: { window: { type: "boolean" }, space: { type: "string" } } }),
       );
-      return switchTo(values.window === true, values.space);
+      return alone(() => switchTo(values.window === true, values.space));
     }
     default:
       throw new StableError(USAGE);

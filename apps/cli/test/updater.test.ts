@@ -12,6 +12,7 @@ import * as Stream from "effect/Stream";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { GIT_ENV, writeGitConfig } from "../../../scripts/git-isolation.ts";
+import { isSpaceId } from "../src/home-pure.ts";
 import { socketPaths } from "../src/paths.ts";
 import { runOptions } from "./test-signal.ts";
 
@@ -31,6 +32,16 @@ interface State {
 
 const KERNEL = `import ${JSON.stringify(NodePath.join(REPO, "apps/cli/src/main.ts"))};\n`;
 const BROKEN_KERNEL = `console.error("This release cannot start."); process.exit(1);\n`;
+/** Records a storage migration no other version knows as it starts, as a newer version does before it fails. */
+const MIGRATING_KERNEL = `import { DatabaseSync } from "node:sqlite";
+import * as path from "node:path";
+if (process.argv[2] === "serve" && process.env.UNBLOCK_LOG_FILE) {
+  const file = path.join(process.env.UNBLOCK_HOME, "spaces/default/data/threads/userdata/statev2.sqlite");
+  const db = new DatabaseSync(file);
+  db.exec("INSERT INTO effect_sql_migrations (migration_id, name) VALUES (9999, 'FromANewerVersion')");
+  db.close();
+}
+${KERNEL}`;
 const SILENT_BROKEN_KERNEL = `process.exit(1);\n`;
 const STABLE_SCRIPT = NodePath.join(REPO, "scripts/stable.ts");
 const BUILD = `import { execFileSync } from "node:child_process";
@@ -250,9 +261,14 @@ const fixture = (releases: ReadonlyArray<Release>) => {
 
 afterEach(() => {
   for (const { home, base, stable } of folders.splice(0)) {
-    run(base, process.execPath, [NodePath.join(REPO, "apps/cli/src/main.ts"), "stop"], {
-      UNBLOCK_HOME: home,
-    });
+    for (const space of NodeFS.readdirSync(NodePath.join(home, "spaces")).filter(isSpaceId)) {
+      run(
+        base,
+        process.execPath,
+        [NodePath.join(REPO, "apps/cli/src/main.ts"), "stop", "--space", space],
+        { UNBLOCK_HOME: home },
+      );
+    }
     for (const slot of [stable, `${stable}.a`, `${stable}.b`]) {
       if (NodeFS.existsSync(slot)) NodeFS.rmSync(slot, { recursive: true, force: true });
     }
@@ -364,6 +380,53 @@ describe("updates to the stable checkout", () => {
       available: { version: "0.2.0" },
       failed: { version: "0.2.0", reason: expect.stringContaining("This release cannot start.") },
     });
+  });
+
+  it("puts the data back when a built-in that worked doesn’t load on it", SLOW, async () => {
+    const { stable, command, prepare, restarted, un } = fixture([
+      { tag: "v0.1.0" },
+      { tag: "v0.2.0", kernel: MIGRATING_KERNEL },
+    ]);
+    const active = () => {
+      const { extensions } = JSON.parse(un("status", "--json").stdout) as {
+        extensions: { active: ReadonlyArray<string> };
+      };
+      return extensions.active;
+    };
+    expect(active()).toContain("threads");
+    command("updater.check");
+    expect((await prepare()).at(-1)?.phase).toBe("ready");
+
+    const report = restarted();
+    command("updater.restart");
+    expect(await report).toMatchObject({
+      failed: { version: "0.2.0", reason: expect.stringContaining("threads didn’t load") },
+    });
+    expect(NodeFS.readlinkSync(stable)).toBe("stable.a");
+    expect(active()).toContain("threads");
+  });
+
+  it("starts every running space in the new version", SLOW, async () => {
+    const { stable, command, prepare, restarted, un } = fixture([
+      { tag: "v0.1.0" },
+      { tag: "v0.2.0" },
+    ]);
+    const kernelOf = (space: string) =>
+      JSON.parse(un("status", "--json", "--space", space).stdout) as { pid?: number };
+    expect(un("space", "create", "second").status).toBe(0);
+    expect(un("space", "create", "stopped").status).toBe(0);
+    expect(un("serve", "--detach", "--space", "second").status).toBe(0);
+    const { pid } = kernelOf("second");
+    command("updater.check");
+    expect((await prepare()).at(-1)?.phase).toBe("ready");
+
+    const report = restarted();
+    command("updater.restart");
+    expect(await report).toEqual({ updated: { from: "0.1.0", to: "0.2.0" } });
+    expect(NodeFS.readlinkSync(stable)).toBe("stable.b");
+    expect(kernelOf("second").pid).toEqual(expect.any(Number));
+    expect(kernelOf("second").pid).not.toBe(pid);
+    expect(kernelOf("stopped").pid).toBeUndefined();
   });
 
   it(

@@ -16,6 +16,8 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { thrownIn } from "./crash.ts";
+import { launchLockPath } from "./file-lock.ts";
 import { DEFAULT_SPACE, InvalidSpaceId, isSpaceId, SPACE_ENV } from "./home.ts";
 import { kernelClient } from "./kernel.ts";
 import { atLeast, type Level } from "./log-file.ts";
@@ -44,7 +46,8 @@ export class KernelDidNotStart extends Schema.TaggedError<KernelDidNotStart>()(
   { reason: Schema.String, log: Schema.String },
 ) {
   override get message() {
-    return `The kernel didn't start: ${this.reason} Its log is ${this.log}.`;
+    const said = /[.!?]$/.test(this.reason) ? this.reason : `${this.reason}.`;
+    return `The kernel didn't start: ${said} Its log is ${this.log}.`;
   }
 }
 
@@ -101,13 +104,15 @@ const gaveUpAfter = (log: string, offset: number) => {
   return message === undefined ? undefined : (JSON.parse(`"${message}"`) as string);
 };
 
-/** The last line the kernel wrote to its log after `offset`: its startup error, as `un serve` prints it. */
-const lastLineAfter = (log: string, offset: number) => {
-  const text = NodeFS.readFileSync(log, "utf8").slice(offset);
-  const last = text
-    .split("\n")
-    .map((line) => line.trim())
-    .findLast((line) => line !== "");
+/** The kernel's startup error in its log after `offset`: its last line, as `un serve` prints it, or what a crash threw. */
+const startupErrorAfter = (log: string, offset: number) => {
+  const text = NodeFS.readFileSync(log).subarray(offset).toString("utf8");
+  const last =
+    thrownIn(text) ??
+    text
+      .split("\n")
+      .map((line) => line.trim())
+      .findLast((line) => line !== "");
   if (last === undefined) return "it exited without saying why.";
   const message = LOGFMT_MESSAGE.exec(last)?.[1];
   return message === undefined ? last : (JSON.parse(`"${message}"`) as string);
@@ -167,11 +172,7 @@ export const ensure = (options: LaunchOptions) =>
       }
       yield* Console.log(JSON.stringify({ home, space, socket }));
     });
-    return yield* withExclusiveFileLock(
-      NodePath.join(home, "spaces", ".locks", `launch-${space}.lock.db`),
-      2 * STARTUP_MS,
-      launch,
-    ).pipe(
+    return yield* withExclusiveFileLock(launchLockPath(home, space), 2 * STARTUP_MS, launch).pipe(
       Effect.mapError((reason) =>
         typeof reason === "string" ? new SpaceLocked({ space, reason }) : reason,
       ),
@@ -216,11 +217,11 @@ export const detach = (options: LaunchOptions) =>
       child.once("error", (error) => resume(Effect.fail(failed(error.message))));
       child.once("exit", (code, signal) => {
         if (ready) return;
-        const said = lastLineAfter(paths.log, offset);
+        const said = startupErrorAfter(paths.log, offset);
         resume(Effect.fail(failed(code === null ? `it was killed by ${signal}. ${said}` : said)));
       });
       return Effect.sync(() => {
-        if (!ready) child.kill();
+        if (!ready) child.kill("SIGKILL");
       });
     }).pipe(
       Effect.timeoutOrElse({

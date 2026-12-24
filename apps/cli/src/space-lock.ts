@@ -1,13 +1,15 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { DatabaseSync } from "node:sqlite";
 
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
+import { spaceLockPath, tryAcquireExclusive } from "./file-lock.ts";
 import { DEFAULT_SPACE } from "./home.ts";
 import type { resolvePaths } from "./paths.ts";
+
+export { spaceLockPath };
 
 export class SpaceLocked extends Schema.TaggedError<SpaceLocked>()("SpaceLocked", {
   space: Schema.String,
@@ -40,9 +42,6 @@ const processGateFor = (lockFile: string) => {
 
 export const LOCK_BUSY = "another kernel or operation holds the lock.";
 
-export const spaceLockPath = (home: string, space: string) =>
-  NodePath.join(home, "spaces", ".locks", `space-${space}.lock.db`);
-
 export const registryLockPath = (home: string) =>
   NodePath.join(home, "spaces", ".locks", "registry.lock.db");
 
@@ -58,27 +57,6 @@ export const spaceExists = (paths: ReturnType<typeof resolvePaths>) => {
     return parsed.spaces?.some((each) => each.id === paths.space) === true;
   } catch {
     return false;
-  }
-};
-
-const tryAcquireExclusive = (lockFile: string): DatabaseSync | "busy" => {
-  NodeFS.mkdirSync(NodePath.dirname(lockFile), { recursive: true, mode: 0o700 });
-  const db = new DatabaseSync(lockFile);
-  try {
-    NodeFS.chmodSync(lockFile, 0o600);
-  } catch {}
-  try {
-    db.exec("PRAGMA busy_timeout = 0;");
-    db.exec("BEGIN EXCLUSIVE;");
-    return db;
-  } catch (error) {
-    try {
-      db.close();
-    } catch {}
-    if (error instanceof Error && error.message.includes("locked")) {
-      return "busy";
-    }
-    throw error;
   }
 };
 

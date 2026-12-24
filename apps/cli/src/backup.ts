@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { SPACE_DATABASES } from "./home-pure.ts";
 import { InvalidSpaceId, isSpaceId } from "./home.ts";
 import { problemWith } from "./identity.ts";
 import { resolvePaths } from "./paths.ts";
@@ -104,11 +105,7 @@ const checksum = (root: string, space: string) => {
 };
 
 const checkDatabases = (root: string) => {
-  for (const file of [
-    "data.db",
-    "data/threads/userdata/statev2.sqlite",
-    "data/workflows/workflows.sqlite",
-  ]) {
+  for (const file of SPACE_DATABASES) {
     const path = NodePath.join(root, file);
     if (file !== "data.db" && !exists(path)) continue;
     try {

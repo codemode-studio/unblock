@@ -3,6 +3,12 @@ import * as NodePath from "node:path";
 
 export const DEFAULT_SPACE = "default";
 export const SPACE_ENV = "UNBLOCK_SPACE";
+/** Where a space keeps its databases, in its folder. */
+export const SPACE_DATABASES = [
+  "data.db",
+  "data/threads/userdata/statev2.sqlite",
+  "data/workflows/workflows.sqlite",
+] as const;
 const SPACE_ID_PATTERN = /^[a-z](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 
 export const isSpaceId = (value: string) => SPACE_ID_PATTERN.test(value);

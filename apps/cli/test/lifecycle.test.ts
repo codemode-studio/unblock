@@ -444,6 +444,27 @@ export default Extension.make({
   });
 });
 
+describe("a kernel that crashes as it starts", () => {
+  afterEach(stopAll);
+
+  it("says what was thrown", async () => {
+    const home = newHome("crash");
+    const crash = NodePath.join(home, "crash.mjs");
+    NodeFS.writeFileSync(
+      crash,
+      `if (process.env.UNBLOCK_LOG_FILE) throw new Error("a native module is missing", { cause: new TypeError("inner") });\n`,
+    );
+    const started = NodeChildProcess.spawnSync(process.execPath, [MAIN, "serve", "--detach"], {
+      env: { ...process.env, UNBLOCK_HOME: home, NODE_OPTIONS: `--import=${crash}` },
+      encoding: "utf8",
+    });
+    expect(started.status).toBe(1);
+    expect(started.stderr).toContain(
+      "The kernel didn't start: Error: a native module is missing. Its log is",
+    );
+  });
+});
+
 describe("a kernel's log and who may stop it", () => {
   const SECRET = "vault-token-that-must-stay-out-of-logs";
   const GITHUB_TOKEN = "gho_savedGitHubTokenThatMustStayOutOfLogs";
