@@ -108,15 +108,26 @@ jobs:
         run: cargo test --locked --all-targets
 
   macos:
-    name: macOS
+    name: macOS tests (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     runs-on: blacksmith-12vcpu-macos-27
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
         with:
-          task-cache: macos
+          task-cache: macos ${{ matrix.shard }}
       - name: Tests
-        run: vp run test
+        run: vp run test --shard=${{ matrix.shard }}/4
+
+  macos-extra:
+    name: macOS sandbox and ported tests
+    runs-on: blacksmith-6vcpu-macos-27
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
       # An older Node, and one whose libraries lie outside macOS, start in the sandbox differently.
       - name: Sandbox on other Nodes
         working-directory: apps/cli
@@ -131,12 +142,15 @@ jobs:
           git fetch -q --no-tags --depth=1 origin "$PORT_TESTS_BASE" || true
           node scripts/port-tests.ts
 
-  # The ruleset for main requires this job by name, so a new shard is covered as soon as its job is in
-  # `needs`. A skipped job passes a required check, so this one always runs.
-  checks:
-    name: Checks
+  # The ruleset for main requires these two names, so a new job is covered as soon as it is in `needs`.
+  # A skipped job passes a required check, so this one always runs.
+  required:
+    name: ${{ matrix.name }}
     if: always()
-    needs: [source, linux, desktop, macos]
+    needs: [source, linux, desktop, macos, macos-extra]
+    strategy:
+      matrix:
+        name: [Checks, macOS]
     runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 5
     steps:
