@@ -17,8 +17,7 @@ writeGitConfig();
 ignoreInput(SCRATCH);
 ignoreOutput(SCRATCH);
 
-// Some packages install on one platform only, and CI compares macOS's cache on Linux: read the
-// lockfile, which lists every package on both, in place of what is installed.
+// The lockfile stands in for the thousands of files it installs.
 ignoreInput(path.join(import.meta.dirname, "node_modules"));
 fs.readFileSync(path.join(import.meta.dirname, "pnpm-lock.yaml"));
 
