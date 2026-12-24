@@ -96,11 +96,25 @@ export const makeUpdates = Effect.fnUntraced(function* <Change>(options: {
   const isOff = (id: ExtensionId) =>
     Effect.map(extensions.list, (all) => all.find((each) => each.id === id)?.enabled === false);
 
-  /** Whether the extension was removed, turned off or updated since `source` was read. */
+  /** Whether what is installed is still what `source` said when it was read. */
+  const isInstalled = ({ extension, url, ref, commit }: Source) =>
+    Effect.map(
+      find(extension),
+      (now) => now?.url === url && now.ref.name === ref.name && now.commit === commit,
+    );
+
   const hasChanged = Effect.fnUntraced(function* (source: Source) {
-    const { commit } = (yield* find(source.extension)) ?? {};
-    return commit !== source.commit || (yield* isOff(source.extension));
+    return !(yield* isInstalled(source)) || (yield* isOff(source.extension));
   });
+
+  /** Stores what a check of `source` found, unless something else was installed meanwhile. */
+  const note = (source: Source, found: Source) =>
+    inRepository(
+      Effect.gen(function* () {
+        if (!(yield* isInstalled(source))) return yield* changed(source.extension);
+        yield* put(found);
+      }),
+    );
 
   const install = Effect.fnUntraced(function* (
     source: Source,
@@ -114,9 +128,9 @@ export const makeUpdates = Effect.fnUntraced(function* <Change>(options: {
       return yield* changed(id);
     }
     const status = yield* extensions.swap(id, staged);
-    if (status.error !== undefined) {
+    if (!status.enabled || status.error !== undefined) {
       yield* extensions.swap(id, staged);
-      return { problem: status.error };
+      return status.enabled ? { problem: status.error } : yield* changed(id);
     }
     const change = yield* record(id, `Update ${id} to ${version}`, caller, {
       from: source.commit,
@@ -143,16 +157,16 @@ export const makeUpdates = Effect.fnUntraced(function* <Change>(options: {
       checkedAt: DateTime.formatIso(yield* DateTime.now),
     };
     if (yield* inRepository(isEdited(source))) {
-      yield* put({ ...source, checkedAt: checked.checkedAt, edited: true });
+      yield* note(source, { ...source, checkedAt: checked.checkedAt, edited: true });
       return undefined;
     }
     const tip = yield* repository.tip(source);
     if (tip === source.commit) {
-      yield* put(checked);
+      yield* note(source, checked);
       return undefined;
     }
     if (!byHand && tip === source.held?.commit) {
-      yield* put({ ...checked, held: source.held });
+      yield* note(source, { ...checked, held: source.held });
       return undefined;
     }
 
@@ -169,7 +183,7 @@ export const makeUpdates = Effect.fnUntraced(function* <Change>(options: {
     const rewritten =
       source.ref.kind === "tag" || !(yield* repository.contains(folder, source.commit));
     const hold = (held: Omit<typeof Held.Type, "commit">) =>
-      Effect.as(put({ ...checked, held: { commit, ...held } }), undefined);
+      Effect.as(note(source, { ...checked, held: { commit, ...held } }), undefined);
 
     const stage = yield* Effect.result(stageImport(folder, staged));
     if (stage._tag === "Failure") return yield* hold({ rewritten, problem: stage.failure.message });
@@ -215,8 +229,10 @@ export const makeUpdates = Effect.fnUntraced(function* <Change>(options: {
     return yield* advance(source, caller, how.byHand, how.approved).pipe(
       Effect.scoped,
       Effect.tapError((error) =>
-        Effect.flatMap(find(id), (current) =>
-          current === undefined ? Effect.void : put({ ...current, error: error.message }),
+        Effect.ignore(
+          Effect.flatMap(find(id), (current) =>
+            note(source, { ...(current ?? source), error: error.message }),
+          ),
         ),
       ),
     );

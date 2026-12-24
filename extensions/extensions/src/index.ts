@@ -603,6 +603,9 @@ export default Extension.make({
           if (taken !== undefined || (yield* fs.exists(root))) {
             return yield* failure(`An extension named ${id} already exists, at ${taken ?? root}.`);
           }
+          if (yield* repository.tracks(id)) {
+            return yield* failure(`Record the deletion of ${id} before creating it again.`);
+          }
           const files = template({ id, name: name ?? id, description });
           yield* sources.delete(id);
           yield* fs.makeDirectory(path.join(root, "src"), { recursive: true });
@@ -642,7 +645,8 @@ export default Extension.make({
       inRepository(
         Effect.gen(function* () {
           const root = path.join(space, id);
-          if (yield* fs.exists(root)) {
+          const exists = yield* fs.exists(root);
+          if (exists) {
             const problems = yield* problemsOf(id, root);
             if (problems.length > 0) {
               const list = problems.map(
@@ -656,6 +660,17 @@ export default Extension.make({
           }
           const change = yield* record(id, title ?? `Change ${id}`, caller);
           if (change === undefined) return yield* failure(`${id} has no edits to record.`);
+          if (!exists) {
+            const source = yield* sourceOf(id);
+            yield* removals.put({
+              change: change.id,
+              extension: id,
+              at: change.at,
+              disabled: false,
+              ...(source === undefined ? {} : { source }),
+            });
+            yield* sources.delete(id);
+          }
           return change;
         }),
       ),
@@ -763,7 +778,11 @@ export default Extension.make({
             const message = commitMessage(`Undo: ${change.title}`, change.extension, caller);
             const kept = removedFolder(removal?.folder);
             if (removal?.disabled === true) yield* disable(change.extension);
-            if (removal?.source !== undefined) yield* sources.put(removal.source);
+            if (removal !== undefined) {
+              yield* removal.source === undefined
+                ? sources.delete(change.extension)
+                : sources.put(removal.source);
+            }
             if (change.fromGit && (yield* sourceOf(change.extension)) === undefined) {
               return yield* failure(
                 `This change is from when ${change.extension} was added from Git, which it no longer is. Add it from Git again instead.`,

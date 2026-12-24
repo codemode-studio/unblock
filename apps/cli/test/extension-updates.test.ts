@@ -6,6 +6,7 @@ import * as KernelClient from "@unblock/client";
 import type { Caller } from "@unblock/contracts/caller";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vite-plus/test";
@@ -361,31 +362,67 @@ describe("updates of an extension added from Git", () => {
       ),
   );
 
-  it(
-    "brings back files that came from Git only while their extension still comes from there",
-    SLOW,
-    () =>
-      withGreet(({ upstream, folder }) =>
-        Effect.gen(function* () {
-          const deleteByHand = Effect.gen(function* () {
-            NodeFS.rmSync(folder, { recursive: true });
-            yield* gone("greet");
-            return yield* invoke<Change>("extensions.commit", { id: "greet" });
-          });
-          yield* invoke("extensions.undo", { change: (yield* deleteByHand).id });
-          yield* running("0.1.0");
+  it("keeps where its files came from with them, however they go and come back", SLOW, () =>
+    withGreet(({ upstream, folder }) =>
+      Effect.gen(function* () {
+        const deleteByHand = Effect.gen(function* () {
+          NodeFS.rmSync(folder, { recursive: true });
+          yield* gone("greet");
+          return yield* invoke<Change>("extensions.commit", { id: "greet" });
+        });
+        const apart = Effect.map(
+          invoke<ReadonlyArray<ExtensionStatus>>("extensions.list", {}),
+          (all) => all.find(({ id }) => id === "greet")?.isolation !== undefined,
+        );
+        NodeFS.writeFileSync(NodePath.join(folder, "notes.md"), "mine\n");
+        const edited = yield* invoke<Change>("extensions.commit", { id: "greet" });
+        yield* invoke("extensions.undo", { change: (yield* deleteByHand).id });
+        yield* running("0.1.0");
+        expect(yield* apart).toBe(true);
 
-          const deleted = yield* deleteByHand;
-          const mine = NodePath.join(NodePath.dirname(upstream), "mine", "greet");
-          publish(mine, answers("0.1.0"));
-          const imported = yield* invoke<Change>("extensions.import", { source: mine });
-          yield* invoke("extensions.undo", { change: imported.id });
-          expect(yield* why(invoke("extensions.undo", { change: deleted.id }))).toContain(
-            "Add it from Git again",
-          );
-          expect(NodeFS.existsSync(folder)).toBe(false);
-        }),
-      ),
+        NodeFS.rmSync(folder, { recursive: true });
+        yield* gone("greet");
+        expect(yield* why(invoke("extensions.create", { id: "greet" }))).toContain(
+          "Record the deletion",
+        );
+        const deleted = yield* invoke<Change>("extensions.commit", { id: "greet" });
+        const mine = NodePath.join(NodePath.dirname(upstream), "mine", "greet");
+        publish(mine, { ...answers("0.1.0"), "notes.md": "mine\n" });
+        yield* invoke("extensions.import", { source: mine });
+        yield* invoke("extensions.setEnabled", { id: "greet", enabled: true });
+        expect(yield* apart).toBe(false);
+        expect(yield* why(invoke("extensions.undo", { change: edited.id }))).toContain(
+          "Add it from Git again",
+        );
+        const removed = yield* invoke<Change>("extensions.remove", { id: "greet" });
+        yield* gone("greet");
+        yield* invoke("extensions.undo", { change: deleted.id });
+        yield* running("0.1.0");
+        expect(yield* apart).toBe(true);
+
+        yield* deleteByHand;
+        yield* invoke("extensions.undo", { change: removed.id });
+        yield* running("0.1.0");
+        expect(yield* apart).toBe(false);
+        expect(yield* why(update())).toContain("not added from a Git repository");
+      }),
+    ),
+  );
+
+  it("leaves an extension that took its place alone when it was removed during a check", SLOW, () =>
+    withGreet(({ server, upstream }) =>
+      Effect.gen(function* () {
+        const checking = yield* Effect.forkChild(why(update()), { startImmediately: true });
+        const go = yield* Effect.promise(() => server.during("ls-remote"));
+        yield* invoke("extensions.remove", { id: "greet" });
+        const mine = NodePath.join(NodePath.dirname(upstream), "mine", "greet");
+        publish(mine, answers("0.1.0"));
+        yield* invoke("extensions.import", { source: mine });
+        yield* Effect.promise(go);
+        expect(yield* Fiber.join(checking)).toContain("changed while its update was checked");
+        expect(yield* why(update())).toContain("not added from a Git repository");
+      }),
+    ),
   );
 
   it("changes nothing when the server goes away, and updates once it is back", SLOW, () =>
