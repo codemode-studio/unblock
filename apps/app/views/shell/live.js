@@ -794,6 +794,14 @@ module.exports = {
   setRadius: require("./view").setRadius,
   setTypography: require("./view").setTypography,
   systemAppearance: pages.systemAppearance,
+  /** Opens what an `unblock://` link the system handed the app names. */
+  openLink(url) {
+    const thread = /^unblock:\/\/thread\/([^#?/\s]+)/.exec(url)?.[1];
+    if (thread) {
+      pages.openInvitation(null);
+      select(decodeURIComponent(thread));
+    } else if (url.startsWith("unblock://pair?")) pages.openInvitation(url);
+  },
   windowFocused(focused) {
     windowFocused = Boolean(focused);
     if (windowFocused && selection && selection !== "new") {

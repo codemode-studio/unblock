@@ -120,7 +120,9 @@ vp run stable status   # the pinned commit, how far it is behind origin/main, it
 `vp run stable path` prints:
 `alias un='node ~/.local/share/unblock/stable/apps/cli/src/main.ts'`.
 
-On macOS, `pin` and each update also install `~/Applications/Unblock.app`.
+On macOS, `pin` and each update also install `~/Applications/Unblock.app`. On
+Linux they add Unblock to the app launcher. Either way `unblock://` links, such as
+a pairing link from Share, open in it.
 Open it from the Dock, Launchpad or Spotlight instead of `vp run stable start`.
 
 ### Updates

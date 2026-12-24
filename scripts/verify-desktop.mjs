@@ -1102,7 +1102,6 @@ await verify(async (socket) => {
       passed("Zoomed the machine map and fitted it back to the window");
       await tap("machines-add");
       await wait({ key: "machine-invite" });
-      await wait({ key: "machines-code" });
       await capture("machines-setup-link");
       await tap("machines-method-ssh");
       await wait({ key: "machines-ssh-host" });

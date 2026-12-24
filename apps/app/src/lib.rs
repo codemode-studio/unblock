@@ -16,6 +16,7 @@ mod web_surface;
 pub mod window;
 
 pub use icons::icon_names;
+pub use persistent::is_installed;
 
 #[cfg(test)]
 fn scratch_path(name: &str) -> std::path::PathBuf {

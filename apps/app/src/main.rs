@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use unblock_app::window::Launch;
 
+const APP_ID: &str = "studio.codemode.unblock";
 const EXPECTED: &str = "Expected --kernel-socket PATH, --session FILE or --space ID.";
 
 fn options(args: impl Iterator<Item = String>) -> Result<(Launch, Vec<String>), &'static str> {
@@ -57,6 +58,13 @@ fn main() {
         eprintln!("{reason}");
         std::process::exit(2);
     });
+    rune::url_schemes(["unblock"]);
+    if matches!(launch, Launch::Persistent(None))
+        && unblock_app::is_installed()
+        && !rune::single_instance(APP_ID)
+    {
+        return;
+    }
     unblock_app::notifications::register();
     unblock_app::window::app(launch, checkout())
         .args(args)

@@ -1,7 +1,9 @@
 import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
+import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
 import { format, newest, releases, type Track, versionOf } from "./release-tags.ts";
@@ -22,6 +24,16 @@ const APP =
         next: `${APP_PATH}.next`,
         binary: path.join(APP_PATH, "Contents/MacOS/unblock"),
       }
+    : undefined;
+const APP_ID = "studio.codemode.unblock";
+const WINDOW_SOCKET = path.join(
+  process.env.XDG_RUNTIME_DIR || "/nonexistent",
+  `rune-instance-${APP_ID}.sock`,
+);
+const WINDOW_CLOSES_WITHIN = 5_000;
+const DESKTOP_ENTRY =
+  process.platform === "linux" && DIR === DEFAULT_DIR
+    ? path.join(DATA, "applications", `${APP_ID}.desktop`)
     : undefined;
 const WINDOW_LOG = path.join(DIR, ".scratch/desktop.log");
 const SLOTS = [`${DIR}.a`, `${DIR}.b`] as const;
@@ -52,7 +64,8 @@ The ref is origin/main, fetched first, when left out. A commit whose CI failed n
 The checkout is a detached git worktree of this repository at $UNBLOCK_STABLE_DIR, or unblock/stable under $XDG_DATA_HOME (~/.local/share).
 Releases are prepared in $UNBLOCK_STABLE_DIR.a or .b, and the checkout becomes a link to the one in use.
 On macOS, pin and switch of the default checkout also install ~/Applications/Unblock.app, which opens the window
-from the Dock, Launchpad or Spotlight. Other checkouts get no app.
+from the Dock, Launchpad or Spotlight. On Linux they add Unblock to the app launcher. Either way unblock:// links open in it.
+Other checkouts get no app.
 The home is $UNBLOCK_HOME, or ~/.un: your real Unblock.`;
 
 class StableError extends Error {}
@@ -233,6 +246,13 @@ const PLIST = `<?xml version="1.0" encoding="UTF-8"?>
   <key>CFBundleIdentifier</key><string>studio.codemode.unblock</string>
   <key>CFBundleName</key><string>Unblock</string>
   <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>studio.codemode.unblock</string>
+      <key>CFBundleURLSchemes</key><array><string>unblock</string></array>
+    </dict>
+  </array>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
@@ -308,7 +328,31 @@ const assembleApp = (checkout: string) => {
   }
 };
 
+/** xdg-open runs a quoted program only through some desktops, so quote just a path that needs it. */
+const program = /^[\w@+=:,./-]+$/.test(BINARY)
+  ? BINARY
+  : `"${BINARY.replaceAll(/["`$\\]/g, "\\$&")
+      .replaceAll("\\", "\\\\")
+      .replaceAll("%", "%%")}"`;
+
+const desktopEntry = () => `[Desktop Entry]
+Type=Application
+Name=Unblock
+Exec=${program} %u
+Icon=${path.join(DIR, "assets/app-icons/unblock-1024.png")}
+Terminal=false
+Categories=Development;
+MimeType=x-scheme-handler/unblock;
+`;
+
 const placeApp = () => {
+  if (DESKTOP_ENTRY !== undefined) {
+    fs.mkdirSync(path.dirname(DESKTOP_ENTRY), { recursive: true });
+    fs.writeFileSync(DESKTOP_ENTRY, desktopEntry());
+    spawnSync("xdg-mime", ["default", path.basename(DESKTOP_ENTRY), "x-scheme-handler/unblock"], {
+      stdio: "ignore",
+    });
+  }
   if (APP === undefined || !fs.existsSync(APP.next)) return;
   fs.rmSync(APP.path, { recursive: true, force: true });
   fs.renameSync(APP.next, APP.path);
@@ -386,6 +430,29 @@ const pin = (ref: string | undefined, force: boolean) => {
   assembleApp(DIR);
   placeApp();
   console.log(JSON.stringify({ path: DIR, commit, subject, ci }, null, 2));
+};
+
+const windowAnswers = () =>
+  new Promise<boolean>((resolve) => {
+    const socket = net.connect(WINDOW_SOCKET, () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once("error", () => resolve(false));
+  });
+
+/**
+ * Opens the window of the version just switched to. The one before is closing, and a launch that
+ * reaches it would be handed to the old version, so this waits for it. If it stays, the new window
+ * opens beside it.
+ */
+const openSwitchedWindow = async (space: string | undefined) => {
+  if (space !== undefined && space !== "default") return openWindow(space);
+  for (let waited = 0; waited < WINDOW_CLOSES_WITHIN; waited += 100) {
+    if (!(await windowAnswers())) return openWindow();
+    await setTimeout(100);
+  }
+  return openWindow("default");
 };
 
 const openWindow = (space?: string) => {
@@ -582,7 +649,7 @@ const prepare = (track: Track) => {
 
 const spaceArgs = (space: string | undefined) => (space === undefined ? [] : ["--space", space]);
 
-const switchTo = (window: boolean, space: string | undefined) => {
+const switchTo = async (window: boolean, space: string | undefined) => {
   const from = pinned();
   const slot = spare();
   const commit = preparedCommit(slot, from);
@@ -608,7 +675,7 @@ const switchTo = (window: boolean, space: string | undefined) => {
     else if (previous === DIR && !existsAt(DIR)) git(slot, "worktree", "move", SLOTS[0], DIR);
     const restarted = un("serve", "--detach", ...spaceArgs(space));
     writeJson(REPORT, { failed: { version, commit, reason } });
-    if (window && restarted.status === 0) openWindow(space);
+    if (window && restarted.status === 0) openWindow(space === "default" ? undefined : space);
     throw new StableError(
       `${version} didn’t start, so the stable checkout went back to ${before}: ${reason}` +
         (restarted.status === 0 ? "" : ` ${before} didn’t start either: ${reasonOf(restarted)}`),
@@ -630,7 +697,7 @@ const switchTo = (window: boolean, space: string | undefined) => {
         path: DIR,
         from: before,
         to: version,
-        window: window ? openWindow(space) : null,
+        window: window ? await openSwitchedWindow(space) : null,
       }),
     );
     return;
@@ -690,7 +757,7 @@ const main = () => {
 };
 
 try {
-  main();
+  await main();
 } catch (error) {
   if (!(error instanceof StableError)) throw error;
   console.error(error.message);

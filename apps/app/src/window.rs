@@ -1207,6 +1207,16 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
 }
 
 impl Window {
+    fn open_link(&mut self, url: &str, tx: &mut rune::Tx) {
+        let next = self.pending_switch.as_ref().map(|switch| &switch.next.shell);
+        let shell = next.unwrap_or(&self.shell);
+        if let Err(error) = shell.script.call("openLink", [Data::String(url.into())]) {
+            eprintln!("open link: {}", error.message);
+        }
+        tx.focus_window("main");
+        tx.wake_at(tx.clock());
+    }
+
     fn drain_notifications(&self) {
         let shell_ver = self.shell.script.version();
         if self.notifications_drained_at.replace(shell_ver) != shell_ver
@@ -2313,7 +2323,8 @@ pub fn app(launch: Launch, checkout: Option<PathBuf>) -> rune::App<Window> {
             .prewarm_effects(true)
             .blur_policy(rune::BlurPolicy::Auto)
             .on_modifiers(modifiers)
-            .on_quit(|_, _| web_surface::shutdown()),
+            .on_quit(|_, _| web_surface::shutdown())
+            .on_open_url(Window::open_link),
     );
     let checkout = checkout.map(Arc::<Path>::from);
     match launch {

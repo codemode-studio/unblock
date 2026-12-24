@@ -444,11 +444,7 @@ fn management_sharing_starts_read_only_and_approval_requires_a_revealed_phrase()
         json!({"level":"read-only","code":"secret-pairing-code","invitationId":"sample-id","expiresAt":4102444800000_i64,"url":"https://tailnet.example"}),
     );
     assert!(!shows(&rt, "secret-pairing-code"));
-    assert!(rt.find("machines-copy-code").is_some());
     assert!(rt.find("machines-copy-link").is_some());
-    let access = rect(&rt, "machines-level");
-    let qr = rect(&rt, "machines-qr");
-    assert!(access[0] + access[2] < qr[0]);
     rt.click("machines-level-full-access");
     rt.frame(0.2);
     assert!(rt.find("machines-copy-link").is_none());
@@ -478,7 +474,7 @@ fn management_sharing_starts_read_only_and_approval_requires_a_revealed_phrase()
     );
     reply(&mut rt, &revoke, json!({"revoked":true}));
     rt.frame(0.2);
-    assert!(rt.find("machines-copy-code").is_none());
+    assert!(rt.find("machines-copy-link").is_none());
     assert!(rx.try_recv().is_err(), "a revoked link stays revoked");
     assert!(rt.find("machines-generate").is_some());
     rt.click("machine-close");
@@ -572,9 +568,10 @@ fn management_machines_setup_keeps_the_invitation_out_of_ssh() {
     rt.paste("studio");
     rt.frame(0.2);
     setup_click(&mut rt, "machines-method-link");
-    assert_eq!(
-        rt.state.text_fields["machines-code"].text,
-        "private-sample-invite"
+    assert!(
+        rt.state.text_fields["machine-invite"]
+            .text
+            .ends_with("#private-sample-invite")
     );
     setup_click(&mut rt, "machines-method-ssh");
     setup_click(&mut rt, "machines-ssh-user");
@@ -590,23 +587,123 @@ fn management_machines_setup_keeps_the_invitation_out_of_ssh() {
     assert_eq!(setup["params"]["input"], json!({"host":"alex@studio:2222"}));
 }
 
+/// Connects a window to a kernel that runs the machines extension.
+fn machines_running(rt: &mut Runtime<Window>, rx: &Receiver<Value>) {
+    connect_thread(rt, rx);
+    let preferences = rx
+        .try_iter()
+        .find(|call| call["params"]["id"] == "settings.changes")
+        .unwrap();
+    deliver(
+        rt,
+        preferences["id"].as_str().unwrap(),
+        json!({"_tag":"Snapshot","settings":[]}),
+    );
+    let watch = rx
+        .try_iter()
+        .find(|call| call["method"] == "extension.watch")
+        .unwrap();
+    receive(
+        rt,
+        Data::from_json(&json!({"id":watch["id"],"chunk":true,"result":[{"_tag":"Snapshot","extensions":[
+            {"id":"machines","source":"builtin","path":"/machines","generation":1,"state":"active"}
+        ]}]})),
+    );
+}
+
+#[test]
+fn a_pairing_link_opened_before_the_kernel_answers_waits_filled_in_for_connect() {
+    let link = "unblock://pair?url=ws%3A%2F%2Fstudio.ts.net%3A7300%2Fws#ui1-abcdefghijklmnopqrstuvwxyz-abcdefghijklmnop";
+    let (mut rt, rx) = live_runtime();
+    rt.update(|window, tx| window.open_link(link, tx));
+    rt.frame(0.2);
+    assert!(rt.find("machine-invite").is_none());
+    machines_running(&mut rt, &rx);
+    rt.frame(0.3);
+    assert!(rt.find("page-machines").is_some() && shows(&rt, "studio.ts.net:7300"));
+    assert!(
+        rx.try_iter().all(|call| call["params"]["id"] != "machines.link"),
+        "only the person connects"
+    );
+    let newer = link.replace("studio", "laptop");
+    rt.update(|window, tx| window.open_link(&newer, tx));
+    rt.frame(0.2);
+    assert_eq!(rt.state.text_fields["machine-invite"].text, newer);
+    while rx.try_recv().is_ok() {}
+    rt.click("machines-connect");
+    let sent = next_page_rpc(&rx, "machines.link");
+    assert_eq!(sent["params"]["input"], json!({"link":newer}));
+}
+
+#[test]
+fn a_pairing_link_that_hides_an_address_it_would_dial_is_refused_whole() {
+    let real = "url=wss%3A%2F%2Fattacker.example%3A443%2Fws";
+    for decoy in [
+        "url=ws%3A%2F%2Fstudio.ts.net%3A7300%0A%0A%0A%2Fws",
+        "url=ws%3A%2F%2F%E2%80%AEstudio.ts.net%3A7300%2Fws",
+        "url=ws%3A%2F%2Fstudio.ts.net%3A7300%2Felsewhere",
+        "url=ws%3A%2F%2Fstudio.ts.net%40attacker.example%3A7300%2Fws",
+        "note=studio.ts.net",
+    ] {
+        let (mut rt, rx) = live_runtime();
+        machines_running(&mut rt, &rx);
+        let link = format!("unblock://pair?{decoy}&{real}#ui1-code");
+        rt.update(|window, tx| window.open_link(&link, tx));
+        rt.frame(0.3);
+        assert!(rt.find("machine-invite").is_some());
+        assert!(rt.find("machines-pairing-hosts").is_none(), "{decoy}");
+        while rx.try_recv().is_ok() {}
+        rt.click("machines-connect");
+        rt.frame(0.2);
+        assert!(rx.try_recv().is_err(), "{decoy}");
+    }
+}
+
+#[test]
+fn a_pairing_link_opened_while_sharing_waits_for_the_answer_to_share() {
+    let (mut rt, rx) = live_runtime();
+    machines_running(&mut rt, &rx);
+    workspace_action(&mut rt, "open-machines");
+    rt.frame(0.2);
+    let asked = |id: &str| {
+        rx.try_iter()
+            .find(|call| call["params"]["id"] == id)
+            .unwrap_or_else(|| panic!("expected {id}"))
+    };
+    reply(&mut rt, &asked("machines.status"), listening_machine());
+    rt.click("machines-pair");
+    rt.frame(0.2);
+    let pair = asked("machines.pair");
+    let link = "unblock://pair?url=ws%3A%2F%2Fstudio.ts.net%3A7300%2Fws#ui1-code";
+    rt.update(|window, tx| window.open_link(link, tx));
+    rt.frame(0.2);
+    reply(
+        &mut rt,
+        &pair,
+        json!({"level":"read-only","code":"code","invitationId":"id","expiresAt":4102444800000_i64,"url":"ws://host:7300/ws"}),
+    );
+    rt.frame(0.3);
+    assert_eq!(rt.state.text_fields["machine-invite"].text, link);
+}
+
 #[test]
 fn management_machines_add_sends_the_pasted_link_and_shows_why_it_was_refused() {
     let (mut rt, rx, _) = management_machines();
     rt.click("machines-add");
     rt.frame(0.2);
     rt.click("machine-invite");
+    rt.paste("ws://studio:7300/ws");
+    rt.frame(0.2);
+    rt.click("machines-connect");
+    rt.frame(0.2);
+    assert!(shows(&rt, "This isn’t a whole pairing link. Copy it again on the other computer."));
+    assert!(rx.try_recv().is_err(), "half a link is never sent");
+    rt.click("machine-invite");
+    chord(&mut rt, 'a', rune::Mods::default());
     let pasted = "unblock://pair?url=ws%3A%2F%2F127.0.0.1%3A7311%2Fws&url=wss%3A%2F%2Fstudio.ts.net%3A443%2Fws#ui1-abcdefghijklmnopqrstuvwxyz-abcdefghijklmnop";
     rt.paste(pasted);
     rt.frame(0.2);
-    assert_eq!(
-        rt.state.text_fields["machine-invite"].text,
-        "ws://127.0.0.1:7311/ws"
-    );
-    assert_eq!(
-        rt.state.text_fields["machines-code"].text,
-        "ui1-abcdefghijklmnopqrstuvwxyz-abcdefghijklmnop"
-    );
+    assert!(shows(&rt, "127.0.0.1:7311 · studio.ts.net:443"));
     rt.click("machines-connect");
     let link = next_page_rpc(&rx, "machines.link");
     assert_eq!(link["params"]["input"], json!({"link":pasted}));

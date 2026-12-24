@@ -22,6 +22,18 @@ pub(crate) struct Workspace {
     pub socket: PathBuf,
 }
 
+/// Whether this is the installed app on the person's own home and default space, which takes the
+/// links and launches that follow. Any other launch keeps a window of its own.
+pub fn is_installed() -> bool {
+    let own = env::var_os("HOME").map(|home| Path::new(&home).join(".un"));
+    let sibling = env::current_exe().is_ok_and(|exe| exe.with_file_name("un").is_file());
+    let home = env::var_os("UNBLOCK_HOME").filter(|home| !home.is_empty());
+    let space = env::var("UNBLOCK_SPACE").unwrap_or_default();
+    sibling
+        && matches!(space.as_str(), "" | "default")
+        && home.is_none_or(|home| Some(PathBuf::from(home)) == own)
+}
+
 impl Workspace {
     pub fn ensure(space: Option<&str>) -> io::Result<Self> {
         Self::ensure_in(None, space)

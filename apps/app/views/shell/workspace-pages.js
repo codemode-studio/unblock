@@ -302,6 +302,18 @@ function trackAvailability(status) {
   else assets.delete(status.id);
 }
 
+const INVITATION_LIFE = 5 * 60_000;
+let arrivedInvitation = null;
+
+/** Opens Set up machine with a pairing link the system handed the app, once the kernel answers. */
+function openInvitation(link) {
+  arrivedInvitation = link === undefined ? arrivedInvitation : link && { link, at: Date.now() };
+  if (!arrivedInvitation || !ctx.connected || !ctx.extensionStates) return;
+  const { link: invitation, at } = arrivedInvitation;
+  arrivedInvitation = null;
+  if (Date.now() - at < INVITATION_LIFE) open("machines", { invitation });
+}
+
 function extensionChanges(events) {
   const hadBots = enabled("bots");
   const hadMachines = enabled("machines");
@@ -338,6 +350,7 @@ function extensionChanges(events) {
     settings.links = [];
     if (settings.target || settings.requested) selectMachine(null);
   }
+  openInvitation();
   pages.get("extensions")?.updateStatuses(events);
   pages.get("automations")?.extensionsChanged();
   const inboxSources = new Set([
@@ -3423,6 +3436,7 @@ module.exports = {
   viewPanels: () =>
     viewsKey || !ctx.views || !ctx.extensionStates ? null : extensionViews.list("panel"),
   drawViewPanel: extensionViews.panel,
+  openInvitation,
   beginViews: extensionViews.begin,
   settleViews: extensionViews.settle,
   select: activateThread,

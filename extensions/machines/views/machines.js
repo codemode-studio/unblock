@@ -1,6 +1,5 @@
 const {
   accessLevels,
-  image,
   privateText,
   anchored,
   box,
@@ -42,6 +41,8 @@ const levels = Object.fromEntries(
   Object.entries(accessLevels).map(([level, option]) => [level, option.title]),
 );
 const SHARED_ADDRESSES = 4;
+const DIALED_ADDRESSES = 8;
+const INVITATION_CHARS = 1_000;
 const errors = {
   pair: "Couldn’t generate a pairing code.",
   approve: "Couldn’t approve the request.",
@@ -57,19 +58,23 @@ function pairingLink(urls, code) {
   );
 }
 
-function parseInvitation(text) {
-  const match = /^unblock:\/\/pair\?(url=[^&#\s]+(?:&url=[^&#\s]+)*)#([a-z0-9-]+)$/.exec(
-    text.trim(),
-  );
-  if (!match) return;
-  try {
-    const [url, ...alternates] = match[1]
-      .split("&")
-      .map((part) => decodeURIComponent(part.slice(4)));
-    return { url, alternates, code: match[2] };
-  } catch {
-    return;
+/** The addresses a pairing link dials, or undefined unless the kernel would dial every one of them. */
+function invitationHosts(text) {
+  const [, query, code] = /^unblock:\/\/pair\?([^#\s]+)#([a-z0-9-]+)$/.exec(text) ?? [];
+  if (!code || text.length > INVITATION_CHARS) return;
+  const hosts = [];
+  for (const part of query.split("&")) {
+    let url;
+    try {
+      url = part.startsWith("url=") && decodeURIComponent(part.slice(4));
+    } catch {
+      return;
+    }
+    const host = /^wss?:\/\/((?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+):[0-9]{1,5})\/ws$/.exec(url)?.[1];
+    if (!host) return;
+    hosts.push(host);
   }
+  return hosts.length <= DIALED_ADDRESSES ? hosts : undefined;
 }
 
 function routeName(route) {
@@ -311,6 +316,9 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     if (!accessKey) accessKey = subscribe("machines.access", {});
   }
 
+  let arrived = null;
+  let arrivals = 0;
+
   function start(target) {
     tab = "machines-list";
     refresh();
@@ -318,10 +326,22 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       select("machines-add");
       panel.name = target.link;
     }
+    arrived = target?.invitation ?? null;
+  }
+
+  /** Fills in a link that arrived, once what was already under way here has its answer. */
+  function takeInvitation() {
+    if (!arrived || pending) return;
+    panel = null;
+    select("machines-add");
+    panel.invitation = arrived;
+    panel.version = ++arrivals;
+    arrived = null;
   }
 
   function disconnect() {
     dismiss();
+    arrived = null;
     statusKey = linksKey = accessKey = routesKey = hostsKey = pending = null;
     hosts.clear();
     machine = null;
@@ -631,7 +651,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     const close = () => {
       if (!pending) dismiss();
     };
-    const width = Math.min(688, chrome.width - 40);
+    const width = Math.min(520, chrome.width - 40);
     const form = panel;
     const invitation = panel.pairing;
     const valid = invitation && invitation.expiresAt > Date.now();
@@ -684,7 +704,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           },
         }),
       ]);
-    const routes = col({ grow: 1, minW: 0, gap: 5 }, [
+    const routes = col({ w: "full", gap: 5, shrink: false }, [
       ...entries.map(({ id, title: name, symbol, hint, address }) =>
         row(
           {
@@ -737,12 +757,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
                 minW: 0,
                 truncate: true,
               }),
-              link
-                ? toolbarActions([
-                    copy("link", "Copy link", link, { symbol: "copy" }),
-                    copy("code", "Copy code", invitation.code, { quiet: true }),
-                  ])
-                : null,
+              link ? copy("link", "Copy link", link, { symbol: "copy" }) : null,
             ],
           )
         : row({ w: "full", align: "center", gap: toolbarLayout.groupGap }, [
@@ -792,26 +807,6 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
             ]),
           ]),
     ]);
-    const size = width >= 600 ? 188 : 145;
-    const qr = box(
-      {
-        key: "machines-qr",
-        w: size,
-        h: size,
-        shrink: false,
-        fill: "bg-base",
-        radius: radius.lg,
-        clip: true,
-        center: true,
-      },
-      [
-        link
-          ? image({ src: "qr:" + link, size, radius: radius.lg }, [icon("link")])
-          : waiting
-            ? null
-            : icon("lock", "icon-weak", 22),
-      ],
-    );
     return dialog(
       {
         modalKey: "machines-share",
@@ -838,13 +833,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
             : null,
         scrollY: true,
       },
-      [
-        accessFact(undefined, true),
-        width < 510
-          ? col({ w: "full", gap: 10, align: "center" }, [routes, qr])
-          : row({ w: "full", gap: 16, align: "center", shrink: false }, [routes, qr]),
-        fieldError("machines-share-error", form.error),
-      ],
+      [accessFact(undefined, true), routes, fieldError("machines-share-error", form.error)],
     );
   }
 
@@ -866,16 +855,18 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     const username = (form.user ?? "").trim();
     const port = (form.port ?? "").trim();
     const host = (username ? username + "@" : "") + address + (port ? ":" + port : "");
-    const url = (form.url ?? "").trim();
-    const code = (form.code ?? "").trim();
-    const ready = ssh ? address : url && code;
+    const link = (form.invitation ?? "").trim();
+    const ready = ssh ? address : link;
     function close() {
       if (!running || ssh) dismiss();
     }
     function submit() {
       if (busy || !ready) return;
       if (!ssh) {
-        const link = pairingLink([url, ...(form.alternates ?? [])], code);
+        if (!invitationHosts(link)) {
+          form.error = "This isn’t a whole pairing link. Copy it again on the other computer.";
+          return;
+        }
         run("link", form.relink ? { link, name: form.name } : { link });
         return;
       }
@@ -906,18 +897,11 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           transient: true,
           value: form[key] ?? "",
           valueVersion: ssh ? undefined : (form.version ?? 0),
-          autoFocus: key === "host" || key === "url",
+          autoFocus: key === "host" || key === "invitation",
           keepText: true,
           onChange: ({ text }) => {
             form.error = null;
-            const invitation = !ssh && parseInvitation(text);
-            if (invitation) {
-              Object.assign(form, invitation);
-              form.version = (form.version ?? 0) + 1;
-            } else {
-              form[key] = text;
-              if (key === "url") form.alternates = [];
-            }
+            form[key] = text;
           },
           onSubmit: submit,
           onEscape: close,
@@ -925,17 +909,15 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       ]);
     }
     function pairingFields() {
-      const narrow = width < 460;
-      const layout = narrow ? col : row;
-      return layout({ key: "machines-pairing-fields", w: "full", gap: 12, shrink: false }, [
-        field(
-          "url",
-          "machine-invite",
-          "URL",
-          "ws://studio.example.com:7300/ws",
-          narrow ? undefined : { w: 0, grow: 1 },
-        ),
-        field("code", "machines-code", "Pairing code", "ui1-…", narrow ? undefined : { w: 160 }),
+      const dialed = invitationHosts(link);
+      return col({ key: "machines-pairing-fields", w: "full", gap: 8, shrink: false }, [
+        field("invitation", "machine-invite", "Pairing link", "unblock://pair?…"),
+        dialed
+          ? row({ key: "machines-pairing-hosts", w: "full", align: "center", gap: 6 }, [
+              icon("machines", "icon-weak", 13),
+              label(dialed.join(" · "), "meta", { grow: 1, minW: 0, wrap: true }),
+            ])
+          : null,
       ]);
     }
     function method(id, title, symbol) {
@@ -1008,7 +990,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           label(
             ssh
               ? "New SSH links give this computer full access to the remote machine."
-              : "Paste a link from Machines → Share to fill both fields.",
+              : "Make one in Machines → Share on the other computer.",
             "hint",
             { wrap: true },
           ),
@@ -1776,6 +1758,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   }
 
   function render(chrome) {
+    takeInvitation();
     const width = chrome.width - (chrome.headerInset > 20 ? 16 : 288);
     const local = machine
       ? {
