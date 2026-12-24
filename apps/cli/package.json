@@ -25,6 +25,7 @@
   },
   "devDependencies": {
     "@anomaly/tear": "catalog:",
+    "@types/multicast-dns": "catalog:",
     "@unblock/extension-git": "workspace:*",
     "@unblock/extension-inbox": "workspace:*",
     "@unblock/extension-machines": "workspace:*",
@@ -33,6 +34,7 @@
     "@unblock/orchestration": "workspace:*",
     "@unblock/orchestration-contracts": "workspace:*",
     "@unblock/provider-core": "workspace:*",
+    "multicast-dns": "catalog:",
     "vite-plus": "catalog:"
   }
 }

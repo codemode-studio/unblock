@@ -12,6 +12,7 @@ import {
   ListenAddress,
   LinkCode,
   ListenStatus,
+  LOCAL_NETWORK,
   MachineId,
   NearbyMachine,
   PairingCode,
@@ -24,6 +25,8 @@ import {
   RouteId,
   RouteProblem,
   RouteState,
+  ShortCode,
+  ShortCodeState,
 } from "@unblock/contracts/machine";
 import { Command, Extension, ExtensionPoint, Machine, Setting, Stream } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
@@ -31,8 +34,10 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as EffectStream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as Listeners from "./listeners.ts";
+import * as LocalNetwork from "./local-network.ts";
 import * as Probe from "./probe.ts";
 import * as Route from "./route.ts";
 
@@ -163,6 +168,8 @@ const Pair = Command.make("machines.pair", {
     addresses: Schema.optional(Schema.Array(RouteAddress)),
     /** The code with every address another machine can dial, for `machines.link` or `un connect -`. */
     link: Schema.optional(Schema.String),
+    /** The same invitation as six characters to type on another computer that can find this one. */
+    shortCode: Schema.optional(ShortCode),
   }),
 });
 
@@ -171,7 +178,10 @@ const RevokeInvitation = Command.make("machines.revokeInvitation", {
   description: "Cancels a pending pairing invitation.",
   access: "admin",
   expose: ["cli"],
-  input: Schema.Struct({ invitationId: Schema.String }),
+  input: Schema.Struct({
+    invitationId: Schema.String,
+    keepLink: Schema.optional(Schema.Boolean),
+  }),
   output: Schema.Struct({ revoked: Schema.Boolean }),
 });
 
@@ -273,7 +283,7 @@ const Link = Command.make("machines.link", {
     candidates: Schema.optional(
       Schema.Array(Schema.Struct({ url: Schema.String, route: Schema.String })),
     ),
-    code: Schema.optional(Schema.Union([InviteCode, LinkCode])),
+    code: Schema.optional(Schema.Union([InviteCode, LinkCode, ShortCode])),
     name: Schema.optional(LinkName),
   }),
   output: Schema.Struct({
@@ -305,6 +315,15 @@ const Access = Stream.make("machines.access", {
   access: "read",
 });
 
+const Code = Stream.make("machines.shortCode", {
+  title: "Short code",
+  description:
+    "How the latest short code stands, never the code itself, then each change. Only for a person at this machine.",
+  input: Schema.Struct({}),
+  item: Schema.Struct({ code: Schema.optional(ShortCodeState) }),
+  access: "admin",
+});
+
 const Routes = Stream.make("machines.routes", {
   title: "Routes to this machine",
   description: "Each route's state once, then again each time one changes.",
@@ -334,6 +353,8 @@ const withoutApproverFields = ({
   hint: _hint,
   ...request
 }: PendingRequest): PendingRequest => request;
+
+const atThisMachine = (caller: Caller) => localPerson(caller) && caller.thread === undefined;
 
 const DISCOVER_DEADLINE = "10 seconds";
 const NEARBY_PER_ROUTE = 256;
@@ -390,6 +411,8 @@ export default Extension.make({
       ),
     );
     const prober = yield* Probe.make;
+    const network = yield* LocalNetwork.make;
+    const moved = yield* SubscriptionRef.make(0);
     const follow = listeners.follow;
 
     /** A waiting request's phrase, address and hint are for those who may approve it. */
@@ -413,9 +436,7 @@ export default Extension.make({
             );
           case "DeviceChanged":
             return Effect.succeed(
-              localPerson(caller) && caller.thread === undefined
-                ? event
-                : { _tag: "DeviceChanged", device: event.device },
+              atThisMachine(caller) ? event : { _tag: "DeviceChanged", device: event.device },
             );
           case "RequestAdded":
             return Effect.map(shown(event.request), (request) => ({ ...event, request }));
@@ -425,10 +446,19 @@ export default Extension.make({
       };
     };
 
-    const search = (refresh: boolean, name: string | undefined) =>
+    const localNetwork = {
+      state: {
+        id: LOCAL_NETWORK,
+        title: "Local network",
+        status: { _tag: "Ready", addresses: [] },
+      } satisfies RouteState,
+      discover: network.discover,
+    };
+
+    const search = (refresh: boolean, name: string | undefined, person: boolean) =>
       Effect.gen(function* () {
         const found = yield* Effect.forEach(
-          yield* listeners.discoverers,
+          [...(person ? [localNetwork] : []), ...(yield* listeners.discoverers)],
           ({ state, discover }) =>
             Effect.suspend(() => discover).pipe(
               Effect.timeoutOption(DISCOVER_DEADLINE),
@@ -473,7 +503,7 @@ export default Extension.make({
           ({ route, candidate }) =>
             Effect.map(
               candidate.online
-                ? prober.first(candidate.addresses, refresh)
+                ? prober.first(candidate.addresses, refresh || route === LOCAL_NETWORK)
                 : Effect.succeed<ProbeResult>("offline"),
               (answers): NearbyMachine => ({
                 route,
@@ -494,10 +524,47 @@ export default Extension.make({
         };
       });
 
+    const findable = Effect.gen(function* () {
+      const listening = (yield* listeners.addresses(true)).flatMap(({ route, url }) =>
+        route === "direct" ? [new URL(url)] : [],
+      );
+      const [first] = listening;
+      if (first === undefined) return;
+      yield* network.announce(
+        listening.map(({ hostname }) => hostname),
+        Number(first.port),
+      );
+      yield* Effect.never;
+    }).pipe(
+      Effect.scoped,
+      Effect.catch((error) =>
+        Effect.logWarning(`Other computers on this network can't find this one: ${error.message}`),
+      ),
+    );
+
     yield* follow;
     yield* EffectStream.unwrap(Setting.changes()).pipe(
       EffectStream.filter(({ item }) => item._tag === "Changed" && item.setting.id === Listen.id),
-      EffectStream.runForEach(() => follow),
+      EffectStream.runForEach(() =>
+        Effect.andThen(
+          follow,
+          SubscriptionRef.update(moved, (times) => times + 1),
+        ),
+      ),
+      Effect.forkScoped,
+    );
+    /** Lets this computer be found while a short code is open and it listens on a network. */
+    yield* EffectStream.zipLatest(
+      machine.shortCode.pipe(
+        EffectStream.map((code) => (code?.status === "open" ? code.invitationId : undefined)),
+        EffectStream.changes,
+      ),
+      SubscriptionRef.changes(moved),
+    ).pipe(
+      EffectStream.switchMap(([open]) =>
+        open === undefined ? EffectStream.empty : EffectStream.fromEffect(findable),
+      ),
+      EffectStream.runDrain,
       Effect.forkScoped,
     );
     yield* ExtensionPoint.watch(Route.point).pipe(
@@ -521,6 +588,7 @@ export default Extension.make({
       search(
         refresh === true && caller.level === "full-access" && caller.device === undefined,
         name,
+        atThisMachine(caller),
       ),
     );
     yield* Command.handle(Devices, (_, caller) =>
@@ -569,12 +637,12 @@ export default Extension.make({
         };
       }).pipe(Effect.mapError(failure)),
     );
-    yield* Command.handle(RevokeInvitation, ({ invitationId }, by) =>
+    yield* Command.handle(RevokeInvitation, ({ invitationId, keepLink }, by) =>
       machine.revokeInvitation === undefined
         ? Effect.fail(
             new Command.Failure({ reason: "This kernel does not support revoking invitations." }),
           )
-        : machine.revokeInvitation(invitationId, by).pipe(Effect.mapError(failure)),
+        : machine.revokeInvitation(invitationId, by, { keepLink }).pipe(Effect.mapError(failure)),
     );
     yield* Command.handle(Approve, ({ request, level }, by) =>
       Effect.mapError(machine.approve(request, { level, by }), failure),
@@ -681,6 +749,20 @@ export default Extension.make({
         EffectStream.zipWithIndex,
         EffectStream.map(([item, index]) => ({ sequence: index + 1, item })),
       ),
+    );
+    yield* Stream.handle(Code, (_, { caller }) =>
+      atThisMachine(caller)
+        ? machine.shortCode.pipe(
+            EffectStream.zipWithIndex,
+            EffectStream.map(([code, index]) => ({
+              sequence: index + 1,
+              item: code === undefined ? {} : { code },
+            })),
+            EffectStream.mapError(failure),
+          )
+        : EffectStream.fail(
+            new Command.Failure({ reason: "Only a person at this machine can follow its codes." }),
+          ),
     );
     yield* Stream.handle(Access, (_, { caller }) =>
       machine.access.pipe(

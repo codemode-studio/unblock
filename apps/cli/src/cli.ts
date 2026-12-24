@@ -13,6 +13,7 @@ import {
   type KeyId,
   LinkCode,
   ListenAddress,
+  LOCAL_NETWORK,
   NearbyMachine,
   type Open,
   PairingCode,
@@ -20,6 +21,9 @@ import {
   RouteAddress,
   RouteState,
   readPairingLink,
+  readShortCode,
+  ShortCode,
+  spacedShortCode,
 } from "@unblock/contracts/machine";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -417,9 +421,10 @@ const Pairing = Schema.Struct({
   url: Schema.optional(Schema.String),
   addresses: Schema.optional(Schema.Array(RouteAddress)),
   link: Schema.optional(Schema.String),
+  shortCode: Schema.optional(ShortCode),
 });
 const ConnectCode = Schema.Union([PairingCode, InviteCode]);
-const LinkableCode = Schema.Union([InviteCode, LinkCode]);
+const LinkableCode = Schema.Union([InviteCode, LinkCode, ShortCode]);
 
 const isLoopback = (url: string) => {
   const host = URL.canParse(url) ? new URL(url).hostname.replace(/^\[(.*)\]$/, "$1") : "";
@@ -557,6 +562,12 @@ const pairCommand = Command.make("pair", {
           ...(linkOnly || shared ? ["`un link -`"] : []),
         ].join(" or ");
         yield* Console.log(`Or run ${paste} there and paste this link:\n${oneLine(pairing.link)}`);
+        const reachable = pairing.addresses?.some(({ url }) => !isLoopback(url)) === true;
+        if (pairing.shortCode !== undefined && reachable) {
+          yield* Console.log(
+            `On the same Wi-Fi, cable or tailnet, type this code there instead: ${spacedShortCode(pairing.shortCode)}`,
+          );
+        }
       }
       if (!reached.direct) return;
       const setting = yield* Effect.option(
@@ -723,6 +734,13 @@ const padded = (rows: ReadonlyArray<ReadonlyArray<string>>) => {
   );
 };
 
+/** What to run to reach `machine`: one on the local network has no name that is its own. */
+const nextFor = (machine: NearbyMachine) => {
+  if (machine.answers !== "unblock") return "";
+  if (machine.route !== LOCAL_NETWORK) return `un connect ${machine.name} --request`;
+  return `un connect ${new URL(machine.addresses[0] ?? "").host}`;
+};
+
 /** Lists the machines this machine's routes see, each with what to run next. */
 const listNearby = Effect.gen(function* () {
   const {
@@ -739,11 +757,7 @@ const listNearby = Effect.gen(function* () {
     if (seen.length === 0) continue;
     yield* Console.log(oneLine(`Machines on ${route.title}:`));
     for (const line of padded(
-      seen.map((machine) => [
-        machine.name,
-        stateOf(machine),
-        machine.answers === "unblock" ? `un connect ${machine.name} --request` : "",
-      ]),
+      seen.map((machine) => [machine.name, stateOf(machine), nextFor(machine)]),
     )) {
       yield* Console.log(oneLine(line));
     }
@@ -791,7 +805,7 @@ const urlsFor = (target: string) =>
           `Several machines are called ${target}:`,
           ...machines.map(
             (each) =>
-              `  ${oneLine(`${each.dnsName ?? each.name}  ${routeOf(each)?.title ?? each.route}  ${stateOf(each)}`)}`,
+              `  ${oneLine(`${each.route === LOCAL_NETWORK ? new URL(each.addresses[0] ?? "").host : (each.dnsName ?? each.name)}  ${routeOf(each)?.title ?? each.route}  ${stateOf(each)}`)}`,
           ),
           "Give its full name or an address: `un connect <full name>` or `un connect host:port`.",
         ].join("\n"),
@@ -942,7 +956,20 @@ const connectCommand = Command.make("connect", {
           ? found.value
           : { ...(yield* afterDeclined(found)), url: found.url };
       });
-      const redeem = (at: ReadonlyArray<string>, code: string) =>
+      const prove = (at: ReadonlyArray<string>, code: ShortCode) =>
+        Remote.firstOf(
+          at,
+          (url, turn) =>
+            Remote.connect({
+              url,
+              key,
+              pin: { _tag: "Proof" },
+              open: { _tag: "ByCode", code, name: device, kind: "client" },
+              ...turn,
+            }),
+          (error) => error._tag === "CantReach",
+        );
+      const redeemWhole = (at: ReadonlyArray<string>, code: string) =>
         Schema.decodeUnknownEffect(ConnectCode)(code).pipe(
           Effect.mapError(() =>
             usage(
@@ -970,6 +997,12 @@ const connectCommand = Command.make("connect", {
               (error) => error._tag === "CantReach" || error._tag === "WrongMachine",
             ),
           ),
+        );
+      const redeem = (at: ReadonlyArray<string>, code: string) =>
+        Effect.suspend(() => {
+          const short = readShortCode(code);
+          return short === undefined ? redeemWhole(at, code) : prove(at, short);
+        }).pipe(
           Effect.flatMap((found) =>
             found._tag === "Reached"
               ? Effect.succeed({ ...found.value, url: found.url })
@@ -1084,7 +1117,9 @@ const linkCommand = Command.make("link", {
           `That's a code for pairing a device only. On ${there}, make a code with \`un pair --level <level>\` (at auto-accept-edits or lower, or full-access).`,
         );
       }
-      const code = yield* Schema.decodeUnknownEffect(LinkableCode)(given).pipe(
+      const code = yield* Schema.decodeUnknownEffect(LinkableCode)(
+        readShortCode(given) ?? given,
+      ).pipe(
         Effect.mapError(() =>
           usage("That isn't a pairing or link code. Copy it whole from `un pair` on the machine."),
         ),

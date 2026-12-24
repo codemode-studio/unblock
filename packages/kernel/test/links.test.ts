@@ -71,7 +71,7 @@ class FakeDialer {
   dials: Array<{
     readonly urls: ReadonlyArray<string>;
     readonly pin: RemoteDialer.Pin;
-    readonly open: Open;
+    readonly open: Open | RemoteDialer.ByCode;
   }> = [];
   invoked: Array<{ readonly id: string; readonly input: unknown; readonly caller: Caller }> = [];
   left: Array<MachineId> = [];

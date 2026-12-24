@@ -24,6 +24,8 @@ const failed = (urls: ReadonlyArray<string>, error: Failure) => {
         return "cant-reach" as const;
       case "WrongMachine":
         return "wrong-machine" as const;
+      case "CodeRefused":
+        return "code-refused" as const;
       case "KeyExchangeRefused":
       case "HandshakeFailed":
       case "CryptoUnavailable":

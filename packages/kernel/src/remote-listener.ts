@@ -20,6 +20,8 @@ export interface RemoteConnection {
   readonly peer: KeyId;
   /** Exporter output of this connection's TLS session, for the pairing phrase. */
   readonly binding: Uint8Array;
+  /** Another exporter's output for the same session, which a short code's proof is bound to. */
+  readonly session: Uint8Array;
   /** How the connection arrived, said by the transport, such as "direct". */
   readonly route: string;
   /**
@@ -32,7 +34,12 @@ export interface RemoteConnection {
   readonly opening: string;
   /** Writes one line, newline added, before the protocol starts. */
   readonly reply: (line: string) => Effect.Effect<void>;
-  /** Completes when the peer goes away, or sends anything before it is let in. */
+  /**
+   * Writes one line and gives the one that answers it, no longer than an opening. It is the only
+   * other line a peer may send before it is let in.
+   */
+  readonly ask: (line: string) => Effect.Effect<string, "closed">;
+  /** Completes when the peer goes away, or sends anything else before it is let in. */
   readonly closed: Effect.Effect<void>;
   /**
    * The stream after the opening. Taking it stops `closed` watching for early bytes. A line past

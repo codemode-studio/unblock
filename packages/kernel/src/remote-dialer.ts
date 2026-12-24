@@ -1,7 +1,15 @@
 import type { Caller } from "@unblock/contracts/caller";
 import type { CommandError } from "@unblock/contracts/command";
 import type { ConnectionBusy, KernelStopping } from "@unblock/contracts/kernel";
-import { type MachineId, type Open, RefusalReason, type Reply } from "@unblock/contracts/machine";
+import {
+  type DeviceKind,
+  type DeviceName,
+  type MachineId,
+  type Open,
+  RefusalReason,
+  type Reply,
+  type ShortCode,
+} from "@unblock/contracts/machine";
 import type { StreamError, StreamItem, StreamSubscription } from "@unblock/contracts/stream";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
@@ -12,7 +20,26 @@ import type * as Stream from "effect/Stream";
 /** What the other kernel's key must be: a link's saved key, or the one a code names. */
 export type Pin =
   | { readonly _tag: "Key"; readonly id: MachineId }
-  | { readonly _tag: "Code"; readonly fingerprint: string };
+  | { readonly _tag: "Code"; readonly fingerprint: string }
+  | Proof;
+
+/** Any key: both sides prove a short code instead, so only `ByCode` may open with it. */
+export interface Proof {
+  readonly _tag: "Proof";
+}
+
+/** Pairs by a short code, which never leaves this side. */
+export interface ByCode {
+  readonly _tag: "ByCode";
+  readonly code: ShortCode;
+  readonly name: DeviceName;
+  readonly kind: DeviceKind;
+}
+
+/** What is said to a machine, and what it must be to hear it: only `ByCode` goes to any key. */
+export type Way =
+  | { readonly pin: Exclude<Pin, Proof>; readonly open: Open }
+  | { readonly pin: Proof; readonly open: ByCode };
 
 export type Accepted = Extract<Reply, { readonly _tag: "Accepted" }>;
 
@@ -45,6 +72,7 @@ export class DialFailed extends Schema.TaggedError<DialFailed>()("DialFailed", {
   reason: Schema.Literals([
     "cant-reach",
     "wrong-machine",
+    "code-refused",
     "handshake",
     "no-answer",
     "lost",
@@ -95,15 +123,16 @@ export class RemoteDialer extends Context.Service<
     /**
      * Tries `urls` best first, moving past one that is slow, can't be reached
      * or proves another key, and sends `open` to the first whose key matches
-     * `pin`, and to no other. The scope owns the connection.
+     * `pin`, and to no other. With `ByCode` that is the first that proves any
+     * key, which gets one guess at the code. The scope owns the connection.
      */
-    readonly dial: (options: {
-      readonly urls: ReadonlyArray<string>;
-      readonly pin: Pin;
-      readonly open: Open;
-      /** The most one line may take; `ANSWER_LIMIT` when left out. */
-      readonly lineLimit?: number;
-    }) => Effect.Effect<Dialed, DialFailed, Scope.Scope>;
+    readonly dial: (
+      options: {
+        readonly urls: ReadonlyArray<string>;
+        /** The most one line may take; `ANSWER_LIMIT` when left out. */
+        readonly lineLimit?: number;
+      } & Way,
+    ) => Effect.Effect<Dialed, DialFailed, Scope.Scope>;
     /**
      * Asks the kernel with key `id`, at the first of `urls` that answers, to unpair this machine,
      * only from the pairing made at `pairedAt` when that is given.

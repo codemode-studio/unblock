@@ -244,6 +244,8 @@ const connect = (open: Open | string, key = newKey()) =>
     const connection: RemoteListener.RemoteConnection = {
       peer: key,
       binding: NodeCrypto.randomBytes(8),
+      session: NodeCrypto.randomBytes(32),
+      ask: () => Effect.fail("closed" as const),
       route: "direct",
       address: "127.0.0.1",
       opening: typeof open === "string" ? open : JSON.stringify(open),

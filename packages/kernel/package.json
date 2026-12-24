@@ -3,13 +3,15 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./code-exchange": "./src/code-exchange.ts"
   },
   "scripts": {
     "test": "vp test run --config ../../vite.config.ts --dir .",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@serenity-kit/opaque": "catalog:",
     "@unblock/contracts": "workspace:*",
     "@unblock/sdk": "workspace:*",
     "effect": "catalog:"

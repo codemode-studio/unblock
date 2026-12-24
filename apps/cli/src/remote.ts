@@ -5,6 +5,7 @@ import * as KernelClient from "@unblock/client";
 import {
   CHANNEL_SUBPROTOCOL,
   codeFingerprint,
+  type CodeProof,
   type KeyId,
   MachineId,
   type Open,
@@ -14,6 +15,8 @@ import {
   RefusalReason,
   Reply,
 } from "@unblock/contracts/machine";
+import type { RemoteDialer } from "@unblock/kernel";
+import * as CodeExchange from "@unblock/kernel/code-exchange";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -33,7 +36,8 @@ import type { KeyPair } from "./identity.ts";
 export type Pin =
   | { readonly _tag: "Key"; readonly id: KeyId }
   | { readonly _tag: "Code"; readonly fingerprint: string }
-  | { readonly _tag: "Phrase" };
+  | { readonly _tag: "Phrase" }
+  | RemoteDialer.Proof;
 
 export class CantReach extends Schema.TaggedError<CantReach>()("CantReach", {
   url: Schema.String,
@@ -117,6 +121,16 @@ export class RemoteRefused extends Schema.TaggedError<RemoteRefused>()("RemoteRe
   }
 }
 
+/** A short code didn't pair with the machine at `url`, whichever side found out. */
+export class CodeRefused extends Schema.TaggedError<CodeRefused>()("CodeRefused", {
+  url: Schema.String,
+  detail: Schema.String,
+}) {
+  override get message() {
+    return this.detail;
+  }
+}
+
 const sha256 = (key: KeyId) =>
   NodeCrypto.createHash("sha256")
     .update(Buffer.from(key.slice("ed25519:".length), "base64url"))
@@ -131,6 +145,7 @@ const pinned = (pin: Pin, key: KeyId) => {
       return fingerprint === pin.fingerprint ? undefined : `the code's ${pin.fingerprint}`;
     }
     case "Phrase":
+    case "Proof":
       return undefined;
   }
 };
@@ -173,7 +188,9 @@ const secure = (
       };
       const closedWith = (): Unsecured => {
         if (failed === "alert") return new KeyExchangeRefused();
-        if (failed === "here") return new HandshakeFailed({ url, pinned: pin._tag !== "Phrase" });
+        if (failed === "here") {
+          return new HandshakeFailed({ url, pinned: pin._tag === "Key" || pin._tag === "Code" });
+        }
         return tls === undefined ? new CantReach({ url }) : new ConnectionLost({ url });
       };
       ws.on("error", () => undefined);
@@ -232,6 +249,22 @@ export const REACH_EACH = "3 seconds";
 /** How long a machine has to take the connection, prove its key and answer the opening. */
 const DEADLINE = "10 seconds";
 
+/** What a machine answers while a short code is proved, its refusal said as the code's. */
+const unrefused = (url: string, reply: Reply) =>
+  reply._tag === "Refused"
+    ? Effect.fail(
+        new CodeRefused({
+          url,
+          detail:
+            reply.reason === "malformed"
+              ? "That machine runs an older Unblock that can't take a code. Update it, or use its pairing link."
+              : reply.message,
+        }),
+      )
+    : Effect.succeed(reply);
+
+export type Opening = Open | RemoteDialer.ByCode;
+
 /**
  * Opens a channel to the kernel at `url`, sends `open` and waits for its
  * answer, calling `waiting` with this side's phrase while a person decides.
@@ -249,7 +282,7 @@ export const connect = Effect.fnUntraced(function* (options: {
   readonly url: string;
   readonly key: KeyPair;
   readonly pin: Pin;
-  readonly open: Open | ((kernel: KeyId) => Open | undefined);
+  readonly open: Opening | ((kernel: KeyId) => Opening | undefined);
   readonly claim?: () => boolean;
   readonly waiting?: (phrase: PairingPhrase) => Effect.Effect<void>;
   readonly answerLimit?: number | undefined;
@@ -262,6 +295,35 @@ export const connect = Effect.fnUntraced(function* (options: {
       Effect.flatMap(decodeReply),
       Effect.mapError(() => lost),
     );
+  /**
+   * Proves the code over this session and has the machine prove it first. This side's name goes
+   * out only after that. One guess at the code is all a machine that doesn't know it gets.
+   */
+  const proving = Effect.fnUntraced(function* (
+    tls: TLSSocket,
+    kernel: KeyId,
+    { code, name, kind }: RemoteDialer.ByCode,
+  ) {
+    const session = {
+      client: options.key.id,
+      server: kernel,
+      exporter: Tls.session(tls),
+    };
+    const { state, start } = yield* CodeExchange.start(code);
+    const send = (line: Open | CodeProof) => tls.write(`${JSON.stringify(line)}\n`);
+    send({ _tag: "Code", start });
+    const answer = yield* unrefused(url, yield* nextReply(tls));
+    if (answer._tag !== "Challenge") return yield* lost;
+    const finish = yield* CodeExchange.finish(code, state, answer.response, session);
+    if (finish === undefined) {
+      return yield* new CodeRefused({
+        url,
+        detail: "That code doesn't match. Check it on the other machine and type it again.",
+      });
+    }
+    send({ _tag: "Proof", finish, name, kind });
+    return yield* unrefused(url, yield* nextReply(tls));
+  });
   let taken = false;
   let reached = false;
   const unreached = Effect.sleep(REACH_EACH).pipe(
@@ -288,6 +350,13 @@ export const connect = Effect.fnUntraced(function* (options: {
       channel.ws.terminate();
       return yield* new Declined({ url, kernel: channel.kernel });
     }
+    if (chosen._tag === "ByCode") {
+      return {
+        ...channel,
+        opened: chosen,
+        first: yield* proving(channel.tls, channel.kernel, chosen),
+      };
+    }
     channel.tls.write(`${JSON.stringify(chosen)}\n`);
     return { ...channel, opened: chosen, first: yield* nextReply(channel.tls) };
   }).pipe(
@@ -307,6 +376,7 @@ export const connect = Effect.fnUntraced(function* (options: {
     return yield* new RemoteRefused({ reason: reply.reason, detail: reply.message });
   }
   if (reply._tag === "Left") return yield* new RemoteLeft({ url });
+  if (reply._tag === "Challenge") return yield* lost;
   const accepted = reply;
   let over = false;
   const limit = options.answerLimit;

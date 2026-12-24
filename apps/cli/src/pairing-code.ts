@@ -114,7 +114,7 @@ const typed = (question: string) =>
   );
 
 /** The pairing code typed at a prompt that does not echo, when stdin is a terminal. */
-export const typedCode = typed("Pairing code from `un pair` on the machine: ");
+export const typedCode = typed("Pairing code from Share or `un pair` on the machine: ");
 
 /** The pairing link given as `givenCode` takes a code, or typed at a prompt that does not echo. */
 export const pairingLinkText = Effect.flatMap(givenCode, (given) =>

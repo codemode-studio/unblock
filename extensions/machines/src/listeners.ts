@@ -1,5 +1,4 @@
 import * as NodeNet from "node:net";
-import * as NodeOS from "node:os";
 
 import {
   type ListenAddress,
@@ -21,6 +20,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import * as LocalNetwork from "./local-network.ts";
 import * as Route from "./route.ts";
 
 type Contribution = ExtensionPoint.Contribution<Route.Descriptor, Route.Implementation>;
@@ -64,8 +64,6 @@ const HINT_DEADLINE = "5 seconds";
 const HINT_LENGTH = 200;
 /** How often a failed bind is tried again: a port frees up, and a network comes up after the kernel. */
 const RETRY_INTERVAL = "5 seconds";
-/** Bridges to containers and virtual machines on this computer, which no other machine can dial. */
-const VIRTUAL_INTERFACE = /^(?:docker|br-|virbr|veth|podman|cni|vmnet|vmenet|bridge1\d\d)/;
 
 const decodeDescriptor = Schema.decodeUnknownOption(Route.Descriptor);
 const decodeExposure = Schema.decodeUnknownOption(Route.Exposure);
@@ -560,24 +558,10 @@ export const make = (
           if (port?._tag === "Listening") {
             const loopback = host === "::" ? "[::1]" : "127.0.0.1";
             const localAddresses = new Set([loopback]);
-            for (const [name, interfaces] of Object.entries(NodeOS.networkInterfaces())) {
-              if (VIRTUAL_INTERFACE.test(name)) continue;
-              for (const entry of interfaces ?? []) {
-                if (
-                  host === "0.0.0.0" &&
-                  entry.family === "IPv4" &&
-                  !entry.internal &&
-                  /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.)/.test(entry.address)
-                )
-                  localAddresses.add(entry.address);
-                if (
-                  host === "::" &&
-                  entry.family === "IPv6" &&
-                  !entry.internal &&
-                  /^f[cd][a-f0-9]{2}:/i.test(entry.address)
-                )
-                  localAddresses.add("[" + entry.address + "]");
-              }
+            const spoken = host === "::" ? "IPv6" : "IPv4";
+            for (const { address, family } of LocalNetwork.addresses()) {
+              if (family !== spoken) continue;
+              localAddresses.add(family === "IPv6" ? `[${address}]` : address);
             }
             for (const address of localAddresses)
               own.push({

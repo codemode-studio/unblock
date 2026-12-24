@@ -63,6 +63,40 @@ export const InviteCode = Schema.String.pipe(
 );
 export type InviteCode = typeof InviteCode.Type;
 
+const SHORT_CODE_LETTERS = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+
+/**
+ * Six letters and digits a person reads on one screen and types on another, without the
+ * lookalikes 0 O 1 I L. Too short to be a secret by itself: it is only ever proved with a
+ * password-authenticated key exchange, never sent.
+ */
+export const ShortCode = Schema.String.pipe(
+  Schema.check(Schema.isPattern(/^[2-9A-HJKMNP-Z]{6}$/)),
+  Schema.brand("ShortCode"),
+);
+export type ShortCode = typeof ShortCode.Type;
+
+export const newShortCode = (): ShortCode => {
+  let code = "";
+  const fair = 256 - (256 % SHORT_CODE_LETTERS.length);
+  while (code.length < 6) {
+    const [byte = 0] = crypto.getRandomValues(new Uint8Array(1));
+    if (byte < fair) code += SHORT_CODE_LETTERS[byte % SHORT_CODE_LETTERS.length];
+  }
+  return Schema.decodeSync(ShortCode)(code);
+};
+
+const isShortCode = Schema.is(ShortCode);
+
+/** The short code in what a person typed or pasted, in any case, with spaces or dashes. */
+export const readShortCode = (text: string): ShortCode | undefined => {
+  const code = text.replace(/[\s-]+/g, "").toUpperCase();
+  return isShortCode(code) ? code : undefined;
+};
+
+/** `K7M 4QX`, as a person reads it out. */
+export const spacedShortCode = (code: ShortCode) => `${code.slice(0, 3)} ${code.slice(3)}`;
+
 /** A client is a person's device; a link is another machine's kernel calling this one. */
 export const DeviceKind = Schema.Literals(["client", "link"]);
 export type DeviceKind = typeof DeviceKind.Type;
@@ -82,6 +116,10 @@ export type PairingPhrase = typeof PairingPhrase.Type;
 
 export const PHRASE_LABEL = "EXPORTER-unblock-pairing-phrase";
 export const PHRASE_BYTES = 8;
+
+/** Both sides bind a short code's proof to the TLS session with this many bytes of this exporter. */
+export const CODE_LABEL = "EXPORTER-unblock-pairing-code";
+export const CODE_BYTES = 32;
 
 const PAIRING_LINK = /^unblock:\/\/pair\?(url=[^&#\s]+(?:&url=[^&#\s]+)*)#([a-z0-9-]+)$/;
 
@@ -182,6 +220,17 @@ export const AccessEvent = Schema.Union([
 ]);
 export type AccessEvent = typeof AccessEvent.Type;
 
+/** How the short code of an invitation stands. It never holds the code. */
+export const ShortCodeState = Schema.Struct({
+  invitationId: Schema.String,
+  /** "cancelled" is after too many wrong tries; "closed" is a person's doing. */
+  status: Schema.Literals(["open", "used", "cancelled", "expired", "replaced", "closed"]),
+  wrongTries: Schema.Int,
+  maxTries: Schema.Int,
+  expiresAt: Schema.Int,
+});
+export type ShortCodeState = typeof ShortCodeState.Type;
+
 export const ListenAddress = Schema.Struct({
   enabled: Schema.Boolean,
   host: Schema.String,
@@ -210,6 +259,9 @@ export const RouteId = Schema.String.pipe(
   Schema.check(Schema.isPattern(/^[a-z0-9-]+(\.[a-z0-9-]+)*$/)),
 );
 export type RouteId = typeof RouteId.Type;
+
+/** The route `machines.nearby` lists computers under that share a code on the same network. */
+export const LOCAL_NETWORK = Schema.decodeSync(RouteId)("machines.local-network");
 
 /** Why a route can't make this machine reachable, or can't look for others. */
 export const RouteProblem = Schema.Literals([
@@ -294,10 +346,20 @@ export const Open = Schema.Union([
     kind: Schema.optional(DeviceKind),
   }),
   Schema.TaggedStruct("Request", { name: DeviceName }),
+  /** Starts proving a short code, which stays on this side; the answer is a `Challenge`. */
+  Schema.TaggedStruct("Code", { start: Schema.String }),
   /** Unpairs the key that opened, whatever its kind. With `pairedAt`, only from that pairing, not a later one. */
   Schema.TaggedStruct("Leave", { pairedAt: Schema.optional(Schema.Int) }),
 ]);
 export type Open = typeof Open.Type;
+
+/** The line that answers a `Challenge`, sent only to a machine that proved it knows the code. */
+export const CodeProof = Schema.TaggedStruct("Proof", {
+  finish: Schema.String,
+  name: DeviceName,
+  kind: DeviceKind,
+});
+export type CodeProof = typeof CodeProof.Type;
 
 /** The most an opening line may take, newline included. */
 export const OPENING_LIMIT = 4096;
@@ -318,6 +380,8 @@ export type RefusalReason = typeof RefusalReason.Type;
 /** The kernel's reply to an opening line. It never carries the phrase. */
 export const Reply = Schema.Union([
   Schema.TaggedStruct("Waiting", { request: RequestId, expiresAt: Schema.Int }),
+  /** Sent only for a `Code` opening. */
+  Schema.TaggedStruct("Challenge", { response: Schema.String }),
   Schema.TaggedStruct("Accepted", {
     machine: MachineId,
     device: DeviceId,

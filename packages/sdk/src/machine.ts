@@ -22,6 +22,8 @@ import type {
   PendingRequest,
   RequestId,
   RequestNotWaiting,
+  ShortCode,
+  ShortCodeState,
 } from "@unblock/contracts/machine";
 import type {
   AnswerTooLarge,
@@ -70,6 +72,8 @@ export interface Pairing {
   readonly level: AccessLevel;
   readonly expiresAt: number;
   readonly invitationId?: string | undefined;
+  /** The same invitation as a code to type, for a local person, unless there were too many wrong tries. */
+  readonly shortCode?: ShortCode | undefined;
 }
 
 /**
@@ -113,7 +117,8 @@ export class Machine extends Context.Service<
      * A code for one device, valid for five minutes, at a level no higher than
      * `by`'s. With `forDevice`, only that key can redeem it. An invitation from
      * a local owner also permits a kernel link unless the level is `auto`.
-     * Set `kind` to restrict redemption to a client or a link.
+     * Set `kind` to restrict redemption to a client or a link. One short code
+     * is open at a time, so a newer one replaces it and leaves its link.
      */
     readonly pair: (options: {
       readonly level: AccessLevel;
@@ -132,14 +137,18 @@ export class Machine extends Context.Service<
     /**
      * Cancels a pending pairing invitation issued to a local full-access person.
      * Harmless when already redeemed, expired or unknown, and never unpairs a device.
+     * With `keepLink`, only its short code stops working.
      */
     readonly revokeInvitation?: (
       invitationId: string,
       by: Caller,
+      options?: { readonly keepLink?: boolean | undefined },
     ) => Effect.Effect<
       { readonly revoked: boolean },
       MachineNotAllowed | OriginManagesNoDevice | InvitationNeedsPerson
     >;
+    /** The latest short code's state, without the code, then each change. */
+    readonly shortCode: Stream.Stream<ShortCodeState | undefined, MachineNotAllowed>;
     /** Pairs a waiting device at a level no higher than `by`'s. */
     readonly approve: (
       request: RequestId,
@@ -212,7 +221,7 @@ export class Links extends Context.Service<
     /** Redeems a link code at the first of `candidates` that answers, in their order. */
     readonly link: (options: {
       readonly candidates: ReadonlyArray<{ readonly url: string; readonly route: string }>;
-      readonly code: LinkCode | InviteCode;
+      readonly code: LinkCode | InviteCode | ShortCode;
       readonly name?: LinkName | undefined;
       readonly as: DeviceName;
       readonly by: Caller;

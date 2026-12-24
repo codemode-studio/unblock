@@ -26,6 +26,7 @@ import {
   LinkCode,
   LinkNeedsPerson,
   type MachineId,
+  ShortCode,
 } from "@unblock/contracts/machine";
 import { Machine } from "@unblock/sdk";
 import * as Clock from "effect/Clock";
@@ -50,6 +51,7 @@ import {
   type DialFailed,
   RemoteDialer,
   STREAM_LINE_LIMIT,
+  type Way,
 } from "./remote-dialer.ts";
 import { SecretStore } from "./settings.ts";
 
@@ -106,6 +108,7 @@ const isLinkName = Schema.is(LinkName);
 const isDeviceName = Schema.is(DeviceName);
 const isInviteCode = Schema.is(InviteCode);
 const isLinkCode = Schema.is(LinkCode);
+const isShortCode = Schema.is(ShortCode);
 
 const fingerprintOf = (key: string) =>
   Effect.promise(() =>
@@ -318,6 +321,8 @@ const make = Effect.gen(function* () {
       switch (failure.reason) {
         case "wrong-machine":
           return yield* notSent("wrong-machine", failure.detail);
+        case "code-refused":
+          return yield* notSent("code", failure.detail);
         case "refused": {
           const refusal = failure.refusal;
           if (refusal === "expired" || refusal === "unpaired") {
@@ -536,13 +541,28 @@ const make = Effect.gen(function* () {
           "none of its addresses is ws://host:port/ws or wss://host:port/ws.",
         );
       }
-      if (!isLinkCode(options.code) && !isInviteCode(options.code)) {
+      const { code } = options;
+      if (!isShortCode(code) && !isLinkCode(code) && !isInviteCode(code)) {
         return yield* notSent(
           "refused",
           "that code can't link another machine. Make an invite with `un pair --level <level>` there.",
         );
       }
-      const fingerprint = options.code.split("-")[1] ?? "";
+      const way: Way = isShortCode(code)
+        ? {
+            pin: { _tag: "Proof" },
+            open: { _tag: "ByCode", code, name: options.as, kind: "link" },
+          }
+        : {
+            pin: { _tag: "Code", fingerprint: code.split("-")[1] ?? "" },
+            open: {
+              _tag: "Redeem",
+              code,
+              name: options.as,
+              ...(isInviteCode(code) ? { kind: "link" } : {}),
+            },
+          };
+      const fingerprint = way.pin._tag === "Code" ? way.pin.fingerprint : undefined;
       if (fingerprint === ownFingerprint) {
         return yield* notSent("refused", "that is this machine. A machine can't link to itself.");
       }
@@ -565,18 +585,12 @@ const make = Effect.gen(function* () {
         Effect.map(fingerprintOf(each.machine), (print) => ({ link: each, print })),
       );
       const same = fingerprints.find((each) => each.print === fingerprint)?.link;
-      yield* room(records, (each) => each === same, options.name);
+      if (fingerprint !== undefined) yield* room(records, (each) => each === same, options.name);
       return yield* Effect.gen(function* () {
         const dialed = yield* dialer
           .dial({
             urls: candidates.map((candidate) => candidate.url),
-            pin: { _tag: "Code", fingerprint },
-            open: {
-              _tag: "Redeem",
-              code: options.code,
-              name: options.as,
-              ...(isInviteCode(options.code) ? { kind: "link" as const } : {}),
-            },
+            ...way,
           })
           .pipe(
             Effect.catch((failure): Effect.Effect<never, CallNotSent | LinkOutcomeUnknown> =>

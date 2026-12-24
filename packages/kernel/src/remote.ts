@@ -91,7 +91,12 @@ export const accept = Effect.fnUntraced(function* (connection: RemoteConnection)
     return yield* send(Result.isSuccess(left) ? left.success : left.failure);
   }
   const outcome = yield* Effect.raceFirst(
-    Effect.result(devices.admit(peer, opened, send)),
+    Effect.result(
+      devices.admit(peer, opened, send, {
+        session: connection.session,
+        ask: (challenge) => connection.ask(JSON.stringify(challenge)),
+      }),
+    ),
     Effect.as(connection.closed, undefined),
   );
   if (outcome === undefined)

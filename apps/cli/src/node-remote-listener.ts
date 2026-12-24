@@ -210,6 +210,7 @@ export const layer = (key: KeyPair) =>
                   peer,
                   opening,
                   binding: Tls.binding(secure),
+                  session: Tls.session(secure),
                 };
               }).pipe(Effect.scoped);
 
@@ -224,10 +225,26 @@ export const layer = (key: KeyPair) =>
               yield* accept({
                 peer: opened.peer,
                 binding: opened.binding,
+                session: opened.session,
                 route: typeof route === "string" ? route : route(reached),
                 address: from,
                 opening: opened.opening,
                 reply: (line) => Effect.sync(() => void secure.write(`${line}\n`)),
+                ask: (line) =>
+                  Effect.suspend(() => {
+                    secure.off("readable", early);
+                    secure.write(`${line}\n`);
+                    return readLine(secure, OPENING_LIMIT);
+                  }).pipe(
+                    Effect.filterOrFail(() => secure.readableLength === 0),
+                    Effect.mapError(() => "closed" as const),
+                    Effect.ensuring(
+                      Effect.sync(() => {
+                        secure.on("readable", early);
+                        early();
+                      }),
+                    ),
+                  ),
                 closed: Deferred.await(closed),
                 socket: Effect.suspend(() => {
                   secure.off("readable", early);

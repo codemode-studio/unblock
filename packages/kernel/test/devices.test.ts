@@ -2,7 +2,14 @@ import * as NodeCrypto from "node:crypto";
 
 import type { Caller } from "@unblock/contracts/caller";
 import { ExtensionId } from "@unblock/contracts/extension";
-import { type AccessEvent, DeviceId, MachineId, phraseOf } from "@unblock/contracts/machine";
+import {
+  type AccessEvent,
+  DeviceId,
+  type DeviceKind,
+  MachineId,
+  phraseOf,
+  type ShortCode,
+} from "@unblock/contracts/machine";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -15,6 +22,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, it } from "vite-plus/test";
 
+import * as CodeExchange from "../src/code-exchange.ts";
 import { Devices, MachineIdentity, RemoteListener, Settings } from "../src/index.ts";
 
 const newKey = () =>
@@ -1142,6 +1150,230 @@ describe("Devices", () => {
       trialRevoke: { revoked: false },
       trialRevokeAgent: "InvitationNeedsPerson",
       redeemedReal: { accepted: "auto-accept-edits" },
+    });
+  });
+});
+
+/** Types `code` at `at`, holding its proof back until `proof` when given, and says how it went. */
+const typing = (
+  at: Devices.Peer,
+  code: ShortCode,
+  options: { readonly proof?: Effect.Effect<void>; readonly kind?: DeviceKind } = {},
+) =>
+  Effect.gen(function* () {
+    const devices = yield* Devices.Devices;
+    const session = NodeCrypto.randomBytes(32);
+    const begun = yield* CodeExchange.start(code);
+    return yield* devices
+      .admit(at, { _tag: "Code", start: begun.start }, () => Effect.void, {
+        session,
+        ask: ({ response }) =>
+          Effect.gen(function* () {
+            yield* options.proof ?? Effect.void;
+            const finish = yield* CodeExchange.finish(code, begun.state, response, {
+              client: at.key,
+              server: MACHINE,
+              exporter: session,
+            });
+            if (finish === undefined) return yield* Effect.fail("closed" as const);
+            const kind = options.kind ?? "link";
+            return JSON.stringify({ _tag: "Proof", finish, name: "laptop", kind });
+          }),
+      })
+      .pipe(
+        Effect.match({
+          onSuccess: ({ device }) => `${device.kind} at ${device.level}`,
+          onFailure: ({ message }) => message,
+        }),
+        Effect.scoped,
+      );
+  });
+
+const other = (code: ShortCode) =>
+  `${code.startsWith("2") ? "3" : "2"}${code.slice(1)}` as ShortCode;
+const sharing = (level: Caller["level"] = "auto-accept-edits", by = owner) =>
+  Effect.gen(function* () {
+    const pairing = yield* (yield* machine).pair({ level, by });
+    return { ...pairing, shortCode: pairing.shortCode! };
+  });
+const codeStatus = Effect.gen(function* () {
+  const [state] = yield* Stream.runCollect(Stream.take((yield* machine).shortCode, 1));
+  return state && `${state.status}, ${state.wrongTries} wrong`;
+});
+const NOT_OPEN = "That machine has no code open now. Open Share there for a new one.";
+const SPENT = "That code has had too many tries. Make a new one in Share there.";
+const WRONG = "That code doesn't match.";
+
+describe("a short code", () => {
+  it("lets in one device, for the link and the code together, whichever comes first", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const [one, two] = [peer(), peer()];
+        const byCode = yield* sharing();
+        const first = yield* typing(one, byCode.shortCode);
+        const again = yield* typing(two, byCode.shortCode);
+        const link = yield* tried(two, { _tag: "Redeem", code: byCode.code, name: "late" });
+        const used = yield* codeStatus;
+
+        const byLink = yield* sharing();
+        yield* tried(two, { _tag: "Redeem", code: byLink.code, name: "two", kind: "client" });
+        const late = yield* typing(one, byLink.shortCode);
+
+        const raced = yield* sharing();
+        const race = yield* Effect.all(
+          [typing(peer(), raced.shortCode), typing(peer(), raced.shortCode)],
+          { concurrency: "unbounded" },
+        );
+        const { devices } = yield* machine;
+        return {
+          first,
+          again,
+          link,
+          used,
+          late,
+          race: race.toSorted(),
+          all: (yield* devices).length,
+        };
+      }),
+    );
+    expect(result).toEqual({
+      first: "link at auto-accept-edits",
+      again: NOT_OPEN,
+      link: expect.objectContaining({ reason: "code-invalid" }),
+      used: "used, 0 wrong",
+      late: NOT_OPEN,
+      race: [NOT_OPEN, "link at auto-accept-edits"],
+      all: 3,
+    });
+  });
+
+  it("allows five tries in all, also when they overlap, and leaves its link working", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const { code, shortCode } = yield* sharing();
+        const seen: Array<string | undefined> = [];
+        yield* typing(peer(), other(shortCode));
+        seen.push(yield* codeStatus);
+
+        const proof = yield* Deferred.make<void>();
+        const waiting = yield* Effect.forEach(Array.from({ length: 4 }), () =>
+          typing(peer(), other(shortCode), { proof: Deferred.await(proof) }).pipe(
+            Effect.forkChild({ startImmediately: true }),
+          ),
+        );
+        yield* Effect.yieldNow;
+        const sixth = yield* typing(peer(), shortCode);
+        yield* Deferred.succeed(proof, undefined);
+        const wrong = yield* Effect.forEach(waiting, Fiber.join);
+        seen.push(yield* codeStatus);
+        const after = yield* typing(peer(), shortCode);
+        const link = yield* tried(peer(), { _tag: "Redeem", code, name: "by link" });
+        return { sixth, wrong, seen, after, link };
+      }),
+    );
+    expect(result).toEqual({
+      sixth: SPENT,
+      wrong: [WRONG, WRONG, WRONG, WRONG],
+      seen: ["open, 1 wrong", "cancelled, 5 wrong"],
+      after: NOT_OPEN,
+      link: { accepted: "auto-accept-edits" },
+    });
+  });
+
+  it("ends after five minutes, when replaced and when closed, also for a proof already under way", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const service = yield* machine;
+        const pairing = yield* sharing();
+        yield* TestClock.adjust("299 seconds");
+        const before = yield* codeStatus;
+        const proof = yield* Deferred.make<void>();
+        const asked = yield* Deferred.make<void>();
+        const slow = yield* typing(peer(), pairing.shortCode, {
+          proof: Effect.andThen(Deferred.succeed(asked, undefined), Deferred.await(proof)),
+        }).pipe(Effect.forkChild);
+        yield* Deferred.await(asked);
+        yield* TestClock.adjust("2 seconds");
+        const expired = yield* codeStatus;
+        yield* Deferred.succeed(proof, undefined);
+        const late = yield* Fiber.join(slow);
+
+        const old = yield* sharing();
+        const next = yield* sharing("full-access");
+        const replaced = yield* typing(peer(), old.shortCode);
+        const oldLink = yield* tried(peer(), { _tag: "Redeem", code: old.code, name: "old" });
+        yield* service.revokeInvitation!(next.invitationId!, owner, { keepLink: true });
+        const closed = yield* codeStatus;
+        const closedTry = yield* typing(peer(), next.shortCode);
+        const nextLink = yield* tried(peer(), { _tag: "Redeem", code: next.code, name: "next" });
+        return { before, expired, late, replaced, oldLink, closed, closedTry, nextLink };
+      }),
+    );
+    expect(result).toEqual({
+      before: "open, 0 wrong",
+      expired: "expired, 0 wrong",
+      late: NOT_OPEN,
+      replaced: WRONG,
+      oldLink: { accepted: "auto-accept-edits" },
+      closed: "closed, 1 wrong",
+      closedTry: NOT_OPEN,
+      nextLink: { accepted: "full-access" },
+    });
+  });
+
+  it("counts one that never answers as wrong, and stops making codes after twenty in an hour", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const quiet = yield* sharing();
+        const asked = yield* Deferred.make<void>();
+        const silent = yield* typing(peer(), quiet.shortCode, {
+          proof: Effect.andThen(Deferred.succeed(asked, undefined), Effect.never),
+        }).pipe(Effect.forkChild);
+        yield* Deferred.await(asked);
+        yield* TestClock.adjust("10 seconds");
+        const silence = [yield* Fiber.join(silent), yield* codeStatus];
+
+        const made: Array<boolean> = [];
+        for (let round = 0; round < 5; round += 1) {
+          const { shortCode } = yield* sharing();
+          made.push(shortCode !== undefined);
+          if (shortCode === undefined) break;
+          yield* Effect.forEach(Array.from({ length: 5 }), () => typing(peer(), other(shortCode)));
+        }
+        yield* TestClock.adjust("1 hour");
+        const later = (yield* sharing()).shortCode !== undefined;
+        return { silence, made, later };
+      }),
+    );
+    expect(result).toEqual({
+      silence: [WRONG, "open, 1 wrong"],
+      made: [true, true, true, false],
+      later: true,
+    });
+  });
+
+  it("is only for a local person, and keeps to the kind and level of its invitation", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const agent: Caller = { who: "agent", level: "full-access" };
+        const inThread: Caller = { ...owner, thread: "t1" };
+        const laptop = peer();
+        const service = yield* machine;
+        const none = [
+          (yield* service.pair({ level: "auto", by: agent })).shortCode,
+          (yield* service.pair({ level: "auto", by: inThread })).shortCode,
+          (yield* service.pair({ level: "auto", by: owner, forDevice: laptop.key })).shortCode,
+        ];
+        const deviceOnly = yield* sharing("auto");
+        const asLink = yield* typing(laptop, deviceOnly.shortCode);
+        const asDevice = yield* typing(laptop, deviceOnly.shortCode, { kind: "client" });
+        return { none, asLink, asDevice };
+      }),
+    );
+    expect(result).toEqual({
+      none: [undefined, undefined, undefined],
+      asLink: "That code is only for pairing a device.",
+      asDevice: "client at auto",
     });
   });
 });

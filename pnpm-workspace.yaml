@@ -12,8 +12,10 @@ catalog:
   "@effect/vitest": 4.2.1
   "@mynaui/icons": 0.4.12
   "@opencode/pty": 0.6.0
+  "@serenity-kit/opaque": 1.1.0
   "@types/hast": 3.0.5
   "@types/mdast": 4.0.4
+  "@types/multicast-dns": 7.2.4
   "@types/node": 24.12.4
   "@types/ws": 8.18.2
   "@voidzero-dev/vite-task-client": 0.2.0
@@ -31,6 +33,7 @@ catalog:
   micromark-util-character: 2.1.1
   micromark-util-decode-string: 2.0.1
   micromark-util-types: 2.0.2
+  multicast-dns: 7.2.5
   property-information: 7.2.0
   rehype-raw: 7.0.0
   rehype-sanitize: 6.0.0

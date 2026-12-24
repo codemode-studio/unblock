@@ -287,6 +287,8 @@ class DevicesApp {
       yield* this.accept({
         peer: KEYS[device]!,
         binding: new Uint8Array(8),
+        session: new Uint8Array(32),
+        ask: () => Effect.fail("closed" as const),
         route: "direct",
         address: "a",
         opening: JSON.stringify({ _tag: "Connect" }),

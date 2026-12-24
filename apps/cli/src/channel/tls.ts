@@ -2,7 +2,7 @@ import * as NodeCrypto from "node:crypto";
 import type { Duplex } from "node:stream";
 import * as NodeTLS from "node:tls";
 
-import { PHRASE_BYTES, PHRASE_LABEL } from "@unblock/contracts/machine";
+import { CODE_BYTES, CODE_LABEL, PHRASE_BYTES, PHRASE_LABEL } from "@unblock/contracts/machine";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -77,3 +77,7 @@ export const peerKey = (socket: NodeTLS.TLSSocket) => {
 /** What both ends of one session derive the pairing phrase from, and a relay cannot steer. */
 export const binding = (socket: NodeTLS.TLSSocket) =>
   new Uint8Array(socket.exportKeyingMaterial(PHRASE_BYTES, PHRASE_LABEL, Buffer.alloc(0)));
+
+/** What a short code's proof is bound to, together with both keys. */
+export const session = (socket: NodeTLS.TLSSocket) =>
+  new Uint8Array(socket.exportKeyingMaterial(CODE_BYTES, CODE_LABEL, Buffer.alloc(0)));

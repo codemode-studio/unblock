@@ -117,6 +117,7 @@ export const NotSentReason = Schema.Literals([
   "refused",
   "too-large",
   "old-kernel",
+  "code",
   "stopping",
 ]);
 export type NotSentReason = typeof NotSentReason.Type;
@@ -148,6 +149,8 @@ export class CallNotSent extends Schema.TaggedError<CallNotSent>()("CallNotSent"
         return `${to}: it stopped before it finished starting. Try again once it runs.`;
       case "refused":
         return `${to}: ${this.detail}`;
+      case "code":
+        return this.detail;
     }
   }
 }

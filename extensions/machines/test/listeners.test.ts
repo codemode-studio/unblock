@@ -51,6 +51,7 @@ const machineWith = (failing: ReadonlyMap<string, ListenFailure> = new Map()) =>
     devices: unused,
     requests: unused,
     access: Stream.die("not used by listeners"),
+    shortCode: Stream.die("not used by listeners"),
     pair: () => unused,
     approve: () => unused,
     deny: () => unused,

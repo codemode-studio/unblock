@@ -4,6 +4,7 @@ import {
   type AccessEvent,
   base32,
   codeFingerprint,
+  CodeProof,
   type Device,
   type DeviceGranter,
   type DeviceId,
@@ -16,6 +17,7 @@ import {
   LevelTooHigh,
   LinkLevelRefused,
   LinkNeedsPerson,
+  newShortCode,
   NotNarrower,
   type Open,
   OriginManagesNoDevice,
@@ -25,6 +27,8 @@ import {
   type Reply,
   RequestId,
   RequestNotWaiting,
+  type ShortCode,
+  type ShortCodeState,
 } from "@unblock/contracts/machine";
 import { Machine } from "@unblock/sdk";
 import * as Clock from "effect/Clock";
@@ -40,7 +44,9 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import * as CodeExchange from "./code-exchange.ts";
 import { sameSecret } from "./credentials.ts";
 import { MachineIdentity } from "./machine-identity.ts";
 import { type RemoteConnection, RemoteListener } from "./remote-listener.ts";
@@ -58,9 +64,15 @@ const WAITING_PER_ADDRESS = 2;
 const FEED_BUFFER = 256;
 const PER_DEVICE = 16;
 const IN_ALL = 256;
+/** Proofs of one short code that may start, right or wrong, from anywhere. */
+const TRIES_PER_CODE = 5;
+/** Tries that failed or are still open, across codes; a code is made only with room for all of its own. */
+const TRIES_PER_HOUR = 20;
+const PROOF_DEADLINE = "10 seconds";
 
 export type Refused = Extract<Reply, { readonly _tag: "Refused" }>;
 export type Waiting = Extract<Reply, { readonly _tag: "Waiting" }>;
+export type Challenge = Extract<Reply, { readonly _tag: "Challenge" }>;
 export type Left = Extract<Reply, { readonly _tag: "Left" }>;
 /** An opening that asks to be let in, as every one but `Leave` does. */
 export type Entry = Exclude<Open, { readonly _tag: "Leave" }>;
@@ -94,6 +106,14 @@ export interface Peer {
   readonly route: string;
   /** Where it came from, opaque, only to limit what one place may hold; never for trust. */
   readonly address: string;
+}
+
+/** What proving a short code needs of the connection beyond its opening. */
+export interface Talk {
+  /** This TLS session's `CODE_LABEL` exporter output. */
+  readonly session: Uint8Array;
+  /** Sends the challenge and gives the one line that answers it. */
+  readonly ask: (challenge: Challenge) => Effect.Effect<string, "closed">;
 }
 
 /** A device let in, for as long as the scope it was admitted in stays open. */
@@ -131,13 +151,14 @@ export class Devices extends Context.Service<
   {
     /**
      * Decides on a connection's opening. A request calls `waiting` once it is
-     * listed, then waits for a person to decide. The device stays counted as
-     * connected until the scope closes.
+     * listed, then waits for a person to decide. A short code is proved over
+     * `talk`. The device stays counted as connected until the scope closes.
      */
     readonly admit: (
       peer: Peer,
       open: Entry,
       waiting: (reply: Waiting) => Effect.Effect<void>,
+      talk?: Talk,
     ) => Effect.Effect<Admitted, Refused, Scope.Scope>;
     /**
      * Unpairs the peer's key, whatever its kind, and ends every connection it has. With
@@ -172,6 +193,14 @@ interface Code {
   readonly forDevice: DeviceId | undefined;
   readonly expiresAt: number;
   readonly by: Caller;
+}
+
+/** The one short code that is open: the side that shows it must choose it before it sees a guess. */
+interface OpenCode {
+  readonly code: ShortCode;
+  readonly invitation: Code & { readonly id: string };
+  started: number;
+  wrong: number;
 }
 
 interface Request {
@@ -223,6 +252,9 @@ const kindOf = (device: Device) => device.kind ?? "client";
 
 const allows = (extension: ExtensionIdentity) =>
   extension.manifest.capabilities?.includes("devices") === true;
+const decodeProof = Schema.decodeUnknownEffect(Schema.fromJsonString(CodeProof));
+const codeRefused = (message: string) => Effect.fail(refused("code-invalid", message));
+const NOT_OPEN = "That machine has no code open now. Open Share there for a new one.";
 const decodeFile = Schema.decodeUnknownEffect(Schema.fromJsonString(DevicesFile));
 const newRequestId = () => Schema.decodeSync(RequestId)(crypto.randomUUID());
 
@@ -265,6 +297,10 @@ const make = Effect.gen(function* () {
   const slots = new Map<DeviceId, number>();
   let connections = 0;
   const codes = new Set<Code>();
+  const lifetime = yield* Effect.scope;
+  const codeState = yield* SubscriptionRef.make<ShortCodeState | undefined>(undefined);
+  let openCode: OpenCode | undefined;
+  let tries: ReadonlyArray<number> = [];
   const requests = new Map<RequestId, Request>();
   const announcedExpired = new Set<DeviceId>();
 
@@ -447,6 +483,111 @@ const make = Effect.gen(function* () {
       return entry === undefined ? Effect.void : settle(entry, outcome, decision);
     });
 
+  const stateOfCode = (
+    { invitation, wrong }: OpenCode,
+    status: ShortCodeState["status"],
+  ): ShortCodeState => ({
+    invitationId: invitation.id,
+    status,
+    wrongTries: wrong,
+    maxTries: TRIES_PER_CODE,
+    expiresAt: invitation.expiresAt,
+  });
+
+  /** Closes `entry` as it is called, when it is the code that is open; the effect only tells. */
+  const closeCode = (entry: OpenCode | undefined, status: ShortCodeState["status"]) => {
+    if (entry === undefined || openCode !== entry) return Effect.void;
+    openCode = undefined;
+    return SubscriptionRef.set(codeState, stateOfCode(entry, status));
+  };
+
+  /**
+   * Takes an invitation out of use as it is called, its link and its short code at once, so no
+   * other fiber runs between a check and this and it lets in one device.
+   */
+  const consume = (invitation: Code, status: ShortCodeState["status"] = "used") => {
+    codes.delete(invitation);
+    return openCode?.invitation === invitation ? closeCode(openCode, status) : Effect.void;
+  };
+
+  const openShortCode = (invitation: OpenCode["invitation"], now: number) =>
+    Effect.gen(function* () {
+      const replaced = closeCode(openCode, "replaced");
+      tries = tries.filter((at) => now - at < HOUR);
+      if (tries.length + TRIES_PER_CODE > TRIES_PER_HOUR) {
+        yield* replaced;
+        return undefined;
+      }
+      const entry: OpenCode = { code: newShortCode(), invitation, started: 0, wrong: 0 };
+      openCode = entry;
+      yield* SubscriptionRef.set(codeState, stateOfCode(entry, "open"));
+      yield* Effect.forkIn(
+        Effect.andThen(
+          Effect.sleep(CODE_LIFE),
+          Effect.suspend(() => closeCode(entry, "expired")),
+        ),
+        lifetime,
+        { startImmediately: true },
+      );
+      return entry.code;
+    });
+
+  const wrongTry = (entry: OpenCode) =>
+    Effect.suspend(() => {
+      entry.wrong += 1;
+      if (openCode !== entry) return Effect.void;
+      return entry.wrong >= TRIES_PER_CODE
+        ? closeCode(entry, "cancelled")
+        : SubscriptionRef.set(codeState, stateOfCode(entry, "open"));
+    });
+
+  /**
+   * Has the peer prove the open short code. A try is spent before the challenge goes out, since
+   * the challenge alone tells the peer whether its guess was right, and comes back only when the
+   * peer proves the code: closing, waiting or reconnecting saves none.
+   */
+  const prove = (peer: Peer, start: string, { session, ask }: Talk) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const entry = openCode;
+      if (entry === undefined || entry.invitation.expiresAt <= now) {
+        return yield* codeRefused(NOT_OPEN);
+      }
+      if (entry.started >= TRIES_PER_CODE) {
+        return yield* codeRefused(
+          "That code has had too many tries. Make a new one in Share there.",
+        );
+      }
+      entry.started += 1;
+      tries = [...tries, now];
+      const ends = { client: peer.key, server: machine, exporter: session };
+      const proof = yield* Effect.gen(function* () {
+        const { state, response } = yield* CodeExchange.challenge(entry.code, start, ends);
+        const answer = yield* ask({ _tag: "Challenge", response }).pipe(
+          Effect.timeout(PROOF_DEADLINE),
+          Effect.flatMap(decodeProof),
+        );
+        return (yield* CodeExchange.proves(state, answer.finish, ends))
+          ? answer
+          : yield* Effect.fail("wrong" as const);
+      }).pipe(
+        Effect.onError(() => wrongTry(entry)),
+        Effect.catch(() => codeRefused("That code doesn't match.")),
+      );
+      tries = tries.toSpliced(tries.indexOf(now), 1);
+      const at = yield* Clock.currentTimeMillis;
+      const { invitation } = entry;
+      if (openCode !== entry || invitation.expiresAt <= at) return yield* codeRefused(NOT_OPEN);
+      if (invitation.kind !== "invite" && invitation.kind !== proof.kind) {
+        entry.started -= 1;
+        return yield* codeRefused(
+          `That code is only for ${invitation.kind === "link" ? "linking a machine" : "pairing a device"}.`,
+        );
+      }
+      yield* consume(invitation);
+      return yield* grant(peer, invitation, proof.name, proof.kind);
+    });
+
   const redeem = (peer: Peer, code: string, name: Device["name"], requestedKind?: DeviceKind) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
@@ -456,7 +597,7 @@ const make = Effect.gen(function* () {
       for (const entry of codes) {
         if (sameSecret(entry.secret, given)) found = entry;
       }
-      if (found !== undefined) codes.delete(found);
+      if (found !== undefined) yield* consume(found);
       if (
         found === undefined ||
         prefix !== PREFIX[found.kind] ||
@@ -470,6 +611,13 @@ const make = Effect.gen(function* () {
       if (found.kind !== "invite" && found.kind !== kind) {
         return yield* Effect.fail(refused("code-invalid"));
       }
+      return yield* grant(peer, found, name, kind);
+    });
+
+  /** Pairs `peer` as `found`, an invitation already consumed, allows. */
+  const grant = (peer: Peer, found: Code, name: Device["name"], kind: DeviceKind) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
       let replaced: DeviceKind | undefined;
       const sameKindUnlessPerson = (current: ReadonlyMap<DeviceId, Device>) => {
         const existing = current.get(peer.key);
@@ -552,7 +700,20 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.scoped, Effect.ensuring(endRequest(id, "withdrawn")));
     });
 
-  const connect: Devices["Service"]["admit"] = (peer, open, waiting) =>
+  const enter = (peer: Peer, open: Entry, talk: Talk | undefined) => {
+    switch (open._tag) {
+      case "Redeem":
+        return redeem(peer, open.code, open.name, open.kind);
+      case "Code":
+        return talk === undefined
+          ? Effect.fail(refused("malformed"))
+          : prove(peer, open.start, talk);
+      default:
+        return Effect.undefined;
+    }
+  };
+
+  const connect: Devices["Service"]["admit"] = (peer, open, waiting, talk) =>
     Effect.gen(function* () {
       if (broken !== undefined) return yield* Effect.fail(refused("unavailable"));
       if (peer.key === `${machine}`) return yield* Effect.fail(refused("self"));
@@ -566,16 +727,15 @@ const make = Effect.gen(function* () {
       }
       if (open._tag === "Request") yield* request(peer, open.name, waiting);
       else yield* reserve(peer.key);
-      const replaced =
-        open._tag === "Redeem" ? yield* redeem(peer, open.code, open.name, open.kind) : undefined;
+      const replaced = yield* enter(peer, open, talk);
       const admitted = yield* register(peer.key, peer.route);
       return replaced === undefined ? admitted : { ...admitted, replaced };
     });
 
-  const admit: Devices["Service"]["admit"] = (peer, open, waiting) =>
+  const admit: Devices["Service"]["admit"] = (peer, open, waiting, talk) =>
     Effect.gen(function* () {
       const scope = yield* Scope.fork(yield* Effect.scope);
-      return yield* connect(peer, open, waiting).pipe(
+      return yield* connect(peer, open, waiting, talk).pipe(
         Scope.provide(scope),
         Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
       );
@@ -694,26 +854,37 @@ const make = Effect.gen(function* () {
           if (code.expiresAt <= now) codes.delete(code);
         }
         const expiresAt = now + CODE_LIFE;
-        const invitationId = isLocalHuman(by) ? crypto.randomUUID() : undefined;
-        codes.add({
-          ...(invitationId === undefined ? {} : { id: invitationId }),
+        const invitation = {
           kind: minted.kind,
           secret: encoder.encode(minted.secret),
           level,
           forDevice,
           expiresAt,
           by,
-        });
+        };
+        const pairing = { code: minted.code, level, expiresAt };
+        if (!isLocalHuman(by)) {
+          codes.add(invitation);
+          return pairing;
+        }
+        const shared = { ...invitation, id: crypto.randomUUID() };
+        codes.add(shared);
+        const shortCode = forDevice === undefined ? yield* openShortCode(shared, now) : undefined;
         return {
-          code: minted.code,
-          level,
-          expiresAt,
-          ...(invitationId === undefined ? {} : { invitationId }),
+          ...pairing,
+          invitationId: shared.id,
+          ...(shortCode === undefined ? {} : { shortCode }),
         };
       }),
-    revokeInvitation: (invitationId, by) =>
+    shortCode: SubscriptionRef.changes(codeState),
+    revokeInvitation: (invitationId, by, options) =>
       Effect.gen(function* () {
         yield* requireLocalHuman(by);
+        if (options?.keepLink === true) {
+          const revoked = openCode?.invitation.id === invitationId;
+          if (revoked) yield* closeCode(openCode, "closed");
+          return { revoked };
+        }
         const now = yield* Clock.currentTimeMillis;
         let revoked = false;
         for (const code of codes) {
@@ -722,7 +893,7 @@ const make = Effect.gen(function* () {
             continue;
           }
           if (code.id === invitationId) {
-            codes.delete(code);
+            yield* consume(code, "closed");
             revoked = true;
           }
         }
@@ -871,6 +1042,7 @@ const make = Effect.gen(function* () {
       devices: no,
       requests: no,
       access: Stream.fromEffect(no),
+      shortCode: Stream.fromEffect(no),
       listen: () => no,
       provideName: () => no,
       pair: () => no,
@@ -894,6 +1066,7 @@ const make = Effect.gen(function* () {
       allows(extension)
         ? {
             ...service,
+            shortCode: Stream.empty,
             pair: ({ level, by, kind, forDevice }) =>
               Effect.gen(function* () {
                 const { code } = yield* mint({
