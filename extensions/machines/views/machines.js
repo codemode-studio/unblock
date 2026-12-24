@@ -327,6 +327,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   let codeKey = null;
   let nearby = null;
   let nearbyKey = null;
+  let blocked;
   let searching;
 
   /** A closed Share stops being found and stops taking its code; the link someone copied lives on. */
@@ -518,6 +519,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       if (!frame.error) {
         const chosen = nearby?.find((found) => keyOf(found) === panel.computer);
         nearby = frame.result.machines;
+        blocked = frame.result.routes.find(({ id }) => id === LOCAL_NETWORK)?.status.message;
         if (chosen && !nearby.some((found) => keyOf(found) === panel.computer)) nearby.push(chosen);
       }
       offerFound();
@@ -1290,7 +1292,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
                 )
               : nearby
                 ? label(
-                    "No computers found. Open Share on the other one, or use its link.",
+                    blocked ?? "No computers found. Open Share on the other one, or use its link.",
                     "hint",
                     { key: "machines-found-none", wrap: true },
                   )

@@ -1,19 +1,24 @@
 import * as NodeOS from "node:os";
 
 import * as KernelClient from "@unblock/client";
-import { LOCAL_NETWORK, type NearbyMachine, type ShortCode } from "@unblock/contracts/machine";
+import {
+  LOCAL_NETWORK,
+  type NearbyMachine,
+  type RouteState,
+  type ShortCode,
+} from "@unblock/contracts/machine";
 import * as CodeExchange from "@unblock/kernel/code-exchange";
 import * as Effect from "effect/Effect";
 import multicast, { type ResponsePacket } from "multicast-dns";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, type TestContext } from "vite-plus/test";
 
 import * as LocalNetwork from "../../../extensions/machines/src/local-network.ts";
 import { invoke, startKernel, status } from "./machines-kernel.ts";
 import { hostile, type Kernel, link, listening, share, WRONG } from "./short-codes.ts";
 
 const SLOW = { timeout: 60_000 };
-const nearby = async (kernel: Kernel, port: number, caller?: object) => {
-  const { machines } = (await kernel.run(
+const search = async (kernel: Kernel, caller?: object) =>
+  (await kernel.run(
     Effect.flatMap(KernelClient.KernelClient, (client) =>
       client["command.invoke"]({
         id: "machines.nearby",
@@ -21,11 +26,30 @@ const nearby = async (kernel: Kernel, port: number, caller?: object) => {
         ...(caller === undefined ? {} : { caller }),
       } as never),
     ),
-  )) as { readonly machines: ReadonlyArray<NearbyMachine> };
-  return machines.filter(
+  )) as {
+    readonly machines: ReadonlyArray<NearbyMachine>;
+    readonly routes: ReadonlyArray<RouteState>;
+  };
+
+const nearby = async (kernel: Kernel, port: number, caller?: object) =>
+  (await search(kernel, caller)).machines.filter(
     ({ route, addresses }) =>
       route === LOCAL_NETWORK && addresses.some((url) => new URL(url).port === String(port)),
   );
+
+/**
+ * Skips where macOS keeps this run off the local network until a person allows it, once the
+ * search has said so. Anything else that stops a search fails the test.
+ */
+const needsNetwork = async (kernel: Kernel, context: TestContext) => {
+  const { routes } = await search(kernel);
+  const route = routes.find(({ id }) => id === LOCAL_NETWORK)?.status;
+  const reason = route?._tag === "Unavailable" ? route.reason : undefined;
+  context.skip(
+    process.platform === "darwin" && reason === "no-permission",
+    "macOS keeps this run off the local network",
+  );
+  expect(route).toEqual({ _tag: "Ready", addresses: [] });
 };
 
 const OWN = LocalNetwork.addresses().find(({ family }) => family === "IPv4");
@@ -34,8 +58,9 @@ describe.skipIf(OWN === undefined)("finding a computer on the local network", ()
   it(
     "shows a computer only while its code is open, only to a person, and says nothing that names it",
     SLOW,
-    async () => {
+    async (context) => {
       const [mac, pc] = await Promise.all([listening("mac", "0.0.0.0"), startKernel("pc")]);
+      await needsNetwork(pc, context);
       const port = Number(new URL(mac.url).port);
       const answers: Array<ResponsePacket> = [];
       const listener = multicast({ interface: OWN!.address, bind: "0.0.0.0" });
@@ -89,8 +114,9 @@ describe.skipIf(OWN === undefined)("finding a computer on the local network", ()
   it(
     "takes an answer as a hint: none of its text is shown, and the code is safe with whoever sent it",
     SLOW,
-    async () => {
+    async (context) => {
       const pc = await startKernel("pc");
+      await needsNetwork(pc, context);
       const machine = await hostile(async (line, session) => {
         const { start } = JSON.parse(line) as { readonly start: string };
         const { response } = await Effect.runPromise(

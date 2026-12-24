@@ -255,6 +255,7 @@ const PLIST = `<?xml version="1.0" encoding="UTF-8"?>
   </array>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSLocalNetworkUsageDescription</key><string>Unblock finds and connects to your other computers on this network.</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict>
 </plist>

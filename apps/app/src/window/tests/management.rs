@@ -1113,4 +1113,18 @@ fn set_up_machine_says_when_it_finds_no_computer_and_keeps_what_was_typed() {
     reply(&mut rt, &search, json!({"routes":[],"machines":[]}));
     rt.frame(0.2);
     assert!(rt.find("machines-found-none").is_some() && rt.find("machine-invite").is_some());
+    rt.click("machine-close");
+    rt.frame(0.2);
+    rt.click("machines-add");
+    rt.frame(0.2);
+    let search = next_page_rpc(&rx, "machines.nearby");
+    let why = "macOS isn't letting Unblock use the local network.";
+    reply(
+        &mut rt,
+        &search,
+        json!({"machines":[],"routes":[{"id":"machines.local-network","title":"Local network",
+            "status":{"_tag":"Unavailable","reason":"no-permission","message":why}}]}),
+    );
+    rt.frame(0.2);
+    assert!(shows(&rt, why), "a blocked search is not an empty one");
 }

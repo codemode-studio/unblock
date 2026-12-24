@@ -538,7 +538,7 @@ export default Extension.make({
     }).pipe(
       Effect.scoped,
       Effect.catch((error) =>
-        Effect.logWarning(`Other computers on this network can't find this one: ${error.message}`),
+        Effect.logWarning(`Other computers on this network can't find this one. ${error.message}`),
       ),
     );
 

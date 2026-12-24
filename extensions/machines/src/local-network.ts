@@ -4,7 +4,9 @@ import * as NodeOS from "node:os";
 
 import type { MulticastDNS, ResponsePacket } from "multicast-dns";
 import * as Effect from "effect/Effect";
+import * as FiberSet from "effect/FiberSet";
 import * as Result from "effect/Result";
+import type * as Scope from "effect/Scope";
 
 import * as Route from "./route.ts";
 
@@ -85,6 +87,19 @@ const open = (networks: ReturnType<typeof addresses>) =>
       : sockets;
   });
 
+/** What stopped a packet or a socket. macOS says no route while a person hasn't let the app in. */
+const problemOf = (error: Error & { readonly code?: string }) =>
+  process.platform === "darwin" && (error.code === "EHOSTUNREACH" || error.code === "EPERM")
+    ? new Route.RouteUnavailable({
+        reason: "no-permission",
+        message:
+          "macOS isn't letting Unblock use the local network. Allow it in System Settings, under Privacy & Security, Local Network.",
+      })
+    : new Route.RouteUnavailable({
+        reason: "other",
+        message: `Unblock can't use the local network: ${error.message}`,
+      });
+
 const textOf = (data: unknown) =>
   (Array.isArray(data) ? data : [data]).map((part) =>
     Buffer.isBuffer(part) ? part.toString("utf8") : String(part),
@@ -119,6 +134,7 @@ export const make = Effect.sync(() => {
         Effect.sync(() => own.add(label)),
         () => Effect.sync(() => own.delete(label)),
       );
+      const run = yield* FiberSet.makeRuntime<Scope.Scope>();
       const sockets = yield* open(addresses().filter(({ address }) => hosts.includes(address)));
       for (const { mdns, near } of sockets) {
         let answeredAt = 0;
@@ -127,13 +143,19 @@ export const make = Effect.sync(() => {
           if (!near(address) || now - answeredAt < ANSWER_EVERY_MS) return;
           if (!questions?.some(({ name }) => name.toLowerCase() === SERVICE)) return;
           answeredAt = now;
-          mdns.respond({
-            answers: [{ name: SERVICE, type: "PTR", ttl: 10, data: label }],
-            additionals: [
-              { name: label, type: "SRV", ttl: 10, data: { port, target: label } },
-              { name: label, type: "TXT", ttl: 10, data: [`os=${OS}`] },
-            ],
-          });
+          mdns.respond(
+            {
+              answers: [{ name: SERVICE, type: "PTR", ttl: 10, data: label }],
+              additionals: [
+                { name: label, type: "SRV", ttl: 10, data: { port, target: label } },
+                { name: label, type: "TXT", ttl: 10, data: [`os=${OS}`] },
+              ],
+            },
+            undefined,
+            (error) => {
+              if (error) run(Effect.logWarning(problemOf(error).message));
+            },
+          );
         });
       }
     });
@@ -151,24 +173,27 @@ export const make = Effect.sync(() => {
         }
       });
     }
-    const ask = Effect.sync(() => {
-      for (const { mdns } of sockets) mdns.query(SERVICE, "PTR");
+    /** Asks on every network, and fails only when none takes the question. */
+    const ask = Effect.gen(function* () {
+      const asked = yield* Effect.forEach(sockets, ({ mdns }) =>
+        Effect.result(
+          Effect.callback<void, Error>((resume) =>
+            mdns.query(SERVICE, "PTR", undefined, (error) =>
+              resume(error ? Effect.fail(error) : Effect.void),
+            ),
+          ),
+        ),
+      );
+      const failed = asked.find(Result.isFailure);
+      if (failed !== undefined && asked.every(Result.isFailure))
+        return yield* Effect.fail(failed.failure);
     });
     yield* ask;
     yield* Effect.sleep(ASK_AGAIN);
     yield* ask;
     yield* Effect.sleep(SEARCH_TIME);
     return [...found.values()];
-  }).pipe(
-    Effect.scoped,
-    Effect.mapError(
-      (error) =>
-        new Route.RouteUnavailable({
-          reason: "other",
-          message: `Unblock can't look for computers on the local network: ${error.message}`,
-        }),
-    ),
-  );
+  }).pipe(Effect.scoped, Effect.mapError(problemOf));
 
   return { announce, discover };
 });
