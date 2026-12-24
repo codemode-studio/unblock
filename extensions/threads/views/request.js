@@ -378,6 +378,7 @@ function question(item, respond, store, runtime) {
   ].filter(Boolean);
   return {
     fieldId,
+    size: asked.options.some((option) => option.preview) ? draft.selected.join() : "",
     showField,
     transientField,
     initialField: transientField ? draft.custom : undefined,
@@ -392,7 +393,6 @@ function question(item, respond, store, runtime) {
         ? col(
             {
               key: "choices",
-              w: "full",
               role: multi ? "group" : "radiogroup",
               label: asked.header,
               ml: -10,

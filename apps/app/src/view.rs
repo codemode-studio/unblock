@@ -61,6 +61,21 @@ struct Drawing {
 }
 
 const FOLD_SPRING: Spring = Spring::new(0.19, 0.);
+const SWAP_SPRING: Spring = Spring::new(0.22, 0.);
+const SWAP_SETTLED: f64 = 0.5;
+const SWAP_MIN_HEIGHT: f32 = 160.;
+
+/// The height a `swap` last measured, and what it was showing then.
+struct SwapState {
+    height: rune::Live<f32>,
+    fade: rune::Live<f32>,
+    state: String,
+    size: Option<String>,
+    resizing: Rc<Cell<bool>>,
+    until: Rc<Cell<f64>>,
+    fits_window: bool,
+    mounted: Weak<()>,
+}
 
 struct Entrance {
     id: f64,
@@ -77,6 +92,7 @@ pub(crate) struct Motion {
     scroll_max: RefCell<HashMap<String, Rc<Cell<f32>>>>,
     scroll_returning: RefCell<HashMap<String, Rc<Cell<Option<f32>>>>>,
     widths: RefCell<HashMap<String, rune::Live<f32>>>,
+    swaps: RefCell<HashMap<String, SwapState>>,
     height: Cell<f32>,
     now: Cell<f64>,
     epoch: std::cell::OnceCell<f64>,
@@ -365,9 +381,7 @@ struct ListState {
     known: Rc<HashMap<String, f32>>,
     offset: Rc<Cell<f32>>,
     at_bottom: Rc<Cell<bool>>,
-    footer_rect: rune::Live<[f32; 4]>,
-    footer_h: Rc<Cell<f32>>,
-    footer_reserve: Rc<rune::RetainedRegion>,
+    footer_h: rune::Live<f32>,
     revealing: bool,
     count: usize,
     key: JsFn,
@@ -444,7 +458,15 @@ impl Motion {
     }
 
     pub fn set_viewport(&self, height: f32, reduced: bool) {
-        self.height.set(height);
+        if self.height.replace(height) != height
+            && self
+                .swaps
+                .borrow()
+                .values()
+                .any(|swap| swap.fits_window && swap.mounted.strong_count() > 0)
+        {
+            self.invalidate();
+        }
         self.reduced.set(reduced);
     }
 
@@ -587,18 +609,10 @@ impl Motion {
                 (heights, known)
             }
         };
-        let footer_rect = previous
-            .as_ref()
-            .map(|s| s.footer_rect.clone())
-            .unwrap_or_else(|| rune::Live::new([0.; 4]));
         let footer_h = previous
             .as_ref()
             .map(|s| s.footer_h.clone())
-            .unwrap_or_else(|| Rc::new(Cell::new(102.)));
-        let footer_reserve = previous
-            .as_ref()
-            .map(|s| s.footer_reserve.clone())
-            .unwrap_or_else(|| Rc::new(rune::RetainedRegion::new()));
+            .unwrap_or_else(|| rune::Live::new(102.));
         let mut reveal = None;
         if !switching
             && !self.reduced.get()
@@ -624,9 +638,7 @@ impl Motion {
                 known,
                 offset,
                 at_bottom,
-                footer_rect,
                 footer_h,
-                footer_reserve,
                 revealing: ctx
                     .obj_get_str(list, "scrollToIndex")
                     .and_then(|v| v.as_f64())
@@ -775,25 +787,12 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
                 if state.revealing {
                     viewport = viewport.scroll_margin(reserve_h);
                 }
+                footer_reserve_el = Some(rune::el().w_full().live_height(&state.footer_h));
                 let footer_h = state.footer_h.clone();
-                let reserve_read = state.footer_h.clone();
-                let reserve_token = state.footer_reserve.token();
-                footer_reserve_el = Some(
-                    rune::col()
-                        .w_full()
-                        .retained(&state.footer_reserve, move |_: &Window, _| {
-                            rune::el().w_full().h(reserve_read.get())
-                        }),
-                );
-                footer = Some(node.drawn_rect_into(&state.footer_rect).on_layout_tx(
-                    move |_: &mut Window, rect, tx| {
-                        if (rect[3] - footer_h.get()).abs() > 0.5 {
-                            footer_h.set(rect[3]);
-                            tx.invalidate_region(reserve_token.clone());
-                        }
-                        tx.live_only();
-                    },
-                ));
+                footer = Some(node.on_layout_tx(move |_: &mut Window, [_, _, _, h], tx| {
+                    footer_h.set(h);
+                    tx.live_only();
+                }));
             }
             let offset = state.offset.clone();
             let at_bottom = state.at_bottom.clone();
@@ -1252,10 +1251,12 @@ fn fade_scroll() -> HostNode {
             .map_err(|_| "Expected one column")?;
         let fade = args.number("fade").unwrap_or(20.) as f32;
         Ok(content
-            .scroll(rune::ScrollSpec { stick_bottom: true })
+            .scroll(rune::ScrollSpec {
+                stick_bottom: !args.flag("fromTop"),
+            })
             .scroll_fade(rune::ScrollFade::feather(fade)))
     })
-    .props(|p| p == "fade")
+    .props(|p| matches!(p, "fade" | "fromTop"))
 }
 
 fn scroll_origin() -> HostNode {
@@ -1693,6 +1694,96 @@ fn slide_width(motion: Rc<Motion>) -> HostNode {
         Ok(child.live_width(live.smooth(Spring::new(0.3, 0.)).rest_within(0.01)))
     })
     .props(|p| matches!(p, "id" | "width" | "instant"))
+}
+
+/// A box that shows one state at a time and eases its height from the bottom edge up. What a new
+/// `state` brings fades in and what it replaces leaves at once, so two states never show together.
+/// With a `size`, only a new `state` or `size` eases and any other change of height, such as a line
+/// typed, lands at once. With `room`, it stays that much shorter than the window and its contents
+/// must scroll.
+fn swap(motion: Rc<Motion>) -> HostNode {
+    HostNode::new("swap", move |args| {
+        let children = std::mem::take(&mut args.children);
+        let id = args.string("id").ok_or("Missing swap id")?.to_owned();
+        let state = args.string("state").unwrap_or_default().to_owned();
+        let size = args.string("size").map(str::to_owned);
+        let always = size.is_none();
+        let reduced = args.reduced_motion();
+        let now = motion.now.get();
+        let mut swaps = motion.swaps.borrow_mut();
+        let previous = swaps
+            .remove(&id)
+            .and_then(|swap| Some((swap.mounted.upgrade()?, swap)));
+        let (mounted, mut swap) = match previous {
+            Some((mounted, mut swap)) => {
+                let entered = swap.state != state;
+                if !reduced && (entered || always || swap.size != size) {
+                    swap.resizing.set(true);
+                    swap.until.set(now + SWAP_SETTLED);
+                }
+                if !reduced && entered {
+                    swap.fade = rune::Live::new(0.);
+                }
+                (mounted, swap)
+            }
+            None => {
+                let mounted = Arc::new(());
+                let swap = SwapState {
+                    height: rune::Live::new(0.),
+                    fade: rune::Live::new(1.),
+                    state: String::new(),
+                    size: None,
+                    resizing: Rc::default(),
+                    until: Rc::default(),
+                    fits_window: false,
+                    mounted: Arc::downgrade(&mounted),
+                };
+                (mounted, swap)
+            }
+        };
+        swap.state.clone_from(&state);
+        swap.size = size;
+        let room = args.number("room").map(|room| room as f32);
+        swap.fits_window = room.is_some();
+        let height = swap.height.clone();
+        let resizing = swap.resizing.clone();
+        let fade = swap.fade.clone();
+        let content = rune::col()
+            .key(format!("swap-{state}"))
+            .w_full()
+            .transition(Transition::none())
+            .live_opacity(swap.fade.smooth(SWAP_SPRING))
+            .children(children.into_iter().map(El::instant_changes))
+            .on_layout_tx(move |_: &mut Window, [_, _, _, h], tx| {
+                if resizing.replace(always && resizing.get()) {
+                    height.set(h);
+                } else {
+                    height.snap(h);
+                }
+                fade.set(1.);
+                tx.live_only();
+            });
+        let content = match room {
+            Some(room) => content.max_h((motion.height.get() - room).max(SWAP_MIN_HEIGHT)),
+            None => content,
+        };
+        let frame = rune::col()
+            .w_full()
+            .justify_end()
+            .instant_changes()
+            .data(mounted)
+            .child(content);
+        let frame = if !reduced && now < swap.until.get() {
+            frame
+                .live_height(swap.height.smooth(SWAP_SPRING))
+                .clip_rounded(0.)
+        } else {
+            frame
+        };
+        swaps.insert(id, swap);
+        Ok(frame)
+    })
+    .props(|p| matches!(p, "id" | "state" | "size" | "room"))
 }
 
 fn hide_on_hover() -> HostNode {
@@ -3714,6 +3805,7 @@ impl View {
             .node(image())
             .node(scroll_to_bottom(animations.clone()))
             .node(slide_width(animations.clone()))
+            .node(swap(animations.clone()))
             .node(hide_on_hover())
             .node(after_frame())
             .node(text_field(
