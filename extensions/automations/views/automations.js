@@ -1144,7 +1144,7 @@ module.exports = function createPage({
   function detail(chrome, automation, onePane) {
     const entry = form(automation.id);
     const busy = !!entry.saving || !ctx.connected;
-    const shown = [
+    const head = [
       detailHeader(automation, entry, onePane),
       row({ shrink: false }, [
         segments(
@@ -1165,6 +1165,7 @@ module.exports = function createPage({
       feedback("automation-runs-error", history.error(), { dismiss: history.dismiss }),
     ];
     return col({ key: "automation-detail", grow: 1, minW: 0, h: "full" }, [
+      col({ key: "automation-head", w: "full", px: 24, pt: 20, gap: 20, shrink: false }, head),
       col(
         {
           key: "automation-" + tab + "-" + automation.id,
@@ -1178,7 +1179,6 @@ module.exports = function createPage({
           scrollY: true,
         },
         [
-          ...shown,
           ...(tab === "runs"
             ? [
                 history.render({

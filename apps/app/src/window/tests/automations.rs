@@ -602,3 +602,34 @@ fn events_have_a_limit_to_set_and_say_why_they_wait_or_started_nothing() {
         "An automation's own run caused this, so it started nothing."
     ));
 }
+
+#[test]
+fn a_press_on_runs_lands_when_the_run_fails_while_the_automation_opens() {
+    let (mut rt, rx) = live_header();
+    let going = run("r", json!({"status": "running", "finishedAt": null}));
+    let failed = run("r", json!({"status": "failed", "error": "Tests failed"}));
+    let stream = open(
+        &mut rt,
+        &rx,
+        json!([
+            automation("a", "Nightly", json!({"createdAt": 1})),
+            automation("b", "Weekly", json!({"createdAt": 2, "lastRun": going}))
+        ]),
+    );
+    settle(&mut rt);
+    rt.click("b");
+    let (x, y) = rt.find("automation-tab-runs").unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"_tag": "Put", "document":
+            automation("b", "Weekly", json!({"createdAt": 2, "lastRun": failed}))}),
+    );
+    settle(&mut rt);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert_eq!(element(&rt, "automation-title").text.as_deref(), Some("Weekly"));
+    assert!(rt.find("automation-runs-b").is_some());
+}
