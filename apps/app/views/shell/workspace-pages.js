@@ -1926,6 +1926,7 @@ function receive(frame) {
     return true;
   }
   if (paletteView.receive(frame)) return true;
+  if (extensionViews.heard(frame)) return { sameStructure: true };
   if (extensionViews.receive(frame)) return pageChanged(currentPage);
   if (frame.id === setupCheck) {
     setupCheck = null;
@@ -3414,7 +3415,10 @@ module.exports = {
     ),
   receive,
   disconnect,
-  drain: () => outgoing.splice(0),
+  drain() {
+    extensionViews.report();
+    return outgoing.splice(0);
+  },
   viewPages: () => extensionViews.list("page").map((view) => ({ ...view, page: VIEW + view.id })),
   viewPanels: () =>
     viewsKey || !ctx.views || !ctx.extensionStates ? null : extensionViews.list("panel"),

@@ -16,12 +16,17 @@ use std::{
 const KEPT: usize = 8;
 const FRAME: Duration = Duration::from_millis(20);
 const MEMORY: usize = 4 * 1024 * 1024;
+const REASON: usize = 1_000;
 
 /// What extension views asked for since the shell last drew, and a count that moves when one of
 /// them ran, since the shell's own script did not.
 #[derive(Default)]
 pub(crate) struct ExtensionViews {
     asked: RefCell<Vec<Data>>,
+    /// The revision of each view that last failed to draw, by id.
+    failing: RefCell<HashMap<String, String>>,
+    /// Each view that began or stopped failing and has not been reported.
+    news: RefCell<Vec<Data>>,
     revision: Cell<u64>,
 }
 
@@ -43,6 +48,35 @@ impl ExtensionViews {
             Ok(Data::List(views.asked.take()).to_val(ctx))
         });
         host.register_module("@unblock/extensionCalls", take);
+        let views = self.clone();
+        let take = host.ctx().new_local_fn("extensionFailures", move |ctx, _| {
+            Ok(match views.news.take() {
+                news if news.is_empty() => Val::UNDEFINED,
+                news => Data::List(news).to_val(ctx),
+            })
+        });
+        host.register_module("@unblock/extensionFailures", take);
+    }
+
+    /// Keeps a view's first failure at a revision, and that it drew again after one.
+    fn note(&self, id: &str, revision: &str, failure: Option<&str>) {
+        let mut failing = self.failing.borrow_mut();
+        let changed = match failure {
+            Some(_) if failing.get(id).is_some_and(|known| known == revision) => false,
+            Some(_) => {
+                failing.insert(id.to_owned(), revision.to_owned());
+                true
+            }
+            None => failing.remove(id).is_some(),
+        };
+        if changed {
+            let reason = failure.map(|text| Data::String(text.chars().take(REASON).collect()));
+            self.news.borrow_mut().push(Data::Map(BTreeMap::from([
+                ("view".to_owned(), Data::String(id.to_owned())),
+                ("revision".to_owned(), Data::String(revision.to_owned())),
+                ("error".to_owned(), reason.unwrap_or_default()),
+            ])));
+        }
     }
 
     fn load(self: &Rc<Self>, id: &str, source: &str) -> Drawn {
@@ -133,12 +167,17 @@ pub(crate) fn node(views: Rc<ExtensionViews>) -> HostNode {
                     script.try_render_fn::<Window>(args.dark(), &render, &[input])
                 })
                 .map_err(|error| error.message),
-        };
+        }
+        .map_err(|message| match args.string("file") {
+            Some(file) => message.replace(ENTRY, file),
+            None => message,
+        });
+        if let Some(revision) = args.string("revision") {
+            views.note(&drawn.id, revision, result.as_ref().err().map(String::as_str));
+        }
         Ok(match result {
             Ok(Some(shown)) => shown,
             Err(message) if args.flag("explain") => {
-                let file = args.string("file").unwrap_or("the view");
-                let message = message.replace(ENTRY, file);
                 let color = args.palette("status-danger").unwrap_or_default();
                 rune::col().w_full().gap(4.).children([
                     fallback,
@@ -151,5 +190,5 @@ pub(crate) fn node(views: Rc<ExtensionViews>) -> HostNode {
             _ => fallback,
         })
     })
-    .props(|key| matches!(key, "id" | "source" | "input" | "explain" | "file"))
+    .props(|key| matches!(key, "id" | "source" | "revision" | "input" | "explain" | "file"))
 }

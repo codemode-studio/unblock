@@ -1059,15 +1059,26 @@ await verify(async (socket) => {
       assert.ok(
         (await call("tree")).tree.elements.some((e) => e.key === "composer-" + loose.threadId),
       );
+      const broken = await run("extensions.check", { id: "standup" });
+      assert.ok(
+        broken.problems.some(
+          (problem) =>
+            problem.file.endsWith("views/board.js") &&
+            problem.line === 1 &&
+            problem.message.includes("nope"),
+        ),
+        JSON.stringify(broken),
+      );
       writeFileSync(join(board, "views", "board.js"), standupView);
       declareBoard("0.1.2");
       await gone("extension-view-failed");
+      assert.deepEqual((await run("extensions.check", { id: "standup" })).problems, []);
       await run("extensions.setEnabled", { id: "standup", enabled: false });
       await gone("panel-tab-view:standup.panel");
       await gone("view:standup.page");
       await capture("extension-view-gone");
       passed(
-        "An extension's page and panel drew its stream, survived a broken view and left with it",
+        "An extension's page and panel drew its stream, told a broken view to extensions.check and left with it",
       );
 
       await tap("spaces");

@@ -53,7 +53,7 @@ impl Boards {
 
     fn views(source: &str) -> Value {
         json!({"views":[
-            {"id":"board.page","extensionId":"board","slot":"page","entry":"views/board.js","title":"Team board","icon":"grid","stream":"board.notes","source":source},
+            {"id":"board.page","extensionId":"board","slot":"page","entry":"views/board.js","title":"Team board","icon":"grid","stream":"board.notes","source":source,"revision":"r1"},
             {"id":"board.panel","extensionId":"board","slot":"panel","title":"Board tab","icon":"grid","source":source}
         ]})
     }
@@ -115,8 +115,22 @@ fn an_extension_page_draws_its_stream_acts_through_its_commands_and_leaves_with_
             .is_some_and(|t| t.contains("no board today") && t.contains("views/board.js:"))
     }));
     assert!(boards.rt.find("t").is_some() && boards.rt.find("spaces").is_some());
+    let told = next_page_rpc(&boards.rx, "extensions.reportView");
+    assert_eq!(told["params"]["input"]["view"], "board.page");
+    let why = told["params"]["input"]["error"].as_str().unwrap();
+    assert!(why.contains("no board today") && why.contains("views/board.js:"));
+    assert_eq!(told["params"]["input"]["revision"], "r1");
+    reply(&mut boards.rt, &told, json!({}));
+    for _ in 0..3 {
+        deliver(&mut boards.rt, &stream_id, json!({"broken":true}));
+        boards.rt.frame(0.1);
+    }
+    assert!(boards.rx.try_recv().is_err(), "a failure is told once");
     deliver(&mut boards.rt, &stream_id, json!({"notes":4}));
     boards.rt.frame(0.2);
+    let told = next_page_rpc(&boards.rx, "extensions.reportView");
+    assert_eq!(told["params"]["input"], json!({"view":"board.page","revision":"r1","error":null}));
+    reply(&mut boards.rt, &told, json!({}));
     assert!(boards.shows("Notes 4") && boards.rt.find("extension-view-failed").is_none());
 
     receive(

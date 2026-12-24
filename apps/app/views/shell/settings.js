@@ -1510,7 +1510,10 @@ module.exports = function createView({
     if (!asset) return fallback;
     return ui.extensionView(
       {
+        id: asset.id,
         source: asset.source,
+        revision: asset.revision,
+        file: asset.entry,
         input: {
           id: descriptor.id,
           title: descriptor.title,

@@ -24,6 +24,8 @@ export type ViewExtensionSurface = typeof ViewExtensionSurface.Type;
 export const ViewExtensionView = Schema.Struct({
   id: Schema.optionalKey(Schema.String),
   source: Schema.String,
+  /** What `extensions.views` gave this source, so a failure is reported against it. */
+  revision: Schema.optionalKey(Schema.String),
   explain: Schema.optionalKey(Schema.Boolean),
   file: Schema.optionalKey(Schema.String),
   input: Schema.Union([

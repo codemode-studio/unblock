@@ -1,3 +1,4 @@
+import * as NodeCrypto from "node:crypto";
 import * as NodeURL from "node:url";
 
 import { Caller } from "@unblock/contracts/caller";
@@ -65,6 +66,7 @@ const GUIDE = NodeURL.fileURLToPath(
   new URL("../../../docs/writing-an-extension.md", import.meta.url),
 );
 const REMOVED_KEPT = 20;
+const REASON_CHARS = 1_000;
 const UPDATE_EVERY = "6 hours";
 
 const AutoUpdate = Setting.make("extensions.autoUpdate", {
@@ -114,7 +116,9 @@ const Views = Command.make("extensions.views", {
   access: "read",
   expose: ["cli"],
   input: Schema.Struct({}),
-  output: Schema.Struct({ views: Schema.Array(ExtensionViewSource) }),
+  output: Schema.Struct({
+    views: Schema.Array(Schema.Struct({ ...ExtensionViewSource.fields, revision: Schema.String })),
+  }),
 });
 
 const Import = Command.make("extensions.import", {
@@ -168,6 +172,18 @@ const Check = Command.make("extensions.check", {
   expose,
   input: OneExtension,
   output: Schema.Struct({ id: ExtensionId, path: Schema.String, problems: Schema.Array(Problem) }),
+});
+
+const ReportView = Command.make("extensions.reportView", {
+  title: "Report how a view draws",
+  access: "admin",
+  expose: ["cli"],
+  input: Schema.Struct({
+    view: Schema.String,
+    revision: Schema.String,
+    error: Schema.NullOr(Schema.String),
+  }),
+  output: Schema.Struct({}),
 });
 
 const Diff = Command.make("extensions.diff", {
@@ -346,6 +362,42 @@ export default Extension.make({
         return yield* failure(`No extension named ${id} in the space's extension folder.`);
       });
 
+    const started = NodeCrypto.randomUUID();
+    /** The views running now. A revision changes when its extension reloads. */
+    const currentViews = Effect.gen(function* () {
+      const generations = new Map(
+        (yield* extensions.list).map((each) => [each.id, each.generation]),
+      );
+      return (yield* extensions.views)
+        .map((view) => ({
+          ...view,
+          revision: NodeCrypto.createHash("sha256")
+            .update(`${started}:${generations.get(view.extensionId)}:${view.source}`)
+            .digest("base64url")
+            .slice(0, 16),
+        }))
+        .toSorted((a, b) => a.id.localeCompare(b.id));
+    });
+    const failures = new Map<string, { readonly revision: string; readonly error: string }>();
+
+    /** What `check` finds, and why the views running now fail to draw where the app shows them. */
+    const problemsOf = Effect.fnUntraced(function* (id: string, root: string) {
+      const problems = yield* check(id, root);
+      for (const { id: view, extensionId, entry, revision } of yield* currentViews) {
+        const found = failures.get(view);
+        if (extensionId !== id || found?.revision !== revision) continue;
+        const file = path.join(root, entry);
+        if (problems.some((problem) => problem.file === file)) continue;
+        const line = Number.parseInt(found.error.split(`${entry}:`)[1] ?? "", 10);
+        problems.push({
+          file,
+          ...(Number.isSafeInteger(line) && line > 0 ? { line } : {}),
+          message: `${view} fails to draw: ${found.error}`,
+        });
+      }
+      return problems;
+    });
+
     const kindOf = (file: string) =>
       fs.lstat(file).pipe(
         Effect.map((info) => info.type),
@@ -458,9 +510,7 @@ export default Extension.make({
     yield* Command.handle(Views, (_, caller) =>
       Effect.andThen(
         requireLocalPerson(caller, "read extension views"),
-        Effect.map(extensions.views, (views) => ({
-          views: views.toSorted((a, b) => a.id.localeCompare(b.id)),
-        })),
+        Effect.map(currentViews, (views) => ({ views })),
       ),
     );
 
@@ -560,8 +610,19 @@ export default Extension.make({
     yield* Command.handle(Check, ({ id }) =>
       Effect.gen(function* () {
         const root = yield* folderOf(id);
-        return { id, path: root, problems: yield* check(id, root) };
+        return { id, path: root, problems: yield* problemsOf(id, root) };
       }).pipe(Effect.mapError(asFailure)),
+    );
+
+    yield* Command.handle(ReportView, ({ view, revision, error }, caller) =>
+      Effect.gen(function* () {
+        yield* requireLocalPerson(caller, "report how a view draws");
+        const current = (yield* currentViews).find((each) => each.id === view);
+        if (current?.revision !== revision) return {};
+        if (error === null) failures.delete(view);
+        else failures.set(view, { revision, error: error.slice(0, REASON_CHARS) });
+        return {};
+      }),
     );
 
     yield* Command.handle(Diff, ({ change }) =>
@@ -576,7 +637,7 @@ export default Extension.make({
         Effect.gen(function* () {
           const root = path.join(space, id);
           if (yield* fs.exists(root)) {
-            const problems = yield* check(id, root);
+            const problems = yield* problemsOf(id, root);
             if (problems.length > 0) {
               const list = problems.map(
                 (problem) =>
@@ -669,6 +730,8 @@ export default Extension.make({
               ),
             );
             yield* prune;
+            for (const view of failures.keys())
+              if (view.startsWith(`${id}.`)) failures.delete(view);
             return change;
           }),
         ),

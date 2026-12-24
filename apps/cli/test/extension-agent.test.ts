@@ -35,6 +35,13 @@ type ChangeEvent =
   | { readonly _tag: "Put"; readonly document: Change }
   | { readonly _tag: "Deleted"; readonly key: string };
 
+const manifest = (version: string) =>
+  JSON.stringify({
+    name: "Greet",
+    version,
+    views: [{ id: "greet.panel", entry: "views/panel.js" }],
+  });
+
 /** What `extensions.changes` sends about the changes threads made, one at a time. */
 const threadChanges = Effect.gen(function* () {
   const client = yield* KernelClient.KernelClient;
@@ -81,14 +88,7 @@ it(
               "views/panel.js",
               "module.exports = {\n  render( { return null; },\n};\n",
             );
-            write(
-              "extension.json",
-              JSON.stringify({
-                name: "Greet",
-                version: "0.2.0",
-                views: [{ id: "greet.panel", entry: "views/panel.js" }],
-              }),
-            );
+            write("extension.json", manifest("0.2.0"));
             yield* waitForExtension((all) => all.get("greet")?.version === "0.2.0");
 
             const line = crashing.split("\n").findIndex((text) => text.includes("throw")) + 1;
@@ -106,6 +106,35 @@ it(
 
             write("views/panel.js", "module.exports = { render: () => null };\n");
             write("src/index.ts", working);
+            write("extension.json", manifest("0.3.0"));
+            yield* waitForExtension((all) => all.get("greet")?.version === "0.3.0");
+            const revision = Effect.map(
+              invoke<{ views: ReadonlyArray<{ id: string; revision: string }> }>(
+                "extensions.views",
+                {},
+              ),
+              ({ views }) => views.find(({ id }) => id === "greet.panel")?.revision,
+            );
+            const report = {
+              view: "greet.panel",
+              revision: yield* revision,
+              error: "Error: no greeting to show\n    at render (views/panel.js:1:33)",
+            };
+            expect(yield* why(as("extensions.reportView", report))).toContain(
+              "not available to agents",
+            );
+            yield* invoke("extensions.reportView", report);
+            const failing = yield* as<{ problems: ReadonlyArray<Problem> }>("extensions.check", {
+              id: "greet",
+            });
+            expect(failing.problems).toEqual([
+              { file: view, line: 1, message: expect.stringContaining("no greeting to show") },
+            ]);
+            expect(yield* why(as("extensions.commit", { id: "greet" }))).toContain("panel.js:1");
+            write("extension.json", manifest("0.4.0"));
+            yield* waitForExtension((all) => all.get("greet")?.version === "0.4.0");
+            expect(yield* revision).not.toBe(report.revision);
+            yield* invoke("extensions.reportView", report);
             const change = yield* as<Change>("extensions.commit", { id: "greet" });
             for (const id of ["extensions.keep", "extensions.undo"]) {
               expect(yield* why(as(id, { change: change.id }))).toContain("Ask the person");

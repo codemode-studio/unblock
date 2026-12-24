@@ -1,4 +1,5 @@
 const takeCalls = require("@unblock/extensionCalls");
+const takeFailures = require("@unblock/extensionFailures");
 const rpc = require("./rpc");
 const {
   button,
@@ -39,6 +40,7 @@ module.exports = function createExtensionViews({ ctx, invoke, subscribe, unsubsc
   const shown = new Map();
   const pending = new Map();
   const errors = new Map();
+  const reports = new Set();
   let drawn = new Set();
 
   function list(slot) {
@@ -92,6 +94,18 @@ module.exports = function createExtensionViews({ ctx, invoke, subscribe, unsubsc
     }
   }
 
+  /** Tells the kernel which views began or stopped failing to draw, for the agents building them. */
+  function report() {
+    if (!ctx.connected) return;
+    for (const { view, revision, error } of takeFailures() ?? [])
+      reports.add(invoke("extensions.reportView", { view, revision, error: error ?? null }));
+  }
+
+  /** Whether `frame` only answers a report, which changes nothing on screen. */
+  function heard(frame) {
+    return reports.delete(frame.id);
+  }
+
   function receive(frame) {
     if (pending.has(frame.id)) {
       const id = pending.get(frame.id);
@@ -130,11 +144,12 @@ module.exports = function createExtensionViews({ ctx, invoke, subscribe, unsubsc
     }
     for (const id of pending.values()) errors.set(id, lost);
     pending.clear();
+    reports.clear();
   }
 
   function content(view, width, height, thread) {
     const state = follow(view);
-    const { id, title, source } = view;
+    const { id, title, source, revision } = view;
     return col({ key: "extension-view-" + id, w: width, gap: 16, shrink: false }, [
       errors.has(id)
         ? feedback("extension-view-error", errors.get(id), {
@@ -157,6 +172,7 @@ module.exports = function createExtensionViews({ ctx, invoke, subscribe, unsubsc
         {
           id,
           source,
+          revision,
           explain: true,
           file: view.entry,
           input: { id, title, width, height, item: state.item, ...(thread ? { thread } : {}) },
@@ -213,5 +229,5 @@ module.exports = function createExtensionViews({ ctx, invoke, subscribe, unsubsc
     ]);
   }
 
-  return { list, find, begin, settle, receive, reloaded, disconnect, page, panel };
+  return { list, find, begin, settle, report, heard, receive, reloaded, disconnect, page, panel };
 };
