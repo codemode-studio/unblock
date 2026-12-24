@@ -904,10 +904,17 @@ const make = Effect.gen(function* () {
   });
 
   const publish = Effect.fnUntraced(function* (id: ExtensionId, next: Loaded) {
+    const before = loaded.get(id);
     const apart = yield* Effect.orElseSucceed(isFromGit(id, next.status.source), () => false);
-    const isolation = apart ? yield* loader.isolation : undefined;
+    const stillRuns = before?.active !== undefined && before.active.scope === next.active?.scope;
+    const isolation = stillRuns
+      ? before.status.isolation
+      : apart
+        ? yield* loader.isolation
+        : undefined;
+    const { isolation: _before, ...rest } = next.status;
     const status: ExtensionStatus = {
-      ...next.status,
+      ...rest,
       ...(isolation === undefined ? {} : { isolation }),
     };
     loaded.set(id, { ...next, status });

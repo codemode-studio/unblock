@@ -4,6 +4,8 @@ import NodeChildProcess from "node:child_process";
 import NodeFS from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 
+import { TIGHTER } from "./tighter-rules.ts";
+
 const { spawn } = NodeChildProcess;
 const { existsSync } = NodeFS;
 
@@ -18,7 +20,10 @@ const changing = (change) => {
 
 switch (process.env.UNBLOCK_TEST_WITHOUT) {
   case "node":
-    changing((each) => (/^--(?:permission|allow-fs-(?:read|write)=.*)$/s.test(each) ? [] : [each]));
+    changing((each) => {
+      if (each.startsWith("(version 1)")) return [each + TIGHTER];
+      return /^--(?:permission|allow-fs-(?:read|write)=.*)$/s.test(each) ? [] : [each];
+    });
     break;
   case "valid rules":
     changing((each) =>

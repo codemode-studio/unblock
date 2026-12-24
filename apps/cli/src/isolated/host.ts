@@ -220,8 +220,8 @@ const activate = ({ files, real, entry, offered, stopped }: Isolated) =>
         ),
       );
     }
-    const missing = Process.unavailable();
-    if (missing !== undefined) return yield* Effect.fail(new NotRunning(missing));
+    const held = Process.hold();
+    if (held === undefined) return yield* Effect.fail(new NotRunning(Process.unavailable()));
     const registry = yield* Registry;
     const store = yield* Store.Storage;
     const settings = yield* Setting.Settings;
@@ -603,7 +603,7 @@ const activate = ({ files, real, entry, offered, stopped }: Isolated) =>
 
     yield* Effect.acquireRelease(
       Effect.gen(function* () {
-        const mine = Process.start({ files: top, data });
+        const mine = Process.start(held, { files: top, data });
         started = mine;
         const { stdout, stderr } = mine.child;
         if (stdout !== null) yield* Effect.forkIn(read(stdout), io);
@@ -684,8 +684,7 @@ export const isolate = ({
 }: Pick<Isolated, "offered" | "stopped"> & { readonly root: string; readonly entry: string }) =>
   Effect.try({
     try: () => {
-      const missing = Process.unavailable();
-      if (missing !== undefined) throw loadError(missing);
+      if (Process.hold() === undefined) throw loadError(Process.unavailable());
       return { files: readFiles(root), real: NodeFS.realpathSync(root) };
     },
     catch: (error) =>

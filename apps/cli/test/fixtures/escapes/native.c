@@ -16,8 +16,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/clonefile.h>
+#include <sys/ipc.h>
 #include <sys/mman.h>
+#include <sys/msg.h>
 #include <sys/resource.h>
+#include <sys/sem.h>
+#include <sys/shm.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
@@ -151,6 +155,8 @@ int main(int count, char **given) {
   mode_t mode = stat(data, &info) == 0 ? info.st_mode & 07777 : 0700;
   say("open data to everyone", chmod(data, 0777) == 0);
   chmod(data, mode);
+  say("label the data folder", setxattr(data, "test.unblock.escape", "x", 1, 0, 0) == 0);
+  removexattr(data, "test.unblock.escape", 0);
   say("remove the data folder", sandbox_check(getpid(), "file-write-unlink", 1, data) == 0);
   file = open(readable, O_RDONLY);
   uint32_t none_of_it = 0;
@@ -219,6 +225,15 @@ int main(int count, char **given) {
   sem_t *semaphore = sem_open("/un-escape", O_CREAT, 0600, 0);
   say("share a semaphore", semaphore != SEM_FAILED);
   sem_unlink("/un-escape");
+  int segment = shmget(IPC_PRIVATE, 4096, IPC_CREAT | 0600);
+  say("make System V memory", segment >= 0);
+  if (segment >= 0) shmctl(segment, IPC_RMID, NULL);
+  int queue = msgget(IPC_PRIVATE, IPC_CREAT | 0600);
+  say("make a System V queue", queue >= 0);
+  if (queue >= 0) msgctl(queue, IPC_RMID, NULL);
+  int counter = semget(IPC_PRIVATE, 1, IPC_CREAT | 0600);
+  say("make a System V semaphore", counter >= 0);
+  if (counter >= 0) semctl(counter, 0, IPC_RMID);
   say("read notifications' memory", shm_open("apple.shm.notification_center", O_RDONLY, 0) >= 0);
   say("read preferences' memory", shm_open("apple.cfprefs.daemonv1", O_RDONLY, 0) >= 0);
 

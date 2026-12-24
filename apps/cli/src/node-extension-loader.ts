@@ -111,7 +111,7 @@ export const layer = (builtinDirectory: string) =>
     return ExtensionLoader.ExtensionLoader.of({
       isolation: Effect.map(
         Effect.promise(() => import("./isolated/process.ts")),
-        ({ enforcedBy }) => enforcedBy(),
+        ({ hold }) => hold()?.by,
       ),
       load: ({ root, entry, attempt, isolated }) => {
         if (isolated !== undefined) {

@@ -8,6 +8,7 @@ import * as NodeURL from "node:url";
 import { expect, it } from "vite-plus/test";
 
 import { inSeatbelt } from "../src/isolated/seatbelt.ts";
+import { TIGHTER } from "./fixtures/tighter-rules.ts";
 import { withShortFolder } from "./short-folder.ts";
 
 const NATIVE = NodeURL.fileURLToPath(new URL("./fixtures/escapes/native.c", import.meta.url));
@@ -120,10 +121,20 @@ it.runIf(process.platform === "darwin")(
             "service/com.apple.pasteboard.1",
             "service/com.apple.SecurityServer",
             "start a program",
+            "label the data folder",
+            "make System V memory",
+            "make a System V queue",
+            "make a System V semaphore",
           ]),
         );
         const held = reached(
-          inSeatbelt({ node: at("probe"), libraries: [], links: [], reads: [at("code")], data }),
+          inSeatbelt({
+            node: at("probe"),
+            libraries: [],
+            links: [],
+            reads: [at("code")],
+            data,
+          }).map((each) => (each.startsWith("(version 1)") ? each + TIGHTER : each)),
         );
         expect(held).toContain("own data folder");
         expect(held.filter((name) => !KNOWN.includes(name))).toEqual([]);

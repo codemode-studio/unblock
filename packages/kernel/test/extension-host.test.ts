@@ -130,9 +130,10 @@ let lingering:
 let loadedIds: Array<string> = [];
 /** Those the host asked to run apart from the kernel. */
 let isolatedIds: Array<string> = [];
+let heldBy: "system" | "node" = "node";
 
 const loader = Layer.succeed(ExtensionLoader.ExtensionLoader, {
-  isolation: Effect.succeed("node" as const),
+  isolation: Effect.sync(() => heldBy),
   load: ({ root, attempt, isolated }) =>
     Effect.gen(function* () {
       loadedIds.push(NodePath.basename(root));
@@ -1585,6 +1586,40 @@ describe("ExtensionHost", () => {
     );
     expect(loadedIds).toEqual(["mine", "on"]);
     expect(isolatedIds).toEqual(["on"]);
+  });
+
+  it("says what holds the process that runs, not what could hold one by now", async () => {
+    setup();
+    write(space(), "on", "counter");
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const host = yield* ExtensionHost.ExtensionHost;
+        const { setEnabled } = seenHost!;
+        const on = ExtensionId.make("on");
+        const store = (yield* Store.Store).forExtension(ExtensionId.make("extensions"));
+        yield* store.put(SdkExtensions.SOURCES, "on", 1, {});
+        yield* setEnabled(on, false);
+        yield* setEnabled(on, true);
+        const status = Effect.map(host.list, (all) => all.find(({ id }) => id === "on"));
+        expect(yield* status).toMatchObject({ state: "active", isolation: "node" });
+        heldBy = "system";
+        yield* Effect.addFinalizer(() => Effect.sync(() => (heldBy = "node")));
+        const refused = yield* Effect.forkChild(
+          host.watch.pipe(
+            Stream.filter((event) => event._tag === "Updated" && event.status.error !== undefined),
+            Stream.runHead,
+          ),
+          { startImmediately: true },
+        );
+        write(space(), "on", "broken");
+        yield* Fiber.join(refused);
+        expect(yield* status).toMatchObject({ state: "active", isolation: "node" });
+        yield* setEnabled(on, false);
+        write(space(), "on", "counter");
+        yield* setEnabled(on, true);
+        expect(yield* status).toMatchObject({ state: "active", isolation: "system" });
+      }).pipe(Effect.provide(kernel()), Effect.scoped),
+    );
   });
 
   it("tries a version from another folder apart from the kernel, whatever became of the extension meanwhile", async () => {

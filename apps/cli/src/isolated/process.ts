@@ -36,21 +36,21 @@ const bubblewrap = () =>
     .map((folder) => NodePath.join(folder, "bwrap"))
     .find((file) => NodeFS.existsSync(file));
 
-/** The program that puts a process in the system's own sandbox. */
-const systemSandbox = () => {
-  if (process.platform !== "darwin") return bubblewrap();
-  return NodeFS.existsSync(SANDBOX_EXEC) ? SANDBOX_EXEC : undefined;
+/** What holds an isolated extension: the system's own sandbox, started by `program`, or Node alone. */
+export type Hold = { readonly by: "system"; readonly program: string } | { readonly by: "node" };
+
+/** What can hold an isolated extension here, or undefined when nothing does and it can't load. */
+export const hold = (): Hold | undefined => {
+  const program =
+    process.platform === "darwin"
+      ? [SANDBOX_EXEC].find((file) => NodeFS.existsSync(file))
+      : bubblewrap();
+  if (program !== undefined) return { by: "system", program };
+  return holdsAlone() ? { by: "node" } : undefined;
 };
 
-/** What stops an isolated extension here: the system, Node alone, or nothing, and then it can't load. */
-export const enforcedBy = () => {
-  if (systemSandbox() !== undefined) return "system";
-  return holdsAlone() ? "node" : undefined;
-};
-
-/** Why this machine cannot isolate an extension, or undefined when it can. */
+/** Why this machine cannot isolate an extension, when nothing here can hold one. */
 export const unavailable = () => {
-  if (enforcedBy() !== undefined) return undefined;
   const sandbox = process.platform === "darwin" ? SANDBOX_EXEC : "bubblewrap";
   return `An extension added from Git runs in a sandbox, which needs ${sandbox} or Node ${NODE_ALONE.join(".")} or later. This is Node ${process.versions.node}.`;
 };
@@ -143,14 +143,13 @@ const withKernel = (command: ReadonlyArray<string>) => [
  * Starts the process an isolated extension runs in. It reads `files` and
  * Unblock's own code, writes `data`, and has nothing else but its stdio.
  */
-export const start = (folders: { readonly files: string; readonly data: string }) => {
+export const start = (held: Hold, folders: { readonly files: string; readonly data: string }) => {
   const node = NodeFS.realpathSync(process.execPath);
   const env = {
     TZ: Intl.DateTimeFormat().resolvedOptions().timeZone,
     // Node doesn't start when it can't read the OpenSSL settings it was built to look for.
     ...(process.platform === "darwin" ? { OPENSSL_CONF: "/dev/null" } : {}),
   };
-  const sandbox = systemSandbox();
   const command = [
     node,
     "--permission",
@@ -160,10 +159,10 @@ export const start = (folders: { readonly files: string; readonly data: string }
     "--no-warnings",
     CHILD,
   ];
-  const bubblewrapped = sandbox !== undefined && sandbox !== SANDBOX_EXEC;
+  const bubblewrapped = held.by === "system" && held.program !== SANDBOX_EXEC;
   const [program = "", ...args] = bubblewrapped
-    ? [...inBubblewrap(sandbox, node, folders, env), ...command]
-    : withKernel(sandbox === undefined ? command : [...inMacOS(node, folders), ...command]);
+    ? [...inBubblewrap(held.program, node, folders, env), ...command]
+    : withKernel(held.by === "node" ? command : [...inMacOS(node, folders), ...command]);
   const child = NodeChildProcess.spawn(program, args, {
     cwd: folders.files,
     detached: true,
