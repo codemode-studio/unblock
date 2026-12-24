@@ -135,6 +135,7 @@ const loadExtension = (id: string, commands: number) =>
 
 const loader = (commandsEach: number) =>
   Layer.succeed(ExtensionLoader.ExtensionLoader, {
+    isolation: Effect.succeed(undefined),
     load: ({ root }) => {
       const id = path.basename(root);
       return Effect.succeed(id === "bench" ? benchExtension() : loadExtension(id, commandsEach));

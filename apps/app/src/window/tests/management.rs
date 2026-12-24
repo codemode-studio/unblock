@@ -159,7 +159,9 @@ fn management_approves_the_held_update_of_the_extension_it_shows() {
     management_stream(&rx, "extensions.changes");
     let sources = management_stream(&rx, "extensions.sources");
     let entry = |id: &str| json!({"id":id,"name":id,"source":"space","version":"0.1.0","path":format!("/private-sample/{id}"),"state":"active","enabled":true,"canDisable":true});
-    reply(&mut rt, &list, json!([entry("alpha"), entry("beta")]));
+    let mut held = entry("beta");
+    held["isolation"] = json!("node");
+    reply(&mut rt, &list, json!([entry("alpha"), held]));
     let mut beta = json!({"extension":"beta","url":"https://example.com/donnes/beta.git","protocol":"https","ref":{"kind":"branch","name":"main"},"commit":"one","tree":"t","checkedAt":"2026-01-01T12:00:00Z","held":{"commit":"two","version":"0.2.0","rewritten":true,"capabilities":["secrets"]}});
     deliver(
         &mut rt,
@@ -175,7 +177,7 @@ fn management_approves_the_held_update_of_the_extension_it_shows() {
         "0.2.0 needs your approval",
         "The history of main was rewritten",
         "Wants to read its saved secrets",
-        "No network, programs or other files",
+        "No network, programs or other files. Only Node blocks them, which hostile code may get past.",
     ] {
         assert!(shows(&rt, text), "{text}");
     }

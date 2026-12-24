@@ -3,6 +3,8 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
+import { inSeatbelt, type Reach, SANDBOX_EXEC } from "./seatbelt.ts";
+
 const APP = NodeFS.realpathSync(NodeURL.fileURLToPath(new URL("../../../..", import.meta.url)));
 const CHILD = NodePath.join(APP, "apps/cli/src/isolated/child.ts");
 /** Unblock's own code, which an extension imports. */
@@ -34,13 +36,23 @@ const bubblewrap = () =>
     .map((folder) => NodePath.join(folder, "bwrap"))
     .find((file) => NodeFS.existsSync(file));
 
+/** The program that puts a process in the system's own sandbox. */
+const systemSandbox = () => {
+  if (process.platform !== "darwin") return bubblewrap();
+  return NodeFS.existsSync(SANDBOX_EXEC) ? SANDBOX_EXEC : undefined;
+};
+
+/** What stops an isolated extension here: the system, Node alone, or nothing, and then it can't load. */
+export const enforcedBy = () => {
+  if (systemSandbox() !== undefined) return "system";
+  return holdsAlone() ? "node" : undefined;
+};
+
 /** Why this machine cannot isolate an extension, or undefined when it can. */
 export const unavailable = () => {
-  if (holdsAlone() || bubblewrap() !== undefined) return undefined;
-  const node = `Node ${NODE_ALONE.join(".")} or later`;
-  return `An extension added from Git runs in a sandbox, which needs ${
-    process.platform === "linux" ? `bubblewrap or ${node}` : node
-  }. This is Node ${process.versions.node}.`;
+  if (enforcedBy() !== undefined) return undefined;
+  const sandbox = process.platform === "darwin" ? SANDBOX_EXEC : "bubblewrap";
+  return `An extension added from Git runs in a sandbox, which needs ${sandbox} or Node ${NODE_ALONE.join(".")} or later. This is Node ${process.versions.node}.`;
 };
 
 const inBubblewrap = (
@@ -77,8 +89,55 @@ const inBubblewrap = (
   "--",
 ];
 
+/** The links beside `library` that lead to it, as `libuv.1.dylib` does to `libuv.1.0.0.dylib`. */
+const linksTo = (library: string) => {
+  const folder = NodePath.dirname(library);
+  const beside = NodeFS.readdirSync(folder, { withFileTypes: true })
+    .filter((entry) => entry.isSymbolicLink())
+    .map(({ name }) => NodePath.join(folder, name))
+    .filter((link) => NodeFS.existsSync(link) && NodeFS.realpathSync.native(link) === library);
+  const [, prefix, formula] = /^(.*)\/Cellar\/([^/]+)\//.exec(library) ?? [];
+  return prefix === undefined ? beside : [...beside, `${prefix}/opt/${formula}`];
+};
+
+let loaded: Pick<Reach, "libraries" | "links"> | undefined;
+/** The libraries Node was built to load that macOS doesn't bring, as Homebrew's Node has. */
+const nodeLibraries = () => {
+  if (loaded !== undefined) return loaded;
+  Object.assign(process.report, { excludeNetwork: true });
+  const { sharedObjects } = process.report.getReport() as {
+    readonly sharedObjects: ReadonlyArray<string>;
+  };
+  const real = NodeFS.realpathSync.native;
+  const found = sharedObjects
+    .filter((path) => !/^\/(?:usr\/lib|System)\//.test(path) && !path.endsWith(".node"))
+    .filter((path) => NodeFS.existsSync(path))
+    .map((path) => real(path));
+  const libraries = [...new Set(found)].filter((path) => path !== real(process.execPath));
+  loaded = { libraries, links: [...new Set(libraries.flatMap(linksTo))] };
+  return loaded;
+};
+
+/** Node with nothing within its reach but `folders`, Unblock's code and the libraries it loads. */
+const inMacOS = (node: string, folders: { readonly files: string; readonly data: string }) => {
+  const real = NodeFS.realpathSync.native;
+  return inSeatbelt({
+    node: real(node),
+    ...nodeLibraries(),
+    reads: [...CODE, folders.files].map((path) => real(path)),
+    data: real(folders.data),
+  });
+};
+
 /** Kills what it runs once the pipe the kernel holds on descriptor 3 closes without a word. */
 const WITH_KERNEL = `(read -r _ <&3 || kill -9 $$) </dev/null >/dev/null 2>&1 & exec "$@" 3<&-`;
+const withKernel = (command: ReadonlyArray<string>) => [
+  "/bin/sh",
+  "-c",
+  WITH_KERNEL,
+  "sh",
+  ...command,
+];
 
 /**
  * Starts the process an isolated extension runs in. It reads `files` and
@@ -86,8 +145,12 @@ const WITH_KERNEL = `(read -r _ <&3 || kill -9 $$) </dev/null >/dev/null 2>&1 & 
  */
 export const start = (folders: { readonly files: string; readonly data: string }) => {
   const node = NodeFS.realpathSync(process.execPath);
-  const env = { TZ: Intl.DateTimeFormat().resolvedOptions().timeZone };
-  const bwrap = bubblewrap();
+  const env = {
+    TZ: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    // Node doesn't start when it can't read the OpenSSL settings it was built to look for.
+    ...(process.platform === "darwin" ? { OPENSSL_CONF: "/dev/null" } : {}),
+  };
+  const sandbox = systemSandbox();
   const command = [
     node,
     "--permission",
@@ -97,15 +160,15 @@ export const start = (folders: { readonly files: string; readonly data: string }
     "--no-warnings",
     CHILD,
   ];
-  const [program = "", ...args] =
-    bwrap === undefined
-      ? ["/bin/sh", "-c", WITH_KERNEL, "sh", ...command]
-      : [...inBubblewrap(bwrap, node, folders, env), ...command];
+  const bubblewrapped = sandbox !== undefined && sandbox !== SANDBOX_EXEC;
+  const [program = "", ...args] = bubblewrapped
+    ? [...inBubblewrap(sandbox, node, folders, env), ...command]
+    : withKernel(sandbox === undefined ? command : [...inMacOS(node, folders), ...command]);
   const child = NodeChildProcess.spawn(program, args, {
     cwd: folders.files,
     detached: true,
     env,
-    stdio: ["pipe", "pipe", "pipe", ...(bwrap === undefined ? (["pipe"] as const) : [])],
+    stdio: ["pipe", "pipe", "pipe", ...(bubblewrapped ? [] : (["pipe"] as const))],
   });
   const alive = child.stdio[3];
   alive?.on("error", () => {});

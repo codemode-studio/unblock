@@ -1,3 +1,4 @@
+import type { ExtensionIsolation } from "@unblock/contracts/extension";
 import type { Extension } from "@unblock/sdk";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
@@ -30,5 +31,7 @@ export class ExtensionLoader extends Context.Service<
       readonly attempt: number;
       readonly isolated?: { readonly stopped: (reason: string) => Effect.Effect<void> };
     }) => Effect.Effect<Extension.Extension, ExtensionLoadError>;
+    /** What holds an isolated extension on this machine, or undefined when none can load. */
+    readonly isolation: Effect.Effect<ExtensionIsolation | undefined>;
   }
 >()("unblock/kernel/ExtensionLoader") {}

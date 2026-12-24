@@ -220,6 +220,8 @@ const activate = ({ files, real, entry, offered, stopped }: Isolated) =>
         ),
       );
     }
+    const missing = Process.unavailable();
+    if (missing !== undefined) return yield* Effect.fail(new NotRunning(missing));
     const registry = yield* Registry;
     const store = yield* Store.Storage;
     const settings = yield* Setting.Settings;
@@ -621,7 +623,7 @@ const activate = ({ files, real, entry, offered, stopped }: Isolated) =>
             const said = errors.trim();
             const reason = explain(
               broke ??
-                (said.startsWith("bwrap: ")
+                (/^(?:bwrap|sandbox-exec): /.test(said)
                   ? `Its sandbox could not start: ${said}`
                   : `${ended}${said === "" ? "" : ` ${said}`}`),
             );

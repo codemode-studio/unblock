@@ -559,13 +559,15 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
               : label(local ? "Added by you" : "Built in", "meta", { color: "text-strong" }),
           ]),
           origin ? updateFact(origin) : null,
-          origin
+          origin && entry.isolation
             ? fact("Access", [
-                label("No network, programs or other files", "meta", {
-                  key: "extension-details-access",
-                  wrap: true,
-                  color: "text-strong",
-                }),
+                label(
+                  entry.isolation === "node"
+                    ? "No network, programs or other files. Only Node blocks them, which hostile code may get past."
+                    : "No network, programs or other files",
+                  "meta",
+                  { key: "extension-details-access", wrap: true, color: "text-strong" },
+                ),
               ])
             : null,
           fact("Folder", [

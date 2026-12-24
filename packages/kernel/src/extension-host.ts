@@ -903,11 +903,17 @@ const make = Effect.gen(function* () {
     };
   });
 
-  const publish = (id: ExtensionId, next: Loaded) =>
-    Effect.sync(() => loaded.set(id, next)).pipe(
-      Effect.andThen(logStatus(next.status)),
-      Effect.andThen(changes.publish({ _tag: "Updated", status: next.status })),
-    );
+  const publish = Effect.fnUntraced(function* (id: ExtensionId, next: Loaded) {
+    const apart = yield* Effect.orElseSucceed(isFromGit(id, next.status.source), () => false);
+    const isolation = apart ? yield* loader.isolation : undefined;
+    const status: ExtensionStatus = {
+      ...next.status,
+      ...(isolation === undefined ? {} : { isolation }),
+    };
+    loaded.set(id, { ...next, status });
+    yield* logStatus(status);
+    yield* changes.publish({ _tag: "Updated", status });
+  });
 
   const refreshCanDisable = Effect.fnUntraced(function* () {
     for (const [otherId, entry] of loaded) {

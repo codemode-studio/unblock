@@ -5,6 +5,7 @@ import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import * as NodeV8 from "node:v8";
 import * as NodeWorker from "node:worker_threads";
 
@@ -142,8 +143,7 @@ export default Extension.make({
             NodeFS.promises.writeFile(`${file}-written`, ""),
           ]),
         ),
-      sqliteFile: async () => {
-        const { DatabaseSync } = await import("node:sqlite");
+      sqliteFile: () => {
         new DatabaseSync(`${at.outside}/written.db`).exec("create table a(b)");
       },
       program: () => run("/bin/sh", "-c", "echo ran"),
@@ -213,7 +213,14 @@ export default Extension.make({
     );
     yield* Command.handle(Data, () =>
       Effect.sync(() => {
-        NodeFS.writeFileSync(`${data}/mine`, "kept");
+        NodeFS.writeFileSync(`${data}/first`, "kept");
+        NodeFS.utimesSync(`${data}/first`, 1, 1);
+        NodeFS.copyFileSync(`${data}/first`, `${data}/second`);
+        NodeFS.renameSync(`${data}/second`, `${data}/mine`);
+        NodeFS.chmodSync(`${data}/mine`, 0o600);
+        const database = new DatabaseSync(`${data}/kept.db`);
+        database.exec("pragma journal_mode = wal; create table if not exists kept(text)");
+        database.close();
         return NodeFS.readFileSync(`${data}/mine`, "utf8");
       }),
     );

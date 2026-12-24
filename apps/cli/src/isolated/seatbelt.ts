@@ -6,8 +6,10 @@ export const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 export interface Reach {
   /** The only program it can be. */
   readonly node: string;
-  /** Libraries outside macOS that Node loads, as Homebrew's does. */
+  /** The libraries Node loads that macOS doesn't bring, as Homebrew's Node has. */
   readonly libraries: ReadonlyArray<string>;
+  /** Links the libraries name each other by. */
+  readonly links: ReadonlyArray<string>;
   readonly reads: ReadonlyArray<string>;
   readonly data: string;
 }
@@ -29,21 +31,25 @@ const above = (paths: ReadonlyArray<string>) => {
 };
 
 /** The rules, which hold no path of this machine: those come in as parameters. The last rule that matches decides. */
-const profile = (
-  libraries: ReadonlyArray<string>,
-  reads: ReadonlyArray<string>,
-  folders: ReadonlyArray<string>,
-) =>
+const profile = (paths: {
+  readonly libraries: ReadonlyArray<string>;
+  readonly shelves: ReadonlyArray<string>;
+  readonly reads: ReadonlyArray<string>;
+  readonly passed: ReadonlyArray<string>;
+}) =>
   `(version 1)
 (deny default)
 ; macOS allows these unless they are named. The two fcntl commands change a file opened for reading.
-(deny distributed-notification-post file-write-setugid iokit-get-properties managed-preference-read
-  nvram* process-info* user-preference-read)
+(deny file-map-executable
+  (subpath (param "DATA"))${each("subpath", "READ", paths.reads)})
+(deny distributed-notification-post file-link iokit-get-properties managed-preference-read nvram*
+  process-info* process-info-codesignature user-preference-read)
 (deny mach-lookup (xpc-service-name-prefix ""))
 (deny system-fcntl (fcntl-command 80 110))
 
 (allow process-exec (literal (param "NODE")))
 (allow signal (target self))
+(allow process-info-codesignature (target self))
 (allow process-info-pidinfo (target self))
 (allow process-info-setcontrol (target self))
 
@@ -55,26 +61,27 @@ const profile = (
   (subpath "/System/Library/PrivateFrameworks")
   (subpath "/System/Cryptexes/OS")
   (subpath "/System/Volumes/Preboot/Cryptexes/OS")
-  (subpath "/Library/Apple/usr/libexec/oah")${each("literal", "LIBRARY", libraries)})
+  (subpath "/Library/Apple/usr/libexec/oah")${each("literal", "LIBRARY", paths.libraries)})
 (allow file-read*
-  (literal "/")
+  (literal "/")${each("literal", "SHELF", paths.shelves)})
+(allow file-read*
   (literal "/dev/null")
   (literal "/dev/random")
   (literal "/dev/urandom")
   (subpath "/usr/share/zoneinfo")
   (subpath "/private/var/db/timezone")
-  (subpath (param "DATA"))${each("subpath", "READ", reads)})
-(allow file-read-metadata${each("literal", "FOLDER", folders)})
-(allow file-write-data
-  (literal "/dev/null")
-  (subpath (param "DATA")))
-(allow file-write-unlink file-write-mode file-write-times
-  (subpath (param "DATA")))
+  (subpath (param "DATA"))${each("subpath", "READ", paths.reads)})
+(allow file-read-metadata${each("literal", "PASSED", paths.passed)})
+(allow file-write-data (literal "/dev/null"))
+; Changing a file's times takes all of file-write*. The rules below take back what data mustn't hold.
+(allow file-write* (subpath (param "DATA")))
+(deny file-write-setugid (subpath (param "DATA")))
+(deny file-write-create (subpath (param "DATA")))
 (allow file-write-create
   (require-all
     (subpath (param "DATA"))
     (require-any (vnode-type REGULAR-FILE) (vnode-type DIRECTORY))))
-(deny file-write-create file-write-unlink file-write-mode
+(deny file-write-acl file-write-create file-write-flags file-write-mode file-write-owner file-write-unlink
   (literal (param "DATA")))
 
 (allow sysctl-read
@@ -107,21 +114,25 @@ const profile = (
   (sysctl-name "sysctl.proc_cputype"))
 `;
 
+const named = (name: string, paths: ReadonlyArray<string>) =>
+  paths.flatMap((path, index) => ["-D", `${name}_${index}=${path}`]);
+
 /** The start of a command line that runs what follows it with nothing within reach but `reach`. */
-export const inSeatbelt = ({ node, libraries, reads, data }: Reach) => {
-  const folders = above([node, ...libraries, ...reads, data]);
-  const parameters = {
-    NODE: node,
-    DATA: data,
-    ...Object.fromEntries(libraries.map((path, index) => [`LIBRARY_${index}`, path])),
-    ...Object.fromEntries(reads.map((path, index) => [`READ_${index}`, path])),
-    ...Object.fromEntries(folders.map((path, index) => [`FOLDER_${index}`, path])),
-  };
+export const inSeatbelt = ({ node, libraries, links, reads, data }: Reach) => {
+  const shelves = [...new Set(libraries.map((path) => NodePath.posix.dirname(path)))];
+  const passed = [...new Set([...above([node, ...libraries, ...links, ...reads, data]), ...links])];
   return [
     SANDBOX_EXEC,
     "-p",
-    profile(libraries, reads, folders),
-    ...Object.entries(parameters).flatMap(([name, path]) => ["-D", `${name}=${path}`]),
+    profile({ libraries, shelves, reads, passed }),
+    "-D",
+    `NODE=${node}`,
+    "-D",
+    `DATA=${data}`,
+    ...named("LIBRARY", libraries),
+    ...named("SHELF", shelves),
+    ...named("READ", reads),
+    ...named("PASSED", passed),
     "--",
   ];
 };

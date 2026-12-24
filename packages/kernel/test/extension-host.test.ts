@@ -132,6 +132,7 @@ let loadedIds: Array<string> = [];
 let isolatedIds: Array<string> = [];
 
 const loader = Layer.succeed(ExtensionLoader.ExtensionLoader, {
+  isolation: Effect.succeed("node" as const),
   load: ({ root, attempt, isolated }) =>
     Effect.gen(function* () {
       loadedIds.push(NodePath.basename(root));
@@ -1572,10 +1573,10 @@ describe("ExtensionHost", () => {
     await Effect.runPromise(
       Effect.gen(function* () {
         const host = yield* ExtensionHost.ExtensionHost;
-        expect(yield* host.list).toMatchObject([
-          { id: "mine", state: "active" },
-          { id: "off", state: "disabled" },
-        ]);
+        const [mine, off] = yield* host.list;
+        expect(mine).toMatchObject({ id: "mine", state: "active" });
+        expect(mine).not.toHaveProperty("isolation");
+        expect(off).toMatchObject({ id: "off", state: "disabled", isolation: "node" });
         yield* host.watch.pipe(
           Stream.filter((event) => event._tag === "Updated" && event.status.id === "on"),
           Stream.runHead,

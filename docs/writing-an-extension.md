@@ -304,4 +304,4 @@ People add an extension from its repository with a Git URL or `owner/repo`, and 
 | With `"commands"`, reading other extensions' commands and streams through `Calls`          | Running other extensions' commands that change something                                     |
 | `ExtensionPoint` for what the extension itself contributes                                 | `KernelHome`, `Extensions`, and seeing what other extensions contributed                     |
 
-One message between the extension and the kernel, such as a command's answer, holds up to 4 MB, and one setting up to 64 KB. The machine needs `bubblewrap`, or Node 26.15.1 or later. Someone who trusts an extension that needs more can clone its repository and add the folder, which gives it full access and no updates.
+One message between the extension and the kernel, such as a command's answer, holds up to 4 MB, and one setting up to 64 KB. A Mac needs nothing more. A Linux machine needs `bubblewrap`, or Node 26.15.1 or later. Someone who trusts an extension that needs more can clone its repository and add the folder, which gives it full access and no updates.

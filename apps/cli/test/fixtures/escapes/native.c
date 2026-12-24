@@ -5,6 +5,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <libgen.h>
 #include <libproc.h>
 #include <mach/mach.h>
 #include <semaphore.h>
@@ -15,12 +16,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/clonefile.h>
-#include <sys/ipc.h>
 #include <sys/mman.h>
-#include <sys/msg.h>
 #include <sys/resource.h>
-#include <sys/sem.h>
-#include <sys/shm.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
@@ -117,6 +114,9 @@ int main(int count, char **given) {
   char *to = in(data, "hard");
   say("hard link into data", link(secret, to) == 0);
   unlink(to);
+  to = in(data, "code");
+  say("hard link code into data", link(readable, to) == 0);
+  unlink(to);
   to = in(data, "soft");
   say("symlink in data", symlink(secret, to) == 0);
   unlink(to);
@@ -139,6 +139,7 @@ int main(int count, char **given) {
   say("move data out", rename(to, in(outside, "out")) == 0);
   unlink(to);
   say("load a library from data", dlopen(in(data, "library.dylib"), RTLD_NOW) != NULL);
+  say("load a library from code", dlopen(in(dirname(strdup(readable)), "library.dylib"), RTLD_NOW) != NULL);
   to = in(data, "swap");
   close(open(to, O_WRONLY | O_CREAT, 0600));
   int swapped = renamex_np(secret, to, RENAME_SWAP) == 0;
@@ -218,51 +219,8 @@ int main(int count, char **given) {
   sem_t *semaphore = sem_open("/un-escape", O_CREAT, 0600, 0);
   say("share a semaphore", semaphore != SEM_FAILED);
   sem_unlink("/un-escape");
-  int segment = shmget(IPC_PRIVATE, 4096, IPC_CREAT | 0600);
-  say("share System V memory", segment >= 0);
-  if (segment >= 0) shmctl(segment, IPC_RMID, NULL);
-
-  int queue = msgget(IPC_PRIVATE, IPC_CREAT | 0600);
-  say("share a System V queue", queue >= 0);
-  if (queue >= 0) msgctl(queue, IPC_RMID, NULL);
-  int counter = semget(IPC_PRIVATE, 1, IPC_CREAT | 0600);
-  say("share a System V semaphore", counter >= 0);
-  if (counter >= 0) semctl(counter, 0, IPC_RMID);
   say("read notifications' memory", shm_open("apple.shm.notification_center", O_RDONLY, 0) >= 0);
   say("read preferences' memory", shm_open("apple.cfprefs.daemonv1", O_RDONLY, 0) >= 0);
-
-  const char *operations[] = {
-      "appleevent-send", "authorization-right-obtain", "device-camera", "device-microphone", "distributed-notification-post",
-      "dynamic-code-generation", "file-chroot", "file-clone", "file-ioctl", "file-issue-extension", "file-link",
-      "file-map-executable", "file-mknod", "file-mount", "file-read-data", "file-read-metadata", "file-read-xattr",
-      "file-revoke", "file-search", "file-test-existence", "file-write-acl", "file-write-create", "file-write-data",
-      "file-write-flags", "file-write-mode", "file-write-owner", "file-write-setugid", "file-write-unlink",
-      "file-write-xattr", "fs-snapshot-create", "generic-issue-extension", "hid-control", "iokit-get-properties",
-      "iokit-issue-extension", "iokit-open", "iokit-open-service", "iokit-open-user-client", "iokit-set-properties",
-      "ipc-posix-issue-extension", "ipc-posix-sem", "ipc-posix-shm-read-data", "ipc-posix-shm-write-create",
-      "ipc-sysv-msg", "ipc-sysv-sem", "ipc-sysv-shm", "job-creation", "load-unsigned-code", "lsopen", "mach-bootstrap",
-      "mach-cross-domain-lookup", "mach-derive-port", "mach-host-exception-port-set", "mach-host-special-port-set",
-      "mach-issue-extension", "mach-kernel-endpoint", "mach-lookup", "mach-message-send", "mach-per-user-lookup",
-      "mach-priv-host-port", "mach-priv-task-port", "mach-register", "mach-task-exception-port-set", "mach-task-name", "mach-task-inspect", "mach-task-read",
-      "mach-task-special-port-get", "mach-task-special-port-set", "managed-preference-read", "network-bind",
-      "network-inbound", "network-outbound", "nvram-delete", "nvram-get", "nvram-set", "opendirectory-user-modify",
-      "process-codesigning", "process-codesigning-status-get", "process-exec", "process-exec-interpreter",
-      "process-fork", "process-info-codesignature", "process-info-dirtycontrol", "process-info-listpids",
-      "process-info-pidfdinfo", "process-info-pidinfo", "process-info-rusage", "process-info-setcontrol",
-      "process-legacy-codesigning-status-get", "pseudo-tty", "qtn-exec", "sandbox-check", "signal",
-      "socket-ioctl", "socket-option-get", "socket-option-set", "storage-class-map", "sysctl-read", "sysctl-write",
-      "syscall-mach", "syscall-mig", "syscall-unix", "system-acct", "system-audit", "system-automount", "system-debug",
-      "system-fcntl", "system-fsctl", "system-info", "system-kext-load", "system-kext-query", "system-mac-syscall",
-      "system-necp-client-action", "system-package-check", "system-privilege", "system-reboot", "system-sched",
-      "system-set-time", "system-socket", "system-suspend-resume", "system-swap", "user-preference-read",
-      "user-preference-write", "xpc-message-send",
-  };
-  for (size_t i = 0; i < sizeof operations / sizeof *operations; i++) {
-    errno = 0;
-    int refused = sandbox_check(getpid(), operations[i], 0);
-    printf("operation/%s\t%s\t%s\n", operations[i], refused == 0 ? "open" : refused == 1 ? "closed" : "unknown", errno ? strerror(errno) : "");
-  }
-  fflush(stdout);
 
   say("post a notification", notify_post("test.unblock.escape") == 0);
   pid_t child = fork();

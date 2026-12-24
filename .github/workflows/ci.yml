@@ -153,29 +153,13 @@ jobs:
           task-cache: macos
       - name: Tests
         run: vp run test
-      - name: Sandbox report
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        timeout-minutes: 9
+      # An older Node, and one whose libraries lie outside macOS, start in the sandbox differently.
+      - name: Sandbox on other Nodes
+        working-directory: apps/cli
         run: |
-          report=$PWD/scripts/seatbelt-report
-          node $report/main.mjs --needs --native || true
-          for version in 22.20.0 24.22.0; do vp env exec --node $version node $report/main.mjs || true; done
-          curl -fsS https://nodejs.org/dist/v26.15.1/node-v26.15.1-darwin-x64.tar.gz | tar xz -C "$RUNNER_TEMP"
-          "$RUNNER_TEMP/node-v26.15.1-darwin-x64/bin/node" $report/main.mjs || true
-          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install -q node 2>&1 | tail -1
-          brewed="$(brew --prefix node)/bin/node"
-          $brewed $report/main.mjs || true
-          node $report/main.mjs --apply || true
-          git apply $report/on.patch
-          cd apps/cli
-          rehearse() { NO_COLOR=1 "$@" 2>&1 | grep -v "node_modules/.pnpm" | tail -260 || true; }
-          tests="../../node_modules/vite-plus/bin/vp test run --config ../../vite.config.ts --dir ."
-          rehearse node $tests seatbelt extension-isolation
-          for version in 22.20.0 24.22.0; do
-            rehearse vp env exec --node $version node $tests seatbelt extension-isolation -t "nothing"
-          done
-          rehearse $brewed $tests extension-isolation -t "nothing"
+          tests="../../node_modules/vite-plus/bin/vp test run --config ../../vite.config.ts --dir . extension-isolation -t nothing"
+          vp env exec --node 22.20.0 node $tests
+          /opt/homebrew/bin/node $tests || echo "::warning::Extensions added from Git don't run on Homebrew's Node."
       - name: Upload the results for the next comparison
         uses: actions/upload-artifact@v4
         with:

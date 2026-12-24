@@ -81,6 +81,10 @@ export type ExtensionManifest = typeof ExtensionManifest.Type;
 export const ExtensionSource = Schema.Literals(["builtin", "space"]);
 export type ExtensionSource = typeof ExtensionSource.Type;
 
+/** What keeps an extension added from Git from the rest of the machine: the system's sandbox, or Node alone. */
+export const ExtensionIsolation = Schema.Literals(["system", "node"]);
+export type ExtensionIsolation = typeof ExtensionIsolation.Type;
+
 export const ExtensionStatus = Schema.Struct({
   id: ExtensionId,
   source: ExtensionSource,
@@ -96,6 +100,8 @@ export const ExtensionStatus = Schema.Struct({
   icon: Schema.optional(Schema.String),
   hasIcons: Schema.optional(Schema.Boolean),
   views: Schema.optional(Schema.Array(Schema.String)),
+  /** Left out by an extension that runs in the kernel. */
+  isolation: Schema.optional(ExtensionIsolation),
 });
 export type ExtensionStatus = typeof ExtensionStatus.Type;
 

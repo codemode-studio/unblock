@@ -109,6 +109,10 @@ export const layer = (builtinDirectory: string) =>
     installHooks(offered);
 
     return ExtensionLoader.ExtensionLoader.of({
+      isolation: Effect.map(
+        Effect.promise(() => import("./isolated/process.ts")),
+        ({ enforcedBy }) => enforcedBy(),
+      ),
       load: ({ root, entry, attempt, isolated }) => {
         if (isolated !== undefined) {
           return Effect.promise(() => import("./isolated/host.ts")).pipe(

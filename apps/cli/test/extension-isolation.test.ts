@@ -45,7 +45,7 @@ const HAS_BUBBLEWRAP = (process.env["PATH"] ?? "")
   .split(NodePath.delimiter)
   .some((folder) => NodeFS.existsSync(NodePath.join(folder, "bwrap")));
 /** Whether this machine can start an extension with only one of the locks. */
-const SYSTEM_HOLDS = process.platform === "linux" && HAS_BUBBLEWRAP;
+const SYSTEM_HOLDS = process.platform === "darwin" || HAS_BUBBLEWRAP;
 const NODE_HOLDS =
   process.versions.node.localeCompare("26.15.1", undefined, { numeric: true }) >= 0;
 
@@ -69,8 +69,8 @@ const withGreet = (
     without,
   }: {
     readonly prepare?: (bin: string) => void;
-    /** What the extension starts without, to test the other lock alone. */
-    readonly without?: "node" | "system" | undefined;
+    /** What the extension starts without: one lock, to test the other alone, or rules macOS accepts. */
+    readonly without?: "node" | "system" | "valid rules" | undefined;
   } = {},
 ) =>
   withShortFolder(async (runtime) => {
@@ -387,12 +387,13 @@ export default Extension.make({ activate: ExtensionPoint.contribute(point, { des
       (runtime) => files(fixture("escapes").replace("@marker@", NodePath.join(runtime, "marker"))),
       ({ runtime }) =>
         Effect.gen(function* () {
-          expect(yield* why(enable())).toContain(
-            "Its sandbox could not start: bwrap: no namespaces",
+          expect(yield* why(enable())).toMatch(
+            /Its sandbox could not start: (?:bwrap: no namespaces|sandbox-exec: )/,
           );
           expect(NodeFS.existsSync(NodePath.join(runtime, "marker"))).toBe(false);
         }),
       {
+        without: process.platform === "darwin" ? "valid rules" : undefined,
         prepare: (bin) =>
           NodeFS.writeFileSync(
             NodePath.join(bin, "bwrap"),
