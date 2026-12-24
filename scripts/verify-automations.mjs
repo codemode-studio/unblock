@@ -25,8 +25,6 @@ export async function checkAutomations({
   await run("settings.set", { id: "threads.defaultModel", value: modelSelection });
 
   await tap("Automations");
-  await wait({ key: "automations-empty", text: "No tasks yet" });
-  await tap("automation-new");
   await wait({ key: "automation-template-nightly-e2e", text: "Every day at 2:00" });
   const offered = await capture("automations-new");
   assert.ok(!offered.some((e) => /sentry|linear/i.test(e.text ?? "")));
@@ -147,7 +145,7 @@ export async function checkAutomations({
   await wait({ key: "automation-title", text: "Nightly checks" });
   assert.equal(await named("Triage CI failures"), undefined);
   await run("automations.remove", { automationId: created.id });
-  await wait({ key: "automations-empty" });
+  await wait({ key: "automation-scratch" });
   await run("settings.reset", { id: "threads.defaultModel" });
   passed("Deleting in the window and with un run both left the list in step with the kernel");
 }
@@ -199,7 +197,6 @@ export async function checkGitHubTriggers({
       accessMode: "auto",
     });
 
-    await tap("automation-new");
     await tap("automation-scratch");
     await tap("automation-add-trigger");
     await wait({ key: "automation-add-from-github", text: "Connect" });
@@ -337,7 +334,7 @@ export async function checkGitHubTriggers({
     for (const each of (await run("automations.list")).automations) {
       await run("automations.remove", { automationId: each.id });
     }
-    await wait({ key: "automations-empty" });
+    await wait({ key: "automation-scratch" });
     await run("settings.reset", { id: "threads.defaultModel" });
   } finally {
     await github.close();

@@ -51,6 +51,7 @@ const LIST_WIDTH = 440;
 const MIN_LIST_WIDTH = 320;
 const MIN_DETAIL_WIDTH = 400;
 const ROW_HEIGHT = 77;
+const DESCRIBE_HEIGHT = 48;
 const RUNS_PAGE = 25;
 const START = "workflows.start";
 const REMOVE = "automations.remove";
@@ -1285,7 +1286,7 @@ module.exports = function createWorkflows({
             title: "Connect a provider",
             onPress: () => openSettings("providers"),
           })
-        : null;
+        : box({ h: DESCRIBE_HEIGHT, shrink: false });
     }
     const create = () => {
       if (request.trim()) write(request.trim());
@@ -1415,14 +1416,7 @@ module.exports = function createWorkflows({
   function body(chrome, width) {
     if (screen === "new") return newPage(width);
     if (!defined || !synced) return null;
-    if (!defined.length) {
-      return emptyState({
-        key: "workflows-empty",
-        symbol: "queue",
-        title: "No workflows yet",
-        action: newButton(),
-      });
-    }
+    if (!defined.length) return newPage(width);
     const onePane = width < MIN_LIST_WIDTH + 1 + MIN_DETAIL_WIDTH;
     if (onePane) {
       shown = selected;
@@ -1522,7 +1516,7 @@ module.exports = function createWorkflows({
     disconnect,
     receive,
     newButton,
-    creating: () => screen === "new",
+    creating: () => screen === "new" && !!defined?.length,
     empty: () => !defined?.length,
     backToList: () => {
       screen = "list";

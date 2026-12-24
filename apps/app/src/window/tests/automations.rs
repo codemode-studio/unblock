@@ -172,10 +172,41 @@ fn saving_leaves_triggers_nobody_edited_exactly_as_they_were() {
 }
 
 #[test]
+fn a_tab_with_no_tasks_is_where_the_first_is_made() {
+    let (mut rt, rx) = live_header();
+    let stream = open(&mut rt, &rx, json!([]));
+    let scratch = rect(&rt, "automation-scratch");
+    answer_providers(&mut rt, &rx);
+    assert!(rt.find("automation-describe-create").is_some());
+    assert_eq!(rect(&rt, "automation-scratch"), scratch, "the cards stay put");
+    let on_the_tab = |rt: &Runtime<Window>| {
+        rt.find("automations-area-tasks").is_some()
+            && rt.find("automation-scratch").is_some()
+            && rt.find("automations-parent").is_none()
+            && rt.find("automation-new").is_none()
+    };
+    assert!(on_the_tab(&rt));
+
+    click(&mut rt, "automation-scratch");
+    assert!(rt.find("automations-parent").is_some() && rt.find("automation-scratch").is_none());
+    click(&mut rt, "automation-cancel");
+    assert!(on_the_tab(&rt), "cancelling goes back to the tab");
+
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"_tag": "Put", "document": automation("automation-a", "Watch", json!({}))}),
+    );
+    settle(&mut rt);
+    assert!(rt.find("automation-scratch").is_none() && rt.find("automation-title").is_some());
+    click(&mut rt, "automation-new");
+    assert!(rt.find("automation-scratch").is_some() && rt.find("automations-parent").is_some());
+}
+
+#[test]
 fn a_new_automation_leaves_the_time_zone_to_the_machine_it_runs_on() {
     let (mut rt, rx) = live_header();
     open(&mut rt, &rx, json!([]));
-    click(&mut rt, "automation-new");
     answer_providers(&mut rt, &rx);
     click(&mut rt, "automation-scratch");
     rt.click("automation-new-name");
@@ -216,7 +247,6 @@ fn a_new_automation_gets_full_access_only_when_someone_picks_it() {
         );
     };
     open(&mut rt, &rx, json!([]));
-    click(&mut rt, "automation-new");
     answer_providers(&mut rt, &rx);
     for (level, shown) in [
         ("full-access", "Approve for me"),
@@ -237,7 +267,17 @@ fn a_new_automation_gets_full_access_only_when_someone_picks_it() {
     for open in [false, true] {
         chord(&mut rt, 'a', alt);
         settle(&mut rt);
-        assert_eq!(rt.find("automation-scratch").is_some(), open);
+        assert!(rt.find("automation-scratch").is_none(), "nothing until the tasks are read");
+        if open {
+            let stream = call(&rx, "automations.all");
+            deliver(
+                &mut rt,
+                stream["id"].as_str().unwrap(),
+                json!({"_tag": "Snapshot", "documents": []}),
+            );
+            settle(&mut rt);
+            assert!(rt.find("automation-scratch").is_some());
+        }
     }
 }
 
@@ -447,7 +487,6 @@ fn github_kinds(connected: bool) -> Value {
 /// Opens New automation with GitHub's kinds.
 fn new_with_github(rt: &mut Runtime<Window>, rx: &Receiver<Value>, connected: bool) {
     open_with(rt, rx, json!([]), github_kinds(connected));
-    click(rt, "automation-new");
     answer_providers(rt, rx);
 }
 

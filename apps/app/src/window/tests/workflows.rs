@@ -234,6 +234,20 @@ impl Page {
 }
 
 #[test]
+fn a_tab_with_no_workflows_is_where_the_first_is_made() {
+    let page = Page::open(json!([]), json!([]), json!([]), json!([]));
+    for key in [
+        "automations-area-workflows",
+        "workflow-describe-create",
+        "workflow-template-ship-release",
+    ] {
+        assert!(page.rt.find(key).is_some(), "{key}");
+    }
+    assert!(page.rt.find("workflow-new").is_none());
+    assert!(page.rt.find("automations-parent").is_none());
+}
+
+#[test]
 fn a_run_that_waits_opens_itself_and_only_its_choices_answer_it() {
     let run = a_run("0.4.0", "ship", "waiting", json!({"at": "Publish 0.4.0?"}));
     let done = a_run(

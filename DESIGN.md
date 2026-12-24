@@ -175,7 +175,7 @@ Keep the gap when space runs out. Move actions to a second row before they clip.
 
 ### Empty, waiting and failed states
 
-- Use `emptyState` for an empty page, pane or list. Show a symbol on a fanned tile, a title and the action that fills it, if one exists. Hide search when there is nothing to search. Menus, pickers and one-line sections use a short label.
+- Use `emptyState` for an empty page, pane or list, except where a browse page fills it. Show a symbol on a fanned tile, a title and the action that fills it, if one exists. Hide search when there is nothing to search. Menus, pickers and one-line sections use a short label.
 - Show what’s missing. In Inbox, offer Browse extensions if there’s no source and Add project if there’s no project. If filters hide every result, keep the filters and offer Clear filters. Reserve “All clear” for a caught-up inbox.
 - Keep the workspace and controls in place during reads. Retain the last valid values for the same selection and disable unsafe actions until checks pass. Omit spinners and loading text. A refresh must never flash an empty state or replace the current selection with a late reply for another one.
 - Show the consequence of a destructive action as soon as its dialog opens. Keep a refusal in that dialog. If the thread is already gone, show a dismissible toast over the conversation. Name the worktree and offer Open folder when its location is known.
@@ -300,7 +300,7 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 ## Pages
 
 - **Page header:** 48 high. An icon, the title, then a count or segmented tabs, and at the right at most one primary button. No chevrons and no subtitle.
-- **Browse page** (New task, New workflow): a browse title with one accent phrase, a describe box with the sparkle and a primary button, then pill category tabs over the templates. Offer only templates whose trigger exists here, and only categories that have one. The describe box starts an ordinary thread whose agent makes the automation. No idea chips, no search or filter row, no subtitle.
+- **Browse page** (New task, New workflow, and either tab while it has nothing to list, which keeps the page header and its tabs): a browse title with one accent phrase, a describe box with the sparkle and a primary button, then pill category tabs over the templates. Offer only templates whose trigger exists here, and only categories that have one. The describe box starts an ordinary thread whose agent makes the automation. No idea chips, no search or filter row, no subtitle.
 - **Card:** radius 12, a 26 icon tile, a card title, a muted description of at most two lines, and a footer row with a rule above it.
 - **List row:** a bare 16 icon, a title, a second line, and a status line. The selected row is raised.
 - **Detail:** a detail title with its actions at the right, segmented tabs, then labelled groups of rows, each row a 16 icon, a name and its value at the right.

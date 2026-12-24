@@ -62,6 +62,7 @@ const LIST_WIDTH = 440;
 const MIN_LIST_WIDTH = 320;
 const MIN_DETAIL_WIDTH = 400;
 const ROW_HEIGHT = 77;
+const DESCRIBE_HEIGHT = 48;
 const LEVELS = ["approval-required", "auto-accept-edits", "auto", "full-access"];
 const WORKSPACES = [
   { value: "worktree", title: "New worktree" },
@@ -526,7 +527,7 @@ module.exports = function createPage({
   }
 
   function openNew() {
-    screen = "new";
+    screen = ordered().length ? "new" : "list";
     opened = false;
     error = null;
     closeMenus();
@@ -1415,7 +1416,7 @@ module.exports = function createPage({
             title: "Connect a provider",
             onPress: () => openSettings("providers"),
           })
-        : null;
+        : box({ h: DESCRIBE_HEIGHT, shrink: false });
     }
     const blocked = !ctx.connected || agent.busy() || !request.trim();
     return row(
@@ -1569,7 +1570,9 @@ module.exports = function createPage({
     });
 
   function body(chrome, width) {
-    if (screen !== "list") {
+    const empty = !ordered().length;
+    if (screen === "list" && empty && !synced) return null;
+    if (screen !== "list" || empty) {
       if (ctx.projectsReady && !ctx.projects.size) {
         return emptyState({
           key: "automations-no-projects",
@@ -1587,16 +1590,6 @@ module.exports = function createPage({
         });
       }
       return screen === "form" && created ? createForm(width) : newPage(width);
-    }
-    if (!ordered().length) {
-      return synced
-        ? emptyState({
-            key: "automations-empty",
-            symbol: "automations",
-            title: "No tasks yet",
-            action: newButton(),
-          })
-        : null;
     }
     const onePane = width < MIN_LIST_WIDTH + 1 + MIN_DETAIL_WIDTH;
     const automation = automations.get(selectedId);
@@ -1634,7 +1627,10 @@ module.exports = function createPage({
   function render(chrome) {
     const width = chrome.pageWidth;
     const onWorkflows = area === "workflows" && enabled("workflows");
-    const creating = onWorkflows ? workflowsTab().creating() : screen !== "list";
+    const empty = onWorkflows ? workflowsTab().empty() : !ordered().length;
+    const creating = onWorkflows
+      ? workflowsTab().creating()
+      : screen === "form" || (screen === "new" && !empty);
     const problem = error ?? agent.error();
     return col(
       {
@@ -1656,11 +1652,7 @@ module.exports = function createPage({
                   label("Automations", "card", { shrink: false }),
                   enabled("workflows") ? areas() : null,
                   box({ grow: 1 }),
-                  (onWorkflows ? workflowsTab().empty() : !ordered().length)
-                    ? null
-                    : onWorkflows
-                      ? workflowsTab().newButton()
-                      : newButton(),
+                  empty ? null : onWorkflows ? workflowsTab().newButton() : newButton(),
                 ],
           ),
         ]),

@@ -87,7 +87,7 @@ export async function checkWorkflows({
   const folder = join(home, "spaces", "default", "extensions", "release-desk");
 
   await tap("automations-area-workflows");
-  await wait({ key: "workflows-empty", text: "No workflows yet" });
+  await wait({ key: "workflow-template-ship-release" });
   mkdirSync(join(folder, "src"), { recursive: true });
   writeFileSync(join(folder, "src", "index.ts"), source(repo, modelSelection));
   writeFileSync(
@@ -181,7 +181,7 @@ export async function checkWorkflows({
   await wait({ key: "workflow-run-state", text: "Stopped" });
   await wait({ key: "workflow-run-ending", text: "Nothing was published." });
   await tap("automations-area-tasks");
-  await wait({ key: "automations-empty", text: "No tasks yet" });
+  await wait({ key: "automation-scratch" });
   passed("A trigger added in the window started a run, and stays out of the tasks");
 
   await tap("automations-area-workflows");
@@ -218,7 +218,7 @@ export async function checkWorkflows({
   await run("automations.remove", { automationId: starter.id });
   rmSync(folder, { recursive: true });
   await tap("Automations");
-  await wait({ key: "workflows-empty" });
+  await wait({ key: "workflow-template-ship-release" });
   await tap("automations-area-tasks");
   await run("settings.reset", { id: "threads.defaultModel" });
   await run("settings.reset", { id: "threads.defaultPermissions" });
