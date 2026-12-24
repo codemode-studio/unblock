@@ -634,6 +634,15 @@ fn a_pairing_link_opened_before_the_kernel_answers_waits_filled_in_for_connect()
     rt.frame(0.2);
     assert_eq!(rt.state.text_fields["machine-invite"].text, newer);
     while rx.try_recv().is_ok() {}
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.2);
+    rt.click("machine-invite");
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.2);
+    assert!(
+        rx.try_iter().all(|call| call["params"]["id"] != "machines.link"),
+        "an Enter meant for something else connects nowhere"
+    );
     rt.click("machines-connect");
     let sent = next_page_rpc(&rx, "machines.link");
     assert_eq!(sent["params"]["input"], json!({"link":newer}));

@@ -386,6 +386,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     dismiss();
     select("machines-add");
     panel.invitation = arrived;
+    panel.linkFromOutside = true;
     panel.version = ++arrivals;
     arrived = null;
   }
@@ -1126,7 +1127,9 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
             form.error = null;
             form[key] = text;
           },
-          onSubmit: submit,
+          onSubmit: () => {
+            if (key !== "invitation" || !form.linkFromOutside) submit();
+          },
           onEscape: close,
         }),
       ]);
