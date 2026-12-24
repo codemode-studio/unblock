@@ -70,6 +70,7 @@ import { ownerOf } from "./attachments.ts";
 import * as Fence from "./fence.ts";
 import type { Membership } from "./groups.ts";
 import * as Provider from "./provider.ts";
+import * as Origin from "./origin.ts";
 import * as ThreadRead from "./thread-read.ts";
 import { AgentModelSelection } from "./workspaces.ts";
 
@@ -135,6 +136,7 @@ export const CreateInput = Schema.Struct({
       description: "Retry with the same id and input to get the same thread.",
     }),
   ),
+  startedBy: Origin.StartedBy,
 });
 
 export const CreateOutput = Schema.Struct({
@@ -753,6 +755,7 @@ export const register = Effect.fnUntraced(function* (
   moves: ThreadMoves.ThreadMoves,
   machine: EnvironmentId,
   groups: Membership,
+  starts: Origin.Starts,
 ) {
   const failure = (cause: unknown) =>
     new Command.Failure({
@@ -1142,7 +1145,12 @@ export const register = Effect.fnUntraced(function* (
     }).pipe(Effect.scoped, withoutHooksFor(caller));
 
   /** Starts a thread here as `caller`; the same requestId and input give the same thread. */
-  const startThread = (input: typeof CreateInput.Type, caller: Caller) => {
+  const startThread = (input: typeof CreateInput.Type, caller: Caller) =>
+    Effect.tap(startOnce(input, caller), ({ threadId }) =>
+      starts.remember(threadId, caller, input.startedBy),
+    );
+
+  const startOnce = (input: typeof CreateInput.Type, caller: Caller) => {
     const { requestId, ...asked } = input;
     if (requestId === undefined) {
       return create(input, caller, {

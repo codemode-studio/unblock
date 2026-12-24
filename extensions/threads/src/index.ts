@@ -64,6 +64,7 @@ import * as Lifecycle from "./lifecycle.ts";
 import * as Media from "./media.ts";
 import * as ModelManifestOffer from "./model-manifest-offer.ts";
 import * as Notifications from "./notifications.ts";
+import * as Origin from "./origin.ts";
 import * as Pickers from "./pickers.ts";
 import * as Presets from "./presets.ts";
 import * as Projects from "./projects.ts";
@@ -758,7 +759,9 @@ export default Extension.make({
       Effect.provideContext(services),
     );
     const groups = yield* Groups.membership.pipe(Effect.provideContext(services));
-    const drive = yield* register(agents, linkFolders, moves, machine, groups).pipe(
+    const starts = yield* Origin.starts;
+    yield* Origin.register(starts).pipe(Effect.provideContext(services));
+    const drive = yield* register(agents, linkFolders, moves, machine, groups, starts).pipe(
       Effect.provideContext(services),
     );
     yield* Lifecycle.register(drive);
