@@ -46,6 +46,9 @@ const profile = (paths: {
   process-info* process-info-codesignature user-preference-read)
 (deny mach-lookup (xpc-service-name-prefix ""))
 (deny system-fcntl (fcntl-command 80 110))
+; System V IPC, whose objects outlive the process and share a few places on the whole Mac.
+(deny syscall-unix
+  (syscall-number 251 252 253 254 255 256 258 259 260 261 262 263 264 265))
 
 (allow process-exec (literal (param "NODE")))
 (allow signal (target self))
@@ -82,6 +85,7 @@ const profile = (paths: {
     (subpath (param "DATA"))
     (require-any (vnode-type REGULAR-FILE) (vnode-type DIRECTORY))))
 (deny file-write-acl file-write-create file-write-flags file-write-mode file-write-owner file-write-unlink
+  file-write-xattr
   (literal (param "DATA")))
 
 (allow sysctl-read
