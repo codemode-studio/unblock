@@ -4,6 +4,12 @@
 // scripts/resolve-nightly-release.ts at commit c3c0c17bf48d490379badcf65b8960048fc29136.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
+export const REPOSITORY = "https://github.com/codemode-studio/unblock";
+
+/** The numbers GitHub gives the repository and its owner, which no other ever gets, even under this name. */
+export const REPOSITORY_ID = "1494465466";
+export const OWNER_ID = "255200752";
+
 export type Track = "stable" | "nightly";
 
 export interface Version {

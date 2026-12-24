@@ -62,7 +62,7 @@ Use Node 22.20 or newer, Bun for Tear and Vite+ (`vp`) for all tasks. Install wi
 - Check `vp run scratch list` first. Reuse a suitable kernel and leave it running. Otherwise choose an unused name and run `vp run scratch up <name> --scripted --fake-agents`. Scratch kernels keep the real `HOME`, so keep work inside the scratch folder.
 - Use the printed export in a subshell, then try `vp run un status` and `vp run un run themes.list`. For a test repository, add `--repo` at startup and use `vp run scratch git <name> -- <args>` to isolate the user's Git settings.
 - Finish with `vp run scratch down <name>` only for a kernel you created. It stops the kernel and deletes that scratch folder.
-- Develop in this checkout. The user's daily build runs from a pinned checkout (`vp run stable path`). Leave it, its `.a` and `.b` slots and its kernel alone unless asked. Test the updater with `UNBLOCK_STABLE_DIR` and `UNBLOCK_HOME` under `.scratch/`.
+- Develop in this checkout. The user's daily build runs from a pinned checkout (`vp run stable path`). Leave it, its `.a` and `.b` slots and its kernel alone unless asked. It may instead be a download in `~/.local/share/unblock/app`; leave that alone too. Test the updater with `UNBLOCK_STABLE_DIR` and `UNBLOCK_HOME` under `.scratch/`, and a download in a container with `scripts/download/try.sh`.
 - Read [apps/app/AGENTS.md](apps/app/AGENTS.md) before using `vp run dev`. It defaults to the real workspace and can start the stable kernel. Adding `--kernel` runs this checkout's kernel and can migrate storage one way. For verification use a scratch home. Existing view files reload in place. Rebuild for Rust or new view files. A failed reload leaves the previous view on screen.
 
 ## Verifying

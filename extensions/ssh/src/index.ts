@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
@@ -141,6 +142,8 @@ const run = (command: string, args: ReadonlyArray<string>) =>
     );
   });
 
+const cameAsDownload = NodeFS.existsSync(NodePath.join(ROOT, "release.json"));
+
 /** The commit this kernel runs from, and the archive of it that goes there. */
 const release = Effect.gen(function* () {
   const commit = (yield* run("git", ["rev-parse", "HEAD"])).toString("utf8").trim();
@@ -257,6 +260,12 @@ export default Extension.make({
     yield* Command.handle(Provision, ({ host, level: requested, name }, caller) =>
       Effect.gen(function* () {
         yield* personOnly(caller, "set up another machine");
+        if (cameAsDownload) {
+          return yield* new Command.Failure({
+            reason:
+              "Unblock came to this machine as a download, which can’t set up another one over SSH yet. Install Unblock there, then link the two with a pairing link from Share.",
+          });
+        }
         if (busy.has(host)) {
           return yield* new Command.Failure({ reason: `${host} is already being set up.` });
         }

@@ -2,6 +2,6 @@
   "icon": "update",
   "name": "Updater",
   "version": "0.1.0",
-  "description": "Updates the stable checkout to the newest stable or nightly release.",
+  "description": "Updates Unblock to the newest stable or nightly release.",
   "capabilities": ["settings"]
 }

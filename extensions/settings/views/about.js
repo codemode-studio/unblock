@@ -34,6 +34,8 @@ const steps = {
   checkout: "Checking out the release…",
   install: "Installing packages…",
   build: "Building the desktop…",
+  download: "Downloading the release…",
+  unpack: "Unpacking the release…",
 };
 
 function installed(update) {

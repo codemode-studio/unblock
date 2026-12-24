@@ -1,0 +1,7 @@
+# Compiles the desktop on Ubuntu 20.04, whose glibc 2.31 is the oldest a download runs on.
+FROM docker.io/library/ubuntu:20.04@sha256:8feb4d8ca5354def3d8fce243717141ce31e2c428701f6682bd2fafe15388214
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl git build-essential cmake pkg-config python3 libatomic1 && rm -rf /var/lib/apt/lists/*
+ARG RUST
+COPY rustup-init /tmp/rustup-init
+RUN RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo /tmp/rustup-init -y --profile minimal --default-toolchain "$RUST" --no-modify-path && rm /tmp/rustup-init
+ENV RUSTUP_HOME=/opt/rustup RUSTUP_TOOLCHAIN=$RUST PATH=/opt/cargo/bin:/usr/bin:/bin

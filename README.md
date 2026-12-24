@@ -105,12 +105,70 @@ Save it and `vp run un run hello.greet --input '{"name":"Ana"}'` answers.
 Edit it and the next call uses the new code. Delete the folder and the command
 is gone.
 
-## Using Unblock daily
+## Install on Linux
+
+One download, with no compiler, Node or access to this repository:
+
+```sh
+curl -fsSL https://github.com/codemode-studio/unblock/releases/latest/download/install.sh | sh
+```
+
+There is no public release yet, so this answers once the first one is out. Until
+then, [build one](#build-a-download) and run `sh install.sh <file>`.
+
+It runs on x86_64 and arm64 with glibc 2.31 or later, such as Ubuntu 20.04, Debian
+11, Fedora or Arch, and needs Git. It installs for you alone, without root:
+
+- `~/.local/share/unblock/app` holds the version in use and the one before.
+- `~/.local/bin/un` and `unblock` run the command.
+- Unblock is in your app launcher, and `unblock://` links open in it.
+
+Your data stays in `~/.un`. `un uninstall` removes everything else.
+
+The first time Claude Code is ready to use, Unblock downloads Anthropic's Claude
+Agent SDK from npm, because its licence doesn't let a download carry it. Unblock
+checks it against the hash it was built with and keeps it in `~/.un/cache`.
+Settings → Providers says so while it downloads, and what to do without internet.
+
+### Updates
+
+Settings → About shows the running version and the newest release on the update
+track, Stable or Nightly. Download fetches it beside the running one, and only
+unpacks it once GitHub's attestation proves this repository's release workflow
+built it on `main`. Restart to update closes the window, stops every space's
+kernel, copies their databases, and starts them in the new version. If one doesn't
+start, or a built-in that worked doesn't load, the version before comes back with
+its data and About says why.
+
+The same steps are `un run updater.check`, `updater.prepare` and
+`updater.restart`. An Unblock from a package manager is updated there.
+
+To go back yourself, stop every kernel with `un stop` (add `--space <id>` for each
+other space), then point `current` at the other folder in `versions`:
+
+```sh
+ln -sfn versions/0.1.0 ~/.local/share/unblock/app/current
+```
+
+An older version refuses threads a newer one has migrated, so back the space up
+first.
+
+### Build a download
+
+With podman and Node, on the kind of processor it is for:
+
+```sh
+node scripts/download/build.ts          # .scratch/download/out/, from the last commit
+scripts/download/try.sh <file> ubuntu:20.04 archlinux:latest   # use it on clean systems
+sh .scratch/download/out/install.sh <file>
+```
+
+## Running it from a checkout
 
 Built-in extensions and the desktop's views load from the checkout, so an
-Unblock run from the development checkout changes with every merge. Develop
-here and run your own Unblock from a second checkout, pinned to a commit you
-choose:
+Unblock run from the development checkout changes with every merge. To develop
+Unblock and still use it daily, install the download, or run your own from a second
+checkout, pinned to a commit you choose:
 
 ```sh
 vp run stable pin      # a git worktree at origin/main, installed, its desktop built in release mode
@@ -130,20 +188,14 @@ Linux they add Unblock to the app launcher. Either way `unblock://` links, such 
 a pairing link from Share, open in it.
 Open it from the Dock, Launchpad or Spotlight instead of `vp run stable start`.
 
-### Updates
-
-The stable checkout updates itself from release tags on origin. Settings →
-About shows the running version and the newest release on the update track,
-Stable or Nightly. Download fetches that release and builds it beside the
-running one, in `stable.a` or `stable.b` next to the checkout, which becomes a
-link to the one in use. Restart to update closes the window, stops the kernel,
-switches the link, starts the new kernel and opens its window. When the new
-kernel does not start, the checkout goes back to the version before and About
-says why. The same steps are `un run updater.check`, `updater.prepare` and
-`updater.restart`, or `vp run stable check|prepare|switch` from a terminal.
-Only a kernel started by `vp run stable start`, or by the stable window, can
-update itself. To pin a commit by hand, close the window and run
+The stable checkout updates as a download does, from release tags on origin:
+Download builds the release in `stable.a` or `stable.b` next to the checkout,
+which becomes a link to the one in use. `vp run stable check|prepare|switch` does
+the same from a terminal. Only a kernel started by `vp run stable start`, or by
+the stable window, can update itself. To pin a commit by hand, close the window and run
 `vp run stable stop && vp run stable pin <ref> && vp run stable start`.
+
+### Releases
 
 The [Release workflow](.github/workflows/release.yml) makes the tags:
 
@@ -157,6 +209,16 @@ The [Release workflow](.github/workflows/release.yml) makes the tags:
 
 `node scripts/release.ts nightly|stable` prints the tag a run would make
 without pushing it.
+
+A tag publishes nothing until the repository variable `PUBLISH_DOWNLOADS` is
+`true` (Settings → Secrets and variables → Actions → Variables). From then on each
+new tag also [builds the download](.github/workflows/download.yml) for both
+processors, tries it on clean systems, attests it and publishes a GitHub release.
+A release build refuses to start while the repository has no `LICENSE`, and any
+build stops on a dependency whose licence doesn't allow shipping it.
+
+Installed copies run only what `release.yml` signed on `main` in this repository.
+Before renaming either one, ship a version that also accepts the new name.
 
 ## Back up and recover a space
 

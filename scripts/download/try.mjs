@@ -1,0 +1,118 @@
+// Uses an installed Unblock on a system without developer tools, on the Node it brought. try.sh runs it.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { setTimeout } from "node:timers/promises";
+
+const home = os.homedir();
+const un = path.join(home, ".local/bin/un");
+const agents = path.join(home, "agents");
+fs.mkdirSync(agents);
+fs.writeFileSync(
+  path.join(agents, "claude"),
+  `#!/bin/sh
+case "$1" in
+  --version) echo "2.1.337 (Claude Code)" ;;
+  auth) echo '{"loggedIn":true,"authMethod":"apiKey"}' ;;
+  *) exit 1 ;;
+esac
+`,
+  { mode: 0o755 },
+);
+const env = {
+  ...process.env,
+  XDG_RUNTIME_DIR: fs.mkdtempSync(path.join(os.tmpdir(), "run-")),
+  PATH: `${agents}:${process.env.PATH}`,
+};
+const call = (args, more = {}) => {
+  const ran = spawnSync(un, args, { encoding: "utf8", env: { ...env, ...more } });
+  if (ran.status !== 0) throw new Error(`un ${args.join(" ")}: ${ran.stderr || ran.stdout}`);
+  return ran.stdout.trim();
+};
+const run = (id, input = {}) => JSON.parse(call(["run", id, "--input", JSON.stringify(input)]));
+const until = async (what, probe) => {
+  for (let tries = 0; tries < 150; tries++) {
+    const found = probe();
+    if (found) return found;
+    await setTimeout(200);
+  }
+  throw new Error(`Never ${what}`);
+};
+const claude = () => run("agent-claude.refresh");
+const passed = (what) => console.log("PASS", what);
+
+for (const tool of ["node", "npm", "cargo", "cc"]) {
+  assert.notEqual(spawnSync("sh", ["-c", `command -v ${tool}`]).status, 0, `${tool} is here`);
+}
+
+const began = Date.now();
+call(["serve", "--detach"], { npm_config_registry: "http://127.0.0.1:9" });
+console.log(`First start in ${Date.now() - began} ms`);
+const { extensions, version } = JSON.parse(call(["status", "--json"]));
+assert.deepEqual(extensions.failed, []);
+assert.ok(extensions.active.length > 25);
+assert.ok(run("themes.list").length > 0);
+passed(`Unblock ${version} started with every built-in`);
+
+const without = claude();
+assert.equal(without.available, false);
+assert.match(
+  without.reason,
+  /Claude Agent SDK, which Unblock downloads from npm once.*Connect to the internet/,
+);
+passed(`Without internet Claude Code says: ${without.reason}`);
+
+const { path: folder } = run("extensions.create", { id: "hello", name: "Hello" });
+const entry = path.join(folder, "src/index.ts");
+const builtins = path.join(home, ".local/share/unblock/app/current/extensions");
+const offers = fs
+  .globSync("*/extension.json", { cwd: builtins })
+  .flatMap(
+    (manifest) => JSON.parse(fs.readFileSync(path.join(builtins, manifest), "utf8")).offers ?? [],
+  );
+// The last one's types come from Claude's SDK, which a download doesn't have.
+const offered = [
+  ...offers.filter((module) => module.split("/").length > 2),
+  "@unblock/orchestration/provider/ClaudeModelCatalog",
+];
+const source = (
+  body,
+) => `${offered.map((module, index) => `import * as Offered${index} from "${module}";`).join("\n")}
+import { Command, Extension } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+const Hello = Command.make("hello.offers", { title: "Offers", access: "read", expose: ["cli"], input: Schema.Struct({}), output: Schema.Number });
+export default Extension.make({ activate: Command.handle(Hello, () => Effect.succeed(${body})) });
+`;
+const all = `[${offered.map((_, index) => `Offered${index}`).join(", ")}].length`;
+fs.writeFileSync(entry, source(`"text"`));
+assert.match(JSON.stringify(run("extensions.check", { id: "hello" }).problems), /not assignable/);
+fs.writeFileSync(entry, source(all));
+assert.deepEqual(run("extensions.check", { id: "hello" }).problems, []);
+await until("loaded the extension", () => {
+  const ran = spawnSync(un, ["run", "hello.offers"], { encoding: "utf8", env });
+  return ran.status === 0 && Number(ran.stdout) === offered.length;
+});
+passed(`A space extension type-checked and ran on all ${offered.length} modules built-ins offer`);
+
+call(["stop"]);
+call(["serve", "--detach"]);
+const ready = await until("got the Claude Agent SDK", () => {
+  const found = claude();
+  return found.available && found;
+});
+assert.equal(ready.reason, undefined);
+const kept = path.join(home, ".un/cache/claude-agent-sdk");
+assert.equal(fs.readdirSync(kept).length, 1);
+call(["stop"]);
+call(["serve", "--detach"], { npm_config_registry: "http://127.0.0.1:9" });
+await until("used the kept SDK", () => claude().available);
+passed("Claude Code came up once npm answered, and again without it");
+
+call(["uninstall"]);
+assert.ok(!fs.existsSync(path.join(home, ".local/share/unblock")));
+assert.ok(!fs.existsSync(un));
+assert.ok(fs.existsSync(path.join(home, ".un/spaces/default/data.db")));
+passed("Uninstalled, with the data kept");

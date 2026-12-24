@@ -11,6 +11,7 @@ const MAIN = path.join(REPO, "apps/cli/src/main.ts");
 const DATA = process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share");
 const STABLE = path.resolve(process.env.UNBLOCK_STABLE_DIR || path.join(DATA, "unblock", "stable"));
 const STABLE_MAIN = path.join(STABLE, "apps/cli/src/main.ts");
+const INSTALLED_UN = path.join(DATA, "unblock", "app", "current", "bin", "un");
 const REAL_HOME = path.resolve(process.env.UNBLOCK_HOME || path.join(os.homedir(), ".un"));
 const THREAD_VARIABLES = [
   "UNBLOCK_THREAD_CREDENTIAL",
@@ -20,7 +21,7 @@ const THREAD_VARIABLES = [
 ];
 
 const USAGE = `Usage: vp run dev [--kernel] [--space <id>] [--no-window] [-- <desktop arguments>]
-  (no option)   open this checkout's desktop on the kernel that runs on the home, starting the stable checkout's kernel when none runs
+  (no option)   open this checkout's desktop on the kernel that runs on the home, starting the stable checkout's kernel, or the installed Unblock's, when none runs
   --kernel      run this checkout's kernel on the home instead; it refuses while another kernel runs there
   --space <id>  the space to open; $UNBLOCK_SPACE, or default, when left out
   --no-window   prepare the kernel and print where it is, without building or opening the desktop
@@ -50,14 +51,11 @@ const kernelOn = (home: string, space: string): Kernel => {
   return JSON.parse(ran.stdout) as Kernel;
 };
 
-const start = (main: string, home: string, space: string) => {
-  const ran = spawnSync(process.execPath, [main, "serve", "--detach", "--space", space], {
+const start = (command: ReadonlyArray<string>, home: string, space: string, env = {}) => {
+  const [program = "", ...args] = [...command, "serve", "--detach", "--space", space];
+  const ran = spawnSync(program, args, {
     cwd: os.homedir(),
-    env: {
-      ...process.env,
-      UNBLOCK_HOME: home,
-      ...(main === STABLE_MAIN ? { UNBLOCK_STABLE_CHECKOUT: STABLE } : {}),
-    },
+    env: { ...process.env, UNBLOCK_HOME: home, ...env },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -75,7 +73,7 @@ const withOwnKernel = (space: string) => {
   console.error(
     `This checkout's kernel migrates the storage of ${REAL_HOME} one way. Back up the space first with \`un backup --space ${space} <directory>\`.`,
   );
-  return { home: REAL_HOME, ...start(MAIN, REAL_HOME, space), started: true };
+  return { home: REAL_HOME, ...start([process.execPath, MAIN], REAL_HOME, space), started: true };
 };
 
 const asClient = (space: string) => {
@@ -83,12 +81,17 @@ const asClient = (space: string) => {
   if (kernel.running) {
     return { home: REAL_HOME, socket: kernel.socket, pid: kernel.pid ?? null, started: false };
   }
-  if (!fs.existsSync(STABLE_MAIN)) {
-    throw new DevError(
-      `No kernel runs on ${REAL_HOME} and there is no stable checkout at ${STABLE}. Run \`vp run stable pin && vp run stable start\`.`,
-    );
+  if (fs.existsSync(STABLE_MAIN)) {
+    const env = { UNBLOCK_STABLE_CHECKOUT: STABLE };
+    const started = start([process.execPath, STABLE_MAIN], REAL_HOME, space, env);
+    return { home: REAL_HOME, ...started, started: true };
   }
-  return { home: REAL_HOME, ...start(STABLE_MAIN, REAL_HOME, space), started: true };
+  if (fs.existsSync(INSTALLED_UN)) {
+    return { home: REAL_HOME, ...start([INSTALLED_UN], REAL_HOME, space), started: true };
+  }
+  throw new DevError(
+    `No kernel runs on ${REAL_HOME}, Unblock isn’t installed and there is no stable checkout at ${STABLE}. Install Unblock, or run \`vp run stable pin && vp run stable start\`.`,
+  );
 };
 
 const openDesktop = (args: ReadonlyArray<string>) => {

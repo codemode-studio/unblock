@@ -46,6 +46,7 @@ const newHomes = (): Homes => {
       CODEX_HOME: path.join(folder, "codex"),
       FAKE_ACP_STATE: path.join(folder, "fake-acp"),
       UNBLOCK_HOME: real,
+      XDG_DATA_HOME: path.join(folder, "data"),
       UNBLOCK_STABLE_DIR: path.join(folder, "no-stable-checkout"),
       UNBLOCK_TEST_KERNEL: "1",
       UNBLOCK_MACHINE: "",

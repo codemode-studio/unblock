@@ -14,7 +14,8 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-const STABLE = NodeURL.fileURLToPath(new URL("../../../scripts/stable.ts", import.meta.url));
+const inThisCopy = (file: string) =>
+  NodeURL.fileURLToPath(new URL(`../../../${file}`, import.meta.url));
 const TRACK = "settings.updateTrack";
 
 const Track = Schema.Literals(["stable", "nightly"]);
@@ -41,7 +42,7 @@ const Checked = Schema.Struct({
   failed: Schema.optional(Failure),
 });
 
-const Step = Schema.Literals(["fetch", "checkout", "install", "build"]);
+const Step = Schema.Literals(["fetch", "checkout", "install", "build", "download", "unpack"]);
 
 const State = Schema.Struct({
   phase: Schema.Literals(["unsupported", "idle", "checking", "preparing", "ready", "restarting"]),
@@ -58,7 +59,7 @@ type State = typeof State.Type;
 const Check = Command.make("updater.check", {
   title: "Check for updates",
   description:
-    "Fetches release tags and answers the running version and the newest release on the update track.",
+    "Looks for releases and answers the running version and the newest release on the update track.",
   access: "read",
   expose: ["palette", "cli"],
   input: Schema.Struct({}),
@@ -68,7 +69,7 @@ const Check = Command.make("updater.check", {
 const Prepare = Command.make("updater.prepare", {
   title: "Download the update",
   description:
-    "Checks out the newest release on the update track beside the running version and builds it there, in the background. updater.state follows its steps.",
+    "Downloads the newest release on the update track beside the running version, or builds it there from a checkout, in the background. updater.state follows its steps.",
   access: "admin",
   expose: ["cli"],
   input: Schema.Struct({}),
@@ -153,8 +154,15 @@ export default Extension.make({
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const scope = yield* Effect.scope;
     const space = spaceOf(extensions.sources.find(({ source }) => source === "space")?.directory);
+    const installed = process.env.UNBLOCK_INSTALL || undefined;
     const checkout = process.env.UNBLOCK_STABLE_CHECKOUT || undefined;
-    const env = { UNBLOCK_HOME: home, UNBLOCK_STABLE_DIR: checkout ?? "" };
+    const updated = installed
+      ? { script: "scripts/installed.ts", log: NodePath.join(installed, "update.log") }
+      : checkout && { script: "scripts/stable.ts", log: `${checkout}.update.log` };
+    const env = {
+      UNBLOCK_HOME: home,
+      ...(installed ? { UNBLOCK_INSTALL: installed } : { UNBLOCK_STABLE_DIR: checkout ?? "" }),
+    };
     const busy = yield* Semaphore.make(1);
 
     const track = Effect.map(Setting.inspect(TRACK), ({ value }) =>
@@ -162,21 +170,23 @@ export default Extension.make({
     ).pipe(Effect.orElseSucceed((): Track => "stable"));
 
     const state = yield* SubscriptionRef.make<State>(
-      checkout === undefined
+      !updated
         ? {
             phase: "unsupported",
             track: yield* track,
-            reason:
-              "This kernel didn’t start from the stable checkout, so it can’t update itself. `vp run stable start` starts one that can.",
+            reason: NodeFS.existsSync(inThisCopy("release.json"))
+              ? "This copy came from a package manager, which updates it."
+              : "This kernel didn’t start from the stable checkout, so it can’t update itself. `vp run stable start` starts one that can.",
           }
         : { phase: "idle", track: yield* track },
     );
     const change = (edit: (current: State) => State) => SubscriptionRef.update(state, edit);
 
-    const stable = (args: ReadonlyArray<string>, onLine: (line: string) => Effect.Effect<void>) =>
+    const script = inThisCopy(updated ? updated.script : "");
+    const run = (args: ReadonlyArray<string>, onLine: (line: string) => Effect.Effect<void>) =>
       Effect.gen(function* () {
         const handle = yield* spawner.spawn(
-          ChildProcess.make(process.execPath, [STABLE, ...args], {
+          ChildProcess.make(process.execPath, [script, ...args], {
             env,
             extendEnv: true,
             forceKillAfter: "5 seconds",
@@ -227,7 +237,7 @@ export default Extension.make({
       const chosen = yield* track;
       yield* change((current) => ({ ...settledFrom(current), phase: "checking", track: chosen }));
       let output = "";
-      yield* stable(["check", "--track", chosen], (line) =>
+      yield* run(["check", "--track", chosen], (line) =>
         Effect.sync(() => {
           if (line.trim() !== "") output = line;
         }),
@@ -242,7 +252,7 @@ export default Extension.make({
     const prepare = Effect.gen(function* () {
       const chosen = yield* track;
       let output = "";
-      yield* stable(["prepare", "--track", chosen], (line) => {
+      yield* run(["prepare", "--track", chosen], (line) => {
         const step = decodeStep(line);
         if (step._tag === "Some")
           return change((current) => ({ ...current, step: step.value.step }));
@@ -294,7 +304,7 @@ export default Extension.make({
           if (current.phase !== "ready") {
             return yield* refuse("No update is ready. Download one first.");
           }
-          const logPath = `${checkout}.update.log`;
+          const logPath = updated ? updated.log : "";
           const log = NodeFS.openSync(logPath, "a", 0o600);
           const offset = NodeFS.fstatSync(log).size;
           let helper: NodeChildProcess.ChildProcess;
@@ -302,7 +312,7 @@ export default Extension.make({
             helper = NodeChildProcess.spawn(
               process.execPath,
               [
-                STABLE,
+                script,
                 "switch",
                 ...(window ? ["--window"] : []),
                 ...(space === undefined ? [] : ["--space", space]),
@@ -335,7 +345,7 @@ export default Extension.make({
       ),
     );
 
-    if (checkout === undefined) return;
+    if (!updated) return;
     yield* Effect.forkIn(Effect.repeat(check, Schedule.spaced("6 hours")), scope);
     yield* Effect.forkIn(
       EffectStream.unwrap(Setting.changes()).pipe(

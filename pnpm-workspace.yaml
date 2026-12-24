@@ -13,6 +13,8 @@ catalog:
   "@mynaui/icons": 0.4.12
   "@opencode/pty": 0.6.0
   "@serenity-kit/opaque": 1.1.0
+  "@sigstore/mock": 0.13.3
+  "@tufjs/repo-mock": 5.0.3
   "@types/hast": 3.0.5
   "@types/mdast": 4.0.4
   "@types/multicast-dns": 7.2.4
@@ -43,6 +45,7 @@ catalog:
   remark-gfm: 4.0.1
   remark-parse: 11.0.0
   remark-rehype: 11.1.2
+  sigstore: 5.0.3
   typescript: 7.0.2
   unicode-segmenter: 0.17.3
   unified: 11.0.5

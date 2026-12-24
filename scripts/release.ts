@@ -23,6 +23,11 @@ const run = (command: string, args: ReadonlyArray<string>) => {
   return ran.stdout.trim();
 };
 
+const isAncestor = (ancestor: string, descendant: string) =>
+  spawnSync("git", ["merge-base", "--is-ancestor", ancestor, descendant], { cwd: REPO }).status ===
+  0;
+
+/** The releases whose commit is on main, which the workflow has checked out. */
 const tagged = () =>
   releases(
     run("git", [
@@ -35,12 +40,9 @@ const tagged = () =>
       .map((line) => {
         const [tag = "", peeled = "", object = ""] = line.split(" ");
         return { tag, commit: peeled || object };
-      }),
+      })
+      .filter(({ commit }) => isAncestor(commit, "HEAD")),
   );
-
-const isAncestor = (ancestor: string, descendant: string) =>
-  spawnSync("git", ["merge-base", "--is-ancestor", ancestor, descendant], { cwd: REPO }).status ===
-  0;
 
 const passedOnMain = () => {
   const [latest] = JSON.parse(

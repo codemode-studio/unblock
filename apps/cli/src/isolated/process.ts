@@ -7,10 +7,10 @@ import { inSeatbelt, type Reach, SANDBOX_EXEC } from "./seatbelt.ts";
 
 const APP = NodeFS.realpathSync(NodeURL.fileURLToPath(new URL("../../../..", import.meta.url)));
 const CHILD = NodePath.join(APP, "apps/cli/src/isolated/child.ts");
-/** Unblock's own code, which an extension imports. */
-const CODE = ["apps/cli", "extensions", "node_modules", "packages", "package.json"].map((name) =>
-  NodePath.join(APP, name),
-);
+/** Unblock's own code, which an extension imports, and the libraries a download's Node came with. */
+const CODE = ["apps/cli", "extensions", "node_modules", "packages", "package.json", "lib"]
+  .map((name) => NodePath.join(APP, name))
+  .filter((path) => NodeFS.existsSync(path));
 const LIBRARIES = ["/usr/lib", "/usr/lib64", "/lib", "/lib64"];
 
 /**

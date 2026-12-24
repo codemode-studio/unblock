@@ -6,10 +6,15 @@
     "test": "vp test run --config ../vite.config.ts --dir .",
     "typecheck": "tsc --noEmit"
   },
+  "dependencies": {
+    "sigstore": "catalog:"
+  },
   "devDependencies": {
     "@effect/platform-node": "catalog:",
     "@effect/sql-sqlite-node": "catalog:",
     "@mynaui/icons": "catalog:",
+    "@sigstore/mock": "catalog:",
+    "@tufjs/repo-mock": "catalog:",
     "@types/node": "catalog:",
     "effect": "catalog:",
     "typescript": "catalog:",
