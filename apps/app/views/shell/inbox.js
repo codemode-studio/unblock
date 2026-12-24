@@ -23,6 +23,7 @@ const {
   pageHeader,
   radius,
   row,
+  rowPace,
   selection,
   tabRadius,
   tile,
@@ -77,6 +78,8 @@ const PAGE = 50;
 const LIST_WIDTH = 440;
 const MIN_LIST_WIDTH = 320;
 const MIN_DETAIL_WIDTH = 400;
+const ROW_HEIGHT = 84;
+const LIST_TOP = 96;
 const SPLIT_HANDLE_WIDTH = 9;
 
 function scopeOf(key) {
@@ -295,10 +298,12 @@ function createView({
   let menuItemId = null;
   let dragStart;
   let visible = false;
+  const pace = rowPace({ first: 3, next: 10, height: ROW_HEIGHT });
   let listDrawn = false;
   let onePane = false;
   let reading = false;
   let detailSession = null;
+  let detailAnswers = 0;
   let detailItemId = null;
   let detached = 0;
   let detailStack = [];
@@ -467,9 +472,12 @@ function createView({
       issueView.receiveComment(frame, activeIssueSession()) ||
       pullRequestSession.receivePost(frame)
     ) {
+      detailAnswers++;
       return true;
     }
-    return !!detailSession?.session.receive(frame);
+    if (!detailSession?.session.receive(frame)) return false;
+    detailAnswers++;
+    return true;
   }
 
   function disconnect() {
@@ -482,6 +490,7 @@ function createView({
 
   function hide() {
     visible = false;
+    pace.reset();
     listDrawn = false;
     reading = false;
     openMenu = null;
@@ -1750,6 +1759,7 @@ function createView({
       detailStack = [];
       detachSession();
     }
+    pace.begin(listDrawn);
     const model = selected ? pickModel(selected.project) : null;
     const sourceErrors = [];
     for (const source of inbox.sources) {
@@ -2073,24 +2083,26 @@ function createView({
                             version: [minute, ...visibleItems.map(({ id }) => id)],
                             rowKey: (index) => visibleItems[index]?.id ?? "load-more",
                             rowVersions: [
-                              ...visibleItems.map(({ id }) => itemVersion(id)),
+                              ...visibleItems.map(({ id }) => pace.version(id, itemVersion(id))),
                               ...(inbox.more ? [canLoadMore ? 1 : 0] : []),
                             ],
                             renderRow: (index) =>
                               index < visibleItems.length
-                                ? box({ w: "full", px: 10, py: 1, shrink: false }, [
-                                    row({ key: "inbox-item-" + index, w: "full" }, [
-                                      chrome.memo(
-                                        "inbox-row-" + visibleItems[index].id,
-                                        [minute, itemVersion(visibleItems[index].id)],
-                                        () => {
-                                          const item = visibleItems[index];
-                                          versions.get(item.id).drawn = true;
-                                          return inboxRow(item, item.id === selected?.id);
-                                        },
-                                      ),
+                                ? pace.row(visibleItems[index].id, () =>
+                                    box({ w: "full", px: 10, py: 1, shrink: false }, [
+                                      row({ key: "inbox-item-" + index, w: "full" }, [
+                                        chrome.memo(
+                                          "inbox-row-" + visibleItems[index].id,
+                                          [minute, itemVersion(visibleItems[index].id)],
+                                          () => {
+                                            const item = visibleItems[index];
+                                            versions.get(item.id).drawn = true;
+                                            return inboxRow(item, item.id === selected?.id);
+                                          },
+                                        ),
+                                      ]),
                                     ]),
-                                  ])
+                                  )
                                 : row({ w: "full", py: 8, justify: "center", shrink: false }, [
                                     button({
                                       key: "inbox-load-more",
@@ -2166,6 +2178,7 @@ function createView({
                   "inbox-detail-around-list",
                   [
                     chrome.aroundPage,
+                    detailAnswers,
                     minute,
                     JSON.stringify(selected),
                     openMenu ?? "",
@@ -2180,12 +2193,17 @@ function createView({
                     ]),
                 )
               : null,
-            listDrawn
+            pace.finished()
               ? null
               : afterFrame({
-                  key: "inbox-list-drawn",
+                  key: listDrawn ? "inbox-rows-below" : "inbox-rows-" + pace.step(),
+                  next: true,
                   onFrame: () => {
-                    listDrawn = true;
+                    if (listDrawn) pace.finish();
+                    else if (pace.covers(chrome.height - LIST_TOP)) {
+                      listDrawn = true;
+                      if (inbox.listDue) listInbox();
+                    }
                     onlyPage();
                   },
                 }),

@@ -1119,13 +1119,17 @@ function waitsOnYou(thread) {
   return !!thread && ["approval", "input", "request"].includes(thread.needsYou);
 }
 
+function fetchChoices() {
+  if (ctx.connected) inbox.choicesKey = invoke("inbox.filters", inboxView.scopeOf(inbox.source));
+}
+
 function fetchInbox() {
-  if (!ctx.connected) return;
-  inbox.choicesKey = invoke("inbox.filters", inboxView.scopeOf(inbox.source));
+  fetchChoices();
   listInbox();
 }
 
 function listInbox() {
+  inbox.listDue = false;
   if (!ctx.connected) return;
   inbox.error = null;
   inbox.stale = false;
@@ -1773,6 +1777,7 @@ function fetchHandoff(threadId) {
 
 function open(page, target) {
   if (!enabled(page)) return;
+  const arriving = currentPage !== page;
   if (currentDialog === "settings") clearSettingsScope();
   setupCheck = null;
   if (inlinePages.has(page) || isView(page)) {
@@ -1814,8 +1819,10 @@ function open(page, target) {
     return;
   }
   if (page === "inbox") {
-    fetchInbox();
     followInboxAll();
+    fetchChoices();
+    inbox.listDue = arriving && inbox.items.length > 0;
+    if (!inbox.listDue) listInbox();
     if (!pickModel(null)) ensureProviders();
     return;
   }
@@ -1859,6 +1866,12 @@ function togglePalette(available) {
   setupCheck = null;
   currentDialog = "palette";
   paletteView.open(available);
+}
+
+/** A page that takes an answer and stays open changes nothing drawn around it. */
+function pageChanged(id) {
+  if (active() === id) onlyPage();
+  return true;
 }
 
 function receive(frame) {
@@ -1913,7 +1926,7 @@ function receive(frame) {
     return true;
   }
   if (paletteView.receive(frame)) return true;
-  if (extensionViews.receive(frame)) return true;
+  if (extensionViews.receive(frame)) return pageChanged(currentPage);
   if (frame.id === setupCheck) {
     setupCheck = null;
     if (
@@ -1933,8 +1946,8 @@ function receive(frame) {
   }
   const spaceResult = spaceManager.receive(frame);
   if (spaceResult) return spaceResult;
-  for (const page of pages.values()) if (page.receive(frame)) return true;
-  if (inboxController.receive(frame)) return true;
+  for (const [id, page] of pages) if (page.receive(frame)) return pageChanged(id);
+  if (inboxController.receive(frame)) return pageChanged("inbox");
   if (frame.id === usage.key) {
     usage.key = null;
     if (frame.error) usage.error = rpc.reason(frame.error, "Unable to read usage.");

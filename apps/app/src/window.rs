@@ -442,6 +442,16 @@ impl Window {
         }
     }
 
+    pub(crate) fn defer_to_next_frame(
+        &mut self,
+        press: rune_psychoscript::Press,
+        tx: &mut rune::Tx,
+    ) {
+        self.deferred_frames.push((0, press));
+        tx.wake_at(tx.clock());
+        tx.live_only();
+    }
+
     pub(crate) fn defer_after_frame(&mut self, press: rune_psychoscript::Press, tx: &mut rune::Tx) {
         self.deferred_frames.push((1, press));
         tx.wake_at(tx.clock() + 1. / 120.);
@@ -1701,14 +1711,11 @@ impl Window {
                 }
                 Event::Rejected(_) | Event::Offline => return Ok(false),
                 Event::Message(frame) => {
-                    let sidebar = frame["id"].as_str().is_some_and(is_sidebar);
-                    if sidebar
-                        && (frame["chunk"] != true
-                            || frame["result"][0]["item"]["kind"] != "snapshot")
-                    {
+                    let sidebar = frame.get("id").as_str().is_some_and(is_sidebar);
+                    if sidebar && !opens_sidebar(&frame) {
                         return Ok(false);
                     }
-                    next.thread_frame(Data::from_json(&frame))?;
+                    next.thread_frame(frame)?;
                     if sidebar {
                         self.complete_space_switch(*pending.next);
                         return Ok(true);
@@ -1810,7 +1817,7 @@ impl Window {
                     changed = true;
                     self.connected(writer, hello)
                 }
-                Event::Message(frame) => match self.apply_thread_frame(Data::from_json(&frame)) {
+                Event::Message(frame) => match self.apply_thread_frame(frame) {
                     Ok(visible) => {
                         changed |= visible;
                         Ok(())
@@ -1855,6 +1862,16 @@ impl Window {
         }
         Ok(())
     }
+}
+
+/// Whether a frame of the sidebar's stream starts with its snapshot.
+fn opens_sidebar(frame: &Data) -> bool {
+    let first = match frame.get("result") {
+        Data::List(items) => items.first(),
+        _ => None,
+    };
+    matches!(frame.get("chunk"), Data::Bool(true))
+        && first.is_some_and(|entry| entry.get("item").get("kind").as_str() == Some("snapshot"))
 }
 
 /// Whether a request starts work here or on a linked machine, so its draft is saved before it goes.

@@ -307,3 +307,66 @@ fn cancel_puts_back_the_prompt_on_screen() {
     assert!(shows(&rt, "Check the build."));
     assert!(rt.find("automation-save-bar").is_none());
 }
+
+#[test]
+fn scrolled_automations_reopen_where_they_were_left() {
+    let (mut rt, rx) = live_header();
+    let listed: Vec<_> = (0..40)
+        .map(|n| automation(&format!("a{n}"), &format!("Automation {n}"), json!({"createdAt": n})))
+        .collect();
+    open(&mut rt, &rx, json!(listed));
+    settle(&mut rt);
+    let (x, y) = rt.find("a2").unwrap();
+    rt.wheel(x, y, -1500.);
+    settle(&mut rt);
+    let left = rect(&rt, "a20");
+    click(&mut rt, "t");
+    assert!(rt.find("a20").is_none());
+    rx.try_iter().for_each(drop);
+    open(&mut rt, &rx, json!(listed));
+    settle(&mut rt);
+    assert_eq!(rect(&rt, "a20"), left);
+}
+
+#[test]
+fn answers_and_choices_on_the_automations_page_redraw_nothing_around_it() {
+    let (mut rt, rx) = live_header();
+    open(
+        &mut rt,
+        &rx,
+        json!([
+            automation("a", "Nightly", json!({"createdAt": 1})),
+            automation("b", "Weekly", json!({"createdAt": 2}))
+        ]),
+    );
+    settle(&mut rt);
+    let around = rt.state.shell.around_page();
+    let drawn = rt.state.shell.drawn();
+    click(&mut rt, "b");
+    let runs = call(&rx, "automations.runs");
+    reply(&mut rt, &runs, json!({"runs": [], "next": null}));
+    settle(&mut rt);
+    assert!(rt.state.shell.drawn() > drawn);
+    assert_eq!(rt.state.shell.around_page(), around);
+}
+
+#[test]
+fn choosing_an_automation_that_opens_on_its_runs_repaints_only_what_changes() {
+    let (mut rt, rx) = live_header();
+    let failed = run("r", json!({"status": "failed", "error": "Tests failed"}));
+    open(
+        &mut rt,
+        &rx,
+        json!([
+            automation("a", "Nightly", json!({"createdAt": 1})),
+            automation("b", "Weekly", json!({"createdAt": 2, "lastRun": failed}))
+        ]),
+    );
+    settle(&mut rt);
+    rt.click("b");
+    for _ in 0..6 {
+        rt.frame(1. / 60.);
+        assert!(rt.frame_cache_counts().paint_hits > 0, "the whole window was painted again");
+    }
+    assert!(rt.find("automation-runs-b").is_some());
+}

@@ -1,4 +1,5 @@
 use crate::persistent::Workspace;
+use rune_psychoscript::Data;
 use serde_json::{Value, json};
 use std::{
     io::{self, BufRead, BufReader, Write},
@@ -39,7 +40,7 @@ struct Scope {
 }
 
 enum Reply {
-    Frame(Value),
+    Frame(Data),
     Ended(String),
 }
 
@@ -61,7 +62,7 @@ pub enum Event {
     Workspace(Workspace, Box<crate::persistent::Session>),
     Rejected(String),
     Connected(Sender<Value>, HelloInfo),
-    Message(Value),
+    Message(Data),
     Offline,
 }
 
@@ -471,24 +472,25 @@ impl Kernel {
         }
     }
 
-    fn next_scoped(&self) -> Option<Value> {
+    fn next_scoped(&self) -> Option<Data> {
         loop {
             if let Some(frame) = self.local.borrow_mut().pop_front() {
-                return Some(frame);
+                return Some(Data::from_json(&frame));
             }
             let mut slot = self.scope.borrow_mut();
             let scope = slot.as_mut()?;
             let reason = match scope.replies.try_recv() {
                 Ok(Reply::Frame(frame)) => {
-                    let Some(at) = frame["id"]
+                    let Some(at) = frame
+                        .get("id")
                         .as_str()
                         .and_then(|id| scope.issued.iter().position(|issued| issued == id))
                     else {
                         continue;
                     };
-                    if frame["chunk"] == true {
+                    if is_chunk(&frame) {
                         let _ = scope.out.send(
-                            json!({"method":"@effect/rpc/Ack","params":{"requestId":frame["id"]}}),
+                            json!({"method":"@effect/rpc/Ack","params":{"requestId":frame.get("id").as_str()}}),
                         );
                     } else {
                         scope.issued.remove(at);
@@ -517,9 +519,9 @@ impl Kernel {
         while let Ok(event) = self.events.try_recv() {
             match &event {
                 Event::Message(_) if self.restarting.get() => continue,
-                Event::Message(frame) if frame["chunk"] == true => {
+                Event::Message(frame) if is_chunk(frame) => {
                     self.send(
-                        json!({"method":"@effect/rpc/Ack","params":{"requestId":frame["id"]}}),
+                        json!({"method":"@effect/rpc/Ack","params":{"requestId":frame.get("id").as_str()}}),
                     );
                 }
                 Event::Message(_) | Event::Workspace(..) => {}
@@ -593,7 +595,7 @@ fn run_connection_loop(
                     == (std::env::var_os("UNBLOCK_TEST_KERNEL").as_deref()
                         == Some(std::ffi::OsStr::new("1")));
                 offline = false;
-            } else if matches!(&event, Event::Message(frame) if frame["id"].as_str().is_some_and(is_sidebar) && frame["chunk"] == true)
+            } else if matches!(&event, Event::Message(frame) if frame.get("id").as_str().is_some_and(is_sidebar) && is_chunk(frame))
             {
                 delay = initial_delay;
             }
@@ -633,7 +635,7 @@ fn run_scope(
     attach: Attach,
     outgoing: Receiver<Value>,
     closed: &Arc<AtomicBool>,
-    deliver: impl FnMut(Value) -> io::Result<()>,
+    deliver: impl FnMut(Data) -> io::Result<()>,
 ) -> String {
     let socket = match attach {
         Attach::Running(socket) => socket,
@@ -762,6 +764,10 @@ pub fn is_sidebar(id: &str) -> bool {
     id == "1" || id.starts_with("sidebar:")
 }
 
+fn is_chunk(frame: &Data) -> bool {
+    matches!(frame.get("chunk"), Data::Bool(true))
+}
+
 fn sidebar_reloading(frame: &Value) -> bool {
     if !frame["id"].as_str().is_some_and(is_sidebar) || frame["error"]["_tag"] != "Cause" {
         return false;
@@ -888,7 +894,7 @@ fn session_with_timeout(
         });
         let forwarded = received
             .into_iter()
-            .try_for_each(|frame| emit(Event::Message(frame)));
+            .try_for_each(|frame| emit(Event::Message(Data::from_json(&frame))));
         if forwarded.is_err() {
             let _ = socket.shutdown(Shutdown::Both);
         }
@@ -967,7 +973,7 @@ mod tests {
                     "{tag} reached the workspace as a permanent error"
                 );
             } else {
-                assert!(matches!(&frames[1],Event::Message(frame) if *frame==failure));
+                assert!(matches!(&frames[1],Event::Message(frame) if frame.to_json()==failure));
             }
         }
     }
@@ -1290,7 +1296,7 @@ mod tests {
 
         fn message(&self) -> Value {
             match self.event() {
-                Event::Message(frame) => frame,
+                Event::Message(frame) => frame.to_json(),
                 _ => panic!("expected a message"),
             }
         }

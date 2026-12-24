@@ -1705,15 +1705,20 @@ fn hide_on_hover() -> HostNode {
 fn after_frame() -> HostNode {
     HostNode::new("afterFrame", |args| {
         let on_frame = args.press_later("onFrame");
+        let next = args.flag("next");
         let mut node = el().size(0., 0.);
         if let Some(cb) = on_frame {
             node = node.on_mount(move |window: &mut Window, tx: &mut rune::Tx| {
-                window.defer_after_frame(cb.clone(), tx);
+                if next {
+                    window.defer_to_next_frame(cb.clone(), tx);
+                } else {
+                    window.defer_after_frame(cb.clone(), tx);
+                }
             });
         }
         Ok(node)
     })
-    .props(|p| p == "onFrame")
+    .props(|p| matches!(p, "onFrame" | "next"))
 }
 
 #[derive(Clone)]

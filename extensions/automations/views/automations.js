@@ -1,3 +1,4 @@
+const onlyPage = require("@unblock/onlyPage");
 const rpc = require("./rpc");
 const { ago } = require("./time");
 const { settingsModelPicker } = require("./pickers");
@@ -40,6 +41,7 @@ const {
   radius,
   rich,
   row,
+  rowPace,
   scrollStrip,
   segments,
   select,
@@ -54,7 +56,7 @@ const {
 const LIST_WIDTH = 440;
 const MIN_LIST_WIDTH = 320;
 const MIN_DETAIL_WIDTH = 400;
-const FIRST_ROWS = 8;
+const ROW_HEIGHT = 77;
 const LEVELS = ["approval-required", "auto-accept-edits", "auto", "full-access"];
 const WORKSPACES = [
   { value: "worktree", title: "New worktree" },
@@ -160,6 +162,7 @@ module.exports = function createPage({
   let shownId = null;
   let detailVersion = 0;
   let opened = false;
+  const pace = rowPace({ first: 8, next: Infinity, height: ROW_HEIGHT });
   let reading = false;
   let tab = "settings";
   let category = categories[0];
@@ -225,6 +228,7 @@ module.exports = function createPage({
     if (stream) unsubscribe(stream);
     stream = null;
     opened = false;
+    pace.reset();
     shownId = null;
   }
 
@@ -416,6 +420,7 @@ module.exports = function createPage({
     error = null;
     closeMenus();
     if (enabled("inbox") && ctx.connected) sourcesKey = invoke("inbox.filters", {});
+    onlyPage();
   }
 
   function backToList() {
@@ -672,6 +677,7 @@ module.exports = function createPage({
           onPress: () => {
             error = null;
             choose(automation.id);
+            onlyPage();
           },
         },
         [
@@ -721,7 +727,8 @@ module.exports = function createPage({
     ].join("\0");
 
   function list(chrome, width) {
-    const items = opened ? ordered() : ordered().slice(0, FIRST_ROWS);
+    pace.begin();
+    const items = ordered();
     const now = Date.now();
     const minute = Math.floor(now / 60000);
     const versions = items.map(
@@ -735,13 +742,15 @@ module.exports = function createPage({
           scrollY: false,
           shrink: false,
           count: items.length,
-          estimatedRowHeight: 79,
+          estimatedRowHeight: ROW_HEIGHT,
           version: [items.length],
           rowKey: (index) => items[index].id,
-          rowVersions: versions,
+          rowVersions: items.map(({ id }, index) => pace.version(id, versions[index])),
           renderRow: (index) =>
-            chrome.memo(items[index].id, [versions[index]], () =>
-              listRow(items[index], now, index === items.length - 1),
+            pace.row(items[index].id, () =>
+              chrome.memo(items[index].id, [versions[index]], () =>
+                listRow(items[index], now, index === items.length - 1),
+              ),
             ),
         },
       ),
@@ -754,9 +763,12 @@ module.exports = function createPage({
       ? null
       : afterFrame({
           key: "automations-opened-" + screen,
+          next: true,
           onFrame: () => {
             opened = true;
+            pace.finish();
             readForDetail();
+            onlyPage();
           },
         });
 
@@ -1104,6 +1116,7 @@ module.exports = function createPage({
           },
           "automation-tab",
           true,
+          automation.id,
         ),
       ]),
       feedback("automation-runs-error", history.error(), { dismiss: history.dismiss }),
@@ -1451,8 +1464,10 @@ module.exports = function createPage({
         ? null
         : afterFrame({
             key: "automation-shown-" + selectedId,
+            next: !!shownId,
             onFrame: () => {
               shownId = selectedId;
+              onlyPage();
             },
           }),
     ]);

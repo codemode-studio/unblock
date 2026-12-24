@@ -1672,3 +1672,60 @@ fn the_inbox_opens_with_the_list_it_read_while_it_was_closed() {
     rt.frame(1. / 120.);
     assert!(rt.find("inbox-detail-toolbar").is_some(), "the item follows");
 }
+
+#[test]
+fn a_scrolled_inbox_reopens_where_it_was_left() {
+    let (mut rt, rx) = live_header();
+    let items: Vec<_> = (1..=40)
+        .map(|n| inbox_issue_in(n, "donnes/unblock", "p", &format!("Issue {n}")))
+        .collect();
+    open_inbox(&mut rt, &rx, json!(items));
+    rt.frame(1.);
+    let (x, y) = rt.find("inbox-item-2").unwrap();
+    rt.wheel(x, y, -1500.);
+    rt.frame(1.);
+    let place = |rt: &Runtime<Window>| rect(rt, "inbox-item-20");
+    let left = place(&rt);
+    rt.click("t");
+    rt.frame(1.);
+    assert!(rt.find("inbox-item-20").is_none());
+    rt.click("Inbox");
+    for _ in 0..12 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(place(&rt), left);
+}
+
+#[test]
+fn an_opening_inbox_draws_a_few_rows_a_frame_from_the_top() {
+    let (mut rt, rx) = live_header();
+    let items: Vec<_> = (1..=40)
+        .map(|n| inbox_issue_in(n, "donnes/unblock", "p", &format!("Issue {n}")))
+        .collect();
+    open_inbox(&mut rt, &rx, json!(items));
+    rt.frame(1.);
+    let shown = |rt: &Runtime<Window>| {
+        (0..40).take_while(|n| rt.find(&format!("inbox-item-{n}")).is_some()).count()
+    };
+    let all = shown(&rt);
+    rt.click("t");
+    rt.frame(1.);
+    rx.try_iter().for_each(drop);
+
+    rt.click("Inbox");
+    let mut drawn = shown(&rt);
+    assert!((1..=3).contains(&drawn), "the first frame drew {drawn} rows");
+    assert!(
+        !rx.try_iter().any(|call| call["params"]["id"] == "inbox.list"),
+        "the list on screen is read again once it is drawn"
+    );
+    for _ in 0..8 {
+        rt.frame(1. / 60.);
+        let now = shown(&rt);
+        assert!(now >= drawn && now - drawn <= 10, "a frame drew {} rows", now - drawn);
+        drawn = now;
+    }
+    assert_eq!(drawn, all);
+    assert!(rt.find("inbox-detail-toolbar").is_some());
+    assert!(rx.try_iter().any(|call| call["params"]["id"] == "inbox.list"));
+}

@@ -1869,7 +1869,7 @@ function selection(group, selected, corner = tabRadius(), raised = true) {
   );
 }
 
-function segments(options, value, onChange, group, compact = false) {
+function segments(options, value, onChange, group, compact = false, subject = "") {
   return ui.row(
     {
       ...track,
@@ -1912,7 +1912,7 @@ function segments(options, value, onChange, group, compact = false) {
           },
         },
         [
-          selection(group || options[0].key, selected),
+          selection((group || options[0].key) + subject, selected),
           ...face(id, pin, tabRadius(), false),
           symbol ? icon(symbol, iconTone, 14) : null,
           compact && symbol && !selected
@@ -2298,7 +2298,46 @@ function virtualRows(props, source, before = [], footer) {
   );
 }
 
+/**
+ * Spreads a list's first drawing over frames. Each frame draws a few more of the rows in view,
+ * and the others hold their place at `height`, so the list keeps its length and scroll offset.
+ */
+function rowPace({ first, next, height }) {
+  let drawn = new Set();
+  let finished = false;
+  let left = 0;
+  let held = 0;
+  return {
+    reset() {
+      drawn = new Set();
+      finished = false;
+    },
+    begin(wait = false) {
+      left = wait ? 0 : drawn.size ? next : first;
+      held = 0;
+    },
+    finish() {
+      finished = true;
+    },
+    finished: () => finished,
+    covers: (space) => !held || drawn.size * height >= space,
+    step: () => drawn.size,
+    version: (id, version) => (finished || drawn.has(id) ? version : "held-" + drawn.size),
+    row(id, draw) {
+      if (!finished && !drawn.has(id)) {
+        if (left-- <= 0) {
+          held++;
+          return ui.box({ w: "full", h: height, shrink: false });
+        }
+        drawn.add(id);
+      }
+      return draw();
+    },
+  };
+}
+
 module.exports = {
+  rowPace,
   keycap,
   setExtensionIcons,
   iconTextButton,
