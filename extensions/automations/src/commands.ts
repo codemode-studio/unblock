@@ -178,7 +178,7 @@ const Triggers = Command.make("automations.triggers", {
   access: "read",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({}),
-  output: Schema.Struct({ kinds: Schema.Array(Trigger.Descriptor) }),
+  output: Schema.Struct({ kinds: Schema.Array(Trigger.Listed) }),
 });
 
 const TriggerOptions = Command.make("automations.triggerOptions", {
@@ -453,7 +453,17 @@ export const register = Effect.fnUntraced(function* (options: {
   );
 
   yield* Command.handle(Triggers, () =>
-    Effect.map(options.kinds, (kinds) => ({ kinds: kinds.map((kind) => kind.descriptor) })),
+    Effect.gen(function* () {
+      const kinds = yield* Effect.forEach(
+        yield* options.kinds,
+        ({ descriptor, implementation }) =>
+          implementation.connected === undefined
+            ? Effect.succeed(descriptor)
+            : Effect.map(implementation.connected, (connected) => ({ ...descriptor, connected })),
+        { concurrency: "unbounded" },
+      );
+      return { kinds };
+    }),
   );
 
   yield* Command.handle(TriggerOptions, (input) =>

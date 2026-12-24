@@ -1,5 +1,6 @@
 import { ExtensionId } from "@unblock/contracts/extension";
 import { Store } from "@unblock/sdk";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -294,6 +295,67 @@ describe("automations", () => {
     expect(result.manual).toBe("skipped");
     expect(result.starts).toBe(1);
     expect(result.last).toBe("succeeded");
+  });
+
+  it("gives every event that counts a run of its own, one at a time, once, across a restart, until the automation is turned off", async () => {
+    const result = await test(
+      Effect.gen(function* () {
+        const fake = yield* fakeThreads();
+        const storage = memoryStorage();
+        const first = yield* engineOn(storage, fake.threads);
+        const automation = yield* first.engine.create(
+          settings({ triggers: [{ kind: 'hooks.odd"><x', id: "event" }] }),
+          { who: "person" },
+        );
+        const event = (engine: Engine.Engine, eventKey: string, more: object = {}) =>
+          Effect.andThen(
+            TestClock.adjust(1),
+            engine.fire({
+              automationId: automation.id,
+              triggerId: "event",
+              each: true,
+              eventKey,
+              cause: `#${eventKey} opened`,
+              ...more,
+            }),
+          );
+        for (const key of ["1", "2", "1", "3"]) yield* event(first.engine, key);
+        yield* Queue.take(fake.started);
+        yield* settle;
+        const together = fake.count();
+        yield* first.stop;
+        const { engine } = yield* engineOn(storage, fake.threads);
+        yield* event(engine, "2");
+        yield* fake.end("thread-1");
+        const next = (yield* Queue.take(fake.started)).run.cause;
+        yield* TestClock.adjust(HOUR);
+        const now = yield* Clock.currentTimeMillis;
+        yield* event(engine, "4", { missedAt: now - HOUR + 2 * MINUTE });
+        yield* engine.update(automation.id, { missedGraceMinutes: 60 }, { who: "person" });
+        yield* event(engine, "5", { missedAt: now - HOUR + 2 * MINUTE });
+        yield* engine.update(automation.id, { enabled: false }, { who: "person" });
+        yield* fake.end("thread-2");
+        return {
+          together,
+          next,
+          runs: (yield* engine.runs(automation.id, 100))
+            .toReversed()
+            .map(({ cause, status }) => `${cause} ${status}`),
+        };
+      }),
+    );
+
+    expect(result).toEqual({
+      together: 1,
+      next: "#2 opened",
+      runs: [
+        "#1 opened succeeded",
+        "#2 opened succeeded",
+        "#3 opened skipped",
+        "#4 opened missed",
+        "#5 opened skipped",
+      ],
+    });
   });
 
   it("runs once a slot that came due while the kernel was off within the grace period", async () => {

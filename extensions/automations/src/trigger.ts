@@ -18,6 +18,8 @@ export const FieldOption = Schema.Struct({
   value: Schema.String,
   label: Schema.String,
   description: Schema.optional(Schema.String),
+  /** A kind that says this better; while it is declared, editors don't offer this choice. */
+  replacedBy: Schema.optional(Schema.String),
 });
 export type FieldOption = typeof FieldOption.Type;
 
@@ -33,6 +35,8 @@ export const FieldDescriptor = Schema.Struct({
   dynamicOptions: Schema.optional(Schema.Boolean),
   allowCustom: Schema.optional(Schema.Boolean),
   defaultValue: Schema.optional(Schema.String),
+  /** A code host, such as github.com: starts as the automation's project's repository there. */
+  projectRepositoryOn: Schema.optional(Schema.String),
 });
 export type FieldDescriptor = typeof FieldDescriptor.Type;
 
@@ -43,8 +47,19 @@ export const OptionsResult = Schema.Struct({
 export type OptionsResult = typeof OptionsResult.Type;
 
 /**
+ * The app a kind's events happen in, such as GitHub. Editors list a source's kinds together.
+ */
+export const Source = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  icon: Schema.String,
+  /** The Settings page that connects it. */
+  settingsPage: Schema.optional(Schema.String),
+});
+
+/**
  * A kind of trigger. A kind another extension adds is named after it, such as
- * `github.labeled`; the built-in ones are `schedule`, `thread-finished` and `manual`.
+ * `github.pushed`; the built-in ones are `schedule`, `thread-finished` and `manual`.
  */
 export const Descriptor = Schema.Struct({
   kind: Schema.String,
@@ -52,8 +67,22 @@ export const Descriptor = Schema.Struct({
   description: Schema.String,
   icon: Schema.optional(Schema.String),
   fields: Schema.optional(Schema.Array(FieldDescriptor)),
+  source: Schema.optional(Source),
+  /** The title of one trigger, with its fields in braces: "Push to {branch}". */
+  named: Schema.optional(Schema.String),
+  /** What it waits for as a phrase, with its fields in braces: "When {branch} gets a push". */
+  when: Schema.optional(Schema.String),
+  /** What a person types to fire it, shown after the title. */
+  typed: Schema.optional(Schema.String),
 });
 export type Descriptor = typeof Descriptor.Type;
+
+/** A kind as `automations.triggers` lists it. */
+export const Listed = Schema.Struct({
+  ...Descriptor.fields,
+  /** False while its source has no account to read with. */
+  connected: Schema.optional(Schema.Boolean),
+});
 
 export class Invalid extends Schema.TaggedError<Invalid>()("TriggerInvalid", {
   message: Schema.String,
@@ -72,6 +101,15 @@ export interface Firing {
   readonly triggerId: string;
   /** Names the event, so the run's history says which one it was. */
   readonly eventKey?: string | undefined;
+  /** What happened, in a few words for the run's history, such as "#154 labeled e2e". */
+  readonly cause?: string | undefined;
+  /**
+   * Every event needs a run of its own: it waits while another run is going instead of being
+   * skipped, and fires nothing once the automation has a run for its `eventKey`.
+   */
+  readonly each?: boolean | undefined;
+  /** When it happened, for an event found only after nobody was watching; the grace period applies. */
+  readonly missedAt?: number | undefined;
   /** When set, dispatch fires only if the automation's armed trigger still matches this exact trigger. */
   readonly expectedTrigger?: Trigger | undefined;
   /** Optional atomic verification run inside the engine's dispatch lock immediately before enqueuing. */
@@ -119,6 +157,8 @@ export const RunDepth = Context.Reference<number | undefined>("automations/RunDe
 });
 
 export interface Implementation {
+  /** Whether its source has an account to read with. */
+  readonly connected?: Effect.Effect<boolean>;
   /** Checks a trigger of this kind as it is saved, and gives it back as it is kept. */
   readonly check: (trigger: Trigger) => Effect.Effect<Trigger, Invalid>;
   /**

@@ -132,6 +132,8 @@ export const Run = Schema.Struct({
   threadId: Schema.NullOr(Schema.String),
   error: Schema.NullOr(Schema.String),
   eventKey: Schema.NullOr(Schema.String),
+  /** What happened, in a few words, such as "#154 labeled e2e". */
+  cause: Schema.optional(Schema.String),
   /** The run this one does over, with that run's trigger and data. */
   retryOf: Schema.optional(RunId),
   depth: Depth,
