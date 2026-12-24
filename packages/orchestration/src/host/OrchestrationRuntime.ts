@@ -5,6 +5,7 @@ import {
   type EnvironmentId,
   type ProviderDriverKind,
   type ProviderInstanceId,
+  type RunId,
   type RuntimeMode,
   type ServerSettings as ServerSettingsValue,
   type ServerSettingsError,
@@ -19,6 +20,7 @@ import * as ProviderEventLoggers from "@unblock/provider-core/server/ProviderEve
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Context from "effect/Context";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -190,12 +192,22 @@ const noLegacyThreads = LegacyV1ThreadImporter.LegacyV1ThreadImporter.of({
 });
 
 const TEXT_GENERATION_TIMEOUT = "30 seconds";
+/** Agents register after the kernel answers, once each has checked for its program. */
+const AGENT_ARRIVAL_TIMEOUT = "30 seconds";
 
 const makeAdapters = Effect.sync(() => {
   const live = new Map<ProviderInstanceId, Adapter>();
   const left = new Map<ProviderInstanceId, ProviderDriverKind>();
   const modes = new Map<ProviderInstanceId, ReadonlyArray<RuntimeMode> | undefined>();
   const writers = new Map<ProviderInstanceId, TextWriter>();
+  const awaited = new Map<ProviderInstanceId, Deferred.Deferred<void>>();
+  const arrival = (instanceId: ProviderInstanceId) =>
+    Effect.suspend(() => {
+      if (live.has(instanceId)) return Effect.void;
+      const waiting = awaited.get(instanceId) ?? Deferred.makeUnsafe<void>();
+      awaited.set(instanceId, waiting);
+      return Deferred.await(waiting);
+    });
   const adapters = Adapters.of({
     add: (adapter, options) =>
       Effect.acquireRelease(
@@ -207,7 +219,15 @@ const makeAdapters = Effect.sync(() => {
             writers.set(adapter.instanceId, options.textGeneration);
           }
           left.delete(adapter.instanceId);
-        }),
+          const waiting = awaited.get(adapter.instanceId);
+          awaited.delete(adapter.instanceId);
+          return waiting;
+        }).pipe(
+          Effect.tap((waiting) =>
+            waiting === undefined ? Effect.void : Deferred.succeed(waiting, undefined),
+          ),
+          Effect.asVoid,
+        ),
         () =>
           Effect.sync(() => {
             if (live.get(adapter.instanceId) !== adapter) return;
@@ -278,7 +298,15 @@ const makeAdapters = Effect.sync(() => {
   });
   const supportedRuntimeModes = (instanceId: ProviderInstanceId) => modes.get(instanceId);
   const written = Writers.of({ get: (instanceId) => writers.get(instanceId) });
-  return { adapters, registry, hostSettings, supportedRuntimeModes, textGeneration, written };
+  return {
+    adapters,
+    arrival,
+    registry,
+    hostSettings,
+    supportedRuntimeModes,
+    textGeneration,
+    written,
+  };
 });
 
 /**
@@ -748,7 +776,30 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
       ),
     ),
   );
-  const layerEffectWorker = EffectWorker.layer.pipe(
+  const layerExecutor = Layer.effect(
+    EffectWorker.OrchestrationEffectExecutorV2,
+    Effect.gen(function* () {
+      const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const { arrival } = yield* LiveAdapters;
+      const agentOf = (threadId: ThreadId, runId: RunId) =>
+        store
+          .getThreadRecords(threadId, ["runs"], { runIds: [runId] })
+          .pipe(Effect.map(({ runs }) => runs.find((run) => run.id === runId)?.providerInstanceId));
+      return EffectWorker.OrchestrationEffectExecutorV2.of({
+        execute: (effect, attempt) => {
+          const execute = executor.execute(effect, attempt);
+          if (effect.request.type !== "provider-runtime.continue") return execute;
+          return agentOf(effect.threadId, effect.request.sourceRunId).pipe(
+            Effect.flatMap((agent) => (agent === undefined ? Effect.void : arrival(agent))),
+            Effect.timeoutOption(AGENT_ARRIVAL_TIMEOUT),
+            Effect.ignore,
+            Effect.andThen(execute),
+          );
+        },
+      });
+    }),
+  ).pipe(
     Layer.provide(
       EffectWorker.layerExecutor.pipe(
         Layer.provide(
@@ -772,6 +823,10 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
         ),
       ),
     ),
+    Layer.provide(Layer.merge(ProjectionStore.layer, layerLiveAdapters)),
+  );
+  const layerEffectWorker = EffectWorker.layer.pipe(
+    Layer.provide(layerExecutor),
     Layer.provide(layerStores),
   );
   const layerContinuationWorker = ProviderContinuationService.layer.pipe(

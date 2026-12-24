@@ -1394,3 +1394,78 @@ it.effect("with the setting off nothing settles, and turning it on settles witho
     );
   }),
 );
+
+it.effect(
+  "a run a restart cut short continues once its agent has registered",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.makeDirectory(SCRATCH, { recursive: true });
+      const baseDir = yield* fs.makeTempDirectoryScoped({
+        directory: SCRATCH,
+        prefix: "orchestration-runtime-",
+      });
+      const provider = yield* ScriptedProvider.make({
+        instanceId,
+        driver: ProviderDriverKind.make("scripted"),
+        capabilities: CodexProviderCapabilities,
+      });
+      const register = Effect.gen(function* () {
+        const adapters = yield* OrchestrationRuntime.Adapters;
+        yield* adapters.add(yield* provider.adapter);
+      });
+      const runtime = (adapters: typeof register) =>
+        OrchestrationRuntime.layer({
+          baseDir,
+          cwd: baseDir,
+          environmentId,
+          adapters: Effect.as(adapters, []),
+          settings: Effect.succeed({
+            ...DEFAULT_SERVER_SETTINGS,
+            continueThreadsAfterServerUpdate: true,
+          }),
+          mcp: unservedMcp(environmentId),
+        });
+
+      yield* Effect.gen(function* () {
+        const thread = yield* threadStream;
+        const workspaces = yield* ThreadWorkspaces.ThreadWorkspaces;
+        const { projectId } = yield* workspaces.prepare({ folder: baseDir, workspace: undefined });
+        yield* dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create"),
+          threadId,
+          projectId,
+          title: "Cut short",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: baseDir,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* startFirstRun(provider, thread);
+      }).pipe(Effect.provide(runtime(register)), Effect.scoped);
+
+      const installed = yield* Deferred.make<void>();
+      const late = Effect.gen(function* () {
+        yield* Deferred.await(installed).pipe(Effect.andThen(register), Effect.forkScoped);
+      });
+      const continued = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql<{ readonly attempts: number }>`
+        SELECT attempt_count AS attempts FROM orchestration_v2_effect_outbox
+        WHERE effect_type = 'provider-runtime.continue'
+      `.pipe(
+          Effect.tap(() => Effect.yieldNow),
+          Effect.repeat({ until: ([effect]) => (effect?.attempts ?? 0) > 0 }),
+        );
+        yield* Deferred.succeed(installed, undefined);
+        const turn = yield* Queue.take(provider.turns);
+        return turn.input.message.text;
+      }).pipe(Effect.provide(runtime(late)), Effect.scoped);
+      assert.match(continued, /^Continue where you left off\./);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  10_000,
+);
