@@ -2,7 +2,7 @@ name: Setup
 description: Vite+ at the workspace's version, Node from package.json, and the workspace's dependencies, with the pnpm store cached on the lockfile.
 inputs:
   task-cache:
-    description: "The name to carry this job's `vp run --cache` results between runs under, so a task whose files did not change replays"
+    description: "The name to carry this job's `vp run --cache` results between runs under, so a task whose files did not change replays and Vitest starts the slowest files first"
 runs:
   using: composite
   steps:
@@ -22,5 +22,6 @@ runs:
         path: |
           node_modules/.vite/task-cache
           node_modules/.vitest-cache/compile
+          node_modules/.vitest-cache/*/vitest
         key: tasks-${{ inputs.task-cache }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: tasks-${{ inputs.task-cache }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-

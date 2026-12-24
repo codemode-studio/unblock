@@ -14,8 +14,8 @@ concurrency:
 
 jobs:
   # These read the source and give the same answer on every platform, so they run on one.
-  checks:
-    name: Checks
+  source:
+    name: Source
     runs-on: blacksmith-8vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@v4
@@ -54,6 +54,7 @@ jobs:
           PORT_SKIP_MISSING_CLONE: "0"
         run: vp run port verify
 
+  # An arm64 vCPU takes almost twice as long over the same test, so arm64 gets twice as many.
   linux:
     name: Linux (${{ matrix.arch }}, ${{ matrix.suite.name }})
     strategy:
@@ -61,10 +62,12 @@ jobs:
       matrix:
         arch: [x86_64, arm64]
         suite:
-          - { name: cli 1, tests: "@unblock/cli#test --shard=1/2" }
-          - { name: cli 2, tests: "@unblock/cli#test --shard=2/2" }
+          - { name: cli 1, tests: "@unblock/cli#test --shard=1/4" }
+          - { name: cli 2, tests: "@unblock/cli#test --shard=2/4" }
+          - { name: cli 3, tests: "@unblock/cli#test --shard=3/4" }
+          - { name: cli 4, tests: "@unblock/cli#test --shard=4/4" }
           - { name: packages, tests: "--filter !@unblock/cli --filter !@unblock/monorepo test" }
-    runs-on: blacksmith-32vcpu-ubuntu-2404${{ matrix.arch == 'arm64' && '-arm' || '' }}
+    runs-on: blacksmith-${{ matrix.arch == 'arm64' && '32vcpu-ubuntu-2404-arm' || '16vcpu-ubuntu-2404' }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
@@ -127,3 +130,19 @@ jobs:
         run: |
           git fetch -q --no-tags --depth=1 origin "$PORT_TESTS_BASE" || true
           node scripts/port-tests.ts
+
+  # The ruleset for main requires this job by name, so a new shard is covered as soon as its job is in
+  # `needs`. A skipped job passes a required check, so this one always runs.
+  checks:
+    name: Checks
+    if: always()
+    needs: [source, linux, desktop, macos]
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed
+        env:
+          JOBS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$JOBS"
+          jq -e 'all(.[]; .result == "success")' <<<"$JOBS"
