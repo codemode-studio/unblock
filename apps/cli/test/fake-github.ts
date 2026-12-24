@@ -1,3 +1,4 @@
+import * as NodeChildProcess from "node:child_process";
 import * as NodeHttp from "node:http";
 
 /**
@@ -81,6 +82,8 @@ export interface FakePull {
   isDraft: boolean;
   head: string;
   base: string;
+  /** Whose fork its branch is in, when it is in one. */
+  fork?: string;
   headSha: string;
   author: string;
   createdAt: string;
@@ -118,6 +121,7 @@ export interface FakeRelease {
   readonly author: string;
   readonly isDraft?: boolean;
   readonly publishedAt: string | null;
+  readonly notes?: string;
 }
 
 /** The commit a branch points at, with the state of its checks. */
@@ -165,6 +169,10 @@ export interface FakeRepository {
   readonly releases: Array<FakeRelease>;
   /** Where each branch points, by name. */
   readonly tips: Map<string, FakeTip>;
+  /** The checks of commits, by the commit. */
+  readonly commitChecks: Map<string, Array<FakeCheck>>;
+  /** The bare repository Git pushes to for it, which then has the tags and branches it knows. */
+  bare?: string;
   /** The only logins that can see a private repository; everyone else gets it as missing. */
   readonly members?: ReadonlyArray<string>;
 }
@@ -639,12 +647,12 @@ export const makeFakeGitHub = async () => {
     headRefName: pull.head,
     baseRefName: pull.base,
     headRefOid: pull.headSha,
-    isCrossRepository: false,
+    isCrossRepository: pull.fork !== undefined,
     maintainerCanModify: true,
     headRepositoryOwner: { __typename: "User", login: repository.owner },
     headRepository: {
       name: repository.name,
-      nameWithOwner: `${repository.owner}/${repository.name}`,
+      nameWithOwner: `${pull.fork ?? repository.owner}/${repository.name}`,
       viewerPermission: "WRITE",
     },
     headRef: { id: `REF_${pull.head}` },
@@ -1122,6 +1130,21 @@ export const makeFakeGitHub = async () => {
     },
   });
 
+  const refIn = ({ bare }: FakeRepository, ref: string) => {
+    if (bare === undefined) return undefined;
+    const found = NodeChildProcess.spawnSync(
+      "git",
+      ["rev-parse", "--verify", "--quiet", `refs/${ref}^{commit}`],
+      { cwd: bare, encoding: "utf8" },
+    );
+    return found.status === 0 ? found.stdout.trim() : undefined;
+  };
+  const releaseNode = (repository: FakeRepository, { tagName, notes }: FakeRelease) => ({
+    tag_name: tagName,
+    body: notes ?? "",
+    html_url: `https://github.com/${repository.owner}/${repository.name}/releases/tag/${tagName}`,
+  });
+
   const rest = (
     method: string,
     path: string,
@@ -1185,7 +1208,7 @@ export const makeFakeGitHub = async () => {
         isDraft: body.draft === true,
         head: String(body.head),
         base: String(body.base),
-        headSha: "0".repeat(40),
+        headSha: refIn(repository, `heads/${String(body.head)}`) ?? "0".repeat(40),
         author: viewer,
         createdAt: now,
         updatedAt: now,
@@ -1382,6 +1405,57 @@ export const makeFakeGitHub = async () => {
         assignees: issue.assignees.map((login) => ({ login })),
       });
     }
+    const commit = /^\/commits\/([0-9a-f]+)\/(check-runs|status)$/.exec(below);
+    if (method === "GET" && commit !== null) {
+      const checks = repository.commitChecks.get(commit[1] ?? "") ?? [];
+      return json(
+        response,
+        200,
+        commit[2] === "status"
+          ? { statuses: [] }
+          : {
+              total_count: checks.length,
+              check_runs: checks.map(({ name, status, conclusion, job }) => ({
+                id: job,
+                name,
+                status: status.toLowerCase(),
+                conclusion: conclusion?.toLowerCase() ?? null,
+                html_url: null,
+              })),
+            },
+      );
+    }
+    const tagged = /^\/(releases\/tags|git\/ref\/tags)\/(.+)$/.exec(below);
+    if (method === "GET" && tagged !== null) {
+      const name = decodeURIComponent(tagged[2] ?? "");
+      const release = repository.releases.find((each) => each.tagName === name);
+      if (tagged[1] === "releases/tags") {
+        return release === undefined
+          ? json(response, 404, { message: "Not Found" })
+          : json(response, 200, releaseNode(repository, release));
+      }
+      const sha = refIn(repository, `tags/${name}`);
+      return sha === undefined
+        ? json(response, 404, { message: "Not Found" })
+        : json(response, 200, { ref: `refs/tags/${name}`, object: { sha } });
+    }
+    if (method === "POST" && below === "/releases") {
+      const release: FakeRelease = {
+        id: `RE_${nextNumber++}`,
+        tagName: String(body.tag_name),
+        author: viewer,
+        publishedAt: new Date().toISOString(),
+        notes: String(body.body),
+      };
+      if (repository.releases.some((each) => each.tagName === release.tagName)) {
+        return json(response, 422, {
+          message: "Validation Failed",
+          errors: [{ resource: "Release", code: "already_exists", field: "tag_name" }],
+        });
+      }
+      repository.releases.push(release);
+      return json(response, 201, releaseNode(repository, release));
+    }
     if (method === "GET" && below === "/actions/runs") {
       const sha = query.get("head_sha");
       const wanted = query.get("status");
@@ -1460,10 +1534,20 @@ export const makeFakeGitHub = async () => {
     return json(response, 404, { message: `fake GitHub has no ${method} ${path}` });
   };
 
+  let losing: { readonly text: string; readonly done: () => void } | undefined;
   const server = NodeHttp.createServer((request, response) => {
     const chunks: Array<Buffer> = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
     request.on("end", () => {
+      const lost = losing;
+      const sent = `${request.method} ${request.url} ${Buffer.concat(chunks).toString("utf8")}`;
+      if (lost !== undefined && sent.includes(lost.text)) {
+        losing = undefined;
+        response.end = () => {
+          lost.done();
+          return response;
+        };
+      }
       const authorization = request.headers.authorization ?? "";
       const token = /^(?:bearer|token) (.+)$/i.exec(authorization)?.[1] ?? null;
       const viewer = token === null ? undefined : viewers.get(token);
@@ -1553,6 +1637,11 @@ export const makeFakeGitHub = async () => {
     reruns,
     /** Requests to the storage GitHub redirects a check's log or an artifact to, on another origin. */
     storageRequests,
+    /** Carries out the next request that has `text` and never answers it; resolves once it is done. */
+    loseReplyTo: (text: string) =>
+      new Promise<void>((resolve) => {
+        losing = { text, done: resolve };
+      }),
     /** Makes GitHub accept `token` as `login`'s. */
     account: (login: string, token: string) => viewers.set(token, login),
     /** Makes GitHub answer `login`'s GraphQL requests as rate limited for a minute, or again normally. */
@@ -1581,6 +1670,7 @@ export const makeFakeGitHub = async () => {
         labels: [],
         releases: [],
         tips: new Map(),
+        commitChecks: new Map(),
         ...(members === undefined ? {} : { members }),
       };
       repositories.set(`${owner}/${name}`.toLowerCase(), repository);

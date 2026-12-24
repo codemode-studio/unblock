@@ -296,6 +296,8 @@ vp run un run extensions.commit --input '{"id":"greeting","title":"Add a greetin
 
 A workflow is a list of steps that survives a restart, asks a person when it must, and waits at a step that failed until someone tries it again. It is a space extension like any other: scaffold it with `extensions.create`, replace `src/index.ts`, then check and commit it. People read it, run it and answer it under Automations → Workflows. They see the titles you write here, never the code.
 
+Check `workflows.templates` first: `workflows.add` adds a ready-made workflow for shipping a release, fixing a reported bug, updating dependencies, landing a stack or getting a second opinion, with nothing to write. What a person chose is in its `settings.json`; the rest is ordinary code to change like your own.
+
 ```ts
 import * as NodeChildProcess from "node:child_process";
 import { promisify } from "node:util";
@@ -407,11 +409,11 @@ An extension with several workflows activates them with `Effect.all([first, seco
 | `Workflow.step.try`, `Workflow.agent.try`                          | Give `{ outcome: "done", value }` or `{ outcome: "failed", reason }` instead of pausing                                                                                                                                                                  |
 
 - **Outline:** list the steps in order with the names the body uses. `title` says what a step does; `doing` and `done` say it while it runs and after. A run shows the steps that really ran, so an outline that drifts from the code is visible. A step left out is shown by its name, and so is each step of a loop, such as `merge-1`: give those names a person can read.
-- **Results:** a step's result is shown to people. Return text, Markdown, a list or an object with a few plain fields, at most 32,000 characters. Write anything larger to a file and return its path.
+- **Results:** a step's result is shown to people. Return text, Markdown, a list or an object with a few plain fields, at most 32,000 characters. Write anything larger to a file and return its path. A field whose name ends in `Id`, such as `commitId`, is kept for the body and not shown.
 - **What replays:** after a restart, a failure or a wait, the body runs again from the top, and a finished step gives its stored result. Keep everything that reads the clock, files or the network inside a step. A step that was cut off runs again, so make it safe to repeat. Every step name is unique in a run.
 - **Versions:** a run keeps the version it started with. After changing the order of steps or what one returns, raise `version`, and keep the old definition beside the new one while it has unfinished runs (`workflows.runs`).
 - **Access:** `accessMode` is the most the run's commands and agents may do, and the level a caller needs to start it. Pick the lowest that works: `auto-accept-edits` runs `write` commands, `auto` also `destructive` ones. Use `full-access` only when the user asked for it.
-- **Commands:** inside a step, `Workflow.call(command, input)` runs any command at the workflow's level except `admin` and `workflows.*` ones, such as `source-control.read`, `source-control.create` and `source-control.merge`. The step's own code runs as the user.
+- **Commands:** inside a step, `Workflow.call(command, input)` runs any command at the workflow's level except `admin` and `workflows.*` ones, such as `source-control.read`, `source-control.commitChecks` and `source-control.merge`. Only an agent opens a pull request, with `source-control.create` from its own thread's branch. The step's own code runs as the user.
 - **What starts it:** a workflow has no triggers. Run now starts it with `{}`, so make every payload field optional. To start it by itself, create an automation with `automations.create`, `accessMode` as high as the workflow's and this action. `dataField` hands the run what the trigger reported as its payload; `automations.triggers` lists the kinds.
 
 ```json

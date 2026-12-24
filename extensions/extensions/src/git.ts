@@ -276,6 +276,10 @@ export const makeRepository = Effect.fnUntraced(function* (directory: string) {
     yield* git(["reset", "--quiet", `${commit}^`]);
   });
 
+  /** The latest commit that changed `folder`. */
+  const latest = (folder: string) =>
+    Effect.map(git(["rev-list", "--max-count=1", "HEAD", "--", folder]), (commit) => commit.trim());
+
   const lineCounts = (commit: string) =>
     Effect.map(git(["show", "--numstat", "--format=", "--end-of-options", commit]), (numstat) => {
       let added = 0;
@@ -335,6 +339,7 @@ export const makeRepository = Effect.fnUntraced(function* (directory: string) {
     contains,
     record,
     drop,
+    latest,
     lineCounts,
     tracks,
     treeOf,

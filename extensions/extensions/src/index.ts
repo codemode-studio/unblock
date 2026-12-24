@@ -137,6 +137,22 @@ const Import = Command.make("extensions.import", {
   output: Change,
 });
 
+const OwnFile = Schema.String.check(Schema.isPattern(/^(?:src\/)?[a-z][a-z0-9-]*\.(?:json|ts)$/));
+
+const Add = Command.make("extensions.add", {
+  title: "Add an extension Unblock ships",
+  description:
+    "Adds the files of an extension another built-in one ships, turned on and recorded as one change, or nothing. Only a built-in extension calls it. The same files again give the change they were added with.",
+  access: "write",
+  expose: [],
+  input: Schema.Struct({
+    id: ExtensionId,
+    title: Schema.String,
+    files: Schema.Record(OwnFile, Schema.String),
+  }),
+  output: Change,
+});
+
 const Update = Command.make("extensions.update", {
   title: "Update an extension",
   description:
@@ -313,6 +329,15 @@ const requireLocalPerson = (caller: Caller, action: string) => {
   }
   return Effect.void;
 };
+
+/** The kernel names the extension a call comes from; no client can. */
+const requireBuiltIn = (caller: Caller, all: ReadonlyArray<typeof ExtensionStatus.Type>) =>
+  caller.who === "automation" &&
+  all.some((each) => each.id === caller.extension && each.source === "builtin")
+    ? Effect.void
+    : Effect.fail(
+        failure("Only an extension that ships with Unblock adds one. Use extensions.create."),
+      );
 
 const requireOutsideThread = (caller: Caller, action: string, ask: string) =>
   caller.thread !== undefined || !["person", "agent"].includes(caller.who ?? "person")
@@ -583,6 +608,65 @@ export default Extension.make({
           }).pipe(Effect.uninterruptible),
         );
       }).pipe(Effect.scoped, Effect.mapError(asFailure)),
+    );
+
+    const holds = (root: string, files: Readonly<Record<string, string>>) =>
+      Effect.gen(function* () {
+        const found = (yield* fs.readDirectory(root, { recursive: true })).filter(
+          (file) => file !== "src",
+        );
+        if (found.length !== Object.keys(files).length) return false;
+        for (const [file, text] of Object.entries(files)) {
+          if (!found.includes(file)) return false;
+          if ((yield* fs.readFileString(path.join(root, file))) !== text) return false;
+        }
+        return true;
+      });
+
+    yield* Command.handle(Add, ({ id, title, files }, caller) =>
+      Effect.gen(function* () {
+        yield* requireBuiltIn(caller, yield* extensions.list);
+        return yield* inRepository(
+          Effect.gen(function* () {
+            const root = path.join(space, id);
+            const placed = yield* kindOf(root);
+            const scratch = yield* fs.makeTempDirectoryScoped({
+              directory: path.dirname(space),
+              prefix: ".add-",
+            });
+            const staged = path.join(scratch, "extension");
+            if (placed === undefined) {
+              if (yield* hasBuiltIn(id)) {
+                return yield* failure(`An extension named ${id} already exists.`);
+              }
+              if (yield* repository.tracks(id)) {
+                return yield* failure(`Record the deletion of ${id} before adding it again.`);
+              }
+              yield* fs.makeDirectory(path.join(staged, "src"), { recursive: true });
+              for (const [file, text] of Object.entries(files)) {
+                yield* fs.writeFileString(path.join(staged, file), text);
+              }
+              yield* sources.delete(id);
+              yield* fs.rename(staged, root);
+            } else if (placed !== "Directory" || !(yield* holds(root, files))) {
+              return yield* failure(`An extension named ${id} already exists.`);
+            }
+            return yield* Effect.gen(function* () {
+              const made = yield* repository.record(id, commitMessage(title, id, caller), true);
+              return yield* Effect.gen(function* () {
+                yield* extensions.setEnabled(id, true);
+                const commit = made ?? (yield* repository.latest(id));
+                const known = yield* changes.get(commit);
+                return Option.isSome(known) ? known.value : yield* store(commit, id, title, caller);
+              }).pipe(Effect.onError(() => (made ? undoing(repository.drop(made)) : Effect.void)));
+            }).pipe(
+              Effect.onError(() =>
+                placed === undefined ? undoing(fs.rename(root, staged)) : Effect.void,
+              ),
+            );
+          }).pipe(Effect.scoped, Effect.uninterruptible),
+        );
+      }).pipe(Effect.mapError(asFailure)),
     );
 
     yield* Command.handle(Update, ({ id, approve }, caller) =>

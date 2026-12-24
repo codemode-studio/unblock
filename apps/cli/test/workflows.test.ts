@@ -475,6 +475,12 @@ describe("workflows", () => {
             command: "settings.set",
             input: { id: "workflows.maxSteps", value: 1 },
           });
+          const placing = yield* start("call-high", {
+            command: "extensions.add",
+            input: { id: "placed", title: "Placed", files: { "src/index.ts": "" } },
+          });
+          const placingPaused = yield* untilRun(placing, (each) => each.status === "paused");
+          yield* invoke("workflows.cancel", { runId: placing });
           const itself = yield* start("call-high", {
             command: "workflows.start",
             input: { workflow: "call-high", input: { command: "projects.list", input: {} } },
@@ -488,13 +494,23 @@ describe("workflows", () => {
           const adminPaused = yield* untilRun(admin, (each) => each.status === "paused");
           yield* invoke("workflows.cancel", { runId: low });
           yield* invoke("workflows.cancel", { runId: admin });
-          return { above, readOnly, lowPaused, adminPaused, itselfPaused, started };
+          return {
+            above,
+            readOnly,
+            lowPaused,
+            adminPaused,
+            placingPaused,
+            itselfPaused,
+            started,
+          };
         }),
       );
       expect(result.lowPaused.detail).toContain("needs the auto-accept-edits level");
       expect(result.adminPaused.detail).toContain("admin");
+      expect(result.placingPaused.detail).toContain("extensions.add is not open to a run");
+      expect(NodeFS.existsSync(space("placed"))).toBe(false);
       expect(result.itselfPaused.detail).toContain("no workflows.* command is open to a run");
-      expect(result.started.runs).toHaveLength(2);
+      expect(result.started.runs).toHaveLength(3);
       expect(result.above).toContain("full-access");
       expect(result.readOnly).toContain("needs the auto-accept-edits level");
       expect(countOf("refused")).toEqual([]);

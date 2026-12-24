@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { makeFakeGitHub } from "../apps/cli/test/fake-github.ts";
 import { signInGh } from "../apps/cli/test/gh-accounts.ts";
+import { checkTemplates } from "./verify-workflows.mjs";
 
 /** Creates, changes, runs and repairs automations in the window, checking each step at the kernel. */
 export async function checkAutomations({
@@ -337,6 +338,22 @@ export async function checkGitHubTriggers({
     for (const each of (await run("automations.list")).automations) {
       await run("automations.remove", { automationId: each.id });
     }
+    await wait({ key: "automation-scratch" });
+    await checkTemplates({
+      run,
+      nextTurn,
+      passed,
+      env,
+      github,
+      repository: vorea,
+      folder,
+      project: watched,
+      modelSelection,
+      wait,
+      tap,
+      input,
+      capture,
+    });
     await wait({ key: "automation-scratch" });
     await run("settings.reset", { id: "threads.defaultModel" });
   } finally {

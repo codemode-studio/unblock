@@ -220,6 +220,15 @@ module.exports = function createPage({
       nameProject,
       readyModel,
       readyAccess,
+      setup: {
+        controls: workControls,
+        readyModel,
+        readyProviders,
+        startingAccess,
+        startingProject,
+        repositoryOn,
+        readMachine,
+      },
       automations: {
         all: () => [...automations.values()],
         workflowOf,
@@ -261,8 +270,12 @@ module.exports = function createPage({
 
   function readForDetail() {
     if (!ctx.connected) return;
-    if (enabled("machines")) machineKey = invoke("machines.status", {});
+    readMachine();
     if (!providers) readProviders();
+  }
+
+  function readMachine() {
+    if (ctx.connected && enabled("machines")) machineKey = invoke("machines.status", {});
   }
 
   function readBots() {
@@ -427,13 +440,7 @@ module.exports = function createPage({
       ctx.preferences["threads.defaultModel"],
     ].find((each) => each?.instanceId && each.model);
     if (chosen) return chosen;
-    const provider = providers?.find(
-      (each) =>
-        each.available !== false &&
-        each.installed !== false &&
-        each.auth?.status !== "unauthenticated" &&
-        each.models?.length,
-    );
+    const [provider] = readyProviders();
     return provider ? { instanceId: provider.id, model: provider.models[0].slug } : null;
   }
 
@@ -503,11 +510,16 @@ module.exports = function createPage({
     entry.error = null;
   }
 
-  function startNew(template) {
+  function startingProject() {
     const active = ctx.activeThread;
-    const projectId =
+    return (
       (active && !active.noProject && projectOf(active.projectId)?.id) ||
-      ctx.projects.values().next().value?.id;
+      ctx.projects.values().next().value?.id
+    );
+  }
+
+  function startNew(template) {
+    const projectId = startingProject();
     created = newForm(null, {
       name: template?.title ?? "",
       prompt: template?.prompt ?? "",
@@ -709,6 +721,7 @@ module.exports = function createPage({
         if (created && !created.base.modelSelection) {
           created.base.modelSelection = readyModel(created.base.projectId);
         }
+        workflows?.modelsRead();
       }
       return true;
     }
@@ -883,45 +896,62 @@ module.exports = function createPage({
     openMenu = openMenu === name ? null : name;
   }
 
-  function contextRow(entry, values, busy) {
-    const project = projectOf(values.projectId);
-    const access = accessLevels[values.accessMode];
-    const dismiss = () => {
-      openMenu = null;
-    };
-    const model = settingsModelPicker({
-      key: "automation-model",
-      labelPrefix: "Model: ",
-      providers,
-      hiddenModels: ctx.preferences["threads.hiddenModels"],
-      modelOrder: ctx.preferences["threads.modelOrder"],
-      presets: ctx.preferences["threads.modelPresets"],
-      value: values.modelSelection,
-      open: openMenu === "model",
-      error: providersError,
-      disabled: busy,
-      onOpen: () => {
-        openMenu = "model";
-      },
-      onDismiss: dismiss,
-      refresh: () => {
-        if (!providers || providersError) readProviders();
-      },
-      onChange: (next) => edit(entry, "modelSelection", next),
-    });
+  const readyProviders = () =>
+    (providers ?? []).filter(
+      (each) =>
+        each.available !== false &&
+        each.installed !== false &&
+        each.auth?.status !== "unauthenticated" &&
+        each.models?.length,
+    );
+
+  /** Where new work runs, as whom and what it may do: a project, a model for each agent, access. */
+  function workControls({
+    prefix,
+    busy,
+    projectId,
+    onProject,
+    models,
+    access,
+    opened: menuName,
+    openMenu: open,
+  }) {
+    const project = projectOf(projectId);
+    const toggle = (name) => () => open(menuName === name ? null : name);
+    const dismiss = () => open(null);
+    const level = access && accessLevels[access.value];
+    const pickers = models.map(({ key, label: prefixed, value, onChange }) =>
+      settingsModelPicker({
+        key,
+        labelPrefix: prefixed,
+        providers,
+        hiddenModels: ctx.preferences["threads.hiddenModels"],
+        modelOrder: ctx.preferences["threads.modelOrder"],
+        presets: ctx.preferences["threads.modelPresets"],
+        value,
+        open: menuName === key,
+        error: providersError,
+        disabled: busy,
+        onOpen: () => open(key),
+        onDismiss: dismiss,
+        refresh: () => {
+          if (!providers || providersError) readProviders();
+        },
+        onChange,
+      }),
+    );
     return row({ w: "full", px: 12, py: 8, gap: 8, align: "center", wrap: true }, [
       select({
-        key: "automation-project",
+        key: prefix + "-project",
         title: "Project",
-        valueText: project?.title ?? projectTitle(values.projectId) ?? "",
+        valueText: project?.title ?? projectTitle(projectId) ?? "",
         valueNode: row({ minW: 0, gap: 6, align: "center" }, [
           project ? tile(project, 16) : null,
           label(
-            project?.title ??
-              (values.projectId ? projectTitle(values.projectId) : "Choose a project"),
+            project?.title ?? (projectId ? projectTitle(projectId) : "Choose a project"),
             "control",
             {
-              color: project || !values.projectId ? "text-strong" : "status-danger",
+              color: project || !projectId ? "text-strong" : "status-danger",
               maxW: 180,
               truncate: true,
             },
@@ -929,42 +959,38 @@ module.exports = function createPage({
         ]),
         align: "start",
         width: 260,
-        open: openMenu === "project",
+        open: menuName === "project",
         disabled: busy,
-        value: values.projectId,
+        value: projectId,
         options: [...ctx.projects.values()].map((each) => ({
           value: each.id,
           title: each.title,
           leading: tile(each, 16),
         })),
         emptyText: "No projects",
-        onOpen: () => menuToggle("project"),
+        onOpen: toggle("project"),
         onDismiss: dismiss,
-        onSelect: (id) => {
-          const before = repositoryOn(values.projectId);
-          edit(entry, "projectId", id);
-          if (!entry.id) entry.triggers.movedFrom(before);
-        },
+        onSelect: onProject,
       }),
-      model.trigger,
-      model.overlay,
-      model.options,
-      select({
-        key: "automation-access",
-        title: "Permissions",
-        symbol: access.symbol,
-        symbolColor: access.warning ? "status-warning" : "icon-base",
-        valueText: access.title,
-        valueColor: access.warning ? "status-warning" : "text-strong",
-        width: 204,
-        open: openMenu === "access",
-        disabled: busy,
-        value: values.accessMode,
-        options: LEVELS.map((value) => ({ value, ...accessLevels[value] })),
-        onOpen: () => menuToggle("access"),
-        onDismiss: dismiss,
-        onSelect: (level) => edit(entry, "accessMode", level),
-      }),
+      ...pickers.flatMap(({ trigger, overlay, options: chosen }) => [trigger, overlay, chosen]),
+      access
+        ? select({
+            key: prefix + "-access",
+            title: "Permissions",
+            symbol: level.symbol,
+            symbolColor: level.warning ? "status-warning" : "icon-base",
+            valueText: level.title,
+            valueColor: level.warning ? "status-warning" : "text-strong",
+            width: 204,
+            open: menuName === "access",
+            disabled: busy,
+            value: access.value,
+            options: access.levels.map((value) => ({ value, ...accessLevels[value] })),
+            onOpen: toggle("access"),
+            onDismiss: dismiss,
+            onSelect: access.onChange,
+          })
+        : null,
       machine?.name
         ? row({ align: "center", gap: 6, px: 4, minW: 0 }, [
             icon("machines", "icon-weak", 14),
@@ -973,6 +999,35 @@ module.exports = function createPage({
         : null,
     ]);
   }
+
+  const contextRow = (entry, values, busy) =>
+    workControls({
+      prefix: "automation",
+      busy,
+      projectId: values.projectId,
+      onProject: (id) => {
+        const before = repositoryOn(values.projectId);
+        edit(entry, "projectId", id);
+        if (!entry.id) entry.triggers.movedFrom(before);
+      },
+      models: [
+        {
+          key: "automation-model",
+          label: "Model: ",
+          value: values.modelSelection,
+          onChange: (next) => edit(entry, "modelSelection", next),
+        },
+      ],
+      access: {
+        value: values.accessMode,
+        levels: LEVELS,
+        onChange: (level) => edit(entry, "accessMode", level),
+      },
+      opened: openMenu,
+      openMenu: (next) => {
+        openMenu = next;
+      },
+    });
 
   function actionGroup(entry, values, busy) {
     const action = commandOf(values);

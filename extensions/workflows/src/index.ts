@@ -3,7 +3,15 @@ import * as NodePath from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import * as NodeURL from "node:url";
 
-import { Calls, DataDirectory, Extension, ExtensionPoint, Extensions, Setting } from "@unblock/sdk";
+import {
+  Calls,
+  Command,
+  DataDirectory,
+  Extension,
+  ExtensionPoint,
+  Extensions,
+  Setting,
+} from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as PubSub from "effect/PubSub";
@@ -13,7 +21,9 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import * as Add from "./add.ts";
 import * as Commands from "./commands.ts";
+import * as Readable from "./readable.ts";
 import type * as Runtime from "./runtime.ts";
 import * as Workflow from "./workflow.ts";
 
@@ -106,6 +116,25 @@ export default Extension.make({
       Effect.provideContext(context),
     );
 
+    /** A run calls as this extension does, so it is held out of what only built-in ones may call. */
+    const callsOfRuns: typeof calls = {
+      watch: calls.watch,
+      run: (command, input, as) =>
+        Effect.flatMap(
+          Effect.provideContext(ExtensionPoint.descriptors(Command.point), context),
+          (all) =>
+            all.some(({ descriptor: { id, expose } }) => id === command && expose.length === 0)
+              ? Effect.fail(
+                  new Calls.CallFailed({
+                    id: command,
+                    error: "CommandNotExposed",
+                    reason: `${command} is not open to a run: only Unblock's own extensions call it.`,
+                  }),
+                )
+              : calls.run(command, input, as),
+        ),
+    };
+
     let runtime: Runtime.Runtime | undefined;
     const loaded = yield* Deferred.make<Runtime.Runtime>();
     const loading = yield* Semaphore.make(1);
@@ -116,7 +145,12 @@ export default Extension.make({
           : Effect.gen(function* () {
               const module = yield* Effect.promise(() => import("./runtime.ts"));
               const made = yield* module
-                .make({ dataDirectory, calls, maxSteps: settingOf(MaxSteps), annotations })
+                .make({
+                  dataDirectory,
+                  calls: callsOfRuns,
+                  maxSteps: settingOf(MaxSteps),
+                  annotations,
+                })
                 .pipe(
                   Effect.orDie,
                   Effect.provideService(Scope.Scope, scope),
@@ -153,7 +187,18 @@ export default Extension.make({
       Stream.changes,
     );
 
+    const add = yield* Add.make({
+      calls,
+      started,
+      defined: Effect.map(definitions, (all) =>
+        all.map(({ descriptor: { name, title } }) => ({
+          name,
+          title: title ?? Readable.words(name),
+        })),
+      ),
+    });
     yield* Commands.register({
+      add,
       runtime: Effect.tap(load, (made) => made.caughtUp(definitions)),
       loaded: () => runtime,
       whenLoaded: Deferred.await(loaded),

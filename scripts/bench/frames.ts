@@ -647,6 +647,19 @@ const runSingle = async (
           await tap("workflow-long");
           await sleep(250);
         });
+
+        if (want.has("workflows-setup")) {
+          await tap("workflow-new");
+          await measure("workflows-setup", async () => {
+            await inSequence(["ship-release", "update-dependencies"], async (template) => {
+              await tap(`workflow-template-${template}`);
+              await wait({ key: "workflow-setup-then", idle: true });
+              await sleep(300);
+              await tap("workflow-setup-cancel");
+              await sleep(300);
+            });
+          });
+        }
       }
 
       await sleep(150);

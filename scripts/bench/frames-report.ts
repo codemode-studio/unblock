@@ -27,6 +27,7 @@ export const FRAME_SCENARIOS = [
   "workflows-open",
   "workflows-select",
   "workflows-run",
+  "workflows-setup",
 ] as const;
 
 export type FrameScenarioName = (typeof FRAME_SCENARIOS)[number];

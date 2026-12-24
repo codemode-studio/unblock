@@ -3,15 +3,13 @@ const rpc = require("./rpc");
 const { ago } = require("./time");
 const createAgentRequest = require("./ask-agent");
 const createRun = require("./workflow-run");
-const { categories, templates } = require("./workflow-templates");
+const createTemplates = require("./workflow-templates");
 const {
   choiceRow,
   createTriggerEditor,
-  describe,
   group,
   limitMenu,
   limitTitle,
-  sourceSymbol,
   startsWhen,
   triggerSymbol,
   waitingTitle,
@@ -134,6 +132,7 @@ module.exports = function createWorkflows({
   automations,
   readyModel,
   readyAccess,
+  setup,
 }) {
   let defined = null;
   let guide;
@@ -173,7 +172,25 @@ module.exports = function createWorkflows({
   let requestVersion = 0;
   let change = "";
   let changeVersion = 0;
-  let category = categories[0];
+  let adding = null;
+  const templates = createTemplates({
+    invoke,
+    enabled,
+    ctx,
+    kinds,
+    nameProject,
+    openSettings,
+    setup,
+    outlineRow,
+    titles: () => all().map((each) => each.title),
+    onAdded: (name) => {
+      adding = name;
+      load();
+    },
+    onFailed: (reason) => {
+      error = reason;
+    },
+  });
 
   const all = () => defined ?? [];
   const byName = (name) => all().find((each) => each.name === name);
@@ -223,6 +240,7 @@ module.exports = function createWorkflows({
       stream = subscribe("workflows.all", {});
     }
     run.follow();
+    templates.load();
     automations.readModels();
     if (history.name) readHistory();
   }
@@ -247,12 +265,14 @@ module.exports = function createWorkflows({
     for (const each of form?.editors ?? []) each.editor.disconnect();
     run.disconnect();
     agent.disconnect();
+    templates.disconnect();
   }
 
   function closeMenus() {
     openMenu = null;
     allowing = null;
     for (const each of form?.editors ?? []) each.editor.closeMenus();
+    templates.closeMenus();
   }
 
   function readHistory() {
@@ -336,8 +356,17 @@ module.exports = function createWorkflows({
     names = new Set(newest.keys());
     automations.named(names);
     definedVersion++;
+    if (adding && (names.has(adding) || !listKey)) showAdded();
     settleSelection();
     if (byName(selected)) readExample();
+  }
+
+  /** Leaves the setup page for the list, on what was added once the list has it. */
+  function showAdded() {
+    templates.close();
+    screen = "list";
+    if (names?.has(adding)) choose(adding);
+    adding = null;
   }
 
   const changedForm = () =>
@@ -573,8 +602,10 @@ module.exports = function createWorkflows({
         listStale = false;
         load();
       }
-      if (frame.error) error = rpc.reason(frame.error, "Couldn’t read the workflows.");
-      else {
+      if (frame.error) {
+        error = rpc.reason(frame.error, "Couldn’t read the workflows.");
+        if (adding && !listKey) showAdded();
+      } else {
         guide = frame.result.guide;
         received(frame.result.workflows);
       }
@@ -606,6 +637,7 @@ module.exports = function createWorkflows({
       return true;
     }
     if (form?.editors.some(({ editor }) => editor.receive(frame))) return true;
+    if (templates.receive(frame)) return true;
     return run.receive(frame) || agent.receive(frame);
   }
 
@@ -1217,64 +1249,6 @@ module.exports = function createWorkflows({
     ]);
   }
 
-  const offered = () =>
-    templates.filter(({ trigger }) => {
-      const kind = trigger && kinds.of(trigger.kind);
-      return !trigger || (kind && kind.connected !== false);
-    });
-
-  function templateCard({ title, summary, symbol, steps, trigger, id, prompt }, width) {
-    const kind = trigger && kinds.of(trigger.kind);
-    const starts = trigger && describe(trigger, kind).title;
-    return col(
-      {
-        key: "workflow-template-" + id,
-        role: "button",
-        label: title,
-        ...(agent.busy() || !ctx.connected || !readyModel(null)
-          ? { disabled: true }
-          : { focusable: true, hover: "surface-2", onPress: () => write(prompt) }),
-        w: width,
-        h: "full",
-        px: 14,
-        pt: 14,
-        pb: 12,
-        gap: 10,
-        fill: "surface-1",
-        radius: radius.panel,
-        shadow: "raised",
-      },
-      [
-        row({ w: "full", gap: 10, align: "center" }, [
-          row(
-            {
-              w: 26,
-              h: 26,
-              center: true,
-              shrink: false,
-              radius: radius.md,
-              fill: "bg-weak",
-              shadow: "track",
-            },
-            [icon(symbol, "icon-strong", 14)],
-          ),
-          label(title, "card", { truncate: true, minW: 0 }),
-        ]),
-        label(summary, "prose", { wrap: true, maxLines: 2 }),
-        box({ grow: 1 }),
-        divider(),
-        row({ w: "full", gap: 8, align: "center" }, [
-          icon(trigger ? sourceSymbol(trigger, kind) : "play", "icon-base", 12),
-          label([starts, steps + " steps"].filter(Boolean).join(" · "), "meta", {
-            color: "text-weak",
-            truncate: true,
-            minW: 0,
-          }),
-        ]),
-      ],
-    );
-  }
-
   function describeBox(width) {
     if (!readyModel(null)) {
       return automations.modelsRead()
@@ -1332,16 +1306,13 @@ module.exports = function createWorkflows({
 
   function newPage(width) {
     const inner = Math.min(980, width - 48);
-    const available = offered();
-    const tabs = categories.filter(
-      (each) => each === categories[0] || available.some((entry) => entry.category === each),
-    );
-    if (!tabs.includes(category)) category = tabs[0];
     const columns = inner >= 860 ? 3 : inner >= 540 ? 2 : 1;
-    const cardWidth = (inner - 12 * (columns - 1)) / columns;
-    const cards = available
-      .filter((entry) => category === tabs[0] || entry.category === category)
-      .map((entry) => templateCard(entry, cardWidth));
+    const {
+      tabs,
+      category,
+      choose: pick,
+      cards,
+    } = templates.browse((inner - 12 * (columns - 1)) / columns);
     const rows = [];
     for (let from = 0; from < cards.length; from += columns) {
       rows.push(
@@ -1376,9 +1347,7 @@ module.exports = function createWorkflows({
                 segments(
                   tabs.map((each) => ({ key: each, title: each })),
                   category,
-                  (next) => {
-                    category = next;
-                  },
+                  pick,
                   "workflow-templates",
                   true,
                 ),
@@ -1404,6 +1373,7 @@ module.exports = function createWorkflows({
         opened = false;
         error = null;
         closeMenus();
+        templates.load();
         automations.readModels();
         if (ctx.connected) kinds.recheck();
         onlyPage();
@@ -1411,6 +1381,7 @@ module.exports = function createWorkflows({
     });
 
   function body(chrome, width) {
+    if (templates.setting()) return templates.render(width);
     if (screen === "new") return newPage(width);
     if (!defined || !synced) return null;
     if (!defined.length) return newPage(width);
@@ -1513,9 +1484,12 @@ module.exports = function createWorkflows({
     disconnect,
     receive,
     newButton,
-    creating: () => screen === "new" && !!defined?.length,
+    creating: () => templates.setting() || (screen === "new" && !!defined?.length),
+    modelsRead: templates.modelsRead,
     empty: () => !defined?.length,
     backToList: () => {
+      templates.close();
+      adding = null;
       screen = "list";
       error = null;
       closeMenus();

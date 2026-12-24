@@ -12,6 +12,8 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as EffectStream from "effect/Stream";
 
+import * as Add from "./add.ts";
+import * as Catalog from "./catalog.ts";
 import * as Readable from "./readable.ts";
 import type { Run } from "./reads.ts";
 import type * as Runtime from "./runtime.ts";
@@ -53,6 +55,16 @@ const List = Command.make("workflows.list", {
     guide: Schema.optional(Schema.String),
     engine: Schema.Literals(["unloaded", "idle", "running"]),
   }),
+});
+
+const Templates = Command.make("workflows.templates", {
+  title: "List workflow templates",
+  description:
+    "The ready-made workflows workflows.add adds, each with what starts it, its steps, the level it works at and the models it takes.",
+  access: "read",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({}),
+  output: Schema.Struct({ templates: Schema.Array(Catalog.Listed) }),
 });
 
 const Start = Command.make("workflows.start", {
@@ -325,6 +337,7 @@ export interface Options {
     ReadonlyArray<{ readonly extensionId: string; readonly descriptor: Workflow.Descriptor }>
   >;
   readonly maxRunning: Effect.Effect<number>;
+  readonly add: Effect.Success<ReturnType<typeof Add.make>>;
   readonly guide: string | undefined;
   /** The open questions of runs of the defined workflows, read without the engine's modules. */
   readonly waiting: EffectStream.Stream<number>;
@@ -373,6 +386,12 @@ export const register = Effect.fnUntraced(function* (options: Options) {
       };
     }),
   );
+
+  yield* handle(Templates, () =>
+    Effect.map(Effect.promise(Catalog.list), (templates) => ({ templates })),
+  );
+
+  yield* handle(Add.Add, options.add);
 
   yield* handle(Start, (input, caller) =>
     Effect.gen(function* () {

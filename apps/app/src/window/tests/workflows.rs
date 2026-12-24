@@ -92,6 +92,39 @@ fn starter(workflow: &str, fields: Value) -> Value {
     automation
 }
 
+fn templates() -> Value {
+    let model = |id: &str, title: &str, fields: Value| {
+        let mut template = json!({
+            "id": id, "category": "Releases", "title": title, "summary": "What it does.",
+            "symbol": "globe", "accessMode": "auto", "choosesAccess": true, "models": ["Model"],
+            "outline": [
+                {"name": "notes", "kind": "agent", "title": "Write the release notes"},
+                {"name": "publish", "kind": "ask", "title": "Ask me to publish",
+                    "choices": ["Publish", "Not yet"], "stopsAt": "Not yet"}
+            ]
+        });
+        for (key, value) in fields.as_object().unwrap() {
+            template[key] = value.clone();
+        }
+        template
+    };
+    json!({"templates": [
+        model("ship-release", "Ship a release", json!({})),
+        model("fix-bug", "Fix a reported bug", json!({"trigger": {"kind": "github.issueOpened"}})),
+        model("update-dependencies", "Update dependencies", json!({
+            "category": "Maintenance",
+            "trigger": {"kind": "schedule", "timeOfDay": "08:00", "weekdays": [1]}
+        })),
+        model("land-stack", "Land a stack", json!({
+            "accessMode": "auto-accept-edits", "choosesAccess": false, "models": []
+        })),
+        model("second-opinion", "Second opinion", json!({
+            "accessMode": "auto-accept-edits", "choosesAccess": false,
+            "models": ["First reviewer", "Second reviewer"]
+        }))
+    ]})
+}
+
 impl Page {
     fn open(definitions: Value, runs: Value, questions: Value, automations: Value) -> Self {
         let (mut rt, rx) = live_header();
@@ -161,6 +194,7 @@ impl Page {
                     json!([{"id": "agent", "name": "Demo", "driver": "codex", "available": true,
                         "models": [{"slug": "demo", "name": "Demo model"}]}]),
                 ),
+                Some("workflows.templates") => reply(&mut page.rt, call, templates()),
                 Some("workflows.all") => page.runs = call["id"].as_str().unwrap().to_owned(),
                 _ => {}
             }
@@ -653,5 +687,160 @@ fn saving_a_trigger_stays_in_reach_in_the_smallest_window() {
     assert!(
         bar[1] + bar[3] <= around[1] + around[3] + 0.5,
         "{bar:?} ends below {around:?}"
+    );
+}
+
+#[test]
+fn a_template_is_set_up_and_added_as_it_is_without_an_agent() {
+    let mut page = Page::open(json!([]), json!([]), json!([]), json!([]));
+    assert!(
+        page.rt.find("workflow-template-fix-bug").is_none(),
+        "a template whose source isn’t connected stays hidden"
+    );
+    page.click("workflow-template-update-dependencies");
+    assert!(page.shows("Mondays at 8:00") && page.shows("Write the release notes"));
+    assert!(page.shows("Stops at “Not yet”") && page.shows("Demo model"));
+    assert!(
+        page.shows("Approve for me"),
+        "more than that is a person’s pick"
+    );
+    assert!(page.rt.find("automations-parent").is_some());
+    page.rx.try_iter().for_each(drop);
+    page.click("workflow-setup-add");
+    let added = page.call("workflows.add");
+    let mut input = added["params"]["input"].clone();
+    let key = input.as_object_mut().unwrap().remove("key").unwrap();
+    assert_eq!(
+        input,
+        json!({
+            "template": "update-dependencies", "project": "p", "title": "Update dependencies",
+            "models": [{"instanceId": "agent", "model": "demo"}], "accessMode": "auto",
+            "triggers": [{"kind": "schedule", "timeOfDay": "08:00", "weekdays": [1]}]
+        })
+    );
+
+    page.refuse(&added, "There is no project p.");
+    assert!(page.shows("There is no project p."));
+    page.click("workflow-setup-trigger-remove-0");
+    page.click("workflow-setup-add");
+    page.call("workflows.add");
+    page.lose_connection();
+    page.reconnect();
+    let listed = page.call("workflows.list");
+    page.answer(&listed, json!({"workflows": [], "engine": "idle"}));
+    assert!(page.shows("Connection lost. Try again."));
+    page.click("workflow-setup-add");
+    let again = page.call("workflows.add");
+    assert_eq!(again["params"]["input"]["triggers"], json!([]));
+    assert_eq!(
+        again["params"]["input"]["key"], key,
+        "one page adds one workflow, however often it is sent"
+    );
+
+    page.answer(
+        &again,
+        json!({"workflow": "update-p", "title": "Update dependencies", "change": "c"}),
+    );
+    let listed = page.call("workflows.list");
+    assert!(
+        page.rt.find("workflow-setup").is_some(),
+        "the page stays until the workflow is there to show"
+    );
+    page.answer(
+        &listed,
+        json!({"workflows": [
+            definition("other", "Another", json!({})),
+            definition("update-p", "Update dependencies", json!({}))
+        ], "engine": "idle"}),
+    );
+    assert!(page.rt.find("workflow-setup").is_none());
+    assert!(
+        element(&page.rt, "workflow-title").text.as_deref() == Some("Update dependencies"),
+        "it opens on what was added"
+    );
+}
+
+#[test]
+fn a_second_copy_is_named_after_its_project_and_two_reviewers_never_share_a_model() {
+    let mut page = Page::open(
+        json!([definition("ship", "Ship a release", json!({}))]),
+        json!([]),
+        json!([]),
+        json!([]),
+    );
+    page.click("workflow-new");
+    page.click("workflow-template-ship-release");
+    page.click("workflow-setup-add");
+    assert_eq!(
+        page.call("workflows.add")["params"]["input"]["title"],
+        "Ship a release in Project"
+    );
+    page.lose_connection();
+    page.reconnect();
+    page.click("workflow-setup-cancel");
+    page.click("workflow-template-second-opinion");
+    assert!(page.rt.find("workflow-setup-access").is_none());
+    page.click("workflow-setup-add");
+    assert!(page.shows("Choose a model for the second reviewer."));
+    assert!(
+        !page
+            .rx
+            .try_iter()
+            .any(|call| call["params"]["id"] == "workflows.add"),
+        "only one model is ready, and it takes two"
+    );
+    page.click("workflow-setup-cancel");
+    assert!(page.rt.find("workflow-template-second-opinion").is_some());
+}
+
+#[test]
+fn a_template_is_set_up_in_the_smallest_window() {
+    let mut page = Page::open(json!([]), json!([]), json!([]), json!([]));
+    page.rt.set_viewport((820., 480.), 1.);
+    page.settle();
+    page.click("workflow-template-ship-release");
+    let bar = rect(&page.rt, "workflow-setup-bar");
+    let around = rect(&page.rt, "page-automations");
+    assert!(
+        bar[1] + bar[3] <= around[1] + around[3] + 0.5,
+        "{bar:?} ends below {around:?}"
+    );
+}
+
+#[test]
+fn a_template_without_a_choice_of_access_never_gets_more_than_it_needs() {
+    let mut page = Page::open(json!([]), json!([]), json!([]), json!([]));
+    page.lose_connection();
+    page.reconnect();
+    let calls: Vec<_> = page.rx.try_iter().collect();
+    let asked = |id: &str| {
+        let found = calls.iter().rfind(|call| call["params"]["id"] == id);
+        found.unwrap_or_else(|| panic!("expected {id}")).clone()
+    };
+    deliver(
+        &mut page.rt,
+        asked("settings.changes")["id"].as_str().unwrap(),
+        json!({"_tag":"Snapshot","settings":[
+            {"id":"threads.defaultPermissions","value":"full-access"}
+        ]}),
+    );
+    page.answer(
+        &asked("workflows.list"),
+        json!({"workflows": [], "engine": "idle"}),
+    );
+    page.click("workflow-template-land-stack");
+    page.click("workflow-setup-add");
+    let added = page.call("workflows.add");
+    assert_eq!(added["params"]["input"]["accessMode"], "auto-accept-edits");
+    page.answer(
+        &added,
+        json!({"workflow": "gone", "title": "Land", "change": "c"}),
+    );
+    let listed = page.call("workflows.list");
+    page.refuse(&listed, "The kernel is busy.");
+    assert!(page.shows("The kernel is busy."));
+    assert!(
+        page.rt.find("workflow-setup").is_none(),
+        "a list that can’t be read never leaves the page locked"
     );
 }

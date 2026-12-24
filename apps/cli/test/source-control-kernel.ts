@@ -121,6 +121,10 @@ export const invoke = (id: string, input: unknown, caller?: Caller) =>
 export const refusal = (id: string, input: unknown, caller?: Caller) =>
   Effect.map(Effect.flip(invoke(id, input, caller)), (error) => error.message);
 
+/** Where the kernel on `home` finds `owner/name` when Git reaches github.com over SSH. */
+export const bareAt = (home: string, owner: string, name: string) =>
+  NodePath.join(home, "remotes", owner, `${name}.git`);
+
 /** Starts a kernel on a new home, or again on `again`'s home. */
 export const startKernel = async (name: string, again?: string) => {
   NodeFS.mkdirSync(SCRATCH, { recursive: true });
@@ -136,7 +140,7 @@ export const startKernel = async (name: string, again?: string) => {
   NodeFS.mkdirSync(ssh, { recursive: true });
   NodeFS.writeFileSync(
     NodePath.join(ssh, "ssh"),
-    `#!/bin/sh\n[ "$1" = "-G" ] || exit 255\ncase "$2" in *@github.com-personal) echo "hostname github.com" ;; *) echo "hostname \${2#*@}" ;; esac\n`,
+    `#!/bin/sh\nfor last; do :; done\ncase "$last" in git-*-pack\\ *) cd "${home}/remotes" && exec sh -c "$last" ;; esac\n[ "$1" = "-G" ] || exit 255\ncase "$2" in *@github.com-personal) echo "hostname github.com" ;; *) echo "hostname \${2#*@}" ;; esac\n`,
     { mode: 0o755 },
   );
   const kernel = NodeChildProcess.spawn(process.execPath, [MAIN, "serve", "--log-level", "debug"], {
@@ -201,7 +205,13 @@ export const startKernel = async (name: string, again?: string) => {
       invoke("settings.set", { id: "github.apiUrl", value: github.url }),
     ]),
   );
-  return { home, run, log, logged };
+  /** Kills it as a crash would, and waits until it is gone. */
+  const kill = async () => {
+    const exited = new Promise((resolve) => kernel.once("exit", resolve));
+    kernel.kill("SIGKILL");
+    await exited;
+  };
+  return { home, run, log, logged, kill };
 };
 
 /** A checkout of `owner/name` on github.com, on `branch`, listed as a project folder. */
