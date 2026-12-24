@@ -561,6 +561,7 @@ fn management_machines_share_offers_every_address_another_machine_can_dial() {
 fn management_machines_setup_keeps_the_invitation_out_of_ssh() {
     let (mut rt, rx, _) = management_machines();
     setup_click(&mut rt, "machines-add");
+    next_page_rpc(&rx, "machines.nearby");
     rt.click("machine-invite");
     rt.paste("unblock://pair?url=ws%3A%2F%2Fstudio%3A7300%2Fws#private-sample-invite");
     rt.frame(0.2);
@@ -590,7 +591,7 @@ fn management_machines_setup_keeps_the_invitation_out_of_ssh() {
 }
 
 /// Connects a window to a kernel that runs the machines extension.
-fn machines_running(rt: &mut Runtime<Window>, rx: &Receiver<Value>) {
+fn machines_running(rt: &mut Runtime<Window>, rx: &Receiver<Value>) -> Value {
     connect_thread(rt, rx);
     let preferences = rx
         .try_iter()
@@ -611,6 +612,7 @@ fn machines_running(rt: &mut Runtime<Window>, rx: &Receiver<Value>) {
             {"id":"machines","source":"builtin","path":"/machines","generation":1,"state":"active"}
         ]}]})),
     );
+    watch["id"].clone()
 }
 
 #[test]
@@ -693,6 +695,7 @@ fn management_machines_add_sends_the_pasted_link_and_shows_why_it_was_refused() 
     let (mut rt, rx, _) = management_machines();
     rt.click("machines-add");
     rt.frame(0.2);
+    next_page_rpc(&rx, "machines.nearby");
     rt.click("machine-invite");
     rt.paste("ws://studio:7300/ws");
     rt.frame(0.2);
@@ -905,4 +908,209 @@ fn space_views_unload_and_late_theme_replies_cannot_revert_the_window() {
     event(&mut rt, json!({"_tag":"Removed","id":"demo"}));
     rt.frame(0.3);
     assert!(!shows(&rt, "Custom content"));
+}
+
+fn failed(call: &Value, reason: &str) -> Data {
+    Data::from_json(&json!({"id":call["id"],"error":{"data":[{"_tag":"Fail","error":{
+        "_tag":"CommandFailed","reason":reason
+    }}]}}))
+}
+
+#[test]
+fn share_shows_its_short_code_with_each_wrong_try_and_replaces_a_cancelled_one_only_when_asked() {
+    let (mut rt, rx, _) = management_machines_with(json!({
+        "name":"studio","machine":"id",
+        "listen":{"_tag":"Listening","url":"ws://0.0.0.0:7300/ws"},
+        "addresses":[{"route":"direct","url":"ws://192.168.1.20:7300/ws"}]
+    }));
+    let invitation = |id: &str, code: &str| {
+        json!({"level":"read-only","code":"ui1-code","shortCode":code,"invitationId":id,"expiresAt":4102444800000_i64})
+    };
+    let state = |id: &str, status: &str, wrong: u8| {
+        json!({"code":{"invitationId":id,"status":status,"wrongTries":wrong,"maxTries":5,"expiresAt":4102444800000_i64}})
+    };
+    rt.click("machines-pair");
+    rt.frame(0.2);
+    let pair = next_page_rpc(&rx, "machines.pair");
+    reply(&mut rt, &pair, invitation("one", "K7M4QX"));
+    let stream = management_stream(&rx, "machines.shortCode");
+    rt.frame(0.2);
+    assert!(shows(&rt, "K7M 4QX"));
+    deliver(&mut rt, &stream, state("one", "open", 1));
+    rt.frame(0.2);
+    assert!(shows(&rt, "K7M 4QX") && shows(&rt, "1 wrong try · 4 left"));
+    deliver(&mut rt, &stream, state("one", "cancelled", 5));
+    rt.frame(0.2);
+    assert!(!shows(&rt, "K7M 4QX") && shows(&rt, "Code cancelled after 5 wrong tries"));
+    assert!(rt.find("machines-copy-link").is_some(), "the link still works");
+    assert!(rx.try_recv().is_err(), "nobody asked for another code");
+
+    rt.click("machines-code-new");
+    let revoke = next_page_rpc(&rx, "machines.revokeInvitation");
+    assert_eq!(revoke["params"]["input"], json!({"invitationId":"one"}));
+    reply(&mut rt, &revoke, json!({"revoked":true}));
+    let pair = next_page_rpc(&rx, "machines.pair");
+    reply(&mut rt, &pair, invitation("two", "ABC234"));
+    deliver(&mut rt, &stream, state("two", "open", 0));
+    rt.frame(0.2);
+    assert!(shows(&rt, "ABC 234"));
+    assert!(rt.find("machines-code-tries").is_none());
+
+    rt.click("machine-close");
+    let closed = next_page_rpc(&rx, "machines.revokeInvitation");
+    assert_eq!(
+        closed["params"]["input"],
+        json!({"invitationId":"two","keepLink":true})
+    );
+    rt.frame(0.2);
+    rt.click("machines-pair");
+    next_page_rpc(&rx, "machines.pair");
+}
+
+#[test]
+fn leaving_the_machines_page_ends_the_code_share_was_showing() {
+    let (mut rt, rx) = live_runtime();
+    let extensions = machines_running(&mut rt, &rx);
+    workspace_action(&mut rt, "open-machines");
+    rt.frame(0.2);
+    let asked = |id: &str| {
+        rx.try_iter()
+            .find(|call| call["params"]["id"] == id)
+            .unwrap_or_else(|| panic!("expected {id}"))
+    };
+    reply(&mut rt, &asked("machines.status"), listening_machine());
+    rt.click("machines-pair");
+    rt.frame(0.2);
+    reply(
+        &mut rt,
+        &asked("machines.pair"),
+        json!({"level":"read-only","code":"ui1-code","shortCode":"K7M4QX","invitationId":"one","expiresAt":4102444800000_i64}),
+    );
+    rt.frame(0.2);
+    receive(
+        &mut rt,
+        Data::from_json(
+            &json!({"id":extensions,"chunk":true,"result":[{"_tag":"Removed","id":"machines"}]}),
+        ),
+    );
+    rt.frame(0.2);
+    assert_eq!(
+        asked("machines.revokeInvitation")["params"]["input"],
+        json!({"invitationId":"one","keepLink":true})
+    );
+}
+
+#[test]
+fn share_makes_a_new_link_after_a_cancelled_code_expires_only_when_asked() {
+    let (mut rt, rx, _) = management_machines_with(json!({
+        "name":"studio","machine":"id",
+        "listen":{"_tag":"Listening","url":"ws://0.0.0.0:7300/ws"},
+        "addresses":[{"route":"direct","url":"ws://192.168.1.20:7300/ws"}]
+    }));
+    rt.click("machines-pair");
+    rt.frame(0.2);
+    let pair = next_page_rpc(&rx, "machines.pair");
+    let soon = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+        + 400;
+    reply(
+        &mut rt,
+        &pair,
+        json!({"level":"read-only","code":"ui1-code","shortCode":"K7M4QX","invitationId":"one","expiresAt":soon}),
+    );
+    let stream = management_stream(&rx, "machines.shortCode");
+    let cancelled = json!({"code":{"invitationId":"one","status":"cancelled","wrongTries":5,"maxTries":5,"expiresAt":soon}});
+    deliver(&mut rt, &stream, cancelled.clone());
+    std::thread::sleep(std::time::Duration::from_millis(450));
+    deliver(&mut rt, &stream, cancelled);
+    rt.frame(0.2);
+    assert!(rx.try_recv().is_err(), "a cancelled code is not replaced by itself");
+    rt.click("machines-generate");
+    next_page_rpc(&rx, "machines.pair");
+}
+
+#[test]
+fn set_up_machine_picks_a_found_computer_and_connects_once_its_code_is_typed() {
+    let (mut rt, rx, _) = management_machines();
+    rt.click("machines-add");
+    rt.frame(0.2);
+    let search = next_page_rpc(&rx, "machines.nearby");
+    assert!(rt.find("machine-invite").is_some());
+    let long = "aleksandra-wisniewska-kowalczyk-macbook-pro-16-northwind-industries";
+    let found = |route: &str, name: &str, host: &str, answers: &str| {
+        json!({"route":route,"name":name,"addresses":[format!("ws://{host}:7300/ws")],"answers":answers})
+    };
+    let mut machines = vec![
+        found("tailscale", long, "100.64.0.7", "unblock"),
+        found("tailscale", "printer", "100.64.0.8", "none"),
+        found("machines.local-network", "Linux computer", "192.168.100.200", "no-answer"),
+        found("machines.local-network", "Mac", "192.168.1.20", "unblock"),
+    ];
+    machines.extend((0..12).map(|n| found("tailscale", &format!("box-{n}"), &format!("100.64.1.{n}"), "unblock")));
+    reply(&mut rt, &search, json!({"routes":[],"machines":machines}));
+    rt.frame(0.3);
+    assert!(!shows(&rt, "printer"));
+    assert!(shows(&rt, "192.168.100.200 · Not answering"));
+    assert!(rt.find("machine-invite").is_none() && rt.find("machines-code-input").is_some());
+    assert_eq!(
+        element(&rt, "machines-found-0").label.as_deref(),
+        Some("Mac, 192.168.1.20"),
+        "one sharing a code here comes first"
+    );
+    let row = rect(&rt, "machines-found-0");
+    let dialog = rect(&rt, "machine-popover");
+    assert!(row[0] >= dialog[0] && row[0] + row[2] <= dialog[0] + dialog[2]);
+    assert!(rect(&rt, "machines-found")[3] <= 178.);
+
+    rt.click("machines-code-input");
+    rt.paste("k7m-4q");
+    rt.frame(0.2);
+    assert_eq!(rt.state.text_fields["machines-code-input"].text, "K7M 4Q");
+    assert!(rx.try_recv().is_err(), "half a code is never sent");
+    rt.paste("0x");
+    rt.frame(0.2);
+    let link = next_page_rpc(&rx, "machines.link");
+    assert_eq!(
+        link["params"]["input"],
+        json!({"candidates":[{"url":"ws://192.168.1.20:7300/ws","route":"direct"}],"code":"K7M4QX"})
+    );
+    let reason = "That code doesn't match. Check it on the other machine and type it again.";
+    receive(&mut rt, failed(&link, reason));
+    rt.frame(0.2);
+    assert!(shows(&rt, reason));
+    assert_eq!(rt.state.text_fields["machines-code-input"].text, "");
+
+    let pasted = "unblock://pair?url=ws%3A%2F%2Fstudio.ts.net%3A7300%2Fws#ui1-code";
+    rt.click("machines-code-input");
+    rt.paste(pasted);
+    rt.frame(0.2);
+    assert_eq!(rt.state.text_fields["machine-invite"].text, pasted);
+}
+
+#[test]
+fn set_up_machine_says_when_it_finds_no_computer_and_keeps_what_was_typed() {
+    let (mut rt, rx, _) = management_machines();
+    rt.click("machines-add");
+    rt.frame(0.2);
+    let search = next_page_rpc(&rx, "machines.nearby");
+    rt.click("machine-invite");
+    rt.paste("unblock://pair");
+    rt.frame(0.2);
+    reply(
+        &mut rt,
+        &search,
+        json!({"routes":[],"machines":[{"route":"machines.local-network","name":"Mac","addresses":["ws://192.168.1.20:7300/ws"],"answers":"unblock"}]}),
+    );
+    rt.frame(0.2);
+    assert_eq!(rt.state.text_fields["machine-invite"].text, "unblock://pair");
+    rt.click("machine-close");
+    rt.frame(0.2);
+    rt.click("machines-add");
+    rt.frame(0.2);
+    let search = next_page_rpc(&rx, "machines.nearby");
+    reply(&mut rt, &search, json!({"routes":[],"machines":[]}));
+    rt.frame(0.2);
+    assert!(rt.find("machines-found-none").is_some() && rt.find("machine-invite").is_some());
 }

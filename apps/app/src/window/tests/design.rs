@@ -3,6 +3,7 @@ use rune::{El, ElementInfo};
 
 /// Every size and line height in DESIGN.md, the headings a reply uses and its table.
 const TYPE: &[(f32, f32)] = &[
+    (40., 48.),
     (26., 32.),
     (20., 28.),
     (19., 25.),

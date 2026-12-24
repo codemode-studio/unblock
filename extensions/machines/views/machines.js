@@ -43,6 +43,9 @@ const levels = Object.fromEntries(
 const SHARED_ADDRESSES = 4;
 const DIALED_ADDRESSES = 8;
 const INVITATION_CHARS = 1_000;
+const LOCAL_NETWORK = "machines.local-network";
+const CODE_CHARS = 6;
+const SEARCH_AGAIN = 4_000;
 const errors = {
   pair: "Couldn’t generate a pairing code.",
   approve: "Couldn’t approve the request.",
@@ -77,6 +80,26 @@ function invitationHosts(text) {
   return hosts.length <= DIALED_ADDRESSES ? hosts : undefined;
 }
 
+/** What was typed or pasted as a short code reads: no lookalikes, and a space in the middle. */
+function shortCodeText(text) {
+  const code = text
+    .toUpperCase()
+    .replace(/[^2-9A-HJKMNP-Z]/g, "")
+    .slice(0, CODE_CHARS);
+  return code.length > 3 ? code.slice(0, 3) + " " + code.slice(3) : code;
+}
+
+function setCode(form, text) {
+  form.code = shortCodeText(text);
+  form.codeVersion = (form.codeVersion ?? 0) + 1;
+}
+
+const keyOf = ({ route, dnsName, addresses }) => route + " " + (dnsName ?? addresses[0]);
+
+function hostOf(url) {
+  return /^wss?:\/\/(\[[^\]]+\]|[^/:]+)/i.exec(url ?? "")?.[1] ?? "";
+}
+
 function routeName(route) {
   if (route === "tailscale") return "Tailscale";
   if (route === "ssh") return "SSH";
@@ -105,8 +128,8 @@ function pairingMethod(address) {
 const line = (left, top, w, tint, arrow, dashed = false) =>
   connector({ pin: { left, top }, w, h: 1, tint, arrow, dashed });
 
-function count(n, noun) {
-  return n + " " + noun + (n === 1 ? "" : "s");
+function count(n, noun, many = noun + "s") {
+  return n + " " + (n === 1 ? noun : many);
 }
 
 function tile(symbol) {
@@ -300,8 +323,35 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   let options = null;
   let removing = null;
   let renewal;
+  let shortCode = null;
+  let codeKey = null;
+  let nearby = null;
+  let nearbyKey = null;
+  let searching;
+
+  /** A closed Share stops being found and stops taking its code; the link someone copied lives on. */
+  function closeCode() {
+    clearTimeout(renewal);
+    clearTimeout(searching);
+    if (panel?.anchor === "machines-pair" && panel.pairing) endCode(panel.pairing);
+  }
+
+  function codeStatus(invitation) {
+    return shortCode && shortCode.invitationId === invitation?.invitationId
+      ? shortCode.status
+      : "open";
+  }
+
+  function endCode(invitation) {
+    if (!invitation.shortCode || !ctx.connected || codeStatus(invitation) !== "open") return;
+    invoke("machines.revokeInvitation", {
+      invitationId: invitation.invitationId,
+      keepLink: true,
+    });
+  }
 
   function dismiss() {
+    closeCode();
     panel = null;
     options = null;
     removing = null;
@@ -324,7 +374,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     refresh();
     if (target?.link) {
       select("machines-add");
-      panel.name = target.link;
+      panel.wanted = target.link;
     }
     arrived = target?.invitation ?? null;
   }
@@ -332,7 +382,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   /** Fills in a link that arrived, once what was already under way here has its answer. */
   function takeInvitation() {
     if (!arrived || pending) return;
-    panel = null;
+    dismiss();
     select("machines-add");
     panel.invitation = arrived;
     panel.version = ++arrivals;
@@ -343,6 +393,8 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     dismiss();
     arrived = null;
     statusKey = linksKey = accessKey = routesKey = hostsKey = pending = null;
+    codeKey = nearbyKey = shortCode = nearby = null;
+    clearTimeout(searching);
     hosts.clear();
     machine = null;
     shared = null;
@@ -455,6 +507,24 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         }
       return true;
     }
+    if (frame.id === codeKey) {
+      if (frame.chunk) shortCode = frame.result.at(-1)?.item.code ?? null;
+      else codeKey = null;
+      return true;
+    }
+    if (frame.id === nearbyKey) {
+      nearbyKey = null;
+      if (panel?.anchor !== "machines-add") return true;
+      if (!frame.error) {
+        const chosen = nearby?.find((found) => keyOf(found) === panel.computer);
+        nearby = frame.result.machines;
+        if (chosen && !nearby.some((found) => keyOf(found) === panel.computer)) nearby.push(chosen);
+      }
+      offerFound();
+      clearTimeout(searching);
+      searching = setTimeout(search, SEARCH_AGAIN);
+      return true;
+    }
     if (frame.id === accessKey) {
       if (frame.chunk) {
         for (const { item } of frame.result) access(item);
@@ -484,11 +554,17 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         return true;
       }
       if (panel === target && !target?.item && target) {
+        if (input.code) setCode(target, "");
         target.error =
           action === "provision"
             ? rpc.reason(frame.error, "Couldn’t set up that machine.")
             : action === "link"
-              ? rpc.reason(frame.error, "Couldn’t connect. Ask for a fresh link and try again.")
+              ? rpc.reason(
+                  frame.error,
+                  input.code
+                    ? "Couldn’t connect. Check the code and try again."
+                    : "Couldn’t connect. Ask for a fresh link and try again.",
+                )
               : action === "revokeInvitation"
                 ? "Couldn’t revoke the link."
                 : errors[action];
@@ -503,11 +579,12 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       dismiss();
     } else if (action === "pair") {
       shared = frame.result;
+      if (shared.shortCode && !codeKey) codeKey = subscribe("machines.shortCode", {});
+      if (panel !== target) endCode(shared);
       if (panel === target) {
         panel.pairing = frame.result;
         panel.copied = null;
-        clearTimeout(renewal);
-        renewal = setTimeout(shareLink, Math.max(0, frame.result.expiresAt - Date.now()));
+        renewAfter(shared);
       }
     } else if (action === "revokeInvitation") {
       shared = null;
@@ -535,15 +612,75 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     return true;
   }
 
-  function select(anchor, item) {
+  function select(anchor, item, relink) {
+    closeCode();
     options = null;
     panel =
-      panel?.anchor === anchor ? null : { anchor, item, level: "read-only", visible: new Set() };
+      panel?.anchor === anchor
+        ? null
+        : {
+            anchor,
+            item,
+            level: "read-only",
+            visible: new Set(),
+            ...(relink ? { name: relink, relink: true } : {}),
+          };
     if (panel && anchor === "machines-pair" && shared?.expiresAt > Date.now()) {
-      panel.pairing = shared;
+      if (!shared.shortCode) {
+        panel.pairing = shared;
+        renewAfter(shared);
+      }
       panel.level = shared.level;
     }
+    if (panel && anchor === "machines-add") {
+      nearby = null;
+      search();
+    }
     shareLink();
+  }
+
+  function search() {
+    if (panel?.anchor !== "machines-add" || nearbyKey || !ctx.connected) return;
+    if (panel.relink || panel.startedAt || panel.ssh) return;
+    nearbyKey = invoke("machines.nearby", {});
+  }
+
+  /** Computers a code can be typed for, those sharing one on this network first. */
+  function computers() {
+    const linked = new Set(
+      links
+        .filter((link) => link.status !== "expired" && !link.ended)
+        .flatMap((link) => (link.addresses ?? []).map(({ url }) => url)),
+    );
+    return (nearby ?? [])
+      .filter(
+        (found) =>
+          (found.answers === "unblock" ||
+            found.route === LOCAL_NETWORK ||
+            keyOf(found) === panel.computer) &&
+          !found.addresses.some((url) => linked.has(url)),
+      )
+      .map((found) => ({
+        ...found,
+        key: keyOf(found),
+        local: found.route === LOCAL_NETWORK,
+        silent: found.answers !== "unblock",
+      }))
+      .toSorted((a, b) => b.local - a.local || a.silent - b.silent || a.name.localeCompare(b.name));
+  }
+
+  /** Picks a computer that was found, unless the person already started on something. */
+  function offerFound() {
+    const found = computers().filter(({ silent }) => !silent);
+    const wanted = panel.wanted && found.find(({ name }) => name === panel.wanted);
+    if (panel.chosen || panel.invitation || panel.relink) return;
+    panel.computer = (wanted ?? found[0])?.key;
+  }
+
+  function replaceInvitation() {
+    panel.replace = true;
+    panel.error = null;
+    run("revokeInvitation", { invitationId: panel.pairing.invitationId });
   }
 
   function shareRoute() {
@@ -556,18 +693,27 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     );
   }
 
+  function renewAfter({ expiresAt }) {
+    clearTimeout(renewal);
+    renewal = setTimeout(shareLink, Math.max(0, expiresAt - Date.now()));
+  }
+
   function shareLink() {
     if (panel?.anchor !== "machines-pair" || panel.stopped || panel.error) return;
     if (pending || !ctx.connected || !shareRoute().address) return;
     const invitation = panel.pairing;
-    if (!(invitation?.expiresAt > Date.now())) return run("pair", { level: panel.level });
+    if (!(invitation?.expiresAt > Date.now())) {
+      if (codeStatus(invitation) !== "cancelled") return run("pair", { level: panel.level });
+      panel.stopped = true;
+      panel.pairing = null;
+      return;
+    }
     if (invitation.level === panel.level) return;
     if (!invitation.invitationId) {
       panel.error = "This kernel can’t revoke links. Wait for the current link to expire.";
       return;
     }
-    panel.replace = true;
-    run("revokeInvitation", { invitationId: invitation.invitationId });
+    replaceInvitation();
   }
 
   function panelSecret(key, title, text, style = "reference", wrap = false) {
@@ -643,6 +789,64 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       choice.hint = host;
     }
     return routes;
+  }
+
+  function codeCard(invitation, busy) {
+    const state = shortCode?.invitationId === invitation?.invitationId ? shortCode : null;
+    const ended = state && state.status !== "open";
+    const left = state ? state.maxTries - state.wrongTries : 0;
+    const message = !invitation
+      ? null
+      : !invitation.shortCode
+        ? "Too many wrong codes. Use the link."
+        : state?.status === "cancelled"
+          ? "Code cancelled after " + count(state.wrongTries, "wrong try", "wrong tries")
+          : ended
+            ? "This code no longer works"
+            : null;
+    return col({ key: "machines-code", w: "full", gap: 6, shrink: false }, [
+      row(
+        {
+          w: "full",
+          h: 80,
+          px: 16,
+          gap: 12,
+          center: true,
+          fill: "bg-base",
+          radius: radius.panel,
+        },
+        [
+          message
+            ? label(message, "control", {
+                key: "machines-code-ended",
+                color: "status-warning",
+                wrap: true,
+                minW: 0,
+              })
+            : invitation
+              ? label(shortCodeText(invitation.shortCode), "shortCode", {
+                  key: "machines-code-text",
+                })
+              : null,
+          ended
+            ? button({
+                key: "machines-code-new",
+                title: "New code",
+                compact: true,
+                disabled: busy,
+                onPress: replaceInvitation,
+              })
+            : null,
+        ],
+      ),
+      state?.status === "open" && state.wrongTries
+        ? label(
+            count(state.wrongTries, "wrong try", "wrong tries") + " · " + left + " left",
+            "meta",
+            { key: "machines-code-tries", color: "status-warning" },
+          )
+        : null,
+    ]);
   }
 
   function shareDialog(chrome) {
@@ -833,7 +1037,14 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
             : null,
         scrollY: true,
       },
-      [accessFact(undefined, true), routes, fieldError("machines-share-error", form.error)],
+      [
+        accessFact(undefined, true),
+        entries.some(({ id, address }) => address && id !== "host") && !form.stopped
+          ? codeCard(valid && !changed ? invitation : null, busy)
+          : null,
+        routes,
+        fieldError("machines-share-error", form.error),
+      ],
     );
   }
 
@@ -856,11 +1067,21 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     const port = (form.port ?? "").trim();
     const host = (username ? username + "@" : "") + address + (port ? ":" + port : "");
     const link = (form.invitation ?? "").trim();
-    const ready = ssh ? address : link;
+    const found = form.name ? [] : computers();
+    const computer = ssh ? undefined : found.find(({ key }) => key === form.computer);
+    const typedCode = () => (form.code ?? "").replace(" ", "");
+    const ready = ssh ? address : computer ? typedCode().length === CODE_CHARS : link;
     function close() {
       if (!running || ssh) dismiss();
     }
+    function sendCode() {
+      const code = typedCode();
+      if (busy || code.length < CODE_CHARS) return;
+      const route = computer.local ? "direct" : computer.route;
+      run("link", { candidates: computer.addresses.map((url) => ({ url, route })), code });
+    }
     function submit() {
+      if (computer) return sendCode();
       if (busy || !ready) return;
       if (!ssh) {
         if (!invitationHosts(link)) {
@@ -920,8 +1141,84 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           : null,
       ]);
     }
+    function choose(change) {
+      form.ssh = false;
+      form.computer = undefined;
+      form.chosen = true;
+      form.error = null;
+      Object.assign(form, change);
+      search();
+    }
+    function codeField() {
+      return col({ key: "machines-code-group", w: "full", gap: 6, shrink: false }, [
+        label("Code from Share", "meta"),
+        textInput({
+          id: "machines-code-input",
+          name: "Code from Share",
+          placeholder: "K7M 4QX",
+          mono: true,
+          transient: true,
+          value: form.code ?? "",
+          valueVersion: form.codeVersion ?? 0,
+          autoFocus: true,
+          keepText: true,
+          onChange: ({ text }) => {
+            form.chosen = true;
+            if (text.includes("unblock://")) {
+              choose({ invitation: text.trim(), version: (form.version ?? 0) + 1, code: "" });
+              return;
+            }
+            const before = form.code;
+            form.error = null;
+            form.code = shortCodeText(text);
+            if (form.code !== text) form.codeVersion = (form.codeVersion ?? 0) + 1;
+            if (form.code !== before) sendCode();
+          },
+          onSubmit: sendCode,
+          onEscape: close,
+        }),
+        fieldError("machines-setup-error", form.error),
+      ]);
+    }
+    function computerRow(each, index) {
+      const selected = each === computer;
+      const route = each.local ? hostOf(each.addresses[0]) : routeName(each.route);
+      const disabled = busy || each.silent;
+      return row(
+        {
+          key: "machines-found-" + index,
+          role: "radio",
+          label: each.name + ", " + route,
+          selected,
+          focusable: !disabled,
+          w: "full",
+          h: 40,
+          px: 10,
+          gap: 10,
+          align: "center",
+          shrink: false,
+          radius: radius.lg,
+          border: selected ? "border-focus" : "border-base",
+          borderWidth: 1,
+          fill: selected ? "surface-2" : undefined,
+          hover: "surface-hover",
+          onPress: disabled ? undefined : () => choose({ computer: each.key }),
+        },
+        [
+          icon("machines", "icon-strong", 14),
+          label(each.name, "control", {
+            grow: 1,
+            minW: 0,
+            truncate: true,
+            color: each.silent ? "text-weaker" : "text-strong",
+          }),
+          label(each.silent ? route + " · Not answering" : route, "meta", { shrink: false }),
+          selected ? icon("check", "text-interactive", 14) : null,
+        ],
+      );
+    }
     function method(id, title, symbol) {
-      const selected = (id === "ssh") === ssh;
+      const selected = (id === "ssh") === ssh && !computer;
       return row(
         {
           key: "machines-method-" + id,
@@ -940,12 +1237,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           borderWidth: 1,
           fill: selected ? "surface-2" : undefined,
           hover: "surface-hover",
-          onPress: busy
-            ? undefined
-            : () => {
-                form.ssh = id === "ssh";
-                form.error = null;
-              },
+          onPress: busy ? undefined : () => choose({ ssh: id === "ssh" }),
         },
         [
           tile(symbol),
@@ -983,17 +1275,38 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         [
           form.name
             ? null
+            : found.length
+              ? col(
+                  {
+                    key: "machines-found",
+                    role: "radiogroup",
+                    w: "full",
+                    maxH: 178,
+                    gap: 6,
+                    scrollY: true,
+                    shrink: false,
+                  },
+                  found.map(computerRow),
+                )
+              : nearby
+                ? label(
+                    "No computers found. Open Share on the other one, or use its link.",
+                    "hint",
+                    { key: "machines-found-none", wrap: true },
+                  )
+                : null,
+          computer ? codeField() : null,
+          form.name
+            ? null
             : row({ w: "full", gap: 10, shrink: false }, [
                 method("link", "Pairing link", "link"),
                 method("ssh", "SSH", "terminal"),
               ]),
-          label(
-            ssh
-              ? "New SSH links give this computer full access to the remote machine."
-              : "Make one in Machines → Share on the other computer.",
-            "hint",
-            { wrap: true },
-          ),
+          ssh
+            ? label("New SSH links give this computer full access to the remote machine.", "hint", {
+                wrap: true,
+              })
+            : null,
           ssh
             ? field("host", "machines-ssh-host", "SSH host or alias", "studio.example.com")
             : null,
@@ -1002,8 +1315,10 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
                 field("user", "machines-ssh-user", "Username", "alex", { w: 0, grow: 1 }),
                 field("port", "machines-ssh-port", "Port", "22", { w: 104 }),
               ])
-            : pairingFields(),
-          fieldError("machines-setup-error", form.error),
+            : computer
+              ? null
+              : pairingFields(),
+          computer ? null : fieldError("machines-setup-error", form.error),
         ],
       );
     }
@@ -1408,9 +1723,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
                 height: 28,
                 disabled: !!pending || !ctx.connected,
                 onPress: () => {
-                  select("machines-add");
-                  panel.name = item.data.name;
-                  panel.relink = true;
+                  select("machines-add", undefined, item.data.name);
                 },
               })
             : null,
@@ -1913,5 +2226,5 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     );
   }
 
-  return { start, refresh, receive, disconnect, render };
+  return { start, refresh, receive, disconnect, hide: dismiss, render };
 };

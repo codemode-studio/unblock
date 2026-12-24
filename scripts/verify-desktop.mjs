@@ -8,6 +8,7 @@ import { credentialHelper, privateGitServer } from "../apps/cli/test/private-git
 import { SCRATCH, gitEnvWith } from "./git-isolation.ts";
 import { verification } from "./verification.ts";
 import { checkAutomations, checkGitHubTriggers } from "./verify-automations.mjs";
+import { checkPairing } from "./verify-pairing.mjs";
 
 const { verify, name, home, repo, env, status, run, un, nextTurn, steps, passed } =
   verification("desktop");
@@ -152,12 +153,13 @@ function duration(elements, runId) {
 function inspector(call) {
   const wait = (params) => call("wait", { timeout: 10, ...params });
   const input = (...events) => call("input", { events });
-  const gone = async (key) => {
+  const gone = async (key, deadline = Date.now() + 10_000) => {
     const { frame } = await wait({ frame: 1 });
     const { tree } = await call("tree");
     if (!tree.elements.some((e) => e.key === key && !e.exiting)) return;
+    assert.ok(Date.now() < deadline, key + " is still in the window after 10 seconds");
     await wait({ frame: frame + 1 });
-    await gone(key);
+    await gone(key, deadline);
   };
   const tap = async (key, text) => {
     await wait({ key, text });
@@ -1118,6 +1120,7 @@ await verify(async (socket) => {
       await capture("machines-pair-edits");
       passed("Chose Accept edits in the sharing controls");
       await tap("machine-close");
+      await checkPairing({ call, run, passed, wait, gone, tap, input, capture, out });
 
       const page = { run, nextTurn, finish, passed, modelSelection, wait, tap, input, capture };
       await checkAutomations({ ...page, repo, project });

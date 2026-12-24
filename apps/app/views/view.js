@@ -12,6 +12,7 @@ const type = {
   section: { size: 12, lineHeight: 16, weight: 500, color: "text-weaker" },
   meta: { size: 12, lineHeight: 16, weight: 400, color: "text-weaker" },
   count: { size: 11, lineHeight: 14, weight: 400, color: "text-weaker" },
+  shortCode: { size: 40, lineHeight: 48, weight: 600, mono: true, color: "text-strong" },
   code: { size: 13, lineHeight: 21, weight: 400, mono: true, color: "text-strong" },
   setting: { size: 14, lineHeight: 20, weight: 400, color: "text-strong" },
   settingGroup: { size: 13, lineHeight: 18, weight: 500, color: "text-weak" },

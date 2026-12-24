@@ -379,8 +379,28 @@ fn setup_offers_to_link_only_other_machines_that_run_unblock() {
 
     setup_click(&mut rt, "setup-link-0");
     assert!(rt.find("page-setup").is_none());
-    assert!(shows(&rt, "Link vorea"));
-    assert!(rt.find("machine-invite").is_some());
+    let found = rx
+        .try_iter()
+        .find(|call| call["params"]["id"] == "machines.nearby")
+        .expect("Set up machine looks for computers");
+    reply(
+        &mut rt,
+        &found,
+        json!({"routes":[],"machines":[peer("bot-box","unblock"), peer("vorea","unblock")]}),
+    );
+    rt.frame(0.2);
+    assert!(rt.find("machines-code-input").is_some());
+    rt.click("machines-code-input");
+    rt.paste("K7M4QX");
+    rt.frame(0.2);
+    let link = rx
+        .try_iter()
+        .find(|call| call["params"]["id"] == "machines.link")
+        .unwrap();
+    assert_eq!(
+        link["params"]["input"]["candidates"][0]["url"], "ws://vorea:7300/ws",
+        "the machine picked in setup is the one the code goes to"
+    );
 }
 
 #[test]
