@@ -929,6 +929,20 @@ fn sidebar_thread_right_click_opens_exact_header_thread_options_menu() {
 }
 
 #[test]
+fn right_clicking_a_thread_before_its_preview_opens_draws_the_menu_at_once() {
+    let mut rt = desktop_runtime();
+    rt.frame(0.5);
+    let (x, y) = rt.find("thread-003").unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.1);
+    rt.secondary_down(x, y);
+    rt.frame(0.08);
+    rt.secondary_up(x, y);
+    rt.frame(0.02);
+    assert!(rt.find("thread-options-menu").is_some());
+}
+
+#[test]
 fn deleting_from_the_sidebar_hides_the_row_at_once_and_a_refusal_brings_it_back_with_the_reason() {
     for refused in [true, false] {
         let (mut rt, rx) = live_header();

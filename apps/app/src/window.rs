@@ -521,13 +521,17 @@ impl Window {
     }
 
     pub(crate) fn dismiss_preview(&mut self, tx: &mut rune::Tx) {
-        if self.hover.shown.take().is_some() {
+        if self.clear_preview() {
             tx.instant();
         } else {
             tx.live_only();
         }
+    }
+
+    pub(crate) fn clear_preview(&mut self) -> bool {
         self.hover.target = None;
         self.hover.due = None;
+        self.hover.shown.take().is_some()
     }
 
     pub(crate) fn leave(&mut self, id: &str, delay: f64, tx: &mut rune::Tx, live_only: bool) {

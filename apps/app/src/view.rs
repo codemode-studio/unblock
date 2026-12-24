@@ -1328,7 +1328,9 @@ fn context_menu() -> HostNode {
         };
         Ok(child.on_secondary_press(
             move |window: &mut Window, point: rune::PointerPress, tx: &mut rune::Tx| {
-                window.dismiss_preview(tx);
+                if window.clear_preview() {
+                    tx.instant();
+                }
                 on_open.run(
                     window,
                     tx,
