@@ -255,7 +255,7 @@ module.exports = {
 
 A view has 20 ms and 4 MB for each drawing, and no access to files, the network or other extensions. One that fails shows why in its own space and leaves the rest of the window alone. Removing or turning off the extension closes its pages and tabs.
 
-Automation trigger kinds can provide form fields and a live options resolver through [automations/trigger](../extensions/automations/src/trigger.ts). The editor gets its choices from `automations.triggerOptions`. For example, the Inbox trigger delegates repository lookup to the selected source control provider.
+Automation trigger kinds can provide form fields and a live options resolver through [automations/trigger](../extensions/automations/src/trigger.ts). The editor gets its choices from `automations.triggerOptions`. For example, the Inbox trigger delegates repository lookup to the selected source control provider. Kinds that share a `source` are listed together in a submenu, as [GitHub’s](../extensions/github/src/triggers.ts) are.
 
 ## 6. Speak the user's language (`locales/`)
 

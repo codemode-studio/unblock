@@ -96,6 +96,35 @@ export interface FakePull {
   /** The logins asked to review it. */
   reviewRequests?: Array<string>;
   labels?: Array<string>;
+  /** Labels and review requests on its timeline, oldest first. */
+  events?: Array<FakePullEvent>;
+}
+
+export type FakePullEvent = {
+  readonly id: string;
+  readonly by: string;
+  readonly createdAt: string;
+} & (
+  | { readonly type: "LABELED_EVENT"; readonly label: string }
+  | {
+      readonly type: "REVIEW_REQUESTED_EVENT";
+      readonly reviewer: { readonly login: string } | { readonly slug: string };
+    }
+);
+
+export interface FakeRelease {
+  readonly id: string;
+  readonly tagName: string;
+  readonly author: string;
+  readonly isDraft?: boolean;
+  readonly publishedAt: string | null;
+}
+
+/** The commit a branch points at, with the state of its checks. */
+export interface FakeTip {
+  readonly oid: string;
+  readonly committedDate: string;
+  readonly checks?: "SUCCESS" | "FAILURE" | "PENDING";
 }
 
 export interface FakeIssueComment {
@@ -133,6 +162,9 @@ export interface FakeRepository {
   readonly mergeMethods: ReadonlyArray<"merge" | "squash" | "rebase">;
   /** The labels issues may take, beside those they carry. */
   readonly labels: Array<string>;
+  readonly releases: Array<FakeRelease>;
+  /** Where each branch points, by name. */
+  readonly tips: Map<string, FakeTip>;
   /** The only logins that can see a private repository; everyone else gets it as missing. */
   readonly members?: ReadonlyArray<string>;
 }
@@ -516,6 +548,16 @@ const json = (response: NodeHttp.ServerResponse, status: number, body: unknown) 
   response.end(JSON.stringify(body));
 };
 
+const tipNode = (tip: FakeTip | undefined) =>
+  tip === undefined
+    ? null
+    : {
+        __typename: "Commit",
+        oid: tip.oid,
+        committedDate: tip.committedDate,
+        statusCheckRollup: tip.checks === undefined ? null : { state: tip.checks },
+      };
+
 export const makeFakeGitHub = async () => {
   const repositories = new Map<string, FakeRepository>();
   const requests: Array<FakeRequest> = [];
@@ -610,7 +652,28 @@ export const makeFakeGitHub = async () => {
     baseRef: { compare: { behindBy: 0 } },
     author: user(pull.author),
     autoMergeRequest: null,
-    timelineItems: { ...connection([]), filteredCount: 0 },
+    timelineItems: ({ itemTypes, last }: Node) => {
+      const wanted = Array.isArray(itemTypes) ? itemTypes : [];
+      const events = (pull.events ?? []).filter(({ type }) => wanted.includes(type));
+      return {
+        ...connection(
+          events.slice(typeof last === "number" ? -last : 0).map((event) => ({
+            id: event.id,
+            createdAt: event.createdAt,
+            actor: user(event.by),
+            ...(event.type === "LABELED_EVENT"
+              ? { label: { name: event.label } }
+              : {
+                  requestedReviewer:
+                    "slug" in event.reviewer
+                      ? { __typename: "Team", slug: event.reviewer.slug }
+                      : user(event.reviewer.login),
+                }),
+          })),
+        ),
+        filteredCount: events.length,
+      };
+    },
     viewerCanUpdate: true,
     viewerDidAuthor: pull.author === viewer,
     viewerCanUpdateBranch: false,
@@ -640,7 +703,9 @@ export const makeFakeGitHub = async () => {
           statusCheckRollup: {
             state: pull.checks.some((check) => check.conclusion === "FAILURE")
               ? "FAILURE"
-              : "SUCCESS",
+              : pull.checks.some((check) => check.status !== "COMPLETED")
+                ? "PENDING"
+                : "SUCCESS",
             contexts: {
               ...connection(pull.checks.map((check) => checkNode(pull, check, repository))),
               checkRunCountsByState: countsBy(
@@ -984,7 +1049,39 @@ export const makeFakeGitHub = async () => {
         rebaseMergeAllowed: repository.mergeMethods.includes("rebase"),
         autoMergeAllowed: false,
         viewerPermission: "WRITE",
-        defaultBranchRef: { name: repository.defaultBranch },
+        defaultBranchRef: {
+          name: repository.defaultBranch,
+          target: tipNode(repository.tips.get(repository.defaultBranch)),
+        },
+        ref: ({ qualifiedName }: Node) => {
+          const branch = String(qualifiedName).replace("refs/heads/", "");
+          const tip = repository.tips.get(branch);
+          return tip === undefined ? null : { name: branch, target: tipNode(tip) };
+        },
+        refs: (args: Node) =>
+          page(
+            [...repository.tips.keys()].map((branch) => ({ name: branch })),
+            args,
+          ),
+        releases: (args: Node) =>
+          page(
+            repository.releases.toReversed().map((release) => ({
+              ...release,
+              name: release.tagName,
+              url: `https://github.com/${repository.owner}/${repository.name}/releases/tag/${release.tagName}`,
+              isDraft: release.isDraft ?? false,
+              isPrerelease: false,
+              author: user(release.author),
+            })),
+            args,
+          ),
+        issues: (args: Node) =>
+          page(
+            repository.issues
+              .toSorted((a, b) => b.number - a.number)
+              .map((issue) => issueNode(repository, issue)),
+            args,
+          ),
         planningStatuses: connection([]),
         labels: (args: Node) =>
           page(
@@ -1482,6 +1579,8 @@ export const makeFakeGitHub = async () => {
         artifacts: [],
         mergeMethods,
         labels: [],
+        releases: [],
+        tips: new Map(),
         ...(members === undefined ? {} : { members }),
       };
       repositories.set(`${owner}/${name}`.toLowerCase(), repository);
@@ -1510,6 +1609,32 @@ export const makeFakeGitHub = async () => {
       };
       repository.pulls.push(made);
       return made;
+    },
+    /** Labels `pull` now. */
+    label: (pull: FakePull, label: string, by = pull.author) => {
+      const createdAt = new Date().toISOString();
+      pull.labels = [...(pull.labels ?? []), label];
+      pull.updatedAt = createdAt;
+      pull.events = [
+        ...(pull.events ?? []),
+        { id: `LE_${nextNumber++}`, type: "LABELED_EVENT", by, createdAt, label },
+      ];
+    },
+    /** Asks `login` to review `pull` now. */
+    requestReview: (pull: FakePull, login: string, by = pull.author) => {
+      const createdAt = new Date().toISOString();
+      pull.reviewRequests = [...(pull.reviewRequests ?? []), login];
+      pull.updatedAt = createdAt;
+      pull.events = [
+        ...(pull.events ?? []),
+        {
+          id: `RRE_${nextNumber++}`,
+          type: "REVIEW_REQUESTED_EVENT",
+          by,
+          createdAt,
+          reviewer: { login },
+        },
+      ];
     },
     issue: (
       repository: FakeRepository,

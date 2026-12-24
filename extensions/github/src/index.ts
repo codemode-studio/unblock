@@ -14,6 +14,7 @@ import * as Schema from "effect/Schema";
 import * as Artifacts from "./artifacts.ts";
 import * as Gh from "./gh.ts";
 import * as Repositories from "./repositories.ts";
+import * as Triggers from "./triggers.ts";
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
@@ -74,6 +75,11 @@ export default Extension.make({
       Effect.orElseSucceed(() => ApiUrl.default),
       Effect.provideService(Setting.Settings, settings),
     );
+    const { lend } = yield* Triggers.make({
+      apiUrl,
+      repositories: (account, query) =>
+        Effect.flatMap(apiUrl, (url) => listRepositories(account, url, query)),
+    });
     const { path: dataFolder } = yield* DataDirectory;
     const platform = yield* Effect.context<
       ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
@@ -104,6 +110,7 @@ export default Extension.make({
         ],
       },
       implementation: {
+        lend,
         signedIn: Gh.signedIn,
         active: Gh.active,
         token: Gh.token,

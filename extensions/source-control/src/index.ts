@@ -562,6 +562,8 @@ const readDetail = (reader: ActionReads.PullRequestReader) =>
     Effect.mapError(explain),
   );
 
+const accountName = ({ host, login }: Provider.Account) => `${host}/${login}`;
+
 export default Extension.make({
   activate: Effect.gen(function* () {
     yield* Setting.declarePage({
@@ -1163,6 +1165,56 @@ export default Extension.make({
           })),
         ),
     });
+    const lentTo = (provider: Provided): Provider.Lent => {
+      return {
+        accountFor: (host, repository) =>
+          provider.descriptor.hosts.includes(host)
+            ? withSettings(
+                Accounts.choose(
+                  provider,
+                  host,
+                  repository === undefined
+                    ? undefined
+                    : sourceControlDefinitions.repositoryKeyFromRemote(
+                        `https://${host}/${repository}`,
+                      ),
+                  activeAccounts.on,
+                ),
+              ).pipe(Effect.mapError(({ reason }) => new Provider.Unavailable({ reason })))
+            : Effect.fail(
+                new Provider.Unavailable({
+                  reason: `${provider.descriptor.title} does not serve ${host}.`,
+                }),
+              ),
+        spend: (account) =>
+          Effect.map(
+            PullRequestReads.take(accounts, accountName(account), 1, false),
+            (refused) => refused === undefined,
+          ),
+        pause: (account, until) => PullRequestReads.pause(accounts, accountName(account), until),
+      };
+    };
+    yield* ExtensionPoint.watch(Provider.point).pipe(
+      EffectStream.switchMap((all) =>
+        EffectStream.fromEffect(
+          Effect.forEach(
+            serving(all).accepted,
+            (provider) =>
+              (provider.implementation.lend?.(lentTo(provider)) ?? Effect.void).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning(
+                    `source-control could not lend to ${provider.extensionId}`,
+                    cause,
+                  ),
+                ),
+              ),
+            { discard: true },
+          ).pipe(Effect.andThen(Effect.never), Effect.scoped),
+        ),
+      ),
+      EffectStream.runDrain,
+      Effect.forkIn(scope),
+    );
     const reads = yield* PullRequestReads.make<PullRequests.PullRequest>(accounts);
     const watchReads = yield* PullRequestReads.make<Watched>(accounts);
     const branchNumbers = new Map<string, number>();

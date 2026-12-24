@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@effect/platform-node": "catalog:",
+    "@unblock/extension-automations": "workspace:*",
     "@unblock/extension-source-control": "workspace:*",
     "@unblock/orchestration-contracts": "workspace:*",
     "@unblock/orchestration-shared": "workspace:*",

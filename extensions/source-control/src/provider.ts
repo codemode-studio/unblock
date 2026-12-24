@@ -103,7 +103,19 @@ export const DownloadedArtifact = Schema.Struct({
 });
 export type DownloadedArtifact = typeof DownloadedArtifact.Type;
 
+/** What source-control lends a provider that reads its hosts by itself, for those hosts only. */
+export interface Lent {
+  /** The account Unblock acts as for `repository`, or for the host when none is named. */
+  readonly accountFor: (host: string, repository?: string) => Effect.Effect<Account, Unavailable>;
+  /** Counts one background read against the account's share, false when it has none left now. */
+  readonly spend: (account: Account) => Effect.Effect<boolean>;
+  /** Stops every background read as `account` until a rate limit's reset. */
+  readonly pause: (account: Account, until: number | undefined) => Effect.Effect<void>;
+}
+
 export interface Implementation {
+  /** Called with what a provider that reads its hosts by itself needs, until the scope closes. */
+  readonly lend?: (lent: Lent) => Effect.Effect<void, never, Scope.Scope>;
   /** The accounts the host's command is signed in to on `host`, checked with the host, so it may reach the network. */
   readonly signedIn: (host: string) => Effect.Effect<ReadonlyArray<SignedIn>, Unavailable>;
   /** The login the host's command uses on `host` when none is named, read without a request; null when it has none. */
