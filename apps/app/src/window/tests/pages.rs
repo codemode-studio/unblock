@@ -454,7 +454,7 @@ fn stacked_bot_avatars_switch_bots_without_expanding_the_sidebar_section() {
         let [left, top, width, height] = rt
             .elements()
             .into_iter()
-            .find(|e| e.text.as_deref() == Some(initial))
+            .rfind(|e| e.text.as_deref() == Some(initial))
             .unwrap()
             .rect;
         let (x, y) = (left + width / 2., top + height / 2.);

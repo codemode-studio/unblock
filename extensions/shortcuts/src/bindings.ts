@@ -24,7 +24,7 @@ import * as Schema from "effect/Schema";
 export const Group = Schema.Literals(["navigation", "threads", "composer", "panel"]);
 export type Group = typeof Group.Type;
 
-type ExtraCommand = "inbox.toggle" | "machines.toggle";
+type ExtraCommand = "inbox.toggle" | "automations.toggle" | "machines.toggle";
 type ShortcutCommand = KeybindingCommand | ExtraCommand;
 
 interface Entry {
@@ -46,6 +46,7 @@ export const catalog: ReadonlyArray<Entry> = [
   entry("projectSearch.toggle", "navigation"),
   entry("sidebar.toggle", "navigation"),
   entry("inbox.toggle", "navigation"),
+  entry("automations.toggle", "navigation"),
   entry("machines.toggle", "navigation"),
   entry("chat.new", "threads"),
   entry("chat.find", "threads"),
@@ -176,6 +177,7 @@ const compiled = (resolved: ResolvedRule): Compiled => ({
 
 const EXTRA_DEFAULTS: ReadonlyArray<StoredRule> = [
   { key: "mod+i", command: "inbox.toggle", when: "!terminalFocus" },
+  { key: "mod+alt+a", command: "automations.toggle", when: "!terminalFocus" },
   { key: "mod+alt+m", command: "machines.toggle", when: "!terminalFocus" },
 ];
 

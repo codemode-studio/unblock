@@ -1324,6 +1324,9 @@ function navigation(snapshot, selection, select) {
           "projectSearch.toggle": ({ available }) => pages.togglePalette(available),
           "commandPalette.toggle": ({ available }) => pages.togglePalette(available),
           ...(pages.enabled("inbox") ? { "inbox.toggle": () => pages.toggle("inbox") } : {}),
+          ...(pages.enabled("automations")
+            ? { "automations.toggle": () => pages.toggle("automations") }
+            : {}),
           ...(pages.enabled("machines")
             ? { "machines.toggle": () => pages.toggle("machines") }
             : {}),
@@ -1331,6 +1334,7 @@ function navigation(snapshot, selection, select) {
       : !snapshot.live
         ? {
             "inbox.toggle": () => select("Inbox"),
+            "automations.toggle": () => select("Automations"),
             "machines.toggle": () => select("Machines"),
           }
         : {}),

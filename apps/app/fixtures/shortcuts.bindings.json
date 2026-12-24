@@ -869,6 +869,29 @@
       "conflicts": []
     },
     {
+      "key": "mod+alt+a",
+      "command": "automations.toggle",
+      "when": "!terminalFocus",
+      "shortcut": {
+        "key": "a",
+        "metaKey": false,
+        "ctrlKey": false,
+        "shiftKey": false,
+        "altKey": true,
+        "modKey": true
+      },
+      "whenAst": {
+        "type": "not",
+        "node": {
+          "type": "identifier",
+          "name": "terminalFocus"
+        }
+      },
+      "source": "default",
+      "unassigned": false,
+      "conflicts": []
+    },
+    {
       "key": "mod+alt+m",
       "command": "machines.toggle",
       "when": "!terminalFocus",
@@ -911,6 +934,11 @@
     {
       "id": "inbox.toggle",
       "title": "Open inbox",
+      "group": "navigation"
+    },
+    {
+      "id": "automations.toggle",
+      "title": "Open automations",
       "group": "navigation"
     },
     {

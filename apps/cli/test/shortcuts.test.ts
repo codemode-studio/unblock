@@ -107,6 +107,7 @@ describe("keyboard shortcuts", () => {
         conflicts: [],
       },
     ]);
+    expect(of(listed, "automations.toggle").map((each) => each.key)).toEqual(["mod+alt+a"]);
     expect(of(listed, "projectSearch.toggle").map((each) => each.key)).toEqual(["mod+shift+f"]);
     expect(of(listed, "thread.jump.3")).toEqual([
       {

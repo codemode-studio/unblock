@@ -194,6 +194,45 @@ fn a_new_automation_leaves_the_time_zone_to_the_machine_it_runs_on() {
 }
 
 #[test]
+fn a_new_automation_gets_full_access_only_when_someone_picks_it() {
+    let (mut rt, rx) = live_runtime();
+    connect_thread(&mut rt, &rx);
+    let preferences = call(&rx, "settings.changes");
+    let id = preferences["id"].as_str().unwrap();
+    let access = |rt: &mut Runtime<Window>, level: &str| {
+        deliver(
+            rt,
+            id,
+            json!({"_tag":"Snapshot","settings":[{"id":"threads.defaultPermissions","value":level}]}),
+        );
+    };
+    open(&mut rt, &rx, json!([]));
+    click(&mut rt, "automation-new");
+    answer_providers(&mut rt, &rx);
+    for (level, shown) in [
+        ("full-access", "Approve for me"),
+        ("approval-required", "Ask for approval"),
+    ] {
+        access(&mut rt, level);
+        click(&mut rt, "automation-scratch");
+        assert!(shows(&rt, shown), "{level}");
+        click(&mut rt, "automation-cancel");
+    }
+    let shortcuts =
+        serde_json::from_str(include_str!("../../../fixtures/shortcuts.bindings.json")).unwrap();
+    rt.update(|window, _| window.set_shortcuts(&shortcuts));
+    let alt = rune::Mods {
+        alt: true,
+        ..Default::default()
+    };
+    for open in [false, true] {
+        chord(&mut rt, 'a', alt);
+        settle(&mut rt);
+        assert_eq!(rt.find("automation-scratch").is_some(), open);
+    }
+}
+
+#[test]
 fn a_late_history_never_shows_under_another_automation() {
     let (mut rt, rx) = live_header();
     open(
@@ -312,7 +351,13 @@ fn cancel_puts_back_the_prompt_on_screen() {
 fn scrolled_automations_reopen_where_they_were_left() {
     let (mut rt, rx) = live_header();
     let listed: Vec<_> = (0..40)
-        .map(|n| automation(&format!("a{n}"), &format!("Automation {n}"), json!({"createdAt": n})))
+        .map(|n| {
+            automation(
+                &format!("a{n}"),
+                &format!("Automation {n}"),
+                json!({"createdAt": n}),
+            )
+        })
         .collect();
     open(&mut rt, &rx, json!(listed));
     settle(&mut rt);
@@ -366,7 +411,10 @@ fn choosing_an_automation_that_opens_on_its_runs_repaints_only_what_changes() {
     rt.click("b");
     for _ in 0..6 {
         rt.frame(1. / 60.);
-        assert!(rt.frame_cache_counts().paint_hits > 0, "the whole window was painted again");
+        assert!(
+            rt.frame_cache_counts().paint_hits > 0,
+            "the whole window was painted again"
+        );
     }
     assert!(rt.find("automation-runs-b").is_some());
 }

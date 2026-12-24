@@ -347,6 +347,12 @@ module.exports = function createPage({
     ctx.preferences["threads.defaultPermissions"] ??
     "approval-required";
 
+  /** A new automation works unattended, so it gets full access only when someone picks it. */
+  const startingAccess = (projectId) => {
+    const access = readyAccess(projectId);
+    return access === "full-access" ? "auto" : access;
+  };
+
   /** What the user is changing: `edits` over `base`, which for a saved automation is the live one. */
   function newForm(id, base) {
     const entry = {
@@ -401,7 +407,7 @@ module.exports = function createPage({
       prompt: template?.prompt ?? "",
       projectId,
       modelSelection: readyModel(projectId),
-      accessMode: readyAccess(projectId),
+      accessMode: startingAccess(projectId),
       workspace:
         template?.workspace ??
         (projectOf(projectId)?.defaultThreadEnvMode === "local" ? "folder" : "worktree"),
@@ -543,7 +549,7 @@ module.exports = function createPage({
       text:
         "Set up an automation with automations.create: " +
         text +
-        "\n\nautomations.triggers lists what can start it, and projects.list the projects it can work in. Ask me if the project or when it should run isn’t clear.",
+        "\n\nautomations.triggers lists what can start it, and projects.list the projects it can work in. Use accessMode auto or lower unless I asked for full access. Ask me if the project or when it should run isn’t clear.",
       key: invoke("threads.create", {
         folder: null,
         modelSelection,
