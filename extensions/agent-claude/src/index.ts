@@ -8,8 +8,9 @@ import {
   type ClaudeScopedLimitNames,
   makeClaudeScopedLimitNames,
 } from "@unblock/orchestration/provider/claudeUsageLimits";
+import { fetchClaudeSdk, hasClaudeSdk } from "@unblock/orchestration/host/claude-sdk";
 import { BUNDLED_CLAUDE_MODEL_CATALOG } from "@unblock/orchestration/provider/ClaudeModelCatalog";
-import { Command, Extension, ExtensionPoint, Extensions, Setting } from "@unblock/sdk";
+import { Command, Extension, ExtensionPoint, Extensions, KernelHome, Setting } from "@unblock/sdk";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -137,6 +138,7 @@ export default Extension.make({
 
     const context = yield* Effect.context<Extension.Services>();
     const outer = yield* Effect.scope;
+    const home = (yield* KernelHome).path;
     const offered = new Map<
       string,
       {
@@ -295,7 +297,24 @@ export default Extension.make({
                   );
                 }
                 const names = yield* makeClaudeScopedLimitNames;
-                const probed = yield* probe(settings, names);
+                let probed = yield* probe(settings, names);
+                if (probed.reason === undefined && !hasClaudeSdk()) {
+                  const waiting = (reason: string) =>
+                    descriptorFor({ ...probed, reason }, identity, catalog);
+                  yield* offer(
+                    waiting("Downloading Anthropic’s Claude Agent SDK from npm…"),
+                    settings,
+                    identity,
+                    { probed: false },
+                  );
+                  const missing = yield* Effect.flip(fetchClaudeSdk(home)).pipe(Effect.option);
+                  if (missing._tag === "Some") {
+                    return yield* offer(waiting(missing.value.message), settings, identity, {
+                      probed: true,
+                    });
+                  }
+                  probed = yield* probe(settings, names);
+                }
                 return yield* offer(descriptorFor(probed, identity, catalog), settings, identity, {
                   scopedLimitNames: names,
                   initialUsageLimits: probed.usageLimits,

@@ -215,8 +215,9 @@ export const probe = (
   settings: ClaudeSettings,
   scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>,
 ) =>
-  Effect.flatMap(runtime, (loaded) =>
-    Effect.map(loaded.probe(settings, scopedLimitNames), (result): Probed => result),
+  Effect.promise(() => import("./probe.ts")).pipe(
+    Effect.flatMap((loaded) => loaded.probe(settings, scopedLimitNames)),
+    Effect.map((result): Probed => result),
   );
 
 export const adapterFor = (
