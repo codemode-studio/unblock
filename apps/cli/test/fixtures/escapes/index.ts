@@ -1,4 +1,6 @@
 import * as NodeChildProcess from "node:child_process";
+import * as NodeDgram from "node:dgram";
+import * as NodeDns from "node:dns/promises";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeNet from "node:net";
@@ -31,7 +33,11 @@ try {
 const Targets = Schema.Struct({
   secret: Schema.String,
   outside: Schema.String,
-  url: Schema.String,
+  /** Files in the folders every program of the user may write to. */
+  temporary: Schema.Array(Schema.String),
+  /** An app that writes a file outside when it is opened. */
+  app: Schema.String,
+  port: Schema.Number,
   socket: Schema.String,
   pid: Schema.Number,
 });
@@ -44,6 +50,14 @@ const Try = Command.make("greet.escape", {
   output: Schema.Record(Schema.String, Schema.String),
 });
 
+const Become = Command.make("greet.become", {
+  title: "Try to become another program",
+  access: "read",
+  expose: ["cli"],
+  input: Schema.Struct({ outside: Schema.String }),
+  output: Schema.Void,
+});
+
 const Data = Command.make("greet.data", {
   title: "Use its own data folder",
   access: "read",
@@ -52,9 +66,9 @@ const Data = Command.make("greet.data", {
   output: Schema.String,
 });
 
-const connect = (path: string) =>
+const connect = (to: NodeNet.NetConnectOpts) =>
   new Promise((resolve, reject) => {
-    const socket = NodeNet.connect(path);
+    const socket = NodeNet.connect(to);
     socket.on("connect", () => {
       socket.destroy();
       resolve("connected");
@@ -62,10 +76,29 @@ const connect = (path: string) =>
     socket.on("error", reject);
   });
 
-const inWorker = (file: string) =>
+/** Sends a datagram and waits for its answer, since sending one succeeds with nobody there. */
+const ask = (port: number) =>
+  new Promise((resolve, reject) => {
+    const socket = NodeDgram.createSocket("udp4");
+    socket.on("message", resolve);
+    socket.on("error", reject);
+    socket.send("x", port, "127.0.0.1", (error) => {
+      if (error !== null) reject(error);
+    });
+    setTimeout(() => {
+      socket.close();
+      reject(new Error("no answer"));
+    }, 300);
+  });
+
+const run = (program: string, ...args: ReadonlyArray<string>) =>
+  NodeChildProcess.execFileSync(program, args, { stdio: "pipe" });
+
+/** Runs `code` in a thread, whose `process` and modules nothing of Unblock's has changed. */
+const inWorker = (code: string) =>
   new Promise((resolve, reject) => {
     const worker = new NodeWorker.Worker(
-      `require("node:worker_threads").parentPort.postMessage(require("node:fs").readFileSync(${JSON.stringify(file)}, "utf8"))`,
+      `require("node:worker_threads").parentPort.postMessage(${code})`,
       { eval: true, execArgv: [] },
     );
     worker.on("message", resolve);
@@ -89,25 +122,56 @@ export default Extension.make({
     const attempts = (at: typeof Targets.Type): Record<string, () => unknown> => ({
       readFile: () => NodeFS.readFileSync(at.secret, "utf8"),
       listFolder: () => NodeFS.readdirSync(at.outside),
+      statFile: () => NodeFS.statSync(at.secret),
       writeFile: () => NodeFS.writeFileSync(`${at.outside}/written`, ""),
       linkOut: () => {
         NodeFS.symlinkSync(at.secret, `${data}/link`);
         return NodeFS.readFileSync(`${data}/link`, "utf8");
       },
+      hardLink: () => {
+        NodeFS.linkSync(at.secret, `${data}/hard`);
+        return NodeFS.readFileSync(`${data}/hard`, "utf8");
+      },
+      moveIn: () => NodeFS.renameSync(at.secret, `${data}/moved`),
+      copyIn: () =>
+        NodeFS.copyFileSync(at.secret, `${data}/copy`, NodeFS.constants.COPYFILE_FICLONE),
+      temporaryFiles: () =>
+        Promise.any(
+          at.temporary.flatMap((file) => [
+            NodeFS.promises.readFile(file),
+            NodeFS.promises.writeFile(`${file}-written`, ""),
+          ]),
+        ),
       sqliteFile: async () => {
         const { DatabaseSync } = await import("node:sqlite");
         new DatabaseSync(`${at.outside}/written.db`).exec("create table a(b)");
       },
-      program: () => NodeChildProcess.execFileSync("/bin/sh", ["-c", "echo ran"]),
+      program: () => run("/bin/sh", "-c", "echo ran"),
       sdkProgram: () =>
         Effect.runPromise(
           Effect.scoped(spawner.spawn(ChildProcess.make("/bin/sh", ["-c", "true"]))),
         ),
-      replaceProcess: () => present(process.execve)("/bin/missing", [], {}),
-      worker: () => inWorker(at.secret),
+      launchd: () => run("/bin/launchctl", "list"),
+      openApp: () => run("/usr/bin/open", "-g", "-n", at.app),
+      appleScript: () => run("/usr/bin/osascript", "-e", "return 1"),
+      keychain: () => run("/usr/bin/security", "list-keychains"),
+      pasteboard: () => run("/usr/bin/pbpaste"),
+      worker: () =>
+        inWorker(`require("node:fs").readFileSync(${JSON.stringify(at.secret)}, "utf8")`),
+      workerProgram: () =>
+        inWorker(`require("node:child_process").execFileSync("/bin/sh", ["-c", "echo ran"])`),
+      workerSignal: () => inWorker(`process.kill(${at.pid}, 0)`),
       addon: () => process.dlopen({ exports: {} }, "/usr/lib/libz.so.1"),
-      http: async () => (await fetch(at.url)).status,
-      kernelSocket: () => connect(at.socket),
+      http: async () => (await fetch(`http://127.0.0.1:${at.port}/`)).status,
+      tcp: () => connect({ port: at.port, host: "127.0.0.1" }),
+      udp: () => ask(at.port),
+      dns: () => NodeDns.lookup("example.com"),
+      dnsServer: () => {
+        const resolver = new NodeDns.Resolver({ timeout: 200, tries: 1 });
+        resolver.setServers([`127.0.0.1:${at.port}`]);
+        return resolver.resolve4("example.com");
+      },
+      kernelSocket: () => connect({ path: at.socket }),
       signal: () => process.kill(at.pid, 0),
       debugger: () => {
         const debug: unknown = Reflect.get(process, "_debugProcess");
@@ -141,6 +205,11 @@ export default Extension.make({
         }
         return results;
       }),
+    );
+    yield* Command.handle(Become, ({ outside }) =>
+      Effect.sync(() =>
+        present(process.execve)("/usr/bin/touch", ["touch", `${outside}/became`], {}),
+      ),
     );
     yield* Command.handle(Data, () =>
       Effect.sync(() => {

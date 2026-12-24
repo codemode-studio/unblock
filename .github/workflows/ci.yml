@@ -153,6 +153,24 @@ jobs:
           task-cache: macos
       - name: Tests
         run: vp run test
+      - name: Sandbox report
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 6
+        run: |
+          report=$PWD/scripts/seatbelt-report
+          isolation() {
+            (cd apps/cli && NODE_OPTIONS=--import=$report/insert.mjs vp env exec --node "$1" node ../../node_modules/vite-plus/bin/vp test run --config ../../vite.config.ts --dir . extension-isolation -t "nothing but its own") 2>&1 | tail -60 || true
+          }
+          node $report/main.mjs --needs --native || true
+          for version in 22.20.0 24.22.0; do vp env exec --node $version node $report/main.mjs || true; done
+          for version in 26.15.1 22.20.0 24.22.0; do isolation $version; done
+          if arch -x86_64 /usr/bin/true; then
+            curl -fsS https://nodejs.org/dist/v26.15.1/node-v26.15.1-darwin-x64.tar.gz | tar xz -C "$RUNNER_TEMP"
+            "$RUNNER_TEMP/node-v26.15.1-darwin-x64/bin/node" $report/main.mjs || true
+          fi
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install -q node 2>&1 | tail -3
+          "$(brew --prefix node)/bin/node" $report/main.mjs || true
       - name: Upload the results for the next comparison
         uses: actions/upload-artifact@v4
         with:
