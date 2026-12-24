@@ -47,6 +47,8 @@ export const Detail = Schema.Struct({
   ...Entry.fields,
   body: Schema.String,
   headSha: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The repository its branch is in, another one for a fork's; null once that is gone. */
+  headRepository: Schema.optional(Schema.NullOr(Schema.String)),
   changedFiles: Schema.Int,
   createdAt: Schema.String,
   mergedAt: Time,
@@ -127,6 +129,9 @@ export const detailOf = (
     ...entryOf(detail),
     body: detail.body,
     ...(detail.headSha === undefined ? {} : { headSha: detail.headSha }),
+    ...(detail.headRepositoryNameWithOwner === undefined
+      ? {}
+      : { headRepository: detail.headRepositoryNameWithOwner }),
     changedFiles: detail.changedFiles,
     createdAt: detail.createdAt,
     mergedAt: detail.mergedAt,

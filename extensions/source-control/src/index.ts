@@ -463,6 +463,36 @@ const DownloadArtifact = Command.make("source-control.downloadArtifact", {
   output: Provider.DownloadedArtifact,
 });
 
+const CommitChecks = Command.make("source-control.commitChecks", {
+  title: "Read a commit's checks",
+  description: "The CI checks of one commit of folder's repository, such as the one a tag names.",
+  access: "read",
+  expose: agents,
+  input: Schema.Struct({
+    folder: Folder,
+    sha: Schema.String.check(Schema.isPattern(/^[0-9a-f]{40,64}$/)),
+  }),
+  output: Schema.Struct({
+    state: Schema.Literals(["none", "pending", "failing", "passing"]),
+    checks: Schema.Array(Provider.CommitCheck),
+  }),
+});
+
+const PublishRelease = Command.make("source-control.publishRelease", {
+  title: "Publish a release",
+  description: "Publishes the release of a pushed tag, or returns the one the tag already has.",
+  access: "destructive",
+  expose: agents,
+  input: Schema.Struct({
+    folder: Folder,
+    tag: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+    title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+    notes: Schema.String.check(Schema.isMaxLength(120_000)),
+    prerelease: Schema.optional(Schema.Boolean),
+  }),
+  output: Schema.Struct({ created: Schema.Boolean, url: Schema.String }),
+});
+
 const Followed = Schema.Union([
   Schema.TaggedStruct("pullRequest", { pullRequest: Detail }),
   Schema.TaggedStruct("unavailable", { reason: Schema.String }),
@@ -561,6 +591,14 @@ const readDetail = (reader: ActionReads.PullRequestReader) =>
     Effect.map(([detail, activity]) => detailOf(detail, activity)),
     Effect.mapError(explain),
   );
+
+const PASSED: ReadonlySet<string> = new Set(["success", "neutral", "skipped"]);
+
+const stateOfChecks = (checks: ReadonlyArray<Provider.CommitCheck>) => {
+  if (checks.length === 0) return "none";
+  if (checks.some(({ status }) => status !== "pending" && !PASSED.has(status))) return "failing";
+  return checks.some(({ status }) => status === "pending") ? "pending" : "passing";
+};
 
 const accountName = ({ host, login }: Provider.Account) => `${host}/${login}`;
 
@@ -2311,6 +2349,40 @@ export default Extension.make({
           input.name,
         ).pipe(Effect.mapError((error) => new Command.Failure({ reason: error.reason })));
       }),
+    );
+
+    yield* Command.handle(CommitChecks, ({ folder, sha }, caller) =>
+      Effect.gen(function* () {
+        const { account, host, provider, repository } = yield* repositoryAt(folder, caller);
+        const read = provider.implementation.commitChecks;
+        if (read === undefined) {
+          return yield* new Command.Failure({
+            reason: `Unblock can’t read a commit’s checks on ${host}.`,
+          });
+        }
+        const checks = yield* read(account, repository, sha).pipe(Effect.mapError(failure));
+        return { state: stateOfChecks(checks), checks };
+      }),
+    );
+
+    yield* Command.handle(
+      PublishRelease,
+      ({ folder, tag, title, notes, prerelease = false }, caller) =>
+        Effect.gen(function* () {
+          const { account, host, provider, repository } = yield* repositoryAt(folder, caller);
+          const publish = provider.implementation.publishRelease;
+          if (publish === undefined) {
+            return yield* new Command.Failure({
+              reason: `Unblock can’t publish releases on ${host}.`,
+            });
+          }
+          return yield* publish(account, repository, {
+            tag,
+            title: title ?? tag,
+            notes,
+            prerelease,
+          }).pipe(Effect.mapError(failure));
+        }),
     );
 
     let sequence = Date.now();

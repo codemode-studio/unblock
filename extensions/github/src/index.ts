@@ -13,6 +13,7 @@ import * as Schema from "effect/Schema";
 
 import * as Artifacts from "./artifacts.ts";
 import * as Gh from "./gh.ts";
+import * as Releases from "./releases.ts";
 import * as Repositories from "./repositories.ts";
 import * as Triggers from "./triggers.ts";
 
@@ -151,6 +152,12 @@ export default Extension.make({
         artifacts: (account, repository, headSha) =>
           Effect.flatMap(apiUrl, (url) =>
             Artifacts.listArtifacts(account, url, repository, headSha),
+          ),
+        commitChecks: (account, repository, sha) =>
+          Effect.flatMap(apiUrl, (url) => Releases.commitChecks(account, url, repository, sha)),
+        publishRelease: (account, repository, release) =>
+          Effect.flatMap(apiUrl, (url) =>
+            Releases.publishRelease(account, url, repository, release),
           ),
         downloadArtifact: (account, repository, artifactId, name) =>
           Effect.flatMap(apiUrl, (url) =>

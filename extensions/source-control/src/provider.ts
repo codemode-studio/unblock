@@ -2,6 +2,7 @@ import type { IssueTrackerApi } from "@unblock/source-control-core/server/IssueT
 import type { PullRequestProviderApi } from "@unblock/source-control-core/server/PullRequestProvider";
 import type { SourceControlHost } from "@unblock/source-control-core/server/SourceControlHost";
 import type { SourceControlProvider } from "@unblock/source-control-core/server/SourceControlProvider";
+import { PullRequestCheckStatus } from "@unblock/orchestration-contracts";
 import * as Environment from "@unblock/extension-threads/environment";
 import { ExtensionPoint } from "@unblock/sdk";
 import type * as Effect from "effect/Effect";
@@ -103,6 +104,27 @@ export const DownloadedArtifact = Schema.Struct({
 });
 export type DownloadedArtifact = typeof DownloadedArtifact.Type;
 
+/** A check of one commit, by the statuses a pull request's checks have. */
+export const CommitCheck = Schema.Struct({
+  name: Schema.String,
+  status: PullRequestCheckStatus,
+  url: Schema.NullOr(Schema.String),
+});
+export type CommitCheck = typeof CommitCheck.Type;
+
+export interface NewRelease {
+  readonly tag: string;
+  readonly title: string;
+  readonly notes: string;
+  readonly prerelease: boolean;
+}
+
+export interface PublishedRelease {
+  /** False when the tag already had a release, which is left as it is. */
+  readonly created: boolean;
+  readonly url: string;
+}
+
 /** What source-control lends a provider that reads its hosts by itself, for those hosts only. */
 export interface Lent {
   /** The account Unblock acts as for `repository`, or for the host when none is named. */
@@ -156,6 +178,18 @@ export interface Implementation {
     repository: string,
     headSha: string,
   ) => Effect.Effect<ReadonlyArray<WorkflowArtifact>, Unavailable>;
+  /** Lists the checks of one commit, such as the one a tag names. */
+  readonly commitChecks?: (
+    account: Account,
+    repository: string,
+    sha: string,
+  ) => Effect.Effect<ReadonlyArray<CommitCheck>, Unavailable>;
+  /** Publishes the release of a pushed tag, or answers with the one it has. */
+  readonly publishRelease?: (
+    account: Account,
+    repository: string,
+    release: NewRelease,
+  ) => Effect.Effect<PublishedRelease, Unavailable>;
   /** Downloads a CI workflow artifact archive to a safe local folder. */
   readonly downloadArtifact?: (
     account: Account,
