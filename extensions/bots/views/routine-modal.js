@@ -30,7 +30,14 @@ const {
 const lost = "Connection lost. Check the routine before trying again.";
 const isGoing = (automation) => ["pending", "running"].includes(automation?.lastRun?.status);
 
-module.exports = function createRoutineModal({ invoke, ctx, onSaved, onDeleted, onOpenThread }) {
+module.exports = function createRoutineModal({
+  invoke,
+  ctx,
+  onSaved,
+  onDeleted,
+  onOpenThread,
+  onConnect,
+}) {
   let bot = null;
   let automation = null;
   let tab = "settings";
@@ -59,11 +66,16 @@ module.exports = function createRoutineModal({ invoke, ctx, onSaved, onDeleted, 
     kinds,
     name: projectNames(ctx),
     automationId: () => automation?.id,
+    connect(page) {
+      bot = null;
+      onConnect(page);
+    },
     changed: clearError,
   });
   const history = createRunHistory({
     prefix: "routine",
     invoke,
+    working: (threadId) => !!ctx.threads.get(threadId)?.working,
     openThread(threadId) {
       bot = null;
       onOpenThread(threadId);
@@ -374,7 +386,7 @@ module.exports = function createRoutineModal({ invoke, ctx, onSaved, onDeleted, 
                 }),
               ],
         overlay: [
-          triggers.overlay(),
+          ...triggers.overlay(),
           graceOpen
             ? graceMenu({
                 key: "routine-grace-menu",
@@ -431,7 +443,15 @@ module.exports = function createRoutineModal({ invoke, ctx, onSaved, onDeleted, 
               },
             }),
             ...(tab === "runs"
-              ? [history.render({ title: "Recent runs", now: Date.now(), connected, kinds })]
+              ? [
+                  history.render({
+                    title: "Recent runs",
+                    now: Date.now(),
+                    connected,
+                    kinds,
+                    everyCause: true,
+                  }),
+                ]
               : settingsBody(busy)),
           ],
         ),

@@ -989,7 +989,8 @@ export const make = Effect.fnUntraced(function* (options: {
   return {
     descriptor: {
       kind: "webhook",
-      title: "On a webhook",
+      title: "Webhook",
+      when: "When a webhook arrives",
       description:
         "Runs when an authenticated HTTP POST arrives at this automation's loopback webhook endpoint, with optional HMAC-SHA256 verification and header/body filters.",
       icon: "link",

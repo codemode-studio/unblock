@@ -1,13 +1,16 @@
+import { signInGh } from "../../apps/cli/test/gh-accounts.ts";
 import { indexes, inSequence } from "./scenarios.ts";
 
 const CHECKS = ["the build", "every dependency", "open pull requests across all repositories"];
 
 /** Fills the kernel with fifty automations, the last with a hundred runs, and returns its id. */
 export const fillAutomations = async (
+  home: string,
   projectId: string,
   modelSelection: object,
   invoke: (command: string, input?: object) => Promise<unknown>,
 ) => {
+  signInGh(home, [{ login: "donnes", token: "gho_notARealToken", active: true }]);
   const create = async (fields: object) => {
     const { automation } = (await invoke("automations.create", {
       projectId,
@@ -26,7 +29,9 @@ export const fillAutomations = async (
       triggers: [
         n % 2
           ? { kind: "schedule", timeOfDay: `0${n % 10}:15` }
-          : { kind: "inbox.item", itemKind: "issue", state: "open" },
+          : n % 4
+            ? { kind: "inbox.item", itemKind: "issue", state: "open" }
+            : { kind: "github.issueOpened", repository: "donnes/unblock" },
       ],
     });
   });

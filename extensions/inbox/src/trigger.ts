@@ -202,7 +202,7 @@ export const make = (
     fields: [
       {
         name: "itemKind",
-        defaultValue: "pull_request",
+        defaultValue: "issue",
         label: "Type",
         kind: "select",
         emptyLabel: "Any",
@@ -213,12 +213,16 @@ export const make = (
       },
       {
         name: "reason",
-        defaultValue: "review_requested",
+        defaultValue: "assigned",
         label: "Reason",
         kind: "select",
         emptyLabel: "Any",
         options: [
-          { value: "review_requested", label: "Review requested" },
+          {
+            value: "review_requested",
+            label: "Review requested",
+            replacedBy: "github.reviewRequested",
+          },
           { value: "assigned", label: "Assigned" },
           { value: "mentioned", label: "Mentioned" },
           { value: "authored", label: "Authored" },

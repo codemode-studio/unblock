@@ -294,7 +294,7 @@ const runSingle = async (
       console.error(`  the inbox holds ${inbox.items} items`);
     }
     const busyAutomation = selected.some((scenario) => scenario.startsWith("automations-"))
-      ? await fillAutomations(project.id, MODEL_SELECTION, invoke)
+      ? await fillAutomations(home, project.id, MODEL_SELECTION, invoke)
       : undefined;
 
     const appEnv: NodeJS.ProcessEnv = {

@@ -7,7 +7,7 @@ import { publish } from "../apps/cli/test/fake-git-server.ts";
 import { credentialHelper, privateGitServer } from "../apps/cli/test/private-git-server.ts";
 import { SCRATCH, gitEnvWith } from "./git-isolation.ts";
 import { verification } from "./verification.ts";
-import { checkAutomations } from "./verify-automations.mjs";
+import { checkAutomations, checkGitHubTriggers } from "./verify-automations.mjs";
 
 const { verify, name, home, repo, env, status, run, un, nextTurn, steps, passed } =
   verification("desktop");
@@ -1119,19 +1119,9 @@ await verify(async (socket) => {
       passed("Chose Accept edits in the sharing controls");
       await tap("machine-close");
 
-      await checkAutomations({
-        run,
-        nextTurn,
-        finish,
-        passed,
-        repo,
-        project,
-        modelSelection,
-        wait,
-        tap,
-        input,
-        capture,
-      });
+      const page = { run, nextTurn, finish, passed, modelSelection, wait, tap, input, capture };
+      await checkAutomations({ ...page, repo, project });
+      await checkGitHubTriggers({ ...page, home, env, repo });
     } catch (error) {
       await capture("failure").catch(() => {});
       throw error;

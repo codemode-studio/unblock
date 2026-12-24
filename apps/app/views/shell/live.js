@@ -111,6 +111,7 @@ function listedProjects(frame) {
       defaultThreadEnvMode: project.defaultThreadEnvMode,
       defaultModelSelection: project.defaultModelSelection,
       scripts: project.scripts,
+      repositoryIdentity: project.repositoryIdentity,
     });
   }
   if (restoringProject) {

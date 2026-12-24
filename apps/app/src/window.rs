@@ -2740,7 +2740,8 @@ mod tests {
         reply(
             rt,
             &projects,
-            json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}]}),
+            json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo",
+                "repositoryIdentity":{"canonicalKey":"github.com/donnes/monodrive","displayName":"donnes/monodrive"}}]}),
         );
     }
 

@@ -11,7 +11,9 @@ const {
   input,
   label,
   menu,
+  menuDivider,
   menuItem,
+  menuItems,
   menuLayout,
   popover,
   privateText,
@@ -135,38 +137,79 @@ function fieldText(trigger, field) {
   return field.kind === "key-value" ? matchText(value) : String(value);
 }
 
-/** What `trigger` waits for: a title, and the rest of what narrows it. */
+/** What `trigger` waits for: a title, the value that completes it, and the rest of what narrows it. */
 function describe(trigger, descriptor, { now = Date.now(), name } = {}) {
   if (trigger.kind === "schedule") {
     return { title: scheduleTitle(trigger, now), detail: zoneCity(trigger.timezone) };
   }
+  const [, opening, completing] = /^(.*) \{(\w+)\}$/.exec(descriptor?.named ?? "") ?? [];
+  const subject = trigger[completing];
   const parts = [];
   for (const field of descriptor?.fields ?? []) {
     const value = fieldText(trigger, field);
-    if (!value) continue;
+    if (!value || (subject && field.name === completing)) continue;
     parts.push(
       field.options?.find((option) => option.value === value)?.label ??
         name?.(field, value) ??
         value,
     );
   }
-  return { title: descriptor?.title ?? trigger.kind, detail: parts.join(" · ") };
+  return {
+    title: subject ? opening : (descriptor?.title ?? trigger.kind),
+    subject: subject ?? descriptor?.typed,
+    detail: parts.join(" · "),
+  };
 }
 
-/** What starts `automation`, in one line. */
-function startsWhen(automation, kinds, options) {
+const PLACES = ["repository", "projectId"];
+const lastPart = (text) => text.split("/").at(-1).toLowerCase();
+
+/** What starts `automation`, in one line, naming its repository or project unless it is `place`. */
+function startsWhen(automation, kinds, { place, ...options } = {}) {
   const [first, ...others] = automation.triggers;
   if (!first) return "";
-  const { title, detail } = describe(first, kinds.of(first.kind), options);
+  const descriptor = kinds.of(first.kind);
+  const more = others.length ? " and " + others.length + " more" : "";
+  if (descriptor?.when) {
+    const phrase = descriptor.when.replace(/\{(\w+)\}/g, (_, field) => first[field] ?? "");
+    const field = descriptor.fields?.find((each) => PLACES.includes(each.name));
+    const value = field && first[field.name];
+    const there = value && (options.name?.(field, value) ?? value);
+    return (
+      phrase + (there && lastPart(there) !== place?.toLowerCase() ? " in " + there : "") + more
+    );
+  }
+  const { title, subject, detail } = describe(first, descriptor, options);
   return (
-    title +
+    [title, subject].filter(Boolean).join(" ") +
     (first.kind !== "schedule" && detail ? ", " + detail.replaceAll(" · ", ", ") : "") +
-    (others.length ? " and " + others.length + " more" : "")
+    more
   );
 }
 
 const triggerSymbol = (trigger, descriptor) =>
   descriptor?.icon ?? (trigger?.kind === "schedule" ? "clock" : "automations");
+
+const sourceSymbol = (trigger, descriptor) =>
+  descriptor?.source?.icon ?? triggerSymbol(trigger, descriptor);
+
+/** What Add trigger offers: the schedule, then each source with its events, then the rest. */
+function offered(kinds) {
+  const sources = new Map();
+  const rest = [];
+  for (const kind of kinds) {
+    if (kind.source) {
+      const known = sources.get(kind.source.id);
+      if (known) known.kinds.push(kind);
+      else sources.set(kind.source.id, { ...kind.source, kinds: [kind] });
+    } else rest.push(kind);
+  }
+  return {
+    schedule: rest.filter((kind) => kind.kind === "schedule"),
+    sources: [...sources.values()],
+    rest: rest.filter((kind) => kind.kind !== "schedule"),
+  };
+}
 
 /** Names a project field's project, and says when that project is gone. */
 function projectNames(ctx) {
@@ -368,17 +411,25 @@ function createTriggerKinds(invoke) {
   let list = [];
   let loaded = false;
   let version = 0;
+  const load = () => {
+    key = invoke("automations.triggers", {});
+  };
   return {
-    load: () => {
-      key = invoke("automations.triggers", {});
+    load,
+    /** Asks again while a source has no account, in case it was connected since. */
+    recheck: () => {
+      if (!key && list.some((kind) => kind.connected === false)) load();
     },
     receive: (frame) => {
       if (frame.id !== key) return false;
       key = null;
       if (!frame.error) {
-        list = frame.result?.kinds ?? [];
+        const next = frame.result?.kinds ?? [];
+        if (!loaded || JSON.stringify(next) !== JSON.stringify(list)) {
+          list = next;
+          version++;
+        }
         loaded = true;
-        version++;
       }
       return true;
     },
@@ -392,15 +443,35 @@ function createTriggerKinds(invoke) {
   };
 }
 
+const choicesKey = (draft, field) =>
+  [
+    draft.stored.kind,
+    field.name,
+    field.name !== "repository" && (draft.edits.repository ?? draft.stored.repository),
+  ].join("\0");
+
 /**
  * Edits the triggers of one automation, whose id `automationId` returns once it is saved.
- * `prefix` starts every key, `name` names a field's value, and `changed` runs after each edit.
+ * `prefix` starts every key, `name` names a field's value, `repositoryOn` is its project's
+ * repository on a code host, `connect` opens the Settings page that connects a source, `changed`
+ * runs after each edit and `hovered` after a submenu opens.
  */
-function createTriggerEditor({ prefix, invoke, kinds, name, automationId, changed = () => {} }) {
+function createTriggerEditor({
+  prefix,
+  invoke,
+  kinds,
+  name,
+  automationId,
+  repositoryOn = () => undefined,
+  connect,
+  changed = () => {},
+  hovered = () => {},
+}) {
   let drafts = [];
   let removed = false;
   let expanded = null;
   let adding = false;
+  let source = null;
   let choosing = null;
   let options = new Map();
   let optionsKey = null;
@@ -419,6 +490,7 @@ function createTriggerEditor({ prefix, invoke, kinds, name, automationId, change
   function open(index) {
     expanded = index;
     adding = false;
+    source = null;
     choosing = null;
     endpoint = null;
     version++;
@@ -438,16 +510,40 @@ function createTriggerEditor({ prefix, invoke, kinds, name, automationId, change
     open(expand);
   }
 
-  function added(kind) {
+  function withDefaults(trigger) {
     const defaults = {};
-    for (const field of descriptorOf(kind)?.fields ?? []) {
-      if (field.defaultValue !== undefined) defaults[field.name] = field.defaultValue;
+    for (const field of descriptorOf(trigger.kind)?.fields ?? []) {
+      const value =
+        field.defaultValue ??
+        (field.projectRepositoryOn && repositoryOn(field.projectRepositoryOn));
+      if (value) defaults[field.name] = value;
     }
-    return {
-      stored: kind === "schedule" ? { kind, weekdays: WORKDAYS } : { kind, ...defaults },
-      edits: {},
-      added: true,
-    };
+    return { ...defaults, ...trigger };
+  }
+
+  const added = (kind) => ({
+    stored: withDefaults(kind === "schedule" ? { kind, weekdays: WORKDAYS } : { kind }),
+    edits: {},
+    added: true,
+  });
+
+  /** Starts with a template's trigger, open when it still needs a choice. */
+  function startFrom(trigger) {
+    const stored = withDefaults(trigger);
+    set([stored], built({ stored, edits: {} }, descriptorOf(stored.kind)).error ? 0 : null);
+  }
+
+  /** Follows a change of project: what named the last one's repository names the new one's. */
+  function movedFrom(repositoryBefore) {
+    for (const draft of drafts) {
+      for (const field of descriptorOf(draft.stored.kind)?.fields ?? []) {
+        const host = field.projectRepositoryOn;
+        const value = draft.edits[field.name] ?? fieldText(draft.stored, field);
+        if (host && value === (repositoryBefore(host) ?? "")) {
+          edit(draft, { [field.name]: repositoryOn(host) ?? "" }, true);
+        }
+      }
+    }
   }
 
   function add(kind) {
@@ -468,14 +564,14 @@ function createTriggerEditor({ prefix, invoke, kinds, name, automationId, change
 
   const toggle = (index) => open(expanded === index ? null : index);
 
-  function fetchOptions(kind, field, values) {
+  function fetchOptions(kind, field, values, cache) {
     optionsKey = {
       id: invoke("automations.triggerOptions", {
         kind,
         field,
         ...(Object.keys(values).length ? { values } : {}),
       }),
-      cache: kind + "\0" + field,
+      cache,
     };
   }
 
@@ -670,7 +766,7 @@ function createTriggerEditor({ prefix, invoke, kinds, name, automationId, change
     const anchor = prefix + "-field-select-" + index + "-" + field.name;
     const shownMenu = choosing?.index === index && choosing.field.name === field.name;
     const shown = value
-      ? ((field.options ?? options.get(draft.stored.kind + "\0" + field.name)?.options)?.find(
+      ? ((field.options ?? options.get(choicesKey(draft, field))?.options)?.find(
           (option) => option.value === value,
         )?.label ??
         name?.(field, value) ??
@@ -699,7 +795,7 @@ function createTriggerEditor({ prefix, invoke, kinds, name, automationId, change
                     kind,
                     ...values
                   } = built(draft, { fields: optional }).trigger ?? draft.stored;
-                  fetchOptions(kind, field.name, values);
+                  fetchOptions(kind, field.name, values, choicesKey(draft, field));
                 }
               },
             }),
@@ -743,9 +839,12 @@ function createTriggerEditor({ prefix, invoke, kinds, name, automationId, change
         onChange: ({ text }) => edit(draft, { [field.name]: text }),
       });
     }
+    const given = (field.options ?? []).filter(
+      (option) => option.value === value || !descriptorOf(option.replacedBy),
+    );
     const choices = field.required
-      ? (field.options ?? [])
-      : [{ value: "", label: field.emptyLabel ?? "Any" }, ...(field.options ?? [])];
+      ? given
+      : [{ value: "", label: field.emptyLabel ?? "Any" }, ...given];
     if (field.dynamicOptions || choices.length > 5) {
       return selectField(draft, index, field, value, disabled);
     }
@@ -840,8 +939,8 @@ function createTriggerEditor({ prefix, invoke, kinds, name, automationId, change
     return editorCard(index, [
       titleRow(
         index,
-        triggerSymbol(stored, descriptor),
-        descriptor?.title ?? stored.kind,
+        sourceSymbol(stored, descriptor),
+        [descriptor?.title ?? stored.kind, descriptor?.typed].filter(Boolean).join(" "),
         [],
         disabled,
       ),
@@ -864,10 +963,11 @@ function createTriggerEditor({ prefix, invoke, kinds, name, automationId, change
     const { stored } = draft;
     const descriptor = descriptorOf(stored.kind);
     const gone = kinds.loaded() && !descriptor;
-    const { title, detail } = describe(built(draft, descriptor).trigger ?? stored, descriptor, {
-      now,
-      name,
-    });
+    const { title, subject, detail } = describe(
+      built(draft, descriptor).trigger ?? stored,
+      descriptor,
+      { now, name },
+    );
     const next = Object.keys(draft.edits).length ? undefined : nextRuns?.[stored.id];
     const second = gone
       ? "The extension that adds this trigger is off or was removed."
@@ -876,7 +976,7 @@ function createTriggerEditor({ prefix, invoke, kinds, name, automationId, change
       {
         key: prefix + "-trigger-row-" + index,
         role: "button",
-        label: title,
+        label: [title, subject].filter(Boolean).join(" "),
         ...(gone ? {} : { focusable: true, onPress: () => toggle(index), hover: "surface-hover" }),
         w: "full",
         minH: 44,
@@ -887,9 +987,25 @@ function createTriggerEditor({ prefix, invoke, kinds, name, automationId, change
         shrink: false,
       },
       [
-        icon(triggerSymbol(stored, descriptor), "icon-base", 14),
+        icon(
+          sourceSymbol(stored, descriptor),
+          descriptor?.source ? "icon-strong" : "icon-base",
+          14,
+        ),
         col({ grow: 1, minW: 0 }, [
-          label(title, "control", { color: "text-strong", truncate: true }),
+          row({ w: "full", gap: 8, align: "center" }, [
+            label(title, "control", {
+              color: "text-strong",
+              truncate: true,
+              ...(subject ? { shrink: false } : { minW: 0 }),
+            }),
+            subject
+              ? label(subject, descriptor?.typed ? "reference" : "control", {
+                  minW: 0,
+                  truncate: true,
+                })
+              : null,
+          ]),
           second
             ? label(second, "count", {
                 color: gone ? "status-warning" : "text-weaker",
@@ -904,6 +1020,7 @@ function createTriggerEditor({ prefix, invoke, kinds, name, automationId, change
 
   /** The rows of the When card. `kindsShown` lists the kinds beside Add trigger. */
   function rows(state) {
+    const { schedule, sources, rest } = offered(kinds.list());
     return [
       ...drafts.map((draft, index) =>
         index === expanded ? editor(draft, index, state) : summary(draft, index, state),
@@ -920,7 +1037,9 @@ function createTriggerEditor({ prefix, invoke, kinds, name, automationId, change
                 hover: "surface-hover",
                 onPress: () => {
                   adding = !adding;
+                  source = null;
                   choosing = null;
+                  if (adding) kinds.recheck();
                 },
               }),
           w: "full",
@@ -935,9 +1054,8 @@ function createTriggerEditor({ prefix, invoke, kinds, name, automationId, change
           label("Add trigger", "control", { grow: 1, shrink: false }),
           state.kindsShown
             ? label(
-                kinds
-                  .list()
-                  .map((kind) => kind.title)
+                [...schedule, ...sources, ...rest]
+                  .map((each) => [each.title, each.typed].filter(Boolean).join(" "))
                   .join(" · "),
                 "meta",
                 {
@@ -956,7 +1074,7 @@ function createTriggerEditor({ prefix, invoke, kinds, name, automationId, change
     const draft = drafts[index];
     const value = draft.edits[field.name] ?? fieldText(draft.stored, field);
     const cached = field.dynamicOptions
-      ? options.get(draft.stored.kind + "\0" + field.name)
+      ? options.get(choicesKey(draft, field))
       : { options: field.options ?? [] };
     const needle = query.trim().toLowerCase();
     const has = (text) => text?.toLowerCase().includes(needle);
@@ -1044,38 +1162,106 @@ function createTriggerEditor({ prefix, invoke, kinds, name, automationId, change
     );
   }
 
-  function overlay() {
-    if (choosing && drafts[choosing.index]) return fieldMenu();
-    if (!adding) return null;
-    return anchored(
-      {
-        anchor: prefix + "-add-trigger",
-        focusReturn: prefix + "-add-trigger",
-        side: "bottom",
-        align: "start",
-        gap: 4,
-        onDismiss: () => {
-          adding = false;
+  function addMenu() {
+    const { schedule, sources, rest } = offered(kinds.list());
+    const item = menuItems(source, (next) => {
+      source = next;
+      hovered();
+    });
+    const plain = (kind) =>
+      item({
+        key: prefix + "-add-" + kind.kind,
+        symbol: kind.icon ?? "automations",
+        title: kind.title,
+        trailing: kind.typed ? [label(kind.typed, "reference", { shrink: false })] : undefined,
+        onPress: () => add(kind.kind),
+      });
+    const dismiss = () => {
+      adding = false;
+      source = null;
+    };
+    const ofSource = ({ id, title, icon: symbol, settingsPage, kinds: [first] }) => {
+      const key = prefix + "-add-from-" + id;
+      if (first.connected !== false) return item({ key, symbol, title, submenu: id });
+      const connects = connect && settingsPage;
+      return item({
+        key,
+        symbol,
+        title: connects ? "Connect " + title : title,
+        titleNode: label(title, "control", { color: "text-weaker" }),
+        disabled: !connects,
+        trailing: connects
+          ? [label("Connect", "control", { color: "text-interactive", shrink: false })]
+          : undefined,
+        onPress: () => {
+          dismiss();
+          connect(settingsPage);
         },
-      },
-      [
-        menu(
-          { key: prefix + "-add-trigger-menu", width: 244, label: "Add trigger" },
-          kinds.list().map((kind) =>
-            menuItem({
-              key: prefix + "-add-" + kind.kind,
-              symbol: kind.icon ?? "automations",
-              title: kind.title,
-              onPress: () => add(kind.kind),
-            }),
-          ),
-        ),
-      ],
-    );
+      });
+    };
+    const opened = sources.find((each) => each.id === source);
+    return [
+      anchored(
+        {
+          anchor: prefix + "-add-trigger",
+          focusReturn: prefix + "-add-trigger",
+          side: "bottom",
+          align: "start",
+          gap: 4,
+          onDismiss: dismiss,
+        },
+        [
+          menu({ key: prefix + "-add-trigger-menu", width: 200, label: "Add trigger" }, [
+            ...schedule.map(plain),
+            ...sources.map(ofSource),
+            rest.length && (schedule.length || sources.length) ? menuDivider() : null,
+            ...rest.map(plain),
+          ]),
+        ],
+      ),
+      opened
+        ? anchored(
+            {
+              anchor: prefix + "-add-from-" + opened.id,
+              side: "right",
+              align: "start",
+              gap: 4,
+              onClose: () => {
+                source = null;
+              },
+            },
+            [
+              menu(
+                {
+                  key: prefix + "-add-from-" + opened.id + "-menu",
+                  width: 190,
+                  label: opened.title,
+                },
+                opened.kinds.map((kind, index) =>
+                  menuItem({
+                    key: prefix + "-add-" + kind.kind,
+                    title: kind.title,
+                    autoFocus: index === 0,
+                    onPress: () => add(kind.kind),
+                  }),
+                ),
+              ),
+            ],
+          )
+        : null,
+    ];
+  }
+
+  /** The open menu and its submenu, null while closed. */
+  function overlay() {
+    if (choosing && drafts[choosing.index]) return [fieldMenu(), null];
+    return adding ? addMenu() : [null, null];
   }
 
   return {
     set,
+    startFrom,
+    movedFrom,
     startWith: (kind) => {
       drafts = [added(kind)];
       removed = false;
@@ -1090,11 +1276,13 @@ function createTriggerEditor({ prefix, invoke, kinds, name, automationId, change
     count: () => drafts.length,
     closeMenus: () => {
       adding = false;
+      source = null;
       choosing = null;
     },
     disconnect: () => {
       optionsKey = null;
       adding = false;
+      source = null;
       choosing = null;
       if (endpoint?.key)
         endpoint = { error: "Connection lost. Close this trigger and open it again." };
@@ -1113,6 +1301,7 @@ module.exports = {
   graceTitle,
   group,
   projectNames,
+  sourceSymbol,
   startsWhen,
   triggerSymbol,
   until,

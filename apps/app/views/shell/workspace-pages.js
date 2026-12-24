@@ -2710,6 +2710,7 @@ const botRoutineModal = require("./bot-routine-modal")({
   onOpenThread(threadId) {
     if (threadId) activateThread(threadId);
   },
+  onConnect: openSettings,
 });
 
 const botMemoryModal = require("./bot-memory-modal")({

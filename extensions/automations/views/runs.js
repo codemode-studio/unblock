@@ -30,12 +30,13 @@ function took(run) {
 
 /** What set the run off, as its trigger reported it. */
 function causeOf(run, kinds) {
-  const event = run.data?.ref ?? run.data?.topic;
-  return typeof event === "string" ? event : (kinds.of(run.triggerKind)?.title ?? null);
+  const event = run.cause ?? run.data?.ref ?? run.data?.topic;
+  if (typeof event === "string") return event;
+  return run.triggerKind === "manual" ? "By hand" : (kinds.of(run.triggerKind)?.title ?? null);
 }
 
-/** An automation's run history. `prefix` starts every key. */
-function createRunHistory({ prefix, invoke, openThread }) {
+/** An automation's run history. `prefix` starts every key and `working` says a thread is at work. */
+function createRunHistory({ prefix, invoke, openThread, working }) {
   let automationId = null;
   let runs = null;
   let runsKey = null;
@@ -85,9 +86,9 @@ function createRunHistory({ prefix, invoke, openThread }) {
     retry = { runId: run.id, key: invoke("automations.retry", { automationId, runId: run.id }) };
   }
 
-  function runRow(run, index, { now, connected, kinds }) {
+  function runRow(run, index, { now, connected, kinds, everyCause }) {
     const state = stateOf(run);
-    const cause = causeOf(run, kinds);
+    const cause = everyCause || run.triggerKind !== "schedule" ? causeOf(run, kinds) : null;
     const again = over.has(run.status);
     const open = run.threadId ? () => openThread(run.threadId) : undefined;
     return col({ w: "full", shrink: false }, [
@@ -150,13 +151,14 @@ function createRunHistory({ prefix, invoke, openThread }) {
               })
             : null,
           open && run.status === "failed"
-            ? label("Open thread", "meta", { color: "text-interactive", shrink: false })
+            ? label(working(run.threadId) ? "Fixing in a thread" : "Open thread", "meta", {
+                color: "text-interactive",
+                shrink: false,
+              })
             : took(run)
               ? label(took(run), "reference", { shrink: false })
               : null,
-          open
-            ? icon("right", run.status === "failed" ? "text-interactive" : "icon-weak", 10)
-            : null,
+          open && run.status === "failed" ? icon("right", "text-interactive", 10) : null,
         ],
       ),
     ]);
@@ -182,7 +184,15 @@ function createRunHistory({ prefix, invoke, openThread }) {
           ...shown.map((run, index) =>
             memo(
               prefix + "-run-" + run.id,
-              [shared, index === 0, run.status, run.threadId, run.error, run.finishedAt],
+              [
+                shared,
+                index === 0,
+                run.status,
+                run.threadId,
+                run.error,
+                run.finishedAt,
+                !!run.threadId && working(run.threadId),
+              ],
               () => runRow(run, index, state),
             ),
           ),

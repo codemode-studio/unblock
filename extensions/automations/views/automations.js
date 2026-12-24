@@ -12,6 +12,7 @@ const {
   graceTitle,
   group,
   projectNames,
+  sourceSymbol,
   startsWhen,
   triggerSymbol,
   until,
@@ -98,7 +99,7 @@ function statusLine(automation, on, now) {
   ]);
 }
 
-const symbolTile = (symbol) =>
+const symbolTile = (symbol, color = "icon-strong") =>
   row(
     {
       w: 26,
@@ -109,7 +110,7 @@ const symbolTile = (symbol) =>
       fill: "bg-weak",
       shadow: "track",
     },
-    [icon(symbol, "icon-strong", 14)],
+    [icon(symbol, color, 14)],
   );
 
 function promptField(entry, text, placeholder, onText) {
@@ -144,7 +145,12 @@ module.exports = function createPage({
   let revision = 0;
 
   const kinds = createTriggerKinds(invoke);
-  const history = createRunHistory({ prefix: "automation", invoke, openThread });
+  const history = createRunHistory({
+    prefix: "automation",
+    invoke,
+    openThread,
+    working: (threadId) => !!ctx.threads.get(threadId)?.working,
+  });
   const nameProject = projectNames(ctx);
 
   let bots = new Map();
@@ -152,8 +158,6 @@ module.exports = function createPage({
   let providers = null;
   let providersKey = null;
   let providersError = null;
-  let inboxSources = null;
-  let sourcesKey = null;
   let machine = null;
   let machineKey = null;
 
@@ -162,7 +166,7 @@ module.exports = function createPage({
   let shownId = null;
   let detailVersion = 0;
   let opened = false;
-  const pace = rowPace({ first: 8, next: Infinity, height: ROW_HEIGHT });
+  const pace = rowPace({ first: 7, next: Infinity, height: ROW_HEIGHT });
   let reading = false;
   let tab = "settings";
   let category = categories[0];
@@ -233,7 +237,7 @@ module.exports = function createPage({
   }
 
   function disconnect() {
-    stream = botsKey = providersKey = sourcesKey = machineKey = null;
+    stream = botsKey = providersKey = machineKey = null;
     kinds.disconnect();
     history.disconnect();
     if (toggles.size || starting || removing?.key) error = lost;
@@ -353,6 +357,11 @@ module.exports = function createPage({
     return access === "full-access" ? "auto" : access;
   };
 
+  const repositoryOn = (projectId) => (host) => {
+    const identity = projectOf(projectId)?.repositoryIdentity;
+    return identity?.canonicalKey?.startsWith(host + "/") ? identity.displayName : undefined;
+  };
+
   /** What the user is changing: `edits` over `base`, which for a saved automation is the live one. */
   function newForm(id, base) {
     const entry = {
@@ -368,6 +377,9 @@ module.exports = function createPage({
         kinds,
         name: nameProject,
         automationId: () => id,
+        repositoryOn: (host) => repositoryOn(valuesOf(entry).projectId)(host),
+        connect: openSettings,
+        hovered: onlyPage,
         changed: () => {
           entry.error = null;
         },
@@ -414,7 +426,7 @@ module.exports = function createPage({
       threadMode: "new",
       missedGraceMinutes: 360,
     });
-    if (template) created.triggers.set([template.trigger]);
+    if (template) created.triggers.startFrom(template.trigger);
     else created.triggers.startWith("schedule");
     screen = "form";
     closeMenus();
@@ -425,7 +437,7 @@ module.exports = function createPage({
     opened = false;
     error = null;
     closeMenus();
-    if (enabled("inbox") && ctx.connected) sourcesKey = invoke("inbox.filters", {});
+    if (ctx.connected) kinds.recheck();
     onlyPage();
   }
 
@@ -595,11 +607,6 @@ module.exports = function createPage({
       }
       return true;
     }
-    if (sourcesKey && frame.id === sourcesKey) {
-      sourcesKey = null;
-      inboxSources = frame.result?.sources ?? [];
-      return true;
-    }
     if (machineKey && frame.id === machineKey) {
       machineKey = null;
       machine = frame.result ?? null;
@@ -700,7 +707,14 @@ module.exports = function createPage({
               truncate: true,
             }),
             label(
-              [startsWhen(automation, kinds, { now, name: nameProject }), where(automation)]
+              [
+                startsWhen(automation, kinds, {
+                  now,
+                  name: nameProject,
+                  place: commandOf(automation) ? undefined : projectTitle(automation.projectId),
+                }),
+                where(automation),
+              ]
                 .filter(Boolean)
                 .join(" · "),
               "meta",
@@ -839,7 +853,11 @@ module.exports = function createPage({
         emptyText: "No projects",
         onOpen: () => menuToggle("project"),
         onDismiss: dismiss,
-        onSelect: (id) => edit(entry, "projectId", id),
+        onSelect: (id) => {
+          const before = repositoryOn(values.projectId);
+          edit(entry, "projectId", id);
+          if (!entry.id) entry.triggers.movedFrom(before);
+        },
       }),
       model.trigger,
       model.overlay,
@@ -967,10 +985,15 @@ module.exports = function createPage({
           now: Date.now(),
           nextRuns: entry.id && values.enabled ? values.nextRuns : undefined,
         }),
+        { key: "automation-when" },
       ),
-      actionGroup(entry, values, busy),
-      eachRunGroup(entry, values, busy),
-      entry.triggers.overlay(),
+      box({ key: "automation-action", w: "full", shrink: false }, [
+        actionGroup(entry, values, busy),
+      ]),
+      box({ key: "automation-each-run", w: "full", shrink: false }, [
+        eachRunGroup(entry, values, busy),
+      ]),
+      ...entry.triggers.overlay(),
       runMenu(entry, values),
     ];
   }
@@ -1187,14 +1210,14 @@ module.exports = function createPage({
   }
 
   const offered = () =>
-    templates.filter(
-      ({ trigger, needs }) =>
-        kinds.of(trigger.kind) && (needs !== "inbox" || (enabled("inbox") && inboxSources?.length)),
-    );
+    templates.filter(({ trigger }) => {
+      const kind = kinds.of(trigger.kind);
+      return kind && kind.connected !== false;
+    });
 
   function templateCard(template, width) {
-    const { id, title, summary, symbol, trigger } = template;
-    const { title: starts, detail: narrowed } = describe(trigger, kinds.of(trigger.kind));
+    const { id, title, summary, symbol, color, trigger } = template;
+    const { title: starts, subject } = describe(trigger, kinds.of(trigger.kind));
     return col(
       {
         key: "automation-template-" + id,
@@ -1215,15 +1238,15 @@ module.exports = function createPage({
       },
       [
         row({ w: "full", gap: 10, align: "center" }, [
-          symbolTile(symbol),
+          symbolTile(symbol, color),
           label(title, "card", { truncate: true, minW: 0 }),
         ]),
         label(summary, "prose", { wrap: true, maxLines: 2 }),
         box({ grow: 1 }),
         divider(),
         row({ w: "full", gap: 8, align: "center" }, [
-          icon(triggerSymbol(trigger, kinds.of(trigger.kind)), "icon-weak", 12),
-          label(trigger.kind === "schedule" ? starts : narrowed || starts, "meta", {
+          icon(sourceSymbol(trigger, kinds.of(trigger.kind)), "icon-base", 12),
+          label([starts, subject].filter(Boolean).join(" "), "meta", {
             color: "text-weak",
             truncate: true,
             minW: 0,

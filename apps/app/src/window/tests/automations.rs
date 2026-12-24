@@ -77,6 +77,15 @@ pub(super) fn field(rt: &Runtime<Window>, prefix: &str) -> String {
 
 /// Opens the page on `automations` and returns the stream it follows.
 fn open(rt: &mut Runtime<Window>, rx: &Receiver<Value>, automations: Value) -> String {
+    open_with(rt, rx, automations, kinds())
+}
+
+fn open_with(
+    rt: &mut Runtime<Window>,
+    rx: &Receiver<Value>,
+    automations: Value,
+    kinds: Value,
+) -> String {
     click(rt, "Automations");
     let calls: Vec<_> = rx.try_iter().collect();
     let asked = |id: &str| {
@@ -86,7 +95,7 @@ fn open(rt: &mut Runtime<Window>, rx: &Receiver<Value>, automations: Value) -> S
             .unwrap_or_else(|| panic!("expected {id}"))
             .clone()
     };
-    reply(rt, &asked("automations.triggers"), kinds());
+    reply(rt, &asked("automations.triggers"), kinds);
     reply(rt, &asked("bots.list"), json!({"bots": []}));
     let stream = asked("automations.all")["id"].as_str().unwrap().to_owned();
     deliver(
@@ -417,4 +426,120 @@ fn choosing_an_automation_that_opens_on_its_runs_repaints_only_what_changes() {
         );
     }
     assert!(rt.find("automation-runs-b").is_some());
+}
+
+fn github_kinds(connected: bool) -> Value {
+    let source = json!({"id": "github", "title": "GitHub", "icon": "github", "settingsPage": "source-control"});
+    let repository = json!({"name": "repository", "label": "Repository", "kind": "select", "required": true,
+        "emptyLabel": "Choose a repository", "dynamicOptions": true, "projectRepositoryOn": "github.com"});
+    json!({"kinds": [
+        {"kind": "schedule", "title": "Schedule", "icon": "clock"},
+        {"kind": "manual", "title": "Called with", "typed": "un run", "icon": "play", "fields": []},
+        {"kind": "github.issueOpened", "title": "Issue opened", "when": "When an issue is opened",
+            "icon": "github", "source": source, "connected": connected, "fields": [repository]},
+        {"kind": "github.pullRequestLabeled", "title": "Pull request labeled",
+            "named": "Pull request labeled {label}", "when": "When a pull request is labeled {label}",
+            "icon": "github", "source": source, "connected": connected, "fields": [repository,
+                {"name": "label", "label": "Label", "kind": "select", "required": true, "dynamicOptions": true, "allowCustom": true}]}
+    ]})
+}
+
+/// Opens New automation with GitHub's kinds.
+fn new_with_github(rt: &mut Runtime<Window>, rx: &Receiver<Value>, connected: bool) {
+    open_with(rt, rx, json!([]), github_kinds(connected));
+    click(rt, "automation-new");
+    answer_providers(rt, rx);
+}
+
+#[test]
+fn a_github_trigger_is_added_from_its_submenu_on_the_projects_repository() {
+    let (mut rt, rx) = live_header();
+    new_with_github(&mut rt, &rx, true);
+    click(&mut rt, "automation-scratch");
+    click(&mut rt, "automation-add-trigger");
+    assert!(rt.find("automation-add-github.issueOpened").is_none());
+    click(&mut rt, "automation-add-from-github");
+    let source = rect(&rt, "automation-add-from-github");
+    let events = rect(&rt, "automation-add-from-github-menu");
+    assert!(events[0] >= source[0] + source[2]);
+    click(&mut rt, "automation-add-github.pullRequestLabeled");
+    assert!(rt.find("automation-add-trigger-menu").is_none());
+    click(&mut rt, "automation-field-select-1-label");
+    let choices = call(&rx, "automations.triggerOptions");
+    assert_eq!(
+        choices["params"]["input"]["values"],
+        json!({"repository": "donnes/monodrive"})
+    );
+    reply(
+        &mut rt,
+        &choices,
+        json!({"options": [{"value": "e2e", "label": "e2e"}]}),
+    );
+    settle(&mut rt);
+    click(&mut rt, "automation-field-opt-0");
+    click(&mut rt, "automation-trigger-collapse-1");
+    let row = element(&rt, "automation-trigger-row-1");
+    assert_eq!(row.label.as_deref(), Some("Pull request labeled e2e"));
+    assert!(shows(&rt, "donnes/monodrive"));
+}
+
+#[test]
+fn a_source_without_an_account_offers_to_connect_it() {
+    let (mut rt, rx) = live_header();
+    new_with_github(&mut rt, &rx, false);
+    assert!(rt.find("automation-template-triage-issues").is_none());
+    click(&mut rt, "automation-scratch");
+    click(&mut rt, "automation-add-trigger");
+    assert!(shows(&rt, "Connect"));
+    click(&mut rt, "automation-add-from-github");
+    assert!(rt.find("automation-add-from-github-menu").is_none());
+    assert!(rt.find("page-settings").is_some());
+}
+
+#[test]
+fn a_row_says_what_fired_it_and_where_unless_its_project_says_so() {
+    let (mut rt, rx) = live_header();
+    let watch = |id: &str, repository: &str, created: u32| {
+        automation(
+            id,
+            id,
+            json!({"createdAt": created,
+            "triggers": [{"id": "t1", "kind": "github.issueOpened", "repository": repository}]}),
+        )
+    };
+    open_with(
+        &mut rt,
+        &rx,
+        json!([
+            watch("here", "donnes/project", 1),
+            watch("there", "donnes/monodrive", 2)
+        ]),
+        github_kinds(true),
+    );
+    let runs = call(&rx, "automations.runs");
+    assert!(shows(&rt, "When an issue is opened · Project"));
+    assert!(shows(
+        &rt,
+        "When an issue is opened in donnes/monodrive · Project"
+    ));
+    click(&mut rt, "automation-tab-runs");
+    reply(
+        &mut rt,
+        &runs,
+        json!({"runs": [
+            run("r1", json!({"triggerKind": "github.pullRequestLabeled", "cause": "#154 labeled e2e", "finishedAt": 303_000})),
+            run("r2", json!({"triggerKind": "schedule"})),
+            run("r3", json!({"status": "failed", "threadId": "t", "error": "2 tests failed"}))
+        ]}),
+    );
+    settle(&mut rt);
+    assert!(shows(&rt, "Passed · #154 labeled e2e"));
+    assert!(shows(&rt, "5m 02s"));
+    assert!(shows(&rt, "Passed"));
+    assert!(shows(&rt, "Open thread"));
+    sidebar_change(
+        &mut rt,
+        json!({"kind":"row.updated","row":{"threadId":"t","projectId":"p","title":"Fix","section":"active","orderKey":"a","updatedAt":"2026-12-15T10:10:00Z","working":true}}),
+    );
+    assert!(shows(&rt, "Fixing in a thread"));
 }

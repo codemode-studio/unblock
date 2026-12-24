@@ -150,7 +150,7 @@ export const Schedule: {
 } = {
   descriptor: {
     kind: "schedule",
-    title: "On a schedule",
+    title: "Schedule",
     description:
       "Every few minutes, at a time of day on chosen weekdays, by a cron expression, or once.",
     icon: "clock",
@@ -161,7 +161,8 @@ export const Schedule: {
 export const Manual: typeof Schedule = {
   descriptor: {
     kind: "manual",
-    title: "By hand",
+    title: "Called with",
+    typed: "un run",
     description: "Runs when automations.run is called, from the app, `un run` or an agent.",
     icon: "play",
     fields: [],
