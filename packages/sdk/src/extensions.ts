@@ -42,6 +42,13 @@ export class ExtensionSwapFailed extends Schema.TaggedError<ExtensionSwapFailed>
   }
 }
 
+/**
+ * The collection where the `extensions` extension keeps which Git repository an
+ * extension was added from, by the extension's id. The kernel runs the code of
+ * every extension with an entry there in a process of its own.
+ */
+export const SOURCES = "sources";
+
 /** The kernel's extension host, as any extension sees it. */
 export class Extensions extends Context.Service<
   Extensions,
@@ -69,7 +76,10 @@ export class Extensions extends Context.Service<
      * for an agent's program, waits for it so the kernel answers sooner.
      */
     readonly started: Effect.Effect<void>;
-    /** With `folder`, it tries the version there in place of the installed one. */
+    /**
+     * With `folder`, it tries the version there in place of the installed one, always in a
+     * process of its own, and only while the extension is installed and on.
+     */
     readonly tryActivate: (id: string, folder?: string) => Effect.Effect<void, ActivationFailed>;
     /**
      * Puts the version in `folder` in place of a space extension's and loads it,

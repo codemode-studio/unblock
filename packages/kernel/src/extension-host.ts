@@ -137,7 +137,9 @@ const WALK_CONCURRENCY = 16;
  * once a tick, at worst every 10 ms.
  */
 const TIMESTAMP_TICK = 10;
-const DISABLED_STORE_ID = ExtensionId.make("extensions");
+const CRASH_LIMIT = 3;
+const CRASH_WINDOW = 10 * 60_000;
+const HOST_STORE_ID = ExtensionId.make("extensions");
 const DISABLED_STORE_KEY = "host.disabledExtensions";
 const DISABLED_REASONS_STORE_KEY = "host.disabledExtensionReasons";
 const isExtensionId = Schema.is(ExtensionId);
@@ -278,7 +280,7 @@ const make = Effect.gen(function* () {
       isExtensionId(id) ? [[id, deps.filter((dep) => dep !== id)]] : [],
     ),
   );
-  const hostStore = store.forExtension(DISABLED_STORE_ID);
+  const hostStore = store.forExtension(HOST_STORE_ID);
   const disabled = new Set<ExtensionId>();
   const disabledReasons = new Map<ExtensionId, string>();
 
@@ -471,6 +473,20 @@ const make = Effect.gen(function* () {
     return racy ? undefined : `${root}\n${files.toSorted().join("\n")}`;
   });
 
+  /** Whether an extension was added from a Git server, so its code is not the user's own. */
+  const isFromGit = (id: ExtensionId, source: ExtensionSource) =>
+    source === "builtin"
+      ? Effect.succeed(false)
+      : hostStore.get(Extensions.SOURCES, id).pipe(
+          Effect.map((origin) => origin !== undefined),
+          Effect.mapError(
+            (error) =>
+              new ExtensionLoadError({
+                reason: `Could not read where ${id} was added from, so its code was not run: ${error.message}`,
+              }),
+          ),
+        );
+
   type PreloadedCandidate = Result.Result<
     {
       readonly manifest: ExtensionManifest;
@@ -647,14 +663,18 @@ const make = Effect.gen(function* () {
     return views as ReadonlyArray<ExtensionViewSource>;
   });
 
-  const loadCandidate = (root: string, id: ExtensionId, checked?: ExtensionManifest) =>
+  const loadCandidate = (
+    { source, root }: { readonly source: ExtensionSource; readonly root: string },
+    id: ExtensionId,
+    checked?: ExtensionManifest,
+  ) =>
     (checked === undefined ? readManifest(root) : Effect.succeed(checked)).pipe(
       Effect.flatMap((manifest) =>
         Effect.all({
           locales: readLocales(root),
           icons: readIcons(root, id),
           views: readViews(root, id, manifest),
-          extension: load(id, root, manifest),
+          extension: load(id, isFromGit(id, source), root, manifest),
         }).pipe(
           Effect.map(({ locales, icons, views, extension }) => ({
             manifest,
@@ -701,12 +721,38 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const load = (id: ExtensionId, root: string, manifest: ExtensionManifest) =>
-    inStage(
-      "import",
-      id,
-      loader.load({ root, entry: entryOf(root, manifest), attempt: ++loads }),
-    ).pipe(
+  const load = (
+    id: ExtensionId,
+    apart: Effect.Effect<boolean, ExtensionLoadError>,
+    root: string,
+    manifest: ExtensionManifest,
+  ) =>
+    Effect.flatMap(apart, (isolated) => {
+      let extension: Extension.Extension | undefined;
+      let crashes: ReadonlyArray<number> = [];
+      const stopped = (reason: string) =>
+        Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis;
+          crashes = [...crashes.filter((at) => now - at < CRASH_WINDOW), now];
+          yield* restart(id, extension, reason, crashes.length > CRASH_LIMIT);
+        }).pipe(Effect.forkIn(hostScope), Effect.asVoid);
+      return inStage(
+        "import",
+        id,
+        loader.load({
+          root,
+          entry: entryOf(root, manifest),
+          attempt: ++loads,
+          ...(isolated ? { isolated: { stopped } } : {}),
+        }),
+      ).pipe(
+        Effect.tap((loadedNow) =>
+          Effect.sync(() => {
+            extension = loadedNow;
+          }),
+        ),
+      );
+    }).pipe(
       Effect.timeoutOrElse({
         duration: EXTENSION_STAGE_LIMIT,
         orElse: () =>
@@ -965,7 +1011,7 @@ const make = Effect.gen(function* () {
         yield* refreshCanDisable();
       });
 
-    const candidate = preloaded ?? (yield* loadCandidate(location.root, id));
+    const candidate = preloaded ?? (yield* loadCandidate(location, id));
     if (candidate._tag === "Failure") {
       return yield* keepPrevious(candidate.failure.reason, previous);
     }
@@ -1010,6 +1056,40 @@ const make = Effect.gen(function* () {
       "scope" in restored ? { ...previous, scope: restored.scope } : undefined,
     );
   });
+
+  /** Activates an isolated extension again after its process ended, or turns it off after too many times. */
+  const restart = (
+    id: ExtensionId,
+    extension: Extension.Extension | undefined,
+    reason: string,
+    giveUp: boolean,
+  ) =>
+    oneAtATime.withPermit(
+      Effect.gen(function* () {
+        const current = loaded.get(id);
+        const active = current?.active;
+        if (current === undefined || active === undefined || active.extension !== extension) return;
+        yield* deactivate(active);
+        const activation = giveUp
+          ? { reason: `It stopped ${CRASH_LIMIT + 1} times in 10 minutes. ${reason}` }
+          : yield* activate(id, active.manifest, active.locales, active.extension);
+        if ("scope" in activation) {
+          yield* Effect.logWarning(`Extension ${id} was started again. ${reason}`);
+          yield* publish(id, {
+            active: { ...active, scope: activation.scope },
+            status: { ...current.status, generation: current.status.generation + 1 },
+          });
+        } else {
+          const { icon: _icon, hasIcons: _hasIcons, views: _views, ...status } = current.status;
+          yield* publish(id, {
+            active: undefined,
+            status: { ...status, state: "failed", error: activation.reason },
+          });
+          yield* refreshCanDisable();
+        }
+        yield* settings.extensionChanged(id);
+      }),
+    );
 
   /** Loads, reloads or removes an extension as its folder now is, and says whether it did. */
   const sync = Effect.fnUntraced(function* (id: ExtensionId, atStart = false) {
@@ -1163,7 +1243,7 @@ const make = Effect.gen(function* () {
         if (depRefusal !== undefined) return yield* failToggle(depRefusal);
 
         const files = yield* filesOf(location.root, location.source);
-        const candidate = yield* loadCandidate(location.root, id, manifest);
+        const candidate = yield* loadCandidate(location, id, manifest);
         if (candidate._tag === "Failure") {
           return yield* failToggle(`Could not enable ${id}: ${candidate.failure.reason}`);
         }
@@ -1292,13 +1372,16 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const notFound = new ExtensionLoadError({ reason: `No extension named ${id}.` });
       if (!isExtensionId(id)) return yield* notFound;
-      const root = folder ?? (yield* locate(id))?.root;
-      if (root === undefined) return yield* notFound;
+      const installed = yield* locate(id);
+      if (installed === undefined) return yield* notFound;
+      const root = folder ?? installed.root;
+      const isInstalled = path.resolve(root) === installed.root;
       const manifest = yield* readManifest(root);
       const locales = yield* readLocales(root);
       yield* readIcons(root, id);
       yield* readViews(root, id, manifest);
-      const extension = yield* load(id, root, manifest);
+      const apart = isInstalled ? isFromGit(id, installed.source) : Effect.succeed(true);
+      const extension = yield* load(id, apart, root, manifest);
       const trial = KernelRegistry.make();
       const trialSettings = (yield* settings.forTrial(trial))({ id, manifest });
       yield* Effect.gen(function* () {
@@ -1318,6 +1401,11 @@ const make = Effect.gen(function* () {
           calls: KernelCalls.forTrial({ id }),
           data,
         };
+        if (!isInstalled && disabled.has(id)) {
+          return yield* new ExtensionLoadError({
+            reason: `${id} is off, so its new version was not run.`,
+          });
+        }
         yield* inStage(
           "activate",
           id,
@@ -1464,12 +1552,16 @@ const make = Effect.gen(function* () {
   const watched = yield* Effect.filter(sources, ({ directory }) => isDirectory(directory));
   for (const source of watched) yield* watch(source);
   const initial = new Set<ExtensionId>();
-  for (const { directory } of watched) {
-    for (const id of yield* idsIn(directory)) initial.add(id);
+  const isolated = new Set<ExtensionId>();
+  for (const { source, directory } of watched) {
+    for (const id of yield* idsIn(directory)) {
+      const fromGit = isFromGit(id, source).pipe(Effect.catch(() => Effect.succeed(true)));
+      (!disabled.has(id) && (yield* fromGit) ? isolated : initial).add(id);
+    }
   }
   yield* start.expect(initial.size);
-  const loadAtStart = (id: ExtensionId) =>
-    syncQueued(id, true).pipe(
+  const loadAtStart = (id: ExtensionId, atStart: boolean) =>
+    syncQueued(id, atStart).pipe(
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
           ? Effect.failCause(cause)
@@ -1477,13 +1569,12 @@ const make = Effect.gen(function* () {
               Effect.annotateLogs({ extension: id }),
             ),
       ),
-      Effect.ensuring(start.loadedOne),
     );
   const preloadOne = (id: ExtensionId) =>
     Effect.flatMap(locate(id), (location) => {
       if (location === undefined || disabled.has(id)) return Effect.succeed(undefined);
       return Effect.flatMap(filesOf(location.root, location.source), (files) =>
-        Effect.map(loadCandidate(location.root, id), (candidate) => ({
+        Effect.map(loadCandidate(location, id), (candidate) => ({
           root: location.root,
           files,
           candidate,
@@ -1494,7 +1585,11 @@ const make = Effect.gen(function* () {
     for (const id of initial) {
       preloadedAtStart.set(id, yield* Effect.forkScoped(preloadOne(id)));
     }
-    yield* Effect.forEach(initial, loadAtStart, { discard: true });
+    yield* Effect.forEach(
+      initial,
+      (id) => Effect.ensuring(loadAtStart(id, true), start.loadedOne),
+      { discard: true },
+    );
   }).pipe(
     Effect.scoped,
     Effect.catchCause((cause) =>
@@ -1509,6 +1604,7 @@ const make = Effect.gen(function* () {
     ),
     Effect.andThen(Deferred.succeed(loadedAtStart, undefined)),
     Effect.andThen(start.finish),
+    Effect.andThen(Effect.forEach(isolated, (id) => loadAtStart(id, false), { discard: true })),
     Effect.forkIn(hostScope, { startImmediately: true }),
   );
 

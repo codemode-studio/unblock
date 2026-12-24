@@ -128,11 +128,14 @@ let lingering:
  * which needs full access.
  */
 let loadedIds: Array<string> = [];
+/** Those the host asked to run apart from the kernel. */
+let isolatedIds: Array<string> = [];
 
 const loader = Layer.succeed(ExtensionLoader.ExtensionLoader, {
-  load: ({ root, attempt }) =>
+  load: ({ root, attempt, isolated }) =>
     Effect.gen(function* () {
       loadedIds.push(NodePath.basename(root));
+      if (isolated !== undefined) isolatedIds.push(NodePath.basename(root));
       const behavior = NodeFS.readFileSync(NodePath.join(root, "behavior"), "utf8");
       if (behavior === "slow-import" && holding !== undefined) {
         yield* Deferred.succeed(holding, undefined);
@@ -1549,6 +1552,66 @@ describe("ExtensionHost", () => {
       wider: transport,
       narrower: { ...transport, level: "read-only" },
     });
+  });
+
+  it("isolates extensions added from Git at every start, after the kernel is ready, and lists those that are off by then", async () => {
+    setup();
+    for (const id of ["mine", "on", "off"]) write(space(), id, "counter");
+    const db = NodePath.join(home, "state.db");
+    isolatedIds = [];
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const store = (yield* Store.Store).forExtension(ExtensionId.make("extensions"));
+        for (const id of ["on", "off"]) yield* store.put(SdkExtensions.SOURCES, id, 1, {});
+        yield* seenHost!.setEnabled(ExtensionId.make("off"), false);
+      }).pipe(Effect.provide(kernel({ database: db })), Effect.scoped),
+    );
+    expect(isolatedIds).toEqual([]);
+
+    loadedIds = [];
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const host = yield* ExtensionHost.ExtensionHost;
+        expect(yield* host.list).toMatchObject([
+          { id: "mine", state: "active" },
+          { id: "off", state: "disabled" },
+        ]);
+        yield* host.watch.pipe(
+          Stream.filter((event) => event._tag === "Updated" && event.status.id === "on"),
+          Stream.runHead,
+        );
+      }).pipe(Effect.provide(kernel({ database: db })), Effect.scoped),
+    );
+    expect(loadedIds).toEqual(["mine", "on"]);
+    expect(isolatedIds).toEqual(["on"]);
+  });
+
+  it("tries a version from another folder apart from the kernel, whatever became of the extension meanwhile", async () => {
+    setup();
+    write(space(), "greet", "counter");
+    write(NodePath.join(home, "staged"), "greet", "hello");
+    const staged = NodePath.join(home, "staged", "greet");
+    const id = ExtensionId.make("greet");
+    const refusals = await run(
+      Effect.gen(function* () {
+        loadedIds = [];
+        isolatedIds = [];
+        yield* seenHost!.tryActivate(id, NodePath.join(space(), "greet"));
+        expect(isolatedIds).toEqual([]);
+        yield* seenHost!.tryActivate(id, staged);
+        expect(isolatedIds).toEqual(["greet"]);
+        yield* seenHost!.setEnabled(id, false);
+        const off = yield* Effect.flip(seenHost!.tryActivate(id, staged));
+        NodeFS.rmSync(NodePath.join(space(), "greet"), { recursive: true });
+        const gone = yield* Effect.flip(seenHost!.tryActivate(id, staged));
+        return [off.message, gone.message];
+      }),
+    );
+    expect(refusals).toEqual([
+      expect.stringContaining("greet is off, so its new version was not run."),
+      "No extension named greet.",
+    ]);
+    expect(isolatedIds).toEqual(["greet", "greet"]);
   });
 
   it("disables a blamed space extension before importing it, leaves required and built-in ones alone, and clears its reason on enable", async () => {

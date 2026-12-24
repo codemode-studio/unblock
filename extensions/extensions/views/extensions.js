@@ -53,7 +53,7 @@ const capabilities = {
   credentials: "issue sign-ins to this machine",
   devices: "pair and remove devices",
   links: "link and call other machines",
-  commands: "run other extensions’ commands",
+  commands: "read what other extensions show",
 };
 
 const DIFF_LINES = 300;
@@ -443,7 +443,9 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
         form.error
           ? feedback("extension-source-error", form.error)
           : label(
-              "Added extensions start disabled. Enabling one runs its code on this machine.",
+              source.kind === "folder"
+                ? "Added extensions start disabled. Enabling one runs its code on this machine."
+                : "Added extensions start disabled. One from Git can’t reach the network, your files or other programs.",
               "meta",
               { wrap: true },
             ),
@@ -557,6 +559,15 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
               : label(local ? "Added by you" : "Built in", "meta", { color: "text-strong" }),
           ]),
           origin ? updateFact(origin) : null,
+          origin
+            ? fact("Access", [
+                label("No network, programs or other files", "meta", {
+                  key: "extension-details-access",
+                  wrap: true,
+                  color: "text-strong",
+                }),
+              ])
+            : null,
           fact("Folder", [
             wrapAnywhere({}, [
               label(entry.path, "reference", {

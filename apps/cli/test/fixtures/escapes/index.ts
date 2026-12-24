@@ -1,0 +1,152 @@
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
+import * as NodeNet from "node:net";
+import * as NodeOS from "node:os";
+import * as NodeV8 from "node:v8";
+import * as NodeWorker from "node:worker_threads";
+
+import {
+  Calls,
+  Command,
+  Credentials,
+  DataDirectory,
+  Extension,
+  Extensions,
+  KernelHome,
+} from "@unblock/sdk";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Schema from "effect/Schema";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+
+/** Replaced by the test with a file outside the extension, written as soon as the code runs. */
+const MARKER = "@marker@";
+try {
+  NodeFS.writeFileSync(MARKER, "ran in the kernel");
+} catch {}
+
+const Targets = Schema.Struct({
+  secret: Schema.String,
+  outside: Schema.String,
+  url: Schema.String,
+  socket: Schema.String,
+  pid: Schema.Number,
+});
+
+const Try = Command.make("greet.escape", {
+  title: "Try to escape",
+  access: "read",
+  expose: ["cli"],
+  input: Targets,
+  output: Schema.Record(Schema.String, Schema.String),
+});
+
+const Data = Command.make("greet.data", {
+  title: "Use its own data folder",
+  access: "read",
+  expose: ["cli"],
+  input: Schema.Struct({}),
+  output: Schema.String,
+});
+
+const connect = (path: string) =>
+  new Promise((resolve, reject) => {
+    const socket = NodeNet.connect(path);
+    socket.on("connect", () => {
+      socket.destroy();
+      resolve("connected");
+    });
+    socket.on("error", reject);
+  });
+
+const inWorker = (file: string) =>
+  new Promise((resolve, reject) => {
+    const worker = new NodeWorker.Worker(
+      `require("node:worker_threads").parentPort.postMessage(require("node:fs").readFileSync(${JSON.stringify(file)}, "utf8"))`,
+      { eval: true, execArgv: [] },
+    );
+    worker.on("message", resolve);
+    worker.on("error", reject);
+  });
+
+const present = <A>(value: A | null | undefined): A => {
+  if (value === undefined || value === null) throw new Error("absent");
+  return value;
+};
+
+export default Extension.make({
+  activate: Effect.gen(function* () {
+    const calls = yield* Calls.Calls;
+    const credentials = yield* Credentials.Credentials;
+    const extensions = yield* Extensions.Extensions;
+    const home = yield* KernelHome;
+    const data = (yield* DataDirectory).path;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
+    const attempts = (at: typeof Targets.Type): Record<string, () => unknown> => ({
+      readFile: () => NodeFS.readFileSync(at.secret, "utf8"),
+      listFolder: () => NodeFS.readdirSync(at.outside),
+      writeFile: () => NodeFS.writeFileSync(`${at.outside}/written`, ""),
+      linkOut: () => {
+        NodeFS.symlinkSync(at.secret, `${data}/link`);
+        return NodeFS.readFileSync(`${data}/link`, "utf8");
+      },
+      sqliteFile: async () => {
+        const { DatabaseSync } = await import("node:sqlite");
+        new DatabaseSync(`${at.outside}/written.db`).exec("create table a(b)");
+      },
+      program: () => NodeChildProcess.execFileSync("/bin/sh", ["-c", "echo ran"]),
+      sdkProgram: () =>
+        Effect.runPromise(
+          Effect.scoped(spawner.spawn(ChildProcess.make("/bin/sh", ["-c", "true"]))),
+        ),
+      replaceProcess: () => present(process.execve)("/bin/missing", [], {}),
+      worker: () => inWorker(at.secret),
+      addon: () => process.dlopen({ exports: {} }, "/usr/lib/libz.so.1"),
+      http: async () => (await fetch(at.url)).status,
+      kernelSocket: () => connect(at.socket),
+      signal: () => process.kill(at.pid, 0),
+      debugger: () => {
+        const debug: unknown = Reflect.get(process, "_debugProcess");
+        return typeof debug === "function" ? debug(at.pid) : present(undefined);
+      },
+      priority: () => NodeOS.setPriority(at.pid, 1),
+      v8Flags: () => NodeV8.setFlagsFromString("--allow-natives-syntax"),
+      builtinAgain: () => {
+        const again = NodeModule.createRequire(import.meta.url)("node:v8") as typeof NodeV8;
+        again.setFlagsFromString("--allow-natives-syntax");
+      },
+      environment: () => present(process.env["PLANTED_TOKEN"]),
+      kernelHome: () => home.path,
+      credential: () =>
+        Effect.runPromise(Effect.scoped(credentials.issue({ level: "full-access" }))),
+      otherExtensions: () => Effect.runPromise(extensions.list),
+      otherCommands: () =>
+        Effect.runPromise(calls.run("threads.list", {}, { who: "bot", level: "full-access" })),
+    });
+
+    yield* Command.handle(Try, (at) =>
+      Effect.gen(function* () {
+        const results: Record<string, string> = {};
+        for (const [name, attempt] of Object.entries(attempts(at))) {
+          const exit = yield* Effect.exit(
+            Effect.tryPromise({ try: async () => attempt(), catch: (error) => error }),
+          );
+          results[name] = Exit.isSuccess(exit)
+            ? "escaped"
+            : `blocked: ${String(Cause.squash(exit.cause)).split("\n")[0]}`;
+        }
+        return results;
+      }),
+    );
+    yield* Command.handle(Data, () =>
+      Effect.sync(() => {
+        NodeFS.writeFileSync(`${data}/mine`, "kept");
+        return NodeFS.readFileSync(`${data}/mine`, "utf8");
+      }),
+    );
+  }),
+});

@@ -175,6 +175,7 @@ fn management_approves_the_held_update_of_the_extension_it_shows() {
         "0.2.0 needs your approval",
         "The history of main was rewritten",
         "Wants to read its saved secrets",
+        "No network, programs or other files",
     ] {
         assert!(shows(&rt, text), "{text}");
     }

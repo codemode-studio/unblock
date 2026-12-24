@@ -1,5 +1,4 @@
 import * as NodeFS from "node:fs";
-import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
@@ -11,15 +10,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-// An extension must share the kernel's copy of these packages: service keys
-// and Schema classes only match within one module instance.
-const HOST_PACKAGES = ["effect", "@unblock/sdk", "@unblock/contracts"];
+import { addRoot, ATTEMPT, HOST_PACKAGES, installHooks } from "./extension-modules.ts";
+
 const LINKED_PACKAGES = [...HOST_PACKAGES, "@types/node"];
-const ATTEMPT = "unblock-attempt";
-
-const isHostPackage = (specifier: string) =>
-  HOST_PACKAGES.some((name) => specifier === name || specifier.startsWith(`${name}/`));
-
 const HERE = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 
 /** Finds a package the way Node does from `from`, and returns its real folder. */
@@ -61,13 +54,6 @@ export const offeredModules = (builtinDirectory: string) => {
     }
   }
   return offered;
-};
-
-const offeredBy = (offered: ReadonlyMap<string, string>, specifier: string) => {
-  for (const [module, folder] of offered) {
-    if (specifier === module || specifier.startsWith(`${module}/`)) return folder;
-  }
-  return undefined;
 };
 
 /**
@@ -115,60 +101,24 @@ export const typechecker = () => ({
   args: [NodePath.join(packageFolder("typescript"), "bin", "tsc")],
 });
 
-const roots = new Set<string>();
-const rootOf = (url: string) => {
-  for (const root of roots) {
-    if (url.startsWith(root)) return root;
-  }
-  return undefined;
-};
-
-let offered: ReadonlyMap<string, string> = new Map();
-let installed = false;
-const installHooks = () => {
-  if (installed) return;
-  installed = true;
-  NodeModule.registerHooks({
-    resolve(specifier, context, nextResolve) {
-      const parent = context.parentURL;
-      const root = parent === undefined ? undefined : rootOf(parent);
-      if (parent === undefined || root === undefined) return nextResolve(specifier, context);
-      if (isHostPackage(specifier)) {
-        return nextResolve(specifier, { ...context, parentURL: import.meta.url });
-      }
-      const offering = offeredBy(offered, specifier);
-      if (offering !== undefined) {
-        const from = NodeURL.pathToFileURL(NodePath.join(offering, "package.json")).href;
-        return nextResolve(specifier, { ...context, parentURL: from });
-      }
-
-      // Node caches modules by URL. Carrying the attempt onto the extension's
-      // own files makes a reload read them again.
-      const resolved = nextResolve(specifier, context);
-      if (!parent.includes(`${ATTEMPT}=`) || !resolved.url.startsWith(root)) return resolved;
-      if (resolved.url.includes("/node_modules/")) return resolved;
-      const attempt = new URL(parent).searchParams.get(ATTEMPT);
-      if (attempt === null) return resolved;
-      const url = new URL(resolved.url);
-      url.searchParams.set(ATTEMPT, attempt);
-      return { ...resolved, url: url.href };
-    },
-  });
-};
-
 const describe = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export const layer = (builtinDirectory: string) =>
   Layer.sync(ExtensionLoader.ExtensionLoader, () => {
-    offered = offeredModules(builtinDirectory);
-    installHooks();
+    const offered = offeredModules(builtinDirectory);
+    installHooks(offered);
 
     return ExtensionLoader.ExtensionLoader.of({
-      load: ({ root, entry, attempt }) =>
-        Effect.tryPromise({
+      load: ({ root, entry, attempt, isolated }) => {
+        if (isolated !== undefined) {
+          return Effect.promise(() => import("./isolated/host.ts")).pipe(
+            Effect.flatMap(({ isolate }) => isolate({ root, entry, offered, ...isolated })),
+          );
+        }
+        return Effect.tryPromise({
           try: () => {
             const realRoot = NodeFS.realpathSync(root);
-            roots.add(NodeURL.pathToFileURL(realRoot + NodePath.sep).href);
+            addRoot(realRoot);
             const url = NodeURL.pathToFileURL(
               NodePath.join(realRoot, NodePath.relative(root, entry)),
             );
@@ -189,6 +139,7 @@ export const layer = (builtinDirectory: string) =>
                   }),
                 ),
           ),
-        ),
+        );
+      },
     });
   });

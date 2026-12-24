@@ -42,9 +42,10 @@ export const Source = Schema.Struct({
 });
 export type Source = typeof Source.Type;
 
-export const Sources = Collection.make("sources", { schema: Source, key: "extension" });
+export const Sources = Collection.make(Extensions.SOURCES, { schema: Source, key: "extension" });
 
 const fail = (reason: string) => new Command.Failure({ reason });
+const changed = (id: ExtensionId) => fail(`${id} changed while its update was checked. Try again.`);
 const manifest = Schema.decodeUnknownEffect(Schema.fromJsonString(ExtensionManifest));
 
 const settled = ({ error: _error, edited: _edited, held: _held, ...source }: Source): Source =>
@@ -91,8 +92,15 @@ export const makeUpdates = Effect.fnUntraced(function* <Change>(options: {
     );
   });
 
-  const enabled = (id: ExtensionId) =>
-    Effect.map(extensions.list, (all) => all.find((each) => each.id === id)?.enabled === true);
+  /** One not listed yet is on: it loads after the kernel has started, and those that are off are listed by then. */
+  const isOff = (id: ExtensionId) =>
+    Effect.map(extensions.list, (all) => all.find((each) => each.id === id)?.enabled === false);
+
+  /** Whether the extension was removed, turned off or updated since `source` was read. */
+  const hasChanged = Effect.fnUntraced(function* (source: Source) {
+    const { commit } = (yield* find(source.extension)) ?? {};
+    return commit !== source.commit || (yield* isOff(source.extension));
+  });
 
   const install = Effect.fnUntraced(function* (
     source: Source,
@@ -102,8 +110,8 @@ export const makeUpdates = Effect.fnUntraced(function* <Change>(options: {
     caller: Caller,
   ) {
     const id = source.extension;
-    if (!(yield* enabled(id)) || (yield* isEdited(source))) {
-      return yield* fail(`${id} changed while its update was checked. Try again.`);
+    if ((yield* isEdited(source)) || (yield* hasChanged(source))) {
+      return yield* changed(id);
     }
     const status = yield* extensions.swap(id, staged);
     if (status.error !== undefined) {
@@ -174,6 +182,7 @@ export const makeUpdates = Effect.fnUntraced(function* <Change>(options: {
     }
 
     const [problem] = yield* check(id, staged);
+    if (yield* hasChanged(source)) return yield* changed(id);
     if (problem !== undefined) {
       const file = path.relative(staged, problem.file);
       const line = problem.line === undefined ? "" : `:${problem.line}`;
@@ -200,7 +209,7 @@ export const makeUpdates = Effect.fnUntraced(function* <Change>(options: {
     if (source === undefined) {
       return yield* fail(`${id} was not added from a Git repository, so it has no updates.`);
     }
-    if (!(yield* enabled(id))) {
+    if (yield* isOff(id)) {
       return yield* fail(`Turn ${id} on before updating it. Checking a new version runs its code.`);
     }
     return yield* advance(source, caller, how.byHand, how.approved).pipe(
@@ -213,5 +222,5 @@ export const makeUpdates = Effect.fnUntraced(function* <Change>(options: {
     );
   }, oneAtATime.withPermit);
 
-  return { update, enabled };
+  return { update, isOff };
 });

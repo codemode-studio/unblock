@@ -344,12 +344,9 @@ describe("extension lifecycle and per-space setup", () => {
         const userHome = NodePath.join(runtime, "user-home");
         NodeFS.mkdirSync(userHome, { recursive: true });
         const authSock = NodePath.join(runtime, "agent.sock");
-        const marker = NodePath.join(runtime, "ssh-ran");
         const alpha = bareExtensionRepo(runtime, "alpha", {
           name: "Alpha",
-          code:
-            `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "yes");\n` +
-            simpleExtension("alpha", "from-ssh"),
+          code: simpleExtension("alpha", "from-ssh"),
         });
         const beta = bareExtensionRepo(runtime, "beta", {
           code: simpleExtension("beta", "beta"),
@@ -446,7 +443,6 @@ describe("extension lifecycle and per-space setup", () => {
                 reviewed: false,
               });
               expect(yield* statusOf("alpha")).toEqual({ source: "space", state: "disabled" });
-              expect(NodeFS.existsSync(marker)).toBe(false);
               const alphaFolder = NodePath.join(home, "spaces", "default", "extensions", "alpha");
               expect(NodeFS.readdirSync(alphaFolder).toSorted()).toEqual(["extension.json", "src"]);
               expect(NodeFS.existsSync(NodePath.join(alphaFolder, ".env"))).toBe(false);
@@ -482,7 +478,6 @@ describe("extension lifecycle and per-space setup", () => {
 
               yield* invoke("extensions.setEnabled", { id: "alpha", enabled: true });
               expect(yield* invoke("alpha.ping", {})).toBe("from-ssh");
-              expect(NodeFS.existsSync(marker)).toBe(true);
               yield* invoke("extensions.undo", { change: first.id });
               expect(NodeFS.existsSync(alphaFolder)).toBe(false);
               yield* gone("alpha");

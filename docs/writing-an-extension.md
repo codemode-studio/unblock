@@ -291,3 +291,17 @@ vp run un run extensions.commit --input '{"id":"greeting","title":"Add a greetin
 - **Where it broke:** `extensions.check` names the file and line of a type error, a crash while activating, and a view that does not parse. When the app is showing a view that fails to draw, it adds that error too, until the extension next loads. A command that crashes answers with the error and the line in the extension it came from. `un logs` prints what the extension logged.
 - **In a thread:** The user sees each change the thread's agent records as a card in that thread, live until they undo or keep it. Only a person can do either, so an agent repairs a bad change by recording another.
 - **Undoable history:** Always run `extensions.check` before `extensions.commit`. Each agent change goes in its own commit so the user can inspect (`extensions.diff`), keep (`extensions.keep`), or revert (`extensions.undo`) it cleanly. `extensions.remove` moves a space extension out of the extension folder as one more change `extensions.undo` brings back whole, ignored files included; what it stored stays in the space's `data` folder.
+
+## 8. Share it on Git
+
+People add an extension from its repository with a Git URL or `owner/repo`, and it updates itself from there. Added that way, it runs in a sandbox: a process of its own with no network, programs or files beyond its own folder. Test yours by adding it from its repository before you share it.
+
+| Works                                                                                      | Doesn't                                                                                      |
+| ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| Commands, streams, settings, Settings pages and sections, themes, views, icons and locales | Points that take code, such as agents, triggers, workflows and inbox sources                 |
+| `Store`, `Collection` and, with `"secrets"`, `Secrets`                                     | `settings`, `credentials`, `devices` and `links` in `capabilities`                           |
+| Reading its own folder, and reading and writing files in `DataDirectory`                   | `fetch`, sockets, other files, child processes, worker threads, native addons, `process.env` |
+| With `"commands"`, reading other extensions' commands and streams through `Calls`          | Running other extensions' commands that change something                                     |
+| `ExtensionPoint` for what the extension itself contributes                                 | `KernelHome`, `Extensions`, and seeing what other extensions contributed                     |
+
+One message between the extension and the kernel, such as a command's answer, holds up to 4 MB, and one setting up to 64 KB. The machine needs `bubblewrap`, or Node 26.15.1 or later. Someone who trusts an extension that needs more can clone its repository and add the folder, which gives it full access and no updates.

@@ -115,6 +115,9 @@ const publicationKey = (state: SettingState, shared: Values | undefined) =>
     ? JSON.stringify([state, masked(shared[state.id], state.secrets)])
     : JSON.stringify(state);
 
+/** The most one extension's settings may hold in a layer, whose file every extension shares. */
+const OWNED_MOST = 1024 * 1024;
+
 const isSecretField = Schema.is(SecretField);
 const isSettingId = Schema.is(SettingId);
 
@@ -378,6 +381,15 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
         }
         yield* Effect.all(updates, { discard: true });
         value = withoutSecrets;
+      }
+      const owned = Object.entries({ ...values, [id]: value }).filter(([name]) =>
+        name.startsWith(`${setting.extensionId}.`),
+      );
+      if (JSON.stringify(owned, null, 2).length > OWNED_MOST) {
+        return yield* new SettingInvalid({
+          id,
+          issue: `${setting.extensionId} would hold over 1 MB in the ${layer} settings.`,
+        });
       }
       yield* writeLayer(file.file, { ...values, [id]: value });
       return yield* publishChange(id);

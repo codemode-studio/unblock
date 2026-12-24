@@ -59,6 +59,9 @@ const release = (version: string, code: string, manifest: object = {}) => ({
 const answers = (version: string, manifest?: object) =>
   release(version, simpleExtension("greet", version), manifest);
 
+const marked = (version: string) =>
+  `console.log("ran ${version}");\n${simpleExtension("greet", version)}`;
+
 const update = (approve?: string) =>
   invoke<{ readonly change?: Change; readonly source: Source }>("extensions.update", {
     id: "greet",
@@ -107,6 +110,8 @@ interface Added {
   readonly upstream: string;
   readonly folder: string;
   readonly first: string;
+  /** What the kernel logged, once it has stopped. */
+  readonly logAfterStop: Effect.Effect<string>;
 }
 
 /** Runs `effect` with greet 0.1.0 added from its repository, turned on, and automatic checks off. */
@@ -123,7 +128,7 @@ const withGreet = <A, E>(
     const server = fakeGitServer(runtime, { [URL]: upstream });
     const env = { XDG_RUNTIME_DIR: runtime, PATH: `${server.bin}:${process.env["PATH"]}` };
     try {
-      const { socket } = await startSpace(home, env);
+      const { socket, log } = await startSpace(home, env);
       return await onSocket(
         socket,
         Effect.gen(function* () {
@@ -139,6 +144,10 @@ const withGreet = <A, E>(
             upstream,
             first,
             folder: NodePath.join(space, "extensions", "greet"),
+            logAfterStop: Effect.promise(async () => {
+              await stopSpace(home, env);
+              return NodeFS.readFileSync(log, "utf8");
+            }),
           });
         }),
       );
@@ -196,11 +205,8 @@ describe("updates of an extension added from Git", () => {
     "asks before following rewritten history or granting a capability, without running the new code",
     SLOW,
     () =>
-      withGreet(({ upstream, folder }) =>
+      withGreet(({ upstream, folder, logAfterStop }) =>
         Effect.gen(function* () {
-          const ran = NodePath.join(NodePath.dirname(upstream), "ran");
-          const marked = (version: string) =>
-            `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(ran)}, "");\n${simpleExtension("greet", version)}`;
           gitIn(upstream, "checkout", "-q", "--orphan", "fresh");
           const rewritten = publish(upstream, release("0.2.0", marked("0.2.0")));
           gitIn(upstream, "branch", "-q", "-M", "main");
@@ -209,14 +215,12 @@ describe("updates of an extension added from Git", () => {
           const held = (yield* update()).source.held;
           expect(held).toMatchObject({ commit: rewritten, version: "0.2.0", rewritten: true });
           expect((yield* update("0".repeat(40))).change).toBeUndefined();
-          expect(NodeFS.existsSync(ran)).toBe(false);
           expect(yield* ping).toBe("0.1.0");
           expect((yield* update(rewritten)).change).toMatchObject({
             title: "Update greet to 0.2.0",
           });
           expect(yield* ping).toBe("0.2.0");
 
-          NodeFS.rmSync(ran);
           const asking = publish(
             upstream,
             release("0.3.0", marked("0.3.0"), { capabilities: ["secrets"] }),
@@ -227,12 +231,18 @@ describe("updates of an extension added from Git", () => {
             rewritten: false,
             capabilities: ["secrets"],
           });
-          expect(NodeFS.existsSync(ran)).toBe(false);
           expect(NodeFS.readFileSync(NodePath.join(folder, "extension.json"), "utf8")).toContain(
             "0.2.0",
           );
           yield* update(asking);
           expect(yield* ping).toBe("0.3.0");
+          // Once for the check and once for the installed version, both after the approval.
+          expect((yield* logAfterStop).match(/ran 0\.\d\.0/g)).toEqual([
+            "ran 0.2.0",
+            "ran 0.2.0",
+            "ran 0.3.0",
+            "ran 0.3.0",
+          ]);
         }),
       ),
   );
@@ -347,6 +357,33 @@ describe("updates of an extension added from Git", () => {
           publish(upstream, answers("0.3.0"));
           expect((yield* update()).source).toMatchObject({ edited: true });
           expect(NodeFS.existsSync(notes)).toBe(true);
+        }),
+      ),
+  );
+
+  it(
+    "brings back files that came from Git only while their extension still comes from there",
+    SLOW,
+    () =>
+      withGreet(({ upstream, folder }) =>
+        Effect.gen(function* () {
+          const deleteByHand = Effect.gen(function* () {
+            NodeFS.rmSync(folder, { recursive: true });
+            yield* gone("greet");
+            return yield* invoke<Change>("extensions.commit", { id: "greet" });
+          });
+          yield* invoke("extensions.undo", { change: (yield* deleteByHand).id });
+          yield* running("0.1.0");
+
+          const deleted = yield* deleteByHand;
+          const mine = NodePath.join(NodePath.dirname(upstream), "mine", "greet");
+          publish(mine, answers("0.1.0"));
+          const imported = yield* invoke<Change>("extensions.import", { source: mine });
+          yield* invoke("extensions.undo", { change: imported.id });
+          expect(yield* why(invoke("extensions.undo", { change: deleted.id }))).toContain(
+            "Add it from Git again",
+          );
+          expect(NodeFS.existsSync(folder)).toBe(false);
         }),
       ),
   );

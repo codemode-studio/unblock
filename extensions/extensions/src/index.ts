@@ -46,6 +46,8 @@ const Change = Schema.Struct({
   reviewed: Schema.Boolean,
   /** The commit of the extension's own repository an update replaced. */
   update: Schema.optional(Schema.Struct({ from: Schema.String })),
+  /** The extension came from a Git server at the time, so what this changed is not the user's own code. */
+  fromGit: Schema.optional(Schema.Literal(true)),
 });
 type Change = typeof Change.Type;
 const madeByThread = ({ by }: Change) => by.thread !== undefined;
@@ -429,6 +431,8 @@ export default Extension.make({
           : Effect.fail(failure(`No recorded change ${id}. extensions.changes lists them.`)),
       );
 
+    const sourceOf = (id: ExtensionId) => Effect.map(sources.get(id), Option.getOrUndefined);
+
     const store = Effect.fnUntraced(function* (
       commit: string,
       id: ExtensionId,
@@ -445,6 +449,7 @@ export default Extension.make({
         ...(yield* repository.lineCounts(commit)),
         reviewed: false,
         ...(update === undefined ? {} : { update }),
+        ...((yield* sourceOf(id)) === undefined ? {} : { fromGit: true }),
       };
       yield* changes.put(change);
       return change;
@@ -459,8 +464,6 @@ export default Extension.make({
       log: "Warn",
       message: "Could not roll back an extension change",
     });
-
-    const sourceOf = (id: ExtensionId) => Effect.map(sources.get(id), Option.getOrUndefined);
 
     const updates = yield* makeUpdates({
       space,
@@ -556,24 +559,27 @@ export default Extension.make({
               return yield* failure(`Record the deletion of ${id} before importing it again.`);
             }
             yield* extensions.disableMissing(id);
+            const origin =
+              "url" in imported && checkout !== undefined
+                ? { extension: id, url: imported.url, ref: checkout.ref, commit: checkout.commit }
+                : undefined;
+            yield* origin === undefined ? sources.delete(id) : sources.put({ ...origin, tree: "" });
             yield* fs.rename(staged, root);
             return yield* Effect.gen(function* () {
               yield* extensions.setEnabled(id, false);
               const commit = yield* repository.record(id, commitMessage(title, id, caller), true);
               if (!commit) return yield* failure(`Couldn’t record the import of ${id}.`);
               return yield* Effect.gen(function* () {
-                if ("url" in imported && checkout !== undefined) {
-                  yield* sources.put({
-                    extension: id,
-                    url: imported.url,
-                    ref: checkout.ref,
-                    commit: checkout.commit,
-                    tree: yield* repository.treeOf(id),
-                  });
-                } else yield* sources.delete(id);
+                if (origin !== undefined) {
+                  yield* sources.put({ ...origin, tree: yield* repository.treeOf(id) });
+                }
                 return yield* store(commit, id, title, caller);
               }).pipe(Effect.onError(() => undoing(repository.drop(commit))));
-            }).pipe(Effect.onError(() => undoing(fs.rename(root, staged))));
+            }).pipe(
+              Effect.onError(() =>
+                undoing(Effect.andThen(fs.rename(root, staged), sources.delete(id))),
+              ),
+            );
           }).pipe(Effect.uninterruptible),
         );
       }).pipe(Effect.scoped, Effect.mapError(asFailure)),
@@ -598,10 +604,10 @@ export default Extension.make({
             return yield* failure(`An extension named ${id} already exists, at ${taken ?? root}.`);
           }
           const files = template({ id, name: name ?? id, description });
+          yield* sources.delete(id);
           yield* fs.makeDirectory(path.join(root, "src"), { recursive: true });
           yield* fs.writeFileString(path.join(root, "src", "index.ts"), files.entry);
           yield* fs.writeFileString(path.join(root, "extension.json"), files.manifest);
-          yield* sources.delete(id);
           return { id, path: root, ...((yield* fs.exists(GUIDE)) ? { guide: GUIDE } : {}) };
         }),
       ),
@@ -757,16 +763,20 @@ export default Extension.make({
             const message = commitMessage(`Undo: ${change.title}`, change.extension, caller);
             const kept = removedFolder(removal?.folder);
             if (removal?.disabled === true) yield* disable(change.extension);
+            if (removal?.source !== undefined) yield* sources.put(removal.source);
+            if (change.fromGit && (yield* sourceOf(change.extension)) === undefined) {
+              return yield* failure(
+                `This change is from when ${change.extension} was added from Git, which it no longer is. Add it from Git again instead.`,
+              );
+            }
             if (kept !== undefined && (yield* fs.exists(kept))) {
               yield* fs.rename(kept, root);
               yield* repository.record(change.extension, message);
             } else {
               yield* repository.revert(change.id, message);
             }
-            if (removal !== undefined) {
-              yield* removals.delete(change.id);
-              if (removal.source !== undefined) yield* sources.put(removal.source);
-            } else if (!(yield* fs.exists(root))) yield* sources.delete(change.extension);
+            if (removal !== undefined) yield* removals.delete(change.id);
+            else if (!(yield* fs.exists(root))) yield* sources.delete(change.extension);
             else if (change.update !== undefined) {
               const source = yield* sourceOf(change.extension);
               const updated = yield* repository.treeOf(change.extension, change.id);
@@ -841,7 +851,7 @@ export default Extension.make({
     const updateAll = Effect.gen(function* () {
       if (!(yield* Setting.get(AutoUpdate))) return;
       for (const { extension: id } of yield* sources.query()) {
-        if (!(yield* updates.enabled(id))) continue;
+        if (yield* updates.isOff(id)) continue;
         yield* Effect.ignore(updates.update(id, UPDATER, { byHand: false }));
       }
     }).pipe(Effect.ignore({ log: "Warn", message: "Could not update extensions" }));

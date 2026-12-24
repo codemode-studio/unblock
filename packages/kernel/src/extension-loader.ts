@@ -18,11 +18,17 @@ export class ExtensionLoader extends Context.Service<
     /**
      * Imports an extension's entry file. `attempt` is unique per call for one
      * extension root, so an implementation can bypass its module cache.
+     *
+     * With `isolated`, no code of the extension may run in the kernel's
+     * process: what it returns activates the extension in a process of its own,
+     * from the files as they are now, or fails. `stopped` is told why when that
+     * process ends on its own after activating.
      */
     readonly load: (input: {
       readonly root: string;
       readonly entry: string;
       readonly attempt: number;
+      readonly isolated?: { readonly stopped: (reason: string) => Effect.Effect<void> };
     }) => Effect.Effect<Extension.Extension, ExtensionLoadError>;
   }
 >()("unblock/kernel/ExtensionLoader") {}
