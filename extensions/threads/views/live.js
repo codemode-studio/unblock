@@ -52,6 +52,8 @@ const decisions = new Map();
 const runtimeRequests = new Map();
 const messages = new Map();
 const providerSessions = new Map();
+/** The commands and subagents each provider thread left running, by its id. */
+const background = new Map();
 const checkpointStore = checkpoints.createStore();
 let rollbackDialog = null;
 let rollbackNotice = null;
@@ -199,6 +201,7 @@ function keepThread() {
     runtimeRequests: [...runtimeRequests],
     messages: [...messages],
     providerSessions: [...providerSessions],
+    background: [...background],
     runs: [...runs],
     checkpointScopes: [...checkpointStore.scopes.values()],
     checkpoints: [...checkpointStore.checkpoints.values()],
@@ -215,6 +218,7 @@ function restoreThread(threadId) {
     [runtimeRequests, thread.runtimeRequests],
     [messages, thread.messages],
     [providerSessions, thread.providerSessions],
+    [background, thread.background],
     [runs, thread.runs],
   ])
     for (const [id, value] of entries) map.set(id, value);
@@ -238,6 +242,7 @@ function resetThread(threadId) {
     runtimeRequests.clear();
     messages.clear();
     providerSessions.clear();
+    background.clear();
     runs.clear();
     checkpointStore.clear();
     rollbackDialog = null;
@@ -449,6 +454,9 @@ function apply(item) {
     for (const request of item.projection.runtimeRequests ?? []) recordDecision(request);
     messages.clear();
     for (const message of item.projection.messages ?? []) messages.set(message.id, message);
+    background.clear();
+    for (const { id, pendingBackgroundTasks } of item.projection.providerThreads ?? [])
+      if (pendingBackgroundTasks?.length) background.set(id, pendingBackgroundTasks);
     providerSessions.clear();
     for (const ps of item.projection.providerSessions ?? []) providerSessions.set(ps.id, ps);
     items = new Map();
@@ -508,6 +516,20 @@ function apply(item) {
       if (type === "provider-session.detached") providerSessions.delete(payload.providerSessionId);
       else providerSessions.set(payload.id, payload);
       return hasQueuedRuns() || startingAgent()?.text !== shown;
+    }
+    if (type === "provider-thread.updated") {
+      const before = background.get(payload.id) ?? [];
+      const after = payload.pendingBackgroundTasks ?? [];
+      if (after.length) background.set(payload.id, after);
+      else background.delete(payload.id);
+      return (
+        before.length !== after.length ||
+        after.some(
+          (task, index) =>
+            task.taskId !== before[index].taskId ||
+            task.needsUserAction !== before[index].needsUserAction,
+        )
+      );
     }
     if (type === "runtime-request.updated") {
       recordDecision(payload);
@@ -2382,7 +2404,9 @@ function content(view, input, drawing) {
     fallbackNotice: bot
       ? null
       : liveFallback(threadId, modelSelection, input.defaultModel, input.fallbackModel),
+    background: running || unavailable || bot ? [] : [...background.values()].flat(),
     failedRun: run?.status === "failed" && !submission ? run.id : null,
+    limited: !run?.modelSelection || run.modelSelection.instanceId === modelSelection?.instanceId,
     limitRecovery:
       !bot && run?.status === "failed" && !submission && selectedThread
         ? {

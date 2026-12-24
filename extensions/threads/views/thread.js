@@ -49,6 +49,7 @@ const { controls } = require("./pickers");
 const { formatResetTime } = require("./usage-limits");
 const checkpointsUi = require("./checkpoints");
 const dock = require("./dock");
+const events = require("./events");
 
 const column = 744;
 const botColumn = 640;
@@ -305,7 +306,7 @@ function firstLine(content) {
   return content.split("\n")[0];
 }
 
-const hidden = new Set(["checkpoint", "run_interrupt_request", "error"]);
+const hidden = new Set(["checkpoint", "run_interrupt_request"]);
 
 function stoppedLabel(status, decision) {
   if (decision === "decline") return "Declined";
@@ -1023,56 +1024,12 @@ function workRow(item) {
   ]);
 }
 
-function interruptDivider(item) {
-  const reason = item.message?.trim();
-  const rule = () => box({ grow: 1, minW: 16, h: 1, fill: "border-weak" });
-  return row(
-    {
-      key: "interrupt-" + item.id,
-      role: "status",
-      label: reason ? "Run interrupted. " + reason : "Run interrupted",
-      w: "full",
-      minH: 24,
-      gap: 8,
-      align: "center",
-    },
-    [
-      rule(),
-      row({ gap: 6, align: "center", minW: 0 }, [
-        box(
-          {
-            w: 12,
-            h: 12,
-            center: true,
-            shrink: false,
-            radius: 6,
-            border: "text-weaker",
-            borderWidth: 1.2,
-          },
-          [box({ w: 4.5, h: 4.5, radius: 1, fill: "text-weaker" })],
-        ),
-        label("Run interrupted", "meta", {
-          key: "interrupt-" + item.id + "-label",
-          color: "text-weaker",
-          weight: 500,
-          shrink: false,
-        }),
-        reason
-          ? label("· " + reason, "meta", { color: "text-weaker", minW: 0, truncate: true })
-          : null,
-      ]),
-      rule(),
-    ],
-  );
-}
-
 function workLog(item) {
   return item.type === "approval_request" || item.type === "user_input_request" || isDeclined(item);
 }
 
 function noticeRow(items, links, onToggle) {
   const [item] = items;
-  if (item.type === "run_interrupt_result") return interruptDivider(item);
   if (!workLog(item)) return toolCard(items, links, onToggle);
   if (items.length === 1) return workRow(item);
   return col({ key: "work-log-" + item.id, w: "full", gap: 4 }, items.map(workRow));
@@ -1080,6 +1037,7 @@ function noticeRow(items, links, onToggle) {
 
 const workWords = {
   command: { symbol: "terminal", verb: "ran", noun: "command" },
+  stopped: { symbol: "terminal", verb: "stopped", noun: "command" },
   read: { symbol: "file", verb: "read", noun: "file" },
   edit: { symbol: "rename", verb: "edited", noun: "file" },
   search: { symbol: "find", title: "searched files" },
@@ -1115,10 +1073,17 @@ function summarizeWork(all) {
   for (const item of all) {
     const kind = workKind(item);
     if (!kind) continue;
-    counts.set(kind, (counts.get(kind) ?? 0) + 1);
+    const counted =
+      kind === "command" && (item.status === "cancelled" || item.status === "interrupted")
+        ? "stopped"
+        : kind;
+    counts.set(counted, (counts.get(counted) ?? 0) + 1);
     if (item.tracking || item.status === "running") running = item;
   }
-  if (!counts.size) return { symbol: "info", text: noteText(all.at(-1)) };
+  if (!counts.size)
+    return all.every((item) => item.type === "reasoning")
+      ? { symbol: "thought", text: "Thought" }
+      : { symbol: "info", text: noteText(all.at(-1)) };
   if (running) {
     const name =
       running.title || (typeof running.input === "string" ? running.input : running.toolName);
@@ -1140,7 +1105,7 @@ function summarizeWork(all) {
 }
 
 function summaryOf(entry) {
-  return (entry.summary ??= summarizeWork(entry.tools));
+  return (entry.summary ??= summarizeWork(entry.tools ?? entry.fold));
 }
 
 function workLine(props, symbol, children, expanded) {
@@ -1623,7 +1588,10 @@ function workBlocks(items) {
   };
   for (const item of items) {
     if (item.requestId && waitsOn(item)) continue;
-    if (item.type === "subagent") {
+    if (events.isEvent(item)) {
+      flush();
+      blocks.push({ event: item });
+    } else if (item.type === "subagent") {
       flush();
       blocks.push({ agent: item });
     } else if (item.type === "reasoning") {
@@ -1639,7 +1607,7 @@ function workBlocks(items) {
     } else if (item.type === "dynamic_tool" && inlineSurfaceForTool(item)) {
       flush();
       blocks.push({ surface: { item, spec: inlineSurfaceForTool(item) } });
-    } else if (item.requestId || item.type === "run_interrupt_result" || isDeclined(item)) {
+    } else if (item.requestId || isDeclined(item)) {
       flush();
       const last = blocks.at(-1);
       if (workLog(item) && last?.notice && workLog(last.tools[0])) last.tools.push(item);
@@ -1650,8 +1618,16 @@ function workBlocks(items) {
   return blocks;
 }
 
+function eventRow(item, links) {
+  return events.draw(item, {
+    providers: links.providers,
+    openThread: (id) => patch(links.threadId, { openThread: id }),
+  });
+}
+
 function drawBlock(block, links, onToggle) {
   if (block.agent) return agentRow(block.agent, links.threadId);
+  if (block.event) return eventRow(block.event, links);
   if (block.notice) return noticeRow(block.tools, links, onToggle);
   if (block.tools) return toolGroup(block.tools, links, onToggle);
   if (block.thought) return thoughtRow(block.thought, links, onToggle);
@@ -1709,7 +1685,8 @@ function staysVisible(item) {
     item.type === "proposed_plan" ||
     inlineSurfaceForTool(item) ||
     isDeclined(item) ||
-    item.type === "subagent"
+    item.type === "subagent" ||
+    item.type === "system_notice"
   );
 }
 
@@ -1748,6 +1725,7 @@ function timeline(detail, messages, request, bot, changes, settled) {
   for (const item of items) {
     const { type, runId } = item;
     if (hidden.has(type)) continue;
+    if (type === "error" && !(item.retry && item.status === "running")) continue;
     const asks = type === "user_message";
     if (!asks && current && current.runId === runId) {
       current.items.push(item);
@@ -1773,6 +1751,7 @@ function timeline(detail, messages, request, bot, changes, settled) {
       rows.push({ key: "change-" + change.id, change });
   }
   let working = request ? null : detail.working;
+  const asking = request?.type === "user_input_request";
   for (const run of runs) {
     const [{ id }] = run.items;
     const summary = detail.runs?.get(run.runId);
@@ -1794,11 +1773,15 @@ function timeline(detail, messages, request, bot, changes, settled) {
     const ask = run.items.find((item) => item.type === "user_message");
     if (ask) rows.push({ key: "user-" + ask.id, user: ask });
     const rest = run.items.filter((item) => item !== ask);
-    const completed = last && summary?.status === "completed";
-    const answerAt = answerIndex(rest, completed);
+    if (!ask && rest[0]?.type === "notification") {
+      const wake = rest.shift();
+      rows.push({ key: "event-" + wake.id, event: wake });
+    }
     const live =
       (detail.working && detail.working.id === run.runId) ||
       rest.some((item) => item.type !== "subagent" && isLive(item));
+    const completed = last && (summary ? summary.status === "completed" : !live);
+    const answerAt = answerIndex(rest, completed);
     const foldWork = last && !live && answerAt >= 0;
     const surfaced = [];
     if (foldWork || completed) {
@@ -1811,9 +1794,11 @@ function timeline(detail, messages, request, bot, changes, settled) {
       const timed = rawWork.filter((item) => item.startedAt);
       const start = summary?.startedAt ?? summary?.requestedAt ?? timed[0]?.startedAt;
       const end = summary?.completedAt ?? timed.at(-1)?.completedAt ?? timed.at(-1)?.startedAt;
-      const worked = start && end ? duration(seconds(start, end)) : null;
+      const inherited = detail.runs && !summary;
+      const worked = start && end && !inherited ? duration(seconds(start, end)) : null;
       if (workBlocks(work).length) rows.push({ key: "fold-" + run.runId, fold: work, worked });
-      else if (completed && worked) rows.push({ key: "worked-" + run.runId, worked });
+      else if (completed && worked && !rest.every(events.isEvent))
+        rows.push({ key: "worked-" + run.runId, worked });
     }
     let visible = foldWork ? [...surfaced, ...rest.slice(answerAt)] : rest;
     const activity = [];
@@ -1827,6 +1812,8 @@ function timeline(detail, messages, request, bot, changes, settled) {
           (item.type !== "reasoning" && !workKind(item))
         )
           return true;
+        if (item.approval && waitsOn(item.approval)) return false;
+        if (asking && item.type === "dynamic_tool" && item.status === "running") return false;
         if (item.type !== "reasoning" || item.text?.trim()) activity.push(item);
         return false;
       });
@@ -1845,6 +1832,7 @@ function timeline(detail, messages, request, bot, changes, settled) {
     for (const block of workBlocks(visible)) {
       if (active && block.message && block.message === rest[answerAt]) addWorking();
       if (block.agent) rows.push({ key: "agent-" + block.agent.id, ...block });
+      else if (block.event) rows.push({ key: "event-" + block.event.id, ...block });
       else if (block.tools) rows.push({ key: "tools-" + block.tools[0].id, ...block });
       else if (block.thought)
         rows.push({ key: "thought-row-" + block.thought.id, thought: block.thought });
@@ -2283,6 +2271,7 @@ function drawRow(entry, first, last, threadId, links) {
   const frame = { w: "full", pt: first ? 32 - itemGap : 0, pb: last ? 16 : gap };
   const bumpRow = () => bumpRowKey(threadId, entry.key);
   if (entry.agent) return fold(frame, [place(drawBlock(entry, links, bumpRow))]);
+  if (entry.event) return fold(frame, [place(eventRow(entry.event, links))]);
   if (entry.change) return fold(frame, [place(links.drawChange(entry.change))]);
   if (entry.working) {
     const open = opened.has(entry.key);
@@ -2803,14 +2792,14 @@ function drawRow(entry, first, last, threadId, links) {
   }
   if (entry.notice) return fold(frame, [place(noticeRow(entry.tools, links, bumpRow))]);
   const open = opened.has(entry.key);
-  const title = entry.tools
-    ? summaryOf(entry).text
-    : entry.worked
-      ? "Worked for " + entry.worked
-      : "Work";
+  const title = entry.worked ? "Worked for " + entry.worked : summaryOf(entry).text;
   if (!entry.fold && !entry.tools)
     return fold(frame, [
-      place(label(title, "control", { key: entry.key, color: "text-weaker", h: 24 })),
+      place(
+        row({ h: 24, align: "center", shrink: false }, [
+          label(title, "control", { key: entry.key, color: "text-weaker" }),
+        ]),
+      ),
     ]);
   return fold(
     {
@@ -2826,9 +2815,9 @@ function drawRow(entry, first, last, threadId, links) {
     },
     [
       place(
-        entry.tools
-          ? toolsLine(entry.tools, open, undefined, summaryOf(entry))
-          : row({ gap: 4, h: 22, align: "center", shrink: false }, [
+        !entry.worked
+          ? toolsLine(entry.tools ?? entry.fold, open, undefined, summaryOf(entry))
+          : row({ gap: 4, h: 24, align: "center", shrink: false }, [
               label(title, "control", { color: "text-weaker" }),
               row({ w: 12, h: 12, center: true, rotate: open ? 90 : 0 }, [
                 icon("right", "text-weaker", 12),
@@ -3067,6 +3056,7 @@ function rowDrawn(entry, index, count, detail) {
       last,
     ];
   }
+  if (entry.event) return ["event", entry.event, first, last];
   if (entry.agent || entry.change || (entry.working && entry.fold)) return null;
   if (entry.working) {
     return [
@@ -3103,7 +3093,8 @@ function rowDrawn(entry, index, count, detail) {
   }
   if (entry.fold) {
     if (opened.has(entry.key) || entry.fold.some(botToolName)) return null;
-    return ["fold", entry.worked, entry.answered, entry.fold.length, first, last];
+    const title = entry.worked ?? summaryOf(entry).text;
+    return ["fold", title, entry.answered, entry.fold.length, first, last];
   }
   if (entry.tools && !entry.notice) {
     if (opened.has(entry.key) || entry.tools.some(botToolName)) return null;
@@ -3606,7 +3597,12 @@ function draft(view, input, providers, actions) {
               "draft-project",
               project.title,
               tile(project, 14),
-              toggleMenu("draft-project"),
+              projects.length
+                ? () => {
+                    toggleMenu("draft-project")();
+                    if (actions && drafting.open) patch("new", { projectsOpened: true });
+                  }
+                : undefined,
             ),
             project.noProject
               ? null
@@ -3943,7 +3939,7 @@ function composerMentions(state) {
 
 function limitRow(failure, actions) {
   if (!failure || actions?.failedRun !== failure.runId) return null;
-  if (failure.failure?.class !== "usage_limit") return null;
+  if (failure.failure?.class !== "usage_limit" || !actions.limited) return null;
   const info = actions?.limitRecovery;
   const resetAt = info?.resetAt ?? failure.failure?.resetAt ?? null;
   const resetMs = resetAt ? Date.parse(resetAt) : NaN;
@@ -4116,6 +4112,25 @@ function errorRow({ key, symbol = "failed", reason, copy, copyKey, copyTitle, ac
   });
 }
 
+function backgroundRow(tasks) {
+  if (!tasks?.length) return null;
+  const forUser = tasks.filter((task) => task.needsUserAction);
+  const shown = forUser.length ? forUser : tasks;
+  return dock.item({
+    key: "background-work",
+    tone: forUser.length ? "warning" : "neutral",
+    symbol: forUser.length
+      ? "attention"
+      : shown.every((task) => task.kind === "subagent")
+        ? "agent"
+        : "terminal",
+    message: forUser.length ? "Waiting on you" : "Running in the background",
+    detail: shown
+      .map((task) => firstLine(task.description ?? task.command ?? "Background task"))
+      .join(", "),
+  });
+}
+
 function composerDock(threadId, actions, failure) {
   const state = stateOf(threadId);
   const bot = actions?.bot;
@@ -4146,6 +4161,7 @@ function composerDock(threadId, actions, failure) {
             dismissTitle: "Cancel reply",
           })
         : null,
+      backgroundRow(actions?.background),
       queue.queue,
       queue.editing,
       notice
@@ -4600,6 +4616,7 @@ module.exports = {
     const { rows: allRows, live, request, hit, failure, rowVersions: allVersions } = derived;
     const rows = [];
     const rowVersions = [];
+    const agents = actions?.allProviders ?? providers;
     const rewind = actions?.rewind;
     const rewindVersion = rewind ? ":" + rewind.version + (rewind.busy ? ":busy" : "") : "";
     for (let i = 0; i < allRows.length; i++) {
@@ -4615,7 +4632,24 @@ module.exports = {
         continue;
       }
       rows.push(entry);
-      rowVersions.push(entry.user ? allVersions[i] + rewindVersion : allVersions[i]);
+      rowVersions.push(
+        entry.user
+          ? allVersions[i] + rewindVersion
+          : entry.event
+            ? allVersions[i] + ":" + events.names(entry.event, agents)
+            : allVersions[i],
+      );
+    }
+    const upcoming =
+      !actions?.bot && !find && !hit && rows.length
+        ? events.pendingHandoff(transcripts[threadId]?.runs, thread.modelSelection, agents)
+        : null;
+    if (upcoming) {
+      const sent = rows.findIndex((entry) => entry.key === "user-pending");
+      const at = sent < 0 ? rows.length : sent;
+      if (at) rowVersions[at - 1] += ":handoff";
+      rows.splice(at, 0, { key: "event-" + upcoming.id, event: upcoming });
+      rowVersions.splice(at, 0, "handoff:" + events.names(upcoming, agents) + ":" + (sent < 0));
     }
     const activities = actions?.bot && Array.isArray(actions.activities) ? actions.activities : [];
     if (activities.length > 0) {
@@ -4723,6 +4757,7 @@ module.exports = {
                 {
                   threadId,
                   cwd,
+                  providers: agents,
                   bot: actions?.bot,
                   match,
                   hit,

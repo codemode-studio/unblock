@@ -66,6 +66,7 @@ const outgoing = [];
 let serial = 0;
 let connection = 0;
 let projectsList;
+let projectsRefresh;
 let projectsReady = false;
 let browserWatch = null;
 const browserRevealSeq = new Map();
@@ -363,6 +364,11 @@ function receive(answer) {
     if (!frame.error && frame.result?.exists === false) return { deletedThread: selection };
     return;
   }
+  if (projectsRefresh && frame.id === projectsRefresh) {
+    projectsRefresh = null;
+    if (!frame.error && !projectsList) listedProjects(frame);
+    return true;
+  }
   if (projectsList && frame.id === projectsList) {
     projectsList = null;
     listedProjects(frame);
@@ -619,6 +625,7 @@ function disconnect() {
   pages.disconnect();
   outgoing.length = 0;
   projectsList = null;
+  projectsRefresh = null;
   projectsReady = false;
   browserWatch = null;
   browserRevealSeq.clear();
@@ -881,6 +888,8 @@ module.exports = {
       restoringProject = null;
       draftTarget = projects?.get(patches.new.draftProject) ?? noProject;
     }
+    if (patches.new?.projectsOpened && connected && !projectsList)
+      projectsRefresh = invoke("projects.list", {});
     if (patches.new?.addProject) addProjectToDraft("draft-project");
     const opened = patches[selection]?.opened;
     if (opened && !snapshot.threads.has(selection)) {

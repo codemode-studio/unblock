@@ -661,12 +661,31 @@ fn the_palette_adds_a_project_while_the_sidebar_groups_by_status() {
 }
 
 #[test]
+fn a_project_an_agent_added_shows_in_the_open_project_menu() {
+    let (mut rt, rx) = live_draft();
+    rt.click("composer-new");
+    rt.paste("Keep my draft");
+    let asked = open_projects(&mut rt, &rx);
+    assert!(rt.find("draft-project-added").is_none());
+    assert!(rt.find("send").is_some());
+    reply(
+        &mut rt,
+        &asked,
+        json!({"projects":[
+            {"id":"p","title":"Unblock","workspaceRoot":"/repo"},
+            {"id":"added","title":"Monodrive","workspaceRoot":"/work/monodrive"},
+        ]}),
+    );
+    rt.frame(0.1);
+    assert!(rt.find("draft-project-added").is_some());
+}
+
+#[test]
 fn the_new_thread_project_menu_adds_a_project_and_keeps_the_draft() {
     let (mut rt, rx) = live_draft();
     rt.click("composer-new");
     rt.paste("Keep my draft");
-    rt.click("draft-project");
-    rt.frame(0.3);
+    open_projects(&mut rt, &rx);
     rt.click("draft-add-project");
     rt.frame(0.3);
     assert!(rt.find("draft-project-menu").is_none());
@@ -675,8 +694,7 @@ fn the_new_thread_project_menu_adds_a_project_and_keeps_the_draft() {
     rt.frame(0.3);
     assert!(rt.find("add-project-dialog").is_none() && shows(&rt, "Keep my draft"));
 
-    rt.click("draft-project");
-    rt.frame(0.3);
+    open_projects(&mut rt, &rx);
     rt.click("draft-add-project");
     choose_project_in_files(&mut rt, &rx);
     rt.resolve_file_dialog(Some("/work/monodrive".into())).unwrap();

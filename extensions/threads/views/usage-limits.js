@@ -150,7 +150,12 @@ function formatResetTime(iso, nowMs = Date.now()) {
   return `${target.getMonth() + 1}/${target.getDate()} ${timeStr}`;
 }
 
+function tokens(count) {
+  return count >= 1000 ? (count / 1000).toFixed(1).replace(/\.0$/, "") + "K" : String(count);
+}
+
 module.exports = {
+  tokens,
   readyProvider,
   currentUsageWindow,
   exhaustedUsageWindow,

@@ -598,6 +598,7 @@ fn thread_sources(entry: Source) -> ViewSources {
         .with("line.js", extension_view!("threads/views/line.js"))
         .with("request.js", extension_view!("threads/views/request.js"))
         .with("dock.js", extension_view!("threads/views/dock.js"))
+        .with("events.js", extension_view!("threads/views/events.js"))
         .with("pickers.js", extension_view!("threads/views/pickers.js"))
         .with(
             "checkpoints.js",
@@ -2581,8 +2582,9 @@ mod tests {
     mod conversation;
     mod design;
     mod dock;
-    mod motion_audit;
+    mod events;
     mod linked;
+    mod motion_audit;
     mod native;
     mod pages;
     mod panel;
@@ -2779,6 +2781,15 @@ mod tests {
                 other
             ]}),
         );
+    }
+
+    /// Opens the draft's project menu and takes the list it asks for again.
+    fn open_projects(rt: &mut Runtime<Window>, rx: &Receiver<Value>) -> Value {
+        rt.click("draft-project");
+        rt.frame(0.3);
+        let asked = rx.try_iter().last().expect("the project list again");
+        assert_eq!(asked["params"]["id"], "projects.list");
+        asked
     }
 
     fn receive(rt: &mut Runtime<Window>, frame: Data) {
@@ -3507,8 +3518,7 @@ mod tests {
     #[test]
     fn live_no_project_choice_survives_a_slow_reconnect_with_projects() {
         let (mut rt, rx) = live_draft();
-        rt.click("draft-project");
-        rt.frame(0.3);
+        open_projects(&mut rt, &rx);
         rt.click("draft-project-none");
         rt.frame(0.3);
         rt.click("composer-new");
@@ -3733,8 +3743,7 @@ mod tests {
     fn live_draft_uses_the_shared_workspace_access_and_model_pickers() {
         let (mut rt, rx) = live_draft();
         assert!(rt.find("draft-toolbar").is_some());
-        rt.click("draft-project");
-        rt.frame(0.3);
+        open_projects(&mut rt, &rx);
         rt.click("draft-project-other");
         rt.frame(0.3);
         assert_eq!(
@@ -4090,10 +4099,35 @@ mod tests {
     }
 
     #[test]
+    fn live_picker_finds_a_model_by_the_name_the_composer_shows() {
+        let (mut rt, rx) = live_draft();
+        open_projects(&mut rt, &rx);
+        rt.click("draft-project-other");
+        rt.frame(0.3);
+        rt.click("model");
+        rt.frame(0.2);
+        reply(
+            &mut rt,
+            &rx.try_recv().unwrap(),
+            json!([{"id":"agent","driver":"codex","name":"Codex","models":[
+                {"slug":"demo","name":"Demo"},
+                {"slug":"gpt-6-luna","name":"GPT-6-Luna"}
+            ]}]),
+        );
+        rt.frame(0.3);
+        rt.paste("gpt-6 luna");
+        rt.frame(0.3);
+        assert_eq!(
+            element(&rt, "model-gpt-6-luna").label.as_deref(),
+            Some("GPT-6 Luna")
+        );
+        assert!(rt.find("model-demo").is_none());
+    }
+
+    #[test]
     fn live_picker_scrolls_long_catalogs_and_reveals_the_selection_on_reopen() {
         let (mut rt, rx) = live_draft();
-        rt.click("draft-project");
-        rt.frame(0.3);
+        open_projects(&mut rt, &rx);
         rt.click("draft-project-other");
         rt.frame(0.3);
         rt.click("model");

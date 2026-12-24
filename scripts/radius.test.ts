@@ -12,7 +12,7 @@ const read = (pattern: string) =>
 
 const drawings: Record<string, number[]> = {
   "extensions/themes/views/settings.js": [1, 2, 3, 4, 6],
-  "extensions/threads/views/thread.js": [1],
+  "extensions/threads/views/events.js": [1],
 };
 
 const lineOf = (text: string, index: number) => text.slice(0, index).split("\n").length;

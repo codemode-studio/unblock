@@ -26,6 +26,7 @@ const {
 } = require("./view");
 const { snoozeTimes } = require("./time");
 const { turnChanges } = require("./checkpoints");
+const { tokens } = require("./usage-limits");
 const { git, patch, usage } = require("./thread");
 
 let open = null;
@@ -36,10 +37,6 @@ let ctx = null;
 const pinnedFrom = new Map();
 const snoozedFrom = new Map();
 const neverSettles = new Set();
-
-function tokens(count) {
-  return count >= 1000 ? (count / 1000).toFixed(1).replace(/\.0$/, "") + "K" : String(count);
-}
 
 function toggle(name) {
   open = open === name ? null : name;

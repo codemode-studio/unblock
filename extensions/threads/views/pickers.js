@@ -165,13 +165,14 @@ let query = "";
 let searches = 0;
 let dragging = null;
 let floating = null;
+const seenNames = new Map();
 
 function short(name) {
   return name.replace(/^Claude /, "");
 }
 
 function displayName(model, slug) {
-  return short(model?.name ?? slug ?? "Choose model").replace(
+  return short(model?.name ?? seenNames.get(slug) ?? slug ?? "Choose model").replace(
     /^gpt-(\d+(?:\.\d+)?)-([a-z])/i,
     (_, version, letter) => "GPT-" + version + " " + letter.toUpperCase(),
   );
@@ -184,7 +185,9 @@ function entriesOf(providers) {
 function entryOf(providers, providerId, slug) {
   const provider = providers.find((p) => p.id === providerId);
   const model = provider?.models?.find((m) => m.slug === slug);
-  return model ? { provider, model } : null;
+  if (!model) return null;
+  seenNames.set(slug, model.name);
+  return { provider, model };
 }
 
 function modelKeys(providers, prefix = "model-") {
@@ -464,7 +467,7 @@ function choiceRow({ key, title, selected, onPress, leading, trailing, inline })
 function presetRow(chosen, index, pick, providers, change, dismiss = close) {
   const entry = entryOf(providers, chosen.provider, chosen.slug);
   if (!entry) return null;
-  const modelName = short(entry.model.name);
+  const modelName = displayName(entry.model);
   const { summary: traits } = traitsOf(entry.model, chosen.options);
   const title = chosen.name ?? modelName;
   const meta = chosen.name ? [modelName, traits].filter(Boolean).join(" · ") : traits;
@@ -492,7 +495,7 @@ function modelRow(entry, pick, choose, withAgent, key, inline = false) {
   const selected = pick.provider === provider.id && pick.slug === model.slug;
   const entryRow = choiceRow({
     key,
-    title: short(model.name),
+    title: displayName(model),
     inline,
     selected,
     onPress: () => choose(entry),
@@ -500,7 +503,7 @@ function modelRow(entry, pick, choose, withAgent, key, inline = false) {
       withAgent || inline
         ? agentIcon(provider.driver, 14, provider.id, provider.accentColor)
         : null,
-      label(short(model.name), "control", {
+      label(displayName(model), "control", {
         color: "text-strong",
         weight: selected ? 500 : 400,
         grow: inline ? 1 : undefined,
@@ -787,9 +790,13 @@ function modelMenu(pick, providers, change, actions, dismiss = close, presetStor
   };
   const inline = actions?.inline;
   const needle = (inline?.query ?? query).trim().toLowerCase();
-  const matches = ({ provider, model }) =>
-    short(model.name).toLowerCase().includes(needle) ||
-    provider.name.toLowerCase().includes(needle);
+  const words = needle.split(/\s+/);
+  const matches = ({ provider, model }) => {
+    const text = [displayName(model), model.name, model.slug, provider.name]
+      .join(" ")
+      .toLowerCase();
+    return words.every((word) => text.includes(word));
+  };
   if (inline) {
     const models = entries.filter(matches);
     const first = models[0] && keys.keyOf(models[0].provider, models[0].model);
@@ -1110,7 +1117,7 @@ function editPresetRow({
   inset = 4,
 }) {
   const entry = entryOf(providers, chosen.provider, chosen.slug);
-  const name = entry ? short(entry.model.name) : displayName(null, chosen.slug);
+  const name = displayName(entry?.model, chosen.slug);
   const level = entry ? effortOf(entry.model, chosen.options) : { options: [] };
   const effort = entry ? (effortLabel(level.selected) ?? "Default") : "Default";
   const mode = entry ? modeOf(entry.model, chosen.options) : { words: [], offered: false };
@@ -1143,7 +1150,7 @@ function editPresetRow({
             ...provider.models.map((model) =>
               menuItem({
                 key: dropdownKeys.keyOf(provider, model),
-                title: short(model.name),
+                title: displayName(model),
                 leading: agentIcon(provider.driver, 14, provider.id, provider.accentColor),
                 trailing: dropdownKeys.colliding(model.slug)
                   ? [label(provider.name, "meta")]
@@ -1813,7 +1820,9 @@ function settingsModelPicker({
 module.exports = {
   access,
   controls,
+  displayName,
   editPresetRow,
+  entryOf,
   fit,
   fromKernelPreset,
   orderProviders,

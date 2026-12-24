@@ -87,7 +87,8 @@ function derive({ thread, runs, store }) {
     if (turn < 0) return null;
     let removedTurns = 0;
     for (const other of runs.values()) {
-      if (!gone.has(other.status) && other.ordinal > turn) removedTurns++;
+      const shown = !gone.has(other.status) || (other.status === "cancelled" && other.startedAt);
+      if (shown && other.ordinal > turn) removedTurns++;
     }
     return {
       turn,

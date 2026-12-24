@@ -551,6 +551,7 @@ fn run_connection_loop(
     let mut last_restart: Option<Instant> = None;
     let mut last_rejected: Option<String> = None;
     let mut delay = initial_delay;
+    let mut unreachable_since: Option<Instant> = None;
     loop {
         let mut connection = UnixStream::connect(&path);
         if let Err(err) = &connection
@@ -595,6 +596,7 @@ fn run_connection_loop(
                     == (std::env::var_os("UNBLOCK_TEST_KERNEL").as_deref()
                         == Some(std::ffi::OsStr::new("1")));
                 offline = false;
+                unreachable_since = None;
             } else if matches!(&event, Event::Message(frame) if frame.get("id").as_str().is_some_and(is_sidebar) && is_chunk(frame))
             {
                 delay = initial_delay;
@@ -613,6 +615,11 @@ fn run_connection_loop(
         if reason.is_some() {
             recoverable = false;
         }
+        let since = *unreachable_since.get_or_insert_with(Instant::now);
+        let reason = reason.or_else(|| {
+            (since.elapsed() >= handshake_timeout)
+                .then(|| "Unblock’s kernel isn’t answering. Trying again until it does.".into())
+        });
         if !offline || last_rejected != reason {
             let event = reason.clone().map_or(Event::Offline, Event::Rejected);
             if emit(event).is_err() {
@@ -1152,6 +1159,31 @@ mod tests {
             ],
             "expected only transitions across unreachable and rejected sessions, got {events:?}"
         );
+    }
+
+    #[test]
+    fn a_kernel_that_stays_away_is_reported_once() {
+        let mut kernel = Kernel::new(crate::scratch_path("away"));
+        let (wake, woken) = mpsc::channel();
+        kernel.start_with(
+            Arc::new(move || {
+                let _ = wake.send(());
+            }),
+            Duration::from_millis(20),
+            Duration::from_millis(1),
+        );
+        let mut events = Vec::new();
+        while events.len() < 2 {
+            woken
+                .recv_timeout(Duration::from_secs(3))
+                .expect("the kernel was never reported away");
+            events.extend(std::iter::from_fn(|| kernel.next()));
+        }
+        assert!(matches!(events[0], Event::Offline));
+        assert!(
+            matches!(&events[1], Event::Rejected(reason) if reason.contains("isn’t answering"))
+        );
+        assert!(woken.recv_timeout(Duration::from_millis(100)).is_err());
     }
 
     #[test]
