@@ -750,7 +750,8 @@ const listNearby = Effect.gen(function* () {
   } = yield* invoke("machines.nearby", {}, Nearby).pipe(onKernel(Option.none()));
   if (routes.length === 0) return yield* usage(NO_ROUTE);
   for (const route of routes) {
-    if (route.status._tag === "Unavailable") {
+    const searchedUnasked = route.id === LOCAL_NETWORK && machines.length > 0;
+    if (route.status._tag === "Unavailable" && !searchedUnasked) {
       yield* Console.error(printable(`${route.title}: ${route.status.message}`));
     }
     const seen = machines.filter((machine) => machine.route === route.id);
