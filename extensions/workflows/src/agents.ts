@@ -44,6 +44,8 @@ const RESTARTED =
 export interface Options {
   readonly calls: Calls.Calls["Service"];
   readonly levelOf: (runId: string) => Effect.Effect<AccessLevel>;
+  /** What to call the thread an agent step starts when the step names none. */
+  readonly titleOf: (runId: string, step: string) => Effect.Effect<string>;
 }
 
 const messageIdOf = (key: string) =>
@@ -321,7 +323,10 @@ export const make = Effect.fnUntraced(function* (options: Options) {
           folder,
           modelSelection: input.model,
           accessMode: input.launch?.runtimeMode ?? level,
-          title: input.title,
+          title:
+            input.title === `${input.origin.workflow}: ${input.origin.step}`
+              ? yield* options.titleOf(input.origin.runId, input.origin.step)
+              : input.title,
           owner: { extension: "workflows", reference: input.origin.runId },
           ...(workspace === undefined ? {} : { workspace }),
         },

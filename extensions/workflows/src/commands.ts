@@ -12,6 +12,8 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as EffectStream from "effect/Stream";
 
+import * as Readable from "./readable.ts";
+import type { Run } from "./reads.ts";
 import type * as Runtime from "./runtime.ts";
 import * as Workflow from "./workflow.ts";
 
@@ -19,6 +21,7 @@ const STEPS_LISTED = 100;
 const RESULT_CHARS = 4_000;
 const LISTED_CHARS = 1_000;
 const TITLE_CHARS = 200;
+const AT_CHARS = 120;
 const RUNS_DEFAULT = 20;
 
 const Definition = Schema.Struct({
@@ -29,15 +32,25 @@ const Definition = Schema.Struct({
 
 const RunId = Schema.Struct({ runId: Schema.String });
 
+const RunShown = Schema.Struct({
+  ...WorkflowRun.fields,
+  /** Whether the workflow gave the run its title; the engine's own is its name and key. */
+  named: Schema.optional(Schema.Boolean),
+  /** In words: the question it asks, the step it is on, or why it paused. */
+  at: Schema.optional(Schema.String),
+});
+
 const List = Command.make("workflows.list", {
   title: "List workflows",
   description:
-    "The workflows space extensions define, each with its version and the access mode its runs work at, and whether the engine is running.",
+    "The workflows space extensions define, each with its version, access mode and steps, the guide to writing one, and whether the engine is running.",
   access: "read",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({}),
   output: Schema.Struct({
     workflows: Schema.Array(Definition),
+    /** The guide that says how to write one, when this installation has it. */
+    guide: Schema.optional(Schema.String),
     engine: Schema.Literals(["unloaded", "idle", "running"]),
   }),
 });
@@ -65,12 +78,19 @@ const Get = Command.make("workflows.get", {
   description: `A run with who started it, its steps (the last ${STEPS_LISTED}), what each produced and its open questions, each value cut at ${RESULT_CHARS} characters.`,
   access: "read",
   expose: ["palette", "cli", "agent"],
-  input: RunId,
+  input: Schema.Struct({
+    runId: Schema.String,
+    readable: Schema.optional(
+      Schema.Boolean.annotate({
+        description: "Titles and text to read, not raw values.",
+      }),
+    ),
+  }),
   output: Schema.Struct({
-    run: WorkflowRun,
-    steps: Schema.Array(WorkflowStep),
+    run: RunShown,
+    steps: Schema.Array(Schema.Struct({ ...WorkflowStep.fields, ...Readable.Step })),
     stepsLeftOut: Schema.Int,
-    questions: Schema.Array(WorkflowQuestion),
+    questions: Schema.Array(Schema.Struct({ ...WorkflowQuestion.fields, ...Readable.Question })),
     startedBy: Schema.NullOr(
       Schema.Struct({ who: Schema.String, thread: Schema.optional(Schema.String) }),
     ),
@@ -87,7 +107,7 @@ const Runs = Command.make("workflows.runs", {
     status: Schema.optional(WorkflowRunStatus),
     limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 }))),
   }),
-  output: Schema.Struct({ runs: Schema.Array(WorkflowRun) }),
+  output: Schema.Struct({ runs: Schema.Array(RunShown) }),
 });
 
 const Signal = Command.make("workflows.signal", {
@@ -146,18 +166,27 @@ const Answer = Command.make("workflows.answer", {
 
 const Item = Schema.Union([
   Schema.TaggedStruct("snapshot", {
-    runs: Schema.Array(WorkflowRun),
+    runs: Schema.Array(RunShown),
     questions: Schema.Array(WorkflowQuestion),
   }),
-  Schema.TaggedStruct("run", { run: WorkflowRun, questions: Schema.Array(WorkflowQuestion) }),
+  Schema.TaggedStruct("run", { run: RunShown, questions: Schema.Array(WorkflowQuestion) }),
 ]);
 
 const All = Stream.make("workflows.all", {
   title: "Follow workflow runs",
   description:
-    "The latest runs and the open questions, then each run again when it changes, with its open questions.",
+    "The latest runs, each workflow's last one and those that ask something among them, and the open questions, then each run again when it changes, with its open questions.",
   input: Schema.Struct({}),
   item: Item,
+  access: "read",
+});
+
+const Waiting = Stream.make("workflows.waiting", {
+  title: "Follow the questions that wait for an answer",
+  description:
+    "How many questions the runs of the defined workflows ask now, then again when that changes. Never loads the engine.",
+  input: Schema.Struct({}),
+  item: Schema.Struct({ count: Schema.Int }),
   access: "read",
 });
 
@@ -199,11 +228,9 @@ const cutText = (text: string | null, most: number) =>
     ? text
     : `${text.slice(0, most)}… (cut: ${text.length} characters in all)`;
 
-const present = (
-  run: WorkflowRun,
-  defined: ReadonlyArray<{ readonly descriptor: Workflow.Descriptor }>,
-  most = RESULT_CHARS,
-) => ({
+type Definitions = ReadonlyArray<{ readonly descriptor: Workflow.Descriptor }>;
+
+const present = (run: Run, defined: Definitions, most = RESULT_CHARS) => ({
   ...run,
   title: cutText(run.title, TITLE_CHARS) ?? "",
   detail: cutText(run.detail, most),
@@ -213,6 +240,42 @@ const present = (
     !defined.some(
       (each) => each.descriptor.name === run.workflow && each.descriptor.version === run.version,
     ),
+});
+
+const outlineOf = (run: WorkflowRun, defined: Definitions) =>
+  defined.find(
+    ({ descriptor }) => descriptor.name === run.workflow && descriptor.version === run.version,
+  )?.descriptor.outline;
+
+/** `present`, with where each run that goes on is, read for all of them at once. */
+const located = Effect.fnUntraced(function* (
+  runtime: Runtime.Runtime,
+  runs: ReadonlyArray<Run>,
+  defined: Definitions,
+  most?: number,
+) {
+  const going = runs.filter((run) => run.endedAt === null).map((run) => run.runId);
+  if (going.length === 0) return runs.map((run) => present(run, defined, most));
+  const progress = yield* runtime.store.progress(going);
+  const questions = yield* runtime.reads.questionsOf(going);
+  return runs.map((run) => {
+    const step = progress.get(run.runId)?.step;
+    const asked = questions.find((question) => question.runId === run.runId);
+    const why = run.detail?.slice(
+      step && run.detail.startsWith(`${step.name}: `) ? step.name.length + 2 : 0,
+    );
+    const at =
+      run.endedAt !== null
+        ? null
+        : run.status === "paused"
+          ? why?.trim().split("\n")[0]
+          : ((asked && Readable.titleOfQuestion(asked)) ??
+            (step && Readable.titleOf(outlineOf(run, defined), step)));
+    return {
+      ...present(run, defined, most),
+      ...(at ? { at: at.length > AT_CHARS ? `${at.slice(0, AT_CHARS)}…` : at } : {}),
+    };
+  });
 });
 
 const cutStep = (step: WorkflowStep) => ({
@@ -247,6 +310,7 @@ const listed = (
   );
   return {
     ...each.descriptor,
+    title: each.descriptor.title ?? Readable.words(each.descriptor.name),
     extensionId: each.extensionId,
     ...(match !== undefined && "error" in match ? { error: match.error } : {}),
   };
@@ -261,6 +325,9 @@ export interface Options {
     ReadonlyArray<{ readonly extensionId: string; readonly descriptor: Workflow.Descriptor }>
   >;
   readonly maxRunning: Effect.Effect<number>;
+  readonly guide: string | undefined;
+  /** The open questions of runs of the defined workflows, read without the engine's modules. */
+  readonly waiting: EffectStream.Stream<number>;
 }
 
 export const register = Effect.fnUntraced(function* (options: Options) {
@@ -296,6 +363,7 @@ export const register = Effect.fnUntraced(function* (options: Options) {
       const built = runtime?.built() ?? [];
       return {
         workflows: defined.map((each) => listed(each, built)),
+        ...(options.guide === undefined ? {} : { guide: options.guide }),
         engine:
           runtime === undefined
             ? ("unloaded" as const)
@@ -364,7 +432,7 @@ export const register = Effect.fnUntraced(function* (options: Options) {
     }),
   );
 
-  yield* handle(Get, ({ runId }) =>
+  yield* handle(Get, ({ runId, readable }) =>
     Effect.gen(function* () {
       const defined = yield* options.definitions;
       if (options.loaded() === undefined && !(yield* options.anyRuns)) {
@@ -373,12 +441,21 @@ export const register = Effect.fnUntraced(function* (options: Options) {
       const runtime = yield* options.runtime;
       const found = yield* runtime.reads.get(runId);
       if (found === undefined) return yield* refuse(`There is no workflow run ${runId}.`);
-      const steps = found.steps.slice(-STEPS_LISTED).map(cutStep);
+      const last = found.steps.slice(-STEPS_LISTED);
+      const [run = present(found.run, defined)] = yield* located(runtime, [found.run], defined);
+      const outline = outlineOf(found.run, defined);
+      const reading = readable ? last.map((step) => Readable.step(outline, step)) : undefined;
+      const before =
+        reading?.findLast((step) => step.status === "completed" && step.text !== null)?.text ??
+        null;
+      const steps = reading ?? last.map(cutStep);
       return {
-        run: present(found.run, defined),
+        run: readable ? { ...run, result: null } : run,
         steps,
         stepsLeftOut: found.steps.length - steps.length,
-        questions: found.questions.map((question) => cutQuestion(question)),
+        questions: found.questions.map((question) =>
+          readable ? Readable.question(question, before) : cutQuestion(question),
+        ),
         startedBy: yield* runtime.starterOf(runId),
       };
     }),
@@ -390,7 +467,7 @@ export const register = Effect.fnUntraced(function* (options: Options) {
       if (options.loaded() === undefined && !(yield* options.anyRuns)) return { runs: [] };
       const runtime = yield* options.runtime;
       const runs = yield* runtime.reads.list({ workflow, status, limit: limit ?? RUNS_DEFAULT });
-      return { runs: runs.map((run) => present(run, defined, LISTED_CHARS)) };
+      return { runs: yield* located(runtime, runs, defined, LISTED_CHARS) };
     }),
   );
 
@@ -479,24 +556,44 @@ export const register = Effect.fnUntraced(function* (options: Options) {
       Effect.gen(function* () {
         const changes = yield* PubSub.subscribe(runtime.store.changes);
         const defined = yield* options.definitions;
+        const latest = yield* runtime.reads.list({ limit: 50 });
+        const names = new Set(defined.map((each) => each.descriptor.name));
+        for (const run of latest) names.delete(run.workflow);
+        const older = yield* Effect.forEach(names, (workflow) =>
+          runtime.reads.list({ workflow, limit: 1 }),
+        );
+        const questions = yield* runtime.reads.questions;
+        const known = new Set([...latest, ...older.flat()].map((run) => run.runId));
+        const asking = yield* Effect.forEach(
+          [...new Set(questions.map((question) => question.runId))].filter((id) => !known.has(id)),
+          (id) => runtime.reads.get(id),
+        );
+        const listedRuns = [
+          ...latest,
+          ...older.flat(),
+          ...asking.flatMap((found) => (found === undefined ? [] : [found.run])),
+        ];
         const snapshot: typeof Item.Type = {
           _tag: "snapshot",
-          runs: (yield* runtime.reads.list({ limit: 50 })).map((run) =>
-            present(run, defined, LISTED_CHARS),
-          ),
-          questions: (yield* runtime.reads.questions).map((question) =>
-            cutQuestion(question, LISTED_CHARS),
-          ),
+          runs: yield* located(runtime, listedRuns, defined, LISTED_CHARS),
+          questions: questions.map((question) => cutQuestion(question, LISTED_CHARS)),
         };
         const updates = EffectStream.fromSubscription(changes).pipe(
           EffectStream.mapEffect((runId) =>
             Effect.gen(function* () {
               const found = yield* runtime.reads.get(runId);
               if (found === undefined) return [];
+              const [run] = yield* located(
+                runtime,
+                [found.run],
+                yield* options.definitions,
+                LISTED_CHARS,
+              );
+              if (run === undefined) return [];
               return [
                 {
                   _tag: "run" as const,
-                  run: present(found.run, yield* options.definitions, LISTED_CHARS),
+                  run,
                   questions: found.questions.map((question) => cutQuestion(question, LISTED_CHARS)),
                 },
               ];
@@ -507,6 +604,17 @@ export const register = Effect.fnUntraced(function* (options: Options) {
         return EffectStream.concat(EffectStream.make(snapshot), updates);
       }),
     );
+
+  yield* Stream.handle(Waiting, () =>
+    EffectStream.unwrap(
+      Effect.sync(() => {
+        let sequence = 0;
+        return options.waiting.pipe(
+          EffectStream.map((count) => ({ sequence: ++sequence, item: { count } })),
+        );
+      }),
+    ),
+  );
 
   yield* Stream.handle(All, () =>
     EffectStream.unwrap(

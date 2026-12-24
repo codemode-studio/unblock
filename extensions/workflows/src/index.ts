@@ -1,10 +1,12 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import * as NodeURL from "node:url";
 
 import { Calls, DataDirectory, Extension, ExtensionPoint, Extensions, Setting } from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as PubSub from "effect/PubSub";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -34,6 +36,31 @@ const MaxSteps = Setting.make("workflows.maxSteps", {
 });
 
 const tagOf = (descriptor: Workflow.Descriptor) => `${descriptor.name}@${descriptor.version}`;
+
+const GUIDE = NodeURL.fileURLToPath(
+  new URL("../../../docs/writing-an-extension.md", import.meta.url),
+);
+
+/** The open questions of unfinished runs of `descriptors`. */
+const openQuestions = (file: string, descriptors: ReadonlyArray<Workflow.Descriptor>) =>
+  Effect.sync(() => {
+    if (descriptors.length === 0 || !NodeFS.existsSync(file)) return 0;
+    const tags = new Set<unknown>(descriptors.map(tagOf));
+    const database = new DatabaseSync(file, { readOnly: true, timeout: 1_000 });
+    try {
+      return database
+        .prepare(
+          `SELECT r.engine_tag FROM workflow_waits w JOIN workflow_runs r ON r.run_id = w.run_id
+           WHERE w.request_json IS NOT NULL AND w.signalled_at IS NULL AND r.ended_at IS NULL`,
+        )
+        .all()
+        .filter((row) => tags.has(row.engine_tag)).length;
+    } catch {
+      return 0;
+    } finally {
+      database.close();
+    }
+  });
 
 const probe = (file: string, descriptors: ReadonlyArray<Workflow.Descriptor>) =>
   Effect.sync(() => {
@@ -104,6 +131,28 @@ export default Extension.make({
       ),
     );
 
+    const changed = Stream.merge(
+      ExtensionPoint.watch(Workflow.point).pipe(Stream.provideContext(context)),
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const made = yield* Deferred.await(loaded);
+          const changes = yield* PubSub.subscribe(made.store.changes);
+          return Stream.concat(Stream.make("now"), Stream.fromSubscription(changes));
+        }),
+      ),
+    );
+    const waiting = changed.pipe(
+      Stream.mapEffect(() =>
+        Effect.flatMap(definitions, (all) =>
+          openQuestions(
+            file,
+            all.map((each) => each.descriptor),
+          ),
+        ),
+      ),
+      Stream.changes,
+    );
+
     yield* Commands.register({
       runtime: Effect.tap(load, (made) => made.caughtUp(definitions)),
       loaded: () => runtime,
@@ -111,6 +160,8 @@ export default Extension.make({
       anyRuns: Effect.map(probe(file, []), (found) => found.anyRuns),
       definitions,
       maxRunning: settingOf(MaxRunning),
+      guide: NodeFS.existsSync(GUIDE) ? GUIDE : undefined,
+      waiting,
     });
 
     yield* Effect.gen(function* () {

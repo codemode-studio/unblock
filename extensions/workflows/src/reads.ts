@@ -22,6 +22,9 @@ const stepOf = (step: WorkflowStore.StepRow): WorkflowStep => ({
   endedAt: step.ended_at,
 });
 
+/** `named` says whether the workflow gave the run its title. */
+export type Run = WorkflowRun & { readonly named: boolean };
+
 /**
  * A run as the engine's `Workflows.get` and `list` give it, read from the store, so reading runs
  * and following them open no engine. `resumesAt` says when a paused run resumes by itself.
@@ -30,13 +33,14 @@ export const make = (
   store: WorkflowStore.WorkflowStore["Service"],
   resumesAt: (row: WorkflowStore.RunSummaryRow) => number | undefined,
 ) => {
-  const toRun = (row: WorkflowStore.RunSummaryRow): WorkflowRun => {
+  const toRun = (row: WorkflowStore.RunSummaryRow): Run => {
     const resumes = resumesAt(row);
     return {
       runId: row.run_id,
       workflow: row.workflow,
       version: Number(row.version),
       title: row.title,
+      named: row.title !== `${row.workflow} ${row.idempotency_key}`,
       status: row.status,
       detail: row.detail,
       result: row.result_json === null ? null : WorkflowStore.jsonValue(row.result_json),
@@ -100,5 +104,7 @@ export const make = (
         (rows) => rows.map(toRun),
       ),
     questions: Effect.flatMap(store.requests, questionsOf),
+    questionsOf: (runIds: ReadonlyArray<string>) =>
+      Effect.flatMap(store.requestsOf(runIds), questionsOf),
   };
 };

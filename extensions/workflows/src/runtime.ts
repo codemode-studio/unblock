@@ -42,6 +42,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as Agents from "./agents.ts";
+import * as Readable from "./readable.ts";
 import * as Reads from "./reads.ts";
 import * as Workflow from "./workflow.ts";
 
@@ -180,17 +181,24 @@ export const make = Effect.fnUntraced(function* (options: Options) {
   };
   let built: ReadonlyArray<Built> = [];
 
+  const descriptorOf = (runId: string) =>
+    Effect.map(
+      store.run(runId),
+      (row) =>
+        built.find(
+          (each) =>
+            row !== undefined &&
+            each.descriptor.name === row.workflow &&
+            each.descriptor.version === Number(row.version),
+        )?.descriptor,
+    );
   const levelOf = (runId: string) =>
-    Effect.map(store.run(runId), (row): AccessLevel => {
-      const found = built.find(
-        (each) =>
-          row !== undefined &&
-          each.descriptor.name === row.workflow &&
-          each.descriptor.version === Number(row.version),
-      );
-      return found?.descriptor.accessMode ?? "read-only";
-    });
-  const agents = yield* Agents.make({ calls: options.calls, levelOf }).pipe(
+    Effect.map(descriptorOf(runId), (found): AccessLevel => found?.accessMode ?? "read-only");
+  const titleOf = (runId: string, name: string) =>
+    Effect.map(descriptorOf(runId), (found) =>
+      Readable.titleOf(found?.outline, { name, kind: "agent", status: "" }),
+    );
+  const agents = yield* Agents.make({ calls: options.calls, levelOf, titleOf }).pipe(
     Effect.provideContext(sqlContext),
   );
   const primitives = (runId: string) =>

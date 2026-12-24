@@ -203,6 +203,31 @@ type UpstreamOptions<P, PI, A, AI, EndError> = Parameters<
   typeof Upstream.workflow<P, PI, A, AI, EndError>
 >[1];
 
+const Words = Schema.String.check(
+  Schema.isTrimmed(),
+  Schema.isMinLength(1),
+  Schema.isMaxLength(120),
+);
+
+/** One step in plain words, by the name its primitive is given. */
+export const StepOutline = Schema.Struct({
+  name: Schema.String,
+  kind: Schema.Literals(["step", "agent", "ask", "wait", "sleep"]),
+  /** What it does, such as "Write the release notes". */
+  title: Words,
+  /** While it runs, such as "Writing the release notes". */
+  doing: Schema.optional(Words),
+  /** Once it is done, such as "Wrote the release notes". */
+  done: Schema.optional(Words),
+  /** What a question offers. */
+  choices: Schema.optional(Schema.Array(Words)),
+  /** The choice that ends the run. */
+  stopsAt: Schema.optional(Words),
+});
+export type StepOutline = typeof StepOutline.Type;
+
+const Outline = Schema.Array(StepOutline);
+
 /** What `define` takes: upstream's options, an access mode, and no triggers. */
 export interface Options<P, PI, A, AI, EndError> extends Omit<
   UpstreamOptions<P, PI, A, AI, EndError>,
@@ -215,7 +240,13 @@ export interface Options<P, PI, A, AI, EndError> extends Omit<
    * definition's own code runs in the kernel as the user.
    */
   readonly accessMode: AccessLevel;
+  /** What people call it, such as "Ship a release". Its name in words when left out. */
+  readonly title?: string;
   readonly description?: string;
+  /** The project it works in: an id or a folder. */
+  readonly project?: string;
+  /** Its steps in plain words, in order, for the people who read it and follow its runs. */
+  readonly outline?: ReadonlyArray<StepOutline>;
   /** Runs once when the run ends, however it ends, to give back what the run took. */
   readonly onEnd?: (payload: P, end: RunEnd) => Effect.Effect<unknown, EndError, InStep>;
 }
@@ -225,7 +256,10 @@ export const Descriptor = Schema.Struct({
   name: Schema.String,
   version: Schema.Int,
   accessMode: AccessLevel,
+  title: Schema.optional(Words),
   description: Schema.optional(Schema.String),
+  project: Schema.optional(Schema.String),
+  outline: Schema.optional(Outline),
   /** A paused run is resumed by itself after a rest (`resumeAfter`), not only by a person. */
   resumes: Schema.Boolean,
 });
@@ -249,6 +283,18 @@ export class Invalid extends Schema.TaggedError<Invalid>()("WorkflowInvalid", {
 }) {}
 
 const NAME = /^[A-Za-z0-9_][\w.-]{0,99}$/;
+
+const outlineProblem = (outline: ReadonlyArray<StepOutline>) => {
+  const names = outline.map((each) => each.name);
+  const twice = names.find((name, at) => names.indexOf(name) !== at);
+  if (twice !== undefined) return `names step ${twice} twice`;
+  const lost = outline.find(
+    ({ choices, stopsAt }) => stopsAt !== undefined && !choices?.includes(stopsAt),
+  );
+  return lost === undefined
+    ? undefined
+    : `stops step ${lost.name} at "${lost.stopsAt}", which is not one of its choices`;
+};
 
 /**
  * Defines a workflow: a name, a version, an access mode and a body. A run keeps
@@ -286,13 +332,44 @@ export const define = <P, PI, A = void, AI = void, EndError = never>(
         message: `Workflow ${name} has triggers. A workflow here starts from workflows.start: to start it on a schedule or an event, create an automation whose action runs it.`,
       });
     }
-    const { accessMode, description, onEnd, ...upstream } = options;
+    const {
+      accessMode,
+      title: called,
+      description,
+      project,
+      outline: steps,
+      onEnd,
+      ...upstream
+    } = options;
+    if (called !== undefined && !Schema.is(Words)(called)) {
+      return yield* new Invalid({
+        message: `Workflow ${name}'s title is 1 to 120 characters, without spaces around it.`,
+      });
+    }
+    const outline =
+      steps === undefined
+        ? undefined
+        : yield* Schema.decodeUnknownEffect(Outline)(steps).pipe(
+            Effect.mapError(
+              (error) =>
+                new Invalid({
+                  message: `Workflow ${name}'s outline does not fit: ${error.message}`,
+                }),
+            ),
+          );
+    const problem = outline === undefined ? undefined : outlineProblem(outline);
+    if (problem !== undefined) {
+      return yield* new Invalid({ message: `Workflow ${name}'s outline ${problem}.` });
+    }
     yield* ExtensionPoint.contribute(point, {
       descriptor: {
         name,
         version: options.version,
         accessMode,
+        ...(called === undefined ? {} : { title: called }),
         ...(description === undefined ? {} : { description }),
+        ...(project === undefined ? {} : { project }),
+        ...(outline === undefined ? {} : { outline }),
         resumes: (upstream.resumeAfter ?? []).length > 0,
       },
       implementation: {

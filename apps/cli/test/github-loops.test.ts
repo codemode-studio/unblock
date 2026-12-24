@@ -13,6 +13,7 @@ import {
   startKernel,
   stopKernel,
 } from "./source-control-kernel.ts";
+import { until } from "./workflows-kernel.ts";
 
 const SLOW = { timeout: 120_000 };
 const LOGIN = "donnes-personal";
@@ -112,6 +113,18 @@ const kernelOn = async (name: string) => {
     lookedAgain,
     tool,
     project,
+    folder,
+    /** Adds a space extension whose entry is `source`. */
+    install: async (id: string, source: string) => {
+      const root = NodePath.join(kernel.home, "spaces", "default", "extensions", id);
+      NodeFS.mkdirSync(NodePath.join(root, "src"), { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(root, "src", "index.ts"), source);
+      NodeFS.writeFileSync(
+        NodePath.join(root, "extension.json"),
+        JSON.stringify({ name: id, version: "0.1.0" }),
+      );
+      await kernel.run(until((all) => all.get(id)?.state === "active"));
+    },
     reread: () => automate("releasePublished"),
     nextTurn,
     complete: ({ turn }: Turn) => call("scripted.complete", { turn }),
@@ -121,6 +134,27 @@ const kernelOn = async (name: string) => {
     },
   };
 };
+
+/** A workflow whose one agent works in a worktree of its own. */
+const workflowOf = (folder: string) => `
+import * as Workflow from "@unblock/extension-workflows/workflow";
+import { Extension } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+export default Extension.make({
+  activate: Workflow.define(
+    "flow",
+    { version: 1, accessMode: "auto-accept-edits", payload: Schema.Struct({}) },
+    () =>
+      Effect.asVoid(Workflow.agent("work", {
+        brief: "Do your part.",
+        project: ${JSON.stringify(folder)},
+        model: ${JSON.stringify(MODEL)},
+        workspace: { type: "worktree", baseRef: "main" },
+      })),
+  ),
+});
+`;
 
 type World = Awaited<ReturnType<typeof kernelOn>>;
 
@@ -254,6 +288,60 @@ describe("automations that set themselves off on GitHub", () => {
     await world.nextTurn();
     expect((await world.runs(watched)).at(-1)).toMatch(/^ccccccc pushed to main running 0$/);
   });
+
+  it.each([
+    {
+      made: "issue",
+      kind: "issueOpened",
+      again: (world: World, turn: Turn, round: number) =>
+        world.tool(turn, `open-${round}`, async () =>
+          issueUrl(world.repository, openIssue(world, `Opened by round ${round}`).number),
+        ),
+    },
+    {
+      made: "pull request",
+      kind: "pullRequestOpened",
+      again: async ({ repository }: World, turn: Turn, round: number) => {
+        github.pull(repository, {
+          title: `Round ${round}`,
+          head: `round-${round}`,
+          author: LOGIN,
+          headSha: commit(turn.cwd, `round-${round}`),
+        });
+      },
+    },
+    {
+      made: "push",
+      kind: "pushed",
+      again: async (world: World, turn: Turn, round: number) => {
+        push(world, commit(turn.cwd, `round-${round}`));
+      },
+    },
+  ])(
+    "stop when they start a workflow whose agent makes the $made",
+    SLOW,
+    async ({ kind, again }) => {
+      const world = await kernelOn(`flows-${kind.toLowerCase()}`);
+      await world.install("flow", workflowOf(world.folder));
+      const watched = await world.automate(
+        kind,
+        { action: { kind: "command", command: "workflows.start", input: { workflow: "flow" } } },
+        kind === "pushed" ? { branch: "main" } : {},
+      );
+      if (kind === "pushed") push(world, "b".repeat(40));
+      else if (kind === "issueOpened") openIssue(world, "Asked by the person");
+      else {
+        github.pull(world.repository, {
+          title: "The person's",
+          head: "mine",
+          author: LOGIN,
+          headSha: "c".repeat(40),
+        });
+      }
+      await world.reread();
+      await stopsAfterOneMore(world, watched, (turn, round) => again(world, turn, round));
+    },
+  );
 
   it("stop when their agent's fix is what fails", SLOW, async () => {
     const world = await kernelOn("checks");

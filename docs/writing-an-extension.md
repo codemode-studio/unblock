@@ -292,7 +292,140 @@ vp run un run extensions.commit --input '{"id":"greeting","title":"Add a greetin
 - **In a thread:** The user sees each change the thread's agent records as a card in that thread, live until they undo or keep it. Only a person can do either, so an agent repairs a bad change by recording another.
 - **Undoable history:** Always run `extensions.check` before `extensions.commit`. Each agent change goes in its own commit so the user can inspect (`extensions.diff`), keep (`extensions.keep`), or revert (`extensions.undo`) it cleanly. `extensions.remove` moves a space extension out of the extension folder as one more change `extensions.undo` brings back whole, ignored files included; what it stored stays in the space's `data` folder.
 
-## 8. Share it on Git
+## 8. Write a workflow
+
+A workflow is a list of steps that survives a restart, asks a person when it must, and waits at a step that failed until someone tries it again. It is a space extension like any other: scaffold it with `extensions.create`, replace `src/index.ts`, then check and commit it. People read it, run it and answer it under Automations → Workflows. They see the titles you write here, never the code.
+
+```ts
+import * as NodeChildProcess from "node:child_process";
+import { promisify } from "node:util";
+
+import * as Workflow from "@unblock/extension-workflows/workflow";
+import { Extension } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+const PROJECT = "/home/ana/code/vorea";
+const MODEL = { instanceId: "claude", model: "claude-opus-5-6" };
+
+const execFile = promisify(NodeChildProcess.execFile);
+const git = (...args: ReadonlyArray<string>) =>
+  Effect.tryPromise(async () => (await execFile("git", args, { cwd: PROJECT })).stdout.trim());
+
+const shipRelease = Workflow.define(
+  "ship-release",
+  {
+    version: 1,
+    title: "Ship a release",
+    project: PROJECT,
+    accessMode: "auto",
+    payload: Schema.Struct({ tag: Schema.optional(Schema.String) }),
+    outline: [
+      {
+        name: "check",
+        kind: "step",
+        title: "Check that nothing is uncommitted",
+        doing: "Checking for uncommitted changes",
+        done: "Checked for uncommitted changes",
+      },
+      {
+        name: "notes",
+        kind: "agent",
+        title: "Write the release notes",
+        doing: "Writing the release notes",
+        done: "Wrote the release notes",
+      },
+      {
+        name: "publish",
+        kind: "ask",
+        title: "Ask me to publish",
+        choices: ["Publish", "Not yet"],
+        stopsAt: "Not yet",
+      },
+      {
+        name: "tag",
+        kind: "step",
+        title: "Tag and push",
+        doing: "Tagging and pushing",
+        done: "Tagged and pushed",
+      },
+    ],
+  },
+  (input) =>
+    Effect.gen(function* () {
+      const tag = yield* Workflow.step(
+        "check",
+        { returns: Schema.String },
+        Effect.gen(function* () {
+          if ((yield* git("status", "--porcelain")) !== "") {
+            return yield* Effect.fail("The project has uncommitted changes.");
+          }
+          return input.tag ?? `v${new Date().toISOString().slice(0, 10)}`;
+        }),
+      );
+      yield* Workflow.title(`Release ${tag}`);
+      const notes = yield* Workflow.agent("notes", {
+        brief: `Write the release notes of ${tag} from the commits since the last tag. Answer with the notes alone, as Markdown.`,
+        project: PROJECT,
+        model: MODEL,
+        workspace: { type: "root" },
+      });
+      const answer = yield* Workflow.ask("publish", {
+        title: `Publish ${tag}?`,
+        choices: ["Publish", "Not yet"],
+        data: notes.value,
+      });
+      if (Option.isNone(answer) || answer.value.choice === "Not yet") {
+        return yield* Workflow.stop("Nothing was published.");
+      }
+      yield* Workflow.step(
+        "tag",
+        { returns: Schema.String },
+        Effect.gen(function* () {
+          yield* git("tag", "--force", "--annotate", tag, "--message", notes.value);
+          yield* git("push", "origin", tag);
+          return tag;
+        }),
+      );
+    }),
+);
+
+export default Extension.make({ activate: shipRelease });
+```
+
+An extension with several workflows activates them with `Effect.all([first, second], { discard: true })`.
+
+| In the body                                                        | What it does                                                                                                                                                                                                                                             |
+| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Workflow.step(name, { returns, retry }, effect)`                  | Runs code and stores its result. A failure is retried by `retry: { times }`, then pauses the run at this step                                                                                                                                            |
+| `Workflow.agent(name, { brief, project, model, workspace })`       | Starts an agent in a thread and gives `{ value, thread }`. Take `model` from `threads.providers`. `workspace` is `{ type: "root" }` or `{ type: "worktree", baseRef }`. `returns` asks for data, and `thread` continues an earlier step's thread instead |
+| `Workflow.ask(name, { title, choices, data, links, timeout })`     | Asks a person. `data` is what they decide on. Gives `None` when `timeout` passes                                                                                                                                                                         |
+| `Workflow.wait(name, { returns, channel, timeout })`               | Waits for `workflows.signal`, or for `Workflow.signal` in another run's step                                                                                                                                                                             |
+| `Workflow.sleep(name, "10 minutes")`                               | Waits, across restarts                                                                                                                                                                                                                                   |
+| `Workflow.title(text)`, `Workflow.stop(why)`, `Workflow.skip(why)` | Names the run, or ends it by the workflow's own decision                                                                                                                                                                                                 |
+| `Workflow.step.try`, `Workflow.agent.try`                          | Give `{ outcome: "done", value }` or `{ outcome: "failed", reason }` instead of pausing                                                                                                                                                                  |
+
+- **Outline:** list the steps in order with the names the body uses. `title` says what a step does; `doing` and `done` say it while it runs and after. A run shows the steps that really ran, so an outline that drifts from the code is visible. A step left out is shown by its name, and so is each step of a loop, such as `merge-1`: give those names a person can read.
+- **Results:** a step's result is shown to people. Return text, Markdown, a list or an object with a few plain fields, at most 32,000 characters. Write anything larger to a file and return its path.
+- **What replays:** after a restart, a failure or a wait, the body runs again from the top, and a finished step gives its stored result. Keep everything that reads the clock, files or the network inside a step. A step that was cut off runs again, so make it safe to repeat. Every step name is unique in a run.
+- **Versions:** a run keeps the version it started with. After changing the order of steps or what one returns, raise `version`, and keep the old definition beside the new one while it has unfinished runs (`workflows.runs`).
+- **Access:** `accessMode` is the most the run's commands and agents may do, and the level a caller needs to start it. Pick the lowest that works: `auto-accept-edits` runs `write` commands, `auto` also `destructive` ones. Use `full-access` only when the user asked for it.
+- **Commands:** inside a step, `Workflow.call(command, input)` runs any command at the workflow's level except `admin` and `workflows.*` ones, such as `source-control.read`, `source-control.create` and `source-control.merge`. The step's own code runs as the user.
+- **What starts it:** a workflow has no triggers. Run now starts it with `{}`, so make every payload field optional. To start it by itself, create an automation with `automations.create`, `accessMode` as high as the workflow's and this action. `dataField` hands the run what the trigger reported as its payload; `automations.triggers` lists the kinds.
+
+```json
+{
+  "kind": "command",
+  "command": "workflows.start",
+  "input": { "workflow": "ship-release" },
+  "dataField": "input"
+}
+```
+
+Try it with `workflows.start`, then read the run with `workflows.get` and `"readable": true`, which shows the steps as the user sees them. Only a person answers a question.
+
+## 9. Share it on Git
 
 People add an extension from its repository with a Git URL or `owner/repo`, and it updates itself from there. Added that way, it runs in a sandbox: a process of its own with no network, programs or files beyond its own folder. Test yours by adding it from its repository before you share it.
 
