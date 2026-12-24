@@ -8,6 +8,7 @@ import * as Stream from "effect/Stream";
 
 import { RunFailed, type Started, type Threads } from "./engine.ts";
 import type { AccessMode, Automation, Run } from "./model.ts";
+import type { Trace } from "./trigger.ts";
 
 /** Threads are started by a caller with write access, at the automation's level when it is higher. */
 const runLevel = (mode: AccessMode): AccessMode =>
@@ -30,6 +31,12 @@ const Followed = Schema.Struct({
 const Recent = Schema.Struct({
   recentRuns: Schema.Array(Schema.Struct({ runId: Schema.String, status: Schema.String })),
 });
+
+const Actors = Schema.Struct({
+  threads: Schema.Array(Schema.String),
+  runs: Schema.Array(Schema.String),
+});
+const Origin = Schema.Struct({ ...Actors.fields, unsettled: Schema.NullOr(Actors) });
 
 const ENDED_WELL = new Set(["completed"]);
 const ENDED_BADLY = new Set(["failed", "interrupted", "cancelled", "rolled_back"]);
@@ -80,6 +87,25 @@ export const make = (
                   ? Effect.fail(failed)
                   : reachAcrossReloads(automation, command, input, listed),
               ),
+        ),
+      ),
+    );
+
+  const NOBODY = { threads: [], runs: [], unsettled: null };
+  const origin = (
+    trace: Trace,
+    retried = false,
+  ): Effect.Effect<Schema.Schema.Type<typeof Origin>> =>
+    calls.run("threads.origin", trace, { who: "automation", level: "read-only" }).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(Origin)),
+      Effect.catch((error) =>
+        Effect.flatMap(retried ? Effect.succeedNone : threadsBack, (back) =>
+          Option.isNone(back)
+            ? Effect.as(
+                Effect.logWarning(`Could not tell what caused an event: ${error.message}`),
+                NOBODY,
+              )
+            : origin(trace, true),
         ),
       ),
     );
@@ -195,6 +221,7 @@ export const make = (
     });
 
   return {
+    origin,
     start: (automation, run, text, created) =>
       Effect.gen(function* () {
         const kept = yield* keptThread(automation);

@@ -1,6 +1,8 @@
 import { AccessLevel, CallerKind } from "@unblock/contracts/caller";
 import * as Schema from "effect/Schema";
 
+import { Trace } from "./trigger.ts";
+
 export const AutomationId = Schema.String.check(Schema.isPattern(/^automation-[a-z0-9-]+$/)).pipe(
   Schema.brand("AutomationId"),
 );
@@ -134,6 +136,14 @@ export const Run = Schema.Struct({
   eventKey: Schema.NullOr(Schema.String),
   /** What happened, in a few words, such as "#154 labeled e2e". */
   cause: Schema.optional(Schema.String),
+  /** An event started it, so it counts toward the automation's hourly limit. */
+  fromEvent: Schema.optional(Schema.Boolean),
+  /** What to look for to know who caused it; the run waits while it has one. */
+  trace: Schema.optional(Trace),
+  /** Events that started nothing, shown as one: a loop's own, or past the most that may wait. */
+  folded: Schema.optional(
+    Schema.Struct({ why: Schema.Literals(["loop", "full"]), count: Schema.Int }),
+  ),
   /** The run this one does over, with that run's trigger and data. */
   retryOf: Schema.optional(RunId),
   depth: Depth,
@@ -184,6 +194,12 @@ export const Automation = Schema.Struct({
   threadMode: ThreadMode,
   threadId: Schema.NullOr(Schema.String),
   missedGraceMinutes: Schema.Int,
+  /** Most runs events may start in any hour; EVENT_RUNS_PER_HOUR when absent. */
+  eventRunsPerHour: Schema.optional(Schema.Int),
+  /** Events that wait for the hour to free up, and when the next one may start. */
+  waiting: Schema.optional(Schema.Struct({ events: Schema.Int, until: Millis })),
+  /** When an event last started nothing, as its history says. */
+  leftOutAt: Schema.optional(Millis),
   createdBy: CreatedBy,
   /** Who made the latest change, or created it when nobody has changed it since. */
   updatedBy: CreatedBy,
@@ -222,6 +238,23 @@ export const summaryOf = (run: Run): RunSummary => ({
   error: run.error,
 });
 
+/** How deep a run of a bot or a workflow is, which an automation started without a thread of its own. */
+export const RunDepth = Schema.Struct({
+  runId: Schema.String,
+  depth: Depth,
+  recordedAt: Schema.Number,
+});
+export type RunDepth = typeof RunDepth.Type;
+
+/** When events last started an automation's runs, kept for an hour. */
+export const Starts = Schema.Struct({
+  automationId: Schema.String,
+  times: Schema.Array(Schema.Number),
+});
+export type Starts = typeof Starts.Type;
+
 export const RUNS_KEPT = 100;
+export const EVENT_RUNS_PER_HOUR = 10;
+export const MOST_EVENT_RUNS_PER_HOUR = 100;
 export const THREAD_DEPTHS_KEPT = 1000;
 export const DEFAULT_GRACE_MINUTES = 10;

@@ -17,8 +17,11 @@ import {
   type CreatedBy,
   type ModelSelection,
   Run,
+  RunDepth,
   RunId,
   RUNS_KEPT,
+  Starts,
+  EVENT_RUNS_PER_HOUR,
   StoredTrigger,
   summaryOf,
   THREAD_DEPTHS_KEPT,
@@ -33,6 +36,8 @@ import * as Trigger from "./trigger.ts";
 
 export const Automations = Collection.make("automations", { schema: Automation, key: "id" });
 export const ThreadDepths = Collection.make("threads", { schema: ThreadDepth, key: "threadId" });
+export const RunDepths = Collection.make("runDepths", { schema: RunDepth, key: "runId" });
+export const StartTimes = Collection.make("starts", { schema: Starts, key: "automationId" });
 export const Runs = Collection.make("runs", {
   schema: Run,
   key: "id",
@@ -80,6 +85,17 @@ export interface Threads {
     automation: Automation,
     started: Started,
   ) => Effect.Effect<"succeeded" | "waiting", RunFailed>;
+  /** The threads and runs behind what `trace` looks for, and those that may still turn out to be. */
+  readonly origin: (trace: Trigger.Trace) => Effect.Effect<Origin>;
+}
+
+export interface Actors {
+  readonly threads: ReadonlyArray<string>;
+  readonly runs: ReadonlyArray<string>;
+}
+
+export interface Origin extends Actors {
+  readonly unsettled: Actors | null;
 }
 
 /** How a command action reaches its command: through Calls in the extension, through a fake in tests. */
@@ -107,6 +123,7 @@ export interface Settings {
   readonly workspace: typeof Workspace.Type;
   readonly threadMode: ThreadMode;
   readonly missedGraceMinutes: number;
+  readonly eventRunsPerHour?: number | undefined;
 }
 
 /** Who asks for a run by hand, and whether they may run an automation that is off. */
@@ -116,6 +133,11 @@ interface ByHand {
 }
 
 const MAX_SLEEP_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+/** How often a run whose cause may still be stored looks for it again. */
+const TRACE_AGAIN_MS = 5_000;
+/** A tool call can go on for hours; past this its event starts, and only the hourly limit holds a loop. */
+const TRACE_FOR_MS = 15 * 60_000;
 const STOPPED = "It stopped before its thread was made.";
 const COMMAND_STOPPED =
   "It was running its command when it stopped. A command may not be safe to run twice, so it is not run again by itself.";
@@ -128,8 +150,23 @@ const WITHDRAWN = "The automation was turned off or lost this trigger before thi
 const RAISED =
   "The automation's access was raised above the level of whoever caused this run before it started.";
 export const MAX_AUTOMATIONS = 100;
-/** How many events may wait for one automation; past it they are skipped. */
-export const MAX_WAITING = 20;
+/** How many events may wait for one automation; past it they are left out, and its history says so. */
+export const MAX_WAITING = 100;
+
+const foldedAs = (why: "loop" | "full", count: number) => {
+  const more = count === 1 ? "" : ` and ${count - 1} more`;
+  return why === "loop"
+    ? `An automation's own run caused this${more}, so it started nothing.`
+    : `${MAX_WAITING} events were already waiting, so this${more} started nothing.`;
+};
+
+/** The runs a command's result names, such as the bot run that bots.send started. */
+const runsNamed = (result: Schema.Json): ReadonlyArray<string> =>
+  result === null || typeof result !== "object"
+    ? []
+    : Object.entries(result).flatMap(([field, value]) =>
+        field === "runId" && typeof value === "string" ? [value] : runsNamed(value),
+      );
 
 const keysSorted = (_key: string, value: unknown) =>
   value !== null && typeof value === "object" && !Array.isArray(value)
@@ -246,6 +283,8 @@ export const make = Effect.fnUntraced(function* (options: {
   const automations = yield* Store.collection(Automations);
   const runs = yield* Store.collection(Runs);
   const threadDepths = yield* Store.collection(ThreadDepths);
+  const runDepths = yield* Store.collection(RunDepths);
+  const startTimes = yield* Store.collection(StartTimes);
   const scope = yield* Effect.scope;
   const lock = yield* Semaphore.make(1);
   const cache = new Map<string, Automation>();
@@ -253,7 +292,9 @@ export const make = Effect.fnUntraced(function* (options: {
   const activeTurns = new Map<string, { readonly threadId: string; readonly runId: string }>();
   const waiting: Array<Run> = [];
   const armed = yield* SubscriptionRef.make<ReadonlyArray<Trigger.Armed>>([]);
+  const eventStarts = new Map<string, ReadonlyArray<number>>();
   let timer: Fiber.Fiber<void> | undefined;
+  let hourTimer: Fiber.Fiber<void> | undefined;
 
   const kindOf = (kind: string) =>
     Effect.map(options.kinds, (all) => all.find((each) => each.descriptor.kind === kind));
@@ -341,15 +382,21 @@ export const make = Effect.fnUntraced(function* (options: {
       yield* Effect.forEach(oldest, (run) => Effect.orDie(runs.delete(run.id)), { discard: true });
     });
 
-  /** Keeps `run`, and shows it as the automation's last run unless it only says one was skipped. */
+  /** Keeps `run`, and shows it as the automation's last run unless it is not known to be one yet. */
   const record = (run: Run) =>
     Effect.gen(function* () {
       yield* putRun(run);
+      const now = yield* Clock.currentTimeMillis;
       const automation = cache.get(run.automationId);
       if (
         automation !== undefined &&
+        run.trace === undefined &&
+        !(run.status === "pending" && (active.has(run.automationId) || held(run, now))) &&
         (run.status !== "skipped" || automation.lastRun?.id === run.id) &&
-        (automation.lastRun === null || run.createdAt >= automation.lastRun.createdAt)
+        (automation.lastRun === null ||
+          automation.lastRun.id === run.id ||
+          (run.startedAt ?? run.createdAt) >=
+            (automation.lastRun.startedAt ?? automation.lastRun.createdAt))
       ) {
         yield* save({ ...automation, lastRun: summaryOf(run) });
       }
@@ -375,8 +422,31 @@ export const make = Effect.fnUntraced(function* (options: {
           error: outcome.error,
           ...(outcome.result === undefined ? {} : { result: keptData(outcome.result) }),
         });
+        if (outcome.result !== undefined) {
+          yield* keepRunDepths(runsNamed(outcome.result), current.value.depth);
+        }
       }),
     );
+
+  /** Keeps the depth of the runs a command action started in threads that are not the automation's own. */
+  const keepRunDepths = (runIds: ReadonlyArray<string>, depth: Depth) =>
+    Effect.gen(function* () {
+      if (runIds.length === 0) return;
+      const recordedAt = yield* Clock.currentTimeMillis;
+      yield* Effect.forEach(
+        runIds,
+        (runId) => Effect.orDie(runDepths.put({ runId, depth, recordedAt })),
+        { discard: true },
+      );
+      const all = yield* Effect.orDie(runDepths.query());
+      yield* Effect.forEach(
+        all
+          .toSorted((a, b) => a.recordedAt - b.recordedAt)
+          .slice(0, Math.max(0, all.length - THREAD_DEPTHS_KEPT)),
+        (each) => Effect.orDie(runDepths.delete(each.runId)),
+        { discard: true },
+      );
+    });
 
   /** Keeps the depth of a thread a run made, the deeper one when two runs used it. */
   const keepDepth = (threadId: string, depth: Depth) =>
@@ -410,6 +480,19 @@ export const make = Effect.fnUntraced(function* (options: {
       return deepest;
     });
 
+  /** The deepest of the threads and runs behind an event, or undefined when no automation is. */
+  const depthBehind = ({ threads, runs: ids }: Actors) =>
+    Effect.gen(function* () {
+      let deepest = yield* depthOf(threads);
+      for (const id of ids) {
+        const found = yield* Effect.orDie(runDepths.get(id));
+        if (found._tag === "Some" && (deepest === undefined || found.value.depth > deepest)) {
+          deepest = found.value.depth;
+        }
+      }
+      return deepest;
+    });
+
   const setThread = (runId: RunId, threadId: string) =>
     lock.withPermit(
       Effect.gen(function* () {
@@ -425,6 +508,58 @@ export const make = Effect.fnUntraced(function* (options: {
         }
       }),
     );
+
+  const inTheHour = (automationId: string, now: number) =>
+    (eventStarts.get(automationId) ?? []).filter((at) => at > now - HOUR_MS);
+
+  const countStart = (automationId: string, at: number) =>
+    Effect.suspend(() => {
+      const times = [...inTheHour(automationId, at), at];
+      eventStarts.set(automationId, times);
+      return Effect.orDie(startTimes.put({ automationId, times }));
+    });
+
+  /** When events may start the next run of `automation`, now or once the hour's oldest falls out. */
+  const freeAt = (automation: Automation, now: number) => {
+    const times = inTheHour(automation.id, now);
+    const over = times.length - (automation.eventRunsPerHour ?? EVENT_RUNS_PER_HOUR);
+    return over < 0 ? now : (times[over] ?? now) + HOUR_MS;
+  };
+
+  const held = (run: Run, now: number) => {
+    const automation = run.fromEvent === true ? cache.get(run.automationId) : undefined;
+    return automation !== undefined && freeAt(automation, now) > now;
+  };
+
+  /** Says on each automation how many events wait for its hour, and wakes when the first may start. */
+  const showWaiting = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    let next = Number.POSITIVE_INFINITY;
+    for (const automation of cache.values()) {
+      const until = freeAt(automation, now);
+      const events =
+        until > now
+          ? waiting.filter(
+              (run) =>
+                run.automationId === automation.id && run.fromEvent && run.trace === undefined,
+            ).length
+          : 0;
+      if (events > 0) next = Math.min(next, until);
+      const shown = events === 0 ? undefined : { events, until };
+      if (sameJson(shown ?? null, automation.waiting ?? null)) continue;
+      const { waiting: _before, ...rest } = automation;
+      yield* save({ ...rest, ...(shown === undefined ? {} : { waiting: shown }) });
+    }
+    if (hourTimer !== undefined) yield* Fiber.interrupt(hourTimer);
+    hourTimer =
+      next === Number.POSITIVE_INFINITY
+        ? undefined
+        : yield* Effect.sleep(next - now).pipe(
+            Effect.andThen(Effect.forkIn(lock.withPermit(drain), scope)),
+            Effect.asVoid,
+            Effect.forkIn(scope),
+          );
+  });
 
   const execute = (runId: RunId) =>
     Effect.gen(function* () {
@@ -454,6 +589,10 @@ export const make = Effect.fnUntraced(function* (options: {
             ...(action?.kind === "command" ? { command: action.command } : {}),
           };
           yield* record(run);
+          if (run.fromEvent === true) {
+            yield* countStart(automation.id, run.startedAt ?? 0);
+            yield* showWaiting;
+          }
           return { automation, run };
         }),
       );
@@ -511,28 +650,114 @@ export const make = Effect.fnUntraced(function* (options: {
       active.set(run.automationId, fiber);
     });
 
-  /** Starts the runs that wait for a slot, oldest first, while fewer than the most run. Holds the lock. */
+  /**
+   * Starts the runs that wait for a slot, oldest first, while fewer than the most run. One whose
+   * cause is still looked for, or whose hour is full, stays where it is. Holds the lock.
+   */
   const drain: Effect.Effect<void> = Effect.gen(function* () {
     const most = yield* options.maxRunning;
+    const now = yield* Clock.currentTimeMillis;
     while (active.size < most) {
-      const at = waiting.findIndex((run) => !active.has(run.automationId));
+      const at = waiting.findIndex(
+        (run) => !active.has(run.automationId) && run.trace === undefined && !held(run, now),
+      );
       const [next] = at === -1 ? [] : waiting.splice(at, 1);
-      if (next === undefined) return;
+      if (next === undefined) break;
       if (cache.has(next.automationId)) yield* launch(next);
     }
+    yield* showWaiting;
   });
 
-  const busy = (automationId: string) =>
-    active.has(automationId) || waiting.some((run) => run.automationId === automationId);
+  const inLine = (automationId: string) =>
+    waiting.filter((run) => run.automationId === automationId).length;
+
+  /** Records an event that starts nothing, as one row with the last ones like it. Holds the lock. */
+  const fold = (run: Run, why: "loop" | "full") =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const ended = (yield* Effect.orDie(runs.query({ automationId: run.automationId })))
+        .filter((each) => each.id !== run.id && each.status !== "pending")
+        .toSorted((a, b) => b.createdAt - a.createdAt);
+      const last = ended.find((each) => each.folded?.why === why);
+      const same = ended.some(
+        (each) =>
+          each.folded === undefined && last !== undefined && each.createdAt > last.createdAt,
+      )
+        ? undefined
+        : last;
+      if (same !== undefined) yield* Effect.orDie(runs.delete(same.id));
+      const count = (same?.folded?.count ?? 0) + 1;
+      const { trace: _trace, ...rest } = run;
+      const kept: Run = {
+        ...rest,
+        status: "skipped",
+        finishedAt: now,
+        error: foldedAs(why, count),
+        folded: { why, count },
+      };
+      yield* record(kept);
+      const automation = cache.get(run.automationId);
+      if (automation !== undefined) yield* save({ ...automation, leftOutAt: now });
+      yield* Effect.logDebug(`Left out an event of ${run.automationId}: ${kept.error}`);
+      return kept;
+    });
+
+  /** Finds who caused `run`, waiting while a tool call that may have is still going, then lets it start. */
+  const settle = (run: Run, trace: Trigger.Trace): Effect.Effect<void> =>
+    Effect.gen(function* () {
+      if (!waiting.some((each) => each.id === run.id)) return;
+      const { unsettled, ...behind } = yield* options.threads.origin(trace);
+      const depth = yield* depthBehind(behind);
+      if (
+        depth === undefined &&
+        unsettled !== null &&
+        (yield* Clock.currentTimeMillis) < run.createdAt + TRACE_FOR_MS &&
+        (yield* depthBehind(unsettled)) !== undefined
+      ) {
+        yield* Effect.logDebug(`Still looking for what caused ${run.cause ?? run.id}`);
+        yield* Effect.sleep(TRACE_AGAIN_MS);
+        return yield* settle(run, trace);
+      }
+      yield* lock.withPermit(
+        Effect.gen(function* () {
+          const at = waiting.findIndex((each) => each.id === run.id);
+          const current = waiting[at];
+          if (current === undefined) return;
+          if (depth === 1) {
+            waiting.splice(at, 1);
+            yield* fold({ ...current, depth: 1 }, "loop");
+          } else {
+            const { trace: _trace, ...rest } = current;
+            const known: Run = { ...rest, ...(depth === undefined ? {} : { depth: 1 }) };
+            waiting[at] = known;
+            yield* record(known);
+          }
+          yield* drain;
+        }),
+      );
+    });
+
+  /** Puts `run` in line. Holds the lock. */
+  const queue = (run: Run) =>
+    Effect.suspend(() => {
+      waiting.push(run);
+      return run.trace === undefined
+        ? Effect.void
+        : Effect.asVoid(Effect.forkIn(settle(run, run.trace), scope));
+    });
+
+  /** Whether a run of it is going or about to; one that waits for its hour or its cause is neither. */
+  const busy = (automationId: string, now: number) =>
+    active.has(automationId) ||
+    waiting.some(
+      (run) => run.automationId === automationId && run.trace === undefined && !held(run, now),
+    );
 
   /** Whether the automation already has a run for this event of this trigger. */
   const alreadyRan = (automation: Automation, triggerId: string, eventKey: string) =>
     Effect.map(Effect.orDie(runs.query({ automationId: automation.id })), (all) =>
       all.some((run) => run.triggerId === triggerId && run.eventKey === eventKey),
     );
-
-  const hasRoom = (automationId: string) =>
-    waiting.filter((run) => run.automationId === automationId).length < MAX_WAITING;
 
   /**
    * Fires one trigger of `automation`: a run, which waits its turn when each event counts, or a
@@ -544,16 +769,28 @@ export const make = Effect.fnUntraced(function* (options: {
     firing: {
       readonly scheduledFor?: number | undefined;
       readonly retryOf?: RunId | undefined;
-    } & Pick<Trigger.Firing, "eventKey" | "cause" | "each" | "missedAt" | "data" | "level">,
+      readonly fromEvent?: true;
+    } & Pick<
+      Trigger.Firing,
+      "eventKey" | "cause" | "each" | "missedAt" | "data" | "level" | "trace"
+    >,
     depth: Depth = 0,
   ) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
+      const traceable =
+        firing.trace !== undefined &&
+        (yield* Effect.all([
+          Effect.orDie(threadDepths.query()),
+          Effect.orDie(runDepths.query()),
+        ])).some((known) => known.length > 0);
       const missed =
         firing.missedAt !== undefined &&
         now - firing.missedAt > automation.missedGraceMinutes * 60_000;
-      const skipped =
-        !missed && busy(automation.id) && !(firing.each === true && hasRoom(automation.id));
+      const mayWait =
+        firing.each === true ||
+        (firing.fromEvent === true && !active.has(automation.id) && freeAt(automation, now) > now);
+      const skipped = !missed && busy(automation.id, now) && !mayWait;
       const over = missed || skipped;
       const run: Run = {
         id: newRunId(),
@@ -569,6 +806,8 @@ export const make = Effect.fnUntraced(function* (options: {
         error: missed ? MISSED : skipped ? BUSY : null,
         eventKey: firing.eventKey ?? null,
         ...(firing.cause === undefined ? {} : { cause: firing.cause }),
+        ...(firing.fromEvent === undefined ? {} : { fromEvent: true }),
+        ...(firing.trace === undefined || over || !traceable ? {} : { trace: firing.trace }),
         ...(firing.retryOf === undefined ? {} : { retryOf: firing.retryOf }),
         depth,
         ...(firing.data === undefined ? {} : { data: keptData(firing.data) }),
@@ -577,9 +816,10 @@ export const make = Effect.fnUntraced(function* (options: {
           ? { configDigest: executionConfigDigest(automation, trigger.id) }
           : {}),
       };
+      if (!over && mayWait && inLine(automation.id) >= MAX_WAITING) return yield* fold(run, "full");
       yield* record(run);
       if (!over) {
-        waiting.push(run);
+        yield* queue(run);
         yield* drain;
       }
       return run;
@@ -639,6 +879,9 @@ export const make = Effect.fnUntraced(function* (options: {
       for (const automation of yield* Effect.orDie(automations.query())) {
         cache.set(automation.id, automation);
       }
+      for (const { automationId, times } of yield* Effect.orDie(startTimes.query())) {
+        eventStarts.set(automationId, times);
+      }
       yield* refreshArmed;
       const now = yield* Clock.currentTimeMillis;
       for (const run of yield* Effect.orDie(runs.query({ status: "running" }))) {
@@ -665,7 +908,7 @@ export const make = Effect.fnUntraced(function* (options: {
         } else if (refused !== undefined) {
           yield* record({ ...run, status: "skipped", finishedAt: now, error: refused });
         } else {
-          waiting.push(run);
+          yield* queue(run);
         }
       }
       yield* drain;
@@ -729,7 +972,9 @@ export const make = Effect.fnUntraced(function* (options: {
           return;
         }
         const depth = yield* firingDepth(firing);
-        if (depth !== undefined) yield* fireLocked(automation, trigger, firing, depth);
+        if (depth !== undefined) {
+          yield* fireLocked(automation, trigger, { ...firing, fromEvent: true }, depth);
+        }
       }),
     );
 
@@ -982,6 +1227,7 @@ export const make = Effect.fnUntraced(function* (options: {
             waiting.splice(i, 1);
             yield* record({ ...pendingRun, status: "skipped", finishedAt: now, error });
           }
+          yield* drain;
           if (removedTriggers.length > 0 && options.afterTriggersRemoved !== undefined) {
             yield* options.afterTriggersRemoved(before.id, removedTriggers);
           }
@@ -1000,7 +1246,12 @@ export const make = Effect.fnUntraced(function* (options: {
             yield* Effect.orDie(runs.delete(run.id));
           }
           yield* Effect.orDie(automations.delete(id));
+          yield* Effect.orDie(startTimes.delete(id));
+          eventStarts.delete(id);
           cache.delete(id);
+          for (let i = waiting.length - 1; i >= 0; i--) {
+            if (waiting[i]!.automationId === id) waiting.splice(i, 1);
+          }
           yield* refreshArmed;
           if (before.triggers.length > 0 && options.afterTriggersRemoved !== undefined) {
             yield* options.afterTriggersRemoved(id, before.triggers);

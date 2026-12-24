@@ -335,7 +335,7 @@ export const make = Effect.fnUntraced(function* (options: {
         const { events, since, seen } = fresh(current, answer);
         const lastSeen = current.readAt ?? current.since;
         const away = now - lastSeen > AWAY_MS;
-        for (const { eventKey, cause, data, at } of events) {
+        for (const { eventKey, cause, data, at, trace } of events) {
           yield* fire({
             automationId: current.automationId,
             triggerId: current.trigger.id,
@@ -343,6 +343,7 @@ export const make = Effect.fnUntraced(function* (options: {
             cause,
             data,
             each: true,
+            trace,
             expectedTrigger: current.trigger,
             ...(away ? { missedAt: Math.max(at, lastSeen) } : {}),
           });

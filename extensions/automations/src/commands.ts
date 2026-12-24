@@ -13,7 +13,9 @@ import {
   Automation,
   AutomationId,
   DEFAULT_GRACE_MINUTES,
+  EVENT_RUNS_PER_HOUR,
   ModelSelection,
+  MOST_EVENT_RUNS_PER_HOUR,
   Run,
   RunId,
   ThreadMode,
@@ -35,6 +37,11 @@ const Name = Schema.String.check(
 const Grace = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 10_080 })).annotate({
   description: `How late a missed run may still start. Default ${DEFAULT_GRACE_MINUTES}.`,
 });
+const EventRuns = Schema.Int.check(
+  Schema.isBetween({ minimum: 1, maximum: MOST_EVENT_RUNS_PER_HOUR }),
+).annotate({
+  description: `Most runs events start in any hour. Default ${EVENT_RUNS_PER_HOUR}; only a person sets more.`,
+});
 const Machine = Schema.String.annotate({
   description: "Leave out: this machine, the only one for now.",
 });
@@ -55,6 +62,7 @@ const settingsFields = {
     description: "new: a thread per run (default); continue: one thread for every run.",
   }),
   missedGraceMinutes: Grace,
+  eventRunsPerHour: EventRuns,
   enabled: Schema.Boolean,
   machine: Machine,
 };
@@ -73,6 +81,7 @@ const Create = Command.make("automations.create", {
     workspace: Schema.optional(settingsFields.workspace),
     threadMode: Schema.optional(settingsFields.threadMode),
     missedGraceMinutes: Schema.optional(Grace),
+    eventRunsPerHour: Schema.optional(EventRuns),
     enabled: Schema.optional(Schema.Boolean),
     machine: Schema.optional(Machine),
   }),
@@ -96,6 +105,7 @@ const Update = Command.make("automations.update", {
     workspace: Schema.optionalKey(settingsFields.workspace),
     threadMode: Schema.optionalKey(settingsFields.threadMode),
     missedGraceMinutes: Schema.optionalKey(Grace),
+    eventRunsPerHour: Schema.optionalKey(EventRuns),
     enabled: Schema.optionalKey(Schema.Boolean),
   }),
   output: One,
@@ -244,6 +254,16 @@ const isPerson = (caller: Caller) =>
 
 const isAgent = (caller: Caller) => caller.who === "agent";
 
+/** An agent may lower how many runs events start, and only a person takes it past the default. */
+const mayStartRuns = (caller: Caller, wanted: number | undefined, before = EVENT_RUNS_PER_HOUR) =>
+  (isAgent(caller) || caller.thread !== undefined) &&
+  wanted !== undefined &&
+  wanted > Math.max(EVENT_RUNS_PER_HOUR, before)
+    ? refuse(
+        `Only a person lets events start more than ${EVENT_RUNS_PER_HOUR} runs an hour. Leave eventRunsPerHour out, or ask for it to be raised in the automation's settings.`,
+      )
+    : Effect.void;
+
 const byOf = (caller: Caller) => ({
   who: caller.who ?? "person",
   ...(caller.thread === undefined ? {} : { thread: caller.thread }),
@@ -346,6 +366,7 @@ export const register = Effect.fnUntraced(function* (options: {
       yield* within(caller, input.accessMode, "This automation");
       yield* onThisMachine(input.machine);
       yield* freshContext(input.threadMode);
+      yield* mayStartRuns(caller, input.eventRunsPerHour);
       const settings = {
         prompt: input.prompt ?? "",
         accessMode: input.accessMode,
@@ -366,6 +387,9 @@ export const register = Effect.fnUntraced(function* (options: {
             workspace: input.workspace ?? "worktree",
             threadMode: input.threadMode ?? "new",
             missedGraceMinutes: input.missedGraceMinutes ?? DEFAULT_GRACE_MINUTES,
+            ...(input.eventRunsPerHour === undefined
+              ? {}
+              : { eventRunsPerHour: input.eventRunsPerHour }),
           },
           byOf(caller),
         )
@@ -384,6 +408,7 @@ export const register = Effect.fnUntraced(function* (options: {
         byAgent: isAgent(caller) || CommandAction.byAgent(before),
       });
       yield* freshContext(change.threadMode);
+      yield* mayStartRuns(caller, change.eventRunsPerHour, before.eventRunsPerHour);
       yield* projectExists(change.projectId);
       const automation = yield* (yield* engine)
         .update(automationId, change, byOf(caller), caller.level)
@@ -457,9 +482,14 @@ export const register = Effect.fnUntraced(function* (options: {
       const kinds = yield* Effect.forEach(
         yield* options.kinds,
         ({ descriptor, implementation }) =>
-          implementation.connected === undefined
-            ? Effect.succeed(descriptor)
-            : Effect.map(implementation.connected, (connected) => ({ ...descriptor, connected })),
+          Effect.map(
+            implementation.connected ?? Effect.succeed(undefined),
+            (connected): typeof Trigger.Listed.Type => ({
+              ...descriptor,
+              ...(implementation.follow === undefined ? {} : { events: true }),
+              ...(connected === undefined ? {} : { connected }),
+            }),
+          ),
         { concurrency: "unbounded" },
       );
       return { kinds };

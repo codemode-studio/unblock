@@ -106,6 +106,9 @@ const Remove = Command.make("bots.remove", {
   output: Schema.Struct({ removed: Schema.Boolean }),
 });
 
+/** The most runs an hour from events that an agent may give a routine, as in automations. */
+const EVENT_RUNS_PER_HOUR = 10;
+
 const AddRoutine = Command.make("bots.addRoutine", {
   title: "Add a routine to a bot",
   description:
@@ -123,6 +126,11 @@ const AddRoutine = Command.make("bots.addRoutine", {
     enabled: Schema.optional(Schema.Boolean),
     missedGraceMinutes: Schema.optional(
       Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 7 * 24 * 60 })),
+    ),
+    eventRunsPerHour: Schema.optional(
+      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 })).annotate({
+        description: `Most runs events start in any hour. Default ${EVENT_RUNS_PER_HOUR}; only a person sets more.`,
+      }),
     ),
   }),
   output: Schema.Struct({
@@ -491,6 +499,11 @@ export const register = Effect.fnUntraced(function* (options: {
       const bot = yield* resolveBot(ready, input.bot, caller);
       yield* within(caller, bot.accessMode, `Adding a routine to ${bot.name}, which`);
       yield* ownBotOnly(ready, caller, bot, notItsThread("add routines to", bot));
+      if (caller.who === "agent" && (input.eventRunsPerHour ?? 0) > EVENT_RUNS_PER_HOUR) {
+        return yield* refuse(
+          `Only a person lets events start more than ${EVENT_RUNS_PER_HOUR} runs an hour.`,
+        );
+      }
       return yield* ready
         .addRoutine({
           botId: bot.id,
@@ -500,6 +513,7 @@ export const register = Effect.fnUntraced(function* (options: {
           projectId: input.projectId,
           enabled: input.enabled,
           missedGraceMinutes: input.missedGraceMinutes,
+          eventRunsPerHour: input.eventRunsPerHour,
         })
         .pipe(Effect.mapError(explain));
     }),
@@ -590,6 +604,7 @@ export const register = Effect.fnUntraced(function* (options: {
           accessMode,
           workspace: input.workspace,
           text: input.text,
+          startedBy: caller.thread,
         })
         .pipe(Effect.mapError(explain));
       return { botId: bot.id, ...started };

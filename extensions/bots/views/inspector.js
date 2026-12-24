@@ -4,7 +4,9 @@ const {
   projectNames,
   startsWhen,
   triggerSymbol,
+  waitingTitle,
 } = require("./automation-triggers");
+const { isRunning } = require("./automation-runs");
 const {
   accessLevels,
   anchored,
@@ -304,9 +306,9 @@ module.exports = function createBotInspector({
         ? item.lastRun.error || "Last run failed"
         : needsYou
           ? "Needs you"
-          : ["pending", "running"].includes(item.lastRun?.status)
+          : isRunning(item)
             ? "Running"
-            : summarize(item);
+            : (waitingTitle(item) ?? summarize(item));
       routineRows.push(
         row(
           {

@@ -281,6 +281,7 @@ const makeThreads = (calls: Calls.Calls["Service"]): Engine.Threads => {
             accessMode: input.accessMode,
             title: input.title,
             workspace: { type: input.workspace },
+            ...(input.startedBy === undefined ? {} : { startedBy: input.startedBy }),
           },
           Created,
         );
@@ -306,6 +307,9 @@ const makeThreads = (calls: Calls.Calls["Service"]): Engine.Threads => {
           ...(input.missedGraceMinutes === undefined
             ? {}
             : { missedGraceMinutes: input.missedGraceMinutes }),
+          ...(input.eventRunsPerHour === undefined
+            ? {}
+            : { eventRunsPerHour: input.eventRunsPerHour }),
           action: {
             kind: "command",
             command: input.command,

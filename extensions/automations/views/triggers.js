@@ -37,6 +37,9 @@ const GRACE = [
   { minutes: 10080, title: "Run once if under 7d" },
 ];
 
+const EVENT_RUNS = 10;
+const LIMITS = [1, 5, 10, 25, 50, 100];
+
 const MODES = [
   { key: "fixed", title: "Fixed time" },
   { key: "interval", title: "Interval" },
@@ -59,6 +62,12 @@ function graceTitle(minutes) {
     "Run once if under " + duration(minutes)
   );
 }
+
+const limitTitle = (runs = EVENT_RUNS) => (runs === 1 ? "1 run an hour" : runs + " runs an hour");
+
+/** Why the automation's events are not starting, or nothing while they are. */
+const waitingTitle = ({ waiting, eventRunsPerHour: runs = EVENT_RUNS }) =>
+  waiting && "Waiting: " + runs + (runs === 1 ? " run" : " runs") + " this hour";
 
 function until(time, now) {
   const minutes = Math.ceil((time - now) / 60000);
@@ -401,6 +410,19 @@ const graceMenu = ({ key, anchor, minutes, onSelect, onDismiss }) =>
     title: "Missed while off",
     options: GRACE.map((each) => ({ value: each.minutes, title: each.title })),
     value: minutes,
+    onSelect,
+    onDismiss,
+  });
+
+const limitMenu = ({ key, anchor, runs = EVENT_RUNS, onSelect, onDismiss }) =>
+  choiceMenu({
+    key,
+    anchor,
+    title: "Limit for events",
+    options: [...new Set([...LIMITS, runs])]
+      .toSorted((a, b) => a - b)
+      .map((value) => ({ value, title: limitTitle(value) })),
+    value: runs,
     onSelect,
     onDismiss,
   });
@@ -1274,6 +1296,8 @@ function createTriggerEditor({
     changed: () =>
       removed || drafts.some((draft) => draft.added || Object.keys(draft.edits).length > 0),
     count: () => drafts.length,
+    /** Whether events fire any of them, so the hourly limit applies. */
+    followEvents: () => drafts.some(({ stored }) => descriptorOf(stored.kind)?.events),
     closeMenus: () => {
       adding = false;
       source = null;
@@ -1300,9 +1324,12 @@ module.exports = {
   graceMenu,
   graceTitle,
   group,
+  limitMenu,
+  limitTitle,
   projectNames,
   sourceSymbol,
   startsWhen,
   triggerSymbol,
   until,
+  waitingTitle,
 };

@@ -270,6 +270,42 @@ export async function checkGitHubTriggers({
     assert.equal(runs.length, 1);
     passed("The label it waits for fired it once on GitHub’s events, and only the new one");
 
+    const labels = async (turn, itemId) => {
+      const tool = { turn, itemId, command: "gh pr edit --add-label e2e" };
+      await run("scripted.tool", { ...tool, completed: false });
+      github.label(pull, "e2e");
+      const output = "https://github.com/donnes/vorea/pull/" + pull.number;
+      await run("scripted.tool", { ...tool, output, completed: true });
+    };
+    const looked = (name) => watch(name, { kind: "github.releasePublished" });
+    await run("automations.run", { automationId: id });
+    const first = await nextTurn();
+    await labels(first.turn, "first-label");
+    await finish(first, "first", "Labeled it again.");
+    await looked("Release notes");
+    const second = await nextTurn();
+    assert.equal((await run("automations.runs", { automationId: id })).runs[0].depth, 1);
+    await labels(second.turn, "second-label");
+    await finish(second, "second", "And again.");
+    await looked("Release checks");
+    await wait({ text: "An automation's own run caused this, so it started nothing." });
+    await capture("automation-loop-stopped");
+    passed("A label its own runs kept adding started one run more and then stopped, saying why");
+
+    await tap("automation-tab-settings");
+    await tap("automation-limit");
+    await tap("automation-limit-menu-1");
+    await tap("automation-save");
+    await wait({ key: "automation-limit", text: "1 run an hour" });
+    await capture("automation-limit");
+    github.label(pull, "e2e", "a-collaborator");
+    await looked("Release mail");
+    await wait({ key: id, text: "Waiting: 1 run this hour" });
+    await tap("automation-tab-runs");
+    await wait({ text: "Waiting: 1 run this hour · #" + pull.number + " labeled e2e" });
+    await capture("automation-waiting");
+    passed("An event past the hour’s limit waited and the row said why");
+
     await tap("automation-new");
     await tap("automation-template-review-pull-requests");
     await wait({ key: "automation-field-select-0-repository", text: "Choose a repository" });

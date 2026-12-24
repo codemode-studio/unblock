@@ -66,7 +66,10 @@ const fakeThreads = (finishAtOnce = false) =>
     const gone = new Set<string>();
     const resumed: Array<string> = [];
     let count = 0;
+    const caused = new Map<string, Engine.Origin>();
     const threads: Engine.Threads = {
+      origin: ({ url = "" }) =>
+        Effect.sync(() => caused.get(url) ?? { threads: [], runs: [], unsettled: null }),
       start: (_automation, run, text, created) =>
         Effect.gen(function* () {
           const threadId = `thread-${++count}`;
@@ -101,7 +104,7 @@ const fakeThreads = (finishAtOnce = false) =>
         yield* Deferred.done(done, Exit.succeed(how));
         yield* settle;
       });
-    return { threads, started, end, gone, resumed, count: () => count };
+    return { threads, caused, started, end, gone, resumed, count: () => count };
   });
 
 /** Commands that return what the test gives them, each call in `called`, held until the test ends it. */
@@ -355,6 +358,70 @@ describe("automations", () => {
         "#4 opened missed",
         "#5 opened skipped",
       ],
+    });
+  });
+
+  it("starts at most the hour's number of runs from events, the rest as it frees up, beside a schedule and runs by hand, and folds what more can't wait", async () => {
+    const result = await test(
+      Effect.gen(function* () {
+        const fake = yield* fakeThreads(true);
+        const { engine } = yield* engineOn(memoryStorage(), fake.threads);
+        const automation = yield* engine.create(
+          settings({
+            eventRunsPerHour: 2,
+            triggers: [
+              { kind: 'hooks.odd"><x', id: "event" },
+              { kind: "schedule", everyMinutes: 30 },
+            ],
+          }),
+          { who: "person" },
+        );
+        for (let key = 0; key < 105; key++) {
+          yield* engine.fire({
+            automationId: automation.id,
+            triggerId: "event",
+            each: key !== 2,
+            eventKey: String(key),
+            cause: String(key),
+          });
+          yield* TestClock.adjust(1);
+          yield* settle;
+        }
+        const started = Effect.map(engine.runs(automation.id, 1000), (runs) =>
+          runs
+            .filter((run) => run.startedAt !== null)
+            .map((run) => run.cause ?? run.triggerKind)
+            .toReversed(),
+        );
+        const atOnce = yield* started;
+        const { waiting } = yield* engine.get(automation.id);
+        yield* engine.runNow(automation.id);
+        yield* TestClock.adjust(HOUR - 106);
+        yield* settle;
+        const inTheHour = (yield* started).filter((cause) => /^\d/.test(cause));
+        const others = (yield* started).filter((cause) => !/^\d/.test(cause));
+        yield* TestClock.adjust(2);
+        yield* settle;
+        return {
+          atOnce,
+          waiting,
+          inTheHour,
+          others,
+          afterIt: (yield* started).filter((cause) => /^\d/.test(cause)),
+          folded: (yield* engine.runs(automation.id, 1000))
+            .filter((run) => run.folded !== undefined)
+            .map((run) => run.error),
+        };
+      }),
+    );
+
+    expect(result).toEqual({
+      atOnce: ["0", "1"],
+      waiting: { events: 100, until: HOUR },
+      inTheHour: ["0", "1"],
+      others: ["manual", "schedule"],
+      afterIt: ["0", "1", "2", "3"],
+      folded: ["100 events were already waiting, so this and 2 more started nothing."],
     });
   });
 

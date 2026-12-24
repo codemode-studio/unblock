@@ -11,13 +11,16 @@ const {
   graceMenu,
   graceTitle,
   group,
+  limitMenu,
+  limitTitle,
   projectNames,
   sourceSymbol,
   startsWhen,
   triggerSymbol,
   until,
+  waitingTitle,
 } = require("./automation-triggers");
-const { createRunHistory, stateOf } = require("./automation-runs");
+const { createRunHistory, historyChanged, isRunning, stateOf } = require("./automation-runs");
 const { categories, templates } = require("./automation-templates");
 const {
   accessLevels,
@@ -77,15 +80,23 @@ const botOf = (automation) => {
   const action = commandOf(automation);
   return action?.command.startsWith("bots.") ? action.input.bot : undefined;
 };
-const running = (automation) => ["pending", "running"].includes(automation.lastRun?.status);
 
 const dirty = (entry) => Object.keys(entry.edits).length > 0 || entry.triggers.changed();
 
 const statusText = (content, color = "text-weaker") =>
   label(content, "count", { color, truncate: true, minW: 0 });
 
+const dotted = (color, content) =>
+  row({ align: "center", gap: 6, minW: 0 }, [
+    box({ w: 6, h: 6, radius: 3, shrink: false, fill: color }),
+    statusText(content, "text-weak"),
+  ]);
+
 function statusLine(automation, on, now) {
   if (!on) return statusText("Off");
+  if (automation.waiting && !isRunning(automation)) {
+    return dotted("status-warning", waitingTitle(automation));
+  }
   const run = automation.lastRun;
   if (!run) {
     return statusText(automation.nextRunAt ? "Next run " + until(automation.nextRunAt, now) : "No runs yet"); // prettier-ignore
@@ -93,10 +104,7 @@ function statusLine(automation, on, now) {
   const state = stateOf(run);
   const active = run.status === "pending" || run.status === "running";
   const age = ago(run.finishedAt ?? run.createdAt).replace(/^J/, "j");
-  return row({ align: "center", gap: 6, minW: 0 }, [
-    box({ w: 6, h: 6, radius: 3, shrink: false, fill: state.color }),
-    statusText(active ? state.title : (state.past ?? state.title) + " " + age, "text-weak"),
-  ]);
+  return dotted(state.color, active ? state.title : (state.past ?? state.title) + " " + age);
 }
 
 const symbolTile = (symbol, color = "icon-strong") =>
@@ -271,7 +279,7 @@ module.exports = function createPage({
       open.triggers.set(automation.triggers);
     }
     if (open && before?.prompt !== automation.prompt) open.version = ++formVersion;
-    if (automation.id === selectedId && !same(before?.lastRun, automation.lastRun)) {
+    if (automation.id === selectedId && historyChanged(before, automation)) {
       history.follow(automation.id);
     }
   }
@@ -940,6 +948,9 @@ module.exports = function createPage({
         : null,
       thread ? setting("thread", "comment", "Thread", titleOf(THREADS, values.threadMode)) : null,
       setting("grace", "revert", "Missed while off", graceTitle(values.missedGraceMinutes)),
+      entry.triggers.followEvents()
+        ? setting("limit", "usage", "Limit for events", limitTitle(values.eventRunsPerHour))
+        : null,
     ]);
   }
 
@@ -970,6 +981,9 @@ module.exports = function createPage({
         options: THREADS,
         value: values.threadMode,
       });
+    }
+    if (openMenu === "limit") {
+      return limitMenu({ ...common("limit", "eventRunsPerHour"), runs: values.eventRunsPerHour });
     }
     return openMenu === "grace"
       ? graceMenu({ ...common("grace", "missedGraceMinutes"), minutes: values.missedGraceMinutes })
@@ -1112,7 +1126,7 @@ module.exports = function createPage({
           title: "Run now",
           symbol: "play",
           tooltip: false,
-          disabled: !ctx.connected || !!starting || running(automation),
+          disabled: !ctx.connected || !!starting || isRunning(automation),
           onPress: () => runNow(automation),
         }),
         iconButton({
@@ -1171,6 +1185,7 @@ module.exports = function createPage({
                   now: Date.now(),
                   connected: ctx.connected,
                   kinds,
+                  waiting: waitingTitle(automation),
                   memo: chrome.memo,
                 }),
               ]

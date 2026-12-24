@@ -16,6 +16,13 @@ const STATES = {
 };
 
 const stateOf = (run) => STATES[run.status] ?? STATES.pending;
+/** Whether a run of it is going or about to, and not only waiting for its hour. */
+const isRunning = (automation) =>
+  automation?.lastRun?.status === "running" ||
+  (automation?.lastRun?.status === "pending" && !automation.waiting);
+const historyOf = ({ lastRun, waiting, leftOutAt } = {}) =>
+  JSON.stringify([lastRun, waiting, leftOutAt]);
+const historyChanged = (before, now) => historyOf(before) !== historyOf(now);
 const over = new Set(["failed", "missed", "skipped"]);
 
 function took(run) {
@@ -86,8 +93,14 @@ function createRunHistory({ prefix, invoke, openThread, working }) {
     retry = { runId: run.id, key: invoke("automations.retry", { automationId, runId: run.id }) };
   }
 
-  function runRow(run, index, { now, connected, kinds, everyCause }) {
+  function runRow(run, index, { now, connected, kinds, everyCause, waiting }) {
     const state = stateOf(run);
+    const held =
+      run.status !== "pending"
+        ? undefined
+        : run.trace
+          ? "Checking what caused it"
+          : run.fromEvent && waiting;
     const cause = everyCause || run.triggerKind !== "schedule" ? causeOf(run, kinds) : null;
     const again = over.has(run.status);
     const open = run.threadId ? () => openThread(run.threadId) : undefined;
@@ -114,7 +127,7 @@ function createRunHistory({ prefix, invoke, openThread, working }) {
         },
         [
           box({ ...(run.error ? { h: "full", pt: 1 } : {}), shrink: false }, [
-            icon(state.symbol, state.color, 14),
+            icon(held ? "clock" : state.symbol, held ? "icon-weak" : state.color, 14),
           ]),
           col({ grow: 1, minW: 0, gap: 2 }, [
             row({ w: "full", gap: 10, align: "center" }, [
@@ -123,7 +136,9 @@ function createRunHistory({ prefix, invoke, openThread, working }) {
                 shrink: false,
               }),
               label(
-                [state.title, cause, run.retryOf && "run again"].filter(Boolean).join(" · "),
+                [held || state.title, cause, run.retryOf && "run again"]
+                  .filter(Boolean)
+                  .join(" · "),
                 "meta",
                 {
                   minW: 0,
@@ -172,6 +187,7 @@ function createRunHistory({ prefix, invoke, openThread, working }) {
     const shared = [
       Math.floor(state.now / 60000),
       state.connected,
+      state.waiting,
       state.kinds.version(),
       retry?.runId ?? "",
     ].join();
@@ -191,6 +207,7 @@ function createRunHistory({ prefix, invoke, openThread, working }) {
                 run.threadId,
                 run.error,
                 run.finishedAt,
+                !!run.trace,
                 !!run.threadId && working(run.threadId),
               ],
               () => runRow(run, index, state),
@@ -239,4 +256,4 @@ function createRunHistory({ prefix, invoke, openThread, working }) {
   };
 }
 
-module.exports = { createRunHistory, stateOf };
+module.exports = { createRunHistory, historyChanged, isRunning, stateOf };

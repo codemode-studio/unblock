@@ -96,6 +96,8 @@ export interface Threads {
     readonly accessMode: AccessMode;
     readonly workspace: "worktree" | "folder";
     readonly text?: string | undefined;
+    /** The thread whose agent asked for it. */
+    readonly startedBy?: string | undefined;
   }) => Effect.Effect<{ readonly threadId: string; readonly runId: string | null }, Refused>;
   readonly createRoutine: (input: {
     readonly bot: Bot;
@@ -107,6 +109,7 @@ export interface Threads {
     readonly dataField?: string | undefined;
     readonly enabled: boolean;
     readonly missedGraceMinutes?: number | undefined;
+    readonly eventRunsPerHour?: number | undefined;
   }) => Effect.Effect<string, Refused>;
   readonly removeRoutine: (bot: Bot, automationId: string) => Effect.Effect<void, Refused>;
   readonly updateRoutineAccess?: (
@@ -616,6 +619,7 @@ export const make = Effect.fnUntraced(function* (options: {
       readonly projectId?: string | undefined;
       readonly enabled?: boolean | undefined;
       readonly missedGraceMinutes?: number | undefined;
+      readonly eventRunsPerHour?: number | undefined;
       readonly dataField?: string | undefined;
     }) =>
       Effect.gen(function* () {
@@ -659,6 +663,7 @@ export const make = Effect.fnUntraced(function* (options: {
               dataField: command === "bots.send" ? (input.dataField ?? "data") : undefined,
               enabled: input.enabled ?? true,
               missedGraceMinutes: input.missedGraceMinutes,
+              eventRunsPerHour: input.eventRunsPerHour,
             });
             const updated = yield* lock
               .withPermit(
@@ -1266,6 +1271,7 @@ export const make = Effect.fnUntraced(function* (options: {
       readonly accessMode?: AccessMode | undefined;
       readonly workspace?: "worktree" | "folder" | undefined;
       readonly text?: string | undefined;
+      readonly startedBy?: string | undefined;
     }) =>
       Effect.tap(
         options.threads.startCodingThread({
@@ -1276,6 +1282,7 @@ export const make = Effect.fnUntraced(function* (options: {
           accessMode: input.accessMode ?? input.bot.accessMode,
           workspace: input.workspace ?? "worktree",
           text: input.text,
+          startedBy: input.startedBy,
         }),
         (started) =>
           emit({

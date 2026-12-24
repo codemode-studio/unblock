@@ -6,9 +6,12 @@ const {
   graceMenu,
   graceTitle,
   group,
+  limitMenu,
+  limitTitle,
   projectNames,
+  waitingTitle,
 } = require("./automation-triggers");
-const { createRunHistory } = require("./automation-runs");
+const { createRunHistory, historyChanged, isRunning } = require("./automation-runs");
 const {
   button,
   col,
@@ -28,7 +31,6 @@ const {
 } = require("./view");
 
 const lost = "Connection lost. Check the routine before trying again.";
-const isGoing = (automation) => ["pending", "running"].includes(automation?.lastRun?.status);
 
 module.exports = function createRoutineModal({
   invoke,
@@ -49,6 +51,8 @@ module.exports = function createRoutineModal({
   let prompt = "";
   let grace = 360;
   let graceOpen = false;
+  let limit;
+  let limitOpen = false;
 
   let saveKey = null;
   let runKey = null;
@@ -92,7 +96,8 @@ module.exports = function createRoutineModal({
     enabled = existing?.enabled !== false;
     prompt = existing?.action?.input?.text ?? existing?.prompt ?? "";
     grace = existing?.missedGraceMinutes ?? 360;
-    graceOpen = confirming = false;
+    limit = existing?.eventRunsPerHour;
+    graceOpen = limitOpen = confirming = false;
     saveKey = runKey = deleteKey = null;
     error = null;
     kinds.load();
@@ -116,7 +121,7 @@ module.exports = function createRoutineModal({
     const before = automation;
     automation = next;
     if (enabled === before.enabled) enabled = next.enabled;
-    if (JSON.stringify(before.lastRun) !== JSON.stringify(next.lastRun)) history.follow(next.id);
+    if (historyChanged(before, next)) history.follow(next.id);
   }
 
   function hide() {
@@ -140,6 +145,7 @@ module.exports = function createRoutineModal({
       enabled,
       triggers: built.triggers,
       missedGraceMinutes: grace,
+      ...(limit === undefined ? {} : { eventRunsPerHour: limit }),
     };
     saveKey = automation
       ? invoke("automations.update", {
@@ -271,7 +277,7 @@ module.exports = function createRoutineModal({
               symbol: "play",
               compact: true,
               tooltip: false,
-              disabled: busy || !!runKey || isGoing(automation),
+              disabled: busy || !!runKey || isRunning(automation),
               onPress: () => {
                 clearError();
                 tab = "runs";
@@ -333,6 +339,18 @@ module.exports = function createRoutineModal({
             graceOpen = !graceOpen;
           },
         }),
+        triggers.followEvents()
+          ? choiceRow({
+              key: "routine-limit",
+              symbol: "usage",
+              title: "Limit for events",
+              value: limitTitle(limit),
+              disabled: busy,
+              onPress: () => {
+                limitOpen = !limitOpen;
+              },
+            })
+          : null,
       ]),
     ];
   }
@@ -401,6 +419,20 @@ module.exports = function createRoutineModal({
                 },
               })
             : null,
+          limitOpen
+            ? limitMenu({
+                key: "routine-limit-menu",
+                anchor: "routine-limit",
+                runs: limit,
+                onSelect: (runs) => {
+                  limit = runs;
+                  limitOpen = false;
+                },
+                onDismiss: () => {
+                  limitOpen = false;
+                },
+              })
+            : null,
           confirming
             ? confirmDialog({
                 key: "routine-delete-dialog",
@@ -450,6 +482,7 @@ module.exports = function createRoutineModal({
                     connected,
                     kinds,
                     everyCause: true,
+                    waiting: automation && waitingTitle(automation),
                   }),
                 ]
               : settingsBody(busy)),

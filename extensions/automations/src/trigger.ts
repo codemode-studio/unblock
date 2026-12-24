@@ -82,6 +82,8 @@ export const Listed = Schema.Struct({
   ...Descriptor.fields,
   /** False while its source has no account to read with. */
   connected: Schema.optional(Schema.Boolean),
+  /** Events fire it, so the automation's hourly limit applies. */
+  events: Schema.optional(Schema.Boolean),
 });
 
 export class Invalid extends Schema.TaggedError<Invalid>()("TriggerInvalid", {
@@ -94,6 +96,22 @@ export interface Armed {
   readonly projectId: string;
   readonly trigger: Trigger;
 }
+
+/**
+ * What an event on a code host was, so the thread that did it can be found in this machine's own
+ * records. A kind gives it only for what the account it reads with did, or may have done.
+ */
+export const Trace = Schema.Struct({
+  at: Schema.Number,
+  url: Schema.optional(Schema.String),
+  commit: Schema.optional(Schema.String),
+  pullRequest: Schema.optional(
+    Schema.Struct({ host: Schema.String, repository: Schema.String, number: Schema.Int }),
+  ),
+  /** It was done at that moment, so only a thread at work then can have done it. */
+  act: Schema.Boolean,
+});
+export type Trace = typeof Trace.Type;
 
 /** One firing of a trigger. */
 export interface Firing {
@@ -135,6 +153,11 @@ export interface Firing {
    * an automation's run's.
    */
   readonly startedByAgent?: boolean | undefined;
+  /**
+   * What to look for when the kind can't name the thread. The run waits until it is known; it
+   * takes the thread's depth as `thread` would give it, and a stopped one says so in the history.
+   */
+  readonly trace?: Trace | undefined;
   /**
    * The access level of whoever caused this, for a kind anyone can cause a firing of. Below the
    * automation's access mode it fires nothing, so nobody starts work above their own level.

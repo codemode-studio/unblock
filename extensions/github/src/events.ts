@@ -1,3 +1,4 @@
+import type { Trace } from "@unblock/extension-automations/trigger";
 import * as Provider from "@unblock/extension-source-control/provider";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -30,6 +31,8 @@ export interface Happened {
   readonly at: number;
   readonly cause: string;
   readonly data: Schema.Json;
+  /** Left out when somebody else than the account did it. */
+  readonly trace?: Trace;
 }
 
 export type Answer =
@@ -122,6 +125,7 @@ const Release = Schema.Struct({
   isDraft: Schema.Boolean,
   isPrerelease: Schema.Boolean,
   publishedAt: Schema.NullOr(Schema.String),
+  tagCommit: Schema.NullOr(Schema.Struct({ oid: Schema.String })),
   author: Actor,
 });
 
@@ -175,7 +179,7 @@ const queryFor = (watched: ReadonlyArray<Watched>, branches: ReadonlyArray<strin
     any(({ on }) => on === "issueOpened") &&
       `issues(first: 50, ${NEWEST}) { nodes { number title url createdAt author { login } } }`,
     any(({ on }) => on === "releasePublished") &&
-      `releases(first: 20, ${NEWEST}) { nodes { id tagName name url isDraft isPrerelease publishedAt author { login } } }`,
+      `releases(first: 20, ${NEWEST}) { nodes { id tagName name url isDraft isPrerelease publishedAt tagCommit { oid } author { login } } }`,
     checks("default-branch") &&
       "defaultBranchRef { name target { ... on Commit { oid committedDate statusCheckRollup { state } } } }",
     ...branches.map(
@@ -294,9 +298,29 @@ const pullRequestData = (event: string, repository: string, pull: PullRequest) =
   headSha: pull.headRefOid,
 });
 
-const FAILED = new Set(["FAILURE", "ERROR"]);
-
 const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** What the account did to a pull request, or nothing when `by` is somebody else. */
+const actOn = (
+  repository: string,
+  pull: PullRequest,
+  by: string | undefined,
+  login: string,
+  at: number,
+): { readonly trace?: Trace } =>
+  by !== undefined && sameName(by, login)
+    ? {
+        trace: {
+          act: true,
+          at,
+          url: pull.url,
+          commit: pull.headRefOid,
+          pullRequest: { host: HOST, repository, number: pull.number },
+        },
+      }
+    : {};
+
+const FAILED = new Set(["FAILURE", "ERROR"]);
 
 const checksOf = (repository: string, pulls: ReadonlyArray<typeof Checked.Type>): Answer => {
   const read = pulls.flatMap((pull) => {
@@ -314,6 +338,7 @@ const checksOf = (repository: string, pulls: ReadonlyArray<typeof Checked.Type>)
         at: Date.parse(commit.committedDate),
         cause: `#${pull.number} checks failed`,
         data: pullRequestData("check_failed", repository, pull),
+        trace: { act: false, at: Date.parse(commit.committedDate), commit: commit.oid },
       })),
     unsettled: read
       .filter((each) => !FAILED.has(state(each) ?? "") && state(each) !== "SUCCESS")
@@ -341,6 +366,7 @@ const answerOf = (
           at: Date.parse(pull.createdAt),
           cause: `#${pull.number} opened`,
           data: pullRequestData("opened", repository, pull),
+          ...actOn(repository, pull, pull.author?.login, login, Date.parse(pull.createdAt)),
         })),
       );
     case "issueOpened":
@@ -358,6 +384,9 @@ const answerOf = (
             url: issue.url,
             author: issue.author?.login ?? null,
           },
+          ...(issue.author && sameName(issue.author.login, login)
+            ? { trace: { act: true, at: Date.parse(issue.createdAt), url: issue.url } }
+            : {}),
         })),
       );
     case "pullRequestLabeled":
@@ -375,6 +404,7 @@ const answerOf = (
                 label: label.name,
                 by: actor?.login ?? null,
               },
+              ...actOn(repository, pull, actor?.login, login, Date.parse(createdAt)),
             })),
         ),
       );
@@ -397,6 +427,13 @@ const answerOf = (
                     ...pullRequestData("review_requested", repository, pull),
                     by: latest.actor?.login ?? null,
                   },
+                  ...actOn(
+                    repository,
+                    pull,
+                    latest.actor?.login,
+                    login,
+                    Date.parse(latest.createdAt),
+                  ),
                 },
               ];
         }),
@@ -423,6 +460,16 @@ const answerOf = (
                     prerelease: release.isPrerelease,
                     author: release.author?.login ?? null,
                   },
+                  ...(release.author && sameName(release.author.login, login)
+                    ? {
+                        trace: {
+                          act: true,
+                          at: Date.parse(release.publishedAt),
+                          url: release.url,
+                          ...(release.tagCommit === null ? {} : { commit: release.tagCommit.oid }),
+                        },
+                      }
+                    : {}),
                 },
               ],
         ),
@@ -439,6 +486,11 @@ const answerOf = (
             at: Date.parse(tip.committedDate ?? "") || Date.now(),
             cause: `${tip.oid.slice(0, 7)} pushed to ${watched.branch}`,
             data: { event: "push", repository, branch: watched.branch, sha: tip.oid },
+            trace: {
+              act: false,
+              at: Date.parse(tip.committedDate ?? "") || Date.now(),
+              commit: tip.oid,
+            },
           },
         ],
         unsettled: [],
@@ -463,6 +515,7 @@ const answerOf = (
                 at: Date.parse(committedDate),
                 cause: `Checks failed on ${branch.name}`,
                 data: { event: "check_failed", repository, branch: branch.name, headSha: oid },
+                trace: { act: false, at: Date.parse(committedDate), commit: oid },
               },
             ]
           : [],

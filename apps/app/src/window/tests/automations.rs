@@ -543,3 +543,62 @@ fn a_row_says_what_fired_it_and_where_unless_its_project_says_so() {
     );
     assert!(shows(&rt, "Fixing in a thread"));
 }
+
+#[test]
+fn events_have_a_limit_to_set_and_say_why_they_wait_or_started_nothing() {
+    let (mut rt, rx) = live_header();
+    let mut kinds = github_kinds(true);
+    for kind in kinds["kinds"].as_array_mut().unwrap().iter_mut().skip(2) {
+        kind["events"] = json!(true);
+    }
+    let pending = run(
+        "held",
+        json!({"status": "pending", "startedAt": null, "finishedAt": null, "fromEvent": true,
+            "triggerKind": "github.issueOpened", "cause": "#12 opened"}),
+    );
+    let issues =
+        json!([{"id": "t1", "kind": "github.issueOpened", "repository": "donnes/project"}]);
+    open_with(
+        &mut rt,
+        &rx,
+        json!([
+            automation(
+                "limited",
+                "Triage",
+                json!({"triggers": issues, "waiting": {"events": 2, "until": 1}, "lastRun": pending})
+            ),
+            automation("timed", "Nightly", json!({"createdAt": 2}))
+        ]),
+        kinds,
+    );
+    assert!(shows(&rt, "Waiting: 10 runs this hour"));
+    assert!(element(&rt, "automation-run").focusable);
+    click(&mut rt, "automation-limit");
+    click(&mut rt, "automation-limit-menu-25");
+    assert!(shows(&rt, "25 runs an hour"));
+    click(&mut rt, "automation-save");
+    assert_eq!(
+        call(&rx, "automations.update")["params"]["input"],
+        json!({"automationId": "limited", "eventRunsPerHour": 25})
+    );
+    click(&mut rt, "timed");
+    assert!(rt.find("automation-limit").is_none());
+    click(&mut rt, "limited");
+    click(&mut rt, "automation-tab-runs");
+    let mut traced = pending.clone();
+    traced["id"] = json!("traced");
+    traced["trace"] = json!({"at": 1, "act": true});
+    reply(
+        &mut rt,
+        &call(&rx, "automations.runs"),
+        json!({"runs": [pending, traced,
+            run("loop", json!({"status": "skipped", "error": "An automation's own run caused this, so it started nothing."}))]}),
+    );
+    settle(&mut rt);
+    assert!(shows(&rt, "Waiting: 10 runs this hour · #12 opened"));
+    assert!(shows(&rt, "Checking what caused it · #12 opened"));
+    assert!(shows(
+        &rt,
+        "An automation's own run caused this, so it started nothing."
+    ));
+}
