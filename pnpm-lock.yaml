@@ -378,6 +378,9 @@ importers:
       '@unblock/kernel':
         specifier: workspace:*
         version: link:../../packages/kernel
+      '@unblock/orchestration':
+        specifier: workspace:*
+        version: link:../../packages/orchestration
       '@unblock/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
@@ -412,9 +415,6 @@ importers:
       '@unblock/extension-workflows':
         specifier: workspace:*
         version: link:../../extensions/workflows
-      '@unblock/orchestration':
-        specifier: workspace:*
-        version: link:../../packages/orchestration
       '@unblock/orchestration-contracts':
         specifier: workspace:*
         version: link:../../packages/orchestration-contracts
