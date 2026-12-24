@@ -22,13 +22,6 @@ fs.mkdirSync(data);
 fs.copyFileSync(path.join(import.meta.dirname, "workload.mjs"), path.join(files, "workload.mjs"));
 
 const title = (text) => console.log(`\n=== ${text}`);
-const shell = (command) => {
-  const { stdout, stderr } = spawnSync("/bin/sh", ["-c", command], {
-    encoding: "utf8",
-    timeout: 20_000,
-  });
-  console.log(`$ ${command}\n${stdout}${stderr}`);
-};
 const section = (name, run) => {
   title(name);
   try {
@@ -47,7 +40,7 @@ const start = (prefix, { permission = false, at = data, environment = env } = {}
     "--no-warnings",
   ];
   const [program, ...args] = [...prefix, ...command, path.join(files, "workload.mjs"), at, CHILD];
-  const { status, signal, stdout, stderr, error } = spawnSync(program, args, {
+  const { pid, status, signal, stdout, stderr, error } = spawnSync(program, args, {
     cwd: files,
     env: environment,
     encoding: "utf8",
@@ -56,6 +49,7 @@ const start = (prefix, { permission = false, at = data, environment = env } = {}
   });
   return {
     ok: status === 0,
+    pid,
     status,
     signal,
     stdout: stdout?.trim(),
@@ -64,6 +58,7 @@ const start = (prefix, { permission = false, at = data, environment = env } = {}
   };
 };
 const refused = new Set();
+let additions = [];
 const named = (form) => form.split("\n")[0];
 /** The start of a command line in the profile, without the rules this macOS refuses. */
 const within = (program, at = data) =>
@@ -72,6 +67,7 @@ const within = (program, at = data) =>
       ? each
           .split(/\n(?=\()/)
           .filter((form) => !refused.has(named(form)))
+          .concat(additions)
           .join("\n")
       : each,
   );
@@ -109,21 +105,11 @@ const plain = section("without the sandbox", () => {
   console.log(it);
   return it;
 });
-const began = new Date(Date.now() - 1000);
-const inside = section("in the profile", () => {
-  const it = start(prefix);
-  console.log(it);
-  return it;
-});
-section("in the profile, with Node's permissions", () =>
-  console.log(start(prefix, { permission: true })),
-);
-section("in the profile, with macOS's own OpenSSL settings", () =>
-  console.log(start(prefix, { environment: { TZ: env.TZ } })),
-);
-section("denied while it ran", () => {
-  const at = `${began.getFullYear()}-${String(began.getMonth() + 1).padStart(2, "0")}-${String(began.getDate()).padStart(2, "0")} ${began.toTimeString().slice(0, 8)}`;
-  const log = spawnSync(
+const two = (number) => String(number).padStart(2, "0");
+/** What macOS denied the process `pid` since `from`, as the rules that would have allowed it. */
+const deniedTo = (pid, from) => {
+  const at = `${from.getFullYear()}-${two(from.getMonth() + 1)}-${two(from.getDate())} ${from.toTimeString().slice(0, 8)}`;
+  const { stdout } = spawnSync(
     "sudo",
     [
       "-n",
@@ -134,50 +120,81 @@ section("denied while it ran", () => {
       "--style",
       "compact",
       "--predicate",
-      'eventMessage CONTAINS "deny("',
+      `eventMessage CONTAINS "(${pid}) deny("`,
     ],
     { encoding: "utf8", timeout: 20_000 },
   );
-  const lines = `${log.stdout}`
-    .split("\n")
-    .flatMap((each) => /deny\(\d+\) (.*)$/.exec(each)?.[1] ?? []);
-  console.log(
-    [...new Set(lines)].toSorted().join("\n").replaceAll(top, "TOP").replaceAll(APP, "APP"),
-    log.stderr,
-  );
+  const filters = {
+    "file-": "literal",
+    "sysctl-": "sysctl-name",
+    "mach-lookup": "global-name",
+    "ipc-posix": "ipc-posix-name",
+  };
+  return [
+    ...new Set(
+      `${stdout}`.split("\n").flatMap((line) => {
+        const [, operation, about] = /deny\(\d+\) ([\w*-]+) ?(.*?) *$/.exec(line) ?? [];
+        if (operation === undefined) return [];
+        const filter = Object.entries(filters).find(([kind]) => operation.startsWith(kind))?.[1];
+        return filter === undefined || about === ""
+          ? `(allow ${operation}) ; ${about}`
+          : `(allow ${operation} (${filter} ${JSON.stringify(about)}))`;
+      }),
+    ),
+  ];
+};
+const more =
+  section("what it still needs", () => {
+    let added = [];
+    for (let round = 0; round < 12; round++) {
+      const from = new Date(Date.now() - 1000);
+      const it = start(swap([prefix[2], ...added].join("\n")));
+      const denied = deniedTo(it.pid, from).filter((rule) => !added.includes(rule));
+      console.log(
+        `round ${round}:`,
+        it.ok ? "works" : (it.signal ?? it.status),
+        it.stderr,
+        "\n" + denied.join("\n"),
+      );
+      if (it.ok) break;
+      if (denied.length === 0)
+        return (console.log("nothing more was denied, and it still fails"), added);
+      added.push(...denied);
+    }
+    for (const rule of added.slice()) {
+      const without = added.filter((each) => each !== rule);
+      const it = start(swap([prefix[2], ...without].join("\n")));
+      if (it.ok) added = without;
+      else console.log("NEEDED", rule, it.stderr || it.signal);
+    }
+    return added;
+  }) ?? [];
+additions = more;
+prefix = within(node);
+const settled = section("settled", () => {
+  const it = start(prefix);
+  console.log(it);
+  return it;
 });
+section("settled, with Node's permissions", () => console.log(start(prefix, { permission: true })));
+section("settled, with macOS's own OpenSSL settings", () =>
+  console.log(start(prefix, { environment: { TZ: env.TZ } })),
+);
 
-if (!inside?.ok) {
-  section("in a profile that allows all but writing", () =>
-    console.log(start(swap("(version 1)(allow default)"))),
-  );
-  for (const more of [
-    "file-read*",
-    "file-map-executable",
-    "sysctl-read",
-    "mach-lookup",
-    "process-info*",
-    "file-ioctl",
-    "iokit-open",
-    "ipc-posix*",
-    "system-socket",
-    "syscall*",
-    "mach*",
-    "system*",
-    "file*",
-    "process*",
-    "dynamic-code-generation",
-  ]) {
-    section(`with ${more}`, () => console.log(start(swap(`${prefix[2]}\n(allow ${more})`))));
-  }
+if (process.argv.includes("--apply") && more.length > 0) {
+  const file = path.join(APP, "apps/cli/src/isolated/seatbelt.ts");
+  const text = fs.readFileSync(file, "utf8");
+  const end = text.indexOf("\n`;\n");
+  fs.writeFileSync(file, `${text.slice(0, end)}\n${more.join("\n")}${text.slice(end)}`);
+  console.log("the rehearsal adds what Node still needs");
 }
 
-if (process.argv.includes("--needs") && inside?.ok) {
+if (process.argv.includes("--needs") && settled?.ok) {
   section("rules Node starts without", () => {
     let kept = prefix[2].split("\n");
     const spare = [];
     const wanted =
-      JSON.stringify(plain.stdout) === JSON.stringify(inside.stdout) ? "same" : "different";
+      JSON.stringify(plain.stdout) === JSON.stringify(settled.stdout) ? "same" : "different";
     console.log(`facts are the ${wanted} as without the sandbox`);
     for (let index = 0; index < kept.length; index++) {
       const line = kept[index];
@@ -189,7 +206,7 @@ if (process.argv.includes("--needs") && inside?.ok) {
       } else if (/^\(allow (?:signal|process-info)/.test(line)) kept = kept.with(index, "");
       else continue;
       const it = start(swap(kept.join("\n")));
-      if (it.ok && it.stdout === inside.stdout) spare.push(line.trim());
+      if (it.ok && it.stdout === settled.stdout) spare.push(line.trim());
       else {
         kept = kept.with(index, line);
         console.log("needed:", line.trim(), it.ok ? it.stdout : it.stderr || it.signal);
@@ -209,20 +226,6 @@ const time = (before) => {
 };
 
 if (process.argv.includes("--native")) {
-  section("macOS", () => {
-    for (const each of [
-      "sw_vers",
-      "csrutil status",
-      "id",
-      "launchctl managername",
-      "man sandbox-exec | col -b",
-      "cat /System/Library/Sandbox/Profiles/dyld-support.sb",
-      `codesign -d --entitlements - '${node}'`,
-      "ls -l /opt/homebrew/bin/node /usr/local/bin/node",
-      "arch -x86_64 /usr/bin/true && echo Rosetta is here",
-    ])
-      shell(each);
-  });
   const probe = path.join(top, "probe");
   section("native code", () => {
     execFileSync("cc", [
