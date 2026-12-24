@@ -39,11 +39,14 @@ Agent orchestration follows [T3 Code](https://github.com/pingdotgg/t3code).
 
 ## Development
 
-Requires Node 22.20 or newer and [Vite+](https://viteplus.dev) (`vp`), which
+Requires Git, Node 22.20 or newer and [Vite+](https://viteplus.dev) (`vp`), which
 runs every task here and drives pnpm underneath. The desktop app needs Rust
-through rustup, which installs the toolchain `apps/app` pins.
+through rustup, which installs the toolchain `apps/app` pins, and a C compiler to
+link it: `build-essential` on Ubuntu, `base-devel` on Arch or Xcode's command line
+tools on macOS.
 
 ```sh
+git clone https://github.com/codemode-studio/unblock.git && cd unblock
 vp i --frozen-lockfile
 vp run check    # format check, lint, typecheck, tests, then Clippy and tests for the Rust desktop app
 ```
@@ -116,8 +119,10 @@ vp run stable status   # the pinned commit, how far it is behind origin/main, it
 ```
 
 `pin` takes another ref and refuses a commit whose CI failed unless you pass
-`--force`. For a `un` that follows the stable checkout, alias it to the path
-`vp run stable path` prints:
+`--force`. It reads CI through a signed-in `gh` and pins without that check when
+there is none. The first pin compiles the desktop, which takes a few minutes, and
+with Rust and its caches needs about 6 GB of disk. For a `un` that follows the
+stable checkout, alias it to the path `vp run stable path` prints:
 `alias un='node ~/.local/share/unblock/stable/apps/cli/src/main.ts'`.
 
 On macOS, `pin` and each update also install `~/Applications/Unblock.app`. On
