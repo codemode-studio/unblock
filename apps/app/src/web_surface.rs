@@ -2191,10 +2191,11 @@ fn keep_only_stdio(command: &mut Command) {
     unsafe {
         command.pre_exec(|| {
             #[cfg(target_os = "linux")]
-            if libc::close_range(
-                3,
+            if libc::syscall(
+                libc::SYS_close_range,
+                3 as libc::c_uint,
                 libc::c_uint::MAX,
-                libc::CLOSE_RANGE_CLOEXEC as libc::c_int,
+                libc::CLOSE_RANGE_CLOEXEC,
             ) == 0
             {
                 return Ok(());
