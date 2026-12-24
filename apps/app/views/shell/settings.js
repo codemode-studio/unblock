@@ -965,7 +965,7 @@ module.exports = function createView({
       key: "setting-edit-" + id,
       id: "setting-input-" + id,
       name: meta.title,
-      placeholder: setting.mixed ? "Mixed" : (meta.placeholder ?? meta.title),
+      placeholder: setting.mixed ? "Mixed" : (meta.placeholder ?? meta.emptyLabel ?? ""),
       value: input.text,
       valueVersion: input.version,
       focusRequest: 0,
@@ -1012,7 +1012,7 @@ module.exports = function createView({
       fieldNodes.push(
         textInput({
           id: "setting-input-" + setting.id + "-" + field.key,
-          placeholder: field.placeholder ?? field.label,
+          placeholder: field.placeholder ?? "",
           initial: String(structured?.[field.key] ?? ""),
           mono: field.mono ?? field.type === "integer",
           transient: true,
@@ -1590,20 +1590,28 @@ module.exports = function createView({
       }
       if (children.length === 0) continue;
       rendered.push(
-        col({ key: "settings-group-" + page.id + "-" + group.label, w: "full", shrink: false }, [
-          row(
-            {
-              key: "settings-group-heading-" + page.id + "-" + group.label,
-              h: 35,
-              w: "full",
-              align: "center",
-              gap: 10,
-              shrink: false,
-            },
-            [label(group.label, "settingGroup")],
-          ),
-          ...children,
-        ]),
+        col(
+          {
+            key: "settings-group-" + page.id + "-" + group.label,
+            w: "full",
+            pt: rendered.length ? 12 : 0,
+            shrink: false,
+          },
+          [
+            row(
+              {
+                key: "settings-group-heading-" + page.id + "-" + group.label,
+                h: 35,
+                w: "full",
+                align: "center",
+                gap: 10,
+                shrink: false,
+              },
+              [label(group.label, "settingGroup")],
+            ),
+            ...children,
+          ],
+        ),
       );
     }
     return rendered;

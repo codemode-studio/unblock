@@ -1729,3 +1729,28 @@ fn an_opening_inbox_draws_a_few_rows_a_frame_from_the_top() {
     assert!(rt.find("inbox-detail-toolbar").is_some());
     assert!(rx.try_iter().any(|call| call["params"]["id"] == "inbox.list"));
 }
+
+#[test]
+fn an_inbox_whose_only_source_cannot_be_read_says_why_and_where_to_fix_it() {
+    let (mut rt, rx) = live_header();
+    rt.click("Inbox");
+    rt.frame(0.2);
+    let filters = next_page_rpc(&rx, "inbox.filters");
+    let list = next_page_rpc(&rx, "inbox.list");
+    reply(&mut rt, &filters, inbox_choices(&[], json!([])));
+    reply(
+        &mut rt,
+        &list,
+        json!({"items": [], "unread": 0, "sources": [{
+            "id": "source-control:github.com", "source": "source-control", "account": "github.com",
+            "readAt": null, "error": "No account is signed in on github.com.", "unread": []
+        }]}),
+    );
+    rt.frame(0.2);
+    assert!(shows(&rt, "Can’t read GitHub"));
+    assert!(shows(&rt, "No account is signed in on github.com."));
+    assert!(rt.find("inbox-search").is_none());
+    rt.click("inbox-source-control");
+    rt.frame(0.2);
+    assert!(rt.find("settings-nav-general").is_some());
+}

@@ -292,6 +292,7 @@ function createView({
   reasonLabels,
   activateThread,
   openExtensions,
+  openSourceControl,
 }) {
   let openMenu = null;
   let filterSub = null;
@@ -1794,7 +1795,7 @@ function createView({
       (inbox.selectedIds.has(id) ? 1 : 0);
     const selectedBulkIds = [...(inbox.selectedIds ?? [])];
     const registered = inbox.choices?.sources;
-    const empty =
+    let empty =
       !inbox.loaded || visibleItems.length || filterCount > 0 || hasQuery
         ? null
         : registered?.length === 0
@@ -1802,6 +1803,20 @@ function createView({
           : ctx.projects.size === 0
             ? emptyStates.projects
             : null;
+    const unreadable =
+      !visibleItems.length && inbox.sources.length > 0 && inbox.sources.every(({ error }) => error)
+        ? inbox.sources[0]
+        : null;
+    if (!empty && unreadable && filterCount === 0 && !hasQuery)
+      empty = {
+        symbol: "inbox",
+        title: "Can’t read " + (sourceNames[sourceKey(unreadable)] ?? sourceTitle(unreadable)),
+        detail: unreadable.error,
+        key: "inbox-read-again",
+        button: "Try again",
+        action: () => (canLoadMore ? fetchInbox : undefined),
+        settings: unreadable.source === "source-control",
+      };
     const emptyAction = empty?.action(ctx, openExtensions);
     if (empty) detachSession();
 
@@ -1894,7 +1909,7 @@ function createView({
             }),
           ])
         : null,
-      sourceErrors.length
+      sourceErrors.length && !(empty && sourceErrors.length === 1)
         ? col(
             { key: "inbox-source-errors", w: "full", px: 20, pt: 8, gap: 4, shrink: false },
             sourceErrors.map((source) =>
@@ -1948,9 +1963,23 @@ function createView({
             symbol: empty.symbol,
             title: empty.title,
             detail: empty.detail,
-            action: emptyAction
-              ? button({ key: empty.key, title: empty.button, onPress: emptyAction })
-              : null,
+            action: empty.settings
+              ? row({ gap: 8 }, [
+                  button({
+                    key: "inbox-source-control",
+                    title: "Source control settings",
+                    onPress: openSourceControl,
+                  }),
+                  button({
+                    key: empty.key,
+                    title: empty.button,
+                    disabled: !emptyAction,
+                    onPress: emptyAction,
+                  }),
+                ])
+              : emptyAction
+                ? button({ key: empty.key, title: empty.button, onPress: emptyAction })
+                : null,
           })
         : row({ key: "inbox-split", w: "full", grow: 1, minH: 0 }, [
             onePane && reading && selected

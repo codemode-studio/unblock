@@ -2706,6 +2706,7 @@ const inboxController = inboxView({
   reasonLabels,
   activateThread,
   openExtensions: () => open("extensions"),
+  openSourceControl: () => openSettingsSection("source-control"),
   close,
 });
 
