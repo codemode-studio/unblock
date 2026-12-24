@@ -249,12 +249,13 @@ export const makeRepository = Effect.fnUntraced(function* (directory: string) {
   /** Makes the folder a repository the first time, with what it holds as the starting point. */
   const ensure = Effect.gen(function* () {
     if (yield* exists) return;
-    const init = yield* run(
-      "git",
-      [...CONFIG, "init", "--quiet", "--initial-branch=main", "--end-of-options", directory],
-      { cwd: directory, env: environment },
-    );
+    const init = yield* run("git", [...CONFIG, "init", "--quiet", "--end-of-options", directory], {
+      cwd: directory,
+      env: environment,
+    });
     if (init.exitCode !== 0) return yield* failed("git init failed", init);
+    // Git before 2.28, as Ubuntu 20.04 has, can't name the first branch in init.
+    yield* git(["symbolic-ref", "HEAD", "refs/heads/main"]);
     const ignore = path.join(directory, ".gitignore");
     if (!(yield* fs.exists(ignore))) yield* fs.writeFileString(ignore, "node_modules/\n");
     yield* git(["add", "--all"]);
