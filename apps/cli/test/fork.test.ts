@@ -739,6 +739,13 @@ describe("switching agents", () => {
             );
             return { thread: started, off: unavailable };
           }).pipe(Effect.ensuring(Effect.ignore(invoke("scripted.offer-other", {}))));
+          yield* invoke("threads.send", {
+            threadId: thread.threadId,
+            text: "Set up a task",
+            instructions: "Use automations.create.",
+          });
+          yield* answer((yield* nextTurn(thread.threadId)).turn, "When should it run?");
+          yield* wait(thread.threadId);
           yield* invoke("threads.setModel", { threadId: thread.threadId, modelSelection: other });
           const switched = (yield* read(thread.threadId)).thread.providerInstanceId;
           yield* send(thread.threadId, "What did you store?");
@@ -755,6 +762,7 @@ describe("switching agents", () => {
               instanceId: turn.instanceId,
               model: turn.model,
               knows: turn.text.includes("Stored bot-box-42."),
+              told: turn.text.includes("Use automations.create."),
               asked: turn.text.includes("What did you store?"),
             },
             back,
@@ -765,7 +773,13 @@ describe("switching agents", () => {
       expect(result).toEqual({
         off: expect.stringContaining("Turn on the other agent first."),
         switched: "scripted-other",
-        turn: { instanceId: "scripted-other", model: "other-model", knows: true, asked: true },
+        turn: {
+          instanceId: "scripted-other",
+          model: "other-model",
+          knows: true,
+          told: true,
+          asked: true,
+        },
         back: expect.stringContaining("has an active turn"),
       });
     },

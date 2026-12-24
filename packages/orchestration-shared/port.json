@@ -240,7 +240,8 @@
     {
       "upstream": "packages/shared/src/composerContextReferences.ts",
       "local": "src/composerContextReferences.ts",
-      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b",
+      "patch": "projectComposerContextForProvider also appends a message's instructions record, which threads.send adds for work the app hands to an agent, so the message's own text stays what the person asked."
     },
     {
       "upstream": "packages/shared/src/composerInlineTokens.ts",

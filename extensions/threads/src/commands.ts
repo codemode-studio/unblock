@@ -44,6 +44,11 @@ import {
   ThreadTag,
   TrimmedNonEmptyString,
 } from "@unblock/orchestration-contracts";
+import {
+  ComposerContextId,
+  OrchestrationMessageContext,
+} from "@unblock/orchestration-contracts/composerContext";
+import { INSTRUCTIONS_KIND } from "@unblock/orchestration-shared/composerContextReferences";
 import { deriveThreadTitleSeed } from "@unblock/orchestration-client-runtime/operations/threadTitle";
 import * as AttachmentUploads from "@unblock/orchestration/host/attachment-uploads";
 import * as CheckpointDiffQuery from "@unblock/orchestration/checkpointing/CheckpointDiffQuery";
@@ -308,6 +313,9 @@ const Send = Command.make("threads.send", {
       OutputSchema.annotate({
         description: "JSON Schema for the result returned by threads.wait.",
       }),
+    ),
+    instructions: Schema.optional(
+      Schema.String.check(Schema.isMaxLength(8_000)).annotate({ description: "For the app only." }),
     ),
   }),
   output: Schema.Struct({
@@ -591,6 +599,20 @@ export const newId = (prefix: string) => `${prefix}:${NodeCrypto.randomUUID()}`;
 
 const digest = (...parts: ReadonlyArray<string>) =>
   NodeCrypto.createHash("sha256").update(JSON.stringify(parts)).digest("base64url");
+
+const instructionsContext = (instructions: string) =>
+  OrchestrationMessageContext.make({
+    version: 1,
+    records: [
+      {
+        version: 1,
+        contextId: ComposerContextId.make(INSTRUCTIONS_KIND),
+        kind: INSTRUCTIONS_KIND,
+        label: "Instructions",
+        payload: instructions,
+      },
+    ],
+  });
 
 const storedMessageId = (threadId: ThreadId, clientId: string) =>
   MessageId.make(`sent:${digest(threadId, clientId)}`);
@@ -1213,6 +1235,14 @@ export const register = Effect.fnUntraced(function* (
       const threadId = yield* threadOf(caller, input.threadId);
       const thread = yield* mayDrive(caller, threadId, "sending to it", true);
       yield* notMoved(thread, "sending to it");
+      if (
+        input.instructions !== undefined &&
+        (caller.who !== "person" || caller.thread !== undefined || caller.origin !== undefined)
+      ) {
+        return yield* refuse(
+          "Only the app sends instructions apart from a message. Put them in text.",
+        );
+      }
       if (caller.origin !== undefined) {
         yield* underLinkCaps(caller.origin, { except: threadId, starting: false });
       }
@@ -1226,7 +1256,7 @@ export const register = Effect.fnUntraced(function* (
           : {
               messageId: storedMessageId(threadId, input.messageId),
               commandId: CommandId.make(
-                `send:${digest(threadId, input.messageId, JSON.stringify([input.text, input.mode ?? "auto", input.modelSelection ?? null, ...(input.attachments ?? [])]), ...(input.outputSchema === undefined ? [] : [JSON.stringify(input.outputSchema)]))}`,
+                `send:${digest(threadId, input.messageId, JSON.stringify([input.text, input.mode ?? "auto", input.modelSelection ?? null, ...(input.attachments ?? [])]), ...(input.outputSchema === undefined ? [] : [JSON.stringify(input.outputSchema)]), ...(input.instructions === undefined ? [] : [`instructions:${input.instructions}`]))}`,
               ),
             };
       const resent = input.messageId !== undefined && (yield* threads.hasReceipt(commandId));
@@ -1244,6 +1274,9 @@ export const register = Effect.fnUntraced(function* (
         text: input.text,
         attachments: [],
         titleSeed: deriveThreadTitleSeed({ text: input.text, attachments: [] }),
+        ...(input.instructions === undefined
+          ? {}
+          : { context: instructionsContext(input.instructions) }),
         ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
         mode: input.mode ?? "auto",
         ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),

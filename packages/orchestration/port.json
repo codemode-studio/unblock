@@ -360,7 +360,8 @@
     {
       "upstream": "apps/server/src/orchestration-v2/ContextHandoffService.ts",
       "local": "src/orchestration/ContextHandoffService.ts",
-      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b",
+      "patch": "A handoff gives the next agent a message's instructions with its text, as the first agent read them."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/DelegateLaunches.ts",
@@ -597,7 +598,7 @@
       "upstream": "apps/server/src/orchestration-v2/ThreadManagementService.ts",
       "local": "src/orchestration/ThreadManagementService.ts",
       "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b",
-      "patch": "sendToThread passes a titleSeed through to message.dispatch, so threads.send seeds a new thread's title from its first message as upstream's web client does."
+      "patch": "sendToThread passes a titleSeed and a message context through to message.dispatch, so threads.send seeds a new thread's title from its first message as upstream's web client does and can carry instructions apart from the text."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ThreadPullRequestService.ts",

@@ -19,6 +19,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { breakClaude, holdClaude, lastPrint } from "./fake-claude.ts";
 import { connect } from "./http-mcp.ts";
+import { invokeAs } from "./scripted-kernel.ts";
 import {
   REPO,
   MAIN,
@@ -398,6 +399,62 @@ describe("the threads extension", () => {
         steer: { text: "Skip hidden files", isFirst: true },
         secondText: "Then run the tests",
       });
+    },
+  );
+
+  it(
+    "gives the agent instructions after the message, started, queued or steered, and keeps them out of its text",
+    SLOW,
+    async () => {
+      const instructions = "Use automations.create.";
+      const result = await run(
+        Effect.gen(function* () {
+          const threadId = yield* createThread;
+          const ask = (text: string, more: object = {}) =>
+            invoke<Sent>("threads.send", { threadId, text, instructions, ...more });
+          yield* ask("Set up a task", { messageId: "asked" });
+          const first = yield* nextTurn(threadId);
+          const changed = yield* refusalOf(
+            ask("Set up a task", { messageId: "asked", instructions: "Something else." }),
+          );
+          const byAgent = yield* refusalOf(
+            invokeAs({ who: "agent", level: "full-access" }, "threads.send", {
+              threadId,
+              text: "Hello",
+              instructions,
+            }),
+          );
+          yield* ask("Then list them", { mode: "queue" });
+          yield* ask("Fridays only");
+          const steer = yield* invoke<{ text: string }>("scripted.next-steer", {});
+          yield* complete(first.turn);
+          const second = yield* nextTurn(threadId);
+          yield* complete(second.turn);
+          const { projection } = yield* invoke<{
+            projection: {
+              messages: ReadonlyArray<{
+                role: string;
+                text: string;
+                context?: { records: ReadonlyArray<{ kind: string; payload: string }> };
+              }>;
+            };
+          }>("threads.get", { threadId });
+          return {
+            heard: [first.text, steer.text, second.text],
+            changed,
+            byAgent,
+            kept: projection.messages
+              .filter(({ role }) => role === "user")
+              .map(({ text, context }) => [text, context?.records[0]?.payload]),
+          };
+        }),
+      );
+
+      const texts = ["Set up a task", "Fridays only", "Then list them"];
+      expect(result.heard).toEqual(texts.map((text) => `${text}\n\n${instructions}`));
+      expect(result.changed).toContain("already used");
+      expect(result.byAgent).toContain("Only the app");
+      expect(result.kept.toSorted()).toEqual(texts.map((text) => [text, instructions]).toSorted());
     },
   );
 

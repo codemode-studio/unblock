@@ -11,11 +11,13 @@ module.exports = function createAgentRequest({ invoke, openThread }) {
     dismiss: () => {
       error = null;
     },
-    start(text, { modelSelection, accessMode, onOpen }) {
+    /** `text` is what the person asked, and `instructions` what the agent needs to do it. */
+    start(text, instructions, { modelSelection, accessMode, onOpen }) {
       if (pending) return;
       error = null;
       pending = {
         text,
+        instructions,
         onOpen,
         key: invoke("threads.create", { folder: null, modelSelection, accessMode }),
       };
@@ -33,7 +35,11 @@ module.exports = function createAgentRequest({ invoke, openThread }) {
       } else {
         const { threadId } = frame.result;
         pending.threadId = threadId;
-        pending.key = invoke("threads.send", { threadId, text: pending.text });
+        pending.key = invoke("threads.send", {
+          threadId,
+          text: pending.text,
+          instructions: pending.instructions,
+        });
       }
       return true;
     },

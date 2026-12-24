@@ -524,7 +524,29 @@ function formatEnvelopeEntry(
   return `${open}>\n${escapeComposerContextPayloadText(body)}\n</${CONTEXT_ENTRY_TAG}>`;
 }
 
+/** What the agent is told besides the message's own text, which people see folded under it. */
+export const INSTRUCTIONS_KIND = "instructions";
+
 export function projectComposerContextForProvider(input: {
+  text: string;
+  records: ReadonlyArray<ComposerContextRecord>;
+}): string {
+  return withInstructions(projectComposerReferencesForProvider(input), input.records);
+}
+
+export function withInstructions(
+  text: string,
+  records: ReadonlyArray<ComposerContextRecord>,
+): string {
+  const instructions = records.flatMap((record) =>
+    record.kind === INSTRUCTIONS_KIND && "payload" in record && typeof record.payload === "string"
+      ? [record.payload]
+      : [],
+  );
+  return [text, ...instructions].join("\n\n");
+}
+
+function projectComposerReferencesForProvider(input: {
   text: string;
   records: ReadonlyArray<ComposerContextRecord>;
 }): string {

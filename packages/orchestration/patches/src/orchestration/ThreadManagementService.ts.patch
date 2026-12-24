@@ -1,17 +1,27 @@
 --- a/src/orchestration/ThreadManagementService.ts
 +++ b/src/orchestration/ThreadManagementService.ts
-@@ -173,6 +173,7 @@ export interface ThreadManagementSendInput {
+@@ -3,6 +3,7 @@
+ // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
+ 
+ import type {
++  OrchestrationMessageContext,
+   OrchestrationV2SearchThreadInput,
+   OrchestrationV2SearchThreadResult,
+ } from "@unblock/orchestration-contracts";
+@@ -183,6 +184,8 @@ export interface ThreadManagementSendInput {
    readonly linkedSender?: OrchestrationV2LinkedSender;
    readonly text: string;
    readonly attachments: ReadonlyArray<ChatAttachment>;
++  readonly context?: OrchestrationMessageContext;
 +  readonly titleSeed?: string;
    readonly modelSelection?: ModelSelection;
    readonly mode: ThreadManagementSendMode;
    /** Start a new provider session; the orchestrator queues it instead of steering. */
-@@ -998,6 +999,7 @@ const make = Effect.gen(function* () {
+@@ -1086,6 +1089,8 @@ const make = Effect.gen(function* () {
        ...(input.linkedSender === undefined ? {} : { linkedSender: input.linkedSender }),
        text: input.text,
        attachments: input.attachments,
++      ...(input.context === undefined ? {} : { context: input.context }),
 +      ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
        ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
        ...(input.freshContext ? { freshContext: true } : {}),

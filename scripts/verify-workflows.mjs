@@ -197,7 +197,7 @@ export async function checkWorkflows({
   const change = await nextTurn();
   assert.match(
     change.text,
-    /“Ship a release” \(ship-release, version 1, in the extension release-desk\): Run the tests first/,
+    /^Change the workflow “Ship a release”: Run the tests first\n\nThe workflow is ship-release, version 1, in the extension release-desk\./,
   );
   const [, guide] = /The guide is (.*\.md)\./.exec(change.text) ?? [];
   assert.ok(existsSync(guide));
@@ -213,6 +213,12 @@ export async function checkWorkflows({
   const described = await nextTurn();
   assert.match(described.text, /^Write a workflow: Every Friday, write release notes/);
   await finish(described, "described", "It runs on Fridays.");
+  await wait({ key: "composer-" + described.threadId, text: "It runs on Fridays." });
+  const thread = await capture("workflow-described");
+  assert.ok(!thread.some((e) => /extensions\.create/.test(e.text ?? "")));
+  await tap(thread.find((e) => /^instructions-(?!.*-fold$)/.test(e.key ?? "")).key);
+  await wait({ text: described.text.split("\n\n")[1] });
+  await capture("workflow-described-instructions");
   passed("Describing a workflow and asking for a change handed both to agents with the guide");
 
   await run("automations.remove", { automationId: starter.id });

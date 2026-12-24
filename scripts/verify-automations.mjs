@@ -129,7 +129,10 @@ export async function checkAutomations({
   await type("Update the changelog every Friday at 17:00");
   await tap("automation-describe-create");
   const asked = await nextTurn();
-  assert.match(asked.text, /automations\.create: Update the changelog every Friday at 17:00/);
+  assert.match(
+    asked.text,
+    /^Set up a task: Update the changelog every Friday at 17:00\n\n.*automations\.create/,
+  );
   await finish(asked, "asked", "It runs on Fridays at 17:00.");
   await wait({ key: "composer-" + asked.threadId, text: "It runs on Fridays at 17:00." });
   await capture("automation-described");

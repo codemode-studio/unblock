@@ -650,9 +650,8 @@ module.exports = function createPage({
     const modelSelection = readyModel(null);
     if (!text || !modelSelection || !ctx.connected) return;
     agent.start(
-      "Set up an automation with automations.create: " +
-        text +
-        "\n\nautomations.triggers lists what can start it, and projects.list the projects it can work in. Use accessMode auto or lower unless I asked for full access. Ask me if the project or when it should run isn’t clear.",
+      "Set up a task: " + text,
+      "The user wants an automation. Make it with automations.create. automations.triggers lists what can start it, and projects.list the projects it can work in. Use accessMode auto or lower unless they asked for full access. Ask if the project or when it should run isn’t clear.",
       {
         modelSelection,
         accessMode: readyAccess(null),

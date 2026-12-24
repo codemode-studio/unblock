@@ -509,10 +509,11 @@ module.exports = function createWorkflows({
 
   const wherever = () => (guide ? " The guide is " + guide + "." : "");
 
-  function ask(text, onOpen) {
+  function ask(text, instructions, onOpen) {
     const modelSelection = readyModel(null);
     if (!modelSelection || agent.busy() || !ctx.connected) return;
-    const start = () => agent.start(text, { modelSelection, accessMode: "full-access", onOpen });
+    const start = () =>
+      agent.start(text, instructions, { modelSelection, accessMode: "full-access", onOpen });
     if (readyAccess(null) === "full-access") start();
     else {
       allowFullAccess(
@@ -525,11 +526,10 @@ module.exports = function createWorkflows({
 
   const write = (text) =>
     ask(
-      "Write a workflow: " +
-        text +
-        "\n\nA workflow is a TypeScript extension in this space. Make it with extensions.create, read the guide’s section “Write a workflow” first and follow it." +
+      "Write a workflow: " + text,
+      "A workflow is a TypeScript extension in this space. Make it with extensions.create, read the guide’s section “Write a workflow” first and follow it." +
         wherever() +
-        " Give it a title and an outline in plain words. Run extensions.check, then extensions.commit. If it should start by itself, add an automation that runs workflows.start with accessMode auto or lower unless I asked for full access. Ask me if the project, what starts it or when to ask me isn’t clear.",
+        " Give it a title and an outline in plain words. Run extensions.check, then extensions.commit. If it should start by itself, add an automation that runs workflows.start with accessMode auto or lower unless the user asked for full access. Ask if the project, what starts it or when it should ask them isn’t clear.",
       () => {
         request = "";
         requestVersion++;
@@ -541,19 +541,16 @@ module.exports = function createWorkflows({
     const text = change.trim();
     if (!text) return;
     ask(
-      "Change the workflow “" +
-        definition.title +
-        "” (" +
+      "Change the workflow “" + definition.title + "”: " + text,
+      "The workflow is " +
         definition.name +
         ", version " +
         definition.version +
         ", in the extension " +
         definition.extensionId +
-        "): " +
-        text +
-        "\n\nextensions.list gives the extension’s folder. Read the guide’s section “Write a workflow” first and follow what it says about versions." +
+        ". extensions.list gives the extension’s folder. Read the guide’s section “Write a workflow” first and follow what it says about versions." +
         wherever() +
-        " Keep its outline true to its steps. Run extensions.check, then extensions.commit. What starts it is an automation, not its code. Ask me if the change isn’t clear.",
+        " Keep its outline true to its steps. Run extensions.check, then extensions.commit. What starts it is an automation, not its code. Ask if the change isn’t clear.",
       () => {
         change = "";
         changeVersion++;

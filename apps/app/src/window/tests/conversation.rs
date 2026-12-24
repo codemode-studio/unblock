@@ -1,6 +1,45 @@
 use super::*;
 
 #[test]
+fn instructions_sent_with_a_message_stay_folded_under_it() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let told = format!(
+        "Use automations.create. {}/{}",
+        "Ask when it should run. ".repeat(12),
+        "folder".repeat(40)
+    );
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[
+            {"item":{"id":"u","type":"user_message","runId":"r","text":"Set up a task: check CI","context":{"version":1,"records":[
+                {"version":1,"contextId":"instructions","kind":"instructions","label":"Instructions","payload":told}
+            ]}}},
+            {"item":{"id":"plain","type":"user_message","runId":"r2","text":"Thanks"}}
+        ]}}),
+    );
+    rt.frame(0.5);
+    assert!(shows(&rt, "Set up a task: check CI") && shows(&rt, "Instructions"));
+    assert!(!shows(&rt, &told));
+    assert!(rt.find("instructions-plain").is_none());
+    rt.click("instructions-u");
+    rt.frame(0.5);
+    assert!(shows(&rt, &told));
+    let [x, _, width, height] = rect(&rt, "instructions-u-text");
+    let text = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.text.as_deref() == Some(told.as_str()))
+        .unwrap()
+        .rect;
+    assert!(width <= 460. && height > 80. && text[0] >= x && text[0] + text[2] <= x + width);
+    rt.click("instructions-u");
+    rt.frame(0.5);
+    assert!(!shows(&rt, &told));
+}
+
+#[test]
 fn pending_command_keeps_typed_approval_and_custom_answers_intact() {
     let (mut rt, rx) = live_runtime();
     let stream = connect(&mut rt, &rx);

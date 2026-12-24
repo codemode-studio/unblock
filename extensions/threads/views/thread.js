@@ -42,6 +42,7 @@ const {
   tooltip,
   virtualRows,
   webSurface,
+  wrapAnywhere,
 } = require("./view");
 const { approval, pending, question } = require("./request");
 const { controls } = require("./pickers");
@@ -1188,6 +1189,57 @@ function thoughtTitle(item) {
   return firstLine(item.text.trim())
     .replaceAll(/[*_`#]/g, "")
     .trim();
+}
+
+/** What was sent to the agent besides the message itself. */
+function instructionsFold(message, id, onToggle) {
+  const record = message.context?.records?.find(({ kind }) => kind === "instructions");
+  if (!record) return null;
+  const key = "instructions-" + id;
+  const open = openedTools.has(key);
+  return col({ key: key + "-fold", maxW: 460, minW: 0, align: "end", gap: 6, shrink: false }, [
+    row(
+      {
+        key,
+        role: "button",
+        focusable: true,
+        label: open ? "Hide instructions" : "Show instructions",
+        h: 24,
+        px: 6,
+        gap: 4,
+        align: "center",
+        radius: radius.sm,
+        hover: "surface-hover",
+        onPress: () => {
+          if (open) openedTools.delete(key);
+          else openedTools.add(key);
+          onToggle();
+        },
+      },
+      [
+        label("Instructions", "meta", { color: "text-weaker" }),
+        row({ w: 12, h: 12, center: true, shrink: false, rotate: open ? 90 : 0 }, [
+          icon("right", "text-weaker", 11),
+        ]),
+      ],
+    ),
+    open
+      ? col(
+          {
+            key: key + "-text",
+            maxW: 460,
+            minW: 0,
+            shrink: true,
+            py: 10,
+            px: 14,
+            radius: radius.panel,
+            border: "border-weak",
+            borderWidth: 1,
+          },
+          [wrapAnywhere({}, [label(record.payload, "prose", { color: "text-weak", wrap: true })])],
+        )
+      : null,
+  ]);
 }
 
 function thoughtRow(item, links, onToggle) {
@@ -2555,6 +2607,7 @@ function drawRow(entry, first, last, threadId, links) {
                     : [carried, isBotChat && userFooter],
                 )
               : isBotChat && userFooter,
+            instructionsFold(entry.user, msgKey, bumpRow),
             isBotChat ? null : userFooter,
           ],
         ),
@@ -3009,6 +3062,7 @@ function rowDrawn(entry, index, count, detail) {
         .join("\0"),
       copiedTimers.has("copy-user-" + msgKey),
       copiedTimers.has("copy-link-user-" + msgKey),
+      openedTools.has("instructions-" + msgKey),
       first,
       last,
     ];

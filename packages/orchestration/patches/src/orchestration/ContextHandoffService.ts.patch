@@ -1,0 +1,28 @@
+--- a/src/orchestration/ContextHandoffService.ts
++++ b/src/orchestration/ContextHandoffService.ts
+@@ -33,7 +33,10 @@ import {
+   selectHistory,
+ } from "@unblock/provider-core/server/handoffBudget";
+ import * as IdAllocator from "@unblock/provider-core/server/IdAllocator";
+-import { collectComposerContextReferences } from "@unblock/orchestration-shared/composerContextReferences";
++import {
++  collectComposerContextReferences,
++  withInstructions,
++} from "@unblock/orchestration-shared/composerContextReferences";
+ import { createOrchestrationV2TurnItemVisibility } from "@unblock/orchestration-shared/orchestrationV2Timeline";
+ import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
+ import type { ProjectionStoreV2Shape, ProviderSwitchHistoryItem } from "./ProjectionStore.ts";
+@@ -434,6 +437,13 @@ function escapeHandoffJson(value: Record<string, string>): string {
+ }
+ 
+ function withContextSources(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
++  const sourced = withReferencedSources(item);
++  return sourced.type === "user_message"
++    ? { ...sourced, text: withInstructions(sourced.text, sourced.context?.records ?? []) }
++    : sourced;
++}
++
++function withReferencedSources(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+   if (
+     item.type !== "user_message" ||
+     !item.context?.records.some((record) => record.kind === "response" || record.kind === "thread")
