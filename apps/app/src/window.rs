@@ -1152,6 +1152,22 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
             "automation-templates.js",
             extension_view!("automations/views/templates.js"),
         )
+        .with(
+            "ask-agent.js",
+            extension_view!("automations/views/ask-agent.js"),
+        )
+        .with(
+            "workflows.js",
+            extension_view!("workflows/views/workflows.js"),
+        )
+        .with(
+            "workflow-run.js",
+            extension_view!("workflows/views/run.js"),
+        )
+        .with(
+            "workflow-templates.js",
+            extension_view!("workflows/views/templates.js"),
+        )
         .with("spaces.js", extension_view!("spaces/views/spaces.js"))
         .with("new-bot.js", extension_view!("bots/views/new-bot.js"))
         .with(
@@ -2570,6 +2586,7 @@ mod tests {
     mod pull_request;
     mod reload;
     mod shell;
+    mod workflows;
 
     fn press(list: &mut Runtime<Window>, key: rune::Key) {
         let event = rune::KeyEvent {

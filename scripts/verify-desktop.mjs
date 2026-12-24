@@ -9,6 +9,7 @@ import { SCRATCH, gitEnvWith } from "./git-isolation.ts";
 import { verification } from "./verification.ts";
 import { checkAutomations, checkGitHubTriggers } from "./verify-automations.mjs";
 import { checkPairing } from "./verify-pairing.mjs";
+import { checkWorkflows } from "./verify-workflows.mjs";
 
 const { verify, name, home, repo, env, status, run, un, nextTurn, steps, passed } =
   verification("desktop");
@@ -1125,6 +1126,7 @@ await verify(async (socket) => {
       const page = { run, nextTurn, finish, passed, modelSelection, wait, tap, input, capture };
       await checkAutomations({ ...page, repo, project });
       await checkGitHubTriggers({ ...page, home, env, repo });
+      await checkWorkflows({ ...page, home, repo, project });
     } catch (error) {
       await capture("failure").catch(() => {});
       throw error;

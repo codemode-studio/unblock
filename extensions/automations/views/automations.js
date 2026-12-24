@@ -21,6 +21,7 @@ const {
   waitingTitle,
 } = require("./automation-triggers");
 const { createRunHistory, historyChanged, isRunning, stateOf } = require("./automation-runs");
+const createAgentRequest = require("./ask-agent");
 const { categories, templates } = require("./automation-templates");
 const {
   accessLevels,
@@ -79,6 +80,12 @@ const commandOf = (automation) =>
 const botOf = (automation) => {
   const action = commandOf(automation);
   return action?.command.startsWith("bots.") ? action.input.bot : undefined;
+};
+
+/** The name of the workflow an automation starts, or undefined. */
+const workflowOf = (automation) => {
+  const action = commandOf(automation);
+  return action?.command === "workflows.start" ? action.input.workflow : undefined;
 };
 
 const dirty = (entry) => Object.keys(entry.edits).length > 0 || entry.triggers.changed();
@@ -143,6 +150,7 @@ module.exports = function createPage({
   unsubscribe,
   enabled,
   ctx,
+  open: openPage,
   openSettings,
   openThread,
 }) {
@@ -169,12 +177,13 @@ module.exports = function createPage({
   let machine = null;
   let machineKey = null;
 
+  let area = "tasks";
   let screen = "list";
   let selectedId = null;
   let shownId = null;
   let detailVersion = 0;
   let opened = false;
-  const pace = rowPace({ first: 7, next: Infinity, height: ROW_HEIGHT });
+  const pace = rowPace({ first: 4, next: Infinity, height: ROW_HEIGHT });
   let reading = false;
   let tab = "settings";
   let category = categories[0];
@@ -189,8 +198,45 @@ module.exports = function createPage({
   const toggles = new Map();
   let starting = null;
   let request = "";
-  let requested = null;
   let requestVersion = 0;
+  const agent = createAgentRequest({ invoke, openThread });
+  let workflows = null;
+  /** The names of the workflows there are, for telling an automation whose workflow is gone. */
+  const listed = { names: null, key: null, stale: false };
+
+  /** The Workflows tab, whose code loads the first time it is opened. */
+  const workflowsTab = () =>
+    (workflows ??= require("./workflows")({
+      invoke,
+      subscribe,
+      unsubscribe,
+      enabled,
+      ctx,
+      openPage,
+      openThread,
+      openSettings,
+      kinds,
+      nameProject,
+      readyModel,
+      readyAccess,
+      automations: {
+        all: () => [...automations.values()],
+        workflowOf,
+        named: (names) => {
+          listed.names = names;
+          listed.key = null;
+        },
+        version: () => revision + "," + toggles.size,
+        on: (automation) => toggles.get(automation.id)?.enabled ?? automation.enabled,
+        turn: setEnabled,
+        answered,
+        drop,
+        modelsRead: () => !!providers,
+        readModels: () => {
+          if (!providers) readProviders();
+        },
+      },
+    }));
 
   function closeMenus() {
     openMenu = null;
@@ -206,6 +252,8 @@ module.exports = function createPage({
     }
     kinds.load();
     readBots();
+    if (area === "workflows") workflowsTab().follow();
+    else readWorkflows();
     if (opened) readForDetail();
     if (selectedId) history.follow(selectedId);
   }
@@ -228,9 +276,15 @@ module.exports = function createPage({
 
   function start(target) {
     if (target?.automationId) {
+      area = "tasks";
+      workflows?.hide();
       screen = "list";
       choose(target.automationId);
-    } else if (target?.create) startNew();
+    } else if (target?.create) {
+      area = "tasks";
+      workflows?.hide();
+      startNew();
+    }
     follow();
   }
 
@@ -242,6 +296,7 @@ module.exports = function createPage({
     opened = false;
     pace.reset();
     shownId = null;
+    workflows?.hide();
   }
 
   function disconnect() {
@@ -252,10 +307,9 @@ module.exports = function createPage({
     toggles.clear();
     starting = null;
     removing = null;
-    if (requested) {
-      requested = null;
-      error = "Connection lost. Check your threads before trying again.";
-    }
+    agent.disconnect();
+    workflows?.disconnect();
+    listed.key = null;
     for (const each of [...forms.values(), created]) {
       if (!each) continue;
       each.triggers.disconnect();
@@ -266,13 +320,33 @@ module.exports = function createPage({
     }
   }
 
-  const ordered = () => [...automations.values()];
+  /** The tasks: an automation that starts a workflow belongs to it, on the other tab. */
+  const ordered = () => [...automations.values()].filter((each) => !ownedByWorkflow(each));
+
+  function ownedByWorkflow(automation) {
+    const name = workflowOf(automation);
+    if (name === undefined || !enabled("workflows")) return false;
+    return !listed.names || listed.names.has(name);
+  }
+
+  function readWorkflows() {
+    if (!ctx.connected || !enabled("workflows")) return;
+    if (listed.key) {
+      listed.stale = true;
+      return;
+    }
+    listed.stale = false;
+    if ([...automations.values()].some((each) => workflowOf(each) !== undefined))
+      listed.key = invoke("workflows.list", {});
+  }
 
   function put(automation) {
     const before = automations.get(automation.id);
     automations.set(automation.id, automation);
     revisions.set(automation.id, ++revision);
     const bot = botOf(automation);
+    const workflow = workflowOf(automation);
+    if (workflow !== undefined && !listed.key && !listed.names?.has(workflow)) readWorkflows();
     if (bot && !before && !botsKey && !bots.get(bot)?.routines?.includes(automation.id)) readBots();
     const open = forms.get(automation.id);
     if (open && !open.triggers.changed() && !same(before?.triggers, automation.triggers)) {
@@ -290,6 +364,7 @@ module.exports = function createPage({
     const at = ordered().findIndex((each) => each.id === id);
     automations.delete(id);
     revisions.delete(id);
+    revision++;
     toggles.delete(id);
     if (forms.get(id) && dirty(forms.get(id))) {
       error = "“" + gone.name + "” was deleted, along with the changes you hadn’t saved.";
@@ -309,11 +384,18 @@ module.exports = function createPage({
       const documents = item.documents.toSorted((a, b) => a.createdAt - b.createdAt);
       for (const document of documents) put(document);
       synced = true;
-      if (!automations.has(selectedId)) choose(ordered()[0]?.id ?? null, false);
+      settleSelection();
     } else if (item._tag === "Put") {
       put(item.document);
-      if (!selectedId) choose(item.document.id, false);
+      settleSelection();
     } else if (item._tag === "Deleted") drop(item.key);
+  }
+
+  function settleSelection() {
+    const tasks = ordered();
+    if (tasks.some((each) => each.id === selectedId)) return;
+    const first = tasks[0]?.id ?? null;
+    if (first !== selectedId) choose(first, false);
   }
 
   /** Takes a command's answer unless the stream already showed something newer. */
@@ -354,10 +436,13 @@ module.exports = function createPage({
     return provider ? { instanceId: provider.id, model: provider.models[0].slug } : null;
   }
 
-  const readyAccess = (projectId) =>
-    projectOf(projectId)?.defaultAccessMode ??
-    ctx.preferences["threads.defaultPermissions"] ??
-    "approval-required";
+  function readyAccess(projectId) {
+    return (
+      projectOf(projectId)?.defaultAccessMode ??
+      ctx.preferences["threads.defaultPermissions"] ??
+      "approval-required"
+    );
+  }
 
   /** A new automation works unattended, so it gets full access only when someone picks it. */
   const startingAccess = (projectId) => {
@@ -532,10 +617,9 @@ module.exports = function createPage({
     } else if (entry.id) open.triggers.set(automation.triggers);
   }
 
-  function setEnabled(automation) {
+  function setEnabled(automation, next = !automation.enabled) {
     if (!ctx.connected || toggles.has(automation.id)) return;
     error = null;
-    const next = !automation.enabled;
     toggles.set(automation.id, {
       enabled: next,
       key: invoke("automations.setEnabled", { automationId: automation.id, enabled: next }),
@@ -563,19 +647,21 @@ module.exports = function createPage({
   function ask() {
     const text = request.trim();
     const modelSelection = readyModel(null);
-    if (!text || !modelSelection || requested || !ctx.connected) return;
-    error = null;
-    requested = {
-      text:
-        "Set up an automation with automations.create: " +
+    if (!text || !modelSelection || !ctx.connected) return;
+    agent.start(
+      "Set up an automation with automations.create: " +
         text +
         "\n\nautomations.triggers lists what can start it, and projects.list the projects it can work in. Use accessMode auto or lower unless I asked for full access. Ask me if the project or when it should run isn’t clear.",
-      key: invoke("threads.create", {
-        folder: null,
+      {
         modelSelection,
         accessMode: readyAccess(null),
-      }),
-    };
+        onOpen: () => {
+          request = "";
+          requestVersion++;
+          backToList();
+        },
+      },
+    );
   }
 
   function receive(frame) {
@@ -587,7 +673,18 @@ module.exports = function createPage({
       }
       return true;
     }
-    if (kinds.receive(frame) || history.receive(frame)) return true;
+    if (kinds.receive(frame) || history.receive(frame) || agent.receive(frame)) return true;
+    if (listed.key && frame.id === listed.key) {
+      listed.key = null;
+      if (listed.stale) readWorkflows();
+      if (!frame.error) listed.names = new Set(frame.result.workflows.map((each) => each.name));
+      settleSelection();
+      return true;
+    }
+    if (workflows?.receive(frame)) {
+      settleSelection();
+      return true;
+    }
     for (const entry of [...forms.values(), created]) {
       if (!entry) continue;
       if (entry.saving && frame.id === entry.saving.key) {
@@ -638,24 +735,6 @@ module.exports = function createPage({
       removing.key = null;
       if (frame.error) removing.error = rpc.reason(frame.error, "Couldn’t delete it.");
       else drop(removing.automation.id);
-      return true;
-    }
-    if (requested && frame.id === requested.key) {
-      if (frame.error) {
-        requested = null;
-        error = rpc.reason(frame.error, "Couldn’t start the thread.");
-      } else if (requested.threadId) {
-        const { threadId } = requested;
-        requested = null;
-        request = "";
-        requestVersion++;
-        backToList();
-        openThread(threadId);
-      } else {
-        const { threadId } = frame.result;
-        requested.threadId = threadId;
-        requested.key = invoke("threads.send", { threadId, text: requested.text });
-      }
       return true;
     }
     return false;
@@ -1205,6 +1284,38 @@ module.exports = function createPage({
     ]);
   }
 
+  function showArea(next) {
+    if (next === area) return;
+    closeMenus();
+    error = null;
+    agent.dismiss();
+    area = next;
+    if (area === "workflows") workflowsTab().follow();
+    else {
+      workflows?.hide();
+      opened = false;
+      pace.reset();
+      shownId = null;
+    }
+    onlyPage();
+  }
+
+  const areas = () =>
+    segments(
+      [
+        { key: "tasks", title: "Tasks" },
+        {
+          key: "workflows",
+          title: "Workflows",
+          alert: ctx.workflowsWaiting > 0 ? "status-warning" : undefined,
+        },
+      ],
+      area,
+      showArea,
+      "automations-area",
+      true,
+    );
+
   function crumbs(title) {
     return [
       icon("automations", "icon-base", 16),
@@ -1215,7 +1326,10 @@ module.exports = function createPage({
           label: "Automations",
           focusable: true,
           shrink: false,
-          onPress: backToList,
+          onPress: () => {
+            backToList();
+            workflows?.backToList();
+          },
         },
         [label("Automations", "card", { color: "text-weaker", hoverGroupColor: "text-strong" })],
       ),
@@ -1303,7 +1417,7 @@ module.exports = function createPage({
           })
         : null;
     }
-    const blocked = !ctx.connected || !!requested || !request.trim();
+    const blocked = !ctx.connected || agent.busy() || !request.trim();
     return row(
       {
         w: Math.min(620, width),
@@ -1434,7 +1548,7 @@ module.exports = function createPage({
         ]),
       ]),
       saveBar(entry, {
-        title: "Create automation",
+        title: "Create task",
         onCancel: () => {
           created = null;
           openNew();
@@ -1446,7 +1560,7 @@ module.exports = function createPage({
   const newButton = () =>
     iconTextButton({
       key: "automation-new",
-      title: "New automation",
+      title: "New task",
       symbol: "plus",
       primary: true,
       tooltip: false,
@@ -1474,12 +1588,12 @@ module.exports = function createPage({
       }
       return screen === "form" && created ? createForm(width) : newPage(width);
     }
-    if (!automations.size) {
+    if (!ordered().length) {
       return synced
         ? emptyState({
             key: "automations-empty",
             symbol: "automations",
-            title: "No automations yet",
+            title: "No tasks yet",
             action: newButton(),
           })
         : null;
@@ -1519,8 +1633,9 @@ module.exports = function createPage({
 
   function render(chrome) {
     const width = chrome.pageWidth;
-    const on = ordered().filter((each) => toggles.get(each.id)?.enabled ?? each.enabled).length;
-    const listing = screen === "list";
+    const onWorkflows = area === "workflows" && enabled("workflows");
+    const creating = onWorkflows ? workflowsTab().creating() : screen !== "list";
+    const problem = error ?? agent.error();
     return col(
       {
         key: "page-automations",
@@ -1534,23 +1649,25 @@ module.exports = function createPage({
         windowDrag([
           pageHeader(
             { key: "page-automations-header", inset: chrome.headerInset, pr: 12, gap: 8 },
-            listing
-              ? [
+            creating
+              ? crumbs(onWorkflows ? "New workflow" : "New task")
+              : [
                   icon("automations", "icon-base", 16),
                   label("Automations", "card", { shrink: false }),
-                  automations.size
-                    ? label(on + " on", "card", { color: "text-weaker", weight: 400 })
-                    : null,
+                  enabled("workflows") ? areas() : null,
                   box({ grow: 1 }),
-                  automations.size ? newButton() : null,
-                ]
-              : crumbs("New automation"),
+                  (onWorkflows ? workflowsTab().empty() : !ordered().length)
+                    ? null
+                    : onWorkflows
+                      ? workflowsTab().newButton()
+                      : newButton(),
+                ],
           ),
         ]),
         divider(),
-        error
+        problem
           ? box({ w: "full", px: 20, pt: 12, shrink: false }, [
-              feedback("automations-error", error, {
+              feedback("automations-error", problem, {
                 action:
                   stream || !ctx.connected
                     ? null
@@ -1565,11 +1682,12 @@ module.exports = function createPage({
                       }),
                 dismiss: () => {
                   error = null;
+                  agent.dismiss();
                 },
               }),
             ])
           : null,
-        body(chrome, width),
+        ...(onWorkflows ? workflowsTab().render(chrome, width) : [body(chrome, width)]),
         removing
           ? confirmDialog({
               key: "automation-delete-dialog",
@@ -1596,7 +1714,10 @@ module.exports = function createPage({
     disconnect,
     render,
     extensionsChanged: () => {
-      if (stream) kinds.load();
+      if (!stream) return;
+      kinds.load();
+      if (area === "workflows") workflowsTab().follow();
+      else readWorkflows();
     },
   };
 };

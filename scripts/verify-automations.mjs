@@ -25,7 +25,7 @@ export async function checkAutomations({
   await run("settings.set", { id: "threads.defaultModel", value: modelSelection });
 
   await tap("Automations");
-  await wait({ key: "automations-empty", text: "No automations yet" });
+  await wait({ key: "automations-empty", text: "No tasks yet" });
   await tap("automation-new");
   await wait({ key: "automation-template-nightly-e2e", text: "Every day at 2:00" });
   const offered = await capture("automations-new");

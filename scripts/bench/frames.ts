@@ -31,6 +31,7 @@ import { fillInbox } from "./inbox-fixture.ts";
 import { RUN_MARKER, watchMachine } from "./machine.ts";
 import { loadWarnings, round } from "./report.ts";
 import { indexes, inSequence } from "./scenarios.ts";
+import { fillWorkflows } from "./workflows-fixture.ts";
 
 const REPO = path.join(import.meta.dirname, "..", "..");
 const RESULTS = path.join(SCRATCH, "bench");
@@ -296,6 +297,9 @@ const runSingle = async (
     const busyAutomation = selected.some((scenario) => scenario.startsWith("automations-"))
       ? await fillAutomations(home, project.id, MODEL_SELECTION, invoke)
       : undefined;
+    const longRun = selected.some((scenario) => scenario.startsWith("workflows-"))
+      ? await fillWorkflows(home, project.id, invoke)
+      : undefined;
 
     const appEnv: NodeJS.ProcessEnv = {
       ...process.env,
@@ -557,11 +561,12 @@ const runSingle = async (
         });
       }
 
+      const wheel = (x: number, dy: number) =>
+        inSequence(indexes(40), async () => {
+          await input([{ type: "wheel", x, y: 500, dy, precise: true }]);
+        });
+
       if (busyAutomation !== undefined) {
-        const wheel = (x: number, dy: number) =>
-          inSequence(indexes(40), async () => {
-            await input([{ type: "wheel", x, y: 500, dy, precise: true }]);
-          });
         await measure("automations-open", async () => {
           await tap("Automations");
           await wait({ key: "automation-title", idle: true });
@@ -611,6 +616,36 @@ const runSingle = async (
           await tap("automation-new");
           await wait({ key: "automation-template-nightly-e2e", idle: true });
           await sleep(300);
+        });
+        if (want.has("automations-new")) await tap("automations-parent");
+      }
+
+      if (longRun !== undefined) {
+        if (busyAutomation === undefined) await tap("Automations");
+        await wait({ key: "automations-area-workflows", idle: true });
+        await measure("workflows-open", async () => {
+          await tap("automations-area-workflows");
+          await wait({ key: "workflow-choice-0", idle: true });
+          await sleep(300);
+        });
+        if (!want.has("workflows-open")) await tap("automations-area-workflows");
+        await wait({ key: "workflow-choice-0", idle: true });
+
+        await measure("workflows-run", async () => {
+          await input([{ type: "move", x: 1100, y: 500 }]);
+          await tap("workflow-steps-earlier");
+          await wheel(1100, -120);
+          await wheel(1100, 120);
+          await sleep(200);
+        });
+
+        await measure("workflows-select", async () => {
+          await inSequence(indexes(6), async (n) => {
+            await tap(`workflow-short-${n}`);
+            await sleep(250);
+          });
+          await tap("workflow-long");
+          await sleep(250);
         });
       }
 

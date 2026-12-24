@@ -1212,6 +1212,7 @@ module.exports = {
         panel.sidebar,
         panel.sidebarWidth,
         pages.inboxUnread(),
+        pages.workflowsWaiting(),
       ],
       () =>
         col({ h: "full", shrink: false }, [

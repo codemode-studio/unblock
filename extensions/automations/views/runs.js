@@ -256,4 +256,4 @@ function createRunHistory({ prefix, invoke, openThread, working }) {
   };
 }
 
-module.exports = { createRunHistory, historyChanged, isRunning, stateOf };
+module.exports = { createRunHistory, historyChanged, isRunning, stateOf, took };

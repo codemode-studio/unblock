@@ -75,6 +75,9 @@ const ctx = {
   get activeThread() {
     return activeThread;
   },
+  workflowsWaiting: 0,
+  extensionProblems: new Map(),
+  generations: new Map(),
   machineKey: null,
   localMachine: null,
   space: null,
@@ -92,6 +95,8 @@ const ctx = {
   },
 };
 let preferences = { from: null, values: {} };
+let waitingStream = null;
+let waitingGeneration;
 
 let providers = null;
 let providersKey = null;
@@ -289,6 +294,9 @@ function running(id) {
 }
 
 function trackAvailability(status) {
+  ctx.generations.set(status.id, status.generation);
+  if (status.error) ctx.extensionProblems.set(status.id, status);
+  else ctx.extensionProblems.delete(status.id);
   extensionIcons.set(status.id, status.icon);
   extensionStates.set(
     status.id,
@@ -321,11 +329,13 @@ function extensionChanges(events) {
   for (const event of events) {
     if (event._tag === "Snapshot") {
       extensionStates.clear();
+      ctx.extensionProblems.clear();
       assets.clear();
       for (const status of event.extensions) trackAvailability(status);
     } else if (event._tag === "Updated") trackAvailability(event.status);
     else if (event._tag === "Removed") {
       extensionStates.set(event.id, "removed");
+      ctx.extensionProblems.delete(event.id);
       assets.delete(event.id);
     }
   }
@@ -378,6 +388,7 @@ function extensionChanges(events) {
   followUpdates();
   followInboxUnread();
   followInboxAll();
+  followWaiting();
   if (!hadShortcuts && enabled("shortcuts"))
     outgoing.push({
       id: "app:shortcuts",
@@ -473,6 +484,28 @@ function followInboxUnread() {
     unsubscribe(inbox.unreadStream);
     inbox.unreadStream = null;
   }
+}
+
+function followWaiting() {
+  const loaded = running("workflows");
+  const generation = ctx.generations.get("workflows");
+  if (!loaded || waitingGeneration !== generation) {
+    unsubscribe(waitingStream);
+    waitingStream = null;
+  }
+  if (!loaded) ctx.workflowsWaiting = 0;
+  else if (!waitingStream) {
+    waitingGeneration = generation;
+    waitingStream = subscribe("workflows.waiting", {});
+  }
+}
+
+function waitingFrame(frame) {
+  if (!frame.chunk) waitingStream = null;
+  const count = frame.result?.at?.(-1)?.item.count ?? ctx.workflowsWaiting;
+  if (count === ctx.workflowsWaiting) return { sameStructure: true };
+  ctx.workflowsWaiting = count;
+  return true;
 }
 
 function followInboxAll() {
@@ -1974,6 +2007,7 @@ function receive(frame) {
     return true;
   }
 
+  if (waitingStream && frame.id === waitingStream) return waitingFrame(frame);
   if (frame.id === inbox.unreadStream) {
     if (frame.chunk && Array.isArray(frame.result)) {
       const latest = frame.result.at(-1)?.item;
@@ -2565,6 +2599,7 @@ function disconnect() {
   inbox.listKey = null;
   inbox.choicesKey = null;
   inbox.refreshKey = null;
+  waitingStream = null;
   inbox.unreadStream = null;
   inbox.allStream = null;
   inbox.allStreamSynced = false;
@@ -3468,6 +3503,7 @@ module.exports = {
   },
   inline: () => !!currentPage,
   inboxUnread: () => inbox.unread,
+  workflowsWaiting: () => ctx.workflowsWaiting,
   readUsage,
   usageMenu,
   updateReady: () => updates.state?.phase === "ready",

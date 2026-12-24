@@ -1789,14 +1789,16 @@ function render(
   }
 
   const activePage = live?.pages?.active?.() ?? null;
-  const inboxUnread = live ? live.pages?.inboxUnread?.() : 3;
+  const counts = {
+    inbox: live ? live.pages?.inboxUnread?.() : 3,
+    automations: live?.pages?.workflowsWaiting?.(),
+  };
   const pageRows = pageNames.map((name) => {
     const id = name.toLowerCase();
     const selected = live ? activePage === id : selection === name;
     const open = () => (live ? live.pages.toggle(id) : select(name));
     const caps = keymap.caps(id + ".toggle");
-    const unread =
-      id === "inbox" && inboxUnread > 0 ? row({ key: "inbox-count" }, [badge(inboxUnread)]) : null;
+    const unread = counts[id] > 0 ? row({ key: id + "-count" }, [badge(counts[id])]) : null;
     const shortcutCaps = caps.length
       ? row(
           {

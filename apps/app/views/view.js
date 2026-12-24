@@ -1923,7 +1923,15 @@ function segments(options, value, onChange, group, compact = false, subject = ""
                 weight: 500,
               }),
           count ? label(String(count), "count", { tabular: true }) : null,
-          alert ? ui.box({ w: 6, h: 6, radius: 3, shrink: false, fill: "status-danger" }) : null,
+          alert
+            ? ui.box({
+                w: 6,
+                h: 6,
+                radius: 3,
+                shrink: false,
+                fill: alert === true ? "status-danger" : alert,
+              })
+            : null,
         ],
       );
       const wrapped = withTooltip(tab, title);
