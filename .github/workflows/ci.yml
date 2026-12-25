@@ -109,47 +109,8 @@ jobs:
           --config profile.dev.package.unblock-app.debug=false
           --config profile.dev.package.unblock-app.codegen-units=256
 
-  # A Linux runner starts at once and a macOS one queues for minutes, so Linux takes the results of
-  # the last macOS run that passed and asks whether every test would replay from them. They travel
-  # as an artifact because Blacksmith's macOS and Linux runners don't share a cache.
-  macos-changes:
-    name: macOS changes
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    permissions:
-      actions: read
-      contents: read
-    outputs:
-      tests: ${{ steps.compare.outputs.tests }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
-      - name: Download the last macOS results
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=macos-tasks" \
-            --jq 'first(.artifacts[] | select(.expired | not)).workflow_run.id // empty')
-          echo "Last macOS results: ${run:-none}"
-          if [ -n "$run" ]; then
-            gh run download "$run" --name macos-tasks --dir node_modules/.vite/task-cache
-          fi
-      - name: Compare with the last macOS run
-        id: compare
-        env:
-          # A cached task's command holds the absolute path of the checkout it ran in.
-          MACOS_CHECKOUT: /Users/runner/_work/unblock/unblock
-        run: |
-          sudo mkdir -p "$MACOS_CHECKOUT"
-          sudo mount --bind "$GITHUB_WORKSPACE" "$MACOS_CHECKOUT"
-          cd "$MACOS_CHECKOUT"
-          vp run -r --cache --parallel --dry-run test
-          tests=$(vp run -r --cache --parallel --dry-run --json test | jq '[.plan[].steps[].cache.status | select(. != "hit")] | length')
-          echo "tests=$tests" >>"$GITHUB_OUTPUT"
-
   macos:
     name: macOS
-    needs: macos-changes
-    if: ${{ !cancelled() && needs.macos-changes.outputs.tests != '0' }}
     runs-on: blacksmith-12vcpu-macos-27
     steps:
       - uses: actions/checkout@v4
@@ -165,14 +126,6 @@ jobs:
           tests="../../node_modules/vite-plus/bin/vp test run --config ../../vite.config.ts --dir . extension-isolation -t nothing"
           vp env exec --node 22.20.0 node $tests
           /opt/homebrew/bin/node $tests || echo "::warning::Extensions added from Git don't run on Homebrew's Node."
-      - name: Upload the results for the next comparison
-        uses: actions/upload-artifact@v4
-        with:
-          name: macos-tasks
-          path: node_modules/.vite/task-cache
-          include-hidden-files: true
-          overwrite: true
-          retention-days: 14
       - name: Port-only tests
         env:
           PORT_TESTS_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}

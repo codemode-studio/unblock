@@ -2467,6 +2467,7 @@ module.exports = {
   windowDrag: ui.windowDrag,
   scrollToBottom: ui.scrollToBottom,
   slideWidth: ui.slideWidth,
+  swap: ui.swap,
   tooltip: ui.tooltip,
   hideOnHover: ui.hideOnHover,
   afterFrame: ui.afterFrame,

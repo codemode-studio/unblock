@@ -2579,6 +2579,7 @@ mod tests {
     use tear_pbt::prelude::*;
 
     mod automations;
+    mod composer_motion;
     mod conversation;
     mod design;
     mod dock;
@@ -10270,7 +10271,7 @@ diff --git a/unresolved "b/\377"
         rt.click("handoff-move");
         rt.frame(0.5);
         assert!(rt.find("moved").is_some(), "the composer points to bot-box");
-        assert!(rt.find("composer").is_none());
+        assert!(rt.find("composer-body").is_none());
 
         open(&mut rt, "options-snooze");
         rt.click("snooze-tomorrow");

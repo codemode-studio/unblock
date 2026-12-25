@@ -56,6 +56,10 @@ assert.ok(extensions.active.length > 25);
 assert.ok(run("themes.list").length > 0);
 passed(`Unblock ${version} started with every built-in`);
 
+const bridge = spawnSync(un, ["acp-mcp-bridge"], { encoding: "utf8", env, input: "" });
+assert.match(bridge.stderr + bridge.stdout, /requires UNBLOCK_ACP_MCP_ENDPOINT/);
+passed("Agents that speak ACP can reach Unblock's tools");
+
 const without = claude();
 assert.equal(without.available, false);
 assert.match(
