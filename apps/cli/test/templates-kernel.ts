@@ -9,7 +9,15 @@ import * as Stream from "effect/Stream";
 import { expect } from "vite-plus/test";
 
 import type { FakeCheck, FakePull, FakeReview } from "./fake-github.ts";
-import { bareAt, git, github, invoke, refusal, startKernel } from "./source-control-kernel.ts";
+import {
+  bareAt,
+  commitOnly,
+  git,
+  github,
+  invoke,
+  refusal,
+  startKernel,
+} from "./source-control-kernel.ts";
 
 export const LOGIN = "donnes-personal";
 export const MODEL = { instanceId: "scripted", model: "scripted-model" };
@@ -202,9 +210,7 @@ export const templatesKernel = async (called: string) => {
     },
     /** The agent of `turn` commits, pushes its branch and opens a pull request from it. */
     openPull: async (turn: Turn, bare: string, title: string) => {
-      NodeFS.writeFileSync(NodePath.join(turn.cwd, "fix.md"), title);
-      git(turn.cwd, "add", ".");
-      git(turn.cwd, "commit", "-m", title);
+      commitOnly(turn.cwd, title);
       git(turn.cwd, "push", bare, "HEAD");
       const { pullRequest } = await call<{ pullRequest: { number: number } }>(
         "source-control.create",

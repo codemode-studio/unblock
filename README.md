@@ -214,8 +214,7 @@ A tag publishes nothing until the repository variable `PUBLISH_DOWNLOADS` is
 `true` (Settings → Secrets and variables → Actions → Variables). From then on each
 new tag also [builds the download](.github/workflows/download.yml) for both
 processors, tries it on clean systems, attests it and publishes a GitHub release.
-A release build refuses to start while the repository has no `LICENSE`, and any
-build stops on a dependency whose licence doesn't allow shipping it.
+A build stops on a dependency whose licence doesn't allow shipping it.
 
 Installed copies run only what `release.yml` signed on `main` in this repository.
 Before renaming either one, ship a version that also accepts the new name.
@@ -264,3 +263,8 @@ as needed and pair devices again. To find earlier bot chats, run
   `packages/client` speaks the protocol.
 - `extensions/` holds the built-in extensions. They use the same SDK as yours.
 - `ARCHITECTURE.md` holds the architecture. `assets/` holds provider and brand icons, and `assets/app-icons/` the app icon.
+
+## License
+
+MIT; see [LICENSE](LICENSE). Code from other projects keeps its own notice, in
+the `LICENSE-*` file beside it.

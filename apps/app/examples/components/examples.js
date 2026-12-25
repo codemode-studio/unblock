@@ -932,15 +932,15 @@ function composerDock() {
         }),
       ],
     });
-  const stack = (rows, maxW = 744) =>
-    col({ w: "full", maxW, align: "center" }, [dock.dock(rows, maxW), composer]);
+  const stack = (id, rows, maxW = 744) =>
+    col({ w: "full", maxW, align: "center" }, [dock.dock(id, rows, maxW), composer]);
   return [
     intro(
       "Composer dock",
       "One row per state above the composer, least urgent at the top and most urgent nearest the box.",
     ),
     section("Reply and queue", [
-      stack([
+      stack("example-queue", [
         dock.item({
           key: "example-reply",
           symbol: "revert",
@@ -961,7 +961,7 @@ function composerDock() {
       ]),
     ]),
     section("Warning and errors", [
-      stack([
+      stack("example-errors", [
         dock.item({
           key: "example-limit",
           tone: "warning",
@@ -998,6 +998,7 @@ function composerDock() {
     ]),
     section("Bot", [
       stack(
+        "example-bot",
         [
           dock.item({
             key: "example-bot-error",
@@ -1017,7 +1018,9 @@ function composerDock() {
         640,
       ),
     ]),
-    code("dock.dock([dock.item({ key, tone, symbol, message, detail, actions, dismiss })], maxW)"),
+    code(
+      "dock.dock(threadId, [dock.item({ key, tone, symbol, message, detail, actions, dismiss })], maxW)",
+    ),
   ];
 }
 

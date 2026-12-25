@@ -77,6 +77,13 @@ export const git = (cwd: string, ...args: Array<string>) =>
     stdio: ["ignore", "pipe", "pipe"],
   }).trim();
 
+/** Commits without `folder`'s index, whose lock the kernel takes a second after it makes a worktree. */
+export const commitOnly = (folder: string, message: string) => {
+  const commit = git(folder, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", message);
+  git(folder, "update-ref", "-m", `commit: ${message}`, "HEAD", commit);
+  return commit;
+};
+
 const install = (home: string, fixture: string) => {
   const target = NodePath.join(home, "spaces", "default", "extensions", fixture);
   NodeFS.cpSync(NodePath.join(FIXTURES, fixture, "src"), NodePath.join(target, "src"), {

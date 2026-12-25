@@ -203,6 +203,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import { claudeSdkEnvironment } from "../../host/claude-sdk-location.ts";
 import * as McpGateway from "../../mcp/McpGateway.ts";
 import { prepareClaudeStdio } from "./ClaudeStdio.ts";
 import { snapshotMcpApp } from "../../mcpApps/McpAppSnapshot.ts";
@@ -1615,6 +1616,7 @@ const runClaudeWorker = Effect.fn("runClaudeWorker")(function* (input: {
       {
         env: {
           ...input.environment,
+          ...claudeSdkEnvironment(),
           ELECTRON_RUN_AS_NODE: "1",
         },
       },
