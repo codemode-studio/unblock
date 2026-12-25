@@ -7,6 +7,7 @@ const {
   label,
   radius,
   row,
+  swap,
   toolbarActions,
   toolbarLayout,
   tooltip,
@@ -201,37 +202,43 @@ function more({ key, title, onPress }) {
   );
 }
 
-function dock(rows, maxW) {
+function dock(threadId, rows, maxW) {
   const shown = rows.filter(Boolean);
-  if (!shown.length) return null;
-  return col({ key: "composer-dock-frame", w: "full", maxW, px: inset, mb: 1, shrink: false }, [
+  return col({ key: "composer-dock-frame", w: "full", maxW, px: inset, shrink: false }, [
     col(
-      {
-        key: "composer-dock",
-        w: "full",
-        fill: "surface-1",
-        corners: [radius.panel, radius.panel, 0, 0],
-        shadow: "raised",
-        shrink: false,
-        enter: "none",
-        exit: "none",
-      },
+      shown.length
+        ? {
+            key: "composer-dock",
+            w: "full",
+            mb: 1,
+            fill: "surface-1",
+            corners: [radius.panel, radius.panel, 0, 0],
+            shadow: "raised",
+            shrink: false,
+            enter: "none",
+            exit: "none",
+          }
+        : { w: "full", exit: "none" },
       [
-        fadeScroll({ fade: 20 }, [
-          col(
-            {
-              key: "composer-dock-rows",
-              w: "full",
-              maxH,
-              corners: [radius.panel, radius.panel, 0, 0],
-              clip: true,
-            },
-            shown,
-          ),
+        swap({ id: "dock-" + threadId, state: shown.length ? "rows" : "empty" }, [
+          shown.length
+            ? fadeScroll({ fade: 20 }, [
+                col(
+                  {
+                    key: "composer-dock-rows",
+                    w: "full",
+                    maxH,
+                    corners: [radius.panel, radius.panel, 0, 0],
+                    clip: true,
+                  },
+                  shown,
+                ),
+              ])
+            : null,
         ]),
       ],
     ),
   ]);
 }
 
-module.exports = { action, dock, item, more, queued, sentence };
+module.exports = { action, dock, item, maxH, more, queued, sentence };

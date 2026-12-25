@@ -21,8 +21,11 @@ import {
 import * as TextGenerationOperations from "@unblock/provider-core/server/textGenerationOperations";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Queue from "effect/Queue";
@@ -96,6 +99,31 @@ const dispatch = (command: Parameters<Orchestrator.OrchestratorV2["Service"]["di
     return yield* orchestrator.dispatch(command);
   });
 
+class Suspension extends Context.Service<
+  Suspension,
+  { readonly suspend: (duration: Duration.Input) => Effect.Effect<void> }
+>()("un/orchestration/host/OrchestrationRuntime.test/Suspension") {}
+
+/** Runs `effect` on a test clock whose time can pass without its timers. */
+const suspendable = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  TestClock.testClockWith((clock) => {
+    let suspended = 0;
+    const millis = () => clock.currentTimeMillisUnsafe() + suspended;
+    const nanos = () => clock.currentTimeNanosUnsafe() + BigInt(suspended) * 1_000_000n;
+    return effect.pipe(
+      Effect.provideService(Suspension, {
+        suspend: (duration) => Effect.sync(() => void (suspended += Duration.toMillis(duration))),
+      }),
+      Effect.provideService(Clock.Clock, {
+        ...clock,
+        currentTimeMillisUnsafe: millis,
+        currentTimeMillis: Effect.sync(millis),
+        currentTimeNanosUnsafe: nanos,
+        currentTimeNanos: Effect.sync(nanos),
+      }),
+    );
+  });
+
 const withRuntime = <A, E>(
   body: (
     provider: ScriptedProvider.ScriptedProvider,
@@ -110,6 +138,7 @@ const withRuntime = <A, E>(
     | FileSystem.FileSystem
     | SqlClient.SqlClient
     | Scope.Scope
+    | Suspension
   >,
   options: {
     readonly title?: string;
@@ -179,7 +208,7 @@ const withRuntime = <A, E>(
       });
       return yield* body(provider, thread, helper);
     }).pipe(Effect.provide(layer));
-  }).pipe(Effect.provide(NodeServices.layer));
+  }).pipe(suspendable, Effect.provide(NodeServices.layer));
 
 const sendMessage = (
   id: string,
@@ -1125,14 +1154,13 @@ const settledOverride = (id: ThreadId) =>
   });
 
 /**
- * Moves the clock a day and a minute on, letting each sweep the clock wakes finish before the
- * next step: a sweep reads the time before its real I/O, which the clock does not wait for.
+ * Moves the time a day on as a suspended machine does, firing none of the timers that came due, then
+ * a minute more so the next sweep reads it. The sweep the start left running finishes first: it reads
+ * the time before its real I/O, which the clock does not wait for.
  */
 const idleFor = Effect.gen(function* () {
-  const settlement = yield* OrchestrationRuntime.ThreadSettlement;
-  yield* settlement.drain;
-  yield* TestClock.adjust("1 day");
-  yield* settlement.drain;
+  yield* (yield* OrchestrationRuntime.ThreadSettlement).drain;
+  yield* (yield* Suspension).suspend("1 day");
   yield* TestClock.adjust("1 minute");
 });
 

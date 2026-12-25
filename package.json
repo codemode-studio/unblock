@@ -1,6 +1,7 @@
 {
   "name": "@unblock/monorepo",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "check": "vp check && vp run --cache typecheck && vp run test && node scripts/port-tests.ts && vp run tear && vp run port verify && vp run check:desktop",

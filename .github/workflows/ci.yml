@@ -104,8 +104,13 @@ jobs:
           key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/app/Cargo.lock', 'apps/app/rust-toolchain.toml') }}
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
+      # Optimizing our own crate takes longer than it saves in one run of its tests.
       - name: Tests
-        run: cargo test --locked --all-targets
+        run: >-
+          cargo test --locked --all-targets
+          --config profile.dev.package.unblock-app.opt-level=0
+          --config profile.dev.package.unblock-app.debug=false
+          --config profile.dev.package.unblock-app.codegen-units=256
 
   macos:
     name: macOS

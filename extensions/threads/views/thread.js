@@ -21,6 +21,7 @@ const {
   popover,
   dialogActions,
   divider,
+  fadeScroll,
   fold,
   icon,
   iconButton,
@@ -36,6 +37,7 @@ const {
   scrollToBottom,
   shimmer,
   submitField,
+  swap,
   textField,
   tile,
   toolbarLayout,
@@ -56,6 +58,7 @@ const botColumn = 640;
 const itemGap = 20;
 const timerGap = 4;
 const bubbleGap = 12;
+const aroundComposer = 96;
 let transcripts = {};
 
 const opened = new Set();
@@ -2871,8 +2874,9 @@ function promptRail(view, threadId, rows, state) {
 }
 
 function composerFrame(
+  threadId,
+  { key, state = key, size = "", room, maxW = column, pb = 10 },
   children,
-  props = {},
   below = null,
   dockNode = null,
   isCentered = false,
@@ -2881,7 +2885,7 @@ function composerFrame(
   status = null,
 ) {
   const jumpToBottom = scrollList
-    ? box({ w: "full", maxW: props.maxW ?? column, h: 0, shrink: false }, [
+    ? box({ w: "full", maxW, h: 0, shrink: false }, [
         box({ pin: { right: 0, bottom: 10 } }, [
           scrollToBottom({ list: scrollList }, [
             tooltip({ text: "Jump to bottom" }, [
@@ -2912,21 +2916,20 @@ function composerFrame(
     {
       key: "composer",
       w: "full",
-      minH: 0,
-      shrink: true,
-      maxW: column,
+      maxW,
       tint: "surface-1",
       tintOpacity: 0.78,
       sigma: 12,
       radius: radius.panel,
-      pt: 14,
-      pl: 16,
-      pr: 10,
-      pb: 10,
-      gap: 12,
-      ...props,
     },
-    children,
+    [
+      swap({ id: "composer-" + threadId, state, size: String(size), room }, [
+        col(
+          { key, w: "full", minH: 0, shrink: true, pt: 14, pl: 16, pr: 10, pb, gap: 12 },
+          children,
+        ),
+      ]),
+    ],
   );
   const inner = col(
     {
@@ -2947,7 +2950,7 @@ function composerFrame(
         {
           w: "full",
           minH: 0,
-          maxW: props.maxW ?? column,
+          maxW,
           radius: radius.panel,
           shadow: "raised",
         },
@@ -3288,12 +3291,19 @@ function requestComposer(
   const notResumable = runtime?.responseCapability?.type === "not_resumable";
   const actionButtons =
     notResumable && actions?.running ? [...card.actions, stopButton(actions.stop)] : card.actions;
+  const docked = composerDock(threadId, actions, failure);
   return composerFrame(
+    threadId,
+    {
+      key: "request-card-" + request.requestId,
+      state: card.fieldId,
+      size: card.size,
+      room: aroundComposer + docked.room,
+    },
     [
-      col(
-        { key: "request-body", w: "full", gap: 12, minH: 0, shrink: true, scrollY: true },
-        card.body,
-      ),
+      fadeScroll({ fade: 20, fromTop: true }, [
+        col({ key: "request-body", ml: -10, pl: 10, gap: 12, minH: 0, shrink: true }, card.body),
+      ]),
       commentChips(threadId),
       card.showField
         ? textField({
@@ -3310,9 +3320,8 @@ function requestComposer(
         : null,
       dialogActions(actionButtons, { key: "request-actions" }),
     ],
-    { key: "request-card-" + request.requestId, enter: "fade scale:0.98 spring:0.18" },
     null,
-    composerDock(threadId, actions, failure),
+    docked.node,
     false,
     "transcript-" + threadId,
   );
@@ -3320,6 +3329,8 @@ function requestComposer(
 
 function movedNotice(thread) {
   return composerFrame(
+    thread.threadId,
+    { key: "moved", pb: 14 },
     [
       row({ w: "full", align: "center", gap: 10 }, [
         icon("handoff", "text-weak", 14),
@@ -3331,7 +3342,6 @@ function movedNotice(thread) {
         }),
       ]),
     ],
-    { key: "moved", pb: 14 },
     null,
     null,
     false,
@@ -4145,91 +4155,92 @@ function composerDock(threadId, actions, failure) {
     failure.failure?.class !== "usage_limit" &&
     state.dismissedFailure !== failure.id;
   const runDetail = failure?.failure?.message ?? failure?.title ?? null;
-  return dock.dock(
-    [
-      state.replyTo
-        ? dock.item({
-            key: "composer-reply-bar",
-            symbol: "revert",
-            message: "Replying to",
-            detail: state.replyTo.preview,
-            detailKey: "composer-reply-preview",
-            dismiss: () => {
-              state.replyTo = null;
-            },
-            dismissKey: "composer-reply-dismiss",
-            dismissTitle: "Cancel reply",
-          })
-        : null,
-      backgroundRow(actions?.background),
-      queue.queue,
-      queue.editing,
-      notice
-        ? dock.item({
-            key: "rollback-notice",
-            symbol: "reload",
-            ...dock.sentence(checkpointsUi.noticeText(notice)),
-            messageKey: "rollback-notice-text",
-            actions: [
-              notice.restoreFiles && !notice.restoredBefore && notice.beforeRollback
-                ? dock.action({
-                    key: "rollback-undo-files",
-                    title: "Undo file revert",
-                    disabled: !!rewind.busy,
-                    onPress: rewind.undoFiles,
-                  })
-                : null,
-            ],
-            dismiss: rewind.dismiss,
-          })
-        : null,
-      limitRow(failure, actions),
-      queue.paused,
-      actions?.attachmentError
-        ? errorRow({
-            key: "attachment-error",
-            symbol: "attach",
-            reason: actions.attachmentError,
-            dismiss: actions.dismissAttachmentError,
-          })
-        : null,
-      commandError
-        ? errorRow({
-            key: commandError.key,
-            reason: commandError.reason,
-            copy: commandError.copy,
-            copyKey: "copy-unsent",
-            copyTitle: "Copy submitted text",
-            action: commandError.action,
-            dismiss: commandError.dismiss,
-          })
-        : null,
-      ...queue.errors,
-      actions?.botError ? errorRow(actions.botError) : null,
-      runFailed
-        ? dock.item({
-            key: "run-error",
-            tone: "danger",
-            symbol: "failed",
-            message: "The run failed",
-            detail: runDetail === "The run failed." ? null : runDetail,
-            dismiss: () => {
-              state.dismissedFailure = failure.id;
-            },
-          })
-        : null,
-      recovery
-        ? errorRow({
-            key: "send-warning",
-            reason: recovery.reason,
-            copy: recovery.copy,
-            copyKey: "copy-unsent",
-            copyTitle: "Copy submitted text",
-          })
-        : null,
-    ],
-    bot ? 640 : column,
-  );
+  const rows = [
+    state.replyTo
+      ? dock.item({
+          key: "composer-reply-bar",
+          symbol: "revert",
+          message: "Replying to",
+          detail: state.replyTo.preview,
+          detailKey: "composer-reply-preview",
+          dismiss: () => {
+            state.replyTo = null;
+          },
+          dismissKey: "composer-reply-dismiss",
+          dismissTitle: "Cancel reply",
+        })
+      : null,
+    backgroundRow(actions?.background),
+    queue.queue,
+    queue.editing,
+    notice
+      ? dock.item({
+          key: "rollback-notice",
+          symbol: "reload",
+          ...dock.sentence(checkpointsUi.noticeText(notice)),
+          messageKey: "rollback-notice-text",
+          actions: [
+            notice.restoreFiles && !notice.restoredBefore && notice.beforeRollback
+              ? dock.action({
+                  key: "rollback-undo-files",
+                  title: "Undo file revert",
+                  disabled: !!rewind.busy,
+                  onPress: rewind.undoFiles,
+                })
+              : null,
+          ],
+          dismiss: rewind.dismiss,
+        })
+      : null,
+    limitRow(failure, actions),
+    queue.paused,
+    actions?.attachmentError
+      ? errorRow({
+          key: "attachment-error",
+          symbol: "attach",
+          reason: actions.attachmentError,
+          dismiss: actions.dismissAttachmentError,
+        })
+      : null,
+    commandError
+      ? errorRow({
+          key: commandError.key,
+          reason: commandError.reason,
+          copy: commandError.copy,
+          copyKey: "copy-unsent",
+          copyTitle: "Copy submitted text",
+          action: commandError.action,
+          dismiss: commandError.dismiss,
+        })
+      : null,
+    ...queue.errors,
+    actions?.botError ? errorRow(actions.botError) : null,
+    runFailed
+      ? dock.item({
+          key: "run-error",
+          tone: "danger",
+          symbol: "failed",
+          message: "The run failed",
+          detail: runDetail === "The run failed." ? null : runDetail,
+          dismiss: () => {
+            state.dismissedFailure = failure.id;
+          },
+        })
+      : null,
+    recovery
+      ? errorRow({
+          key: "send-warning",
+          reason: recovery.reason,
+          copy: recovery.copy,
+          copyKey: "copy-unsent",
+          copyTitle: "Copy submitted text",
+        })
+      : null,
+  ].filter(Boolean);
+  return {
+    node: dock.dock(threadId, rows, bot ? 640 : column),
+    room: rows.length ? dock.maxH : 0,
+  };
 }
 
 function composer(thread, request, providers, actions, draftControls, failure, isCentered = false) {
@@ -4409,6 +4420,12 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       : null;
 
   return composerFrame(
+    threadId,
+    {
+      key: "composer-body",
+      size: [state.mentions.length, state.comments.length, actions?.attachments.length],
+      maxW: bot ? botColumn : column,
+    },
     [
       bot ? composerMentions(state) : null,
       commentChips(threadId),
@@ -4505,9 +4522,8 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       picked.floating,
       mentionPopover,
     ],
-    bot ? { maxW: botColumn } : {},
     draftControls?.toolbar ?? fallbackStrip(actions?.fallbackNotice),
-    composerDock(threadId, actions, failure),
+    composerDock(threadId, actions, failure).node,
     isCentered,
     !isCentered && !draftControls ? "transcript-" + threadId : null,
     launch,
