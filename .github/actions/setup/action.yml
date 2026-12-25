@@ -1,5 +1,5 @@
 name: Setup
-description: Vite+ at the workspace's version, Node from package.json, and the workspace's dependencies, with the pnpm store cached on the lockfile.
+description: Vite+ at the workspace's version, Node from package.json, and the workspace's dependencies, which download faster than a cache of them unpacks.
 inputs:
   task-cache:
     description: "The name to carry this job's `vp run --cache` results between runs under, so a task whose files did not change replays"
@@ -10,7 +10,7 @@ runs:
       with:
         version-file: package.json
         node-version-file: package.json
-        cache: true
+        cache: false
         run-install: false
     - name: Install
       shell: bash
