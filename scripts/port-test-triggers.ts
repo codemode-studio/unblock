@@ -2,6 +2,7 @@ export const TEST_SETUP_FILES = [
   "apps/cli/test/fake-gh.ts",
   "apps/cli/test/loopback-only.ts",
   "scripts/fake-acp-check.ts",
+  "scripts/test-shard.ts",
 ];
 
 const TRIGGER_FILES = new Set([

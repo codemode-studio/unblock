@@ -4,11 +4,12 @@ import * as NodePath from "node:path";
 import type { Caller } from "@unblock/contracts/caller";
 import { beforeAll, expect, it } from "vite-plus/test";
 
+import { IN_ORDER } from "./in-order.ts";
 import { git } from "./source-control-kernel.ts";
 import { overMcp } from "./stdio-mcp.ts";
 import { MODEL, templatesKernel, type TemplatesKernel } from "./templates-kernel.ts";
 
-const SLOW = { timeout: 120_000 };
+const SLOW = { timeout: 120_000, ...IN_ORDER };
 const AGENT: Caller = { who: "agent", level: "auto", thread: "thread-a" };
 
 interface Workflow {

@@ -25,6 +25,7 @@ import { signInGh } from "./fake-gh.ts";
 import { makeFakeGitHub } from "./fake-github.ts";
 import { connect } from "./http-mcp.ts";
 import "./fake-tailscale.ts";
+import { IN_ORDER } from "./in-order.ts";
 import { runOptions } from "./test-signal.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
@@ -283,7 +284,7 @@ const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toI
 
 const later = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
 
-describe("the inbox", () => {
+describe("the inbox", IN_ORDER, () => {
   let kernel: Kernel;
   let monodrive: { folder: string; projectId: string };
   let vorea: { folder: string; projectId: string };

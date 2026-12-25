@@ -28,6 +28,7 @@ import { socketPaths } from "../src/paths.ts";
 import "./fake-claude.ts";
 import "./fake-codex.ts";
 import "./fake-tailscale.ts";
+import { IN_ORDER } from "./in-order.ts";
 import { invoke, invokeAs, repository, scripted, why } from "./scripted-kernel.ts";
 import { runOptions } from "./test-signal.ts";
 
@@ -307,7 +308,7 @@ const continuedAfterRestart = async (name: string) => {
   return { automationId, threadId, continued };
 };
 
-describe("automations", () => {
+describe("automations", IN_ORDER, () => {
   beforeAll(async () => {
     const scratch = NodePath.join(REPO, ".scratch", "tmp");
     NodeFS.mkdirSync(scratch, { recursive: true });

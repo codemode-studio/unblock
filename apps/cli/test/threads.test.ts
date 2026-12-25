@@ -19,6 +19,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { breakClaude, holdClaude, lastPrint } from "./fake-claude.ts";
 import { connect } from "./http-mcp.ts";
+import { IN_ORDER } from "./in-order.ts";
 import { invokeAs } from "./scripted-kernel.ts";
 import {
   REPO,
@@ -231,7 +232,7 @@ const turnOf = (accessMode: string, title: string) =>
     }),
   );
 
-describe("the threads extension", () => {
+describe("the threads extension", IN_ORDER, () => {
   it(
     "streams a turn's text and tool item in order, and lists the thread as running, then completed",
     SLOW,
@@ -2584,7 +2585,7 @@ describe("a thread that is a step of another extension's run", () => {
   );
 });
 
-describe("a thread's title", () => {
+describe("a thread's title", IN_ORDER, () => {
   it(
     "is its first message until its agent writes one, on the shell, the sidebar, threads.list and threads.read",
     SLOW,

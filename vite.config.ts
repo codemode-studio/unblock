@@ -62,6 +62,15 @@ const TEST_WORKERS =
   (process.env.CI ? CI_WORKERS : PORT_TESTS ? 6 : 4);
 
 export default defineConfig({
+  plugins: [
+    {
+      name: "unblock:shard-by-test",
+      configureVitest: ({ vitest, project }) => {
+        project.provide("shard", vitest.config.shard);
+        vitest.config.shard = undefined;
+      },
+    },
+  ],
   // Tests list the other packages' folders, so a cache in each would be an input of theirs.
   cacheDir: path.join(
     import.meta.dirname,

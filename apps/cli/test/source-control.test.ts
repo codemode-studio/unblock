@@ -85,6 +85,19 @@ const chooseAccounts = (hosts: Record<string, string>, projects: Record<string, 
 
 const tokensSeen = (from: number) => new Set(github.requests.slice(from).map((each) => each.token));
 
+/** `tokensSeen` without the kernel's own lookups, each minute, of other repositories' branches. */
+const tokensSeenFor = (repository: string, from: number) =>
+  new Set(
+    github.requests
+      .slice(from)
+      .filter(
+        ({ operations, variables }) =>
+          !operations.includes("PullRequestsByHead") ||
+          JSON.stringify(variables).includes(repository),
+      )
+      .map((each) => each.token),
+  );
+
 const setSourceControl = (id: string, value: unknown) =>
   invoke("settings.set", { id: `source-control.${id}`, value });
 
@@ -637,7 +650,7 @@ describe("source control", () => {
       await kernel.run(
         invoke("source-control.review", { ...target, verdict: "comment", body: "Noted." }),
       );
-      tokens = [...tokensSeen(from)];
+      tokens = [...tokensSeenFor("bot-box-private", from)];
     } finally {
       await kernel.run(
         invoke("source-control.chooseAccount", { host: "github.com", login: null, folder: work }),
@@ -2054,7 +2067,7 @@ export default Extension.make({
       const from = github.requests.length;
       read = await kernel.run(invoke("source-control.issue", target));
       listed = await kernel.run(invoke("source-control.issues", { folder: work }));
-      tokens = [...tokensSeen(from)];
+      tokens = [...tokensSeenFor("bot-box-issues", from)];
       await kernel.run(
         invoke("source-control.chooseAccount", { host: "github.com", login: null, folder: work }),
       );
@@ -2148,7 +2161,7 @@ export default Extension.make({
               mcp.call("source-control_issue", { folder: ownFolder, issue: String(issue.number) }),
             )).text,
           ) as IssueRead;
-          const tokens = [...tokensSeen(from)];
+          const tokens = [...tokensSeenFor("vorea-held", from)];
           yield* invoke("scripted.complete", { turn: turn.turn });
           return { neighbours, project, reached, overMcp, tokens };
         }).pipe(

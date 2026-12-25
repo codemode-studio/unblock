@@ -6,7 +6,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { FakePull, FakeRepository } from "./fake-github.ts";
 import {
   checkout,
-  git,
+  commitOnly,
   github,
   invoke,
   refusal,
@@ -164,13 +164,6 @@ const issueUrl = (repository: FakeRepository, number: number) =>
 const openIssue = ({ repository }: World, title: string, author = LOGIN) =>
   github.issue(repository, { title, author });
 
-const commit = (folder: string, name: string) => {
-  NodeFS.writeFileSync(NodePath.join(folder, `${name}.md`), name);
-  git(folder, "add", ".");
-  git(folder, "commit", "-m", name);
-  return git(folder, "rev-parse", "HEAD");
-};
-
 const push = ({ repository }: World, oid: string) =>
   repository.tips.set("main", { oid, committedDate: new Date().toISOString() });
 
@@ -281,7 +274,7 @@ describe("automations that set themselves off on GitHub", () => {
     push(world, "b".repeat(40));
     await world.reread();
     await stopsAfterOneMore(world, watched, async (turn, round) => {
-      push(world, commit(turn.cwd, `round-${round}`));
+      push(world, commitOnly(turn.cwd, `round-${round}`));
     });
     push(world, "c".repeat(40));
     await world.reread();
@@ -306,7 +299,7 @@ describe("automations that set themselves off on GitHub", () => {
           title: `Round ${round}`,
           head: `round-${round}`,
           author: LOGIN,
-          headSha: commit(turn.cwd, `round-${round}`),
+          headSha: commitOnly(turn.cwd, `round-${round}`),
         });
       },
     },
@@ -314,7 +307,7 @@ describe("automations that set themselves off on GitHub", () => {
       made: "push",
       kind: "pushed",
       again: async (world: World, turn: Turn, round: number) => {
-        push(world, commit(turn.cwd, `round-${round}`));
+        push(world, commitOnly(turn.cwd, `round-${round}`));
       },
     },
   ])(
@@ -350,7 +343,7 @@ describe("automations that set themselves off on GitHub", () => {
     checks(pull, "FAILURE");
     await world.reread();
     await stopsAfterOneMore(world, watched, async (turn, round) => {
-      pull.headSha = commit(turn.cwd, `fix-${round}`);
+      pull.headSha = commitOnly(turn.cwd, `fix-${round}`);
       checks(pull, "SUCCESS");
       await world.reread();
       checks(pull, "FAILURE");
@@ -369,7 +362,7 @@ describe("automations that set themselves off on GitHub", () => {
       title: "From the first",
       head: "first",
       author: LOGIN,
-      headSha: commit(first.cwd, "first"),
+      headSha: commitOnly(first.cwd, "first"),
     });
     await world.reread();
     const second = await world.nextTurn();
