@@ -825,8 +825,11 @@ describe("ExtensionHost", () => {
           origin: { link: device, label: "fsearch" },
         };
         const forClient = yield* commands.invoke("forwards.say", {}, client);
+        const sent: Caller = { ...linked, thread: `${device}/t1`, sentForAgent: true };
+        const forLinkedAgent = yield* commands.invoke("forwards.say", {}, sent);
         return {
           forClient: JSON.parse(String(forClient)) as unknown,
+          forLinkedAgent: JSON.parse(String(forLinkedAgent)) as unknown,
           linkedMachine: yield* commands.invoke("for-links.say", {}, linked),
           throughAnExtension: yield* commands.invoke("forwards-link.say", {}, linked),
         };
@@ -835,6 +838,15 @@ describe("ExtensionHost", () => {
 
     expect(result).toEqual({
       forClient: { who: "automation", level: "full-access", extension: "forwards", device },
+      forLinkedAgent: {
+        who: "automation",
+        level: "full-access",
+        extension: "forwards",
+        device,
+        origin: { link: device, label: "fsearch" },
+        thread: `${device}/t1`,
+        sentForAgent: true,
+      },
       linkedMachine: "ran",
       throughAnExtension: "CommandNotExposed",
     });

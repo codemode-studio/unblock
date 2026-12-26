@@ -15,6 +15,7 @@ const callerOf = (as: Sdk.As, extension: ExtensionId): Caller => ({
   ...(as.for?.thread === undefined ? {} : { thread: as.for.thread }),
   ...(as.for?.device === undefined ? {} : { device: as.for.device }),
   ...(as.for?.origin === undefined ? {} : { origin: as.for.origin }),
+  ...(as.for?.sentForAgent === undefined ? {} : { sentForAgent: as.for.sentForAgent }),
 });
 
 const failed = (id: string) => (error: { readonly _tag: string; readonly message: string }) =>
