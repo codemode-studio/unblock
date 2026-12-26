@@ -47,7 +47,7 @@ function deviceRow(input, device) {
       busy
         ? ui.elapsed("device-elapsed-" + keyOf(device), session.startedAt(device), "meta")
         : on
-          ? box({ w: 7, h: 7, radius: 4, fill: "status-success", shrink: false })
+          ? box({ w: 7, h: 7, radius: 3.5, fill: "status-success", shrink: false })
           : label("Start", "control", { color: "text-weak" }),
     ],
   );
