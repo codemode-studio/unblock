@@ -113,8 +113,9 @@ One download, with no compiler, Node or access to this repository:
 curl -fsSL https://github.com/codemode-studio/unblock/releases/latest/download/install.sh | sh
 ```
 
-There is no public release yet, so this answers once the first one is out. Until
-then, [build one](#build-a-download) and run `sh install.sh <file>`.
+That is the stable release, and there is none yet. For a nightly, take the
+`install.sh` of [one](https://github.com/codemode-studio/unblock/releases) and run
+it with `UNBLOCK_TRACK=nightly`.
 
 It runs on x86_64 and arm64 with glibc 2.31 or later, such as Ubuntu 20.04, Debian
 11, Fedora or Arch, and needs Git. It installs for you alone, without root:
@@ -125,12 +126,33 @@ It runs on x86_64 and arm64 with glibc 2.31 or later, such as Ubuntu 20.04, Debi
 
 Your data stays in `~/.un`. `un uninstall` removes everything else.
 
+## Install on a Mac
+
+Download the `.dmg` from [Releases](https://github.com/codemode-studio/unblock/releases),
+`arm64` for Apple silicon or `x64` for Intel, and drag Unblock to Applications. It
+needs macOS 13.5 or later and Git, which `xcode-select --install` brings. Opening it
+puts `un` and `unblock` in `~/.local/bin`, for you to add to your `PATH`, and
+`unblock://` links open in it. A copy you run from the disk image can't update.
+
+- Nothing changes inside the app. The version before is in
+  `~/Library/Application Support/Unblock`, and your data in `~/.un`.
+- macOS asks before Unblock, or an agent it runs, first reads your Desktop,
+  Documents or Downloads, or reaches your local network. It names Unblock, unless
+  you started the kernel from a terminal, which it then names instead.
+- `un uninstall` removes the app and everything else but your data.
+
+To move from the `~/Applications/Unblock.app` that `vp run stable pin` installs, quit
+it, run `vp run stable stop`, delete it, then install this one. It opens the same
+spaces and threads.
+
+## First start
+
 The first time Claude Code is ready to use, Unblock downloads Anthropic's Claude
 Agent SDK from npm, because its licence doesn't let a download carry it. Unblock
 checks it against the hash it was built with and keeps it in `~/.un/cache`.
 Settings → Providers says so while it downloads, and what to do without internet.
 
-### Updates
+## Updates
 
 Settings → About shows the running version and the newest release on the update
 track, Stable or Nightly. Download fetches it beside the running one, and only
@@ -144,7 +166,9 @@ The same steps are `un run updater.check`, `updater.prepare` and
 `updater.restart`. An Unblock from a package manager is updated there.
 
 To go back yourself, stop every kernel with `un stop` (add `--space <id>` for each
-other space), then point `current` at the other folder in `versions`:
+other space). On a Mac, replace the app with the one in
+`~/Library/Application Support/Unblock/versions`. On Linux, point `current` at the
+other folder in `versions`:
 
 ```sh
 ln -sfn versions/0.1.0 ~/.local/share/unblock/app/current
@@ -153,15 +177,20 @@ ln -sfn versions/0.1.0 ~/.local/share/unblock/app/current
 An older version refuses threads a newer one has migrated, so back the space up
 first.
 
-### Build a download
+## Build a download
 
-With podman and Node, on the kind of processor it is for:
+On Linux with podman and Node, on the kind of processor it is for:
 
 ```sh
 node scripts/download/build.ts          # .scratch/download/out/, from the last commit
 scripts/download/try.sh <file> ubuntu:20.04 archlinux:latest   # use it on clean systems
 sh .scratch/download/out/install.sh <file>
 ```
+
+On a Mac with Xcode 26 and Rust, `build.ts` leaves the app in an archive, and
+`scripts/download/package-mac.sh Unblock.app Unblock.dmg` signs it for that Mac alone.
+`try-mac.ts` lives through an install of it, and takes over the Mac's own Unblock, so
+it runs only on CI.
 
 ## Running it from a checkout
 
@@ -215,6 +244,12 @@ A tag publishes nothing until the repository variable `PUBLISH_DOWNLOADS` is
 new tag also [builds the download](.github/workflows/download.yml) for both
 processors, tries it on clean systems, attests it and publishes a GitHub release.
 A build stops on a dependency whose licence doesn't allow shipping it.
+
+The macOS app goes out in the same release only when it lived through its
+[trial](.github/workflows/download-mac.yml) and Apple notarized it. Otherwise the
+release is for Linux alone and says so. Signing needs `CSC_LINK`,
+`CSC_KEY_PASSWORD`, `APPLE_API_KEY`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` as
+secrets of the environment `mac-signing`, which only `main` may use.
 
 Installed copies run only what `release.yml` signed on `main` in this repository.
 Before renaming either one, ship a version that also accepts the new name.
