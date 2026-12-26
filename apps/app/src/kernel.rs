@@ -133,6 +133,14 @@ impl Kernel {
         }
     }
 
+    /// The kernel's home, when this window started or found it there.
+    pub(crate) fn home(&self) -> Option<&std::path::Path> {
+        match &self.target {
+            Target::Ready(workspace) => Some(&workspace.home),
+            _ => None,
+        }
+    }
+
     pub(crate) fn direct_socket(&self) -> Option<&std::path::Path> {
         match &self.target {
             Target::Socket(path) => Some(path),
@@ -798,7 +806,7 @@ fn session(
     session_with_timeout(write, HANDSHAKE_TIMEOUT, emit)
 }
 
-fn session_with_timeout(
+pub(crate) fn session_with_timeout(
     mut write: UnixStream,
     handshake_timeout: Duration,
     mut emit: impl FnMut(Event) -> io::Result<()>,

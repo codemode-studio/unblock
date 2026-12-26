@@ -44,6 +44,33 @@ export const ViewIcon = Schema.Struct({
 });
 export type ViewIcon = typeof ViewIcon.Type;
 
+/** A stream or command and its input, as the kernel takes them. */
+const ViewCall = Schema.Struct({ id: Schema.String, input: Schema.JsonObject });
+
+/**
+ * Draws a live H.264 stream, fitted inside `width` by `height` points. Each item is
+ * `{ key, data }`: one picture's bytes in base64, with `key` on one that needs none before it.
+ * The first is a `key`, and whoever sends them starts again with one for each subscription.
+ *
+ * With `send`, touches, scrolls and keys go to that command as `events`, in order and one call
+ * at a time. Positions go from 0 to 1 across the picture. Both inputs also get the same
+ * `watcher`: when its stream ends, whoever sends the pictures lets go of anything it held down.
+ * Through `machines.watch` and `machines.call`, what they relay gets it.
+ *
+ * `onState` gets `status`: "live", "away" while it tries again by itself, or "failed"; the
+ * `error` to show, if there is one; and the picture's `width` and `height` in pixels.
+ */
+export const ViewVideoSurface = Schema.Struct({
+  id: Schema.NonEmptyString,
+  stream: ViewCall,
+  send: Schema.optionalKey(ViewCall),
+  width: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(1)),
+  height: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(1)),
+  radius: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
+  label: Schema.optionalKey(Schema.String),
+});
+export type ViewVideoSurface = typeof ViewVideoSurface.Type;
+
 /** A regular background of dots with the given center-to-center spacing. */
 export const ViewDotGrid = Schema.Struct({
   spacing: Schema.Finite.check(Schema.isBetween({ minimum: 12, maximum: 96 })),

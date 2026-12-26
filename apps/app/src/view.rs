@@ -3725,6 +3725,7 @@ impl View {
                             "opencode": include_str!("../../../extensions/themes/LICENSE.opencode"),
                             "effect": include_str!("../../cli/LICENSE-EFFECT"),
                             "geist": include_str!("../fonts/Geist-LICENSE.txt"),
+                            "openh264": include_str!("../LICENSE-OPENH264"),
                         }
                     }))
                     .to_val(ctx))
@@ -3839,6 +3840,7 @@ impl View {
                 sizes.clone(),
             ))
             .node(web_surface::node(current.clone()))
+            .node(crate::video_surface::node())
             .node(crate::extension_views::node(extension_views.clone()))
             .node(icons::node());
         if let Some(node) = slot {

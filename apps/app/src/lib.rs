@@ -10,6 +10,8 @@ mod markdown;
 pub mod notifications;
 mod persistent;
 mod theme;
+mod video_decoder;
+mod video_surface;
 mod view;
 pub mod views;
 mod web_surface;

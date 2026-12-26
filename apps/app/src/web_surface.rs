@@ -49,6 +49,14 @@ pub fn set_waker(waker: rune::Waker) {
     }
 }
 
+pub fn wake() {
+    if let Ok(guard) = WAKER.lock()
+        && let Some(waker) = guard.as_ref()
+    {
+        waker();
+    }
+}
+
 pub fn revision() -> u64 {
     STORE.with(|store| store.changes.count())
 }
@@ -63,11 +71,7 @@ impl Changes {
 
     fn wake(&self) {
         self.0.fetch_add(1, Ordering::AcqRel);
-        if let Ok(guard) = WAKER.lock()
-            && let Some(waker) = guard.as_ref()
-        {
-            waker();
-        }
+        wake();
     }
 }
 

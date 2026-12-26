@@ -7,7 +7,12 @@ const notices = [
   { key: "opencode", title: "OpenCode" },
   { key: "effect", title: "Effect" },
   { key: "geist", title: "Geist" },
+  { key: "openh264", title: "OpenH264", os: "linux" },
 ];
+const LICENSES = {
+  geist: "SIL Open Font License",
+  openh264: "OpenH264 Video Codec provided by Cisco Systems, Inc.",
+};
 
 function heading(title) {
   return sectionHeading({ title, variant: "settings" });
@@ -282,14 +287,14 @@ module.exports = function about(host) {
                 row({ w: "full", shrink: false }, [
                   host.shared.settingsTabs({
                     key: "about-license",
-                    options: notices,
+                    options: notices.filter((notice) => !notice.os || notice.os === app.os),
                     value: license,
                     onChange: (key) => {
                       license = key;
                     },
                   }),
                 ]),
-                label(license === "geist" ? "SIL Open Font License" : "MIT License", "control", {
+                label(LICENSES[license] ?? "MIT License", "control", {
                   weight: 500,
                   color: "text-strong",
                 }),

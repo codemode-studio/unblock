@@ -1804,6 +1804,7 @@ impl Window {
             .remove(next.kernel.as_ref().unwrap().socket_path());
         next.edits = self.edits.take();
         web_surface::leave_space();
+        crate::video_surface::leave_space();
         *self = next;
     }
 
@@ -2411,8 +2412,13 @@ pub fn spec() -> AppSpec<Window> {
         }
         let mut moved = false;
         let mut polled = false;
+        if let Some(kernel) = &s.kernel {
+            crate::video_surface::set_source(kernel.socket_path(), kernel.home());
+        }
         web_surface::close_unshown(tx);
+        crate::video_surface::close_unshown(tx);
         polled |= web_surface::poll(s, tx);
+        polled |= crate::video_surface::poll(s, tx);
         crate::audio::poll(tx);
         let img_rev = crate::images::revision();
         let ws_rev = crate::web_surface::revision();
