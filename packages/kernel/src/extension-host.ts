@@ -59,6 +59,8 @@ import { Streams } from "./streams.ts";
 export interface ExtensionSourceDirectory {
   readonly source: ExtensionSource;
   readonly directory: string;
+  /** Loads each extension once: a newer Unblock may replace these files under the running one. */
+  readonly loadedOnce?: boolean;
 }
 
 export type ExtensionStage = "import" | "activate" | "unload";
@@ -1562,11 +1564,11 @@ const make = Effect.gen(function* () {
   for (const { source, directory } of sources) {
     if (source === "space") yield* fs.makeDirectory(directory, { recursive: true });
   }
-  const watched = yield* Effect.filter(sources, ({ directory }) => isDirectory(directory));
-  for (const source of watched) yield* watch(source);
+  const present = yield* Effect.filter(sources, ({ directory }) => isDirectory(directory));
+  for (const source of present) if (!source.loadedOnce) yield* watch(source);
   const initial = new Set<ExtensionId>();
   const isolated = new Set<ExtensionId>();
-  for (const { source, directory } of watched) {
+  for (const { source, directory } of present) {
     for (const id of yield* idsIn(directory)) {
       const fromGit = isFromGit(id, source).pipe(Effect.catch(() => Effect.succeed(true)));
       (!disabled.has(id) && (yield* fromGit) ? isolated : initial).add(id);

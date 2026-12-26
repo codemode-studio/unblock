@@ -69,6 +69,8 @@ export const resolvePaths = (spaceOverride?: string) => {
       spaceId === DEFAULT_SPACE ? "kernel.log" : `space-${spaceId}.log`,
     ),
     builtinExtensions: NodeURL.fileURLToPath(new URL("../../../extensions", import.meta.url)),
+    /** Says this copy came as a release rather than a checkout someone edits. */
+    release: NodeURL.fileURLToPath(new URL("../../../release.json", import.meta.url)),
   };
 };
 

@@ -314,7 +314,11 @@ export const serve = (options: {
         Layer.provide(
           Layer.succeed(Kernel.ExtensionHost.ExtensionHostConfig, {
             sources: [
-              { source: "builtin", directory: paths.builtinExtensions },
+              {
+                source: "builtin",
+                directory: paths.builtinExtensions,
+                loadedOnce: NodeFS.existsSync(paths.release),
+              },
               { source: "space", directory: paths.spaceExtensions },
             ],
             typechecker: NodeExtensionLoader.typechecker(),

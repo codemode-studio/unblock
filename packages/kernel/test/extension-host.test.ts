@@ -498,6 +498,7 @@ const links = Links.layer.pipe(
 
 const kernel = (options?: {
   readonly database?: string;
+  readonly loadedOnce?: boolean;
   readonly required?: ReadonlyArray<ExtensionId>;
   readonly disableAtStart?: { readonly id: ExtensionId; readonly reason: string };
   readonly stage?: (stage: "import" | "activate" | "unload", id: ExtensionId) => () => void;
@@ -526,7 +527,7 @@ const kernel = (options?: {
     Layer.provide(
       Layer.succeed(ExtensionHost.ExtensionHostConfig, {
         sources: [
-          { source: "builtin", directory: builtin() },
+          { source: "builtin", directory: builtin(), loadedOnce: options?.loadedOnce ?? false },
           { source: "space", directory: space() },
         ],
         typechecker: { command: "tsc", args: [] },
@@ -837,6 +838,28 @@ describe("ExtensionHost", () => {
       afterRefusal: { answer: "v1", state: "active" },
       afterFix: { answer: "v2", error: undefined },
     });
+  });
+
+  it("keeps a release's built-ins when an upgrade replaces their files, and still reloads the space's", async () => {
+    setup();
+    write(builtin(), "notes", "v1");
+    write(space(), "mine", "v1");
+    backdate(builtin(), "notes");
+    backdate(space(), "mine");
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const before = yield* say("notes");
+        write(builtin(), "notes", "v2");
+        changed(builtin(), "notes");
+        for (const generation of [2, 3]) {
+          write(space(), "mine", `v${generation}`);
+          changed(space(), "mine");
+          yield* until((extensions) => extensions.get("mine")?.generation === generation);
+        }
+        return { before, after: yield* say("notes"), mine: yield* say("mine") };
+      }).pipe(Effect.provide(kernel({ loadedOnce: true })), Effect.scoped),
+    );
+    expect(result).toEqual({ before: "v1", after: "v1", mine: "v3" });
   });
 
   it("starts without waiting for a watcher it was given, and loads what changed before that watcher was ready", async () => {
