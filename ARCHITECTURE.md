@@ -197,7 +197,7 @@ Run `vp run check` before handing back a change. [The root scripts](package.json
 | [Tear schedules](packages/kernel/test/devices.tear.ts)                                                            | Concurrent device, link and thread-move operations. Reproduce a failure with its replay token        |
 | [Port verification](scripts/port.ts) and [conditional upstream tests](scripts/port-tests.ts)                      | Reproduce ported files and run the upstream suites affected by a change                              |
 
-Timing runs separately. Compare against the preceding commit with the [Blacksmith benchmark](.github/workflows/bench.yml) for changes to startup, dispatch, protocol, streams, thread reads or CLI performance. Report missing measurements. Keep wall-clock assertions out of tests.
+Timing runs separately. Compare against the preceding commit with the [Namespace benchmark](.github/workflows/bench.yml) for changes to startup, dispatch, protocol, streams, thread reads or CLI performance. Report missing measurements. Keep wall-clock assertions out of tests.
 
 ### Rules to check in review
 

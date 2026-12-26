@@ -1,7 +1,7 @@
 name: Download
 
 # Builds the Linux download and uses it on clean systems. It publishes nothing: release.yml calls it
-# for a new release and publishes what it built. GitHub's own runners are free for a public repository.
+# for a new release and publishes what it built.
 on:
   push:
     branches: [main]
@@ -38,13 +38,16 @@ jobs:
       matrix:
         include:
           - arch: x64
-            runner: ubuntu-24.04
+            runner: amd64
             systems: ubuntu:20.04 ubuntu:22.04 archlinux:latest
           # Arch publishes no arm64 image.
           - arch: arm64
-            runner: ubuntu-24.04-arm
+            runner: arm64
             systems: ubuntu:20.04 ubuntu:22.04
-    runs-on: ${{ matrix.runner }}
+    # Podman makes namespaces of its own, which a runner allows only when it is privileged.
+    runs-on:
+      - nscloud-ubuntu-24.04-${{ matrix.runner }}-8x16-with-features
+      - namespace-features:container.privileged=true
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

@@ -30,7 +30,7 @@ jobs:
   tag:
     name: Tag ${{ inputs.track || 'nightly' }}
     if: github.repository == 'codemode-studio/unblock' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: nscloud-ubuntu-24.04-amd64-2x4
     timeout-minutes: 5
     permissions:
       actions: read
@@ -69,7 +69,7 @@ jobs:
     name: Publish
     needs: [tag, build]
     if: vars.PUBLISH_DOWNLOADS == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: nscloud-ubuntu-24.04-amd64-2x4
     timeout-minutes: 15
     permissions:
       contents: write

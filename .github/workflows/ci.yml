@@ -16,7 +16,7 @@ jobs:
   # These read the source and give the same answer on every platform, so they run on one.
   source:
     name: Source
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: nscloud-ubuntu-24.04-amd64-8x16
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -54,7 +54,7 @@ jobs:
           PORT_SKIP_MISSING_CLONE: "0"
         run: vp run port verify
 
-  # An arm64 vCPU takes almost twice as long over the same test, so arm64 gets twice as many.
+  # Bubblewrap makes namespaces of its own, which a runner allows only when it is privileged.
   linux:
     name: Linux (${{ matrix.arch }}, ${{ matrix.suite.name }})
     strategy:
@@ -67,7 +67,9 @@ jobs:
           - { name: cli 3, tests: "@unblock/cli#test --shard=3/4" }
           - { name: cli 4, tests: "@unblock/cli#test --shard=4/4" }
           - { name: packages, tests: "--filter !@unblock/cli --filter !@unblock/monorepo test" }
-    runs-on: blacksmith-${{ matrix.arch == 'arm64' && '32vcpu-ubuntu-2404-arm' || '16vcpu-ubuntu-2404' }}
+    runs-on:
+      - nscloud-ubuntu-24.04-${{ matrix.arch == 'arm64' && 'arm64' || 'amd64' }}-16x32-with-features
+      - namespace-features:container.privileged=true
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
@@ -85,7 +87,7 @@ jobs:
 
   desktop:
     name: Desktop (Rust)
-    runs-on: blacksmith-16vcpu-ubuntu-2404
+    runs-on: nscloud-ubuntu-24.04-amd64-16x32
     timeout-minutes: 45
     defaults:
       run:
@@ -118,7 +120,7 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
-    runs-on: blacksmith-12vcpu-macos-27
+    runs-on: namespace-profile-mac
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
@@ -129,7 +131,7 @@ jobs:
 
   macos-extra:
     name: macOS sandbox and ported tests
-    runs-on: blacksmith-6vcpu-macos-27
+    runs-on: namespace-profile-mac
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
@@ -156,7 +158,7 @@ jobs:
     strategy:
       matrix:
         name: [Checks, macOS]
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: nscloud-ubuntu-24.04-amd64-2x4
     timeout-minutes: 5
     steps:
       - name: Every job passed
