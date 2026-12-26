@@ -7,6 +7,7 @@ import {
   DeviceId,
   DeviceKind,
   DeviceName,
+  deviceNameFrom,
   DeviceState,
   InviteCode,
   ListenAddress,
@@ -89,7 +90,7 @@ const Name = Setting.make("machines.name", {
   title: "Machine name",
   description: "What devices paired with this machine call it.",
   schema: DeviceName,
-  default: NodeOS.hostname() || "machine",
+  default: deviceNameFrom(NodeOS.hostname()),
   ui: {
     page: "machines",
     sectionKey: "section.thisMachine",

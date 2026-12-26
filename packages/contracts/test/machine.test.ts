@@ -7,6 +7,7 @@ import {
   base32,
   codeFingerprint,
   DeviceName,
+  deviceNameFrom,
   PairingCode,
   PairingPhrase,
   phraseOf,
@@ -43,6 +44,11 @@ describe("machine contracts", () => {
   it("refuses a name that could change what the rest of a line on another screen says", () => {
     const isName = Schema.is(DeviceName);
 
+    expect(["laptop", "", `mac-${"1".repeat(80)}.local`].map(deviceNameFrom).map(isName)).toEqual([
+      true,
+      true,
+      true,
+    ]);
     expect(["laptop", "Ana's MacBook", "café 2"].map(isName)).toEqual([true, true, true]);
     expect(
       [

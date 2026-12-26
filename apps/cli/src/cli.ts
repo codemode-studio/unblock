@@ -7,6 +7,7 @@ import { LinkName, LinkState } from "@unblock/contracts/link";
 import {
   DeviceKind,
   DeviceName,
+  deviceNameFrom,
   DeviceState,
   InviteCode,
   isPairingLink,
@@ -852,7 +853,7 @@ const connectCommand = Command.make("connect", {
       if (Option.isNone(address)) return yield* listNearby;
       const Remote = yield* Effect.promise(() => import("./remote.ts"));
       const device = yield* Schema.decodeUnknownEffect(DeviceName)(
-        Option.getOrElse(name, () => NodeOS.hostname()),
+        Option.getOrElse(name, () => deviceNameFrom(NodeOS.hostname())),
       ).pipe(
         Effect.mapError(() =>
           usage("--name must be 1 to 64 characters, with no control or invisible characters."),

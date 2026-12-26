@@ -22,6 +22,10 @@ export const DeviceName = Schema.Trimmed.pipe(
 );
 export type DeviceName = typeof DeviceName.Type;
 
+/** What a computer called `hostname` is known as until a person names it. macOS allows 255 characters. */
+export const deviceNameFrom = (hostname: string): DeviceName =>
+  hostname.slice(0, 64).trim() || "machine";
+
 const ALPHABET = "abcdefghijklmnopqrstuvwxyz234567";
 
 /** RFC 4648 base32 in lowercase, without padding. */
