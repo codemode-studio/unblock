@@ -84,17 +84,11 @@ describe("Fix a reported bug", () => {
       const reread = kernel.log().length;
       await kernel.add("fix-bug", { project: path, title: "Another" });
       await kernel.logged(`Read ${LOGIN}/configs for automations`, reread);
-      const looking = await kernel.call<Awaited<ReturnType<TemplatesKernel["turn"]>>>(
-        "scripted.next-turn",
-        {},
-      );
+      const opened = await kernel.firstRun(workflow);
+      const looking = await kernel.turn(opened);
       expect(looking.text).toContain("Could it be blue?");
       await kernel.say(looking, { outcome: "not a bug report", explanation: "It is a wish." });
-      const { runs } = await kernel.call<{ runs: ReadonlyArray<{ runId: string }> }>(
-        "workflows.runs",
-        { workflow },
-      );
-      const skipped = await kernel.ended(runs[0]!.runId, "skipped");
+      const skipped = await kernel.ended(opened, "skipped");
       expect(skipped.run.title).toMatch(/Could it be blue\?$/);
 
       const runId = await kernel.start(workflow);

@@ -158,6 +158,26 @@ export const templatesKernel = async (called: string) => {
         );
       }),
     );
+  /** The first run that `workflow` starts, whatever other workflows start meanwhile. */
+  const firstRun = (workflow: string) =>
+    kernel.run(
+      Effect.gen(function* () {
+        const client = yield* KernelClient.KernelClient;
+        return yield* client["stream.subscribe"]({ id: "workflows.all", input: {} }).pipe(
+          Stream.flatMap(({ item }) => {
+            // `workflows.all` declares this item's Schema.
+            const { runs = [], run } = item as {
+              runs?: ReadonlyArray<{ runId: string; workflow: string }>;
+              run?: { runId: string; workflow: string };
+            };
+            return Stream.fromIterable(run === undefined ? runs : [run]);
+          }),
+          Stream.filter((run) => run.workflow === workflow),
+          Stream.runHead,
+          Effect.map((run) => Option.getOrThrow(run).runId),
+        );
+      }),
+    );
   /** What the run is like once it stops by itself, which must be as `status` says. */
   const ended = async (runId: string, status: string) => {
     await until(runId, (run) => settled(run.status));
@@ -186,6 +206,7 @@ export const templatesKernel = async (called: string) => {
     project,
     add,
     read,
+    firstRun,
     ended,
     asked,
     home: () => kernel.home,
