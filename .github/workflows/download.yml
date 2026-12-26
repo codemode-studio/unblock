@@ -39,11 +39,11 @@ jobs:
         include:
           - arch: x64
             runner: amd64
-            systems: ubuntu:20.04 ubuntu:22.04 archlinux:latest
+            systems: docker.io/library/ubuntu:20.04 docker.io/library/ubuntu:22.04 docker.io/library/archlinux:latest
           # Arch publishes no arm64 image.
           - arch: arm64
             runner: arm64
-            systems: ubuntu:20.04 ubuntu:22.04
+            systems: docker.io/library/ubuntu:20.04 docker.io/library/ubuntu:22.04
     # Podman makes namespaces of its own, which a runner allows only when it is privileged.
     runs-on:
       - nscloud-ubuntu-24.04-${{ matrix.runner }}-8x16-with-features
