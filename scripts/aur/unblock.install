@@ -1,0 +1,8 @@
+post_install() {
+  getent passwd | while IFS=: read -r name _ uid _ _ home _; do
+    [ "$uid" -ge 1000 ] && [ -L "$home/.local/share/unblock/app/current" ] || continue
+    echo "==> $name already has Unblock from its install script, which hides this package from $name."
+    echo "    To use the package, run this as $name: ~/.local/bin/un uninstall"
+    echo "    It stops Unblock and keeps the threads, spaces and settings in ~/.un."
+  done
+}

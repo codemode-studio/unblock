@@ -1,0 +1,40 @@
+name: AUR
+
+# Runs after a release on its own, so it can't fail one or hold it back. It is off until a person sets
+# the repository variable PUBLISH_AUR to true, and a run that failed is made up for by the next.
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aur
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish
+    if: vars.PUBLISH_AUR == 'true' && github.repository == 'codemode-studio/unblock' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Only main may use it. It holds AUR_SSH_KEY.
+    environment: aur
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: package.json
+      - name: Publish
+        env:
+          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          umask 077
+          printf '%s\n' "$AUR_SSH_KEY" >"$RUNNER_TEMP/aur"
+          AUR_KEY="$RUNNER_TEMP/aur" scripts/aur/publish.sh

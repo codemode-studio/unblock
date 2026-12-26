@@ -27,13 +27,7 @@ const program = (binary: string) =>
         .replaceAll("\\", "\\\\")
         .replaceAll("%", "%%")}"`;
 
-/** Adds Unblock to the app launcher and opens `unblock://` links in it. */
-export const addToLauncher = (entry: string, binary: string, icon: string) => {
-  fs.mkdirSync(path.dirname(entry), { recursive: true });
-  const written = `${entry}.${process.pid}`;
-  fs.writeFileSync(
-    written,
-    `[Desktop Entry]
+export const launcherEntry = (binary: string, icon: string) => `[Desktop Entry]
 Type=Application
 Name=Unblock
 Exec=${program(binary)} %u
@@ -41,8 +35,13 @@ Icon=${icon}
 Terminal=false
 Categories=Development;
 MimeType=x-scheme-handler/unblock;
-`,
-  );
+`;
+
+/** Adds Unblock to the app launcher and opens `unblock://` links in it. */
+export const addToLauncher = (entry: string, binary: string, icon: string) => {
+  fs.mkdirSync(path.dirname(entry), { recursive: true });
+  const written = `${entry}.${process.pid}`;
+  fs.writeFileSync(written, launcherEntry(binary, icon));
   fs.renameSync(written, entry);
   spawnSync("xdg-mime", ["default", path.basename(entry), "x-scheme-handler/unblock"], {
     stdio: "ignore",
