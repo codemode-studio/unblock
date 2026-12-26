@@ -75,6 +75,10 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           task-cache: ${{ matrix.suite.name }}
+      # Without it, the tests of Linux's own sandbox skip themselves.
+      - name: Install bubblewrap
+        if: matrix.suite.name != 'packages'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
       - name: Tests
         run: vp run --cache --parallel --concurrency-limit 2 ${{ matrix.suite.tests }}
       - name: Port-only tests
