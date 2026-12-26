@@ -54,6 +54,7 @@ jobs:
           PORT_SKIP_MISSING_CLONE: "0"
         run: vp run port verify
 
+  # Namespace's arm64 takes twice as long over the same test. On 16 vCPUs, tests starve each other's kernels.
   # Bubblewrap makes namespaces of its own, which a runner allows only when it is privileged.
   linux:
     name: Linux (${{ matrix.arch }}, ${{ matrix.suite.name }})
@@ -68,7 +69,7 @@ jobs:
           - { name: cli 4, tests: "@unblock/cli#test --shard=4/4" }
           - { name: packages, tests: "--filter !@unblock/cli --filter !@unblock/monorepo test" }
     runs-on:
-      - nscloud-ubuntu-24.04-${{ matrix.arch == 'arm64' && 'arm64' || 'amd64' }}-16x32-with-features
+      - nscloud-ubuntu-24.04-${{ matrix.arch == 'arm64' && 'arm64-32x64' || 'amd64-16x32' }}-with-features
       - namespace-features:container.privileged=true
     steps:
       - uses: actions/checkout@v4
