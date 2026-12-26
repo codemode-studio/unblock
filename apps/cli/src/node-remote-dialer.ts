@@ -1,6 +1,7 @@
 import * as KernelClient from "@unblock/client";
 import { PROTOCOL_VERSION } from "@unblock/contracts/kernel";
 import { RemoteDialer } from "@unblock/kernel";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -102,6 +103,11 @@ export const layer = (key: KeyPair) =>
         const { url, value } = found;
         const client = Context.get(value.client, KernelClient.KernelClient);
         const lost = () => (value.cut() ? new DialAnswerTooLarge({ url }) : new DialLost({ url }));
+        /** A machine that stops may interrupt what it was answering before it ends the connection. */
+        const interruptedThere = <E>(cause: Cause.Cause<E>) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.fail(new DialLost({ url }))
+            : Effect.failCause(cause);
         return {
           machine: value.kernel,
           accepted: value.accepted,
@@ -114,11 +120,13 @@ export const layer = (key: KeyPair) =>
             client["command.invoke"]({ id, input, caller }).pipe(
               Effect.catchTag("RpcClientError", () => Effect.fail(lost())),
               Effect.catchTag("CredentialInvalid", () => Effect.fail(new DialLost({ url }))),
+              Effect.catchCause(interruptedThere),
             ),
           subscribe: (subscription, caller) =>
             client["stream.subscribe"]({ ...subscription, caller }).pipe(
               Stream.catchTag("RpcClientError", () => Stream.fail(lost())),
               Stream.catchTag("CredentialInvalid", () => Stream.fail(new DialLost({ url }))),
+              Stream.catchCause((cause) => Stream.fromEffect(interruptedThere(cause))),
             ),
         };
       }),

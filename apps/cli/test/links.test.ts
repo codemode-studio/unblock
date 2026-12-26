@@ -1590,6 +1590,34 @@ describe("a machine that stops and comes back", () => {
     },
   );
 
+  it("goes on with a stream its machine interrupted while it stopped", SLOW, async () => {
+    const port = await steadyPort(27_100);
+    const [a, b] = await Promise.all([startKernel("fsearch"), startKernel("bot-box", { port })]);
+    await link(a, b, "full-access");
+    const seen = await a.run(
+      Effect.gen(function* () {
+        const client = yield* KernelClient.KernelClient;
+        const items = yield* Queue.unbounded<string>();
+        yield* Effect.forkScoped(
+          client["stream.subscribe"]({
+            id: "machines.watch",
+            input: { machine: "bot-box", stream: "machines.linked", input: {} },
+          }).pipe(
+            Stream.runForEach(({ item }) => Queue.offer(items, Object.keys(item as object)[0]!)),
+            Effect.exit,
+            Effect.andThen(({ _tag }) => Queue.offer(items, `ended: ${_tag}`)),
+          ),
+        );
+        const first = yield* Queue.take(items);
+        yield* Effect.promise(() => un(b.home, ["stop"]));
+        expect(yield* Queue.take(items)).toBe("away");
+        yield* Effect.promise(() => startKernel("bot-box", { home: b.home }));
+        return [first, yield* Queue.take(items)];
+      }),
+    );
+    expect(seen).toEqual(["item", "item"]);
+  });
+
   it(
     "forgets this one when it returns, though this one restarted since unlinking it",
     SLOW,
