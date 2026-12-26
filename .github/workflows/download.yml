@@ -39,7 +39,11 @@ jobs:
         include:
           # Podman makes namespaces of its own, which a Namespace runner allows only when it is privileged.
           - arch: x64
-            runner: [nscloud-ubuntu-24.04-amd64-8x16-with-features, "namespace-features:container.privileged=true"]
+            runner:
+              [
+                nscloud-ubuntu-24.04-amd64-8x16-with-features,
+                "namespace-features:container.privileged=true",
+              ]
             systems: docker.io/library/ubuntu:20.04 docker.io/library/ubuntu:22.04 docker.io/library/archlinux:latest
           # Arch publishes no arm64 image.
           - arch: arm64
