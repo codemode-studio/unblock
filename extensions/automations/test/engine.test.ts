@@ -1054,7 +1054,7 @@ describe("automations", () => {
                 automation.id,
                 { prompt: "Something else." },
                 { who: "agent" },
-                "auto-accept-edits",
+                { level: "auto-accept-edits" },
               ),
             ),
             outcome(engine.remove(automation.id, "auto-accept-edits")),

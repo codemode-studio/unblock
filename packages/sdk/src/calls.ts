@@ -1,4 +1,4 @@
-import type { AccessLevel, Caller } from "@unblock/contracts/caller";
+import type { AccessLevel, AskedFrom as Asker, Caller } from "@unblock/contracts/caller";
 import type { StreamItem } from "@unblock/contracts/stream";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
@@ -16,6 +16,14 @@ export interface As {
    */
   readonly for?: Caller | undefined;
 }
+
+/**
+ * The paired device whose person asked for the calls made now, for an extension that carries out
+ * what a caller asked without calling `for` it. The kernel puts it on each call.
+ */
+export const AskedFrom = Context.Reference<Asker | undefined>("unblock/sdk/Calls/AskedFrom", {
+  defaultValue: () => undefined,
+});
 
 export class CallsNotAllowed extends Schema.TaggedError<CallsNotAllowed>()("CallsNotAllowed", {
   id: Schema.String,

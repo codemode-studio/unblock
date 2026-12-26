@@ -3,14 +3,17 @@ import * as NodeDgram from "node:dgram";
 import { once } from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
-import type * as NodeNet from "node:net";
+import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
 import * as KernelClient from "@unblock/client";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
+import { MachineId } from "@unblock/contracts/machine";
+import type { LinksFile } from "@unblock/contracts/link";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vite-plus/test";
@@ -25,7 +28,7 @@ import {
   stopSpace,
   waitForExtension,
 } from "./extension-cli.ts";
-import { fakeGitServer, publish } from "./fake-git-server.ts";
+import { fakeGitServer, git, publish } from "./fake-git-server.ts";
 import { invoke, why } from "./scripted-kernel.ts";
 import { withShortFolder } from "./short-folder.ts";
 
@@ -322,7 +325,7 @@ export default Extension.make({ activate: ExtensionPoint.contribute(point, { des
       ),
   );
 
-  it("only reads through other extensions, for a caller it was given, on this machine", SLOW, () =>
+  it("only reads through other extensions, and for a caller it was given", SLOW, () =>
     withGreet(
       () => files(fixture("isolated"), { capabilities: ["commands"] }),
       ({ runtime }) =>
@@ -336,31 +339,91 @@ export default Extension.make({ activate: ExtensionPoint.contribute(point, { des
           expect(yield* why(relay("projects.list", {}, { forged: true }))).toContain(
             "did not ask it",
           );
-          const modelSelection = { instanceId: "scripted", model: "scripted-model" };
-          const elsewhere = yield* Effect.forEach(
-            [
-              relay("machines.call", { machine: "studio", command: "machines.status" }),
-              relay(
-                "machines.watch",
-                { machine: "studio", stream: "machines.linked" },
-                { watch: true },
-              ),
-              relay("machines.nearby", {}),
-              relay("threads.handoffOptions", { threadId: "thread:1", machine: "studio" }),
-              relay("threads.placeOptions", { folder: null, modelSelection }),
-            ],
-            why,
-          );
-          expect(elsewhere).toHaveLength(5);
-          for (const refused of elsewhere) {
-            expect(refused).toContain(
-              "greet was added from Git, so it can’t reach other machines.",
-            );
-          }
-          expect(yield* relay("machines.linked", {}, { watch: true })).toContain("links");
         }),
     ),
   );
+
+  it("reaches no linked machine, whichever command it goes through", SLOW, async () => {
+    let dials = 0;
+    const machine = NodeNet.createServer((socket) => {
+      dials += 1;
+      socket.destroy();
+    });
+    machine.listen(0, "127.0.0.1");
+    await once(machine, "listening");
+    const { port } = machine.address() as NodeNet.AddressInfo;
+    const now = Date.now();
+    const links: LinksFile = {
+      version: 1,
+      links: [
+        {
+          name: "studio",
+          machine: Schema.decodeSync(MachineId)(`ed25519:${"B".repeat(43)}`),
+          label: "studio",
+          level: "full-access",
+          addresses: [{ url: `ws://127.0.0.1:${port}/ws`, route: "direct", order: 0 }],
+          linkedAt: now,
+          linkedBy: { who: "person" },
+          lastReachedAt: now,
+        },
+      ],
+    };
+    const place = {
+      folder: null,
+      modelSelection: { instanceId: "scripted", model: "scripted-model" },
+    };
+    try {
+      await withGreet(
+        () => files(fixture("isolated"), { capabilities: ["commands"] }),
+        ({ runtime }) =>
+          Effect.gen(function* () {
+            yield* enable();
+            yield* active("scripted");
+            const folder = NodePath.join(runtime, "greeted");
+            NodeFS.mkdirSync(folder);
+            git(folder, "init", "-q");
+            git(folder, "commit", "-q", "--allow-empty", "-m", "start");
+            git(folder, "remote", "add", "origin", URL_OF_GREET);
+            const { threadId } = yield* invoke<{ threadId: string }>("threads.create", {
+              ...place,
+              folder,
+              accessMode: "full-access",
+              workspace: { type: "folder" },
+            });
+            expect(yield* relay("machines.linked", {}, { watch: true })).toContain("studio");
+            const call = { machine: "studio", command: "machines.status" };
+            const watch = { machine: "studio", stream: "machines.linked" };
+            const said = [
+              yield* why(relay("machines.call", call)),
+              yield* why(relay("machines.watch", watch, { watch: true })),
+              yield* why(relay("machines.nearby", {})),
+              yield* relay("threads.handoffOptions", { threadId, machine: "studio" }),
+            ];
+            for (const each of said) expect(each).toContain("added from Git can't reach other");
+            expect(yield* relay("threads.placeOptions", place)).not.toContain("studio");
+            expect(dials).toBe(0);
+            yield* invoke("threads.placeOptions", place);
+            expect(dials).toBeGreaterThan(0);
+          }),
+        {
+          prepare: (bin) => {
+            const home = NodePath.join(NodePath.dirname(bin), "home");
+            const scripted = NodeURL.fileURLToPath(new URL("./fixtures/scripted", import.meta.url));
+            NodeFS.cpSync(scripted, NodePath.join(home, "spaces/default/extensions/scripted"), {
+              recursive: true,
+            });
+            const access = NodePath.join(home, "access");
+            NodeFS.mkdirSync(access, { recursive: true, mode: 0o700 });
+            NodeFS.writeFileSync(NodePath.join(access, "links.json"), JSON.stringify(links), {
+              mode: 0o600,
+            });
+          },
+        },
+      );
+    } finally {
+      machine.close();
+    }
+  });
 
   it("comes back after a crash, until it crashes too often, and goes with its kernel", SLOW, () =>
     withGreet(

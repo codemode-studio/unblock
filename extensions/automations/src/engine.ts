@@ -1,6 +1,6 @@
-import { type AccessLevel, rank } from "@unblock/contracts/caller";
+import { type AccessLevel, type AskedFrom, type Caller, rank } from "@unblock/contracts/caller";
 import type { ExtensionPoint } from "@unblock/sdk";
-import { Collection, Store } from "@unblock/sdk";
+import { Calls, Collection, Store } from "@unblock/sdk";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -129,6 +129,7 @@ export interface Settings {
 /** Who asks for a run by hand, and whether they may run an automation that is off. */
 interface ByHand {
   readonly level?: AccessLevel;
+  readonly askedFrom?: AskedFrom | undefined;
   readonly evenIfOff?: boolean;
 }
 
@@ -172,6 +173,10 @@ const keysSorted = (_key: string, value: unknown) =>
   value !== null && typeof value === "object" && !Array.isArray(value)
     ? Object.fromEntries(Object.entries(value).toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
     : value;
+
+/** What tells an automation's runs what to do. */
+const doing = (settings: Pick<Automation, "action" | "prompt">) =>
+  settings.action?.kind === "command" ? settings.action : settings.prompt;
 
 const sameJson = (a: unknown, b: unknown) =>
   JSON.stringify(a, keysSorted) === JSON.stringify(b, keysSorted);
@@ -599,17 +604,19 @@ export const make = Effect.fnUntraced(function* (options: {
       if (started === undefined) return;
       const { automation, run } = started;
       const action = automation.action;
+      const asked = Effect.provideService(Calls.AskedFrom, automation.askedFrom ?? run.askedFrom);
       const outcome =
         run.threadId === null && action?.kind === "command"
           ? yield* options.commands.run(automation, action.command, commandInput(action, run)).pipe(
               Effect.provideService(Trigger.RunDepth, run.depth),
+              asked,
               Effect.map((result) => ({ status: "succeeded" as const, error: null, result })),
               Effect.catch((failure) => Effect.succeed(failedWith(failure.message))),
               Effect.catchDefect((defect) =>
                 Effect.succeed(failedWith(`It crashed: ${String(defect)}`)),
               ),
             )
-          : yield* runThread(automation, run);
+          : yield* asked(runThread(automation, run));
       yield* finishRun(runId, outcome);
     });
 
@@ -772,7 +779,7 @@ export const make = Effect.fnUntraced(function* (options: {
       readonly fromEvent?: true;
     } & Pick<
       Trigger.Firing,
-      "eventKey" | "cause" | "each" | "missedAt" | "data" | "level" | "trace"
+      "eventKey" | "cause" | "each" | "missedAt" | "data" | "level" | "askedFrom" | "trace"
     >,
     depth: Depth = 0,
   ) =>
@@ -812,6 +819,7 @@ export const make = Effect.fnUntraced(function* (options: {
         depth,
         ...(firing.data === undefined ? {} : { data: keptData(firing.data) }),
         ...(firing.level === undefined ? {} : { level: firing.level }),
+        ...(firing.askedFrom === undefined ? {} : { askedFrom: firing.askedFrom }),
         ...(trigger.kind === "webhook" && !over && firing.retryOf === undefined
           ? { configDigest: executionConfigDigest(automation, trigger.id) }
           : {}),
@@ -1136,7 +1144,11 @@ export const make = Effect.fnUntraced(function* (options: {
           .toSorted((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id))
           .slice(0, limit),
       ),
-    create: Effect.fnUntraced(function* (settings: Settings, createdBy: typeof CreatedBy.Type) {
+    create: Effect.fnUntraced(function* (
+      settings: Settings,
+      createdBy: typeof CreatedBy.Type,
+      askedFrom?: AskedFrom,
+    ) {
       const triggers = yield* checkTriggers(settings.triggers, []);
       return yield* changed(
         Effect.gen(function* () {
@@ -1152,6 +1164,7 @@ export const make = Effect.fnUntraced(function* (options: {
             triggers,
             threadId: null,
             createdBy,
+            ...(askedFrom === undefined ? {} : { askedFrom }),
             updatedBy: createdBy,
             actionBy: createdBy,
             createdAt: now,
@@ -1164,21 +1177,21 @@ export const make = Effect.fnUntraced(function* (options: {
         }),
       );
     }),
-    /** Changes it for a caller at `level`, refused below what the automation works at by then. */
+    /** Changes it for `caller`, refused below what the automation works at by then. */
     update: Effect.fnUntraced(function* (
       id: string,
       change: Partial<Settings>,
       by: typeof CreatedBy.Type,
-      level?: AccessLevel,
+      caller: Pick<Caller, "level" | "askedFrom"> | undefined = undefined,
     ) {
-      const seen = yield* foundWithin(id, level);
+      const seen = yield* foundWithin(id, caller?.level);
       const checked =
         change.triggers === undefined
           ? undefined
           : yield* checkTriggers(change.triggers, seen.triggers);
       return yield* changed(
         Effect.gen(function* () {
-          const before = yield* foundWithin(id, level);
+          const before = yield* foundWithin(id, caller?.level);
           const now = yield* Clock.currentTimeMillis;
           if (checked !== undefined && before.triggers !== seen.triggers) {
             return yield* new Refused({
@@ -1189,9 +1202,14 @@ export const make = Effect.fnUntraced(function* (options: {
           const movedThread =
             (change.threadMode !== undefined && change.threadMode !== before.threadMode) ||
             (change.projectId !== undefined && change.projectId !== before.projectId);
+          const { askedFrom: askedBefore, ...kept } = before;
+          const askedFrom = sameJson(doing({ ...before, ...change }), doing(before))
+            ? askedBefore
+            : caller?.askedFrom;
           const after: Automation = {
-            ...before,
+            ...kept,
             ...change,
+            ...(askedFrom === undefined ? {} : { askedFrom }),
             triggers,
             threadId: movedThread ? null : before.threadId,
             updatedBy: by,
@@ -1270,7 +1288,10 @@ export const make = Effect.fnUntraced(function* (options: {
             id: "manual",
             kind: "manual",
           };
-          return yield* fireLocked(automation, trigger, { level: by.level });
+          return yield* fireLocked(automation, trigger, {
+            level: by.level,
+            askedFrom: by.askedFrom,
+          });
         }),
       ),
     /**
@@ -1298,6 +1319,7 @@ export const make = Effect.fnUntraced(function* (options: {
             {
               data: before.data,
               level: by.level,
+              askedFrom: by.askedFrom ?? before.askedFrom,
               retryOf: before.id,
               ...(before.eventKey === null ? {} : { eventKey: before.eventKey }),
               ...(before.cause === undefined ? {} : { cause: before.cause }),

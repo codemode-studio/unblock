@@ -1,7 +1,7 @@
 import * as NodeOS from "node:os";
 
 import { AccessLevel, type Caller, localPerson } from "@unblock/contracts/caller";
-import { LinkName, LinkState, LinkSummary } from "@unblock/contracts/link";
+import { LinkChainRefused, LinkName, LinkState, LinkSummary } from "@unblock/contracts/link";
 import {
   AccessEvent,
   DeviceId,
@@ -586,10 +586,14 @@ export default Extension.make({
       }).pipe(Effect.mapError(failure)),
     );
     yield* Command.handle(Nearby, ({ name, refresh }, caller) =>
-      search(
-        refresh === true && caller.level === "full-access" && caller.device === undefined,
-        name,
-        atThisMachine(caller),
+      Effect.flatMap(Machine.StaysHere, (staysHere) =>
+        staysHere
+          ? Effect.fail(failure(new LinkChainRefused({ via: "isolated" })))
+          : search(
+              refresh === true && caller.level === "full-access" && caller.device === undefined,
+              name,
+              atThisMachine(caller),
+            ),
       ),
     );
     yield* Command.handle(Devices, (_, caller) =>

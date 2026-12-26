@@ -3,6 +3,9 @@ import * as NodePath from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import * as NodeURL from "node:url";
 
+import { DeviceId } from "@unblock/contracts/machine";
+import * as Upstream from "@unblock/orchestration/workflows/workflow";
+import { Calls, Machine } from "@unblock/sdk";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -133,6 +136,63 @@ describe("the workflow runtime", () => {
       }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
     );
     expect(result).toEqual({ resting: false, late: false, due: true });
+  });
+
+  it("runs as who asked for each run, whoever's command opened the engine", async () => {
+    const phone = Schema.decodeSync(DeviceId)(`ed25519:${"B".repeat(43)}`);
+    const marks: Array<unknown> = [];
+    const calls: Calls.Calls["Service"] = {
+      ...noCalls,
+      run: () =>
+        Effect.gen(function* () {
+          marks.push([yield* Calls.AskedFrom, yield* Machine.StaysHere]);
+        }),
+    };
+    const asking: Runtime.Defined = {
+      descriptor: { name: "asks", version: 1, accessMode: "read-only", resumes: false },
+      implementation: {
+        build: ({ workflow, primitives }) =>
+          workflow("asks", { version: 1, payload: Schema.Struct({}) }, () =>
+            Effect.flatMap(Upstream.RunContext, ({ runId }) =>
+              primitives(runId).call("machines.call", {}).pipe(Effect.orDie, Effect.asVoid),
+            ),
+          ),
+      },
+    };
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const runtime = yield* Runtime.make({
+          dataDirectory: scratchFolder(),
+          calls,
+          maxSteps: Effect.succeed(200),
+        });
+        yield* runtime.define([asking]);
+        const ended = (key: string, askedFrom?: typeof phone) =>
+          Effect.gen(function* () {
+            yield* runtime.startedBy("asks", key, { who: "person", askedFrom });
+            const runId = yield* runtime.withEngine(
+              (workflows) => workflows.start("asks", {}, { idempotencyKey: key }),
+              asking.descriptor,
+            );
+            while ((yield* runtime.store.run(runId.runId))?.status !== "completed") {
+              yield* Effect.sleep("10 millis");
+            }
+          });
+        yield* ended("desk").pipe(
+          Effect.provideService(Machine.StaysHere, true),
+          Effect.provideService(Calls.AskedFrom, phone),
+        );
+        yield* ended("phone", phone);
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(Machine.StaysHere, true),
+        Effect.provideService(Calls.AskedFrom, phone),
+      ),
+    );
+    expect(marks).toEqual([
+      [undefined, false],
+      [phone, false],
+    ]);
   });
 
   it("refuses a start on an engine built without its workflow, to be tried again", async () => {

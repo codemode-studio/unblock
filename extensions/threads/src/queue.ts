@@ -143,6 +143,7 @@ export const register = Effect.fnUntraced(function* ({
   failure,
   checkModel,
   underLinkCaps,
+  noteAsk,
 }: Drive) {
   const threads = yield* ThreadManagementService.ThreadManagementService;
 
@@ -226,11 +227,16 @@ export const register = Effect.fnUntraced(function* ({
 
   yield* Command.handle(Edit, (input, caller) =>
     Effect.gen(function* () {
-      const { threadId } = yield* change(caller, input.threadId, {
+      const { threadId, thread } = yield* change(caller, input.threadId, {
         doing: "editing its queue",
         notByOwnAgent: "edit the queue of",
       });
       if (input.modelSelection !== undefined) yield* checkModel(input.modelSelection);
+      const { ordered, messages } = yield* queueOf(thread);
+      const run = ordered.find((each) => each.id === input.runId);
+      if (run !== undefined && messages.get(run.userMessageId)?.text !== input.text) {
+        yield* noteAsk(threadId, run.userMessageId, caller);
+      }
       return yield* dispatch({
         type: "queued-run.edit",
         commandId: commandId(),

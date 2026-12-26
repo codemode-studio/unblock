@@ -48,6 +48,7 @@ const narrowed = (ceiling: Caller, sent: Caller | undefined): Caller => {
     const {
       device: _device,
       sentForAgent: _sentForAgent,
+      askedFrom: _askedFrom,
       extension: _extension,
       ...claimed
     } = sent;

@@ -75,6 +75,7 @@ import { ownerOf } from "./attachments.ts";
 import * as Fence from "./fence.ts";
 import type { Membership } from "./groups.ts";
 import * as Provider from "./provider.ts";
+import * as Asked from "./asked.ts";
 import * as Origin from "./origin.ts";
 import * as ThreadRead from "./thread-read.ts";
 import { AgentModelSelection } from "./workspaces.ts";
@@ -778,6 +779,7 @@ export const register = Effect.fnUntraced(function* (
   machine: EnvironmentId,
   groups: Membership,
   starts: Origin.Starts,
+  asks: Asked.Asked,
 ) {
   const failure = (cause: unknown) =>
     new Command.Failure({
@@ -1230,6 +1232,29 @@ export const register = Effect.fnUntraced(function* (
     }),
   );
 
+  /** Notes who asked the task `child` something, for the run of each thread above that it wakes. */
+  const noteTask = (
+    child: ThreadId,
+    parent: ThreadId,
+    caller: Caller,
+  ): Effect.Effect<void, Command.Failure> =>
+    Effect.gen(function* () {
+      yield* asks.note(parent, Asked.taskOf(child), caller);
+      const { lineage } = yield* threadRecord(parent);
+      if (lineage.relationshipToParent === "subagent" && lineage.parentThreadId !== null) {
+        yield* noteTask(parent, lineage.parentThreadId, caller);
+      }
+    });
+  /** Notes who asks the thread something under `id`, before it is sent. */
+  const noteAsk = (threadId: ThreadId, id: string, caller: Caller) =>
+    Effect.gen(function* () {
+      yield* asks.note(threadId, id, caller);
+      const { lineage } = yield* threadRecord(threadId);
+      if (lineage.relationshipToParent === "subagent" && lineage.parentThreadId !== null) {
+        yield* noteTask(threadId, lineage.parentThreadId, caller);
+      }
+    });
+
   yield* Command.handle(Send, (input, caller) =>
     Effect.gen(function* () {
       const threadId = yield* threadOf(caller, input.threadId);
@@ -1282,6 +1307,7 @@ export const register = Effect.fnUntraced(function* (
         ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
         ...provenance(caller),
       };
+      if (!resent) yield* noteAsk(threadId, messageId, caller);
       const sent = yield* (
         resent || input.attachments === undefined || input.attachments.length === 0
           ? threads.sendToThread(sending)
@@ -1418,15 +1444,28 @@ export const register = Effect.fnUntraced(function* (
         ? refuse(`An agent cannot answer its own thread's requests; the person using Unblock does.`)
         : mayDrive(caller, threadId, "answering its requests", true);
       yield* notMoved(thread, "answering its requests");
+      const request =
+        caller.thread === undefined && caller.askedFrom === undefined
+          ? undefined
+          : yield* projections
+              .getRuntimeRequest(threadId, input.requestId)
+              .pipe(Effect.mapError(failure));
       if (caller.thread !== undefined) {
-        const request = yield* projections
-          .getRuntimeRequest(threadId, input.requestId)
-          .pipe(Effect.mapError(failure));
         if (request?.kind !== "user_input") {
           return yield* refuse(
             "An agent answers only the questions of a task it delegated, never an approval; the person using Unblock approves it.",
           );
         }
+      }
+      const says = input.answers !== undefined || input.feedback !== undefined;
+      if (caller.askedFrom !== undefined && says && request?.status === "pending") {
+        const { runs } = yield* threads
+          .getThreadRecords(threadId, ["runs"], {
+            runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
+          })
+          .pipe(Effect.mapError(failure));
+        const run = ThreadManagementService.latestActiveRun({ runs });
+        if (run !== undefined) yield* noteAsk(threadId, run.id, caller);
       }
       return yield* dispatch({
         type: "runtime-request.respond",
@@ -1957,6 +1996,7 @@ export const register = Effect.fnUntraced(function* (
         commandId: CommandId.make(newId("command")),
         threadId,
       });
+      yield* asks.forget(threadId);
       const afterDeletion = (error: { readonly message: string }) =>
         new Command.Failure({ reason: `Thread ${threadId} is deleted, but ${error.message}` });
       yield* Effect.forEach(
@@ -2021,5 +2061,12 @@ export const register = Effect.fnUntraced(function* (
     linkRepository,
     underLinkCaps,
     moves,
+    noteAsk,
+    noteTask,
+    /** Notes who asks for the first message of a thread that isn't there yet. */
+    noteFirst: (
+      first: { readonly threadId: ThreadId; readonly messageId: string },
+      caller: Caller,
+    ) => asks.note(first.threadId, first.messageId, caller),
   };
 });

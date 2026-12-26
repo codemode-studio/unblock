@@ -392,6 +392,7 @@ export const register = Effect.fnUntraced(function* (options: {
               : { eventRunsPerHour: input.eventRunsPerHour }),
           },
           byOf(caller),
+          caller.askedFrom,
         )
         .pipe(Effect.mapError(explain));
       return { automation };
@@ -411,7 +412,7 @@ export const register = Effect.fnUntraced(function* (options: {
       yield* mayStartRuns(caller, change.eventRunsPerHour, before.eventRunsPerHour);
       yield* projectExists(change.projectId);
       const automation = yield* (yield* engine)
-        .update(automationId, change, byOf(caller), caller.level)
+        .update(automationId, change, byOf(caller), caller)
         .pipe(Effect.mapError(explain));
       return { automation };
     }),
@@ -421,7 +422,7 @@ export const register = Effect.fnUntraced(function* (options: {
     Effect.gen(function* () {
       yield* existing(caller, automationId, enabled ? "Turning on" : "Turning off");
       const automation = yield* (yield* engine)
-        .update(automationId, { enabled }, byOf(caller), caller.level)
+        .update(automationId, { enabled }, byOf(caller), caller)
         .pipe(Effect.mapError(explain));
       return { automation };
     }),
@@ -453,7 +454,11 @@ export const register = Effect.fnUntraced(function* (options: {
     Effect.gen(function* () {
       yield* existing(caller, automationId, "Running");
       const run = yield* (yield* engine)
-        .runNow(automationId, { level: caller.level, evenIfOff: isPerson(caller) })
+        .runNow(automationId, {
+          level: caller.level,
+          askedFrom: caller.askedFrom,
+          evenIfOff: isPerson(caller),
+        })
         .pipe(Effect.mapError(explain));
       return { run };
     }),
@@ -463,7 +468,11 @@ export const register = Effect.fnUntraced(function* (options: {
     Effect.gen(function* () {
       yield* existing(caller, automationId, "Running");
       const run = yield* (yield* engine)
-        .retry(automationId, runId, { level: caller.level, evenIfOff: isPerson(caller) })
+        .retry(automationId, runId, {
+          level: caller.level,
+          askedFrom: caller.askedFrom,
+          evenIfOff: isPerson(caller),
+        })
         .pipe(Effect.mapError(explain));
       return { run };
     }),

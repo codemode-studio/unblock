@@ -1,6 +1,6 @@
 import * as NodeCrypto from "node:crypto";
 
-import type { AccessLevel } from "@unblock/contracts/caller";
+import type { AccessLevel, AskedFrom } from "@unblock/contracts/caller";
 import { Collection, Store } from "@unblock/sdk";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -48,6 +48,7 @@ export interface PublishInput {
   readonly correlationId?: string | undefined;
   readonly idempotencyKey?: string | undefined;
   readonly level?: AccessLevel | undefined;
+  readonly askedFrom?: AskedFrom | undefined;
   readonly thread?: string | undefined;
   readonly runDepth?: number | undefined;
 }
@@ -146,6 +147,7 @@ export const make = (options: { readonly maxStoredEvents?: number | undefined } 
               idempotencyKey: input.idempotencyKey ?? null,
               createdAt: now,
               ...(input.level === undefined ? {} : { level: input.level }),
+              ...(input.askedFrom === undefined ? {} : { askedFrom: input.askedFrom }),
               ...(input.thread === undefined ? {} : { thread: input.thread }),
               ...(input.runDepth === undefined ? {} : { runDepth: input.runDepth }),
             };

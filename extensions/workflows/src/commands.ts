@@ -427,6 +427,7 @@ export const register = Effect.fnUntraced(function* (options: Options) {
           yield* runtime.startedBy(input.workflow, key, {
             who: caller.who ?? "person",
             ...(caller.thread === undefined ? {} : { thread: caller.thread }),
+            askedFrom: caller.askedFrom,
           });
           return yield* runtime
             .withEngine(
@@ -520,6 +521,7 @@ export const register = Effect.fnUntraced(function* (options: Options) {
       } else {
         return yield* refuse("A signal names runId and wait, or workflow and channel.");
       }
+      yield* runtime.signalledBy(caller.askedFrom, address);
       const delivery = yield* runtime
         .withEngine((workflows) =>
           workflows.signal(address, input.value, {
@@ -559,6 +561,7 @@ export const register = Effect.fnUntraced(function* (options: Options) {
       }
       yield* tooLarge("The answer", { choice, reason });
       const runtime = yield* allowed(caller, runId, "Answering");
+      yield* runtime.signalledBy(caller.askedFrom, { runId });
       yield* runtime
         .withEngine((workflows) =>
           workflows.answer(runId, name, reason === undefined ? { choice } : { choice, reason }, {

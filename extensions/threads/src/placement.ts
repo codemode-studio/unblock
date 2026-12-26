@@ -3,6 +3,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { type AccessLevel, type Caller, LINK_FENCED_MOST, rank } from "@unblock/contracts/caller";
+import { LinkChainRefused } from "@unblock/contracts/link";
 import * as KeyedLock from "@unblock/orchestration-shared/KeyedLock";
 import * as RepositoryIdentityResolver from "@unblock/orchestration/project/RepositoryIdentityResolver";
 import { Collection, Command, Machine, Setting, Store } from "@unblock/sdk";
@@ -13,6 +14,7 @@ import * as Schema from "effect/Schema";
 
 import { ownerOf } from "./attachments.ts";
 import { ClientId, CreateInput, CreateOutput, type Drive, refuse } from "./commands.ts";
+import * as Fence from "./fence.ts";
 import { TargetsOutput } from "./handoff.ts";
 
 /** Whether Auto may choose a machine: more often, as often as its free room says, or never. */
@@ -232,7 +234,7 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
             agent: wanted.model.instanceId,
             model: wanted.model.model,
           },
-          caller: { level: caller.level, who: "kernel" },
+          caller: Fence.askingFor(caller),
         })
         .pipe(
           Effect.timeoutOption(ASK_DEADLINE),
@@ -275,7 +277,9 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
   const survey = (caller: Caller, wanted: Wanted, which: { auto: boolean; only?: string }) =>
     Effect.gen(function* () {
       const own = yield* here(wanted.folder, wanted.model);
-      if (caller.device !== undefined || which.only === HERE) return [own];
+      const staysHere =
+        caller.device !== undefined || caller.askedFrom !== undefined || (yield* Machine.StaysHere);
+      if (staysHere || which.only === HERE) return [own];
       const all = yield* weights;
       const linked = (yield* links.list.pipe(Effect.orElseSucceed(() => []))).filter(
         (link) =>
@@ -342,6 +346,10 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
         return yield* refuse(
           `A paired device starts threads on the machine it is paired with, so nothing was started on ${named}. Pair with ${named} to start one there.`,
         );
+      }
+      if (caller.askedFrom !== undefined && named !== undefined && named !== HERE) {
+        const via = caller.askedFrom === "unknown" ? "unknown" : "asked";
+        return yield* refuse(new LinkChainRefused({ via }).message);
       }
       const id = digest(ownerOf(caller), requestId);
       return yield* placing.withLock(id, place(id, named, rest, caller));

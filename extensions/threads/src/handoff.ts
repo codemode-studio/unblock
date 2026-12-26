@@ -41,6 +41,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { atLeast, type Drive, realFolder, refuse } from "./commands.ts";
+import * as Fence from "./fence.ts";
 import type * as Provider from "./provider.ts";
 
 const hex = (length: number) =>
@@ -330,10 +331,13 @@ const callError = (
   }
 };
 
-/** The other machine through its link, called by this machine's kernel at full access. */
-const destinationOver = (links: Machine.Links["Service"]): ThreadMoves.Destination => {
+/** The other machine through its link, called by this machine's kernel, or for `caller`. */
+const destinationOver = (
+  links: Machine.Links["Service"],
+  caller = kernelCaller,
+): ThreadMoves.Destination => {
   const call = <A>(machine: string, command: string, input: unknown, output: Schema.Decoder<A>) =>
-    links.call(machine, { command, input, caller: kernelCaller }).pipe(
+    links.call(machine, { command, input, caller }).pipe(
       Effect.mapError((error) => callError(error, command)),
       Effect.flatMap((raw) =>
         Schema.decodeUnknownEffect(output)(raw).pipe(
@@ -402,7 +406,8 @@ const notFromItsAgents = (caller: Caller, threadId: ThreadId, family: ReadonlyAr
         `A thread's agent can't move its own thread. Ask the user to move it: \`un run threads.handoff --input '{"threadId":"${threadId}","machine":"<machine>"}'\`.`,
       )
     : caller.origin !== undefined ||
-        (caller.device !== undefined && (caller.who !== "person" || caller.level !== "full-access"))
+        caller.askedFrom !== undefined ||
+        (caller.device !== undefined && caller.who !== "person")
       ? refuse(
           "Moving a thread is done on the machine that holds it or from a person's paired device at full access, not through a link.",
         )
@@ -674,11 +679,18 @@ export const register = Effect.fnUntraced(function* (options: {
 
   const { moves: moving } = drive;
 
-  yield* Command.handle(HandoffOptions, ({ threadId, machine }) =>
-    moving.handoffOptions({ threadId, ...(machine === undefined ? {} : { machine }) }).pipe(
-      Effect.map((found) => ({ options: found })),
-      Effect.mapError(explain),
-    ),
+  const links = yield* Machine.Links;
+  yield* Command.handle(HandoffOptions, ({ threadId, machine }, caller) =>
+    moving
+      .handoffOptions({
+        threadId,
+        ...(machine === undefined ? {} : { machine }),
+        targets: destinationOver(links, Fence.askingFor(caller)).targets,
+      })
+      .pipe(
+        Effect.map((found) => ({ options: found })),
+        Effect.mapError(explain),
+      ),
   );
 
   yield* Command.handle(Handoff, ({ threadId, machine, project, timeoutSeconds }, caller) =>

@@ -26,6 +26,7 @@ import {
   Extension,
   ExtensionContext,
   ExtensionPoint,
+  Machine,
   Registry,
   Secrets,
   Setting,
@@ -169,14 +170,6 @@ const CROSSING: Readonly<Record<string, Decode>> = {
 
 /** Capabilities that reach the user's programs, other machines or the network. */
 const REFUSED_CAPABILITIES = new Set(["settings", "credentials", "devices", "links"]);
-/** What only reads yet reaches other machines, refused like the `links` capability. */
-const REFUSED_CALLS = new Set([
-  "machines.call",
-  "machines.watch",
-  "machines.nearby",
-  "threads.handoffOptions",
-  "threads.placeOptions",
-]);
 
 class Stopped extends Schema.TaggedError<Stopped>()("Stopped", { reason: Schema.String }) {}
 
@@ -490,19 +483,16 @@ const activate = ({ files, real, entry, offered, stopped }: Isolated) =>
     const callsAs = (
       name: string,
       as: { readonly who: Calls.As["who"]; readonly for?: Caller | undefined },
-    ) => {
-      const refuse = (error: string, reason: string) =>
-        Effect.fail(new Calls.CallFailed({ id: name, error, reason }));
-      if (REFUSED_CALLS.has(name)) {
-        return refuse(
-          "OtherMachineRefused",
-          `${id} was added from Git, so it can’t reach other machines. ${FULL_ACCESS}`,
-        );
-      }
-      return as.for === undefined || callers.has(callerKey(as.for))
+    ) =>
+      as.for === undefined || callers.has(callerKey(as.for))
         ? Effect.succeed<Calls.As>({ ...as, level: "read-only" })
-        : refuse("CallerRefused", `${id} named a caller that did not ask it for anything.`);
-    };
+        : Effect.fail(
+            new Calls.CallFailed({
+              id: name,
+              error: "CallerRefused",
+              reason: `${id} named a caller that did not ask it for anything.`,
+            }),
+          );
     const handlers = ToKernel.toLayer({
       contribute: ({ contribution, point, descriptor }) =>
         contribute(contribution, point, descriptor),
@@ -549,11 +539,12 @@ const activate = ({ files, real, entry, offered, stopped }: Isolated) =>
       "calls.run": ({ command, input, as }) =>
         Effect.flatMap(callsAs(command, as), (caller) => calls.run(command, input, caller)).pipe(
           Effect.mapError(readsOnly),
+          Effect.provideService(Machine.StaysHere, true),
         ),
       "calls.watch": ({ stream, input, as }) =>
         Stream.unwrap(
           Effect.map(callsAs(stream, as), (caller) => calls.watch(stream, input, caller)),
-        ).pipe(Stream.mapError(readsOnly)),
+        ).pipe(Stream.mapError(readsOnly), Stream.provideService(Machine.StaysHere, true)),
       log: ({ level, message }) => log(level, message),
     });
     yield* RpcServer.make(ToKernel, { disableTracing: true, disableFatalDefects: true }).pipe(

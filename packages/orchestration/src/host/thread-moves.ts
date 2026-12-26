@@ -1195,28 +1195,34 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
     link: Link,
     place: Place & { readonly repository: string },
     subject: Subject,
+    targets = destination.targets,
   ) =>
-    destination
-      .targets(link.machine, {
-        repository: place.repository,
-        folderInRepository: place.folderInRepository,
-        agent: subject.modelSelection.instanceId,
-        model: subject.modelSelection.model,
-      })
-      .pipe(
-        Effect.mapError(
-          (error) =>
-            new MoveRefused({
-              reason:
-                error._tag === "Refused"
-                  ? error.reason
-                  : `${link.name} isn't answering now. ${error.reason}`,
-            }),
-        ),
-      );
+    targets(link.machine, {
+      repository: place.repository,
+      folderInRepository: place.folderInRepository,
+      agent: subject.modelSelection.instanceId,
+      model: subject.modelSelection.model,
+    }).pipe(
+      Effect.mapError(
+        (error) =>
+          new MoveRefused({
+            reason:
+              error._tag === "Refused"
+                ? error.reason
+                : `${link.name} isn't answering now. ${error.reason}`,
+          }),
+      ),
+    );
 
-  /** Where the thread can go: every link, and with `machine`, that machine's checkouts. */
-  const handoffOptions = (input: { readonly threadId: ThreadId; readonly machine?: string }) =>
+  /**
+   * Where the thread can go: every link, and with `machine`, that machine's checkouts. `targets`
+   * asks that machine as whoever wants to know.
+   */
+  const handoffOptions = (input: {
+    readonly threadId: ThreadId;
+    readonly machine?: string;
+    readonly targets?: Destination["targets"];
+  }) =>
     Effect.gen(function* () {
       const subject = yield* threads.subject(input.threadId);
       const place = yield* threads.place(input.threadId);
@@ -1258,7 +1264,7 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
             return { ...base, usable: true };
           }
           const answer = yield* Effect.result(
-            targetsAt(link, { ...place, repository: place.repository }, subject),
+            targetsAt(link, { ...place, repository: place.repository }, subject, input.targets),
           );
           if (answer._tag === "Failure") {
             return { ...base, usable: false, reason: answer.failure.reason };

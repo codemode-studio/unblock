@@ -99,12 +99,21 @@ export class LinkNameTaken extends Schema.TaggedError<LinkNameTaken>()("LinkName
 }
 
 export class LinkChainRefused extends Schema.TaggedError<LinkChainRefused>()("LinkChainRefused", {
-  via: Schema.Literals(["link", "device"]),
+  via: Schema.Literals(["link", "device", "asked", "unknown", "isolated"]),
 }) {
   override get message() {
-    return this.via === "link"
-      ? "Work that came through a link can't call another machine: links don't chain. Ask the user on the machine it came from to link it to that machine directly."
-      : "A paired device can't call other machines through this one. Pair with that machine directly: `un connect <its address>`.";
+    switch (this.via) {
+      case "link":
+        return "Work that came through a link can't call another machine: links don't chain. Ask the user on the machine it came from to link it to that machine directly.";
+      case "device":
+        return "A paired device can't call other machines through this one. Pair with that machine directly: `un connect <its address>`.";
+      case "asked":
+        return "This was asked from a paired device with limited access here, so it can't reach other machines. Give that device full access and ask again, or ask from this machine.";
+      case "unknown":
+        return "Unblock couldn't read who asked for this, so it can't reach other machines. Try again.";
+      case "isolated":
+        return "An extension added from Git can't reach other machines. To give it full access, clone its repository and add the folder instead.";
+    }
   }
 }
 

@@ -1,4 +1,4 @@
-import { AccessLevel, CallerKind } from "@unblock/contracts/caller";
+import { AccessLevel, AskedFrom, CallerKind } from "@unblock/contracts/caller";
 import * as Schema from "effect/Schema";
 
 import { Trace } from "./trigger.ts";
@@ -153,6 +153,8 @@ export const Run = Schema.Struct({
   configDigest: Schema.optional(Schema.String),
   /** The level of whoever caused the run, by hand or through a trigger anyone can cause a firing of. */
   level: Schema.optional(AccessLevel),
+  /** The limited device whose person started the run, by hand or through an event. */
+  askedFrom: Schema.optional(AskedFrom),
   /** The command a command action ran, set as it starts. */
   command: Schema.optional(Schema.String),
   /** What that command returned, cut at 16 KB. */
@@ -201,6 +203,8 @@ export const Automation = Schema.Struct({
   /** When an event last started nothing, as its history says. */
   leftOutAt: Schema.optional(Millis),
   createdBy: CreatedBy,
+  /** The limited device whose person set what it does, so its runs reach no other machine. */
+  askedFrom: Schema.optional(AskedFrom),
   /** Who made the latest change, or created it when nobody has changed it since. */
   updatedBy: CreatedBy,
   /** Who set what it does: its maker, then whoever last changed its action. */

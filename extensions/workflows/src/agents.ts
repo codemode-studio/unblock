@@ -44,6 +44,11 @@ const RESTARTED =
 export interface Options {
   readonly calls: Calls.Calls["Service"];
   readonly levelOf: (runId: string) => Effect.Effect<AccessLevel>;
+  /** Runs an effect as what the run does, for whoever started it. */
+  readonly asRun: <A, E, R>(
+    runId: string,
+    effect: Effect.Effect<A, E, R>,
+  ) => Effect.Effect<A, E, R>;
   /** What to call the thread an agent step starts when the step names none. */
   readonly titleOf: (runId: string, step: string) => Effect.Effect<string>;
 }
@@ -174,7 +179,7 @@ export const make = Effect.fnUntraced(function* (options: Options) {
           ON CONFLICT (turn_id) DO NOTHING
         `.pipe(Effect.orDie);
         return { threadId: existing, turnId: sent.runId };
-      }),
+      }).pipe((step) => options.asRun(input.origin.runId, step)),
     result: (turn) =>
       Effect.gen(function* () {
         const level = "read-only";
@@ -264,19 +269,22 @@ export const make = Effect.fnUntraced(function* (options: Options) {
     return Effect.gen(function* () {
       const found = yield* turnOf(turn.turnId);
       if (found === undefined || found.restarted === 0) return undefined;
-      const sent = yield* call(
-        yield* levelOf(found.run_id),
-        "threads.send",
-        {
-          threadId: turn.threadId,
-          text: `${RESTARTED} ${found.text}`,
-          mode: "auto",
-          messageId: messageIdOf(`${found.key}:after:${cut}`),
-          ...(found.output_schema_json === null
-            ? {}
-            : { outputSchema: JSON.parse(found.output_schema_json) }),
-        },
-        Sent,
+      const sent = yield* options.asRun(
+        found.run_id,
+        call(
+          yield* levelOf(found.run_id),
+          "threads.send",
+          {
+            threadId: turn.threadId,
+            text: `${RESTARTED} ${found.text}`,
+            mode: "auto",
+            messageId: messageIdOf(`${found.key}:after:${cut}`),
+            ...(found.output_schema_json === null
+              ? {}
+              : { outputSchema: JSON.parse(found.output_schema_json) }),
+          },
+          Sent,
+        ),
       );
       yield* sql`
         UPDATE workflow_agent_turns SET current_run_id = ${sent.runId}, restarted = 0

@@ -10,6 +10,7 @@ import {
   Extension,
   ExtensionPoint,
   Extensions,
+  Machine,
   Setting,
 } from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
@@ -161,7 +162,11 @@ export default Extension.make({
               yield* Deferred.succeed(loaded, made);
               yield* Effect.logDebug("Loaded the workflow engine's modules");
               return made;
-            }),
+            }).pipe(
+              // It outlives the command that loads it, and carries none of its marks.
+              Effect.provideService(Calls.AskedFrom, undefined),
+              Effect.provideService(Machine.StaysHere, false),
+            ),
       ),
     );
 

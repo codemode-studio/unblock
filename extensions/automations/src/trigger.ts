@@ -1,4 +1,4 @@
-import type { AccessLevel } from "@unblock/contracts/caller";
+import type { AccessLevel, AskedFrom } from "@unblock/contracts/caller";
 import { ExtensionPoint } from "@unblock/sdk";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
@@ -163,6 +163,8 @@ export interface Firing {
    * automation's access mode it fires nothing, so nobody starts work above their own level.
    */
   readonly level?: AccessLevel | undefined;
+  /** The paired device below full access whose person caused this, so the run stays on this machine. */
+  readonly askedFrom?: AskedFrom | undefined;
   /**
    * The depth of the automation run that caused this, as `RunDepth` gave it: a depth-0 run's
    * fires a depth-1 run, and a depth-1 run's fires nothing.

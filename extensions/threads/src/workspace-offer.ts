@@ -1,3 +1,4 @@
+import type { Caller } from "@unblock/contracts/caller";
 import { DeviceId } from "@unblock/contracts/machine";
 import {
   CommandId,
@@ -27,6 +28,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
+import type * as Asked from "./asked.ts";
 import * as Workspaces from "./workspaces.ts";
 
 const decodeDevice = Schema.decodeUnknownEffect(DeviceId);
@@ -45,6 +47,7 @@ const originOf = (linkOrigin: OrchestrationV2LinkOrigin | undefined) =>
 const callerOfThread = Effect.fnUntraced(function* (
   thread: OrchestrationV2AppThread,
   machine: EnvironmentId,
+  askedFrom: Caller["askedFrom"],
 ) {
   if (thread.deletedAt !== null)
     return yield* new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId: thread.id });
@@ -54,19 +57,31 @@ const callerOfThread = Effect.fnUntraced(function* (
     machine,
     level: thread.runtimeMode,
     ...(yield* originOf(thread.linkOrigin)),
+    ...(askedFrom === undefined ? {} : { askedFrom }),
   };
 });
 
-/** Who a thread's agent calls the kernel as: the thread's access mode now, and the link that started it. */
+/**
+ * Who a thread's agent calls the kernel as: the thread's access mode now, the link that started it,
+ * and the limited device that asked for its run.
+ */
 export const agentCaller =
-  (projections: ProjectionStore.ProjectionStoreV2["Service"], machine: EnvironmentId) =>
+  (
+    projections: ProjectionStore.ProjectionStoreV2["Service"],
+    machine: EnvironmentId,
+    asked: Asked.Asked,
+  ) =>
   (threadId: ThreadId) =>
-    Effect.flatMap(projections.getThread(threadId), (thread) => callerOfThread(thread, machine));
+    Effect.gen(function* () {
+      const thread = yield* projections.getThread(threadId);
+      return yield* callerOfThread(thread, machine, yield* asked.of(projections, threadId));
+    });
 
 /** Offers every extension a thread's folder, its agent and its end, such as the terminal to start a shell there and close it. */
 export const register = (
   machine: EnvironmentId,
   keepOut: NonNullable<Workspaces.Implementation["keepOut"]>,
+  asked: Asked.Asked,
 ) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -126,7 +141,7 @@ export const register = (
           const { lineage } = thread;
           const workspace: Workspaces.Workspace = {
             folder,
-            agent: yield* callerOfThread(thread, machine),
+            agent: yield* callerOfThread(thread, machine, yield* asked.of(projections, thread.id)),
             projectId: thread.projectId,
             ...(lineage.relationshipToParent === "subagent" && lineage.parentThreadId !== null
               ? { delegatedBy: lineage.parentThreadId }

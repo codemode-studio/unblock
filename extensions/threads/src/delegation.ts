@@ -290,6 +290,9 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
             })
           : undefined;
 
+      const first = tasks.firstMessage(parentThreadId, requestKey);
+      yield* drive.noteFirst(first, caller);
+      yield* drive.noteTask(first.threadId, parentThreadId, caller);
       return yield* tasks
         .delegate({
           parentThreadId,

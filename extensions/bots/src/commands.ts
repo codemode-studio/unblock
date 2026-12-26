@@ -465,7 +465,7 @@ export const register = Effect.fnUntraced(function* (options: {
         bot = yield* ready.find(bot.id).pipe(Effect.mapError(explain));
       }
       return { bot };
-    }),
+    }).pipe(Effect.provideService(Calls.AskedFrom, caller.askedFrom)),
   );
 
   yield* Command.handle(Update, ({ bot: ref, ...change }, caller) =>
@@ -516,7 +516,7 @@ export const register = Effect.fnUntraced(function* (options: {
           eventRunsPerHour: input.eventRunsPerHour,
         })
         .pipe(Effect.mapError(explain));
-    }),
+    }).pipe(Effect.provideService(Calls.AskedFrom, caller.askedFrom)),
   );
 
   yield* Command.handle(RemoveRoutine, (input, caller) =>
@@ -543,7 +543,7 @@ export const register = Effect.fnUntraced(function* (options: {
       return yield* ready
         .consolidate({ botId: bot.id, force: input.force })
         .pipe(Effect.mapError(explain));
-    }),
+    }).pipe(Effect.provideService(Calls.AskedFrom, caller.askedFrom)),
   );
 
   yield* Command.handle(Send, (input, caller) =>
@@ -568,7 +568,7 @@ export const register = Effect.fnUntraced(function* (options: {
           callerThread: caller.thread,
         })
         .pipe(Effect.mapError(explain));
-    }),
+    }).pipe(Effect.provideService(Calls.AskedFrom, caller.askedFrom)),
   );
 
   yield* Command.handle(Activity, ({ bot, limit }) =>
@@ -608,7 +608,7 @@ export const register = Effect.fnUntraced(function* (options: {
         })
         .pipe(Effect.mapError(explain));
       return { botId: bot.id, ...started };
-    }),
+    }).pipe(Effect.provideService(Calls.AskedFrom, caller.askedFrom)),
   );
 
   yield* Command.handle(MemoryRead, (input, caller) =>

@@ -21,6 +21,7 @@ import {
   MachineId,
   type Open,
 } from "@unblock/contracts/machine";
+import { Machine } from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -179,6 +180,24 @@ const outcome = <A, E extends { readonly message: string }>(effect: Effect.Effec
 
 const call = (command = "threads.list", input: unknown = {}, caller: Caller = owner) =>
   Effect.flatMap(links, (service) => outcome(service.call("bot-box", { command, input, caller })));
+
+/** What a call and a stream there answer `caller`. */
+const bothAs = (caller: Partial<Caller>, staysHere = false) =>
+  Effect.gen(function* () {
+    const service = yield* links;
+    const as: Caller = { level: "auto-accept-edits", who: "agent", ...caller };
+    const watched = service.watch("bot-box", {
+      stream: "threads.shell",
+      input: {},
+      caller: as,
+    });
+    return [
+      yield* outcome(service.call("bot-box", { command: "threads.list", input: {}, caller: as })),
+      yield* outcome(Stream.runHead(watched)),
+    ];
+  }).pipe(Effect.provideService(Machine.StaysHere, staysHere));
+
+const twice = (text: string) => [text, text].map((each) => ({ error: each }));
 
 describe("calls to a linked machine", () => {
   it("sends the caller's level and thread, as an agent when an agent, an automation or a bot, and maps each answer to whether it ran", async () => {
@@ -474,6 +493,32 @@ describe("calls to a linked machine", () => {
     });
     expect(dialer.dials).toHaveLength(1);
     expect(dialer.invoked).toEqual([]);
+  });
+
+  it("dials for nobody who has to stay on this machine", async () => {
+    const dialer = new FakeDialer();
+    const device = Schema.decodeSync(DeviceId)(SELF);
+    const refused = await run(
+      Effect.all([
+        bothAs({ askedFrom: device }),
+        bothAs({ askedFrom: "unknown" }),
+        bothAs({}, true),
+      ]),
+      dialer,
+      fileOf(linkTo(BOT_BOX)),
+    );
+    expect(refused).toEqual([
+      twice(
+        "This was asked from a paired device with limited access here, so it can't reach other machines. Give that device full access and ask again, or ask from this machine.",
+      ),
+      twice(
+        "Unblock couldn't read who asked for this, so it can't reach other machines. Try again.",
+      ),
+      twice(
+        "An extension added from Git can't reach other machines. To give it full access, clone its repository and add the folder instead.",
+      ),
+    ]);
+    expect(dialer.dials).toEqual([]);
   });
 
   it("leaves a clean call's connection to the next one for a moment, and never shares it", async () => {

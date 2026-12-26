@@ -196,6 +196,15 @@ export class Machine extends Context.Service<
   }
 >()("unblock/sdk/Machine") {}
 
+/**
+ * Whether work here must stay on this machine, however many commands it goes through. The kernel
+ * sets it around what an extension added from Git asks for; `Links` refuses it. Anything else that
+ * reaches another machine checks it too.
+ */
+export const StaysHere = Context.Reference<boolean>("unblock/sdk/Machine/StaysHere", {
+  defaultValue: () => false,
+});
+
 /** An item of a stream on another machine, or why that machine is away for now. */
 export type Watched =
   | { readonly sequence: number; readonly item: unknown }

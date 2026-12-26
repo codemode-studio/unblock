@@ -1,4 +1,4 @@
-import { AccessLevel, CallerKind } from "@unblock/contracts/caller";
+import { AccessLevel, AskedFrom, CallerKind } from "@unblock/contracts/caller";
 import * as Schema from "effect/Schema";
 
 export const MAX_STORED_EVENTS = 1_000;
@@ -71,6 +71,8 @@ export const BusEvent = Schema.Struct({
   createdAt: Schema.String,
   /** The access level of whoever published it: it fires no automation that works above that. */
   level: Schema.optional(AccessLevel),
+  /** The limited device whose person asked for it, so what it fires stays on this machine. */
+  askedFrom: Schema.optional(AskedFrom),
   /** The thread whose agent published it. */
   thread: Schema.optional(Schema.String),
   /** The depth of the automation run whose command action published it. */
