@@ -1,5 +1,5 @@
-import { beforeEach, inject } from "vite-plus/test";
-import type { RunnerTask, RunnerTestCase } from "vite-plus/test";
+import { inject, TestRunner } from "vite-plus/test";
+import type { RunnerTask, RunnerTestCase, RunnerTestFile } from "vite-plus/test";
 
 import "../apps/cli/test/in-order.ts";
 
@@ -18,11 +18,26 @@ const unitOf = (test: RunnerTestCase) => (test.meta.inOrder ? test.file.id : tes
 const firstShardOf = (file: string) =>
   [...file].reduce((sum, character) => sum + character.charCodeAt(0), 0);
 
-const shard = inject("shard");
-if (shard !== undefined) {
-  beforeEach(({ task, skip }) => {
-    const units = [...new Set(testsIn(task.file.tasks).map(unitOf))];
-    const turn = units.indexOf(unitOf(task)) + firstShardOf(task.file.name);
-    if (turn % shard.count !== shard.index - 1) skip();
-  });
+/** Vitest runs the hooks of a suite whose tests all skip themselves, but not of one that is skipped. */
+const skipEmptySuites = (task: RunnerTask) => {
+  if (task.type !== "suite") return;
+  task.tasks.forEach(skipEmptySuites);
+  if (task.tasks.length > 0 && task.tasks.every(({ mode }) => mode === "skip")) task.mode = "skip";
+};
+
+/** Runs one shard's tests of every file, and only the setup those tests need. */
+export default class ShardRunner extends TestRunner {
+  onCollected(files: RunnerTestFile[]) {
+    const shard = inject("shard");
+    if (shard === undefined) return;
+    for (const file of files) {
+      const tests = testsIn(file.tasks);
+      const units = [...new Set(tests.map(unitOf))];
+      for (const test of tests) {
+        const turn = units.indexOf(unitOf(test)) + firstShardOf(file.name);
+        if (turn % shard.count !== shard.index - 1) test.mode = "skip";
+      }
+      skipEmptySuites(file);
+    }
+  }
 }
