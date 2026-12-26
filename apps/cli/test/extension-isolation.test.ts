@@ -114,8 +114,8 @@ const enable = (enabled = true) =>
   invoke<ExtensionStatus>("extensions.setEnabled", { id: "greet", enabled });
 const hello = (name: string) =>
   invoke<{ said: string; notes: number; who: string; isolated: boolean }>("greet.hello", { name });
-const relay = (command: string, input: object, forged = false) =>
-  invoke<string>("greet.relay", { command, input, forged });
+const relay = (command: string, input: object, how: { forged?: true; watch?: true } = {}) =>
+  invoke<string>("greet.relay", { command, input, ...how });
 const misbehave = (how: string) => invoke("greet.misbehave", { how });
 const generation = (at: number) => waitForExtension((all) => all.get("greet")?.generation === at);
 const failsWith = (text: string) =>
@@ -322,7 +322,7 @@ export default Extension.make({ activate: ExtensionPoint.contribute(point, { des
       ),
   );
 
-  it("only reads through other extensions, and for a caller it was given", SLOW, () =>
+  it("only reads through other extensions, for a caller it was given, on this machine", SLOW, () =>
     withGreet(
       () => files(fixture("isolated"), { capabilities: ["commands"] }),
       ({ runtime }) =>
@@ -333,7 +333,31 @@ export default Extension.make({ activate: ExtensionPoint.contribute(point, { des
           expect(yield* why(relay("projects.add", { path: created }))).toContain(
             "only reads through other extensions",
           );
-          expect(yield* why(relay("projects.list", {}, true))).toContain("did not ask it");
+          expect(yield* why(relay("projects.list", {}, { forged: true }))).toContain(
+            "did not ask it",
+          );
+          const modelSelection = { instanceId: "scripted", model: "scripted-model" };
+          const elsewhere = yield* Effect.forEach(
+            [
+              relay("machines.call", { machine: "studio", command: "machines.status" }),
+              relay(
+                "machines.watch",
+                { machine: "studio", stream: "machines.linked" },
+                { watch: true },
+              ),
+              relay("machines.nearby", {}),
+              relay("threads.handoffOptions", { threadId: "thread:1", machine: "studio" }),
+              relay("threads.placeOptions", { folder: null, modelSelection }),
+            ],
+            why,
+          );
+          expect(elsewhere).toHaveLength(5);
+          for (const refused of elsewhere) {
+            expect(refused).toContain(
+              "greet was added from Git, so it can’t reach other machines.",
+            );
+          }
+          expect(yield* relay("machines.linked", {}, { watch: true })).toContain("links");
         }),
     ),
   );

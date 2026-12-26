@@ -169,6 +169,14 @@ const CROSSING: Readonly<Record<string, Decode>> = {
 
 /** Capabilities that reach the user's programs, other machines or the network. */
 const REFUSED_CAPABILITIES = new Set(["settings", "credentials", "devices", "links"]);
+/** What only reads yet reaches other machines, refused like the `links` capability. */
+const REFUSED_CALLS = new Set([
+  "machines.call",
+  "machines.watch",
+  "machines.nearby",
+  "threads.handoffOptions",
+  "threads.placeOptions",
+]);
 
 class Stopped extends Schema.TaggedError<Stopped>()("Stopped", { reason: Schema.String }) {}
 
@@ -482,16 +490,19 @@ const activate = ({ files, real, entry, offered, stopped }: Isolated) =>
     const callsAs = (
       name: string,
       as: { readonly who: Calls.As["who"]; readonly for?: Caller | undefined },
-    ) =>
-      as.for === undefined || callers.has(callerKey(as.for))
+    ) => {
+      const refuse = (error: string, reason: string) =>
+        Effect.fail(new Calls.CallFailed({ id: name, error, reason }));
+      if (REFUSED_CALLS.has(name)) {
+        return refuse(
+          "OtherMachineRefused",
+          `${id} was added from Git, so it can’t reach other machines. ${FULL_ACCESS}`,
+        );
+      }
+      return as.for === undefined || callers.has(callerKey(as.for))
         ? Effect.succeed<Calls.As>({ ...as, level: "read-only" })
-        : Effect.fail(
-            new Calls.CallFailed({
-              id: name,
-              error: "CallerRefused",
-              reason: `${id} named a caller that did not ask it for anything.`,
-            }),
-          );
+        : refuse("CallerRefused", `${id} named a caller that did not ask it for anything.`);
+    };
     const handlers = ToKernel.toLayer({
       contribute: ({ contribution, point, descriptor }) =>
         contribute(contribution, point, descriptor),

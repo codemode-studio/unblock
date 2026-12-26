@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import { Calls, Collection, Command, Extension, Setting, Store, Stream } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as EffectStream from "effect/Stream";
 
 const Note = Schema.Struct({ id: Schema.String, text: Schema.String });
 const Notes = Collection.make("notes", { schema: Note, key: "id", indexes: ["text"] });
@@ -54,7 +55,10 @@ const Misbehave = Command.make("greet.misbehave", {
   output: Schema.String,
 });
 
-/** Runs another extension's command at full access, for its own caller or one it made up. */
+/**
+ * Runs another extension's command, or reads a stream's first item, at full access, for its own
+ * caller or one it made up.
+ */
 const Relay = Command.make("greet.relay", {
   title: "Relay",
   access: "read",
@@ -63,6 +67,7 @@ const Relay = Command.make("greet.relay", {
     command: Schema.String,
     input: Schema.Unknown,
     forged: Schema.optional(Schema.Boolean),
+    watch: Schema.optional(Schema.Boolean),
   }),
   output: Schema.String,
 });
@@ -108,17 +113,20 @@ export default Extension.make({
         return "still here";
       }).pipe(Effect.mapError((error) => new Command.Failure({ reason: error.message }))),
     );
-    yield* Command.handle(Relay, ({ command, input, forged }, caller) =>
-      calls
-        .run(command, input, {
-          who: "bot",
-          level: "full-access",
-          for: forged ? { ...caller, thread: "someone-elses" } : caller,
-        })
-        .pipe(
-          Effect.map((output) => JSON.stringify(output)),
-          Effect.mapError((error) => new Command.Failure({ reason: error.message })),
-        ),
-    );
+    yield* Command.handle(Relay, ({ command, input, forged, watch }, caller) => {
+      const as = {
+        who: "bot",
+        level: "full-access",
+        for: forged ? { ...caller, thread: "someone-elses" } : caller,
+      } as const;
+      return (
+        watch
+          ? EffectStream.runHead(calls.watch(command, input, as))
+          : calls.run(command, input, as)
+      ).pipe(
+        Effect.map((output) => JSON.stringify(output)),
+        Effect.mapError((error) => new Command.Failure({ reason: error.message })),
+      );
+    });
   }),
 });
