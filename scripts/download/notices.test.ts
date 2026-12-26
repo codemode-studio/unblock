@@ -18,6 +18,9 @@ it("ships only what its licence lets anyone ship, with the text", () => {
   expect(noticesOf([{ name: "part 1", licence: "MIT", texts: [], by: "Ana" }])).toContain(
     "Copyright (c) Ana\n\nPermission is hereby granted",
   );
+  expect(noticesOf([{ name: "part 1", licence: "BSD-2-Clause", texts: [], by: "Ana" }])).toContain(
+    "Copyright (c) Ana\n\nRedistribution and use in source and binary forms",
+  );
   for (const licence of [
     "Apache-2.0 OR GPL-2.0-only",
     "(MIT OR Apache-2.0) AND Unicode-3.0",
