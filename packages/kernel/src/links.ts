@@ -42,12 +42,14 @@ import * as Queue from "effect/Queue";
 import * as RcMap from "effect/RcMap";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import { MachineIdentity } from "./machine-identity.ts";
 import {
   type Accepted,
+  type Dialed,
   type DialFailed,
   RemoteDialer,
   STREAM_LINE_LIMIT,
@@ -66,6 +68,11 @@ const CANDIDATES_LIMIT = 8;
 /** From writing a request to its answer: `threads.wait`'s 300 seconds fit. */
 export const CALL_DEADLINE = "330 seconds";
 const LEAVE_DEADLINE = "10 seconds";
+/**
+ * How long a call's connection waits for the next call to the same machine. A machine that vanishes
+ * without a word meanwhile makes that call's outcome unknown, so it is kept short.
+ */
+export const KEPT_MOST = 5_000;
 /** How often a machine that was away when it was unlinked is asked again to forget this one. */
 export const UNLINK_RETRY = "5 minutes";
 const NAME_DEADLINE = "10 seconds";
@@ -90,7 +97,8 @@ interface ExtensionIdentity {
 
 /**
  * The machines this one links to, kept in `LinksConfig.file`, and the calls
- * to them, each on its own connection dialed through `RemoteDialer`.
+ * to them, each alone on a connection dialed through `RemoteDialer`. A clean
+ * answer leaves its connection for the next call, for `KEPT_MOST` at most.
  */
 export class Links extends Context.Service<
   Links,
@@ -376,6 +384,85 @@ const make = Effect.gen(function* () {
       return dialed;
     });
 
+  /** A connection calls use one at a time, and what the link it was dialed for looked like. */
+  interface Connection {
+    readonly dialed: Dialed;
+    readonly scope: Scope.Closeable;
+    readonly linkedAt: number;
+    lastUsedAt: number;
+  }
+  /** What the last clean call to each machine left for the next one. */
+  const kept = new Map<MachineId, Connection>();
+  const drop = (machine: MachineId) =>
+    Effect.suspend(() => {
+      const idle = kept.get(machine);
+      kept.delete(machine);
+      return idle === undefined ? Effect.void : Scope.close(idle.scope, Exit.void);
+    });
+  const layerScope = yield* Effect.scope;
+  let sweeping = false;
+  /** Closes what no call took in time, for as long as anything is kept. */
+  const sweep = Effect.gen(function* () {
+    while (kept.size > 0) {
+      yield* Effect.sleep(KEPT_MOST / 2);
+      const now = yield* Clock.currentTimeMillis;
+      for (const [machine, { lastUsedAt }] of kept) {
+        if (now - lastUsedAt >= KEPT_MOST) yield* drop(machine);
+      }
+    }
+    sweeping = false;
+  });
+
+  /**
+   * Runs `use` alone on a connection to `link`'s machine: the one kept there, or a new one. Only
+   * a clean answer keeps it for the next call. An unanswered one could still come, or be lost.
+   */
+  const alone = <A, E extends { readonly _tag: string }>(
+    link: Link,
+    use: (dialed: Dialed) => Effect.Effect<A, E>,
+  ) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const { machine, linkedAt } = link;
+        const now = yield* Clock.currentTimeMillis;
+        const idle = kept.get(machine);
+        const usable =
+          idle !== undefined &&
+          idle.linkedAt === linkedAt &&
+          now - idle.lastUsedAt < KEPT_MOST &&
+          !idle.dialed.ended();
+        if (usable) kept.delete(machine);
+        else yield* drop(machine);
+        const scope = usable ? idle.scope : yield* Scope.fork(layerScope);
+        const dialed = usable
+          ? idle.dialed
+          : yield* restore(connect(link).pipe(Scope.provide(scope))).pipe(
+              Effect.onError(() => Scope.close(scope, Exit.void)),
+            );
+        if (usable) yield* reached(link, dialed.accepted);
+        const exit = yield* Effect.exit(restore(use(dialed)));
+        const clean =
+          Exit.isSuccess(exit) ||
+          exit.cause.reasons.every(
+            (reason) =>
+              reason._tag === "Fail" &&
+              (reason.error._tag === "CallFailed" || reason.error._tag === "CallRefused"),
+          );
+        const lastUsedAt = yield* Clock.currentTimeMillis;
+        const stands = records.some(
+          (each) => each.machine === machine && each.linkedAt === linkedAt,
+        );
+        if (clean && stands && !kept.has(machine) && !dialed.ended()) {
+          kept.set(machine, { dialed, scope, linkedAt, lastUsedAt });
+          if (!sweeping) {
+            sweeping = true;
+            yield* Effect.forkIn(sweep, layerScope);
+          }
+        } else yield* Scope.close(scope, Exit.void);
+        return yield* exit;
+      }),
+    );
+
   const call: Machine.Links["Service"]["call"] = (name, { command, input, caller }) =>
     Effect.gen(function* () {
       if (caller.origin !== undefined) return yield* new LinkChainRefused({ via: "link" });
@@ -391,31 +478,36 @@ const make = Effect.gen(function* () {
       return yield* Effect.gen(function* () {
         const { link: current, removed } = yield* register(name, link.machine);
         return yield* Effect.gen(function* () {
-          const dialed = yield* connect(current);
-          return yield* dialed.invoke(command, input, sentAs(caller)).pipe(
-            Effect.timeoutOrElse({
-              duration: CALL_DEADLINE,
-              orElse: () => Effect.fail(unknown("deadline")),
-            }),
-            Effect.mapError(
-              (
-                error,
-              ): CallOutcomeUnknown | AnswerTooLarge | CallFailed | CallRefused | CallNotSent => {
-                switch (error._tag) {
-                  case "DialLost":
-                    return unknown("lost");
-                  case "KernelStopping":
-                    return notSent("stopping");
-                  case "DialAnswerTooLarge":
-                    return new AnswerTooLarge({ machine: link.name, command });
-                  case "CommandFailed":
-                    return new CallFailed({ machine: link.name, command, detail: error.reason });
-                  case "CallOutcomeUnknown":
-                    return error;
-                  default:
-                    return new CallRefused({ machine: link.name, command, detail: error.message });
-                }
-              },
+          return yield* alone(current, (dialed) =>
+            dialed.invoke(command, input, sentAs(caller)).pipe(
+              Effect.timeoutOrElse({
+                duration: CALL_DEADLINE,
+                orElse: () => Effect.fail(unknown("deadline")),
+              }),
+              Effect.mapError(
+                (
+                  error,
+                ): CallOutcomeUnknown | AnswerTooLarge | CallFailed | CallRefused | CallNotSent => {
+                  switch (error._tag) {
+                    case "DialLost":
+                      return unknown("lost");
+                    case "KernelStopping":
+                      return notSent("stopping");
+                    case "DialAnswerTooLarge":
+                      return new AnswerTooLarge({ machine: link.name, command });
+                    case "CommandFailed":
+                      return new CallFailed({ machine: link.name, command, detail: error.reason });
+                    case "CallOutcomeUnknown":
+                      return error;
+                    default:
+                      return new CallRefused({
+                        machine: link.name,
+                        command,
+                        detail: error.message,
+                      });
+                  }
+                },
+              ),
             ),
           );
         }).pipe(
@@ -726,6 +818,7 @@ const make = Effect.gen(function* () {
           Deferred.doneUnsafe(removed, Effect.void);
         }
       }
+      yield* drop(machine);
       const there = yield* leave({ machine, addresses, pairedAt });
       if (there !== "unreachable") {
         if (pending !== undefined) yield* told(pending);

@@ -202,18 +202,20 @@ export const startsOf = (kernel: Kernel, from: number, command: string) =>
   );
 
 /**
- * What the relay in front of bot-box does with each connection fsearch opens: passes it on,
- * refuses it, or holds it unanswered; and whether to cut one instead of passing on a message
+ * What the relay in front of bot-box does: refuses the connections fsearch opens, passes nothing
+ * more from fsearch on one from a message it holds, or cuts one instead of passing on a message
  * bot-box sent on it.
  */
 export const gate = {
   target: "",
-  admit: (): "pass" | "refuse" | "hold" => "pass",
+  refuse: false,
+  hold: () => false,
   cut: () => false,
 };
 
 export const open = () => {
-  gate.admit = () => "pass";
+  gate.refuse = false;
+  gate.hold = () => false;
   gate.cut = () => false;
 };
 
@@ -347,11 +349,12 @@ beforeAll(async () => {
   const opened = await relay(
     () => gate.target,
     (device, kernel) => {
-      const admitted = gate.admit();
-      if (admitted === "refuse") return device.terminate();
-      if (admitted === "hold") return;
+      if (gate.refuse) return device.terminate();
       const early: Array<Buffer> = [];
+      let held = false;
       device.on("message", (data: Buffer) => {
+        held ||= gate.hold();
+        if (held) return;
         if (kernel.readyState === WebSocket.OPEN) kernel.send(data);
         else early.push(Buffer.from(data));
       });

@@ -75,6 +75,10 @@ class FakeDialer {
   }> = [];
   invoked: Array<{ readonly id: string; readonly input: unknown; readonly caller: Caller }> = [];
   left: Array<MachineId> = [];
+  /** Connections not closed yet. */
+  open = 0;
+  /** Whether the other machine ended them. */
+  over = false;
   name: string | undefined = "bot-box";
   leaveWith: "left" | "unpaired" | "unreachable" = "left";
   answer: (
@@ -92,6 +96,7 @@ class FakeDialer {
       machine,
       url,
       name: Effect.succeed(this.name),
+      ended: () => this.over,
       accepted: {
         _tag: "Accepted",
         machine,
@@ -113,7 +118,16 @@ class FakeDialer {
     return Layer.succeed(RemoteDialer.RemoteDialer, {
       dial: ({ urls, pin, open }) =>
         Effect.andThen(
-          Effect.sync(() => this.dials.push({ urls, pin, open })),
+          Effect.acquireRelease(
+            Effect.sync(() => {
+              this.dials.push({ urls, pin, open });
+              this.open += 1;
+            }),
+            () =>
+              Effect.sync(() => {
+                this.open -= 1;
+              }),
+          ),
           Effect.suspend(() => this.answer(urls)),
         ),
       leave: (_, id) =>
@@ -460,6 +474,108 @@ describe("calls to a linked machine", () => {
     });
     expect(dialer.dials).toHaveLength(1);
     expect(dialer.invoked).toEqual([]);
+  });
+
+  it("leaves a clean call's connection to the next one for a moment, and never shares it", async () => {
+    const dialer = new FakeDialer();
+    const waiting = Deferred.makeUnsafe<void>();
+    dialer.answer = (urls) =>
+      Effect.succeed(
+        dialer.reached(urls[0]!, (id) =>
+          id === "threads.wait"
+            ? Effect.as(Deferred.await(waiting), "waited")
+            : id === "threads.create"
+              ? Effect.fail(new CommandFailed({ id, reason: "the folder is gone" }))
+              : Effect.succeed("ok"),
+        ),
+      );
+    const seen = () => ({ dialed: dialer.dials.length, open: dialer.open });
+    const result = await run(
+      Effect.gen(function* () {
+        yield* call();
+        yield* call("threads.create");
+        yield* call();
+        const inTurn = seen();
+        const waits = yield* Effect.forkChild(call("threads.wait"));
+        yield* Effect.yieldNow;
+        yield* call();
+        const beside = seen();
+        yield* Deferred.succeed(waiting, undefined);
+        yield* Fiber.join(waits);
+        const after = seen();
+        yield* TestClock.adjust(2 * Links.KEPT_MOST);
+        const idle = seen();
+        yield* call();
+        return { inTurn, beside, after, idle, again: seen() };
+      }),
+      dialer,
+      fileOf(linkTo(BOT_BOX)),
+    );
+
+    expect(result).toEqual({
+      inTurn: { dialed: 1, open: 1 },
+      beside: { dialed: 2, open: 2 },
+      after: { dialed: 2, open: 1 },
+      idle: { dialed: 2, open: 0 },
+      again: { dialed: 3, open: 1 },
+    });
+    expect(dialer.open).toBe(0);
+  });
+
+  it("dials anew after a connection ended, was lost, was cut by its answer or was interrupted, and once the machine is unlinked", async () => {
+    const dialer = new FakeDialer();
+    const url = "ws://127.0.0.1:7300/ws";
+    let next: ReturnType<Invoke> = Effect.succeed("ok");
+    dialer.answer = (urls) =>
+      Effect.succeed(dialer.reached(urls[0]!, () => Effect.suspend(() => next)));
+    const result = await run(
+      Effect.gen(function* () {
+        const opened: Record<string, number> = {};
+        const dialsAfter = (name: string, before: Effect.Effect<unknown, never, Links.Links>) =>
+          Effect.gen(function* () {
+            yield* before;
+            next = Effect.succeed("ok");
+            const dialed = dialer.dials.length;
+            expect(yield* call()).toEqual({ ok: "ok" });
+            opened[name] = dialer.dials.length - dialed;
+          });
+        const failing = (error: Effect.Error<ReturnType<Invoke>>) =>
+          Effect.suspend(() => {
+            next = Effect.fail(error);
+            return call();
+          });
+        yield* call();
+        yield* dialsAfter("nothing", Effect.void);
+        yield* dialsAfter(
+          "ended",
+          Effect.sync(() => {
+            dialer.over = true;
+          }),
+        );
+        dialer.over = false;
+        yield* call();
+        yield* dialsAfter("lost", failing(new RemoteDialer.DialLost({ url })));
+        yield* dialsAfter("cut", failing(new RemoteDialer.DialAnswerTooLarge({ url })));
+        yield* dialsAfter(
+          "interrupted",
+          Effect.gen(function* () {
+            next = Effect.never;
+            const hung = yield* Effect.forkChild(call());
+            yield* Effect.yieldNow;
+            yield* Fiber.interrupt(hung);
+          }),
+        );
+        yield* (yield* links).unlink("bot-box", owner).pipe(Effect.orDie);
+        return { opened, afterUnlink: dialer.open };
+      }),
+      dialer,
+      fileOf(linkTo(BOT_BOX)),
+    );
+
+    expect(result).toEqual({
+      opened: { nothing: 0, ended: 1, lost: 1, cut: 1, interrupted: 1 },
+      afterUnlink: 0,
+    });
   });
 
   it("holds eight calls open to one machine and refuses a ninth before dialing", async () => {

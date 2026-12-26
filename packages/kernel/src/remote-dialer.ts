@@ -94,6 +94,8 @@ export interface Dialed {
   readonly url: string;
   /** What the other machine calls itself, or undefined when it doesn't say. */
   readonly name: Effect.Effect<string | undefined>;
+  /** Whether the connection is known to be over, so nothing more can be sent on it. */
+  readonly ended: () => boolean;
   /** Writes one command's request and waits for its answer. */
   readonly invoke: (
     id: string,

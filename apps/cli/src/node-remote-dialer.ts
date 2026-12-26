@@ -112,6 +112,7 @@ export const layer = (key: KeyPair) =>
           machine: value.kernel,
           accepted: value.accepted,
           url,
+          ended: value.ended,
           name: client["kernel.hello"]({ protocol: PROTOCOL_VERSION }).pipe(
             Effect.map(({ machine }) => machine.name),
             Effect.orElseSucceed(() => undefined),

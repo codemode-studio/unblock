@@ -349,6 +349,8 @@ const readThread = (answer: { readonly text: string }) =>
   (JSON.parse(answer.text) as { output: { thread: { threadId: string } } }).output.thread.threadId;
 const admitted = (kernel: Kernel) =>
   kernel.log.filter((line) => line.includes('message="Remote connection admitted"')).length;
+const commandsRun = (kernel: Kernel) =>
+  kernel.log.filter((line) => line.includes('message="Command started"')).length;
 
 /** The protocol client of a new device, or a new link, paired with `kernel` at `level`. */
 const pairedClient = (kernel: Kernel, kind: "client" | "link", level: string) =>
@@ -730,10 +732,10 @@ describe("links between kernels", () => {
       const pairing = await un(b.home, ["pair", "--level", "full-access"]);
       await un(device, ["connect", b.url, "--as", "b"], `${pairing.stdout.split("\n")[0]}\n`);
       const onward = { machine: "monodrive", command: "threads.providers", input: {} };
-      const calledDirectly = c.logged('message="Remote connection admitted"');
+      const calledDirectly = c.logged('message="Command started"', "command=machines.call");
       const throughFull = await a.run(why(call("monodrive", "machines.call", onward)));
       await calledDirectly;
-      const before = admitted(c);
+      const before = commandsRun(c);
       const throughLimited = await a.run(why(call("bot-box", "machines.call", onward)));
       const { threadId } = await a.run(
         call<{ threadId: string }>("bot-box", "threads.create", {
@@ -756,7 +758,7 @@ describe("links between kernels", () => {
         JSON.stringify(onward),
       ]);
 
-      const reached = c.logged('message="Remote connection admitted"');
+      const reached = c.logged('message="Command started"', "command=threads.providers");
       await b.run(call("monodrive", "threads.providers"));
       await reached;
 
@@ -765,7 +767,7 @@ describe("links between kernels", () => {
         throughFull,
         byAgent,
         byDevice: [byDevice.code, byDevice.stderr],
-        connections: admitted(c) - before,
+        commands: commandsRun(c) - before,
       }).toEqual({
         throughLimited: `machines.call failed: bot-box refused machines.call: ${fenced("machines.call", "fsearch")}`,
         throughFull:
@@ -778,7 +780,7 @@ describe("links between kernels", () => {
           1,
           "machines.call failed: A paired device can't call other machines through this one. Pair with that machine directly: `un connect <its address>`.\n",
         ],
-        connections: 1,
+        commands: 1,
       });
     },
   );
@@ -1477,7 +1479,6 @@ describe("a machine that stops and comes back", () => {
       const port = await steadyPort(27_000);
       const [a, b] = await Promise.all([startKernel("fsearch"), startKernel("bot-box", { port })]);
       await link(a, b, "full-access");
-      const before = admitted(b);
       const followed = await a.run(
         Effect.gen(function* () {
           const client = yield* KernelClient.KernelClient;
@@ -1510,10 +1511,10 @@ describe("a machine that stops and comes back", () => {
               accessMode: "auto-accept-edits",
               title,
             });
-          const sidebar = yield* follow("threads.sidebar");
-          yield* create("Before the restart");
-          yield* until(sidebar.seen, "Before the restart");
           const thread = yield* create("Followed");
+          const before = admitted(b);
+          const sidebar = yield* follow("threads.sidebar");
+          yield* until(sidebar.seen, "Followed");
           const timeline = yield* follow("threads.thread", { threadId: thread.threadId });
           yield* until(timeline.seen, thread.threadId);
           const connections = admitted(b) - before;
@@ -1574,7 +1575,7 @@ describe("a machine that stops and comes back", () => {
       );
 
       expect(followed).toEqual({
-        connections: 3,
+        connections: 1,
         typed: "Typed here",
         read: "Followed",
         terminal:

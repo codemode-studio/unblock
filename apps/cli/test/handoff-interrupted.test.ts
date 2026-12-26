@@ -53,7 +53,7 @@ const loseImportReply = () => {
   gate.cut = () => {
     if (startsOf(botBox, from, "threads.import").length === 0) return false;
     gate.cut = () => false;
-    gate.admit = () => "refuse";
+    gate.refuse = true;
     cut = true;
     return true;
   };
@@ -143,10 +143,9 @@ describe("a move that is interrupted", () => {
       const { threadId, worktreePath } = await newThread();
       NodeFS.writeFileSync(NodePath.join(worktreePath, "notes.md"), "Cache the index.\n");
       const fromB = mark(botBox);
-      let passing = 1;
       let result: { moving: Moved; deletion: string; settle: string; cancelled: unknown };
       try {
-        gate.admit = () => (passing-- > 0 ? "pass" : "hold");
+        gate.hold = () => loggedSince(botBox, fromB, 'message="Command ended"').length > 0;
         result = await fsearch.run(
           Effect.gen(function* () {
             const moving = yield* invoke<Moved>("threads.handoff", {
@@ -250,10 +249,10 @@ describe("a move that is interrupted", () => {
       let fromRestart: number;
       try {
         const held = new Promise<void>((resolve) => {
-          gate.admit = () => {
-            if (loggedSince(botBox, fromB, "threads.upload.chunk").length < 3) return "pass";
+          gate.hold = () => {
+            if (loggedSince(botBox, fromB, "threads.upload.chunk").length < 3) return false;
             resolve();
-            return "hold";
+            return true;
           };
         });
         moving = await handoff(threadId, 0);

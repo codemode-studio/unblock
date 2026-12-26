@@ -396,6 +396,7 @@ export const connect = Effect.fnUntraced(function* (options: {
     accepted,
     client,
     cut: () => over,
+    ended: () => stream.destroyed || !stream.writable || stream.readableEnded,
   };
 });
 

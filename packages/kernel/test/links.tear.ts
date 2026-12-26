@@ -121,6 +121,7 @@ class LinksApp {
       accepted,
       url,
       name: Effect.undefined,
+      ended: () => false,
       subscribe: () => Stream.never,
       invoke: (_, input) =>
         Effect.gen({ self: this }, function* () {
