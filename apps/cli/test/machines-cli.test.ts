@@ -46,6 +46,25 @@ const modeOf = (path: string) => NodeFS.statSync(path).mode & 0o777;
 /** Changes a setting to `value`, for a watch of settings.changes to show. */
 const mark = (value: string) => invoke("settings.set", { id: "tailscale.program", value });
 
+/** An address that passes connections on to `url` once `ready`, and `left` once one of them has closed. */
+const inFrontOf = async (url: string, ready: Promise<void> = Promise.resolve()) => {
+  const left = Promise.withResolvers<void>();
+  const server = NodeNet.createServer(async (socket) => {
+    socket.on("error", () => undefined).on("close", () => left.resolve());
+    socket.pause();
+    await ready;
+    const through = NodeNet.connect(portOf(url), "127.0.0.1").on("error", () => undefined);
+    socket.pipe(through).pipe(socket);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  return {
+    url: `ws://127.0.0.1:${(server.address() as NodeNet.AddressInfo).port}/ws`,
+    left: left.promise,
+    close: () => server.close(),
+  };
+};
+
 describe("the un command as a remote client", () => {
   it("pairs with a code, then runs and watches the machine's commands as a local run prints them", async () => {
     const { a, b, url, code, pairing, connected } = await pairedKernels("auto");
@@ -400,7 +419,10 @@ describe("the un command as a remote client", () => {
     const c = await startKernel("c");
     await c.run(listenOn(0));
     const elsewhere = await c.run(status);
-    const otherUrl = elsewhere.listen._tag === "Listening" ? elsewhere.listen.url : "";
+    const other = await inFrontOf(
+      elsewhere.listen._tag === "Listening" ? elsewhere.listen.url : "",
+    );
+    const own = await inFrontOf(url, other.left);
     const dead = `ws://127.0.0.1:${NEVER_ANSWERS}/ws`;
     const alsoDead = `ws://127.0.0.1:${NEVER_ANSWERS + 1}/ws`;
     const file = NodePath.join(b, "machines.json");
@@ -423,18 +445,20 @@ describe("the un command as a remote client", () => {
         }
       ).machines[0]?.addresses.map((address) => address.url);
 
-    withAddresses([dead, otherUrl, url]);
+    withAddresses([dead, other.url, own.url]);
     const ran = await un(b, "run", "--machine", "a", "themes.list");
     const kept = savedUrls();
     withAddresses([dead, alsoDead]);
     const unreached = await un(b, "run", "--machine", "a", "themes.list");
+    other.close();
+    own.close();
 
     expect({ ran: { code: ran.code, stderr: ran.stderr }, kept, unreached }).toEqual({
       ran: {
         code: 0,
-        stderr: `Another machine answers at ${otherUrl} now, so it is no longer saved for a.\n`,
+        stderr: `Another machine answers at ${other.url} now, so it is no longer saved for a.\n`,
       },
-      kept: [dead, url],
+      kept: [dead, own.url],
       unreached: {
         code: 1,
         stdout: "",
