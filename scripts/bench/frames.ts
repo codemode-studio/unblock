@@ -450,25 +450,28 @@ const runSingle = async (
         await tap("surface-diff");
         await wait({ key: "panel-resize", idle: true });
 
-        const treeResult = (await call("tree")) as {
-          tree: { elements: ReadonlyArray<TreeElement> };
+        const handle = async () => {
+          const { tree } = (await call("tree")) as {
+            tree: { elements: ReadonlyArray<TreeElement> };
+          };
+          const rect = tree.elements.find((e) => e.key === "panel-resize")?.rect;
+          assert.ok(rect, "Expected panel-resize handle rect");
+          return { x: rect[0] + rect[2] / 2, y: rect[1] + rect[3] / 2 };
         };
-        const handle = treeResult.tree.elements.find((e) => e.key === "panel-resize");
-        assert.ok(handle?.rect, "Expected panel-resize handle rect");
-        const startX = handle.rect[0] + handle.rect[2] / 2;
-        const startY = handle.rect[1] + handle.rect[3] / 2;
+        const { x: startX, y: startY } = await handle();
 
-        await input([{ type: "down", at: [startX, startY] }]);
+        await input([{ type: "down", x: startX, y: startY }]);
         const steps = 28;
         await inSequence(indexes(steps), async (i) => {
           const x = startX - ((i + 1) / steps) * 180;
-          await input([{ type: "move", at: [x, startY] }]);
+          await input([{ type: "move", x, y: startY }]);
         });
+        assert.ok(startX - (await handle()).x > 90, "Dragging its handle did not resize the panel");
         await inSequence(indexes(steps), async (i) => {
           const x = startX - 180 + ((i + 1) / steps) * 180;
-          await input([{ type: "move", at: [x, startY] }]);
+          await input([{ type: "move", x, y: startY }]);
         });
-        await input([{ type: "up", at: [startX, startY] }]);
+        await input([{ type: "up", x: startX, y: startY }]);
         await sleep(150);
 
         await tap("toggle");
