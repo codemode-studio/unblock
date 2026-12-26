@@ -65,9 +65,13 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/$TAG^{commit}")"
           git merge-base --is-ancestor HEAD origin/main
-      # Podman can't layer its images on the runner's own disk, an overlay already, without fuse-overlayfs.
+      # The runner's own disk is an overlay, which podman can't layer images on without fuse-overlayfs,
+      # and only root may use the device that podman's network goes through.
       - name: Install podman
-        run: sudo apt-get update && sudo apt-get install -y podman fuse-overlayfs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y podman fuse-overlayfs
+          sudo chmod 666 /dev/net/tun
       - name: Restore cargo cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
