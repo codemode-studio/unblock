@@ -3,7 +3,6 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { type AccessLevel, type Caller, LINK_FENCED_MOST, rank } from "@unblock/contracts/caller";
-import { LinkChainRefused } from "@unblock/contracts/link";
 import * as KeyedLock from "@unblock/orchestration-shared/KeyedLock";
 import * as RepositoryIdentityResolver from "@unblock/orchestration/project/RepositoryIdentityResolver";
 import { Collection, Command, Machine, Setting, Store } from "@unblock/sdk";
@@ -14,7 +13,6 @@ import * as Schema from "effect/Schema";
 
 import { ownerOf } from "./attachments.ts";
 import { ClientId, CreateInput, CreateOutput, type Drive, refuse } from "./commands.ts";
-import * as Fence from "./fence.ts";
 import { TargetsOutput } from "./handoff.ts";
 
 /** Whether Auto may choose a machine: more often, as often as its free room says, or never. */
@@ -199,7 +197,6 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
     );
 
   const there = (
-    caller: Caller,
     link: {
       readonly name: string;
       readonly label: string;
@@ -216,7 +213,7 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
         folder: null,
         key: link.machine,
       });
-      const level = rank(caller.level) < rank(link.level) ? caller.level : link.level;
+      const { level } = link;
       const granted =
         level === "full-access" || rank(level) < rank(LINK_FENCED_MOST) ? level : LINK_FENCED_MOST;
       if (wanted.accessMode !== undefined && rank(granted) < rank(wanted.accessMode)) {
@@ -234,7 +231,7 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
             agent: wanted.model.instanceId,
             model: wanted.model.model,
           },
-          caller: Fence.askingFor(caller),
+          caller: { level: "full-access", who: "kernel" },
         })
         .pipe(
           Effect.timeoutOption(ASK_DEADLINE),
@@ -272,14 +269,12 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
 
   /**
    * The machines the caller could start this on, each with the folder it would use there. Auto
-   * asks none it may not choose; `only` asks just that one.
+   * asks none it may not choose; `only` asks just that one. A caller held to this one gets no other.
    */
   const survey = (caller: Caller, wanted: Wanted, which: { auto: boolean; only?: string }) =>
     Effect.gen(function* () {
       const own = yield* here(wanted.folder, wanted.model);
-      const staysHere =
-        caller.device !== undefined || caller.askedFrom !== undefined || (yield* Machine.StaysHere);
-      if (staysHere || which.only === HERE) return [own];
+      if (which.only === HERE || (yield* Machine.refusalOf(caller)) !== undefined) return [own];
       const all = yield* weights;
       const linked = (yield* links.list.pipe(Effect.orElseSucceed(() => []))).filter(
         (link) =>
@@ -291,7 +286,7 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
       const asked = wanted.folder === null ? null : yield* repositoryOf(wanted.folder);
       const others = yield* Effect.forEach(
         linked,
-        (link) => there(caller, link, weightOf(all, link.name), asked, wanted),
+        (link) => there(link, weightOf(all, link.name), asked, wanted),
         { concurrency: "unbounded" },
       );
       return which.only === undefined ? [own, ...others] : others;
@@ -347,9 +342,9 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
           `A paired device starts threads on the machine it is paired with, so nothing was started on ${named}. Pair with ${named} to start one there.`,
         );
       }
-      if (caller.askedFrom !== undefined && named !== undefined && named !== HERE) {
-        const via = caller.askedFrom === "unknown" ? "unknown" : "asked";
-        return yield* refuse(new LinkChainRefused({ via }).message);
+      const refusal = yield* Machine.refusalOf(caller);
+      if (refusal !== undefined && named !== undefined && named !== HERE) {
+        return yield* refuse(refusal.message);
       }
       const id = digest(ownerOf(caller), requestId);
       return yield* placing.withLock(id, place(id, named, rest, caller));

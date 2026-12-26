@@ -343,10 +343,6 @@ const agentOn = (kernel: Kernel, accessMode: string) =>
 
 const fenced = (id: string, from: string) =>
   `${id} isn't open to work that came from ${from} through a link below full access. Its owner can run it on the machine this ran on.`;
-const notOwned = (threadId: string, from: string) =>
-  `Thread ${threadId} wasn't started through ${from}'s link, so work from that link can't change it.`;
-const readThread = (answer: { readonly text: string }) =>
-  (JSON.parse(answer.text) as { output: { thread: { threadId: string } } }).output.thread.threadId;
 const admitted = (kernel: Kernel) =>
   kernel.log.filter((line) => line.includes('message="Remote connection admitted"')).length;
 const commandsRun = (kernel: Kernel) =>
@@ -534,7 +530,7 @@ describe("links between kernels", () => {
     async () => {
       await ensureLink(a, b, "auto-accept-edits");
       const repo = repository(b, "delegated");
-      const here = await agentOn(a, "auto-accept-edits");
+      const here = await agentOn(a, "full-access");
       const tool = async <A>(command: string, input: object) => {
         const answer = await here.agent.call("machines_call", {
           machine: "bot-box",
@@ -563,7 +559,7 @@ describe("links between kernels", () => {
   );
 
   it(
-    "follows the level of each call, so a thread's agent at auto stays fenced at auto-accept-edits over a full-access link where the person is not",
+    "keeps a thread's agent below full access off a linked machine the person reaches",
     SLOW,
     async () => {
       const { pairing } = await linkCode(c, "full-access");
@@ -585,16 +581,6 @@ describe("links between kernels", () => {
         command: "threads.read",
         input: { threadId: person },
       });
-      const sendByAgent = await here.agent.call("machines_call", {
-        machine: "monodrive",
-        command: "threads.send",
-        input: { threadId: person, text: "Hi" },
-      });
-      const respondByAgent = await here.agent.call("machines_call", {
-        machine: "monodrive",
-        command: "threads.respond",
-        input: { threadId: person, requestId: "request:none", decision: "accept" },
-      });
       await a.run(complete(here.turn));
       const listed = await unRun<{ links: ReadonlyArray<{ name: string; label: string }> }>(
         a.home,
@@ -604,9 +590,7 @@ describe("links between kernels", () => {
       expect({
         pairing: pairing.stdout.split("\n").slice(1),
         read: read.thread.threadId,
-        byAgent: readThread(byAgent),
-        sendByAgent,
-        respondByAgent,
+        byAgent,
         label: listed.links.find((each) => each.name === "monodrive")?.label,
       }).toEqual({
         pairing: [
@@ -619,13 +603,8 @@ describe("links between kernels", () => {
           "",
         ],
         read: person,
-        byAgent: person,
-        sendByAgent: {
-          text: `machines.call failed: threads.send failed on monodrive: ${notOwned(person, "fsearch")}`,
-          isError: true,
-        },
-        respondByAgent: {
-          text: "machines.call failed: monodrive refused threads.respond: threads.respond needs the auto level; this caller has auto-accept-edits.",
+        byAgent: {
+          text: "machines.call failed: Only full-access work reaches other machines. Ask the user to switch this thread, or the bot, automation or workflow behind it, to full access.",
           isError: true,
         },
         label: "monodrive",

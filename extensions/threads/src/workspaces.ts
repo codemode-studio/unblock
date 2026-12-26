@@ -1,4 +1,4 @@
-import type { Caller } from "@unblock/contracts/caller";
+import type { AccessLevel, Caller } from "@unblock/contracts/caller";
 import { ProviderOptionSelections } from "@unblock/orchestration-contracts/model";
 import { ModelSelection } from "@unblock/orchestration-contracts/modelSelection";
 import type * as ThreadLinks from "@unblock/orchestration/host/thread-links";
@@ -97,3 +97,12 @@ export interface Implementation {
 }
 
 export const point = ExtensionPoint.make<Descriptor, Implementation>("threads/workspaces");
+
+/** What an extension says about its runs whose steps are threads. */
+export interface Runs {
+  /** The access its run `reference` works at while it can still take a step's answer. */
+  readonly levelOf: (reference: string) => Effect.Effect<AccessLevel | undefined>;
+}
+
+/** Keeps a caller below a run's level from driving the threads whose answers the run takes. */
+export const runs = ExtensionPoint.make<Descriptor, Runs>("threads/runs");

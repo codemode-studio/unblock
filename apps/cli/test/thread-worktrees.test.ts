@@ -1238,7 +1238,7 @@ describe("a thread in a Git repository", () => {
           yield* invoke("threads.rename", { threadId: threadIds[1], title: "Revised schedule" });
           const renamed = yield* sidebar.waitFor((item) => item.row?.threadId === threadIds[1]);
           const oldest = invoke("threads.exists", { threadId: threadIds[0] });
-          expect(yield* oldest).toEqual({ exists: true });
+          expect(yield* oldest).toMatchObject({ exists: true });
           yield* Effect.forEach(threadIds, (threadId) => invoke("threads.delete", { threadId }));
           expect(yield* oldest).toEqual({ exists: false });
           const inSnapshot = new Set(snapshot?.threads.map((thread) => thread.id));

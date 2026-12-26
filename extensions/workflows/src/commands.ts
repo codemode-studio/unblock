@@ -5,7 +5,8 @@ import {
   WorkflowRunStatus,
   WorkflowStep,
 } from "@unblock/orchestration-contracts";
-import { Command, Stream } from "@unblock/sdk";
+import * as Workspaces from "@unblock/extension-threads/workspaces";
+import { Command, ExtensionPoint, Stream } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
@@ -332,6 +333,10 @@ export interface Options {
   readonly runtime: Effect.Effect<Runtime.Runtime>;
   readonly loaded: () => Runtime.Runtime | undefined;
   readonly whenLoaded: Effect.Effect<Runtime.Runtime>;
+  /** The run while it can still take a step's answer, a paused one too, read without the engine. */
+  readonly openRun: (
+    runId: string,
+  ) => Effect.Effect<{ readonly workflow: string; readonly version: number } | undefined, unknown>;
   readonly anyRuns: Effect.Effect<boolean>;
   readonly definitions: Effect.Effect<
     ReadonlyArray<{ readonly extensionId: string; readonly descriptor: Workflow.Descriptor }>
@@ -360,6 +365,19 @@ export const register = Effect.fnUntraced(function* (options: Options) {
         accessMode: found?.descriptor.accessMode ?? ("full-access" as const),
       };
     });
+
+  yield* ExtensionPoint.contribute(Workspaces.runs, {
+    descriptor: { title: "Workflows" },
+    implementation: {
+      levelOf: (runId) =>
+        Effect.gen(function* () {
+          const run = yield* options.openRun(runId);
+          if (run === undefined) return undefined;
+          const found = yield* descriptorOf(run.workflow, run.version);
+          return found?.descriptor.accessMode ?? ("full-access" as const);
+        }).pipe(Effect.orElseSucceed(() => "full-access" as const)),
+    },
+  });
 
   const allowed = (caller: Caller, runId: string, doing: string) =>
     Effect.gen(function* () {
@@ -427,7 +445,6 @@ export const register = Effect.fnUntraced(function* (options: Options) {
           yield* runtime.startedBy(input.workflow, key, {
             who: caller.who ?? "person",
             ...(caller.thread === undefined ? {} : { thread: caller.thread }),
-            askedFrom: caller.askedFrom,
           });
           return yield* runtime
             .withEngine(
@@ -521,7 +538,6 @@ export const register = Effect.fnUntraced(function* (options: Options) {
       } else {
         return yield* refuse("A signal names runId and wait, or workflow and channel.");
       }
-      yield* runtime.signalledBy(caller.askedFrom, address);
       const delivery = yield* runtime
         .withEngine((workflows) =>
           workflows.signal(address, input.value, {
@@ -561,7 +577,6 @@ export const register = Effect.fnUntraced(function* (options: Options) {
       }
       yield* tooLarge("The answer", { choice, reason });
       const runtime = yield* allowed(caller, runId, "Answering");
-      yield* runtime.signalledBy(caller.askedFrom, { runId });
       yield* runtime
         .withEngine((workflows) =>
           workflows.answer(runId, name, reason === undefined ? { choice } : { choice, reason }, {

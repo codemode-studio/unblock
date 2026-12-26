@@ -96,6 +96,22 @@ const probe = (file: string, descriptors: ReadonlyArray<Workflow.Descriptor>) =>
     }
   });
 
+const openRun = (file: string, runId: string) =>
+  Effect.try(() => {
+    if (!NodeFS.existsSync(file)) return undefined;
+    const database = new DatabaseSync(file, { readOnly: true, timeout: 1_000 });
+    try {
+      const row = database
+        .prepare(
+          "SELECT workflow, version FROM workflow_runs WHERE run_id = ? AND ended_at IS NULL",
+        )
+        .get(runId);
+      return row && { workflow: String(row.workflow), version: Number(row.version) };
+    } finally {
+      database.close();
+    }
+  });
+
 export default Extension.make({
   activate: Effect.gen(function* () {
     yield* Setting.declare(MaxRunning);
@@ -162,11 +178,7 @@ export default Extension.make({
               yield* Deferred.succeed(loaded, made);
               yield* Effect.logDebug("Loaded the workflow engine's modules");
               return made;
-            }).pipe(
-              // It outlives the command that loads it, and carries none of its marks.
-              Effect.provideService(Calls.AskedFrom, undefined),
-              Effect.provideService(Machine.StaysHere, false),
-            ),
+            }).pipe(Effect.provideService(Machine.StaysHere, false)),
       ),
     );
 
@@ -208,6 +220,7 @@ export default Extension.make({
       loaded: () => runtime,
       whenLoaded: Deferred.await(loaded),
       anyRuns: Effect.map(probe(file, []), (found) => found.anyRuns),
+      openRun: (runId) => openRun(file, runId),
       definitions,
       maxRunning: settingOf(MaxRunning),
       guide: NodeFS.existsSync(GUIDE) ? GUIDE : undefined,

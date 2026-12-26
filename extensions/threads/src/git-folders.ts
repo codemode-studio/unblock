@@ -20,12 +20,36 @@ const realPath = (folder: string) => {
 const isWithin = (folder: string, parent: string) =>
   folder === parent || folder.startsWith(parent + NodePath.sep);
 
+/** The real path of a folder, or of where it would be when it isn't there yet. */
+const placeOf = (folder: string): string => {
+  const parent = NodePath.dirname(folder);
+  return NodeFS.existsSync(folder) || parent === folder
+    ? realPath(folder)
+    : NodePath.join(placeOf(parent), NodePath.basename(folder));
+};
+
+/** What Unblock keeps in its home: its spaces, with their extensions and data, its keys, access, logs and compiled code. */
+const KEPT = ["spaces", "access", "identity", "secrets", "logs", "cache"];
+
+/**
+ * Whether a folder is Unblock's home or in what it keeps there, such as an extension or a bot's
+ * memory. The threads' worktrees, kept there too, are not.
+ */
+export const privateIn = (home: string, worktrees: string) => (folder: string) => {
+  const [real, root] = [placeOf(folder), realPath(home)];
+  return (
+    real === root ||
+    (KEPT.some((name) => isWithin(real, NodePath.join(root, name))) &&
+      !isWithin(real, placeOf(worktrees)))
+  );
+};
+
 /**
  * Tells `git` the projects' root folders and the threads' worktrees, and which threads run in a
  * checkout. A thread's agent is held to its own thread's folder, and work from a link below full
  * access to the folders of the threads that link started.
  */
-export const register = Effect.gen(function* () {
+export const register = Effect.fnUntraced(function* (isPrivate: (folder: string) => boolean) {
   const sql = yield* SqlClient.SqlClient;
   const read = <A, E>(effect: Effect.Effect<ReadonlyArray<A>, E, SqlClient.SqlClient>) =>
     effect.pipe(
@@ -47,6 +71,7 @@ export const register = Effect.gen(function* () {
           .map((thread) => ({ thread: thread.threadId, title: thread.title })),
       ),
     heldTo,
+    isPrivate,
   };
   yield* ExtensionPoint.contribute(Folders.point, {
     descriptor: { title: "Threads" },

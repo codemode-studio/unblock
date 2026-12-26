@@ -1,7 +1,7 @@
 import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { type AccessLevel, AskedFrom } from "@unblock/contracts/caller";
+import type { AccessLevel } from "@unblock/contracts/caller";
 import Migration110 from "@unblock/orchestration/persistence/Migrations/110_Workflows";
 import Migration113 from "@unblock/orchestration/persistence/Migrations/113_WorkflowSkippedRuns";
 import Migration114 from "@unblock/orchestration/persistence/Migrations/114_WorkflowRunIndexes";
@@ -21,7 +21,7 @@ import * as WorkflowEngine from "@unblock/orchestration/workflows/WorkflowEngine
 import * as Workflows from "@unblock/orchestration/workflows/Workflows";
 import * as WorkflowStore from "@unblock/orchestration/workflows/WorkflowStore";
 import * as NodeSqliteClient from "@unblock/orchestration-shared/nodeSqliteClient";
-import { Calls, Machine } from "@unblock/sdk";
+import { type Calls, Machine } from "@unblock/sdk";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -89,15 +89,11 @@ const migrations = Migrator.fromRecord({
       `,
     ),
   ),
-  "904_UnblockAskedFrom": Effect.flatMap(
-    SqlClient.SqlClient,
-    (sql) => sql`ALTER TABLE workflow_start_keys ADD COLUMN asked_from TEXT`,
-  ),
+  "904_UnblockReserved": Effect.void,
 });
 
 const primitivesOf = (
   maxSteps: Effect.Effect<number>,
-  signal: Workflow.Primitives["Service"]["signal"],
   call: Workflow.Primitives["Service"]["call"],
 ): Workflow.Primitives["Service"] => ({
   guard: Effect.flatMap(Upstream.RunContext, (run) =>
@@ -119,7 +115,7 @@ const primitivesOf = (
   skip: Upstream.skip,
   agent: UpstreamAgent.agent,
   ask: UpstreamAgent.ask,
-  signal,
+  signal: StepServices.signal,
   store: StepServices.store,
   call,
 });
@@ -149,19 +145,10 @@ export class EngineRestarted extends Schema.TaggedError<EngineRestarted>()("Engi
   }
 }
 
-/** Where a signal goes: one wait of a run, or whichever runs of a workflow wait on a channel. */
-type Signalled =
-  | { readonly runId: string }
-  | { readonly workflow: string; readonly channel: string };
-
 export interface Starter {
   readonly who: string;
   readonly thread?: string;
-  /** The limited device whose person started it. */
-  readonly askedFrom?: AskedFrom | undefined;
 }
-
-const decodeAskedFrom = Schema.decodeUnknownEffect(Schema.UndefinedOr(AskedFrom));
 
 const describe = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -171,7 +158,6 @@ export const make = Effect.fnUntraced(function* (options: Options) {
   const own = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
       Effect.provideService(References.CurrentLogAnnotations, options.annotations ?? {}),
-      Effect.provideService(Calls.AskedFrom, undefined),
       Effect.provideService(Machine.StaysHere, false),
     );
   const database = NodeSqliteClient.layer({
@@ -217,65 +203,13 @@ export const make = Effect.fnUntraced(function* (options: Options) {
     Effect.map(descriptorOf(runId), (found) =>
       Readable.titleOf(found?.outline, { name, kind: "agent", status: "" }),
     );
-  const askedFromOf = (runId: string) =>
-    sql<{ readonly asked_from: string | null }>`
-      SELECT k.asked_from FROM workflow_runs r
-      JOIN workflow_start_keys k ON k.workflow = r.workflow AND k.key = r.idempotency_key
-      WHERE r.run_id = ${runId}
-    `.pipe(
-      Effect.flatMap((rows) => decodeAskedFrom(rows[0]?.asked_from ?? undefined)),
-      Effect.orElseSucceed(() => "unknown" as const),
-    );
-  /** Runs `effect` as what a run does: it stays on this machine when a limited device asked for it. */
-  const asRun = <A, E, R>(runId: string, effect: Effect.Effect<A, E, R>) =>
-    Effect.flatMap(askedFromOf(runId), (from) =>
-      Effect.provideService(effect, Calls.AskedFrom, from),
-    );
-  /** What a run does from the moment a limited device answers or signals it is asked by that device. */
-  const signalledBy = (from: AskedFrom | undefined, to: Signalled) =>
-    from === undefined
-      ? Effect.void
-      : sql`
-          UPDATE workflow_start_keys SET asked_from = ${from}
-          WHERE (workflow, key) IN (
-            SELECT workflow, idempotency_key FROM workflow_runs WHERE run_id ${
-              "runId" in to
-                ? sql`= ${to.runId}`
-                : sql`IN (
-                    SELECT run_id FROM workflow_waits
-                    WHERE workflow = ${to.workflow} AND key = ${to.channel} AND signalled_at IS NULL
-                  )`
-            }
-          )
-        `.pipe(Effect.orDie, Effect.asVoid);
-  const agents = yield* Agents.make({ calls: options.calls, levelOf, titleOf, asRun }).pipe(
+  const agents = yield* Agents.make({ calls: options.calls, levelOf, titleOf }).pipe(
     Effect.provideContext(sqlContext),
   );
-  const signalOf =
-    (runId: string): typeof StepServices.signal =>
-    (address, value, signalOptions) =>
-      Effect.andThen(
-        Effect.flatMap(askedFromOf(runId), (from) =>
-          signalledBy(
-            from,
-            "runId" in address
-              ? address
-              : {
-                  workflow:
-                    typeof address.workflow === "string" ? address.workflow : address.workflow.name,
-                  channel: address.channel,
-                },
-          ),
-        ),
-        StepServices.signal(address, value, signalOptions),
-      );
   const primitives = (runId: string) =>
-    primitivesOf(options.maxSteps, signalOf(runId), (command, input) =>
-      asRun(
-        runId,
-        Effect.flatMap(Effect.andThen(Effect.yieldNow, levelOf(runId)), (level) =>
-          options.calls.run(command, input, { who: "automation", level }),
-        ),
+    primitivesOf(options.maxSteps, (command, input) =>
+      Effect.flatMap(Effect.andThen(Effect.yieldNow, levelOf(runId)), (level) =>
+        options.calls.run(command, input, { who: "automation", level }),
       ).pipe(Effect.annotateLogs({ workflowRun: runId })),
     );
 
@@ -602,19 +536,12 @@ export const make = Effect.fnUntraced(function* (options: Options) {
     withEngine,
     reads: Reads.make(store, resumesAt),
     running: () => active !== undefined,
-    signalledBy,
-    /** Keeps who starts `workflow` under `key`, before the run exists: whoever starts it stays. */
+    /** Keeps who starts `workflow` under `key`, before the run exists: the first starter stays. */
     startedBy: (workflow: string, key: string, starter: Starter) =>
       sql`
-        INSERT INTO workflow_start_keys (workflow, key, who, thread, asked_from)
-        VALUES (${workflow}, ${key}, ${starter.who}, ${starter.thread ?? null},
-          ${starter.askedFrom ?? null})
-        ON CONFLICT (workflow, key) DO UPDATE
-        SET who = excluded.who, thread = excluded.thread, asked_from = excluded.asked_from
-        WHERE NOT EXISTS (
-          SELECT 1 FROM workflow_runs r
-          WHERE r.workflow = excluded.workflow AND r.idempotency_key = excluded.key
-        )
+        INSERT INTO workflow_start_keys (workflow, key, who, thread)
+        VALUES (${workflow}, ${key}, ${starter.who}, ${starter.thread ?? null})
+        ON CONFLICT (workflow, key) DO NOTHING
       `.pipe(Effect.orDie, Effect.asVoid),
     starterOf: (runId: string) =>
       Effect.map(

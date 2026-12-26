@@ -31,7 +31,6 @@ import type {
   CallNotSent,
   CallOutcomeUnknown,
   CallRefused,
-  LinkChainRefused,
   LinkName,
   LinkNameTaken,
   LinkNotFound,
@@ -40,8 +39,9 @@ import type {
   LinkState,
   WatchFailed,
 } from "@unblock/contracts/link";
+import { LinkChainRefused } from "@unblock/contracts/link";
 import * as Context from "effect/Context";
-import type * as Effect from "effect/Effect";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
@@ -198,12 +198,28 @@ export class Machine extends Context.Service<
 
 /**
  * Whether work here must stay on this machine, however many commands it goes through. The kernel
- * sets it around what an extension added from Git asks for; `Links` refuses it. Anything else that
- * reaches another machine checks it too.
+ * sets it around what an extension added from Git asks for. Work that outlives the command that
+ * started it, such as an engine it opened, clears it first.
  */
 export const StaysHere = Context.Reference<boolean>("unblock/sdk/Machine/StaysHere", {
   defaultValue: () => false,
 });
+
+/** Why work for `caller` can't reach another machine, or undefined when it can. `Links` refuses by it. */
+export const refusalOf = (caller: Caller) =>
+  Effect.map(StaysHere, (staysHere) => {
+    const via =
+      caller.origin !== undefined
+        ? "link"
+        : caller.device !== undefined
+          ? "device"
+          : staysHere
+            ? "isolated"
+            : caller.level !== "full-access"
+              ? "level"
+              : undefined;
+    return via === undefined ? undefined : new LinkChainRefused({ via });
+  });
 
 /** An item of a stream on another machine, or why that machine is away for now. */
 export type Watched =

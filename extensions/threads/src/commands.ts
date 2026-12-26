@@ -3,13 +3,14 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import {
-  type AccessLevel,
+  AccessLevel,
   approvesShell,
   type Caller,
   fenced,
   linkConnection,
   type LinkOrigin,
   mayGrant,
+  rank,
 } from "@unblock/contracts/caller";
 import { levelNeeded } from "@unblock/contracts/command";
 import {
@@ -56,6 +57,7 @@ import type * as ThreadMoves from "@unblock/orchestration/host/thread-moves";
 import * as TaskList from "@unblock/orchestration/host/task-list";
 import { listThreadPage } from "@unblock/orchestration/host/thread-list-page";
 import * as KeyedLock from "@unblock/orchestration-shared/KeyedLock";
+import * as Folders from "@unblock/extension-git/folders";
 import * as ThreadWorkspaces from "@unblock/orchestration/host/thread-workspaces";
 import * as ProjectionStore from "@unblock/orchestration/orchestration/ProjectionStore";
 import * as ThreadManagementService from "@unblock/orchestration/orchestration/ThreadManagementService";
@@ -64,7 +66,7 @@ import { buildBoundedThreadStreamSnapshot } from "@unblock/orchestration/orchest
 import { rejectionText } from "@unblock/orchestration/orchestration/runOutput";
 import { userFacingDispatchErrorMessage } from "@unblock/orchestration/orchestration/UserFacingErrors";
 import * as GitVcsDriver from "@unblock/orchestration/vcs/GitVcsDriver";
-import { Command, Stream as SdkStream } from "@unblock/sdk";
+import { Command, ExtensionPoint, Registry, Stream as SdkStream } from "@unblock/sdk";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -75,10 +77,9 @@ import { ownerOf } from "./attachments.ts";
 import * as Fence from "./fence.ts";
 import type { Membership } from "./groups.ts";
 import * as Provider from "./provider.ts";
-import * as Asked from "./asked.ts";
 import * as Origin from "./origin.ts";
 import * as ThreadRead from "./thread-read.ts";
-import { AgentModelSelection } from "./workspaces.ts";
+import * as Workspaces from "./workspaces.ts";
 
 type Member = (typeof OrchestrationV2Command.members)[number];
 type MemberOf<T extends string> = Extract<
@@ -125,7 +126,7 @@ export const ClientId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._:-]{1
 
 export const CreateInput = Schema.Struct({
   folder: Schema.NullOr(TrimmedNonEmptyString),
-  modelSelection: AgentModelSelection,
+  modelSelection: Workspaces.AgentModelSelection,
   accessMode: ThreadCreate.runtimeMode,
   title: Schema.optional(ThreadCreate.title),
   groupId: Schema.optional(
@@ -297,7 +298,7 @@ const Send = Command.make("threads.send", {
   input: Schema.Struct({
     threadId: OwnThreadId,
     text: MessageDispatch.text,
-    modelSelection: Schema.optional(AgentModelSelection),
+    modelSelection: Schema.optional(Workspaces.AgentModelSelection),
     mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
     attachments: Schema.optional(
       Schema.Array(ChatAttachmentId)
@@ -558,7 +559,11 @@ const Exists = Command.make("threads.exists", {
   access: "read",
   expose: ["palette", "cli", "link"],
   input: Schema.Struct({ threadId: ThreadId }),
-  output: Schema.Struct({ exists: Schema.Boolean }),
+  output: Schema.Struct({
+    exists: Schema.Boolean,
+    /** The access that changing what its agent takes in needs. */
+    accessMode: Schema.optional(AccessLevel),
+  }),
 });
 
 const Get = Command.make("threads.get", {
@@ -779,8 +784,9 @@ export const register = Effect.fnUntraced(function* (
   machine: EnvironmentId,
   groups: Membership,
   starts: Origin.Starts,
-  asks: Asked.Asked,
+  isPrivate: (folder: string) => boolean,
 ) {
+  const registry = yield* Registry;
   const failure = (cause: unknown) =>
     new Command.Failure({
       reason:
@@ -934,17 +940,47 @@ export const register = Effect.fnUntraced(function* (
           ),
         );
   /**
-   * Driving a thread's agent takes at least the access the thread gives it. With `tasks`, a
-   * thread's agent may also drive the tasks it delegated, as sending and answering do.
+   * The thread and every one its answer goes to: the thread that delegated it, and so on up to the
+   * caller's own, and the run it is a step of.
+   */
+  const answersTo = (
+    caller: Caller,
+    thread: OrchestrationV2AppThread,
+  ): Effect.Effect<ReadonlyArray<{ name: string; level: AccessLevel }>, Command.Failure> =>
+    Effect.gen(function* () {
+      const own = { name: `Thread ${thread.id}`, level: thread.runtimeMode };
+      if (caller.thread === thread.id) return [own];
+      const { lineage, workflowRun } = thread;
+      if (workflowRun !== undefined && workflowRun.workflow !== caller.extension) {
+        const kept = yield* ExtensionPoint.contributions(Workspaces.runs).pipe(
+          Effect.provideService(Registry, registry),
+        );
+        const { workflow, runId } = workflowRun;
+        const level = yield* (
+          kept.find(({ extensionId }) => extensionId === workflow)?.implementation.levelOf(runId) ??
+          Effect.undefined
+        );
+        return level === undefined ? [own] : [own, { name: `The run it is a step of`, level }];
+      }
+      if (lineage.relationshipToParent !== "subagent" || lineage.parentThreadId === null)
+        return [own];
+      return [own, ...(yield* answersTo(caller, yield* threadRecord(lineage.parentThreadId)))];
+    });
+  /**
+   * Driving a thread's agent takes at least the access the thread gives it, and that of whatever
+   * takes its answer. With `tasks`, a thread's agent may also drive the tasks it delegated, as
+   * sending and answering do.
    */
   const mayDrive = (caller: Caller, threadId: ThreadId, doing: string, tasks = false) =>
     (tasks ? ownThreadOrTask(caller, threadId) : ownThread(caller, threadId)).pipe(
       Effect.andThen(changeable(caller, threadId)),
       Effect.tap((thread) =>
-        atLeast(
-          caller,
-          thread.runtimeMode,
-          `Thread ${threadId} runs at ${thread.runtimeMode}, so ${doing}`,
+        Effect.flatMap(answersTo(caller, thread), (all) =>
+          Effect.forEach(
+            all,
+            ({ name, level }) => atLeast(caller, level, `${name} runs at ${level}, so ${doing}`),
+            { discard: true },
+          ),
         ),
       ),
     );
@@ -1115,6 +1151,10 @@ export const register = Effect.fnUntraced(function* (
           : fenced(caller)
             ? yield* linkWorkspace(input.folder, input.workspace)
             : { folder: yield* realFolder(input.folder), workspace: input.workspace };
+      // A bot's own thread works in its memory.
+      if (folder !== null && owner === undefined && caller.level !== "full-access") {
+        if (isPrivate(folder)) return yield* refuse(Folders.PRIVATE);
+      }
       if (caller.origin !== undefined) {
         yield* underLinkCaps(caller.origin, { starting: true });
       }
@@ -1232,29 +1272,6 @@ export const register = Effect.fnUntraced(function* (
     }),
   );
 
-  /** Notes who asked the task `child` something, for the run of each thread above that it wakes. */
-  const noteTask = (
-    child: ThreadId,
-    parent: ThreadId,
-    caller: Caller,
-  ): Effect.Effect<void, Command.Failure> =>
-    Effect.gen(function* () {
-      yield* asks.note(parent, Asked.taskOf(child), caller);
-      const { lineage } = yield* threadRecord(parent);
-      if (lineage.relationshipToParent === "subagent" && lineage.parentThreadId !== null) {
-        yield* noteTask(parent, lineage.parentThreadId, caller);
-      }
-    });
-  /** Notes who asks the thread something under `id`, before it is sent. */
-  const noteAsk = (threadId: ThreadId, id: string, caller: Caller) =>
-    Effect.gen(function* () {
-      yield* asks.note(threadId, id, caller);
-      const { lineage } = yield* threadRecord(threadId);
-      if (lineage.relationshipToParent === "subagent" && lineage.parentThreadId !== null) {
-        yield* noteTask(threadId, lineage.parentThreadId, caller);
-      }
-    });
-
   yield* Command.handle(Send, (input, caller) =>
     Effect.gen(function* () {
       const threadId = yield* threadOf(caller, input.threadId);
@@ -1307,7 +1324,6 @@ export const register = Effect.fnUntraced(function* (
         ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
         ...provenance(caller),
       };
-      if (!resent) yield* noteAsk(threadId, messageId, caller);
       const sent = yield* (
         resent || input.attachments === undefined || input.attachments.length === 0
           ? threads.sendToThread(sending)
@@ -1384,6 +1400,9 @@ export const register = Effect.fnUntraced(function* (
       const threadId = yield* threadOf(caller, input.threadId);
       yield* ownThreadOrTask(caller, threadId);
       const thread = yield* changeable(caller, threadId);
+      if (input.reason !== undefined) {
+        yield* mayDrive(caller, threadId, "giving its agent a reason", true);
+      }
       if (input.followRestart && (input.runId === undefined || input.holdQueue)) {
         return yield* refuse("Use followRestart with runId and without holdQueue.");
       }
@@ -1444,28 +1463,15 @@ export const register = Effect.fnUntraced(function* (
         ? refuse(`An agent cannot answer its own thread's requests; the person using Unblock does.`)
         : mayDrive(caller, threadId, "answering its requests", true);
       yield* notMoved(thread, "answering its requests");
-      const request =
-        caller.thread === undefined && caller.askedFrom === undefined
-          ? undefined
-          : yield* projections
-              .getRuntimeRequest(threadId, input.requestId)
-              .pipe(Effect.mapError(failure));
       if (caller.thread !== undefined) {
+        const request = yield* projections
+          .getRuntimeRequest(threadId, input.requestId)
+          .pipe(Effect.mapError(failure));
         if (request?.kind !== "user_input") {
           return yield* refuse(
             "An agent answers only the questions of a task it delegated, never an approval; the person using Unblock approves it.",
           );
         }
-      }
-      const says = input.answers !== undefined || input.feedback !== undefined;
-      if (caller.askedFrom !== undefined && says && request?.status === "pending") {
-        const { runs } = yield* threads
-          .getThreadRecords(threadId, ["runs"], {
-            runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
-          })
-          .pipe(Effect.mapError(failure));
-        const run = ThreadManagementService.latestActiveRun({ runs });
-        if (run !== undefined) yield* noteAsk(threadId, run.id, caller);
       }
       return yield* dispatch({
         type: "runtime-request.respond",
@@ -1771,11 +1777,17 @@ export const register = Effect.fnUntraced(function* (
       }),
   );
 
-  yield* Command.handle(Exists, ({ threadId }) =>
-    threads.getThreadShell(threadId).pipe(
-      Effect.mapError(failure),
-      Effect.map((shell) => ({ exists: shell !== null && shell.deletedAt === null })),
-    ),
+  yield* Command.handle(Exists, ({ threadId }, caller) =>
+    Effect.gen(function* () {
+      const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(failure));
+      if (shell === null || shell.deletedAt !== null) return { exists: false };
+      const all = yield* answersTo(caller, yield* threadRecord(threadId));
+      const accessMode = all.reduce(
+        (most, { level }) => (rank(level) > rank(most) ? level : most),
+        shell.runtimeMode as AccessLevel,
+      );
+      return { exists: true, accessMode };
+    }),
   );
 
   yield* Command.handle(Get, ({ threadId }) =>
@@ -1996,7 +2008,6 @@ export const register = Effect.fnUntraced(function* (
         commandId: CommandId.make(newId("command")),
         threadId,
       });
-      yield* asks.forget(threadId);
       const afterDeletion = (error: { readonly message: string }) =>
         new Command.Failure({ reason: `Thread ${threadId} is deleted, but ${error.message}` });
       yield* Effect.forEach(
@@ -2061,12 +2072,5 @@ export const register = Effect.fnUntraced(function* (
     linkRepository,
     underLinkCaps,
     moves,
-    noteAsk,
-    noteTask,
-    /** Notes who asks for the first message of a thread that isn't there yet. */
-    noteFirst: (
-      first: { readonly threadId: ThreadId; readonly messageId: string },
-      caller: Caller,
-    ) => asks.note(first.threadId, first.messageId, caller),
   };
 });

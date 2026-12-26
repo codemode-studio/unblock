@@ -38,9 +38,14 @@ export interface Implementation {
    * undefined when it is not.
    */
   readonly heldTo?: (caller: Caller, use: Use) => Effect.Effect<ReadonlyArray<string> | undefined>;
+  /** Whether a path is Unblock's own, such as a bot's memory, so only full access works in it. */
+  readonly isPrivate?: (path: string) => boolean;
 }
 
 export const point = ExtensionPoint.make<Descriptor, Implementation>("git/folders");
+
+export const PRIVATE =
+  "This folder is Unblock's own: its home, an extension or an extension's data. Only full access works in it.";
 
 export const isWithin = (folder: string, parent: string) =>
   folder === parent ||
@@ -62,7 +67,7 @@ const realPaths = (folders: ReadonlyArray<string>) =>
   });
 
 /** What an extension that keeps working folders says about them, for the rule below. */
-export type Keeper = Pick<Implementation, "folders" | "heldTo">;
+export type Keeper = Pick<Implementation, "folders" | "heldTo" | "isPrivate">;
 
 /**
  * The real paths of the folders `caller` may work in, or "any" for a person
@@ -88,5 +93,8 @@ export const reachable = (caller: Caller, keepers: ReadonlyArray<Keeper>, use?: 
     const listed = yield* Effect.forEach(keepers, (keeper) => keeper.folders, {
       concurrency: "unbounded",
     });
-    return realPaths(listed.flat().map((folder) => folder.path));
+    const paths = realPaths(listed.flat().map((folder) => folder.path));
+    return caller.level === "full-access"
+      ? paths
+      : paths.filter((path) => !keepers.some((keeper) => keeper.isPrivate?.(path) === true));
   });

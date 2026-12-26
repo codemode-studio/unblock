@@ -72,7 +72,6 @@ export const matchEventForArmed = (
     triggerId: armed.trigger.id,
     eventKey: event.id,
     level: event.level,
-    askedFrom: event.askedFrom,
     thread: event.thread,
     runDepth: event.runDepth,
     data: {

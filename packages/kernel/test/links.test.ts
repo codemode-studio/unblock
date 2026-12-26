@@ -181,26 +181,22 @@ const outcome = <A, E extends { readonly message: string }>(effect: Effect.Effec
 const call = (command = "threads.list", input: unknown = {}, caller: Caller = owner) =>
   Effect.flatMap(links, (service) => outcome(service.call("bot-box", { command, input, caller })));
 
-/** What a call and a stream there answer `caller`. */
-const bothAs = (caller: Partial<Caller>, staysHere = false) =>
+/** Why neither a call nor a stream for `as` is sent. */
+const refusedBoth = (as: Caller) =>
   Effect.gen(function* () {
     const service = yield* links;
-    const as: Caller = { level: "auto-accept-edits", who: "agent", ...caller };
-    const watched = service.watch("bot-box", {
-      stream: "threads.shell",
-      input: {},
-      caller: as,
-    });
-    return [
-      yield* outcome(service.call("bot-box", { command: "threads.list", input: {}, caller: as })),
-      yield* outcome(Stream.runHead(watched)),
-    ];
-  }).pipe(Effect.provideService(Machine.StaysHere, staysHere));
-
-const twice = (text: string) => [text, text].map((each) => ({ error: each }));
+    const input = { input: {}, caller: as };
+    const called = yield* Effect.flip(
+      service.call("bot-box", { command: "threads.list", ...input }),
+    );
+    const watched = yield* Effect.flip(
+      Stream.runHead(service.watch("bot-box", { stream: "threads.shell", ...input })),
+    );
+    return [called, watched].map((error) => "via" in error && error.via);
+  });
 
 describe("calls to a linked machine", () => {
-  it("sends the caller's level and thread, as an agent when an agent, an automation or a bot, and maps each answer to whether it ran", async () => {
+  it("sends the caller's thread, as an agent when an agent, an automation or a bot, and maps each answer to whether it ran", async () => {
     const dialer = new FakeDialer();
     const failures = {
       notFound: new CommandNotFound({ id: "threads.nope" }),
@@ -232,11 +228,11 @@ describe("calls to a linked machine", () => {
         const answered = yield* call(
           "threads.list",
           {},
-          { who: "agent", level: "auto", thread: "t1" },
+          { who: "agent", level: "full-access", thread: "t1" },
         );
-        const asPerson = yield* call("threads.list", {}, { level: "read-only" });
+        const asPerson = yield* call("threads.list", {}, { level: "full-access" });
         yield* call("threads.list", {}, { who: "automation", level: "full-access" });
-        yield* call("threads.list", {}, { who: "bot", level: "auto" });
+        yield* call("threads.list", {}, { who: "bot", level: "full-access" });
         yield* call("threads.list", {}, { who: "kernel", level: "full-access" });
         const each: Record<string, unknown> = {};
         for (const name of Object.keys(failures)) each[name] = yield* call(`x.${name}`);
@@ -288,10 +284,10 @@ describe("calls to a linked machine", () => {
       },
     });
     expect(dialer.invoked.slice(0, 5).map((each) => each.caller)).toEqual([
-      { who: "agent", level: "auto", thread: "t1" },
-      { level: "read-only" },
+      { who: "agent", level: "full-access", thread: "t1" },
+      { level: "full-access" },
       { who: "agent", level: "full-access" },
-      { who: "agent", level: "auto" },
+      { who: "agent", level: "full-access" },
       { level: "full-access" },
     ]);
     expect(dialer.dials.map(({ pin, open }) => [pin, open])).toEqual(
@@ -306,6 +302,27 @@ describe("calls to a linked machine", () => {
       ...Object.keys(failures).map((name) => `x.${name}`),
       "threads.hang",
     ]);
+  });
+
+  it("dials only for full-access work of this machine, whoever asks, for a call and a stream", async () => {
+    const dialer = new FakeDialer();
+    const who = ["person", "agent", "bot", "automation", "kernel", "extension"] as const;
+    const below = ["read-only", "approval-required", "auto-accept-edits", "auto"] as const;
+    const [levels, isolated] = await run(
+      Effect.all([
+        Effect.forEach(
+          who.flatMap((each) => below.map((level) => ({ who: each, level }))),
+          refusedBoth,
+        ),
+        refusedBoth(owner).pipe(Effect.provideService(Machine.StaysHere, true)),
+      ]),
+      dialer,
+      fileOf(linkTo(BOT_BOX)),
+    );
+    expect(new Set(levels.flat())).toEqual(new Set(["level"]));
+    expect(levels).toHaveLength(who.length * below.length);
+    expect(isolated).toEqual(["isolated", "isolated"]);
+    expect(dialer.dials).toEqual([]);
   });
 
   it("refuses work from a link or a paired device before it dials anything", async () => {
@@ -493,32 +510,6 @@ describe("calls to a linked machine", () => {
     });
     expect(dialer.dials).toHaveLength(1);
     expect(dialer.invoked).toEqual([]);
-  });
-
-  it("dials for nobody who has to stay on this machine", async () => {
-    const dialer = new FakeDialer();
-    const device = Schema.decodeSync(DeviceId)(SELF);
-    const refused = await run(
-      Effect.all([
-        bothAs({ askedFrom: device }),
-        bothAs({ askedFrom: "unknown" }),
-        bothAs({}, true),
-      ]),
-      dialer,
-      fileOf(linkTo(BOT_BOX)),
-    );
-    expect(refused).toEqual([
-      twice(
-        "This was asked from a paired device with limited access here, so it can't reach other machines. Give that device full access and ask again, or ask from this machine.",
-      ),
-      twice(
-        "Unblock couldn't read who asked for this, so it can't reach other machines. Try again.",
-      ),
-      twice(
-        "An extension added from Git can't reach other machines. To give it full access, clone its repository and add the folder instead.",
-      ),
-    ]);
-    expect(dialer.dials).toEqual([]);
   });
 
   it("leaves a clean call's connection to the next one for a moment, and never shares it", async () => {

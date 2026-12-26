@@ -242,15 +242,6 @@ const commandIdFor = (parentThreadId: ThreadId, requestKey: string, operation: s
       .join(":"),
   );
 
-/** The thread and message a request with this key starts its task with. */
-const firstMessage = (parentThreadId: ThreadId, requestKey: string) => {
-  const commandId = commandIdFor(parentThreadId, requestKey, "delegate");
-  return {
-    threadId: derive.delegatedTaskThread({ commandId }),
-    messageId: derive.delegatedTaskMessage({ commandId }),
-  };
-};
-
 export const make = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const sql = yield* SqlClient.SqlClient;
@@ -918,7 +909,7 @@ export const make = Effect.gen(function* () {
     return { taskId, status: "cancel_requested" } satisfies CancelResult;
   });
 
-  return { delegate, requested, firstMessage, replay, read, cancel };
+  return { delegate, requested, replay, read, cancel };
 });
 
 export type DelegatedTasks = Effect.Success<typeof make>;

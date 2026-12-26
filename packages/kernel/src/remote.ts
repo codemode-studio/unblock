@@ -57,7 +57,6 @@ export const ceilingOf = (device: Device): Caller =>
         who: (device.granter?.who ?? "person") === "person" ? "person" : "agent",
         level: device.level,
         device: device.id,
-        ...(device.level === "full-access" ? {} : { askedFrom: device.id }),
       };
 
 /**

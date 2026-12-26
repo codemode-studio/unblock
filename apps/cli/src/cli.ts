@@ -1097,7 +1097,7 @@ const linkCommand = Command.make("link", {
   ),
 }).pipe(
   Command.withDescription(
-    "Link this machine to another, with a code from `un pair --level <level>` there (asked for, piped in, or in UNBLOCK_PAIRING_CODE), so every agent here can run commands there with machines.call.",
+    "Link this machine to another, with a code from `un pair --level <level>` there (asked for, piped in, or in UNBLOCK_PAIRING_CODE), so full-access threads here can run commands there with machines.call.",
   ),
   Command.withHandler(({ target, name }) =>
     Effect.gen(function* () {

@@ -36,10 +36,6 @@ export const LINK_FENCED_MOST: AccessLevel = "auto-accept-edits";
 export const LinkOrigin = Schema.Struct({ link: DeviceId, label: Schema.String });
 export type LinkOrigin = typeof LinkOrigin.Type;
 
-/** A paired device below full access, or "unknown" when who asked can't be read. */
-export const AskedFrom = Schema.Union([DeviceId, Schema.Literal("unknown")]);
-export type AskedFrom = typeof AskedFrom.Type;
-
 export const Caller = Schema.Struct({
   level: AccessLevel,
   who: Schema.optional(CallerKind),
@@ -52,11 +48,6 @@ export const Caller = Schema.Struct({
   origin: Schema.optional(LinkOrigin),
   /** Set only by the kernel: the linked machine sent this call for one of its agents. */
   sentForAgent: Schema.optional(Schema.Boolean),
-  /**
-   * Set only by the kernel: the paired device below full access whose person asked for this work,
-   * through whatever carries it out. It reaches no other machine.
-   */
-  askedFrom: Schema.optional(AskedFrom),
   /**
    * The extension that runs this call through the SDK's `Calls`, or that issued the credential it
    * came with. The kernel drops it from the caller a client sends.

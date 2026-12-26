@@ -1,5 +1,6 @@
 import * as NodePath from "node:path";
 
+import { AccessLevel, mayGrant } from "@unblock/contracts/caller";
 import { Calls, Command, DataDirectory, Extension, Stream } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -220,7 +221,7 @@ const Tabs = Stream.make("browser.tabs", {
 });
 
 const fail = (reason: string) => new Command.Failure({ reason });
-const Exists = Schema.Struct({ exists: Schema.Boolean });
+const Exists = Schema.Struct({ exists: Schema.Boolean, accessMode: Schema.optional(AccessLevel) });
 
 const threadOf = (
   caller: Caller,
@@ -291,21 +292,35 @@ export default Extension.make({
         ),
     });
 
-    const ensureThread = (threadId: string, caller: Caller) =>
+    const lookUp = (threadId: string, caller: Caller) =>
       calls
         .run("threads.exists", { threadId }, { who: "automation", level: "read-only", for: caller })
         .pipe(
           Effect.flatMap(Schema.decodeUnknownEffect(Exists)),
           Effect.mapError((error) => fail(error.message)),
-          Effect.flatMap(({ exists }) =>
-            exists ? Effect.void : Effect.fail(fail(`Thread ${threadId} was not found.`)),
-          ),
         );
+    /** Changing what a thread's agent sees takes at least the access its work has. */
+    const mayChange = (threadId: string, caller: Caller) =>
+      Effect.tap(lookUp(threadId, caller), ({ accessMode }) =>
+        accessMode === undefined || mayGrant(caller, accessMode)
+          ? Effect.void
+          : Effect.fail(
+              fail(
+                `Thread ${threadId} works at ${accessMode}, so changing its browser needs that level; this caller has ${caller.level}.`,
+              ),
+            ),
+      );
+    const ensureThread = (threadId: string, caller: Caller, scope: "inspect" | "write") =>
+      Effect.flatMap(
+        scope === "write" ? mayChange(threadId, caller) : lookUp(threadId, caller),
+        ({ exists }) =>
+          exists ? Effect.void : Effect.fail(fail(`Thread ${threadId} was not found.`)),
+      );
 
     yield* Command.handle(List, (input, caller) =>
       Effect.gen(function* () {
         const threadId = yield* threadOf(caller, input.threadId, "list");
-        yield* ensureThread(threadId, caller);
+        yield* ensureThread(threadId, caller, "inspect");
         return { tabs: sessions.list(threadId) };
       }),
     );
@@ -313,7 +328,7 @@ export default Extension.make({
     yield* Command.handle(Open, (input, caller) =>
       Effect.gen(function* () {
         const threadId = yield* threadOf(caller, input.threadId, "write");
-        yield* ensureThread(threadId, caller);
+        yield* ensureThread(threadId, caller, "write");
         const tab = yield* sessions.open({
           threadId,
           url: input.url,
@@ -329,7 +344,7 @@ export default Extension.make({
     yield* Command.handle(Navigate, (input, caller) =>
       Effect.gen(function* () {
         const threadId = yield* threadOf(caller, input.threadId, "write");
-        yield* ensureThread(threadId, caller);
+        yield* ensureThread(threadId, caller, "write");
         const tab = yield* sessions.navigate({
           threadId,
           tabId: input.tabId,
@@ -342,7 +357,7 @@ export default Extension.make({
     yield* Command.handle(Back, (input, caller) =>
       Effect.gen(function* () {
         const threadId = yield* threadOf(caller, input.threadId, "write");
-        yield* ensureThread(threadId, caller);
+        yield* ensureThread(threadId, caller, "write");
         return yield* sessions.back(threadId, input.tabId);
       }),
     );
@@ -350,7 +365,7 @@ export default Extension.make({
     yield* Command.handle(Forward, (input, caller) =>
       Effect.gen(function* () {
         const threadId = yield* threadOf(caller, input.threadId, "write");
-        yield* ensureThread(threadId, caller);
+        yield* ensureThread(threadId, caller, "write");
         return yield* sessions.forward(threadId, input.tabId);
       }),
     );
@@ -358,7 +373,7 @@ export default Extension.make({
     yield* Command.handle(Reload, (input, caller) =>
       Effect.gen(function* () {
         const threadId = yield* threadOf(caller, input.threadId, "write");
-        yield* ensureThread(threadId, caller);
+        yield* ensureThread(threadId, caller, "write");
         const result = yield* sessions.reload(threadId, input.tabId);
         if (result.reloaded) driver.markReload(threadId, result.tab.tabId);
         return result;
@@ -368,6 +383,7 @@ export default Extension.make({
     yield* Command.handle(Close, (input, caller) =>
       Effect.gen(function* () {
         const threadId = yield* threadOf(caller, input.threadId, "write");
+        yield* mayChange(threadId, caller);
         const closed = yield* sessions.close(threadId, input.tabId);
         if (closed) yield* driver.closeTab(threadId, input.tabId);
         return { closed };
@@ -377,7 +393,7 @@ export default Extension.make({
     yield* Command.handle(Snapshot, (input, caller) =>
       Effect.gen(function* () {
         const threadId = yield* threadOf(caller, input.threadId, "inspect");
-        yield* ensureThread(threadId, caller);
+        yield* ensureThread(threadId, caller, "inspect");
         const tab = yield* sessions.get(threadId, input.tabId);
         return yield* driver.snapshot(tab, {
           maxElements: input.maxElements,
@@ -390,7 +406,7 @@ export default Extension.make({
     yield* Command.handle(Act, (input, caller) =>
       Effect.gen(function* () {
         const threadId = yield* threadOf(caller, input.threadId, "write");
-        yield* ensureThread(threadId, caller);
+        yield* ensureThread(threadId, caller, "write");
         const tab = yield* sessions.get(threadId, input.tabId);
         const prepare =
           input.action === "back"
@@ -431,7 +447,7 @@ export default Extension.make({
     yield* Command.handle(Screenshot, (input, caller) =>
       Effect.gen(function* () {
         const threadId = yield* threadOf(caller, input.threadId, "inspect");
-        yield* ensureThread(threadId, caller);
+        yield* ensureThread(threadId, caller, "inspect");
         const tab = yield* sessions.get(threadId, input.tabId);
         return yield* driver.screenshot(tab, { fullPage: input.fullPage });
       }),
@@ -440,24 +456,28 @@ export default Extension.make({
     yield* Command.handle(Eval, (input, caller) =>
       Effect.gen(function* () {
         const threadId = yield* threadOf(caller, input.threadId, "write");
-        yield* ensureThread(threadId, caller);
+        yield* ensureThread(threadId, caller, "write");
         const tab = yield* sessions.get(threadId, input.tabId);
         return yield* driver.evaluate(tab, input.expression);
       }),
     );
 
-    yield* Command.handle(ReportStatus, (input) =>
-      sessions
-        .reportStatus({
-          threadId: input.threadId,
-          tabId: input.tabId,
-          revision: input.revision,
-          status: input.status,
-          url: input.url,
-          title: input.title,
-          error: input.error,
-        })
-        .pipe(Effect.map((tab) => ({ tab }))),
+    yield* Command.handle(ReportStatus, (input, caller) =>
+      Effect.gen(function* () {
+        const threadId = yield* threadOf(caller, input.threadId, "write");
+        yield* mayChange(threadId, caller);
+        const { tabId, revision, status, url, title, error } = input;
+        const tab = yield* sessions.reportStatus({
+          threadId,
+          tabId,
+          revision,
+          status,
+          url,
+          title,
+          error,
+        });
+        return { tab };
+      }),
     );
 
     yield* Stream.handle(Tabs, (input, { after }) => sessions.subscribe(input.threadId, after));

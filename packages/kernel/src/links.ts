@@ -7,7 +7,6 @@ import {
   CallOutcomeUnknown,
   CallRefused,
   type Link,
-  LinkChainRefused,
   LinkName,
   LinkNameTaken,
   LinkNotFound,
@@ -171,24 +170,6 @@ const sentAs = (caller: Caller): Caller => ({
   ...(HELD_AS_AGENTS.has(caller.who) ? { who: "agent" } : {}),
   ...(caller.thread === undefined ? {} : { thread: caller.thread }),
 });
-
-/** Refuses work that has to stay on this machine, before it reaches another. */
-const mayLeave = (caller: Caller) =>
-  Effect.flatMap(Machine.StaysHere, (staysHere) => {
-    const via =
-      caller.origin !== undefined
-        ? "link"
-        : caller.device !== undefined
-          ? "device"
-          : staysHere
-            ? "isolated"
-            : caller.askedFrom === undefined
-              ? undefined
-              : caller.askedFrom === "unknown"
-                ? "unknown"
-                : "asked";
-    return via === undefined ? Effect.void : new LinkChainRefused({ via });
-  });
 
 const expired = (link: Link, now: number) =>
   link.ended !== undefined || now - link.lastReachedAt > UNUSED_LIMIT;
@@ -483,7 +464,8 @@ const make = Effect.gen(function* () {
 
   const call: Machine.Links["Service"]["call"] = (name, { command, input, caller }) =>
     Effect.gen(function* () {
-      yield* mayLeave(caller);
+      const refusal = yield* Machine.refusalOf(caller);
+      if (refusal !== undefined) return yield* refusal;
       yield* ready;
       const link = find(name);
       if (link === undefined) return yield* new LinkNotFound({ name });
@@ -560,7 +542,8 @@ const make = Effect.gen(function* () {
   const watch: Machine.Links["Service"]["watch"] = (name, { stream: id, input, after, caller }) =>
     Stream.unwrap(
       Effect.gen(function* () {
-        yield* mayLeave(caller);
+        const refusal = yield* Machine.refusalOf(caller);
+        if (refusal !== undefined) return yield* refusal;
         yield* ready;
         const link = find(name);
         if (link === undefined) return yield* new LinkNotFound({ name });

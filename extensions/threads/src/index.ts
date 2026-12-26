@@ -47,7 +47,6 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as EffectStream from "effect/Stream";
 
-import * as Asked from "./asked.ts";
 import * as Attachments from "./attachments.ts";
 import { register } from "./commands.ts";
 import * as Delegation from "./delegation.ts";
@@ -503,7 +502,6 @@ const mcpCredentials = (
   registry: Registry["Service"],
   secrets: ReturnType<typeof makeSecrets>,
   home: string,
-  asked: Asked.Asked,
 ) =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -512,7 +510,7 @@ const mcpCredentials = (
       string,
       { readonly scope: McpThreadInvocationScope; readonly revoke: Effect.Effect<void> }
     >();
-    const callerOf = agentCaller(projections, machine, asked);
+    const callerOf = agentCaller(projections, machine);
     const folderOf = (threadId: ThreadId) =>
       Effect.flatMap(projections.getThread(threadId), (thread) =>
         thread.worktreePath !== null
@@ -692,7 +690,6 @@ export default Extension.make({
     const agents = yield* Providers.make;
     const machine = yield* machineIn(folder);
     const secrets = makeSecrets();
-    const asked = yield* Asked.make;
 
     const runtime = OrchestrationRuntime.layer({
       baseDir: folder,
@@ -740,7 +737,7 @@ export default Extension.make({
       ),
       pullRequests: PullRequests.layer(registry),
       secrets: secrets.current,
-      mcp: mcpCredentials(credentials, scope, machine, registry, secrets, kernelHome, asked),
+      mcp: mcpCredentials(credentials, scope, machine, registry, secrets, kernelHome),
     });
     const services = yield* Layer.build(
       Layer.mergeAll(
@@ -761,12 +758,19 @@ export default Extension.make({
     const moves = yield* Handoff.moves({ folder, environmentId: machine }).pipe(
       Effect.provideContext(services),
     );
+    const isPrivate = GitFolders.privateIn(kernelHome, NodePath.join(folder, "worktrees"));
     const groups = yield* Groups.membership.pipe(Effect.provideContext(services));
     const starts = yield* Origin.starts;
     yield* Origin.register(starts).pipe(Effect.provideContext(services));
-    const drive = yield* register(agents, linkFolders, moves, machine, groups, starts, asked).pipe(
-      Effect.provideContext(services),
-    );
+    const drive = yield* register(
+      agents,
+      linkFolders,
+      moves,
+      machine,
+      groups,
+      starts,
+      isPrivate,
+    ).pipe(Effect.provideContext(services));
     yield* Lifecycle.register(drive);
     yield* IssueLinks.register(drive).pipe(Effect.provideContext(services));
     yield* Groups.register(drive, groups);
@@ -781,9 +785,9 @@ export default Extension.make({
     yield* Search.register(drive).pipe(Effect.provideContext(services));
     yield* Delegation.register(drive).pipe(Effect.provideContext(services));
     yield* Fork.register(drive).pipe(Effect.provideContext(services));
-    const folders = yield* GitFolders.register.pipe(Effect.provideContext(services));
+    const folders = yield* GitFolders.register(isPrivate).pipe(Effect.provideContext(services));
     yield* Media.register(drive, folders).pipe(Effect.provideContext(services));
-    yield* offerWorkspaces(machine, secrets.keepOut, asked).pipe(Effect.provideContext(services));
+    yield* offerWorkspaces(machine, secrets.keepOut).pipe(Effect.provideContext(services));
     yield* Projects.register(folders, isListedProject).pipe(Effect.provideContext(services));
     yield* Handoff.register({
       drive,

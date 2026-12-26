@@ -710,6 +710,9 @@ importers:
 
   extensions/browser:
     dependencies:
+      '@unblock/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@unblock/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
@@ -1264,6 +1267,9 @@ importers:
       '@unblock/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@unblock/extension-threads':
+        specifier: workspace:*
+        version: link:../threads
       '@unblock/orchestration':
         specifier: workspace:*
         version: link:../../packages/orchestration

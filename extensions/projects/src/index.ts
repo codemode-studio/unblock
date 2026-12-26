@@ -233,6 +233,13 @@ const git = (cwd: string, args: ReadonlyArray<string>, waited: string) =>
   );
 
 /** Makes `folder`, or takes it when it is an empty folder, under a parent that exists. */
+/** Keeps a caller below full access from making Unblock's own folders a project; an extension adds its own. */
+const outsidePrivate = (folder: string, caller: Caller) =>
+  Effect.gen(function* () {
+    if (caller.level === "full-access" || caller.extension !== undefined) return;
+    if ((yield* store).folders.isPrivate?.(folder) === true) return yield* refuse(Folders.PRIVATE);
+  });
+
 const newFolder = (folder: string) =>
   Effect.gen(function* () {
     if (!NodePath.isAbsolute(folder)) {
@@ -384,17 +391,19 @@ export default Extension.make({
       }),
     );
 
-    yield* Command.handle(Add, ({ folder, title }) =>
+    yield* Command.handle(Add, ({ folder, title }, caller) =>
       Effect.gen(function* () {
         const real = yield* realFolder(folder);
+        yield* outsidePrivate(real, caller);
         const projectId = yield* (yield* store).add(real).pipe(Effect.mapError(explain));
         yield* named(projectId, title);
         return { project: yield* shellOf(projectId) };
       }),
     );
 
-    yield* Command.handle(Create, ({ folder, title }) =>
+    yield* Command.handle(Create, ({ folder, title }, caller) =>
       Effect.gen(function* () {
+        yield* outsidePrivate(folder, caller);
         const target = yield* newFolder(folder);
         const initError = yield* git(
           target,
