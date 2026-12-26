@@ -142,6 +142,7 @@ jobs:
           --config profile.dev.package.unblock-app.debug=false
           --config profile.dev.package.unblock-app.codegen-units=256
 
+  # Four of these are all that Namespace's plan runs at once, so a fifth job would wait for one to end.
   macos:
     name: macOS tests (${{ matrix.shard }})
     strategy:
@@ -156,21 +157,16 @@ jobs:
           task-cache: macos ${{ matrix.shard }}
       - name: Tests
         run: vp run test --shard=${{ matrix.shard }}/4
-
-  macos-extra:
-    name: macOS sandbox and ported tests
-    runs-on: namespace-profile-mac
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
       # An older Node, and one whose libraries lie outside macOS, start in the sandbox differently.
       - name: Sandbox on other Nodes
+        if: matrix.shard == 1
         working-directory: apps/cli
         run: |
           tests="../../node_modules/vite-plus/bin/vp test run --config ../../vite.config.ts --dir . extension-isolation -t nothing"
           vp env exec --node 22.20.0 node $tests
           /opt/homebrew/bin/node $tests || echo "::warning::Extensions added from Git don't run on Homebrew's Node."
       - name: Port-only tests
+        if: matrix.shard == 1
         env:
           PORT_TESTS_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
@@ -182,7 +178,7 @@ jobs:
   required:
     name: ${{ matrix.name }}
     if: always()
-    needs: [source, linux, desktop, macos, macos-extra]
+    needs: [source, linux, desktop, macos]
     strategy:
       matrix:
         name: [Checks, macOS]
