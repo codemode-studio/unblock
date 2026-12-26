@@ -114,6 +114,14 @@ interface TreeElement {
   readonly opacity?: number;
 }
 
+/** Where the handle that resizes the right panel is. */
+const panelHandle = async (call: InspectorCall) => {
+  const { tree } = (await call("tree")) as { tree: { elements: ReadonlyArray<TreeElement> } };
+  const rect = tree.elements.find((e) => e.key === "panel-resize")?.rect;
+  assert.ok(rect, "Expected panel-resize handle rect");
+  return { x: rect[0] + rect[2] / 2, y: rect[1] + rect[3] / 2 };
+};
+
 const turnMarkdown = (index: number) =>
   [
     `## Analysis step ${index}: sync queue and frame budget`,
@@ -450,15 +458,7 @@ const runSingle = async (
         await tap("surface-diff");
         await wait({ key: "panel-resize", idle: true });
 
-        const handle = async () => {
-          const { tree } = (await call("tree")) as {
-            tree: { elements: ReadonlyArray<TreeElement> };
-          };
-          const rect = tree.elements.find((e) => e.key === "panel-resize")?.rect;
-          assert.ok(rect, "Expected panel-resize handle rect");
-          return { x: rect[0] + rect[2] / 2, y: rect[1] + rect[3] / 2 };
-        };
-        const { x: startX, y: startY } = await handle();
+        const { x: startX, y: startY } = await panelHandle(call);
 
         await input([{ type: "down", x: startX, y: startY }]);
         const steps = 28;
@@ -466,7 +466,10 @@ const runSingle = async (
           const x = startX - ((i + 1) / steps) * 180;
           await input([{ type: "move", x, y: startY }]);
         });
-        assert.ok(startX - (await handle()).x > 90, "Dragging its handle did not resize the panel");
+        assert.ok(
+          startX - (await panelHandle(call)).x > 90,
+          "Dragging its handle did not resize the panel",
+        );
         await inSequence(indexes(steps), async (i) => {
           const x = startX - 180 + ((i + 1) / steps) * 180;
           await input([{ type: "move", x, y: startY }]);
