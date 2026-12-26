@@ -163,6 +163,11 @@ const loader = Layer.succeed(ExtensionLoader.ExtensionLoader, {
           activate: Command.handle(say, (_, caller) => Effect.succeed(JSON.stringify(caller))),
         });
       }
+      if (behavior === "for-links") {
+        return Extension.make({
+          activate: Command.handle({ ...say, expose: ["link"] }, () => Effect.succeed("ran")),
+        });
+      }
       if (behavior.startsWith("relays:")) {
         const [named = "", level = "read-only", who] = behavior.slice("relays:".length).split("@");
         const target = `${named}.say`;
@@ -782,6 +787,56 @@ describe("ExtensionHost", () => {
         origin: { link, label: "fsearch" },
       },
       fenced: "CommandFenced",
+    });
+  });
+
+  it("keeps the whole caller on a call an extension makes for it, which stays the extension's", async () => {
+    setup();
+    write(space(), "target", "caller");
+    write(space(), "for-links", "for-links");
+    write(space(), "forwards", "forwards:target", ["commands"]);
+    write(space(), "forwards-link", "forwards:for-links", ["commands"]);
+    const device = Schema.decodeSync(DeviceId)(`ed25519:${"B".repeat(43)}`);
+
+    const result = await run(
+      Effect.gen(function* () {
+        const paired = yield* Devices.Devices;
+        const commands = yield* Commands.Commands;
+        const machine = paired.forExtension({
+          id: Schema.decodeSync(ExtensionId)("machines"),
+          manifest: { name: "machines", version: "1", capabilities: ["devices"] },
+        });
+        const { code } = yield* machine.pair({
+          level: "full-access",
+          by: { who: "person", level: "full-access" },
+          kind: "link",
+        });
+        yield* paired
+          .admit(
+            { key: device, binding: new Uint8Array(8), route: "direct", address: "a" },
+            { _tag: "Redeem", code, name: "fsearch" },
+            () => Effect.void,
+          )
+          .pipe(Effect.scoped);
+        const client: Caller = { who: "person", level: "full-access", device };
+        const linked: Caller = {
+          ...client,
+          who: "agent",
+          origin: { link: device, label: "fsearch" },
+        };
+        const forClient = yield* commands.invoke("forwards.say", {}, client);
+        return {
+          forClient: JSON.parse(String(forClient)) as unknown,
+          linkedMachine: yield* commands.invoke("for-links.say", {}, linked),
+          throughAnExtension: yield* commands.invoke("forwards-link.say", {}, linked),
+        };
+      }),
+    );
+
+    expect(result).toEqual({
+      forClient: { who: "automation", level: "full-access", extension: "forwards", device },
+      linkedMachine: "ran",
+      throughAnExtension: "CommandNotExposed",
     });
   });
 

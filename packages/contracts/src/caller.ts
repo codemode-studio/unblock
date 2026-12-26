@@ -79,7 +79,8 @@ export const localPerson = (caller: Caller) =>
 
 /**
  * A linked machine's kernel calling over its link itself: not the agent of a
- * thread that link started, nor a call it relayed for one of its own agents.
+ * thread that link started, a call it relayed for one of its own agents, or one an extension
+ * makes for it.
  */
 export const linkConnection = (
   caller: Caller,
@@ -87,4 +88,5 @@ export const linkConnection = (
   caller.origin !== undefined &&
   caller.device === caller.origin.link &&
   caller.thread === undefined &&
+  caller.extension === undefined &&
   caller.sentForAgent !== true;

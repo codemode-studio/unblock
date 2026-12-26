@@ -13,6 +13,7 @@ const callerOf = (as: Sdk.As, extension: ExtensionId): Caller => ({
   level: as.for !== undefined && rank(as.for.level) < rank(as.level) ? as.for.level : as.level,
   extension,
   ...(as.for?.thread === undefined ? {} : { thread: as.for.thread }),
+  ...(as.for?.device === undefined ? {} : { device: as.for.device }),
   ...(as.for?.origin === undefined ? {} : { origin: as.for.origin }),
 });
 

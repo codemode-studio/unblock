@@ -11,8 +11,8 @@ export interface As {
   readonly level: AccessLevel;
   /**
    * The caller whose request this call carries out, as a command's handler received it. The call
-   * keeps that caller's link and thread and never runs above its level, so a link's fence holds
-   * through the extension.
+   * keeps that caller's device, link and thread and never runs above its level, so what they may
+   * not reach stays closed through the extension.
    */
   readonly for?: Caller | undefined;
 }
