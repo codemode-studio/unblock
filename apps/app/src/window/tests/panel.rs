@@ -923,7 +923,7 @@ fn live_browser_loads_an_entered_url_reports_the_page_and_follows_kernel_history
     );
 }
 
-fn browser_running(rt: &mut Runtime<Window>, rx: &Receiver<Value>) -> String {
+fn extension_running(rt: &mut Runtime<Window>, rx: &Receiver<Value>, id: &str) {
     let preferences = next_call(rx, "settings.changes");
     deliver(
         rt,
@@ -937,9 +937,13 @@ fn browser_running(rt: &mut Runtime<Window>, rx: &Receiver<Value>) -> String {
     receive(
         rt,
         Data::from_json(&json!({"id":extensions["id"],"chunk":true,"result":[
-            {"_tag":"Snapshot","extensions":[{"id":"browser","state":"active"}]}
+            {"_tag":"Snapshot","extensions":[{"id":id,"state":"active"}]}
         ]})),
     );
+}
+
+fn browser_running(rt: &mut Runtime<Window>, rx: &Receiver<Value>) -> String {
+    extension_running(rt, rx, "browser");
     let watch = next_call(rx, "browser.tabs");
     assert_eq!(watch["params"]["input"], json!({}));
     watch["id"].as_str().unwrap().to_owned()
@@ -990,6 +994,107 @@ fn an_agent_opening_a_browser_tab_reveals_it_in_the_selected_thread() {
     );
     assert!(rt.find("browser-agent").is_some());
     assert!(shows(&rt, "127.0.0.1:4123"));
+}
+
+fn devices(state: &str, acting: bool, order: Option<u32>) -> Value {
+    devices_with("getting", state, acting, order)
+}
+
+fn devices_with(decoder: &str, state: &str, acting: bool, order: Option<u32>) -> Value {
+    let opened: Vec<_> = order
+        .map(|order| json!({"threadId":"t","deviceId":"Pixel_9","order":order}))
+        .into_iter()
+        .collect();
+    let device = |id: &str, name: &str, state: &str, acting: bool| {
+        json!({"deviceId":id,"name":name,"platform":"android","kind":"emulator",
+            "state":state,"agentActing":acting})
+    };
+    json!({"here":"desk","missing":[],"problems":[],"decoder":decoder,"opened":opened,"devices":[
+        device("Pixel_9", "Pixel 9", state, acting), device("Small", "Small Phone", "off", false)
+    ]})
+}
+
+#[test]
+fn an_agent_opening_a_device_shows_its_tab_and_who_is_in_control() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect_thread(&mut rt, &rx);
+    extension_running(&mut rt, &rx, "device");
+    let shell = next_call(&rx, "device.opened");
+    let shell = shell["id"].as_str().unwrap();
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":[]}}),
+    );
+    let earlier = json!({"opened":[{"threadId":"t","deviceId":"Small","order":1}]});
+    deliver(&mut rt, shell, earlier);
+    rt.frame(0.4);
+    assert!(
+        rt.find("device-view").is_none(),
+        "what was open before the window is not news"
+    );
+    deliver(
+        &mut rt,
+        shell,
+        json!({"opened":[{"threadId":"t","deviceId":"Pixel_9","order":2}]}),
+    );
+    rt.frame(0.4);
+    let follow = next_call(&rx, "device.changes");
+    let follow = follow["id"].as_str().unwrap();
+
+    let works = |rt: &Runtime<Window>, key: &str| !element(rt, key).disabled;
+    deliver(&mut rt, follow, devices("on", true, Some(2)));
+    rt.frame(0.2);
+    assert!(shows(&rt, "Agent in control"));
+    assert!(works(&rt, "device-power"));
+    assert!(!works(&rt, "device-home"), "nothing is on screen yet");
+    deliver(&mut rt, follow, devices("on", false, Some(2)));
+    rt.frame(0.2);
+    assert!(!shows(&rt, "Agent in control"), "a person took over");
+    deliver(&mut rt, follow, devices("off", false, Some(2)));
+    rt.frame(0.2);
+    assert!(shows(&rt, "Pixel 9 is off"));
+    assert!(!works(&rt, "device-power") && !works(&rt, "device-home"));
+
+    rt.click("device-start");
+    rt.frame(0.1);
+    let start = next_call(&rx, "device.start");
+    assert_eq!(start["params"]["input"], json!({"deviceId":"Pixel_9"}));
+}
+
+#[test]
+fn a_decoder_that_did_not_download_says_why_and_is_asked_for_again_only_by_the_person() {
+    let (mut rt, rx) = live_header();
+    open_surface(&mut rt, "surface-phone");
+    let follow = next_call(&rx, "device.changes");
+    let follow = follow["id"].as_str().unwrap();
+    let needed = || devices_with("needed", "on", false, Some(1));
+    deliver(&mut rt, follow, needed());
+    rt.frame(0.1);
+    let get = next_call(&rx, "device.getDecoder");
+    deliver(
+        &mut rt,
+        follow,
+        devices_with("getting", "on", false, Some(1)),
+    );
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":get["id"],"error":{"_tag":"Cause","data":[
+            {"_tag":"Fail","error":{"_tag":"CommandFailed","reason":"Cisco can't be reached."}}
+        ]}})),
+    );
+    rt.frame(0.1);
+    deliver(&mut rt, follow, needed());
+    rt.frame(0.2);
+    assert!(shows(&rt, "Cisco can't be reached."));
+    assert!(
+        rx.try_iter()
+            .all(|frame| frame["params"]["id"] != "device.getDecoder"),
+        "it asked again by itself"
+    );
+    rt.click("device-decoder");
+    rt.frame(0.1);
+    next_call(&rx, "device.getDecoder");
 }
 
 fn linked_thread(issues: Value, pull_requests: Value) -> Value {

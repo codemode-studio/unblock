@@ -378,6 +378,8 @@ const UNBLOCK_MCP_TOOL_DEFINITIONS = {
     "device",
     "device",
   ),
+  device_snapshot: tool(["Read", "Reading", "Read", "the device's screen"], "device", "device"),
+  device_act: tool(["Use", "Using", "Used", "the device"], "device", "device"),
   device_close: tool(["Close", "Closing", "Closed", "a device"], "device", "device"),
   run_scheduled_task_now: tool(
     ["Run", "Running", "Requested a run of", "a scheduled task"],

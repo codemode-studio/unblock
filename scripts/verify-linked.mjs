@@ -117,6 +117,8 @@ await there.verify(async () => {
           await shot("2-remote-thread");
 
           await tap("right-panel");
+          await wait({ key: "surface-folder" });
+          await settledFrame(call, (e) => e.moving && e.key?.startsWith("surface-"));
           await tap("surface-folder");
           await wait({ text: "only-on-studio.md" });
           await shot("2b-files");

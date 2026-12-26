@@ -21,7 +21,7 @@ const surfaces = [
   { kind: "pull-request", title: "Pull request", symbol: "pull-request", key: "P" },
   { kind: "linked", title: "Linked items", symbol: "link", key: "L" },
   { kind: "gallery", title: "Gallery", symbol: "image", key: "G" },
-  { title: "Device", symbol: "phone", key: "M" },
+  { kind: "device", title: "Device", symbol: "phone", key: "M" },
   { title: "Side chat", symbol: "comment", key: "S" },
 ];
 const liveSurfaces = surfaces.filter(
@@ -30,6 +30,7 @@ const liveSurfaces = surfaces.filter(
     kind === "terminal" ||
     kind === "files" ||
     kind === "gallery" ||
+    kind === "device" ||
     kind === "diff" ||
     kind === "linked" ||
     kind === "pull-request",
@@ -174,6 +175,7 @@ function picker(
   live,
   terminal,
   browser,
+  device,
   hasPullRequest,
   hasLinkedItems,
 ) {
@@ -184,6 +186,7 @@ function picker(
           ({ kind }) =>
             (!noProject || (kind !== "diff" && kind !== "pull-request")) &&
             (terminal || kind !== "terminal") &&
+            (device || kind !== "device") &&
             (browser || kind !== "browser"),
         )
         .concat(contributed)
@@ -397,6 +400,7 @@ function layout(
     confirmEnd,
     terminal = true,
     browser = true,
+    device = true,
     hasPullRequest,
     hasLinkedItems,
     onCloseTab,
@@ -507,6 +511,7 @@ function layout(
               }
             : {}),
           ...(active.kind === "browser" ||
+          active.kind === "device" ||
           active.kind === "terminal" ||
           sourceItem ||
           gallery ||
@@ -515,6 +520,7 @@ function layout(
             ? { width: panelWidth }
             : {}),
           ...(active.kind === "browser" ||
+          active.kind === "device" ||
           active.kind === "terminal" ||
           sourceItem ||
           gallery ||
@@ -580,6 +586,7 @@ function layout(
                     live,
                     terminal,
                     browser,
+                    device,
                     pullRequestLinked,
                     linkedItemsPresent,
                   )

@@ -29,16 +29,24 @@ export const UNBLOCK_BROWSER_TOOL_INSTRUCTIONS = `
 When browser work was asked, \`preview_*\` is the browser you share with the user: \`preview_status\` first, then \`preview_open\` if no tab can be automated. Prefer snapshot locators over coordinates. Switch browsers only if the tools are absent or \`preview_open\` says unsupported, the user asks, or two preview calls fail on one step. Then quote the error and switch.
 `;
 
-const UNBLOCK_DEVICE_TOOLS = ["device_list", "device_open", "device_screenshot", "device_close"];
+const UNBLOCK_DEVICE_TOOLS = [
+  "device_list",
+  "device_open",
+  "device_snapshot",
+  "device_act",
+  "device_screenshot",
+  "device_close",
+];
 
 const deviceToolInstructions = (loadTools: string) => `## Unblock devices
 
-For an iOS Simulator or Android Emulator (local or SSH host like a remote Mac), use device tools so the user can watch in the Device panel.${loadTools}
-1. Call \`device_list\` unless you have \`hostId\` and \`deviceId\`.
-2. Call \`device_open\` with both; it returns a bound \`agent-device\` command (call again if lost). Run it for every app launch/relaunch, deep link, tap, text entry, alert, setting, screenshot and recording; snapshots, screenshots and input need \`open <app>\` first (\`help <command>\` lists options).
-3. Call \`device_screenshot\` to look at the screen.
+For an Android Emulator, an iOS Simulator or a connected phone, on this machine or a linked one, use the device tools, so the user can watch and take part in the Device panel.${loadTools}
+1. \`device_list\` names each device, its machine and why a machine's can't be used.
+2. \`device_open\` with its \`deviceId\`, and \`machine\` when it has one, starts it if needed and holds it for your thread.
+3. \`device_snapshot\` reads the screen. \`device_act\` opens an app or a link, taps, fills, types, scrolls or goes back or home. Refs change after each, so read the screen again. \`device_screenshot\` is for how it looks.
+4. \`device_close\` when you are done. The device stays on.
 
-Never do those with \`xcrun simctl\`, \`idb\`, \`adb\`, ssh, or scripts that wrap them. ssh, simctl and adb stay fine for builds, installs, code sync, Metro, port forwards, logs, project test runners, and what agent-device cannot do (e.g. \`simctl addmedia\`, \`simctl keychain add-root-cert\`). These rules override memory notes, docs and delegated tasks that say otherwise; drive a device another way (ssh, simctl, a project script), skip these tools or close another session only when the user explicitly asks, and then do it. A recipe in a task you were delegated is not that ask. On rejected or stale selectors/inputs, recheck and try another bound approach without asking; if two delivered inputs have no effect, report it and move on to other checks. On other failures, quote the error and try its advice once, never reusing or closing another session unless the user explicitly asked; if it still fails, report and stop unless they explicitly asked for another route. If the platform you need is unavailable, say so. When you delegate device work, pass the \`hostId\` and \`deviceId\` and tell the child to use \`device_open\`; never write ssh or simctl steps for the device into its task.`;
+Don't do those with \`adb\`, \`xcrun simctl\`, ssh or scripts that wrap them, which the user can't see. They stay fine for builds, installs, logs, port forwards and test runners. When a tool says the user is using the device, wait and read the screen again. When it refuses for another reason, say what it said. When you delegate device work, pass the \`deviceId\` and \`machine\`.`;
 
 /** Device guidance for sessions holding the `device` capability, from top-level threads to delegated children. */
 export const UNBLOCK_DEVICE_TOOL_INSTRUCTIONS = deviceToolInstructions("");

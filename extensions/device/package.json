@@ -1,0 +1,19 @@
+{
+  "name": "@unblock/extension-device",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vp test run --config ../../vite.config.ts --dir .",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@unblock/contracts": "workspace:*",
+    "@unblock/orchestration": "workspace:*",
+    "@unblock/sdk": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "typescript": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

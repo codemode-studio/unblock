@@ -624,6 +624,12 @@ const mcpCredentials = (
     } satisfies McpSessionRegistry.McpCredentials;
   });
 
+/** Agents hear about devices only while the extension that has them runs. */
+const devicesFor = (commands: ReadonlyArray<{ readonly descriptor: { readonly id: string } }>) => {
+  const there = commands.some(({ descriptor }) => descriptor.id === "device.open");
+  return { enableDeviceSupport: there, enableAgentDeviceAccess: there };
+};
+
 export default Extension.make({
   activate: Effect.gen(function* () {
     yield* Setting.declarePage({
@@ -707,10 +713,14 @@ export default Extension.make({
         ),
         autoSettleAfterDays: Setting.get(AutoSettleAfterDays),
         settleOnMerge: Setting.get(SettleOnMerge),
+        commands: ExtensionPoint.descriptors(Command.point).pipe(
+          Effect.provideService(Registry, registry),
+        ),
       }).pipe(
-        Effect.map(({ autoSettleAfterDays, settleOnMerge, ...chosen }) => ({
+        Effect.map(({ autoSettleAfterDays, settleOnMerge, commands, ...chosen }) => ({
           ...DEFAULT_SERVER_SETTINGS,
           ...chosen,
+          ...devicesFor(commands),
           sidebarAutoSettleAfterDays: autoSettleAfterDays === 0 ? null : autoSettleAfterDays,
           sidebarAutoSettleOnMerge: settleOnMerge,
           threadGroupsEnabled: true,

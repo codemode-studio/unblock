@@ -70,6 +70,9 @@ let projectsRefresh;
 let projectsReady = false;
 let browserWatch = null;
 const browserRevealSeq = new Map();
+/** The streams that say which device agents opened: this machine's under "", and the open thread's. */
+const deviceWatches = new Map();
+const DEVICES_AGAIN_MS = 10_000;
 let notificationsWatch = null;
 let linkedWatch = null;
 /** The linked machines, by name, each with the threads its own sidebar lists. */
@@ -146,6 +149,43 @@ function watchBrowser() {
     method: "stream.subscribe",
     params: { id: "browser.tabs", input: {} },
   });
+}
+
+function watchDevices() {
+  const { machine } = snapshot.threads.get(selection) ?? offPage?.thread ?? {};
+  const generation = pages.generation("device");
+  for (const [name, { key, from }] of deviceWatches) {
+    if (from === generation && (name === "" || name === machine)) continue;
+    deviceWatches.delete(name);
+    if (key) outgoing.push({ method: "@effect/rpc/Interrupt", params: { requestId: key } });
+  }
+  if (!connected || !pages.running("device")) return;
+  for (const name of machine ? ["", machine] : [""]) {
+    if (deviceWatches.has(name)) continue;
+    const key = "shell:" + ++serial;
+    deviceWatches.set(name, { machine: name, key, from: generation });
+    const request = {
+      id: key,
+      method: "stream.subscribe",
+      params: { id: "device.opened", input: {} },
+    };
+    outgoing.push(name ? remote.to(name, request) : request);
+  }
+}
+
+function devicesOpened(watch, frame) {
+  if (!frame.chunk) {
+    watch.key = null;
+    setTimeout(() => {
+      if (deviceWatches.get(watch.machine) === watch) deviceWatches.delete(watch.machine);
+    }, DEVICES_AGAIN_MS);
+    return;
+  }
+  for (const { item } of frame.result) {
+    for (const { threadId, order } of item.opened)
+      if (order > watch.order) panels.open(threadId, "device");
+    watch.order = Math.max(watch.order ?? 0, ...item.opened.map(({ order }) => order));
+  }
 }
 
 function watchNotifications() {
@@ -320,6 +360,11 @@ function receive(answer) {
         panels.open(item.threadId, { closeBrowserTab: item.tabId });
       }
     }
+    return true;
+  }
+  for (const watch of deviceWatches.values()) {
+    if (!watch.key || frame.id !== watch.key) continue;
+    devicesOpened(watch, frame);
     return true;
   }
   if (frame.id.startsWith("pages:")) {
@@ -629,6 +674,7 @@ function disconnect() {
   projectsReady = false;
   browserWatch = null;
   browserRevealSeq.clear();
+  deviceWatches.clear();
   notificationsWatch = null;
   linkedWatch = null;
   for (const machine of machines.values()) machine.key = null;
@@ -853,7 +899,12 @@ module.exports = {
     return id;
   },
   subscribe,
-  drain: () => pages.drain().concat(outgoing.splice(0), picker.drain(), developer?.drain?.() ?? []),
+  drain: () =>
+    (watchDevices(), pages.drain()).concat(
+      outgoing.splice(0),
+      picker.drain(),
+      developer?.drain?.() ?? [],
+    ),
   receive,
   patch(patches) {
     for (const [id, patch] of Object.entries(patches)) {
@@ -865,6 +916,8 @@ module.exports = {
       if (patch.openChange) pages.open("extensions", { change: patch.openChange });
       if (patch.openBot) pages.chooseBot(patch.openBot);
       if (patch.openPairChat) pages.openPairChat(patch.openPairChat);
+      if (patch.openMachineSetup) pages.open("machines", { setup: true });
+      if (patch.openSettings) pages.openSettings(patch.openSettings);
       if (patch.openRoutine) pages.openRoutine(patch.openRoutine);
       if (patch.selectThread) select(id);
       if (patch.closeThreadMenu !== undefined) sidebar.closeThreadMenu(patch.closeThreadMenu);
@@ -1103,6 +1156,7 @@ module.exports = {
       connected,
       terminal: pages.enabled("terminal") && !known?.machine,
       browser: pages.enabled("browser") && !known?.machine,
+      device: pages.enabled("device"),
       confirmEnd: preferences["terminal.confirmEnd"] !== false,
       projects: projects ? [...projects.values()] : [],
       hasPullRequest,
@@ -1308,6 +1362,7 @@ module.exports = {
                           project,
                           terminal: pages.enabled("terminal") && !known?.machine,
                           browser: pages.enabled("browser") && !known?.machine,
+                          device: pages.enabled("device"),
                           ...draftInput,
                           compact: panel.compact || chrome.width - panel.sidebarSize - 16 < 520,
                           connected,

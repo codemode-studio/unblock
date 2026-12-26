@@ -3478,6 +3478,8 @@ module.exports = {
   settleViews: extensionViews.settle,
   select: activateThread,
   open,
+  openSettings,
+  generation: (id) => ctx.generations.get(id),
   toggle,
   togglePalette,
   showThread,

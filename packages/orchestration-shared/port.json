@@ -654,7 +654,7 @@
       "upstream": "packages/shared/src/t3McpToolPresentation.ts",
       "local": "src/unblockMcpToolPresentation.ts",
       "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b",
-      "patch": "Reads a bare un_* tool name before stripping an un prefix: the renamed server and tool prefix are both un."
+      "patch": "Reads a bare un_* tool name before stripping an un prefix: the renamed server and tool prefix are both un. Names the device commands T3 Code has no tool for."
     },
     {
       "upstream": "packages/shared/src/t3ProjectFile.ts",

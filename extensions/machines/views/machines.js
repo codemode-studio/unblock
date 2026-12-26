@@ -377,6 +377,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       select("machines-add");
       panel.wanted = target.link;
     }
+    if (target?.setup && panel?.anchor !== "machines-add") select("machines-add");
     arrived = target?.invitation ?? null;
   }
 

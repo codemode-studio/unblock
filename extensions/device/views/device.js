@@ -1,0 +1,334 @@
+const ui = require("./view");
+const { box, col, row, icon, iconButton, label, radius } = ui;
+
+const GAP = 16;
+
+const keyOf = (device) => (device.machine ?? "") + "/" + device.deviceId;
+
+const FAMILY = { ios: "iOS Simulators", android: "Android Emulators" };
+
+/** What would add devices, one line for each: what is missing here, and machines that keep theirs. */
+function howToAdd({ here, missing, problems, away, limited }) {
+  return [
+    ...missing.map(
+      ({ platform, needs }) =>
+        FAMILY[platform] + " need " + needs + (needs === "a Mac" ? "." : " on " + here + "."),
+    ),
+    ...problems,
+    ...limited.map((machine) => "Link " + machine + " with full access to use its devices."),
+    ...away.filter(Boolean).map((machine) => "Can’t reach " + machine + "."),
+  ];
+}
+
+function deviceRow(input, device) {
+  const { device: session } = input;
+  const busy = device.state === "starting";
+  const on = device.state === "on";
+  const open = () => session.open(device);
+  return row(
+    {
+      key: "device-row-" + keyOf(device),
+      role: "button",
+      label: (on ? "Open " : busy ? "Starting " : "Start ") + device.name,
+      focusable: !busy,
+      disabled: busy,
+      w: "full",
+      h: 40,
+      px: 12,
+      gap: 10,
+      align: "center",
+      radius: radius.lg,
+      hover: "surface-hover",
+      onPress: busy ? undefined : open,
+    },
+    [
+      icon("phone", on ? "icon-strong" : "icon-base", 16),
+      label(device.name, "control", { grow: 1, minW: 0, truncate: true, color: "text-strong" }),
+      busy
+        ? ui.elapsed("device-elapsed-" + keyOf(device), session.startedAt(device), "meta")
+        : on
+          ? box({ w: 7, h: 7, radius: 4, fill: "status-success", shrink: false })
+          : label("Start", "control", { color: "text-weak" }),
+    ],
+  );
+}
+
+/** Every device to pick from, under the machine it is on. */
+function chooser(input) {
+  const { listed, setUpMachine } = input.device;
+  if (!listed) return box({ grow: 1 });
+  if (!listed.devices.length) {
+    return ui.emptyState({
+      symbol: "phone",
+      title: "No devices",
+      detail:
+        howToAdd(listed).join("\n") ||
+        "Create an emulator in Android Studio on " + listed.here + ".",
+      action: ui.button({
+        key: "device-set-up-machine",
+        title: "Set up machine",
+        onPress: setUpMachine,
+      }),
+    });
+  }
+  const machines = [...new Set(listed.devices.map((device) => device.machine ?? null))];
+  const notes = howToAdd({ ...listed, missing: [] }).join("\n");
+  return col(
+    {
+      key: "device-chooser",
+      w: "full",
+      grow: 1,
+      minH: 0,
+      scrollY: true,
+      align: "center",
+      px: 16,
+      py: 32,
+      gap: 24,
+    },
+    [
+      ...machines.map((machine) =>
+        col({ key: "device-machine-" + (machine ?? "here"), w: "full", maxW: 360, gap: 4 }, [
+          row({ px: 12, h: 24, align: "center" }, [
+            label(machine ?? listed.here, "control", {
+              grow: 1,
+              minW: 0,
+              truncate: true,
+              color: "text-weak",
+            }),
+          ]),
+          ...listed.devices
+            .filter((device) => (device.machine ?? null) === machine)
+            .map((device) => deviceRow(input, device)),
+        ]),
+      ),
+      notes
+        ? label(notes, "meta", { maxW: 360, w: "full", px: 12, wrap: true, color: "text-weak" })
+        : null,
+    ],
+  );
+}
+
+function picker(input, device) {
+  const { device: session } = input;
+  const all = session.listed?.devices ?? [];
+  const clashes = (each) => all.filter(({ name }) => name === each.name).length > 1;
+  const full = (each) => {
+    const machine = each.machine ?? (clashes(each) ? session.listed.here : null);
+    return machine ? each.name + " · " + machine : each.name;
+  };
+  return ui.select({
+    key: "device-select",
+    menuKey: "device-menu",
+    title: "Device",
+    symbol: "phone",
+    valueText: clashes(device) ? full(device) : device.name,
+    compact: true,
+    align: "start",
+    width: 260,
+    open: session.menu,
+    value: keyOf(device),
+    options: all.map((each) => ({
+      value: keyOf(each),
+      title: full(each),
+    })),
+    onOpen: () => session.setMenu(!session.menu),
+    onDismiss: () => session.setMenu(false),
+    onSelect: (value) => {
+      session.setMenu(false);
+      session.open(all.find((each) => keyOf(each) === value));
+    },
+  });
+}
+
+function control(key, title, symbol, onPress) {
+  return row({ opacity: onPress ? 1 : 0.5 }, [
+    iconButton({ key: "device-" + key, title, symbol, onPress }),
+  ]);
+}
+
+function controls(input, device) {
+  const { device: session } = input;
+  const reached = device.state === "on" && !session.listed.away.includes(device.machine ?? "");
+  const press = (key) =>
+    reached && session.status === "live" ? () => session.key(device, key) : undefined;
+  return ui.toolbar([
+    picker(input, device),
+    box({ grow: 1 }),
+    ui.toolbarActions([
+      device.platform === "android" ? control("back", "Back", "left", press("back")) : null,
+      control("home", "Home", "home", press("home")),
+      control("recents", "Recent apps", "recents", press("recents")),
+      device.kind === "phone"
+        ? null
+        : control(
+            "power",
+            "Turn off " + device.name,
+            "power",
+            reached ? () => session.stop(device) : undefined,
+          ),
+    ]),
+  ]);
+}
+
+/** The line above the screen, kept free so that nothing moves when it has something to say. */
+const LINE = 36;
+
+/** The largest size with the screen's proportions that fits the pane below that line. */
+function fitted(size, width, height) {
+  const scale = Math.min((width - 2 * GAP) / size.width, (height - LINE - GAP) / size.height);
+  return { width: Math.round(size.width * scale), height: Math.round(size.height * scale) };
+}
+
+function screen(input, device) {
+  const { device: session, width, height } = input;
+  const available = { width: Math.max(200, width), height: Math.max(200, height - 44 - 1) };
+  const size = session.size ?? { width: 1080, height: 2400 };
+  const shown = fitted(size, available.width, available.height);
+  const corner = Math.round(Math.min(shown.width, shown.height) * 0.06);
+  const target = { deviceId: device.deviceId };
+  // The picture knows first that its machine is back.
+  const unreachable =
+    session.status !== "live" && session.listed.away.includes(device.machine ?? "");
+  const away = unreachable || session.status === "away" || session.status === "failed";
+  const starting = device.state !== "on";
+  const { decoder, decoderError } = session;
+  const card = (title, detail, action) =>
+    col({ pin: { left: 0, right: 0, top: 0, bottom: 0 }, center: true, px: 16 }, [
+      col(
+        {
+          key: "device-notice",
+          fill: "surface-floating",
+          shadow: "floating",
+          radius: radius.panel,
+          pad: 16,
+          gap: 12,
+          align: "center",
+          maxW: 320,
+        },
+        [
+          label(title, "card", { color: "text-strong", wrap: true, textAlign: "center" }),
+          detail
+            ? label(detail, "control", { color: "text-weak", wrap: true, textAlign: "center" })
+            : null,
+          action,
+        ],
+      ),
+    ]);
+  const waiting = (title, since) =>
+    col({ pin: { left: 0, right: 0, top: 0, bottom: 0 }, center: true, gap: 8 }, [
+      label(title, "control", { color: "text-weak" }),
+      since ? ui.elapsed("device-starting", since, "meta") : null,
+    ]);
+  const picture = () => {
+    if (starting) return [waiting("Starting", session.startedAt(device))];
+    if (decoder === "off" || decoderError) return [];
+    if (decoder !== "ready") return [waiting("Downloading the video decoder")];
+    return [
+      session.size || away ? null : waiting("Starting", session.startedAt(device)),
+      ui.videoSurface({
+        id: session.surface,
+        label: device.name + " screen",
+        stream: session.at(device, "machines.watch", "stream", "device.screen", target),
+        send: session.at(device, "machines.call", "command", "device.input", target),
+        width: shown.width,
+        height: shown.height,
+        radius: corner,
+        onState: session.report,
+      }),
+    ];
+  };
+  const notice = () => {
+    if (starting) return null;
+    if (decoder === "off")
+      return card(
+        "Live device screens are off",
+        null,
+        ui.button({
+          key: "device-settings",
+          title: "Open Settings",
+          onPress: session.openSettings,
+        }),
+      );
+    if (decoderError)
+      return card(
+        "No picture yet",
+        decoderError,
+        ui.button({ key: "device-decoder", title: "Try again", onPress: session.getDecoder }),
+      );
+    if (!away) return null;
+    return card(
+      unreachable && device.machine ? "Can’t reach " + device.machine : "Lost the picture",
+      session.error,
+    );
+  };
+  const lost = notice();
+  return col({ w: "full", grow: 1, minH: 0, align: "center", key: "device-stage" }, [
+    row(
+      {
+        key: "device-line",
+        w: "full",
+        h: LINE,
+        px: GAP,
+        gap: 6,
+        shrink: false,
+        align: "center",
+        justify: "center",
+      },
+      device.agentActing && !lost
+        ? [
+            icon("agent", "text-interactive", 16),
+            label("Agent in control", "control", { weight: 500, color: "text-interactive" }),
+          ]
+        : [],
+    ),
+    box(
+      {
+        key: "device-frame",
+        w: shown.width,
+        h: shown.height,
+        radius: corner,
+        fill: "surface-1",
+        shadow: "raised",
+        opacity: away ? 0.4 : 1,
+      },
+      picture(),
+    ),
+    lost,
+  ]);
+}
+
+/** What went wrong with the last thing asked of the device, unless the screen already says so. */
+function problem({ device: session, width }, device) {
+  const told = device.state === "on" && (session.status === "away" || session.status === "failed");
+  if (!session.error || told) return null;
+  return box({ pin: { left: 12, right: 12, bottom: 12 } }, [
+    ui.recoveryToast({
+      key: "device-error",
+      message: session.error,
+      dismiss: session.clearError,
+      width: Math.min(356, width - 24),
+    }),
+  ]);
+}
+
+function off(input, device) {
+  return ui.emptyState({
+    symbol: "phone",
+    title: device.name + " is off",
+    action: ui.button({
+      key: "device-start",
+      title: "Start",
+      onPress: () => input.device.open(device),
+    }),
+  });
+}
+
+module.exports = (input) => {
+  const { current } = input.device;
+  if (!current) return col({ key: "device-view", w: "full", grow: 1, minH: 0 }, [chooser(input)]);
+  return col({ key: "device-view", w: "full", grow: 1, minH: 0 }, [
+    controls(input, current),
+    current.state === "off" ? off(input, current) : screen(input, current),
+    problem(input, current),
+  ]);
+};

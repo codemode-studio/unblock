@@ -14,6 +14,7 @@ const checkout = require("./checkout");
 const session = require("./session");
 const pullRequestSession = require("./pull-request-live");
 const browserSession = require("./browser-session");
+const deviceSession = require("./device-session");
 const linkedView = require("./linked");
 const issueView = require("./issue");
 const galleryView = require("./gallery");
@@ -39,6 +40,7 @@ let reader;
 let terminal;
 let pullRequest;
 let browser;
+let device;
 let linked;
 let media = null;
 let jump = null;
@@ -1138,10 +1140,31 @@ function panel(view, input) {
     pullRequest = null;
     browser?.detach();
     browser = null;
+    device?.detach();
+    device = null;
     linked = null;
     return null;
   }
   const open = (openPanel) => timeline.patch(threadId, { openPanel });
+  if (input.tab.kind === "device") {
+    browser?.detach();
+    browser = null;
+    pullRequest?.detach();
+    pullRequest = null;
+    terminal?.detach();
+    terminal = null;
+    comparison = reader = linked = null;
+    if (device?.threadId !== threadId || device.tabId !== input.tab.id) {
+      device?.detach();
+      const patch = (change) => timeline.patch(threadId, change);
+      device = deviceSession({ ...input, machine: placed.get(threadId) }, call, interrupt, patch);
+    }
+    return motion({ w: "full", grow: 1, minH: 0 }, [device.render(input)]);
+  }
+  if (device) {
+    device.detach();
+    device = null;
+  }
   if (input.tab.kind === "browser") {
     pullRequest?.detach();
     pullRequest = null;
@@ -1674,6 +1697,7 @@ function receive(answer) {
   }
   if (terminal?.receive(frame)) return;
   if (browser?.receive(frame)) return;
+  if (device?.receive(frame)) return;
   if (issueView.receiveComment(frame, issue) || issue?.receive(frame) || linked?.receive(frame))
     return;
   if (reader?.receive(frame)) return;
@@ -1932,6 +1956,8 @@ function offline() {
   pullRequest = null;
   browser?.detach();
   browser = null;
+  device?.detach();
+  device = null;
   linked = null;
   reader = null;
   if (media) Object.assign(media, { key: null, stale: true, asked: null });
@@ -2915,6 +2941,13 @@ module.exports = {
     ) {
       pullRequest.detach();
       pullRequest = null;
+    }
+    if (
+      device &&
+      (!connected || input.panel !== "device" || thread?.threadId !== device.threadId)
+    ) {
+      device.detach();
+      device = null;
     }
     if (
       browser &&

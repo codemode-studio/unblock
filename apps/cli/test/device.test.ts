@@ -1,0 +1,316 @@
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
+import * as KernelClient from "@unblock/client";
+import type { Caller } from "@unblock/contracts/caller";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import { afterEach, describe, expect, it } from "vite-plus/test";
+
+import { FakeAndroid } from "../../../extensions/device/test/fake-android.ts";
+import { FakeXcode } from "../../../extensions/device/test/fake-xcode.ts";
+import { invoke, listenOn, newHome, startKernel } from "./machines-kernel.ts";
+
+const SLOW = { timeout: 120_000 };
+const environment = { ...process.env };
+const fakes: Array<FakeAndroid> = [];
+const xcodes: Array<FakeXcode> = [];
+afterEach(() => {
+  process.env = { ...environment };
+  for (const fake of fakes.splice(0)) fake.stop();
+  for (const xcode of xcodes.splice(0)) xcode.remove();
+});
+
+/**
+ * A kernel on a machine with a Pixel 9 running and a Small Phone off, or with no Android SDK, and
+ * with the simulators of `xcode` or none.
+ */
+const machine = async (name: string, sdk: boolean, xcode?: FakeXcode) => {
+  let fake: FakeAndroid | undefined;
+  if (sdk) {
+    fake = await new FakeAndroid().start();
+    fakes.push(fake);
+    fake.attach("emulator-5554", "Pixel_9");
+    fake.avds.push("Pixel_9", "Small_Phone");
+    fake.broken = "Broken_Phone";
+    fake.nextSerial = "emulator-5556";
+  }
+  Object.assign(
+    process.env,
+    { DEVELOPER_DIR: xcode?.folder ?? "/nowhere" },
+    fake?.env ?? { ANDROID_HOME: "", ANDROID_SDK_ROOT: "", HOME: newHome(`${name}-user`) },
+  );
+  const kernel = await startKernel(name);
+  process.env = { ...environment };
+  return { ...kernel, fake };
+};
+type Machine = Awaited<ReturnType<typeof machine>>;
+
+const agent = (thread: string, level: Caller["level"] = "full-access"): Caller => ({
+  who: "agent",
+  thread,
+  level,
+});
+
+/** What `command` answers `caller`, or the words it is refused with. */
+const ask = (on: Machine, command: string, input: object, caller?: Caller) =>
+  on.run(
+    Effect.gen(function* () {
+      const client = yield* KernelClient.KernelClient;
+      return yield* client["command.invoke"]({
+        id: `device.${command}`,
+        input,
+        ...(caller === undefined ? {} : { caller }),
+      });
+    }).pipe(Effect.catch((error) => Effect.succeed(error.message))),
+  );
+
+const firstOf = (on: Machine, id: string, input: object, caller?: Caller) =>
+  on.run(
+    Effect.gen(function* () {
+      const client = yield* KernelClient.KernelClient;
+      const item = yield* client["stream.subscribe"]({
+        id,
+        input,
+        ...(caller === undefined ? {} : { caller }),
+      }).pipe(Stream.runHead);
+      return Option.getOrThrow(item).item as Record<string, unknown>;
+    }).pipe(Effect.catch((error) => Effect.succeed(error.message))),
+  );
+
+const link = async (from: Machine, to: Machine, level: string) => {
+  await to.run(listenOn(0));
+  const invitation = (await to.run(invoke("machines.pair", { level, kind: "link" }))) as {
+    link: string;
+  };
+  await from.run(invoke("machines.link", { link: invitation.link, name: "studio" }));
+};
+
+const pixel = { deviceId: "Pixel_9" };
+const home = { ...pixel, action: { do: "home" } };
+
+describe("devices", () => {
+  it(
+    "lets an agent use only a device its thread opened, starts one that is off, and frees what couldn't start",
+    SLOW,
+    async () => {
+      const here = await machine("devices", true);
+      const [one, two] = [agent("t1"), agent("t2")];
+
+      expect(await ask(here, "act", home, one)).toContain("Open Pixel 9 with device.open first.");
+      expect(await ask(here, "screenshot", pixel, one)).toContain("Open Pixel 9 with device.open");
+      expect(await ask(here, "open", pixel, agent("t1", "approval-required"))).toContain("level");
+      expect(await ask(here, "open", pixel, one)).toEqual({});
+      expect(await ask(here, "open", pixel, two)).toContain(
+        "Another thread's agent is using Pixel 9",
+      );
+      expect(await ask(here, "act", home, one)).toEqual({});
+      expect(await ask(here, "act", home, two)).toContain("Open Pixel 9 with device.open first.");
+      expect(await ask(here, "input", { ...pixel, events: [] }, one)).toContain("not available");
+      expect(await ask(here, "start", pixel, one)).toContain("not available to agents");
+      expect(await firstOf(here, "device.screen", pixel, one)).toContain("Only a person does this");
+
+      const full = { level: "full-access" } as const;
+      const others = [
+        { ...full, who: "bot" },
+        { ...full, who: "automation" },
+        { ...full, who: "person", thread: "t2" },
+      ] as const;
+      const answers = await Promise.all(
+        others.flatMap((caller) => [
+          ask(here, "start", pixel, caller),
+          ask(here, "stop", pixel, caller),
+          ask(here, "input", { ...pixel, events: [] }, caller),
+        ]),
+      );
+      expect(new Set(answers.map((answer) => String(answer).split(": ")[1]))).toEqual(
+        new Set(["Only a person does this. An agent uses device.open, then device.act."]),
+      );
+      expect(here.fake!.devices.has("emulator-5554")).toBe(true);
+
+      const shot = (await ask(here, "screenshot", pixel, one)) as { path: string };
+      expect(NodeFS.readFileSync(shot.path, "utf8")).toBe("a picture");
+
+      expect(await ask(here, "open", { deviceId: "Small_Phone" }, two)).toEqual({});
+      const part = { of: NodePath.basename(shot.path), from: 0 };
+      expect(await ask(here, "screenshot", { ...pixel, part }, one)).toMatchObject({ bytes: 9 });
+      expect(await ask(here, "screenshot", { deviceId: "Small_Phone", part }, two)).toContain(
+        "isn't there any more",
+      );
+      expect(await ask(here, "close", pixel, two)).toEqual({});
+      expect(here.fake!.ran("emulator", "-avd", "Small_Phone")).toHaveLength(1);
+
+      const broken = { deviceId: "Broken_Phone" };
+      here.fake!.avds.push(broken.deviceId);
+      const stopped = "Broken Phone stopped while it was starting.";
+      expect(await ask(here, "open", broken, one)).toContain(stopped);
+      expect(await ask(here, "open", broken, two)).toContain(stopped);
+
+      const seen = async (caller?: Caller) => {
+        const { devices, opened } = (await firstOf(here, "device.changes", {}, caller)) as {
+          devices: ReadonlyArray<{ deviceId: string; agentActing: boolean }>;
+          opened: ReadonlyArray<{ threadId: string; deviceId: string }>;
+        };
+        return {
+          acting: devices.filter((each) => each.agentActing).map((each) => each.deviceId),
+          opened: opened.map((each) => [each.threadId, each.deviceId]),
+        };
+      };
+      expect(await seen()).toEqual({
+        acting: ["Pixel_9"],
+        opened: [
+          ["t1", "Pixel_9"],
+          ["t2", "Small_Phone"],
+        ],
+      });
+      expect(await seen(two)).toEqual({ acting: [], opened: [["t2", "Small_Phone"]] });
+
+      expect(await ask(here, "close", pixel, one)).toEqual({});
+      expect(await ask(here, "open", pixel, two)).toEqual({});
+
+      const gone = Promise.withResolvers<void>();
+      Object.assign(here.fake!, { turnsOff: gone.promise, nextSerial: "emulator-5558" });
+      const stopping = ask(here, "stop", pixel);
+      await here.fake!.until(() => here.fake!.ran("adb", "reboot").length === 1);
+      const listed = here.fake!.ran("emulator", "-list-avds").length;
+      const opening = ask(here, "open", pixel, one);
+      await here.fake!.until(() => here.fake!.ran("emulator", "-list-avds").length > listed);
+      gone.resolve();
+      expect([await stopping, await opening]).toEqual([{}, {}]);
+      expect(here.fake!.ran("emulator", "-avd", "Pixel_9")).toHaveLength(1);
+      expect(await ask(here, "act", home, one)).toEqual({});
+    },
+  );
+
+  it(
+    "lets the machine that has a device decide who uses it, whichever way a linked one asks",
+    SLOW,
+    async () => {
+      const [here, studio] = await Promise.all([machine("here", false), machine("studio", true)]);
+      await link(here, studio, "full-access");
+      const there = { ...pixel, machine: "studio" };
+      const [one, two] = [agent("t1"), agent("t2")];
+      const relayed = (command: string, input: object, caller?: Caller) =>
+        here.run(
+          Effect.gen(function* () {
+            const client = yield* KernelClient.KernelClient;
+            return yield* client["command.invoke"]({
+              id: "machines.call",
+              input: { machine: "studio", command: `device.${command}`, input },
+              ...(caller === undefined ? {} : { caller }),
+            });
+          }).pipe(
+            Effect.map((answer) => (answer as { output: unknown }).output),
+            Effect.catch((error) => Effect.succeed(error.message)),
+          ),
+        );
+
+      expect(await ask(here, "list", {}, one)).toEqual({
+        devices: [
+          {
+            deviceId: "Pixel_9",
+            name: "Pixel 9",
+            platform: "android",
+            kind: "emulator",
+            state: "on",
+            machine: "studio",
+          },
+          {
+            deviceId: "Small_Phone",
+            name: "Small Phone",
+            platform: "android",
+            kind: "emulator",
+            state: "off",
+            machine: "studio",
+          },
+        ],
+        missing: [
+          { platform: "ios", needs: process.platform === "darwin" ? "Xcode" : "a Mac" },
+          { platform: "android", needs: "Android Studio" },
+        ],
+        unavailable: [],
+      });
+      expect(await ask(here, "open", there, one)).toEqual({});
+      expect(await ask(here, "act", { ...home, machine: "studio" }, one)).toEqual({});
+      expect(await ask(here, "act", { ...home, machine: "studio" }, two)).toBe(
+        "device.act failed: Open Pixel 9 with device.open first.",
+      );
+      expect(await relayed("act", home, two)).toContain("Open Pixel 9 with device.open first.");
+      expect(await relayed("open", pixel, two)).toContain("Another thread's agent is using");
+      expect(await ask(studio, "open", pixel, one)).toContain("Another thread's agent is using");
+      studio.fake!.picture = "wallpaper ".repeat(700_000);
+      const shot = (await ask(here, "screenshot", there, one)) as { path: string };
+      expect(NodeFS.readFileSync(shot.path, "utf8") === studio.fake!.picture).toBe(true);
+      expect(shot.path.startsWith(here.home)).toBe(true);
+
+      // The person at the linked window needs no claim, and holds the agent off by touching.
+      expect(await relayed("input", { ...pixel, events: [] })).toContain("isn't showing yet");
+      expect(await ask(here, "act", { ...home, machine: "studio" }, one)).toContain(
+        "The person is using Pixel 9.",
+      );
+      expect(await relayed("stop", pixel)).toEqual({});
+      expect(studio.fake!.devices.has("emulator-5554")).toBe(false);
+    },
+  );
+
+  it("starts and stops a Mac's simulators beside its emulators", SLOW, async () => {
+    const xcode = new FakeXcode();
+    xcodes.push(xcode);
+    const here = await machine("mac", true, xcode);
+    const states = async () => {
+      const { devices, missing } = (await ask(here, "list", {})) as {
+        devices: ReadonlyArray<{ name: string; platform: string; kind: string; state: string }>;
+        missing: ReadonlyArray<unknown>;
+      };
+      expect(missing).toEqual([]);
+      return devices.map(({ name, platform, kind, state }) => [name, platform, kind, state].join());
+    };
+    expect(await states()).toEqual([
+      "Pixel 9,android,emulator,on",
+      "Small Phone,android,emulator,off",
+      "iPhone 18 Pro,ios,simulator,on",
+      "iPad Air (iOS 27.0),ios,simulator,off",
+      "iPad Air (iOS 26.5),ios,simulator,off",
+    ]);
+    expect(await ask(here, "start", { deviceId: "B" })).toEqual({});
+    expect(await ask(here, "stop", { deviceId: "A" })).toEqual({});
+    expect((await states()).slice(2)).toEqual([
+      "iPad Air (iOS 27.0),ios,simulator,on",
+      "iPhone 18 Pro,ios,simulator,off",
+      "iPad Air (iOS 26.5),ios,simulator,off",
+    ]);
+
+    xcode.write("refuses", "You have not agreed to the Xcode license agreements.");
+    expect(await ask(here, "list", {})).toMatchObject({
+      devices: [{ name: "Pixel 9" }, { name: "Small Phone" }],
+      unavailable: [
+        { reason: "iOS Simulators: You have not agreed to the Xcode license agreements." },
+      ],
+    });
+    expect(await ask(here, "stop", pixel)).toEqual({});
+  });
+
+  it(
+    "says that a device on another machine needs full access, of the thread and of the link",
+    SLOW,
+    async () => {
+      const [here, studio] = await Promise.all([machine("here", false), machine("studio", true)]);
+      await link(here, studio, "auto-accept-edits");
+      const there = { ...pixel, machine: "studio" };
+      const thread =
+        "Using a device on another machine needs full access. Switch this thread to full access, or use a device on this machine.";
+      const limited =
+        "studio is linked with limited access. Link it again with full access to use its devices.";
+
+      expect(await ask(here, "open", there, agent("t1", "auto"))).toContain(thread);
+      expect(await ask(here, "open", there, agent("t1"))).toContain(limited);
+      expect(await ask(here, "list", {}, agent("t1", "auto"))).toMatchObject({
+        unavailable: [{ machine: "studio", reason: thread }],
+      });
+      expect(await ask(here, "list", {}, agent("t1"))).toMatchObject({
+        unavailable: [{ machine: "studio", reason: limited }],
+      });
+    },
+  );
+});

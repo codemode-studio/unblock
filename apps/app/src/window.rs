@@ -1079,6 +1079,11 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
                 extension_view!("extensions/views/change-card.js"),
             )
             .with("session.js", extension_view!("terminal/views/session.js"))
+            .with("device.js", extension_view!("device/views/device.js"))
+            .with(
+                "device-session.js",
+                extension_view!("device/views/session.js"),
+            )
             .with("browser.js", extension_view!("browser/views/browser.js"))
             .with(
                 "browser-session.js",

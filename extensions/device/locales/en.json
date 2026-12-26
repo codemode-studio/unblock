@@ -1,0 +1,5 @@
+{
+  "section.devices": "Devices",
+  "setting.openh264.label": "Show live device screens",
+  "setting.openh264.hint": "OpenH264 Video Codec provided by Cisco Systems, Inc."
+}
