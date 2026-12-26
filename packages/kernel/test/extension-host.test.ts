@@ -1452,6 +1452,7 @@ describe("ExtensionHost", () => {
     write(space(), "counter", "counter");
     write(space(), "notes", "v1");
     write(space(), "chooser", "setting");
+    backdate(space(), "chooser");
     const notes = Schema.decodeSync(ExtensionId)("notes");
 
     const result = await run(
