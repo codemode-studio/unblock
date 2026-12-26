@@ -54,36 +54,59 @@ jobs:
           PORT_SKIP_MISSING_CLONE: "0"
         run: vp run port verify
 
-  # Namespace's arm64 takes twice as long over the same test. On 16 vCPUs, tests starve each other's kernels.
-  # Bubblewrap makes namespaces of its own, which a runner allows only when it is privileged.
+  # GitHub's own arm64 runners are free for a public repository. They have 4 vCPUs, so the tests are cut finer.
+  # Bubblewrap makes namespaces of its own, which a Namespace runner allows only when it is privileged.
   linux:
-    name: Linux (${{ matrix.arch }}, ${{ matrix.suite.name }})
+    name: Linux (${{ matrix.arch }}, ${{ matrix.suite }})
     strategy:
       fail-fast: false
       matrix:
         arch: [x86_64, arm64]
-        suite:
-          - { name: cli 1, tests: "@unblock/cli#test --shard=1/4" }
-          - { name: cli 2, tests: "@unblock/cli#test --shard=2/4" }
-          - { name: cli 3, tests: "@unblock/cli#test --shard=3/4" }
-          - { name: cli 4, tests: "@unblock/cli#test --shard=4/4" }
-          - { name: packages, tests: "--filter !@unblock/cli --filter !@unblock/monorepo test" }
-    runs-on:
-      - nscloud-ubuntu-24.04-${{ matrix.arch == 'arm64' && 'arm64-32x64' || 'amd64-16x32' }}-with-features
-      - namespace-features:container.privileged=true
+        suite: [cli 1, cli 2, cli 3, cli 4, packages]
+        include:
+          - { arch: arm64, suite: cli 5 }
+          - { arch: arm64, suite: cli 6 }
+          - { arch: arm64, suite: cli 7 }
+          - { arch: arm64, suite: cli 8 }
+          - { arch: arm64, suite: cli 9 }
+          - { arch: arm64, suite: cli 10 }
+          - { arch: arm64, suite: cli 11 }
+          - { arch: arm64, suite: cli 12 }
+          - { arch: arm64, suite: cli 13 }
+          - { arch: arm64, suite: cli 14 }
+          - { arch: arm64, suite: cli 15 }
+          - { arch: arm64, suite: cli 16 }
+    runs-on: >-
+      ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm'
+      || fromJSON('["nscloud-ubuntu-24.04-amd64-16x32-with-features", "namespace-features:container.privileged=true"]') }}
+    timeout-minutes: 30
+    env:
+      CLI_SHARDS: ${{ matrix.arch == 'arm64' && 16 || 4 }}
+      UNBLOCK_TEST_WORKERS: ${{ matrix.arch == 'arm64' && 4 || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
         with:
-          task-cache: ${{ matrix.suite.name }}
+          task-cache: ${{ matrix.suite }}
       # Without it, the tests of Linux's own sandbox skip themselves.
       - name: Install bubblewrap
-        if: matrix.suite.name != 'packages'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+        if: matrix.suite != 'packages'
+        run: sudo apt-get install -y -qq bubblewrap || (sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap)
+      # Ubuntu's AppArmor stops bubblewrap from making a network namespace, and GitHub's image leaves that on.
+      - name: Allow bubblewrap
+        if: matrix.suite != 'packages' && matrix.arch == 'arm64'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Tests
-        run: vp run --cache --parallel --concurrency-limit 2 ${{ matrix.suite.tests }}
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          case "$SUITE" in
+            cli*) tests=(@unblock/cli#test "--shard=${SUITE#cli }/$CLI_SHARDS") ;;
+            *) tests=(--filter '!@unblock/cli' --filter '!@unblock/monorepo' test) ;;
+          esac
+          vp run --cache --parallel --concurrency-limit 2 "${tests[@]}"
       - name: Port-only tests
-        if: matrix.suite.name == 'packages'
+        if: matrix.suite == 'packages'
         env:
           PORT_TESTS_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |

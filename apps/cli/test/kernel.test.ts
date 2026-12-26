@@ -1988,6 +1988,7 @@ export default Extension.make({ activate: Effect.sync(() => count) });
       JSON.stringify({ name: "linked", version: "0.1.0" }),
     );
     const root = NodePath.join(extensions(), "linked");
+    NodeFS.mkdirSync(extensions(), { recursive: true });
     NodeFS.symlinkSync(source, root, "dir");
     const result = await run(
       Effect.gen(function* () {
