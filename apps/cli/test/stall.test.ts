@@ -242,7 +242,7 @@ export default Extension.make({
       expect(await invoke(home, "bad.ping")).toBe("v2");
       await stopKernel(home, third.exited);
     });
-  }, 30_000);
+  });
 
   it("attributes a spin inside a command handler via the inspector and disables the extension on next start", async () => {
     await withShortFolder(async (home) => {
@@ -288,7 +288,7 @@ export default Extension.make({
       expect(await invoke(home, "good.ping")).toBe("ok");
       await stopKernel(home, second.exited);
     });
-  }, 30_000);
+  });
 
   it("blames the extension on the blocked stack, not one whose activation is still pending", async () => {
     await withShortFolder(async (home) => {
@@ -356,7 +356,7 @@ export default Extension.make({
       });
       await stopKernel(home, second.exited);
     });
-  }, 30_000);
+  });
 
   it("does not kill a kernel when a command blocks well under the stall limit", async () => {
     await withShortFolder(async (home) => {
@@ -404,7 +404,7 @@ export default Extension.make({
       expect(after.pid).toBe(kernel.pid);
       await stopKernel(home, kernel.exited);
     });
-  }, 30_000);
+  });
 
   it("restarts without disabling any extension when nobody can be blamed", async () => {
     await withShortFolder(async (home) => {
@@ -461,5 +461,5 @@ export default Extension.make({
       const logText = NodeFS.readFileSync(second.log, "utf8");
       expect(logText).toContain("stopped after blocking for 1.8 seconds (an unknown source)");
     });
-  }, 30_000);
+  });
 });
