@@ -194,9 +194,10 @@ module.exports = function about(host) {
         const mcp = connected ? info?.mcp : null;
         const mcpStatus = mcp?.listening === undefined ? null : mcp.listening ? "Running" : "Down";
         const health = extensionHealth(extensionStates);
-        const track = page.entries.find(
-          ({ setting }) => setting.id === "settings.updateTrack",
-        )?.setting;
+        const entries = page.entries.filter(
+          ({ setting }) => setting.id !== "settings.updateTrack" || !update?.package,
+        );
+        const track = entries.find(({ setting }) => setting.id === "settings.updateTrack")?.setting;
         const details = [
           version,
           track && "Update track " + track.value,
@@ -234,7 +235,7 @@ module.exports = function about(host) {
             shown,
           ),
           update ? updateRow(update, pending, updateError, run) : null,
-          ...page.entries.map(({ setting }) => host.settingRow(setting)),
+          ...entries.map(({ setting }) => host.settingRow(setting)),
           col({ w: "full", pt: 16, shrink: false }, [
             heading("Health"),
             item(

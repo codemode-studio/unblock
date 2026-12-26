@@ -51,6 +51,7 @@ const SHIPPED = [
   "scripts/desktop.ts",
   "scripts/installed.ts",
   "scripts/package.json",
+  "scripts/packaged.ts",
   "scripts/release-tags.ts",
   "scripts/switch.ts",
   "tsconfig.base.json",

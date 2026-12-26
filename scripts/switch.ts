@@ -1,5 +1,6 @@
-import type { SpawnSyncReturns } from "node:child_process";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout } from "node:timers/promises";
@@ -24,6 +25,17 @@ export interface Failure {
 
 type Un = (...args: ReadonlyArray<string>) => Ran;
 
+/** The `un` of the copy in `tree`, on `home`. */
+export const unOf =
+  (tree: string, home: string): Un =>
+  (...args) =>
+    spawnSync(path.join(tree, "bin/un"), args, {
+      cwd: os.homedir(),
+      env: { ...process.env, UNBLOCK_HOME: home },
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+
 export interface Versions {
   readonly home: string;
   /** The space to start when no kernel runs on the home. */
@@ -32,8 +44,8 @@ export interface Versions {
   readonly un: Un;
   /** Puts the new version in use. */
   readonly point: () => void;
-  /** Puts the version before in use again, whether or not `point` finished. */
-  readonly back: () => void;
+  /** Puts the version before in use again, whether or not `point` finished. Left out when it is gone. */
+  readonly back?: () => void;
 }
 
 /** How a switch that went back ended. */
@@ -256,15 +268,16 @@ const switchAlone = async (
     const pid = started.get(spaces[index]!);
     if (status !== 0 && pid !== undefined) end(pid);
   }
-  const stuck = await problemIn(versions.back);
+  const { back } = versions;
+  const stuck = back && (await problemIn(back));
   const data = await problemIn(() =>
     withoutKernels(() => {
       if (copied !== undefined) restoreDatabases(home, spaces, copies, copied);
     }),
   );
-  const old = stuck ?? data ?? (await startAll());
+  const old = stuck ?? data ?? (back && (await startAll()));
   return {
-    recovered: stuck === undefined && data === undefined,
+    recovered: back !== undefined && stuck === undefined && data === undefined,
     reason: [
       problem,
       stuck && `The version before couldn’t be put back in use: ${stuck}`,

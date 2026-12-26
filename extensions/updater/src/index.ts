@@ -16,6 +16,15 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 const inThisCopy = (file: string) =>
   NodeURL.fileURLToPath(new URL(`../../../${file}`, import.meta.url));
+/** Held by pacman until every file of an upgrade is in place. */
+const PACMAN_LOCK = "/var/lib/pacman/db.lck";
+const readHere = (file: string) => {
+  try {
+    return NodeFS.readFileSync(inThisCopy(file), "utf8");
+  } catch {
+    return undefined;
+  }
+};
 const TRACK = "settings.updateTrack";
 
 const Track = Schema.Literals(["stable", "nightly"]);
@@ -33,6 +42,8 @@ const Failure = Schema.Struct({
   reason: Schema.String,
 });
 
+const Shipped = Schema.Struct({ version: Schema.String, commit: Schema.String });
+
 const Checked = Schema.Struct({
   track: Track,
   current: Schema.Struct({ version: Schema.NullOr(Schema.String), commit: Schema.String }),
@@ -48,6 +59,8 @@ const State = Schema.Struct({
   phase: Schema.Literals(["unsupported", "idle", "checking", "preparing", "ready", "restarting"]),
   track: Track,
   reason: Schema.optional(Schema.String),
+  /** The system package this copy came in, whose package manager updates it. */
+  package: Schema.optional(Schema.String),
   current: Schema.optional(Checked.fields.current),
   available: Schema.optional(Release),
   step: Schema.optional(Step),
@@ -59,7 +72,7 @@ type State = typeof State.Type;
 const Check = Command.make("updater.check", {
   title: "Check for updates",
   description:
-    "Looks for releases and answers the running version and the newest release on the update track.",
+    "Answers the running version and the newest release on the update track, or for a copy from a system package the version its package manager installed since.",
   access: "read",
   expose: ["palette", "cli"],
   input: Schema.Struct({}),
@@ -97,6 +110,11 @@ const Changes = Stream.make("updater.state", {
 
 const decodeChecked = Schema.decodeUnknownEffect(Schema.fromJsonString(Checked));
 const decodeStep = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ step: Step })));
+/** What this copy's files are now, which a package manager changes under a running kernel. */
+const shippedHere = () =>
+  Option.getOrUndefined(
+    Schema.decodeUnknownOption(Schema.fromJsonString(Shipped))(readHere("release.json")),
+  );
 const decodeTrack = Schema.decodeUnknownOption(Track);
 
 const refuse = (reason: string) => new Command.Failure({ reason });
@@ -104,9 +122,10 @@ const refuse = (reason: string) => new Command.Failure({ reason });
 const spaceOf = (directory: string | undefined) =>
   directory === undefined ? undefined : NodePath.basename(NodePath.dirname(directory));
 
-const settledFrom = ({ track, current, available, failed }: State): State => ({
-  phase: "idle",
+const settledFrom = ({ track, current, available, failed, package: owner }: State): State => ({
+  phase: owner === undefined ? "idle" : "ready",
   track,
+  ...(owner && { package: owner }),
   ...(current && { current }),
   ...(available && { available }),
   ...(failed && { failed }),
@@ -154,11 +173,16 @@ export default Extension.make({
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const scope = yield* Effect.scope;
     const space = spaceOf(extensions.sources.find(({ source }) => source === "space")?.directory);
-    const installed = process.env.UNBLOCK_INSTALL || undefined;
-    const checkout = process.env.UNBLOCK_STABLE_CHECKOUT || undefined;
-    const updated = installed
-      ? { script: "scripts/installed.ts", log: NodePath.join(installed, "update.log") }
-      : checkout && { script: "scripts/stable.ts", log: `${checkout}.update.log` };
+    const running = shippedHere();
+    const owner = readHere("packaged-as")?.trim() || undefined;
+    // Another copy's variables reach this one when its kernel starts in that copy's terminal.
+    const installed = (!owner && process.env.UNBLOCK_INSTALL) || undefined;
+    const checkout = (!owner && process.env.UNBLOCK_STABLE_CHECKOUT) || undefined;
+    const updated = owner
+      ? { script: "scripts/packaged.ts", log: NodePath.join(home, "logs", "update.log") }
+      : installed
+        ? { script: "scripts/installed.ts", log: NodePath.join(installed, "update.log") }
+        : checkout && { script: "scripts/stable.ts", log: `${checkout}.update.log` };
     const env = {
       UNBLOCK_HOME: home,
       ...(installed ? { UNBLOCK_INSTALL: installed } : { UNBLOCK_STABLE_DIR: checkout ?? "" }),
@@ -170,13 +194,17 @@ export default Extension.make({
     ).pipe(Effect.orElseSucceed((): Track => "stable"));
 
     const state = yield* SubscriptionRef.make<State>(
-      !updated
+      owner || !updated
         ? {
             phase: "unsupported",
             track: yield* track,
-            reason: NodeFS.existsSync(inThisCopy("release.json"))
-              ? "This copy came from a package manager, which updates it."
-              : "This kernel didn’t start from the stable checkout, so it can’t update itself. `vp run stable start` starts one that can.",
+            ...(owner && { package: owner }),
+            ...(running && { current: running }),
+            reason: owner
+              ? `Installed as the package ${owner}, which your package manager or AUR helper updates.`
+              : running
+                ? "This copy came from a package manager, which updates it."
+                : "This kernel didn’t start from the stable checkout, so it can’t update itself. `vp run stable start` starts one that can.",
           }
         : { phase: "idle", track: yield* track },
     );
@@ -247,7 +275,20 @@ export default Extension.make({
       );
     });
 
-    const check = Effect.when(busy.withPermit(Effect.when(checkNow, settled)), settled);
+    const asPackaged = yield* SubscriptionRef.get(state);
+    /** Offers the restart once the package manager has put another version in place. */
+    const lookHere = SubscriptionRef.update(state, (now): State => {
+      const found = NodeFS.existsSync(PACMAN_LOCK) ? undefined : shippedHere();
+      const known = now.available ?? running;
+      if (!found || now.phase === "restarting" || found.version === known?.version) return now;
+      if (found.version === running?.version) return asPackaged;
+      const available = { ...found, tag: `v${found.version}` };
+      return settledFrom({ ...asPackaged, available });
+    });
+
+    const check = owner
+      ? lookHere
+      : Effect.when(busy.withPermit(Effect.when(checkNow, settled)), settled);
 
     const prepare = Effect.gen(function* () {
       const chosen = yield* track;
@@ -304,7 +345,11 @@ export default Extension.make({
           if (current.phase !== "ready") {
             return yield* refuse("No update is ready. Download one first.");
           }
+          if (owner && NodeFS.existsSync(PACMAN_LOCK)) {
+            return yield* refuse("pacman is still running. Restart when it is done.");
+          }
           const logPath = updated ? updated.log : "";
+          NodeFS.mkdirSync(NodePath.dirname(logPath), { recursive: true });
           const log = NodeFS.openSync(logPath, "a", 0o600);
           const offset = NodeFS.fstatSync(log).size;
           let helper: NodeChildProcess.ChildProcess;
@@ -346,7 +391,11 @@ export default Extension.make({
     );
 
     if (!updated) return;
-    yield* Effect.forkIn(Effect.repeat(check, Schedule.spaced("6 hours")), scope);
+    yield* Effect.forkIn(
+      Effect.repeat(check, Schedule.spaced(owner ? "1 minute" : "6 hours")),
+      scope,
+    );
+    if (owner) return;
     yield* Effect.forkIn(
       EffectStream.unwrap(Setting.changes()).pipe(
         EffectStream.filter(({ item }) =>

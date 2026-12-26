@@ -14,11 +14,11 @@ import { compare, format, newest, parse, releases, type Track } from "./release-
 import {
   type Failure,
   holding,
-  type Ran,
   reasonOf,
   runningSpaces,
   SwitchRefused,
   switchVersion,
+  unOf,
   type WentBack,
 } from "./switch.ts";
 
@@ -141,15 +141,7 @@ const keepOnly = (...versions: ReadonlyArray<string | undefined>) => {
   }
 };
 
-const unIn =
-  (tree: string) =>
-  (...args: ReadonlyArray<string>): Ran =>
-    spawnSync(path.join(tree, "bin/un"), args, {
-      cwd: os.homedir(),
-      env: { ...process.env, UNBLOCK_HOME: HOME },
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+const unIn = (tree: string) => unOf(tree, HOME);
 
 const alone = <A>(body: () => A | Promise<A>) =>
   holding(

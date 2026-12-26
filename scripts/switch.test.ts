@@ -106,6 +106,21 @@ it("puts every running space’s data back, and removes what only the new versio
   expect(fs.existsSync(path.join(home, "before-update"))).toBe(false);
 });
 
+it("keeps the old data for a downgrade when the version before is gone", async () => {
+  const { write, notes, running, versions, home } = world((_version, space) => {
+    write(space, "data.db", "new");
+    return { status: 1, stderr: "broken" };
+  });
+  write("one", "data.db", "old");
+  running.set("one", "old");
+  const { back: _gone, ...packaged } = versions;
+
+  expect(await switchVersion(packaged)).toEqual({ reason: "broken", recovered: false });
+  expect(running.size).toBe(0);
+  expect(notes("one", "data.db")).toEqual(["old"]);
+  expect(fs.existsSync(path.join(home, "before-update"))).toBe(false);
+});
+
 it("lets nobody open a space while versions change", async () => {
   const seen: Array<unknown> = [];
   const { write, running, versions, home } = world(() => {

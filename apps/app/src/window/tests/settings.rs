@@ -2008,7 +2008,13 @@ fn about_says_why_an_update_cannot_be_installed() {
     deliver(
         &mut rt,
         preferences["id"].as_str().unwrap(),
-        json!({"_tag":"Snapshot","settings":[],"pages":[
+        json!({"_tag":"Snapshot","settings":[{
+            "id":"settings.updateTrack","extensionId":"settings","title":"Update track",
+            "value":"stable","default":"stable","layer":"default",
+            "ui":{"page":"about","control":"segmented","options":[
+                {"value":"stable","label":"Stable"},{"value":"nightly","label":"Nightly"}
+            ]}
+        }],"pages":[
             {"id":"general","extensionId":"settings","title":"General","icon":"settings","order":10},
             {"id":"about","extensionId":"settings","title":"About","view":"settings.about","icon":"info"}
         ],"sections":[]}),
@@ -2048,6 +2054,19 @@ fn about_says_why_an_update_cannot_be_installed() {
         "a line with no color of its own takes its style's"
     );
     assert!(rt.find("about-update").is_none());
+    assert!(shows(&rt, "Update track"));
+    deliver(
+        &mut rt,
+        &updates,
+        json!({
+            "phase":"unsupported","track":"stable","package":"unblock-nightly-bin",
+            "reason":"Installed as the package unblock-nightly-bin.",
+            "current":{"version":"0.1.0-nightly.1","commit":"7d0842275e05b5e3"}
+        }),
+    );
+    assert!(shows(&rt, "Installed as the package unblock-nightly-bin."));
+    assert!(shows(&rt, "0.1.0-nightly.1"));
+    assert!(!shows(&rt, "Update track"), "a package has no track to choose");
     deliver(
         &mut rt,
         &updates,

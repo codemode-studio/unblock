@@ -3,6 +3,10 @@
 here=$(dirname "$(readlink -f "$0")")
 tree=$(dirname "$here")
 root=$(dirname "$(dirname "$tree")")
+if [ "${1:-}" = uninstall ] && [ -f "$tree/packaged-as" ]; then
+  echo "This is the package $(cat "$tree/packaged-as"). Remove it with your package manager. Your data stays." >&2
+  exit 1
+fi
 if [ -L "$root/current" ] && [ -d "$root/versions" ]; then
   export UNBLOCK_INSTALL="$root"
   if [ "${1:-}" = uninstall ]; then exec "$here/node" "$tree/scripts/installed.ts" uninstall; fi

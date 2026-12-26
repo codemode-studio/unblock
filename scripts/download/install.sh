@@ -33,6 +33,12 @@ main() {
     fail "it needs glibc $OLDEST_GLIBC or later, and this system has $glibc."
   for tool in git tar gzip sha256sum; do has "$tool" || fail "it needs $tool. Install it with your package manager, then run this again."; done
 
+  if [ -f /usr/lib/unblock/packaged-as ]; then
+    package=$(cat /usr/lib/unblock/packaged-as)
+    [ -n "${1:-}" ] || fail "the package $package is already installed, and this copy would hide it. Update that one with your package manager, or remove it and run this again."
+    echo "This copy hides the package $package until you run \`un uninstall\`."
+  fi
+
   mkdir -p "$ROOT"
   staging=$(mktemp -d "$ROOT/.installing-XXXXXX")
   trap 'rm -rf "$staging"' EXIT
