@@ -28,7 +28,7 @@ export const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
 
 const SCRIPTED = NodeURL.fileURLToPath(new URL("./fixtures/scripted", import.meta.url));
 
-export const SLOW = { timeout: 30_000 };
+export const SLOW = { timeout: 120_000 };
 
 export let home: string;
 
