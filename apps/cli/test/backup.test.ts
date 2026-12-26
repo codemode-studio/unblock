@@ -127,7 +127,7 @@ it("recovers a stopped space, including SQLite WAL commits, bot notes, threads a
   } finally {
     await kernel.stop();
   }
-}, 60_000);
+});
 
 it.each([true, false])(
   "keeps user settings and moves restored routines with automations initially enabled = %s",
@@ -226,7 +226,6 @@ it.each([true, false])(
       await source.stop();
     }
   },
-  60_000,
 );
 
 it("rejects thread shells, symlinks and damaged backups without publishing partial files", async () => {
@@ -267,7 +266,7 @@ it("rejects thread shells, symlinks and damaged backups without publishing parti
   } finally {
     await kernel.stop();
   }
-}, 60_000);
+});
 
 it("checkpoints workflows.sqlite WAL without copying -shm and rejects corrupt workflows.sqlite", async () => {
   const kernel = await start("backup-workflows-");
@@ -332,7 +331,7 @@ it("checkpoints workflows.sqlite WAL without copying -shm and rejects corrupt wo
   } finally {
     await kernel.stop();
   }
-}, 60_000);
+});
 
 it("rejects absent spaces, unexpected lock files and missing backup payloads without leaving ghost locks", async () => {
   const kernel = await start("backup-safety-");
@@ -390,4 +389,4 @@ it("rejects absent spaces, unexpected lock files and missing backup payloads wit
   } finally {
     await kernel.stop();
   }
-}, 60_000);
+});
