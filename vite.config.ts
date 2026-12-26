@@ -233,6 +233,7 @@ export default defineConfig({
       // made the other packages' test tasks miss `vp run`'s cache.
       NODE_COMPILE_CACHE: COMPILE_CACHE,
     },
+    runner: path.join(import.meta.dirname, "scripts/test-shard.ts"),
     setupFiles: TEST_SETUP_FILES.map((file) => path.join(import.meta.dirname, file)),
     include: PORT_TESTS ? PORT_ONLY : ["**/*.{test,spec,story}.?(c|m)[jt]s?(x)"],
     exclude: [
