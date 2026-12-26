@@ -9,7 +9,8 @@ import { parseArgs } from "node:util";
 import type { Bundle } from "sigstore";
 
 import { attestedDigest, type Trust } from "./attested.ts";
-import { addToLauncher, APP_ID, openSwitchedWindow, notify } from "./desktop.ts";
+import { copiesOf } from "./copies.ts";
+import { addToLauncher, APP_ID, notify, openSwitchedWindow, registerApp } from "./desktop.ts";
 import { compare, format, newest, parse, releases, type Track } from "./release-tags.ts";
 import {
   type Failure,
@@ -25,12 +26,17 @@ import {
 /** The copy this script came in. */
 const TREE = path.join(import.meta.dirname, "..");
 const DATA = process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share");
-const ROOT = path.resolve(process.env.UNBLOCK_INSTALL || path.join(DATA, "unblock", "app"));
+const COPIES = copiesOf(TREE);
+const ROOT = COPIES.root;
+/** On macOS the person puts the app in place, where on Linux the install script does. */
+const APP = COPIES.window.app;
 const HOME = path.resolve(process.env.UNBLOCK_HOME || path.join(os.homedir(), ".un"));
-const CURRENT = path.join(ROOT, "current");
+const CURRENT = COPIES.current;
 const VERSIONS = path.join(ROOT, "versions");
 const PREPARED = path.join(ROOT, "prepared.json");
 const REPORT = path.join(ROOT, "update.json");
+/** Which app last settled in on macOS. un.sh compares it before each start. */
+const SETTLED = path.join(ROOT, "app");
 /** Beside the folder it guards, which uninstalling removes. */
 const LOCK = `${ROOT}.lock`;
 /** What nobody finished is swept once it is this old, when no install can still be using it. */
@@ -51,7 +57,8 @@ const THREAD_VARIABLES = [
 ];
 
 const USAGE = `Usage: installed.ts <command>
-  install <folder>                       put an unpacked download in use for this user
+  install <folder>                       put an unpacked download in use for this user, on Linux
+  settle                                 make this app's command and links reachable, on macOS
   uninstall                              remove Unblock and keep ~/.un
   check [--track stable|nightly]         print the newest release on the track
   prepare [--track stable|nightly]       download, check and unpack it beside the version in use
@@ -102,18 +109,16 @@ const folderOf = (version: string) => {
   return path.join(VERSIONS, version);
 };
 
-const isWhole = (version: string) => fs.existsSync(path.join(folderOf(version), "release.json"));
-
-const inUse = () => {
-  const link = fs.lstatSync(CURRENT, { throwIfNoEntry: false });
-  return link?.isSymbolicLink() ? path.basename(fs.readlinkSync(CURRENT)) : undefined;
+const isWhole = (version: string) => {
+  releaseOf(version);
+  return fs.existsSync(path.join(COPIES.treeOf(version), "release.json"));
 };
 
-const pointAt = (version: string) => {
-  const next = `${CURRENT}.${process.pid}`;
-  fs.rmSync(next, { force: true });
-  fs.symlinkSync(path.join("versions", version), next);
-  fs.renameSync(next, CURRENT);
+const inUse = () => readJson<Release>(path.join(CURRENT, "release.json"))?.version;
+
+const keep = (tree: string, version: string) => {
+  discard(folderOf(version));
+  COPIES.keep(tree, version);
 };
 
 /** Removes a version, out of the way first so a half-deleted one never looks whole. */
@@ -156,7 +161,17 @@ const alone = <A>(body: () => A | Promise<A>) =>
 
 const isOurs = (command: string) => {
   const info = fs.lstatSync(command, { throwIfNoEntry: false });
-  return info?.isSymbolicLink() === true && fs.readlinkSync(command).startsWith(`${CURRENT}/`);
+  if (info?.isSymbolicLink() !== true) return false;
+  const target = fs.readlinkSync(command);
+  return APP === undefined
+    ? target.startsWith(`${CURRENT}/`)
+    : target.endsWith("/Unblock.app/Contents/MacOS/un");
+};
+
+const link = (command: string, target: string) => {
+  fs.mkdirSync(path.dirname(command), { recursive: true });
+  fs.rmSync(command, { force: true });
+  fs.symlinkSync(target, command);
 };
 
 const LIBRARIES = ["libxkbcommon.so.0", "libfontconfig.so.1", "libvulkan.so.1"];
@@ -175,6 +190,18 @@ const missingLibraries = () => {
   ];
 };
 
+/** What the install script does on Linux and dragging an app doesn't. Someone else's `un` stays. */
+const settle = () => {
+  if (APP === undefined || COPIES.stuck() !== undefined) return;
+  for (const command of COMMANDS) {
+    if (fs.lstatSync(command, { throwIfNoEntry: false }) === undefined || isOurs(command)) {
+      link(command, path.join(APP, "Contents/MacOS/un"));
+    }
+  }
+  registerApp(APP);
+  fs.writeFileSync(SETTLED, APP);
+};
+
 const install = (tree: string) => {
   const { version } = releaseIn(tree);
   const folder = folderOf(version);
@@ -186,10 +213,7 @@ const install = (tree: string) => {
     }
   }
   fs.mkdirSync(VERSIONS, { recursive: true });
-  if (!isWhole(version)) {
-    discard(folder);
-    fs.renameSync(tree, folder);
-  }
+  if (!isWhole(version)) keep(tree, version);
   const before = inUse();
   const running = [...runningSpaces(HOME, unIn(folder)).keys()];
   if (before !== undefined && running.length > 0) {
@@ -201,15 +225,11 @@ const install = (tree: string) => {
       `Unblock is running, and this needs it stopped. Close its window, then run:\n${stops.join("\n")}\nand this again.`,
     );
   }
-  pointAt(version);
+  COPIES.use(version);
   if (before !== undefined && before !== version) keepOnly(before, version);
   fs.rmSync(PREPARED, { force: true });
 
-  fs.mkdirSync(BIN, { recursive: true });
-  for (const command of COMMANDS) {
-    fs.rmSync(command, { force: true });
-    fs.symlinkSync(path.join(CURRENT, "bin/un"), command);
-  }
+  for (const command of COMMANDS) link(command, path.join(CURRENT, "bin/un"));
   addToLauncher(ENTRY, path.join(CURRENT, "bin/unblock"), path.join(CURRENT, "icon.png"));
   console.log(`Installed Unblock ${version}. Open it from your app launcher.`);
   if (running.length > 0) {
@@ -236,12 +256,23 @@ const uninstall = () => {
       throw new InstallError(`Nothing was removed: ${reasonOf(stopped)}`);
     }
   }
+  if (APP !== undefined) {
+    const away = `${APP}.removing-${process.pid}`;
+    try {
+      fs.renameSync(APP, away);
+    } catch {
+      throw new InstallError(
+        `Nothing was removed: this account can’t change ${path.dirname(APP)}. Drag Unblock from there to the Trash.`,
+      );
+    }
+    fs.rmSync(away, { recursive: true, force: true });
+  }
   for (const command of COMMANDS) if (isOurs(command)) fs.rmSync(command);
   if (fs.existsSync(ENTRY) && fs.readFileSync(ENTRY, "utf8").includes(`${CURRENT}/`)) {
     fs.rmSync(ENTRY);
   }
   const removed = `${ROOT}.removing-${process.pid}`;
-  fs.renameSync(ROOT, removed);
+  if (fs.existsSync(ROOT)) fs.renameSync(ROOT, removed);
   fs.rmSync(removed, { recursive: true, force: true });
   console.log(`Removed Unblock. Your threads, spaces and settings are still in ${HOME}.`);
 };
@@ -286,16 +317,24 @@ interface Published {
   readonly tag_name: string;
   readonly target_commitish: string;
   readonly draft: boolean;
+  readonly assets: ReadonlyArray<{ readonly name: string }>;
 }
 
-/** The newest release on the track that GitHub lists; stable ones have an address of their own, past any number of nightlies. */
+const fileOf = (version: string) => `unblock-${version}-${TARGET}${COPIES.ending}`;
+
+/**
+ * The newest release on the track with a file for this system: one can go out without the macOS
+ * app. Stable ones have an address of their own, past any number of nightlies.
+ */
 const latest = async (track: Track, { api }: Release["updates"]) => {
   const answer =
     track === "stable"
       ? [await json(`${api}/releases/latest`)]
       : await json(`${api}/releases?per_page=100`);
   const published = (answer as ReadonlyArray<Published | undefined>).flatMap((release) =>
-    release === undefined || release.draft
+    release === undefined ||
+    release.draft ||
+    !release.assets.some(({ name }) => name === fileOf(release.tag_name.slice(1)))
       ? []
       : [{ tag: release.tag_name, commit: release.target_commitish }],
   );
@@ -308,6 +347,8 @@ const preparedVersion = (from: string) => {
 };
 
 const check = async (track: Track) => {
+  const stuck = COPIES.stuck();
+  if (stuck !== undefined) throw new InstallError(stuck);
   const { version, commit, updates } = releaseIn(TREE);
   const current = { version, commit };
   const ready = preparedVersion(version);
@@ -319,7 +360,7 @@ const check = async (track: Track) => {
     const available = {
       version: ready,
       tag: `v${ready}`,
-      commit: releaseIn(folderOf(ready)).commit,
+      commit: releaseIn(COPIES.treeOf(ready)).commit,
     };
     return { track, current, available, prepared: true, error: error.message };
   }
@@ -385,7 +426,7 @@ const unpack = async (track: Track, staging: string) => {
   }
   if (state.prepared) return state;
   const { updates } = releaseIn(TREE);
-  const name = `unblock-${available.version}-${TARGET}.tar.gz`;
+  const name = fileOf(available.version);
   const files = `${updates.files}/${available.tag}`;
   step("download");
   const bundle = (await json(`${files}/${PROVENANCE}`)) as Bundle | undefined;
@@ -410,12 +451,14 @@ const unpack = async (track: Track, staging: string) => {
     throw new InstallError("The download isn’t the file Unblock built, so it was deleted.");
   }
   step("unpack");
-  const tree = path.join(staging, "tree");
-  fs.mkdirSync(tree);
-  const unpacked = spawnSync("tar", ["-xzf", archive, "-C", tree, "--strip-components=1"], {
-    encoding: "utf8",
-  });
-  if (unpacked.status !== 0) throw new InstallError(`Couldn’t unpack it: ${reasonOf(unpacked)}`);
+  let tree: string;
+  try {
+    tree = COPIES.unpack(archive, staging);
+  } catch (error) {
+    throw new InstallError(
+      `Couldn’t unpack it: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
   if (releaseIn(tree).version !== available.version) {
     throw new InstallError(
       `The download says it is ${releaseIn(tree).version}, so it was deleted.`,
@@ -425,9 +468,7 @@ const unpack = async (track: Track, staging: string) => {
   if (runs.status !== 0) {
     throw new InstallError(`${available.version} doesn’t run on this system: ${reasonOf(runs)}`);
   }
-  const folder = folderOf(available.version);
-  discard(folder);
-  fs.renameSync(tree, folder);
+  keep(tree, available.version);
   writeJson(PREPARED, { version: available.version, from: current.version });
   return { ...state, prepared: true };
 };
@@ -448,9 +489,9 @@ const switchTo = async (opening: boolean, space: string | undefined) => {
   if (version === undefined) {
     throw new InstallError("No update is ready. Download one first.");
   }
-  const { commit } = releaseIn(folderOf(version));
+  const { commit } = releaseIn(COPIES.treeOf(version));
   const window = {
-    binary: path.join(CURRENT, "bin/unblock"),
+    ...COPIES.window,
     home: HOME,
     log: path.join(HOME, "logs", "desktop.log"),
   };
@@ -460,8 +501,8 @@ const switchTo = async (opening: boolean, space: string | undefined) => {
       home: HOME,
       space,
       un: unIn(CURRENT),
-      point: () => pointAt(version),
-      back: () => pointAt(from),
+      point: () => COPIES.use(version),
+      back: () => COPIES.use(from),
     });
   } catch (error) {
     if (opening) await openSwitchedWindow(window, space);
@@ -505,11 +546,15 @@ const main = () => {
     case "install":
       fs.mkdirSync(ROOT, { recursive: true });
       return alone(() => install(path.resolve(positionals[0] ?? "")));
+    case "settle":
+      fs.mkdirSync(ROOT, { recursive: true });
+      return alone(settle);
     case "uninstall":
       return alone(uninstall).then(removeLock);
     case "check":
       return check(trackOf(values.track)).then((state) => console.log(JSON.stringify(state)));
     case "prepare":
+      fs.mkdirSync(ROOT, { recursive: true });
       return alone(() => prepare(trackOf(values.track)));
     case "switch":
       return alone(() => switchTo(values.window === true, values.space));

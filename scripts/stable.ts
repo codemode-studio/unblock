@@ -4,7 +4,15 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { parseArgs } from "node:util";
 
-import { APP_ID, addToLauncher, notify, openSwitchedWindow, openWindow } from "./desktop.ts";
+import {
+  APP_ID,
+  addToLauncher,
+  notify,
+  openSwitchedWindow,
+  openWindow,
+  registerApp,
+} from "./desktop.ts";
+import { compileIcon, infoPlist } from "./mac-app.ts";
 import { format, newest, releases, type Track, versionOf } from "./release-tags.ts";
 import {
   type Failure,
@@ -226,34 +234,6 @@ const buildCheckout = (checkout: string, step: (name: string) => void = () => {}
   return commit;
 };
 
-const PLIST = `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleExecutable</key><string>unblock</string>
-  <key>CFBundleIconFile</key><string>classic</string>
-  <key>CFBundleIconName</key><string>classic</string>
-  <key>CFBundleIdentifier</key><string>studio.codemode.unblock</string>
-  <key>CFBundleName</key><string>Unblock</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleURLTypes</key>
-  <array>
-    <dict>
-      <key>CFBundleURLName</key><string>studio.codemode.unblock</string>
-      <key>CFBundleURLSchemes</key><array><string>unblock</string></array>
-    </dict>
-  </array>
-  <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
-  <key>NSHighResolutionCapable</key><true/>
-  <key>NSLocalNetworkUsageDescription</key><string>Unblock finds and connects to your other computers on this network.</string>
-  <key>NSPrincipalClass</key><string>NSApplication</string>
-</dict>
-</plist>
-`;
-
-const LSREGISTER =
-  "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
-
 const SIGNER = "Developer ID Application: DS Technologies LLC (YNNZS92R87)";
 
 const signer = () =>
@@ -278,37 +258,8 @@ const assembleApp = (checkout: string) => {
     );
     fs.chmodSync(path.join(contents, "MacOS/unblock"), 0o755);
     fs.writeFileSync(path.join(contents, "MacOS/un"), launcher(), { mode: 0o755 });
-    fs.writeFileSync(path.join(contents, "Info.plist"), PLIST);
-    const icon = path.join(checkout, "assets/app-icons");
-    const compiled = spawnSync(
-      "xcrun",
-      [
-        "actool",
-        path.join(icon, "classic.icon"),
-        "--compile",
-        resources,
-        "--app-icon",
-        "classic",
-        "--output-partial-info-plist",
-        path.join(next, "icon.plist"),
-        "--platform",
-        "macosx",
-        "--minimum-deployment-target",
-        "12.0",
-      ],
-      { stdio: "ignore" },
-    );
-    fs.rmSync(path.join(next, "icon.plist"), { force: true });
-    if (compiled.status !== 0 || !fs.existsSync(path.join(resources, "classic.icns"))) {
-      build(checkout, "sips", [
-        "-s",
-        "format",
-        "icns",
-        path.join(icon, "unblock-1024.png"),
-        "--out",
-        path.join(resources, "classic.icns"),
-      ]);
-    }
+    fs.writeFileSync(path.join(contents, "Info.plist"), infoPlist());
+    compileIcon(path.join(checkout, "assets/app-icons"), resources);
     const identity = signer();
     for (const signed of [path.join(contents, "MacOS/un"), next]) {
       build(checkout, "codesign", ["--force", "--timestamp=none", "--sign", identity, signed]);
@@ -326,7 +277,7 @@ const placeApp = () => {
   if (APP === undefined || !fs.existsSync(APP.next)) return;
   fs.rmSync(APP.path, { recursive: true, force: true });
   fs.renameSync(APP.next, APP.path);
-  spawnSync(LSREGISTER, ["-f", APP.path], { stdio: "ignore" });
+  registerApp(APP.path);
 };
 
 const subjectOf = (commit: string) => git(REPO, "log", "-1", "--format=%s", commit);

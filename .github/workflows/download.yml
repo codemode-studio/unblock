@@ -8,6 +8,7 @@ on:
     paths: &paths
       - .github/workflows/download.yml
       - scripts/download/**
+      - scripts/copies.ts
       - scripts/installed.ts
       - scripts/switch.ts
       - scripts/attested.ts
@@ -24,6 +25,11 @@ on:
       tag:
         required: true
         type: string
+    outputs:
+      x64:
+        value: ${{ jobs.build.outputs.x64 }}
+      arm64:
+        value: ${{ jobs.build.outputs.arm64 }}
 
 permissions:
   contents: read
@@ -53,6 +59,9 @@ jobs:
             systems: docker.io/library/ubuntu:20.04 docker.io/library/ubuntu:22.04
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
+    outputs:
+      x64: ${{ steps.built.outputs.x64 }}
+      arm64: ${{ steps.built.outputs.arm64 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -87,6 +96,13 @@ jobs:
         env:
           TAG: ${{ inputs.tag }}
         run: node scripts/download/build.ts ${TAG:+--version "${TAG#v}"} --out out
+      # Later jobs take only files with these hashes, since every job of a run can add artifacts to it.
+      - name: Say what was built
+        id: built
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          { echo "$ARCH<<END"; (cd out && sha256sum -- *); echo END; } >>"$GITHUB_OUTPUT"
       - name: Use it on clean systems
         env:
           SYSTEMS: ${{ matrix.systems }}

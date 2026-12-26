@@ -1,0 +1,161 @@
+name: Download for macOS
+
+# Builds the macOS app, signs it for the runner alone and lives through an install of it. It holds no
+# keys and publishes nothing: release.yml calls it, then signs what it built in a job of its own.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - .github/workflows/download-mac.yml
+      - scripts/download/**
+      - scripts/copies.ts
+      - scripts/installed.ts
+      - scripts/switch.ts
+      - scripts/attested.ts
+      - scripts/desktop.ts
+      - scripts/mac-app.ts
+      - scripts/package.json
+      - apps/app/Cargo.lock
+      - pnpm-lock.yaml
+  pull_request:
+    paths: *paths
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+    outputs:
+      x64:
+        value: ${{ jobs.build.outputs.x64 }}
+      arm64:
+        value: ${{ jobs.build.outputs.arm64 }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: download-mac-${{ inputs.tag || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-26
+          - arch: x64
+            runner: macos-26-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 100
+    outputs:
+      x64: ${{ steps.built.outputs.x64 }}
+      arm64: ${{ steps.built.outputs.arm64 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: package.json
+      - name: Refuse a tag that isn't on main
+        if: inputs.tag != ''
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/$TAG^{commit}")"
+          git merge-base --is-ancestor HEAD origin/main
+      # A release compiles from nothing, so what an earlier run left can't end up in it.
+      - name: Restore cargo cache
+        if: inputs.tag == ''
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .scratch/download/target
+          key: download-mac-${{ matrix.arch }}-${{ hashFiles('apps/app/Cargo.lock', 'apps/app/rust-toolchain.toml') }}
+      - name: Build
+        env:
+          TAG: ${{ inputs.tag }}
+        run: node scripts/download/build.ts ${TAG:+--version "${TAG#v}"} --out out
+      # Later jobs take only files with these hashes, since every job of a run can add artifacts to it.
+      - name: Say what was built
+        id: built
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          { echo "$ARCH<<END"; (cd out && shasum -a 256 -- *); echo END; } >>"$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: inputs.tag != ''
+        with:
+          name: mac-unsigned-${{ matrix.arch }}
+          path: out
+          if-no-files-found: error
+          retention-days: 3
+      - name: Pack it with this runner's own signature
+        run: |
+          mkdir -p unpacked
+          tar -xzf out/unblock-*.app.tar.gz -C unpacked
+          scripts/download/package-mac.sh unpacked/Unblock.app "$PWD/trial/Unblock.dmg"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: inputs.tag == ''
+        with:
+          name: mac-trial-${{ matrix.arch }}
+          path: trial
+          if-no-files-found: error
+          retention-days: 1
+      # Here and not in a job of its own, since GitHub often has no second arm64 Mac free.
+      - name: Install what the trial signs releases with
+        run: .scratch/download/node/package/pnpm install --frozen-lockfile --ignore-scripts --filter ./scripts
+      - name: Live through an install
+        run: node scripts/download/try-mac.ts trial/Unblock.dmg shots
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: mac-shots-${{ matrix.arch }}-${{ matrix.runner }}
+          path: shots
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # On Macs that built nothing, with the oldest macOS GitHub has.
+  use:
+    name: ${{ matrix.arch }} on ${{ matrix.runner }}
+    needs: build
+    if: ${{ !cancelled() && inputs.tag == '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: package.json
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: mac-trial-${{ matrix.arch }}
+          path: trial
+      - name: Install what the trial signs releases with
+        run: npx --yes "$(node -p 'require("./package.json").packageManager.split("+")[0]')" install --frozen-lockfile --ignore-scripts --filter ./scripts
+      - name: Live through an install
+        run: node scripts/download/try-mac.ts trial/Unblock.dmg shots
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: mac-shots-${{ matrix.arch }}-${{ matrix.runner }}
+          path: shots
+          if-no-files-found: ignore
+          retention-days: 7

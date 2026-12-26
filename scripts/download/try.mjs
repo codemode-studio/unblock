@@ -1,4 +1,5 @@
-// Uses an installed Unblock on a system without developer tools, on the Node it brought. try.sh runs it.
+// Uses an installed Unblock on a system without developer tools, on the Node it brought. try.sh runs
+// it on Linux and try-mac.ts on macOS.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
@@ -7,7 +8,13 @@ import * as path from "node:path";
 import { setTimeout } from "node:timers/promises";
 
 const home = os.homedir();
-const un = path.join(home, ".local/bin/un");
+const mac = process.platform === "darwin";
+const app = "/Applications/Unblock.app";
+const installed = mac
+  ? path.join(home, "Library/Application Support/Unblock")
+  : path.join(home, ".local/share/unblock");
+const tree = mac ? path.join(app, "Contents/Resources/app") : path.join(installed, "app/current");
+const un = mac ? path.join(app, "Contents/MacOS/un") : path.join(home, ".local/bin/un");
 const agents = path.join(home, "agents");
 fs.mkdirSync(agents);
 fs.writeFileSync(
@@ -23,7 +30,7 @@ esac
 );
 const env = {
   ...process.env,
-  XDG_RUNTIME_DIR: fs.mkdtempSync(path.join(os.tmpdir(), "run-")),
+  ...(mac ? {} : { XDG_RUNTIME_DIR: fs.mkdtempSync(path.join(os.tmpdir(), "run-")) }),
   PATH: `${agents}:${process.env.PATH}`,
 };
 const call = (args, more = {}) => {
@@ -43,7 +50,8 @@ const until = async (what, probe) => {
 const claude = () => run("agent-claude.refresh");
 const passed = (what) => console.log("PASS", what);
 
-for (const tool of ["node", "npm", "cargo", "cc"]) {
+// macOS has a cc of its own that offers to install one.
+for (const tool of ["node", "npm", "cargo", ...(mac ? [] : ["cc"])]) {
   assert.notEqual(spawnSync("sh", ["-c", `command -v ${tool}`]).status, 0, `${tool} is here`);
 }
 
@@ -55,6 +63,13 @@ assert.deepEqual(extensions.failed, []);
 assert.ok(extensions.active.length > 25);
 assert.ok(run("themes.list").length > 0);
 passed(`Unblock ${version} started with every built-in`);
+
+if (!mac) {
+  const entry = path.join(home, ".local/share/applications/studio.codemode.unblock.desktop");
+  const [, icon] = /^Icon=(.*)$/m.exec(fs.readFileSync(entry, "utf8"));
+  assert.ok(fs.statSync(icon).size > 0);
+  passed("The app launcher has its icon");
+}
 
 const bridge = spawnSync(un, ["acp-mcp-bridge"], { encoding: "utf8", env, input: "" });
 assert.match(bridge.stderr + bridge.stdout, /requires UNBLOCK_ACP_MCP_ENDPOINT/);
@@ -70,7 +85,7 @@ passed(`Without internet Claude Code says: ${without.reason}`);
 
 const { path: folder } = run("extensions.create", { id: "hello", name: "Hello" });
 const entry = path.join(folder, "src/index.ts");
-const builtins = path.join(home, ".local/share/unblock/app/current/extensions");
+const builtins = path.join(tree, "extensions");
 const offers = fs
   .globSync("*/extension.json", { cwd: builtins })
   .flatMap(
@@ -116,7 +131,7 @@ await until("used the kept SDK", () => claude().available);
 passed("Claude Code came up once npm answered, and again without it");
 
 call(["uninstall"]);
-assert.ok(!fs.existsSync(path.join(home, ".local/share/unblock")));
+assert.ok(!fs.existsSync(installed));
 assert.ok(!fs.existsSync(un));
 assert.ok(fs.existsSync(path.join(home, ".un/spaces/default/data.db")));
 passed("Uninstalled, with the data kept");

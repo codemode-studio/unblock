@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { parseArgs } from "node:util";
 
+import { compileIcon, infoPlist, OLDEST_MACOS } from "../mac-app.ts";
 import { compare, format, parse, releases, REPOSITORY } from "../release-tags.ts";
 import { crateParts, noticesIn, noticesOf, npmParts } from "./notices.ts";
 
@@ -16,19 +17,30 @@ const PNPM = "12.28.0";
 const RUSTUP = "1.29.0";
 
 const USAGE = `Usage: node scripts/download/build.ts [--commit <commit>] [--version X.Y.Z] [--out <folder>]
-Builds the download of a commit, HEAD by default, for this machine's processor, with podman.
+Builds the download of a commit, HEAD by default, for this machine's system and processor: an
+archive on Linux, compiled with podman, and an app signed for this Mac alone on macOS.
 Without --version it is a build between releases, named after the newest release and the commit.`;
 
 /** Everything a build fetches by name, with the only contents it accepts. The lockfiles pin the rest. */
 const TARGETS = {
-  x64: {
+  "darwin-arm64": {
+    triple: "aarch64-apple-darwin",
+    node: "6c0bb15defe2f5ce840456c1fbb47a9e53a5783ae6a6da0014b73bb81f0d2d20",
+    pnpm: "26ee65dcb2c3ded785716e233f5f4a7b8256b275aef0867c565eb897f7b0dbd3",
+  },
+  "darwin-x64": {
+    triple: "x86_64-apple-darwin",
+    node: "ebe87985d5839d0a8e44eadaab59b7beb8c06e5f76edd492c3f00c4859311fc9",
+    pnpm: "f248acff39e2c298d48e961889906ba4b8f082a40b1ce7fdecbf82569c31717d",
+  },
+  "linux-x64": {
     triple: "x86_64-unknown-linux-gnu",
     node: "382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae",
     patchelf: ["x86_64", "ce84f2447fb7a8679e58bc54a20dc2b01b37b5802e12c57eece772a6f14bf3f0"],
     pnpm: "2ba135c7cf9c8d7f07760309b153ccc38be7c9048501bc907d8db1206ab813a5",
     rustup: "4acc9acc76d5079515b46346a485974457b5a79893cfb01112423c89aeb5aa10",
   },
-  arm64: {
+  "linux-arm64": {
     triple: "aarch64-unknown-linux-gnu",
     node: "47740c479c839dec174bfffccda8207540211c4d33031759fa168472f2fa6420",
     patchelf: ["aarch64", "ae13e2effe077e829be759182396b931d8f85cfb9cfe9d49385516ea367ef7b2"],
@@ -48,6 +60,7 @@ const SHIPPED = [
   "package.json",
   "packages",
   "scripts/attested.ts",
+  "scripts/copies.ts",
   "scripts/desktop.ts",
   "scripts/installed.ts",
   "scripts/package.json",
@@ -121,7 +134,36 @@ const executable = (from: string, to: string) => {
   fs.chmodSync(to, 0o755);
 };
 
-const compileDesktop = async (source: string, target: (typeof TARGETS)[keyof typeof TARGETS]) => {
+interface Compiled {
+  /** Where a file the compiler left is, by name. */
+  readonly file: (name: string) => string;
+  /** Where a path in cargo's metadata is on this machine. */
+  readonly hostPath: (inside: string) => string;
+}
+
+const compileOnMac = (source: string, triple: string): Compiled => {
+  const out = path.join(CACHE, "compiled");
+  const target = path.join(CACHE, "target");
+  fs.mkdirSync(out, { recursive: true });
+  const cwd = path.join(source, "apps/app");
+  run("cargo", ["build", "--locked", "--release", "--bin", "unblock"], {
+    cwd,
+    env: {
+      CARGO_TARGET_DIR: target,
+      CARGO_PROFILE_RELEASE_STRIP: "symbols",
+      MACOSX_DEPLOYMENT_TARGET: OLDEST_MACOS,
+    },
+  });
+  const metadata = ["metadata", "--locked", "--format-version", "1", "--filter-platform", triple];
+  fs.writeFileSync(path.join(out, "metadata.json"), run("cargo", metadata, { cwd }));
+  executable(path.join(target, "release/unblock"), path.join(out, "unblock"));
+  return { file: (name) => path.join(out, name), hostPath: (inside) => inside };
+};
+
+const compileOnLinux = async (
+  source: string,
+  target: (typeof TARGETS)["linux-x64" | "linux-arm64"],
+): Promise<Compiled> => {
   const { triple } = target;
   const rust = /channel = "([\d.]+)"/.exec(
     fs.readFileSync(path.join(source, "apps/app/rust-toolchain.toml"), "utf8"),
@@ -225,6 +267,10 @@ const prune = (tree: string) => {
   for (const entry of fs.readdirSync(store)) {
     if (!kept.has(entry)) fs.rmSync(path.join(store, entry), { recursive: true, force: true });
   }
+  const hoisted = path.join(store, "node_modules");
+  for (const name of fs.existsSync(hoisted) ? fs.globSync("{*,@*/*}", { cwd: hoisted }) : []) {
+    if (!fs.existsSync(path.join(hoisted, name))) fs.rmSync(path.join(hoisted, name));
+  }
   for (const file of fs.globSync("**/*.map", { cwd: store })) {
     fs.rmSync(path.join(store, file), { force: true });
   }
@@ -238,12 +284,56 @@ const prune = (tree: string) => {
   }
 };
 
-const build = async (commit: string, version: string, out: string) => {
-  const arch = process.arch;
-  if (process.platform !== "linux" || (arch !== "x64" && arch !== "arm64")) {
-    throw new BuildError("This builds on Linux, x64 or arm64.");
+/** Brings the library Node needs and some systems lack, and answers the notice that goes with it. */
+const addLibraries = async (
+  tree: string,
+  compiled: Compiled,
+  [patchelfArch, patchelfSum]: readonly [string, string],
+) => {
+  const patchelf = await fetched(
+    `https://github.com/NixOS/patchelf/releases/download/${PATCHELF}/patchelf-${PATCHELF}-${patchelfArch}.tar.gz`,
+    patchelfSum,
+  );
+  run("tar", ["-xzf", patchelf, "-C", CACHE, "./bin/patchelf"]);
+  fs.mkdirSync(path.join(tree, "lib"));
+  run(path.join(CACHE, "bin/patchelf"), [
+    "--set-rpath",
+    "$ORIGIN/../lib",
+    path.join(tree, "bin/node"),
+  ]);
+  executable(compiled.file("libatomic.so.1"), path.join(tree, "lib/libatomic.so.1"));
+  const [gcc = "", version = ""] = read(compiled.file("libatomic-source")).split(" ");
+  return [
+    `libatomic.so.1 comes unchanged from Ubuntu 20.04, under the GNU GPL version 3 with the GCC Runtime Library Exception. Its complete source is ${gcc} ${version}: https://launchpad.net/ubuntu/+source/${gcc}/${version}\n\n${read(compiled.file("libatomic-copyright"))}\n\n${read(compiled.file("GPL-3"))}\n`,
+  ];
+};
+
+/** Turns `tree` into the app that carries it: what runs goes where macOS keeps programs, and the tree links to it. */
+const assembleApp = (tree: string, source: string, version: string, built: string) => {
+  const app = path.join(path.dirname(tree), "Unblock.app");
+  const contents = path.join(app, "Contents");
+  const resources = path.join(contents, "Resources");
+  const programs = path.join(contents, "MacOS");
+  fs.mkdirSync(resources, { recursive: true });
+  fs.mkdirSync(programs);
+  fs.renameSync(tree, path.join(resources, "app"));
+  const bin = path.join(resources, "app/bin");
+  for (const name of ["node", "unblock"]) {
+    fs.renameSync(path.join(bin, name), path.join(programs, name));
+    fs.symlinkSync(`../../../MacOS/${name}`, path.join(bin, name));
   }
-  const target = TARGETS[arch];
+  fs.symlinkSync("../Resources/app/bin/un", path.join(programs, "un"));
+  fs.writeFileSync(path.join(contents, "Info.plist"), infoPlist({ version, build: built }));
+  compileIcon(path.join(source, "assets/app-icons"), resources);
+  return app;
+};
+
+const isTarget = (system: string): system is keyof typeof TARGETS => system in TARGETS;
+
+const build = async (commit: string, version: string, out: string) => {
+  const system = `${process.platform}-${process.arch}`;
+  if (!isTarget(system)) throw new BuildError("This builds on Linux or macOS, x64 or arm64.");
+  const target = TARGETS[system];
   const source = path.join(CACHE, "source");
   exportTree(commit, source);
   if (parse(`v${version}`) && !fs.existsSync(path.join(source, "LICENSE"))) {
@@ -251,7 +341,10 @@ const build = async (commit: string, version: string, out: string) => {
       "Unblock has no LICENSE, so nobody may use a release of it. Add one at the root first.",
     );
   }
-  const compiled = await compileDesktop(source, target);
+  const compiled =
+    "patchelf" in target
+      ? await compileOnLinux(source, target)
+      : compileOnMac(source, target.triple);
 
   const name = `unblock-${version}`;
   const stage = path.join(CACHE, "stage");
@@ -263,7 +356,7 @@ const build = async (commit: string, version: string, out: string) => {
     [...SHIPPED, ...FOR_INSTALL].filter((each) => fs.existsSync(path.join(source, each))),
   );
 
-  const nodeName = `node-v${NODE}-linux-${arch}`;
+  const nodeName = `node-v${NODE}-${system}`;
   const unpacked = path.join(CACHE, "node");
   const node = path.join(unpacked, nodeName);
   if (!fs.existsSync(node)) {
@@ -283,7 +376,7 @@ const build = async (commit: string, version: string, out: string) => {
     );
   }
   const pnpm = await fetched(
-    `https://registry.npmjs.org/@pnpm/exe.linux-${arch}/-/exe.linux-${arch}-${PNPM}.tgz`,
+    `https://registry.npmjs.org/@pnpm/exe.${system}/-/exe.${system}-${PNPM}.tgz`,
     target.pnpm,
   );
   run("tar", ["-xzf", pnpm, "-C", unpacked, "package/pnpm"]);
@@ -310,31 +403,18 @@ const build = async (commit: string, version: string, out: string) => {
   for (const file of FOR_INSTALL) fs.rmSync(path.join(tree, file));
   prune(tree);
 
-  const [patchelfArch, patchelfSum] = target.patchelf;
-  const patchelf = await fetched(
-    `https://github.com/NixOS/patchelf/releases/download/${PATCHELF}/patchelf-${PATCHELF}-${patchelfArch}.tar.gz`,
-    patchelfSum,
-  );
-  run("tar", ["-xzf", patchelf, "-C", CACHE, "./bin/patchelf"]);
   fs.mkdirSync(path.join(tree, "bin"));
-  fs.mkdirSync(path.join(tree, "lib"));
   executable(path.join(node, "bin/node"), path.join(tree, "bin/node"));
-  run(path.join(CACHE, "bin/patchelf"), [
-    "--set-rpath",
-    "$ORIGIN/../lib",
-    path.join(tree, "bin/node"),
-  ]);
-  executable(compiled.file("libatomic.so.1"), path.join(tree, "lib/libatomic.so.1"));
   executable(compiled.file("unblock"), path.join(tree, "bin/unblock"));
   executable(path.join(source, "scripts/download/un.sh"), path.join(tree, "bin/un"));
-  fs.copyFileSync(
-    path.join(source, "assets/app-icons/unblock-1024.png"),
-    path.join(tree, "icon.png"),
-  );
+  const libraries = "patchelf" in target ? await addLibraries(tree, compiled, target.patchelf) : [];
+  if ("patchelf" in target) {
+    fs.copyFileSync(
+      path.join(source, "assets/app-icons/unblock-1024.png"),
+      path.join(tree, "icon.png"),
+    );
+  }
 
-  const [gcc = "", gccVersion = ""] = fs
-    .readFileSync(compiled.file("libatomic-source"), "utf8")
-    .split(" ");
   const metadata = JSON.parse(
     fs.readFileSync(compiled.file("metadata.json"), "utf8"),
   ) as Parameters<typeof crateParts>[0];
@@ -342,8 +422,8 @@ const build = async (commit: string, version: string, out: string) => {
     path.join(tree, "NOTICES"),
     [
       "Unblock includes the software below, under these licences.\n",
-      `libatomic.so.1 comes unchanged from Ubuntu 20.04, under the GNU GPL version 3 with the GCC Runtime Library Exception. Its complete source is ${gcc} ${gccVersion}: https://launchpad.net/ubuntu/+source/${gcc}/${gccVersion}\n\n${read(compiled.file("libatomic-copyright"))}\n\n${read(compiled.file("GPL-3"))}\n`,
-      `${"=".repeat(78)}\nNode.js ${NODE}, changed only to find lib/libatomic.so.1\n\n${read(path.join(node, "LICENSE"))}\n`,
+      ...libraries,
+      `${"=".repeat(78)}\nNode.js ${NODE}${libraries.length > 0 ? ", changed only to find lib/libatomic.so.1" : ""}\n\n${read(path.join(node, "LICENSE"))}\n`,
       noticesOf([
         ...npmParts(path.join(tree, "node_modules")),
         ...crateParts(metadata, compiled.hostPath),
@@ -378,28 +458,38 @@ const build = async (commit: string, version: string, out: string) => {
   );
 
   fs.mkdirSync(out, { recursive: true });
-  const file = path.join(out, `${name}-linux-${arch}.tar.gz`);
   const time = run("git", ["log", "-1", "--format=%ct", commit]).trim();
-  run("tar", [
-    "--sort=name",
-    "--owner=0",
-    "--group=0",
-    "--numeric-owner",
-    `--mtime=@${time}`,
-    "--use-compress-program=gzip -9n",
-    "-C",
-    stage,
-    "-cf",
-    file,
-    name,
-  ]);
-  fs.copyFileSync(path.join(source, "scripts/download/install.sh"), path.join(out, "install.sh"));
+  const unpackedBytes = Number(run("du", ["-sk", tree]).split("\t")[0]) * 1024;
+  const file = path.join(
+    out,
+    `${name}-${system}${"patchelf" in target ? ".tar.gz" : ".app.tar.gz"}`,
+  );
+  if ("patchelf" in target) {
+    run("tar", [
+      "--sort=name",
+      "--owner=0",
+      "--group=0",
+      "--numeric-owner",
+      `--mtime=@${time}`,
+      "--use-compress-program=gzip -9n",
+      "-C",
+      stage,
+      "-cf",
+      file,
+      name,
+    ]);
+    fs.copyFileSync(path.join(source, "scripts/download/install.sh"), path.join(out, "install.sh"));
+  } else {
+    // Not signed yet, and named so that nothing takes it for a release: package-mac.sh makes the disk image.
+    const app = assembleApp(tree, source, version, time);
+    run("tar", ["-czf", file, "-C", path.dirname(app), path.basename(app)]);
+  }
   return {
     file,
     version,
     commit,
     bytes: fs.statSync(file).size,
-    unpacked: Number(run("du", ["-sb", tree]).split("\t")[0]),
+    unpacked: unpackedBytes,
   };
 };
 

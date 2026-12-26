@@ -67,7 +67,19 @@ const world = async () => {
     PATH: `${NodePath.join(REPO, "apps/cli/test/fixtures/fake-claude")}:${process.env.PATH}`,
   };
   NodeFS.mkdirSync(person, { recursive: true });
-  const published: Array<{ tag_name: string; target_commitish: string; draft: boolean }> = [];
+  const published: Array<{
+    tag_name: string;
+    target_commitish: string;
+    draft: boolean;
+    assets: Array<{ name: string }>;
+  }> = [];
+  const list = (version: string, more: { draft?: boolean; files?: ReadonlyArray<string> } = {}) =>
+    published.push({
+      tag_name: `v${version}`,
+      target_commitish: "main",
+      draft: more.draft ?? false,
+      assets: (more.files ?? [`unblock-${version}-${TARGET}.tar.gz`]).map((name) => ({ name })),
+    });
   const server = NodeHttp.createServer((request, response) => {
     const url = request.url ?? "";
     if (url.startsWith("/api/releases")) {
@@ -114,7 +126,7 @@ const world = async () => {
       );
     }
     NodeFS.mkdirSync(NodePath.join(tree, "scripts"));
-    for (const name of ["attested", "desktop", "installed", "release-tags", "switch"]) {
+    for (const name of ["attested", "copies", "desktop", "installed", "release-tags", "switch"]) {
       NodeFS.copyFileSync(
         NodePath.join(REPO, "scripts", `${name}.ts`),
         NodePath.join(tree, "scripts", `${name}.ts`),
@@ -149,7 +161,7 @@ const world = async () => {
       NodePath.join(files, `v${version}`, "provenance.sigstore.json"),
       JSON.stringify(bundle),
     );
-    published.push({ tag_name: `v${version}`, target_commitish: "main", draft: false });
+    list(version);
     return file;
   };
 
@@ -176,6 +188,7 @@ const world = async () => {
     person,
     env,
     published,
+    list,
     publish,
     archiveOf,
     treeOf,
@@ -265,7 +278,7 @@ describe.skipIf(process.platform !== "linux")("an installed Unblock", () => {
   );
 
   it("runs nothing our release workflow didn’t sign", SLOW, async () => {
-    const { published, publish, install, installed, versions, leftovers } = await world();
+    const { list, published, publish, install, installed, versions, leftovers } = await world();
     await install(await publish("0.1.0"));
     const refusals = async () => {
       const { error } = await installed("prepare");
@@ -302,20 +315,19 @@ describe.skipIf(process.platform !== "linux")("an installed Unblock", () => {
       NodePath.join(disguise, NodePath.basename(nightly)),
       NodePath.join(disguise, NodePath.basename(nightly).replace("-nightly.1", "")),
     );
-    published.push({ tag_name: "v0.3.0", target_commitish: "main", draft: false });
+    list("0.3.0");
     expect(await refusals()).toContain("the attestation doesn’t name");
   });
 
   it("offers each track its releases and never an older one", SLOW, async () => {
-    const { published, publish, install, installed } = await world();
+    const { list, publish, install, installed } = await world();
     await install(await publish("0.2.0"));
     const offered = async (track: string) =>
       last((await installed("check", "--track", track)).out).available;
-    published.push(
-      { tag_name: "v0.1.9", target_commitish: "main", draft: false },
-      { tag_name: "v0.3.0-nightly.2", target_commitish: "main", draft: false },
-      { tag_name: "v0.3.0-nightly.3", target_commitish: "main", draft: true },
-    );
+    list("0.1.9");
+    list("0.3.0-nightly.2");
+    list("0.3.0-nightly.3", { draft: true });
+    list("0.3.0-nightly.4", { files: ["unblock-0.3.0-nightly.4-another-system.tar.gz"] });
     expect(await offered("stable")).toBeNull();
     expect(await offered("nightly")).toMatchObject({ version: "0.3.0-nightly.2" });
   });
