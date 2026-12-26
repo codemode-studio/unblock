@@ -37,17 +37,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Podman makes namespaces of its own, which a Namespace runner allows only when it is privileged.
           - arch: x64
-            runner: amd64
+            runner: [nscloud-ubuntu-24.04-amd64-8x16-with-features, "namespace-features:container.privileged=true"]
             systems: docker.io/library/ubuntu:20.04 docker.io/library/ubuntu:22.04 docker.io/library/archlinux:latest
           # Arch publishes no arm64 image.
           - arch: arm64
-            runner: arm64
+            runner: ubuntu-24.04-arm
             systems: docker.io/library/ubuntu:20.04 docker.io/library/ubuntu:22.04
-    # Podman makes namespaces of its own, which a runner allows only when it is privileged.
-    runs-on:
-      - nscloud-ubuntu-24.04-${{ matrix.runner }}-8x16-with-features
-      - namespace-features:container.privileged=true
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
