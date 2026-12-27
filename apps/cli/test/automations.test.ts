@@ -251,6 +251,7 @@ const personThread = (project: string, text: string) =>
     });
     yield* invoke("threads.send", { threadId, text });
     yield* complete((yield* nextTurnOf(threadId)).turn);
+    yield* invoke("threads.wait", { threadId, timeoutSeconds: 30 });
     return threadId;
   });
 
