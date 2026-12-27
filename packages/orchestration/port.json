@@ -372,7 +372,7 @@
       "upstream": "apps/server/src/orchestration-v2/ContextHandoffService.ts",
       "local": "src/orchestration/ContextHandoffService.ts",
       "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b",
-      "patch": "A handoff gives the next agent a message's instructions with its text, as the first agent read them."
+      "patch": "A handoff gives the next agent a message's instructions with its text, as the first agent read them. A side chat is told the name Unblock's tool for reading its thread has."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/DelegateLaunches.ts",

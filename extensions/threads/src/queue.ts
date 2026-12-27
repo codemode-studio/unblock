@@ -21,15 +21,7 @@ import { Command } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import {
-  type Drive,
-  newId,
-  notMoved,
-  notOwnAgent,
-  OwnThreadId,
-  refuse,
-  threadOf,
-} from "./commands.ts";
+import { type Drive, newId, notOwnAgent, OwnThreadId, refuse, threadOf } from "./commands.ts";
 import { AgentModelSelection } from "./workspaces.ts";
 
 const LIST_TEXT_MAX_CHARS = 2_000;
@@ -139,6 +131,7 @@ const runsOn = (
 
 export const register = Effect.fnUntraced(function* ({
   mayDrive,
+  staysHere,
   dispatch,
   failure,
   checkModel,
@@ -172,7 +165,7 @@ export const register = Effect.fnUntraced(function* ({
         yield* notOwnAgent(caller, threadId, rule.notByOwnAgent);
       }
       const thread = yield* mayDrive(caller, threadId, rule.doing);
-      yield* notMoved(thread, rule.doing);
+      yield* staysHere(thread, rule.doing);
       if (thread.settledOverride === "settled") {
         return yield* refuse(
           `Thread ${threadId} is settled, so it has no queue to change; threads.unsettle brings it back.`,

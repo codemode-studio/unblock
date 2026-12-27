@@ -660,7 +660,7 @@ describe("forks", () => {
   });
 
   it(
-    "lets work from a link fork only a thread its link started, and the fork stays that link's",
+    "lets work from a link fork or side chat only a thread its link started, which stays that link's, and a full one side chat any",
     SLOW,
     async () => {
       const repo = freshRepo();
@@ -689,6 +689,15 @@ describe("forks", () => {
           const fork = yield* link.call<Forked>("threads.fork", { threadId: linked.threadId });
           const full = yield* linkAs(listen.url ?? "", "bot-box", "full-access");
           const fullRefused = yield* why(full.call("threads.fork", { threadId: local.threadId }));
+          const chatRefused = yield* why(
+            link.call("threads.sideChat", { threadId: local.threadId, text: "What is this?" }),
+          );
+          const chat = yield* link.call<Created>("threads.sideChat", {
+            threadId: linked.threadId,
+          });
+          const fullChat = yield* full.call<Created>("threads.sideChat", {
+            threadId: local.threadId,
+          });
           yield* invoke("settings.set", { id: "threads.linkFolders", value: [] });
           const unlisted = yield* why(
             link.call("threads.fork", { threadId: linked.threadId }),
@@ -704,6 +713,9 @@ describe("forks", () => {
             fullRefused,
             unlisted,
             forkOrigin: (yield* originOf(fork.threadId)) === (yield* originOf(linked.threadId)),
+            chatRefused,
+            chatOrigin: (yield* originOf(chat.threadId)) === (yield* originOf(linked.threadId)),
+            fullChatOrigin: yield* originOf(fullChat.threadId),
             linkedOrigin: (yield* originOf(linked.threadId)) !== null,
           };
         }),
@@ -714,6 +726,9 @@ describe("forks", () => {
         fullRefused: expect.stringContaining("wasn't started through bot-box's link"),
         unlisted: expect.stringContaining("doesn't let linked machines start work in"),
         forkOrigin: true,
+        chatRefused: expect.stringContaining("wasn't started through fsearch's link"),
+        chatOrigin: true,
+        fullChatOrigin: null,
         linkedOrigin: true,
       });
     },

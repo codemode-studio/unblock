@@ -10,6 +10,7 @@ import * as Trigger from "./trigger.ts";
 const Lineage = Schema.Struct({
   parentThreadId: Schema.NullOr(Schema.String),
   rootThreadId: Schema.String,
+  sideChat: Schema.optionalKey(Schema.Boolean),
 });
 
 const Shell = Schema.Struct({
@@ -44,9 +45,10 @@ const decodeItem = Schema.decodeUnknownOption(Item);
 
 const ENDED = new Set(["completed", "failed", "interrupted", "cancelled"]);
 
-/** Whether `now` is a run that ended and that `before` had not already seen end. */
+/** Whether `now` is a run that ended and that `before` had not already seen end. A side chat isn't a thread of its own. */
 const justEnded = (before: Shell | undefined, now: Shell) =>
   ENDED.has(now.status) &&
+  now.lineage?.sideChat !== true &&
   now.latestRunId !== null &&
   !(before !== undefined && before.latestRunId === now.latestRunId && ENDED.has(before.status));
 

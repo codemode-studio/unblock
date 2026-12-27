@@ -62,6 +62,7 @@ import * as ThreadWorkspaces from "@unblock/orchestration/host/thread-workspaces
 import * as ProjectionStore from "@unblock/orchestration/orchestration/ProjectionStore";
 import * as ThreadManagementService from "@unblock/orchestration/orchestration/ThreadManagementService";
 import { THREAD_HISTORY_SNAPSHOT_ROW_LIMIT } from "@unblock/orchestration/orchestration/threadHistoryPaging";
+import { SHARED_WORKSPACE_RESTORE_MESSAGE } from "@unblock/orchestration/orchestration/CheckpointRestoreSafety";
 import { buildBoundedThreadStreamSnapshot } from "@unblock/orchestration/orchestration/ThreadStream";
 import { rejectionText } from "@unblock/orchestration/orchestration/runOutput";
 import { userFacingDispatchErrorMessage } from "@unblock/orchestration/orchestration/UserFacingErrors";
@@ -231,6 +232,10 @@ const Worktrees = Command.make("threads.worktrees", {
 const DELETE_WAIT_SECONDS = 30;
 const CAPTURED_AFTER = new Set(["completed", "interrupted", "cancelled"]);
 
+const SideChatsDeleted = Schema.optional(
+  PositiveInt.annotate({ description: "How many side chats are deleted with the thread." }),
+);
+
 const CheckDelete = Command.make("threads.checkDelete", {
   title: "Check a thread before deletion",
   description: "Check for work at risk without stopping runs. Requires threads.delete access.",
@@ -239,11 +244,12 @@ const CheckDelete = Command.make("threads.checkDelete", {
   acceptsLinks: true,
   input: Schema.Struct({ threadId: ThreadId }),
   output: Schema.Union([
-    Schema.Struct({ allowed: Schema.Literal(true) }),
+    Schema.Struct({ allowed: Schema.Literal(true), sideChats: SideChatsDeleted }),
     Schema.Struct({
       allowed: Schema.Literal(false),
       reason: Schema.String,
       discardWorktree: Schema.optional(ThreadWorkspaces.DiscardWorktree),
+      sideChats: SideChatsDeleted,
     }),
   ]),
 });
@@ -287,6 +293,15 @@ const CheckSend = Command.make("threads.checkSend", {
   output: Schema.Struct({ messageId: MessageId, recorded: Schema.Boolean }),
 });
 
+const MessageAttachments = Schema.optional(
+  Schema.Array(ChatAttachmentId)
+    .check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS))
+    .annotate({ description: "Ids threads.attachmentFinish gave." }),
+);
+
+/** A message as its sender writes it; `threads.send` and `threads.sideChat` share it. */
+export const Message = { text: MessageDispatch.text, attachments: MessageAttachments };
+
 const Send = Command.make("threads.send", {
   title: "Send a message to a thread",
   description:
@@ -297,14 +312,9 @@ const Send = Command.make("threads.send", {
   listedToAgents: true,
   input: Schema.Struct({
     threadId: OwnThreadId,
-    text: MessageDispatch.text,
+    ...Message,
     modelSelection: Schema.optional(Workspaces.AgentModelSelection),
     mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
-    attachments: Schema.optional(
-      Schema.Array(ChatAttachmentId)
-        .check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS))
-        .annotate({ description: "Ids threads.attachmentFinish gave." }),
-    ),
     messageId: Schema.optional(
       ClientId.annotate({
         description:
@@ -381,7 +391,7 @@ const Respond = Command.make("threads.respond", {
 const List = Command.make("threads.list", {
   title: "List threads",
   description:
-    "Lists the threads that are not settled, most recently updated first, with whether each waits for input; settled true lists the settled ones instead. waitingForPerson lists only those waiting for a person's answer or approval, the steps of other extensions' runs included; forksOf only a thread's forks; group and tag only a group's or a tag's. Page with cursor; read one with threads.read.",
+    "Lists the threads that are not settled, most recently updated first, with whether each waits for input; settled true lists the settled ones instead. waitingForPerson lists only those waiting for a person's answer or approval, the steps of other extensions' runs and side chats included; forksOf only a thread's forks; sideChatsOf only a thread's side chats; group and tag only a group's or a tag's. Page with cursor; read one with threads.read.",
   access: "read",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
@@ -395,6 +405,7 @@ const List = Command.make("threads.list", {
     }),
     waitingForPerson: Schema.optional(Schema.Boolean),
     forksOf: Schema.optional(ThreadId),
+    sideChatsOf: Schema.optional(ThreadId),
     owner: Schema.optional(
       Schema.Struct({
         extension: Schema.optional(ThreadRead.ThreadOwner.fields.extension),
@@ -603,7 +614,7 @@ const ProviderChanges = SdkStream.make("threads.providerChanges", {
 
 export const newId = (prefix: string) => `${prefix}:${NodeCrypto.randomUUID()}`;
 
-const digest = (...parts: ReadonlyArray<string>) =>
+export const digest = (...parts: ReadonlyArray<string>) =>
   NodeCrypto.createHash("sha256").update(JSON.stringify(parts)).digest("base64url");
 
 const instructionsContext = (instructions: string) =>
@@ -941,7 +952,8 @@ export const register = Effect.fnUntraced(function* (
         );
   /**
    * The thread and every one its answer goes to: the thread that delegated it, and so on up to the
-   * caller's own, and the run it is a step of.
+   * caller's own, and the run it is a step of. A side chat works in its thread's folder, so that
+   * thread counts too.
    */
   const answersTo = (
     caller: Caller,
@@ -962,8 +974,8 @@ export const register = Effect.fnUntraced(function* (
         );
         return level === undefined ? [own] : [own, { name: `The run it is a step of`, level }];
       }
-      if (lineage.relationshipToParent !== "subagent" || lineage.parentThreadId === null)
-        return [own];
+      const underParent = lineage.relationshipToParent === "subagent" || lineage.sideChat === true;
+      if (!underParent || lineage.parentThreadId === null) return [own];
       return [own, ...(yield* answersTo(caller, yield* threadRecord(lineage.parentThreadId)))];
     });
   /**
@@ -1035,12 +1047,45 @@ export const register = Effect.fnUntraced(function* (
       }
       return true;
     });
-  /** Every task below the thread: the tasks it delegated, theirs, and so on, nearest first. */
+  /** The thread's side chats; a side chat has none of its own. */
+  const listSideChats = (threadId: ThreadId) =>
+    projections.listLiveNestedThreads(threadId).pipe(
+      Effect.flatMap((nested) =>
+        Effect.forEach(
+          nested.filter((each) => each.parentThreadId === threadId),
+          (each) => threads.getThreadShell(each.threadId),
+        ),
+      ),
+      Effect.mapError(failure),
+      Effect.map((children) =>
+        children.flatMap((child) => (child?.lineage.sideChat === true ? [child] : [])),
+      ),
+    );
+  /** Holds a thread's access mode still, so a side chat of it never starts or rises above it. */
+  const modes = yield* KeyedLock.make<ThreadId>();
+  /** A thread, and for a side chat the thread whose folder it works in, reads only once it moved. */
+  const staysHere = (thread: OrchestrationV2AppThread, doing: string) =>
+    notMoved(thread, doing).pipe(
+      Effect.andThen(
+        thread.lineage.sideChat === true && thread.lineage.parentThreadId !== null
+          ? Effect.flatMap(threadRecord(thread.lineage.parentThreadId), (parent) =>
+              notMoved(parent, doing),
+            )
+          : Effect.void,
+      ),
+    );
+  /**
+   * Every task below the thread: the tasks it and its side chats delegated, theirs, and so on,
+   * nearest first.
+   */
   const tasksBelow = (threadId: ThreadId) =>
     Effect.gen(function* () {
       const below: Array<ThreadId> = [];
-      const seen = new Set<string>([threadId]);
-      let parents: ReadonlyArray<ThreadId> = [threadId];
+      let parents: ReadonlyArray<ThreadId> = [
+        threadId,
+        ...(yield* listSideChats(threadId)).map((chat) => chat.id),
+      ];
+      const seen = new Set<string>(parents);
       while (parents.length > 0) {
         const children = yield* Effect.forEach(parents, (parentId) =>
           threads.listAppOwnedChildThreadIds(parentId).pipe(Effect.mapError(failure)),
@@ -1272,22 +1317,14 @@ export const register = Effect.fnUntraced(function* (
     }),
   );
 
-  yield* Command.handle(Send, (input, caller) =>
+  /** Sends to a thread the caller was already found to drive. */
+  const deliver = (
+    caller: Caller,
+    thread: Pick<OrchestrationV2AppThread, "id" | "projectId">,
+    input: Omit<typeof Send.input.Type, "threadId">,
+  ) =>
     Effect.gen(function* () {
-      const threadId = yield* threadOf(caller, input.threadId);
-      const thread = yield* mayDrive(caller, threadId, "sending to it", true);
-      yield* notMoved(thread, "sending to it");
-      if (
-        input.instructions !== undefined &&
-        (caller.who !== "person" || caller.thread !== undefined || caller.origin !== undefined)
-      ) {
-        return yield* refuse(
-          "Only the app sends instructions apart from a message. Put them in text.",
-        );
-      }
-      if (caller.origin !== undefined) {
-        yield* underLinkCaps(caller.origin, { except: threadId, starting: false });
-      }
+      const threadId = thread.id;
       if (input.modelSelection !== undefined) yield* checkModel(input.modelSelection);
       const { messageId, commandId } =
         input.messageId === undefined
@@ -1345,6 +1382,25 @@ export const register = Effect.fnUntraced(function* (
         delivery: sent.delivery,
         sequence: sent.dispatch.sequence,
       };
+    });
+
+  yield* Command.handle(Send, (input, caller) =>
+    Effect.gen(function* () {
+      const threadId = yield* threadOf(caller, input.threadId);
+      const thread = yield* mayDrive(caller, threadId, "sending to it", true);
+      yield* staysHere(thread, "sending to it");
+      if (
+        input.instructions !== undefined &&
+        (caller.who !== "person" || caller.thread !== undefined || caller.origin !== undefined)
+      ) {
+        return yield* refuse(
+          "Only the app sends instructions apart from a message. Put them in text.",
+        );
+      }
+      if (caller.origin !== undefined) {
+        yield* underLinkCaps(caller.origin, { except: threadId, starting: false });
+      }
+      return yield* deliver(caller, thread, input);
     }),
   );
 
@@ -1462,7 +1518,7 @@ export const register = Effect.fnUntraced(function* (
       const thread = yield* caller.thread === threadId
         ? refuse(`An agent cannot answer its own thread's requests; the person using Unblock does.`)
         : mayDrive(caller, threadId, "answering its requests", true);
-      yield* notMoved(thread, "answering its requests");
+      yield* staysHere(thread, "answering its requests");
       if (caller.thread !== undefined) {
         const request = yield* projections
           .getRuntimeRequest(threadId, input.requestId)
@@ -1491,6 +1547,7 @@ export const register = Effect.fnUntraced(function* (
       owner,
       waitingForPerson,
       forksOf,
+      sideChatsOf,
       issue,
       pullRequest,
       group,
@@ -1502,7 +1559,8 @@ export const register = Effect.fnUntraced(function* (
         const page = yield* listThreadPage({
           settled:
             settled ??
-            (issue === undefined &&
+            (sideChatsOf === undefined &&
+            issue === undefined &&
             pullRequest === undefined &&
             group === undefined &&
             tag === undefined
@@ -1513,6 +1571,7 @@ export const register = Effect.fnUntraced(function* (
           ...(owner === undefined ? {} : { owner }),
           ...(waitingForPerson === undefined ? {} : { waitingForPerson }),
           ...(forksOf === undefined ? {} : { forksOf }),
+          ...(sideChatsOf === undefined ? {} : { sideChatsOf }),
           ...(issue === undefined ? {} : { issue }),
           ...(pullRequest === undefined ? {} : { pullRequest }),
           ...(group === undefined ? {} : { group }),
@@ -1529,18 +1588,25 @@ export const register = Effect.fnUntraced(function* (
 
   yield* Command.handle(Status, () =>
     Effect.gen(function* () {
-      let after: ReturnType<typeof ThreadRead.listPosition> | undefined;
       let runsInProgress = 0;
       let waitingForInput = 0;
-      while (true) {
-        const page = yield* listThreadPage({ settled: false, after, limit: STATUS_PAGE });
-        for (const shell of page.threads) {
-          if (IN_PROGRESS.has(ThreadRead.threadStatus(shell))) runsInProgress += 1;
-          if (shell.pendingRuntimeRequest !== null) waitingForInput += 1;
+      for (const kind of [{}, { sideChatsOf: "any" }] as const) {
+        let after: ReturnType<typeof ThreadRead.listPosition> | undefined;
+        while (true) {
+          const page = yield* listThreadPage({
+            settled: false,
+            after,
+            limit: STATUS_PAGE,
+            ...kind,
+          });
+          for (const shell of page.threads) {
+            if (IN_PROGRESS.has(ThreadRead.threadStatus(shell))) runsInProgress += 1;
+            if (shell.pendingRuntimeRequest !== null) waitingForInput += 1;
+          }
+          const last = page.threads.at(-1);
+          if (!page.more || last === undefined) break;
+          after = ThreadRead.listPosition(last);
         }
-        const last = page.threads.at(-1);
-        if (!page.more || last === undefined) break;
-        after = ThreadRead.listPosition(last);
       }
       const steps = yield* listThreadPage({
         settled: false,
@@ -1860,6 +1926,14 @@ export const register = Effect.fnUntraced(function* (
           );
         }
         yield* workspaces.refuseWhileRunning(threadId, "rolling it back");
+        for (const chat of yield* listSideChats(threadId)) {
+          yield* workspaces.refuseWhileRunning(chat.id, "changing the files it shares");
+          // Files are rolled back only before a side chat used a tool, so any use came after.
+          const { turnItems } = yield* projections.getThreadRecords(chat.id, ["turnItems"], {
+            turnItemTypes: ["command_execution", "file_change", "dynamic_tool"],
+          });
+          if (turnItems.length > 0) return yield* refuse(SHARED_WORKSPACE_RESTORE_MESSAGE);
+        }
         return { beforeRollback: yield* workspaces.restoreBeforeRollback(threadId) };
       }
       if (restoreFiles && !(yield* workspaces.ownsWorktree(thread))) {
@@ -1969,11 +2043,16 @@ export const register = Effect.fnUntraced(function* (
         "Checking whether a thread can be deleted",
       );
       const check = yield* prepareDelete(caller, threadId, false);
-      if (check.allowed) return { allowed: true } as const;
-      if (!check.offer) return { allowed: false, reason: check.reason } as const;
+      const count = (yield* listSideChats(threadId)).filter(
+        (chat) => chat.latestRunId !== null,
+      ).length;
+      const sideChats = count === 0 ? {} : { sideChats: count };
+      if (check.allowed) return { allowed: true, ...sideChats } as const;
+      if (!check.offer) return { allowed: false, reason: check.reason, ...sideChats } as const;
       return {
         allowed: false,
-        reason: `This deletes the thread and permanently discards uncommitted changes in ${check.offer.branch}.`,
+        ...sideChats,
+        reason: `This deletes the thread${count === 0 ? "" : count === 1 ? " with its side chat" : ` with its ${count} side chats`} and permanently discards uncommitted changes in ${check.offer.branch}.`,
         discardWorktree: check.offer,
       } as const;
     }).pipe(Effect.mapError(explain)),
@@ -1984,7 +2063,14 @@ export const register = Effect.fnUntraced(function* (
       const check = yield* prepareDelete(caller, threadId, discardChanges, discardWorktree);
       if (!check.allowed) return yield* refuse(check.reason);
       const { thread, planRemoval, plan: initial, tasksOwnWorktrees } = check;
-      yield* stopTasks(threadId, "Its parent was deleted.");
+      const chats = (yield* listSideChats(threadId)).map((chat) => chat.id);
+      yield* Effect.forEach(
+        [threadId, ...chats],
+        (id) => stopTasks(id, "Its parent was deleted."),
+        {
+          discard: true,
+        },
+      );
       yield* Effect.forEach(tasksOwnWorktrees, ({ child }) => stopRuns(child), {
         concurrency: "unbounded",
         discard: true,
@@ -2063,6 +2149,10 @@ export const register = Effect.fnUntraced(function* (
     startThread,
     runningCount,
     tasksBelow,
+    sideChatsOf: listSideChats,
+    withModeHeld: modes.withLock,
+    staysHere,
+    deliver,
     threadRecord,
     mayDrive,
     dispatch,

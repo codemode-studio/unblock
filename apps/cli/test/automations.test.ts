@@ -397,7 +397,7 @@ describe("automations", IN_ORDER, () => {
   );
 
   it(
-    "fires when a thread in its project finishes, once more for its own run's thread, never for an agent's or another project's",
+    "fires when a thread in its project finishes, once more for its own run's thread, never for an agent's, a side chat or another project's",
     SLOW,
     async () => {
       const result = await run(
@@ -461,6 +461,11 @@ describe("automations", IN_ORDER, () => {
             );
             yield* invoke("threads.send", { threadId: byAgent, text: "A side task." });
             yield* complete((yield* nextTurnOf(byAgent)).turn);
+            const { threadId: sideChat } = yield* invoke<{ threadId: string }>("threads.sideChat", {
+              threadId: first,
+              text: "Which line was it?",
+            });
+            yield* complete((yield* nextTurnOf(sideChat)).turn);
             const second = yield* personThread(projectId, "Now the logout bug.");
             yield* nextRunSucceeds;
             yield* nextRunSucceeds;

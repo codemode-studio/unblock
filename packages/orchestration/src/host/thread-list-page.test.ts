@@ -323,7 +323,7 @@ it.layer(layer)("threads.list's pages", (test) => {
         assert.lengthOf(statements, 4);
         for (const statement of statements) {
           const plan = yield* planOf(statement);
-          assert.match(plan, /unblock_projection_threads_listed_idx|threads_active_group_idx/);
+          assert.match(plan, /unblock_projection_threads_own_idx|threads_active_group_idx/);
           assert.isFalse(plan.includes("TEMP B-TREE"), plan);
         }
       }),
@@ -346,7 +346,7 @@ it.layer(layer)("threads.list's pages", (test) => {
         assert.isDefined(count);
         for (const statement of [page, count]) {
           const plan = yield* planOf(statement);
-          assert.isTrue(plan.includes("unblock_projection_threads_listed_idx"), plan);
+          assert.isTrue(plan.includes("unblock_projection_threads_own_idx"), plan);
           assert.isFalse(plan.includes("TEMP B-TREE"), plan);
           const functions = (yield* sql.unsafe<{ readonly opcode: string; readonly p4: unknown }>(
             `EXPLAIN ${statement}`,
@@ -366,7 +366,7 @@ it.layer(layer)("threads.list's pages", (test) => {
         assert.lengthOf(forks, 2);
         for (const statement of forks) {
           const plan = yield* planOf(statement);
-          assert.isTrue(plan.includes("unblock_projection_threads_listed_idx"), plan);
+          assert.isTrue(plan.includes("unblock_projection_threads_own_idx"), plan);
           assert.isFalse(plan.includes("TEMP B-TREE"), plan);
         }
         const [sidebar] = yield* statementsOf(store.listActiveShellIndex());

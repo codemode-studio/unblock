@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
-import { listedField as field, notAStep } from "./thread-list-index.ts";
+import { listedField as field, listedOnItsOwn } from "./thread-list-index.ts";
 
 /** A place in the list: the last thread a page held. */
 export interface ThreadListPosition {
@@ -32,15 +32,20 @@ export const listThreadPage = Effect.fn("listThreadPage")(function* (input: {
   readonly settled?: boolean | undefined;
   readonly after: ThreadListPosition | undefined;
   readonly limit: number;
-  /** Only steps: of every run, of this extension's runs, or of one run; without it, no run's steps. */
+  /**
+   * Only steps: of every run, of this extension's runs, or of one run; without it, no run's steps
+   * and no side chats.
+   */
   readonly owner?: {
     readonly extension?: string | undefined;
     readonly reference?: string | undefined;
   };
-  /** Only threads with a request pending a person's answer, steps of any run included. */
+  /** Only threads with a request pending a person's answer, steps and side chats included. */
   readonly waitingForPerson?: boolean;
   /** Only the forks made of this thread. */
   readonly forksOf?: ThreadId;
+  /** Only the side chats of this thread, or of every thread. */
+  readonly sideChatsOf?: ThreadId | "any";
   /** Only threads this issue is linked to. */
   readonly issue?: ThreadIssueKey;
   /** Only threads this pull request is linked to. */
@@ -55,11 +60,13 @@ export const listThreadPage = Effect.fn("listThreadPage")(function* (input: {
   const settledOverride = sql.literal(field("$.settledOverride"));
   const settledAt = sql.literal(field("$.settledAt"));
   const workflowStep = sql.literal(field("$.lineage.workflowStep"));
+  const sideChat = sql.literal(field("$.lineage.sideChat"));
+  const parentThreadId = sql.literal(field("$.lineage.parentThreadId"));
   const owned =
     input.owner === undefined
-      ? input.waitingForPerson === true
+      ? input.waitingForPerson === true || input.sideChatsOf !== undefined
         ? sql``
-        : sql` AND ${sql.literal(notAStep())}`
+        : sql` AND ${sql.literal(listedOnItsOwn())}`
       : sql` AND ${workflowStep} IS 1${
           input.owner.extension === undefined
             ? sql``
@@ -79,9 +86,15 @@ export const listThreadPage = Effect.fn("listThreadPage")(function* (input: {
   const forks =
     input.forksOf === undefined
       ? sql``
-      : sql` AND ${sql.literal(field("$.lineage.parentThreadId"))} = ${input.forksOf} AND ${sql.literal(
+      : sql` AND ${parentThreadId} = ${input.forksOf} AND ${sql.literal(
           field("$.lineage.relationshipToParent"),
-        )} = 'fork'`;
+        )} = 'fork' AND ${sideChat} IS NOT 1`;
+  const sideChats =
+    input.sideChatsOf === undefined
+      ? sql``
+      : sql` AND ${sideChat} IS 1${
+          input.sideChatsOf === "any" ? sql`` : sql` AND ${parentThreadId} = ${input.sideChatsOf}`
+        }`;
   const linked =
     input.issue === undefined
       ? sql``
@@ -125,7 +138,7 @@ export const listThreadPage = Effect.fn("listThreadPage")(function* (input: {
       : input.settled
         ? sql` AND (${settledOverride} IS 'settled' OR ${settledAt} IS NOT NULL)`
         : sql` AND ${settledOverride} IS NOT 'settled' AND ${settledAt} IS NULL`
-  }${owned}${waiting}${forks}${linked}${pullRequest}${grouped}${tagged}`;
+  }${owned}${waiting}${forks}${sideChats}${linked}${pullRequest}${grouped}${tagged}`;
   const rows = yield* sql<{ readonly thread_id: string }>`
     SELECT t.thread_id FROM orchestration_v2_projection_threads t
     WHERE ${listed}${

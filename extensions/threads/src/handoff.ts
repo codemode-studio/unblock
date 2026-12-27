@@ -701,7 +701,23 @@ export const register = Effect.fnUntraced(function* (options: {
   yield* Command.handle(Handoff, ({ threadId, machine, project, timeoutSeconds }, caller) =>
     Effect.gen(function* () {
       yield* notFromItsAgents(caller, threadId, yield* moving.family(threadId));
-      yield* drive.mayDrive(caller, threadId, "moving it");
+      const thread = yield* drive.mayDrive(caller, threadId, "moving it");
+      if (thread.lineage.sideChat === true) {
+        return yield* refuse(
+          "A side chat works in its thread's folder, so it can't move without it. Move the thread, or fork the side chat and move the fork.",
+        );
+      }
+      const busy = (yield* drive.sideChatsOf(threadId)).find(
+        (chat) =>
+          chat.activeRunId !== null ||
+          chat.handoffBlocked === true ||
+          (chat.pendingBackgroundTasks ?? []).length > 0,
+      );
+      if (busy !== undefined) {
+        return yield* refuse(
+          `Its side chat "${busy.title}" is still working in the thread's folder. Stop it or wait for it, then move the thread.`,
+        );
+      }
       const { handoffId, sends } = yield* moving
         .start({ threadId, machine, project })
         .pipe(Effect.mapError(explain));

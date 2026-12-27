@@ -68,6 +68,14 @@ export const NeedsYou = Schema.Literals(["approval", "input", "request", "failed
 
 const RowIssue = ThreadIssue.mapFields(({ url: _url, ...fields }) => fields);
 
+const SideChat = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.String,
+  needsYou: Schema.NullOr(NeedsYou),
+  working: Schema.Boolean,
+});
+type SideChat = typeof SideChat.Type;
+
 export const Row = Schema.Struct({
   threadId: ThreadId,
   projectId: ProjectId,
@@ -95,6 +103,11 @@ export const Row = Schema.Struct({
   move: Schema.optional(ThreadMove),
   pullRequest: Schema.optional(ThreadPullRequest),
   forkOf: Schema.optional(ForkOf),
+  sideChats: Schema.optional(
+    Schema.Array(SideChat).annotate({
+      description: "The thread's side chats with a message, oldest first.",
+    }),
+  ),
   issues: Schema.optional(Schema.Array(RowIssue)),
   arrived: Schema.optional(
     Schema.Struct({
@@ -162,6 +175,45 @@ const subagentRequests = (threads: ReadonlyArray<OrchestrationV2ThreadShell>) =>
   return requests;
 };
 const WORKING = new Set(["preparing", "working"]);
+
+/** Each thread's side chats that were used, in the order they were started. */
+const sideChatsByThread = (
+  environmentId: EnvironmentId,
+  threads: ReadonlyArray<OrchestrationV2ThreadShell>,
+  requests: ReadonlyMap<string, PendingSubagentRequest>,
+): ReadonlyMap<string, ReadonlyArray<SideChat>> => {
+  const used = threads.filter(
+    (thread) =>
+      thread.lineage.sideChat === true &&
+      thread.lineage.parentThreadId !== null &&
+      thread.latestRunId !== null &&
+      thread.archivedAt === null,
+  );
+  if (used.length === 0) return new Map();
+  const chats = used
+    .map((shell) => ({
+      shell,
+      chat: presentThreadShell(environmentId, shell, requests.get(shell.id) ?? null),
+    }))
+    .toSorted(
+      (left, right) =>
+        createdMs(left.chat) - createdMs(right.chat) || (left.chat.id < right.chat.id ? -1 : 1),
+    );
+  return new Map(
+    [...Map.groupBy(chats, ({ shell }) => shell.lineage.parentThreadId!)].map(([parent, own]) => [
+      parent,
+      own.map(({ chat }) => {
+        const status = resolveThreadListRowStatus(chat);
+        return {
+          threadId: chat.id,
+          title: chat.title,
+          needsYou: needsYou(status) ? status : null,
+          working: WORKING.has(status),
+        };
+      }),
+    ]),
+  );
+};
 const AFTER_EVERY_PIN_KEY = "~";
 
 const visible = (threads: ReadonlyArray<EnvironmentThreadShell>) => {
@@ -343,6 +395,7 @@ const rowOf = (
   orderKey: string,
   now: string,
   tags: OrchestrationV2ThreadShell["tags"],
+  sideChats: ReadonlyArray<SideChat> | undefined,
 ): Row => {
   const status = resolveThreadListRowStatus(thread);
   const working = WORKING.has(status);
@@ -375,6 +428,7 @@ const rowOf = (
     ...(move === undefined ? {} : { move }),
     ...(pullRequest === undefined ? {} : { pullRequest }),
     ...(fork === undefined ? {} : { forkOf: fork }),
+    ...(sideChats === undefined ? {} : { sideChats }),
     ...(issues === undefined ? {} : { issues }),
     ...(thread.linkOrigin != null && isMovedThreadId(thread.id)
       ? {
@@ -412,6 +466,7 @@ export const rows = (
   const tags = new Map(
     all.flatMap((shell) => (shell.tags?.length ? [[shell.id, shell.tags] as const] : [])),
   );
+  const sideChats = sideChatsByThread(environmentId, all, requests);
   const threads = visible(
     all.map((shell) => presentThreadShell(environmentId, shell, requests.get(shell.id) ?? null)),
   );
@@ -434,7 +489,14 @@ export const rows = (
   const groupKeys = groupOrderKeys(keyed);
   return {
     rows: keyed.map(({ thread, section, orderKey }) =>
-      rowOf(thread, section, groupKeys.get(thread) ?? orderKey, now, tags.get(thread.id)),
+      rowOf(
+        thread,
+        section,
+        groupKeys.get(thread) ?? orderKey,
+        now,
+        tags.get(thread.id),
+        sideChats.get(thread.id),
+      ),
     ),
     nextWakeAt: nextSnoozeWakeAfter(threads, nowMs),
   };

@@ -1,4 +1,4 @@
-import { rank } from "@unblock/contracts/caller";
+import { type Caller, rank } from "@unblock/contracts/caller";
 import {
   CommandId,
   NonNegativeInt,
@@ -21,7 +21,7 @@ import { Command } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { atLeast, type Drive, newId, notMoved, notOwnAgent, refuse } from "./commands.ts";
+import { atLeast, type Drive, newId, notOwnAgent, refuse } from "./commands.ts";
 import { AgentModelSelection } from "./workspaces.ts";
 import type * as Provider from "./provider.ts";
 
@@ -41,7 +41,7 @@ const SetModel = Command.make("threads.setModel", {
 const SetAccessMode = Command.make("threads.setAccessMode", {
   title: "Change a thread's access mode",
   description:
-    "Sets the access mode a thread's agent works at from its next turn. Raising it needs the new mode's level and is never done by a thread's agent; anyone who may drive the thread may lower it. newSession says the agent can't change mode within a session, so its session ends and its next turn starts a new one; for such an agent the change is refused while a run is in progress.",
+    "Sets the access mode a thread's agent works at from its next turn. Raising it needs the new mode's level and is never done by a thread's agent; anyone who may drive the thread may lower it. Its side chats are lowered with it and never have more access than it does. newSession says the agent can't change mode within a session, so its session ends and its next turn starts a new one; for such an agent the change is refused while a run is in progress.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
@@ -115,15 +115,33 @@ const switchesModeInSession = (agents: ReadonlyArray<Provider.Descriptor>, insta
   );
 
 export const register = Effect.fnUntraced(function* (
-  { mayDrive, dispatch, failure, checkModel, tasksBelow, threadRecord }: Drive,
+  {
+    mayDrive,
+    dispatch,
+    failure,
+    checkModel,
+    tasksBelow,
+    threadRecord,
+    sideChatsOf,
+    withModeHeld,
+    staysHere,
+  }: Drive,
   agents: Effect.Effect<ReadonlyArray<Provider.Descriptor>>,
 ) {
   const threads = yield* ThreadManagementService.ThreadManagementService;
 
+  const setMode = (threadId: ThreadId, runtimeMode: RuntimeMode) =>
+    dispatch({
+      type: "thread.runtime-mode.set",
+      commandId: CommandId.make(newId("command")),
+      threadId,
+      runtimeMode,
+    });
+
   yield* Command.handle(SetModel, ({ threadId, modelSelection }, caller) =>
     Effect.gen(function* () {
       const thread = yield* mayDrive(caller, threadId, "changing its model");
-      yield* notMoved(thread, "changing its model");
+      yield* staysHere(thread, "changing its model");
       yield* checkModel(modelSelection);
       return yield* dispatch({
         type: modelSelectionCommandType(thread.providerInstanceId, modelSelection),
@@ -134,10 +152,38 @@ export const register = Effect.fnUntraced(function* (
     }),
   );
 
-  yield* Command.handle(SetAccessMode, ({ threadId, accessMode }, caller) =>
+  /** A side chat reads its thread's context, so it never keeps more access than the thread has. */
+  const lowerSideChats = (threadId: ThreadId, accessMode: RuntimeMode) =>
+    Effect.gen(function* () {
+      for (const chat of yield* sideChatsOf(threadId)) {
+        if (rank(chat.runtimeMode) <= rank(accessMode)) continue;
+        yield* setMode(chat.id, accessMode).pipe(
+          Effect.mapError(
+            ({ reason }) =>
+              new Command.Failure({
+                reason: `The thread keeps its access mode, because its side chat "${chat.title}" couldn't be lowered with it. ${reason}`,
+              }),
+          ),
+        );
+      }
+    });
+
+  const setAccessMode = (
+    { threadId, accessMode }: typeof SetAccessMode.input.Type,
+    caller: Caller,
+  ) =>
     Effect.gen(function* () {
       const thread = yield* mayDrive(caller, threadId, "changing its access mode");
-      yield* notMoved(thread, "changing its access mode");
+      yield* staysHere(thread, "changing its access mode");
+      const { parentThreadId, sideChat } = thread.lineage;
+      if (sideChat === true && parentThreadId !== null) {
+        const parent = yield* threadRecord(parentThreadId);
+        if (rank(accessMode) > rank(parent.runtimeMode)) {
+          return yield* refuse(
+            `A side chat can't have more access than its thread, which runs at ${parent.runtimeMode}. Raise the thread first.`,
+          );
+        }
+      }
       if (rank(accessMode) > rank(thread.runtimeMode)) {
         yield* notOwnAgent(caller, threadId, "raise the access mode of");
         if (caller.thread !== undefined) {
@@ -160,26 +206,26 @@ export const register = Effect.fnUntraced(function* (
           );
         }
       }
-      const { sequence } = yield* dispatch({
-        type: "thread.runtime-mode.set",
-        commandId: CommandId.make(newId("command")),
-        threadId,
-        runtimeMode: accessMode,
-      });
-      if (rank(accessMode) < rank(thread.runtimeMode)) {
+      const lowered = rank(accessMode) < rank(thread.runtimeMode);
+      if (lowered) yield* lowerSideChats(threadId, accessMode);
+      const { sequence } = yield* setMode(threadId, accessMode);
+      if (lowered) {
         for (const taskId of yield* tasksBelow(threadId)) {
           const task = yield* threadRecord(taskId);
           if (task.deletedAt !== null || rank(task.runtimeMode) <= rank(accessMode)) continue;
-          yield* dispatch({
-            type: "thread.runtime-mode.set",
-            commandId: CommandId.make(newId("command")),
-            threadId: taskId,
-            runtimeMode: accessMode,
-          });
+          yield* setMode(taskId, accessMode);
         }
       }
       return { sequence, newSession };
-    }),
+    });
+
+  yield* Command.handle(SetAccessMode, (input, caller) =>
+    Effect.flatMap(threadRecord(input.threadId), ({ id, lineage }) =>
+      withModeHeld(
+        lineage.sideChat === true ? (lineage.parentThreadId ?? id) : id,
+        setAccessMode(input, caller),
+      ),
+    ),
   );
 
   yield* Command.handle(History, ({ threadId, cursor }) =>

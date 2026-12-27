@@ -17,21 +17,64 @@ import { Command } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { ownerOf } from "./attachments.ts";
 import {
   atLeast,
+  ClientId,
+  digest,
   type Drive,
+  Message,
   newId,
   notMoved,
+  OwnThreadId,
   provenance,
   refuse,
+  threadOf,
   withoutHooksFor,
 } from "./commands.ts";
 import * as Fence from "./fence.ts";
 
+const SideChat = Command.make("threads.sideChat", {
+  title: "Ask in a side chat",
+  description:
+    "Asks about a thread beside it: a side chat has its context, folder, agent and access mode, while it keeps working and its history stays as it is. text is the first question. threads.list with sideChatsOf lists them, and threads.fork makes one a thread of its own.",
+  access: "write",
+  expose: ["cli", "agent"],
+  acceptsLinks: true,
+  input: Schema.Struct({
+    threadId: OwnThreadId,
+    text: Schema.optional(Message.text),
+    attachments: Message.attachments,
+    requestId: Schema.optional(
+      ClientId.annotate({
+        description: "Retry with the same id and input to get the same side chat and message.",
+      }),
+    ),
+  }),
+  output: Schema.Struct({
+    threadId: ThreadId,
+    sideChatOf: ThreadId,
+    sequence: OrchestrationV2DispatchCommandResult.fields.sequence,
+    runId: Schema.optional(RunId),
+    next: Schema.String,
+  }),
+});
+
+const CloseSideChat = Command.make("threads.closeSideChat", {
+  title: "Close a side chat",
+  description:
+    "Deletes a side chat nobody has sent a message in. One with a message stays, listed by its thread.",
+  access: "write",
+  expose: ["cli", "link"],
+  acceptsLinks: true,
+  input: Schema.Struct({ threadId: ThreadId }),
+  output: Schema.Struct({ threadId: ThreadId, deleted: Schema.Boolean }),
+});
+
 const Fork = Command.make("threads.fork", {
   title: "Fork a thread",
   description:
-    "Starts a thread that continues this one's conversation from a run that ended (runId, default the latest completed), with its agent, model and access mode, in a worktree and branch of its own with that run's files. threads.mergeBack brings its work back.",
+    "Starts a thread that continues this one's conversation from a run that ended (runId, default the latest completed), with its agent, model and access mode, in a worktree and branch of its own with that run's files. A side chat's fork gets the files its thread's last run left. threads.mergeBack brings its work back.",
   access: "write",
   expose: ["cli", "agent"],
   acceptsLinks: true,
@@ -88,27 +131,39 @@ const sourceRun = (runs: ReadonlyArray<OrchestrationV2Run>, runId: RunId | undef
         .toSorted((left, right) => right.ordinal - left.ordinal)[0]
     : runs.find((run) => run.id === runId);
 
-/** Work that is another's to drive is not forked: a delegated task, a side chat, a run's step. */
+/** Work that is another's to drive is not forked: a delegated task, a run's step. */
 const forkable = (thread: OrchestrationV2AppThread) =>
   isDelegatedAppThread(thread)
     ? refuse(
         "This thread is a task another thread delegated, so it can't be forked. Fork the thread that delegated it.",
       )
+    : thread.workflowRun !== undefined
+      ? refuse(
+          `This thread is a step of ${thread.workflowRun.workflow}'s run ${thread.workflowRun.runId}, which decides what it does, so it can't be forked.`,
+        )
+      : Effect.void;
+
+/** Only a thread the user sees as its own has side chats. */
+const mayHaveSideChats = (thread: OrchestrationV2AppThread) =>
+  thread.deletedAt !== null
+    ? refuse(`There is no thread ${thread.id}.`)
     : thread.lineage.sideChat === true
-      ? refuse("This thread is a side chat, and side chats can't be forked.")
-      : thread.workflowRun !== undefined
+      ? refuse(
+          `This thread is a side chat already. Ask it with threads.send, or start another from thread ${thread.lineage.parentThreadId}.`,
+        )
+      : isDelegatedAppThread(thread) || thread.workflowRun !== undefined
         ? refuse(
-            `This thread is a step of ${thread.workflowRun.workflow}'s run ${thread.workflowRun.runId}, which decides what it does, so it can't be forked.`,
+            "This thread's work goes to another thread or a run, so it has no side chats. Start one from a thread of your own.",
           )
         : Effect.void;
 
 /** A fork of a thread that arrived and was not adopted would keep its fence for good. */
-const adoptedIfArrived = (thread: OrchestrationV2AppThread) =>
+const adoptedIfArrived = (thread: OrchestrationV2AppThread, then: string) =>
   isMovedThreadId(thread.id) &&
   thread.linkOrigin !== undefined &&
   thread.linkOrigin.adopted !== true
     ? refuse(
-        `This thread arrived from ${thread.linkOrigin.label} and isn't adopted yet. Adopt it, then fork it.`,
+        `This thread arrived from ${thread.linkOrigin.label} and isn't adopted yet. Adopt it, then ${then}.`,
       )
     : Effect.void;
 
@@ -127,12 +182,140 @@ const explain = (error: { readonly message: string }) =>
 export const register = Effect.fnUntraced(function* (drive: Drive) {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const workspaces = yield* ThreadWorkspaces.ThreadWorkspaces;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+
+  /** Deletes the thread unless it has a message by the time it is locked. */
+  const discardUnused = (threadId: ThreadId) =>
+    drive.dispatch({
+      type: "thread.delete",
+      commandId: CommandId.make(newId("command")),
+      threadId,
+      onlyIfUnused: true,
+    });
+
+  /** A side chat keeps no checkpoints: the folder's files are in those of the thread it shares it with. */
+  const latestCheckpoint = (threadId: ThreadId) =>
+    projections.getThreadRecords(threadId, ["runs", "checkpoints"]).pipe(
+      Effect.mapError(drive.failure),
+      Effect.map(({ runs, checkpoints }) => {
+        const last = sourceRun(runs, undefined);
+        return checkpoints.find(
+          (each) => each.id === last?.checkpointId && each.status === "ready",
+        );
+      }),
+    );
+
+  /**
+   * The thread's side chat for `id`: the one a call before this one made, else one made now. A
+   * deleted one keeps its thread id, so `id` goes on to the next.
+   */
+  const openSideChat = (
+    parent: OrchestrationV2AppThread,
+    caller: Caller,
+    id: string,
+  ): Effect.Effect<
+    { readonly chat: OrchestrationV2AppThread; readonly sequence: number },
+    Command.Failure
+  > =>
+    Effect.gen(function* () {
+      const { runtimeMode } = yield* drive.threadRecord(parent.id);
+      yield* atLeast(
+        caller,
+        runtimeMode,
+        `Thread ${parent.id} runs at ${runtimeMode}, so starting a side chat of it`,
+      );
+      const threadId = ThreadId.make(`thread:${id}`);
+      const known = yield* projections.findThread(threadId).pipe(Effect.mapError(drive.failure));
+      if (known !== null && known.deletedAt !== null) {
+        const { runs } = yield* projections
+          .getThreadRecords(threadId, ["runs"])
+          .pipe(Effect.mapError(drive.failure));
+        return runs.length > 0
+          ? yield* refuse("This side chat was deleted. Start another.")
+          : yield* openSideChat(parent, caller, digest(id));
+      }
+      if (known !== null) {
+        const sequence = yield* threads
+          .getThreadEventSequence(threadId)
+          .pipe(Effect.mapError(drive.failure));
+        return { chat: known, sequence };
+      }
+      if (caller.origin !== undefined) {
+        yield* drive.underLinkCaps(caller.origin, { starting: true });
+      }
+      const { sequence } = yield* drive.dispatch({
+        type: "thread.fork",
+        ...provenance(caller),
+        commandId: CommandId.make(newId("command")),
+        sourceThreadId: parent.id,
+        targetThreadId: threadId,
+        sourcePoint: { type: "latest_stable" },
+        title: TrimmedNonEmptyString.make("Side chat"),
+        sideChat: true,
+      });
+      return { chat: yield* drive.threadRecord(threadId), sequence };
+    });
+
+  yield* Command.handle(SideChat, ({ text, attachments, requestId, ...input }, caller) =>
+    Effect.gen(function* () {
+      const parentId = yield* threadOf(caller, input.threadId);
+      const parent = yield* drive.mayDrive(caller, parentId, "starting a side chat of it");
+      yield* notMoved(parent, "starting a side chat of it");
+      yield* mayHaveSideChats(parent);
+      yield* adoptedIfArrived(parent, "start a side chat of it");
+      if (text === undefined && attachments !== undefined) {
+        return yield* refuse("Attachments go with a message: pass text too.");
+      }
+      const id =
+        requestId === undefined ? newId("side") : digest(ownerOf(caller), parentId, requestId);
+      const { chat, sequence } = yield* drive.withModeHeld(
+        parentId,
+        openSideChat(parent, caller, id),
+      );
+      const threadId = chat.id;
+      if (text === undefined) {
+        return {
+          threadId,
+          sideChatOf: parentId,
+          sequence,
+          next: "Ask it something with threads.send, or delete it unused with threads.closeSideChat.",
+        };
+      }
+      const { origin } = caller;
+      const sent = yield* (
+        origin === undefined
+          ? Effect.void
+          : drive.underLinkCaps(origin, { except: threadId, starting: false })
+      ).pipe(
+        Effect.andThen(drive.deliver(caller, chat, { text, attachments, messageId: requestId })),
+        Effect.tapError(() => discardUnused(threadId)),
+      );
+      return {
+        threadId,
+        sideChatOf: parentId,
+        sequence: sent.sequence,
+        runId: sent.runId,
+        next: "Wait for the answer with threads.wait, then read it with threads.read.",
+      };
+    }),
+  );
+
+  yield* Command.handle(CloseSideChat, ({ threadId }, caller) =>
+    Effect.gen(function* () {
+      const chat = yield* drive.mayDrive(caller, threadId, "closing it");
+      if (chat.lineage.sideChat !== true) {
+        return yield* refuse("This thread isn't a side chat. Delete it with threads.delete.");
+      }
+      yield* discardUnused(threadId);
+      return { threadId, deleted: (yield* drive.threadRecord(threadId)).deletedAt !== null };
+    }),
+  );
 
   yield* Command.handle(Fork, ({ threadId, runId, title }, caller) =>
     Effect.gen(function* () {
       const source = yield* drive.mayDrive(caller, threadId, "forking it");
-      yield* notMoved(source, "forking it");
-      yield* adoptedIfArrived(source);
+      yield* drive.staysHere(source, "forking it");
+      yield* adoptedIfArrived(source, "fork it");
       yield* forkable(source);
       yield* sameOrigin(caller, source);
       if (caller.origin !== undefined) {
@@ -158,16 +341,17 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
         .agentFolder({ projectId: source.projectId, worktreePath: null })
         .pipe(Effect.mapError(explain));
       const folder = fenced(caller) ? yield* drive.linkRepository(projectFolder) : projectFolder;
-      const checkpoint = checkpoints.find(
-        (each) => each.id === run.checkpointId && each.status === "ready",
-      );
+      const kept =
+        source.lineage.sideChat === true && source.lineage.parentThreadId !== null
+          ? yield* latestCheckpoint(source.lineage.parentThreadId)
+          : checkpoints.find((each) => each.id === run.checkpointId && each.status === "ready");
       const prepared =
         source.worktreePath === null
           ? null
           : yield* workspaces
               .prepareFork({
                 folder,
-                checkpoint: checkpoint?.ref ?? null,
+                checkpoint: kept?.ref ?? null,
                 headOf: source.worktreePath,
               })
               .pipe(Effect.mapError(explain));

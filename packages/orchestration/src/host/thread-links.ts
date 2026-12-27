@@ -2,7 +2,7 @@ import * as NodeSqliteClient from "@unblock/orchestration-shared/nodeSqliteClien
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { listedField, notAStep } from "./thread-list-index.ts";
+import { listedField, listedOnItsOwn } from "./thread-list-index.ts";
 
 export interface Item {
   readonly id: string;
@@ -30,7 +30,7 @@ export const linkedThreads = (items: ReadonlyArray<Item>, projectId?: string) =>
           ${sql.literal(listedField("$.pullRequests"))} AS pulls,
           ${sql.literal(listedField("$.branchPullRequest.url"))} AS branch
         FROM orchestration_v2_projection_threads t
-        WHERE t.deleted_at IS NULL AND t.archived_at IS NULL AND ${sql.literal(notAStep())}
+        WHERE t.deleted_at IS NULL AND t.archived_at IS NULL AND ${sql.literal(listedOnItsOwn())}
           AND ${sql.literal(listedField("$.settledOverride"))} IS NOT 'settled'
           AND ${sql.literal(listedField("$.settledAt"))} IS NULL
           AND ${sql.literal(listedField("$.handoff.state"))} IS NOT 'departed'

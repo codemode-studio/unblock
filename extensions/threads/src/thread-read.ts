@@ -195,7 +195,9 @@ export type ForkOf = typeof ForkOf.Type;
 export const forkOf = (
   shell: Pick<OrchestrationV2ThreadShell, "lineage" | "forkedFrom">,
 ): ForkOf | undefined =>
-  shell.lineage.relationshipToParent === "fork" && shell.lineage.parentThreadId !== null
+  shell.lineage.relationshipToParent === "fork" &&
+  shell.lineage.parentThreadId !== null &&
+  shell.lineage.sideChat !== true
     ? {
         threadId: shell.lineage.parentThreadId,
         runId: shell.forkedFrom?.type === "run" ? shell.forkedFrom.runId : null,
@@ -221,6 +223,9 @@ export const ThreadListItem = Schema.Struct({
   issues: Schema.optional(Schema.Array(ThreadIssue)),
   owner: Schema.optional(ThreadOwner),
   forkOf: Schema.optional(ForkOf),
+  sideChatOf: Schema.optional(
+    ThreadId.annotate({ description: "The thread this one is a side chat of." }),
+  ),
   group: Schema.optional(ThreadGroup),
   tags: Schema.optional(Schema.Array(Schema.String)),
 });
@@ -348,6 +353,7 @@ export const listItem = (shell: OrchestrationV2ThreadShell): ThreadListItem => {
   const issues = issuesOf(shell);
   const owner = ownerOf(shell);
   const fork = forkOf(shell);
+  const sideChatOf = shell.lineage.sideChat === true ? shell.lineage.parentThreadId : null;
   return {
     threadId: shell.id,
     title: shell.title,
@@ -367,6 +373,7 @@ export const listItem = (shell: OrchestrationV2ThreadShell): ThreadListItem => {
     ...(issues === undefined ? {} : { issues }),
     ...(owner === undefined ? {} : { owner }),
     ...(fork === undefined ? {} : { forkOf: fork }),
+    ...(sideChatOf === null ? {} : { sideChatOf }),
     ...(shell.group == null ? {} : { group: shell.group }),
     ...tagsOf(shell),
   };
