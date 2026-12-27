@@ -9,6 +9,7 @@ import { SCRATCH, gitEnvWith } from "./git-isolation.ts";
 import { verification } from "./verification.ts";
 import { checkAutomations, checkGitHubTriggers } from "./verify-automations.mjs";
 import { checkPairing } from "./verify-pairing.mjs";
+import { checkSideChats } from "./verify-side-chats.mjs";
 import { checkWorkflows } from "./verify-workflows.mjs";
 
 const { verify, name, home, repo, env, status, run, un, nextTurn, steps, passed } =
@@ -1124,6 +1125,7 @@ await verify(async (socket) => {
       await checkPairing({ call, run, passed, wait, gone, tap, input, capture, out });
 
       const page = { run, nextTurn, finish, passed, modelSelection, wait, tap, input, capture };
+      await checkSideChats({ ...page, repo, gone, type });
       await checkAutomations({ ...page, repo, project });
       await checkGitHubTriggers({ ...page, home, env, repo });
       await checkWorkflows({ ...page, home, repo, project });

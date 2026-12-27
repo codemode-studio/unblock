@@ -207,7 +207,7 @@ const runSingle = async (
   };
   const invoke = (cmd: string, input: object = {}) =>
     un("run", cmd, "--input", JSON.stringify(input));
-  const nextTurn = async (threadId: string) =>
+  const nextTurn = async (threadId?: string) =>
     ScriptedTurnSchema(
       JSON.parse(
         await execute("apps/cli/src/main.ts", [
@@ -482,6 +482,40 @@ const runSingle = async (
         await tap("right-panel");
         await sleep(150);
       });
+
+      if (want.has("side-chat")) {
+        await call("input", {
+          events: [
+            { type: "tap", key: `composer-${threadId}` },
+            { type: "type", text: "/side What is it writing?", every: 0 },
+            { type: "key", name: "Enter" },
+            { type: "key-up", name: "Enter" },
+          ],
+        });
+        const aside = await nextTurn();
+        const sent = (await invoke("threads.send", {
+          threadId,
+          text: "Stream beside a side chat.",
+        })) as { runId: string };
+        const turn = await nextTurn(threadId);
+        const streamed = (each: { turn: number }, item: string) =>
+          invoke("scripted.text-deltas", {
+            turn: each.turn,
+            itemId: `${item}-${each.turn}`,
+            count: 60,
+            intervalMs: 25,
+            paragraphChars: 140,
+          });
+        await measure("side-chat", async () => {
+          await Promise.all([streamed(aside, "aside"), streamed(turn, "beside")]);
+          await sleep(120);
+        });
+        await invoke("scripted.complete", { turn: aside.turn });
+        await invoke("scripted.complete", { turn: turn.turn });
+        await waitForRun(threadId, sent.runId);
+        await call("input", { events: [{ type: "tap", key: "right-panel" }] });
+        await sleep(400);
+      }
 
       await measure("typing", async () => {
         const composerKey = `composer-${threadId}`;

@@ -116,7 +116,30 @@ await there.verify(async () => {
           await there.run("scripted.complete", { turn: turn.turn });
           await shot("2-remote-thread");
 
-          await tap("right-panel");
+          await tap("composer-" + old.threadId);
+          await input(
+            { type: "type", text: "/side Is it the disk?", every: 0 },
+            { type: "key", name: "Enter" },
+            { type: "key-up", name: "Enter" },
+          );
+          const aside = await there.nextTurn();
+          assert.notEqual(aside.threadId, old.threadId);
+          await there.run("scripted.text", {
+            turn: aside.turn,
+            itemId: "side",
+            text: "No, the pages are in memory.",
+            completed: true,
+          });
+          await there.run("scripted.complete", { turn: aside.turn });
+          await wait({ text: "No, the pages are in memory." });
+          await shot("2a-side-chat");
+          const { threads } = await there.run("threads.list", { sideChatsOf: old.threadId });
+          assert.deepEqual(
+            threads.map((thread) => thread.threadId),
+            [aside.threadId],
+          );
+
+          await tap("panel-new");
           await wait({ key: "surface-folder" });
           await settledFrame(call, (e) => e.moving && e.key?.startsWith("surface-"));
           await tap("surface-folder");

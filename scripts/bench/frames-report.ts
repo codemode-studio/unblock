@@ -11,6 +11,7 @@ export const FRAME_SCENARIOS = [
   "work-rows",
   "long-reply",
   "panels",
+  "side-chat",
   "typing",
   "inbox-open",
   "inbox-scroll",
