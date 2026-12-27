@@ -1654,6 +1654,44 @@ fn image() -> HostNode {
     })
 }
 
+/// Floats its child over the selected text, under it when there is no room above, and hides it while
+/// the selection is scrolled out of sight.
+fn selection_toolbar() -> HostNode {
+    const HEIGHT: f32 = 36.;
+    const GAP: f32 = 6.;
+    const HEADER: f32 = 57.;
+    const COMPOSER: f32 = 120.;
+    const WIDEST: f32 = 180.;
+    HostNode::new("selectionToolbar", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let region = rune::RetainedRegion::new();
+        Ok(el()
+            .absolute(0., 0.)
+            .retained(&region, move |_: &Window, cx| {
+                let lines = cx.selection_rects();
+                let (Some(first), Some(last)) = (lines.first(), lines.last()) else {
+                    return el();
+                };
+                let (width, height) = cx.window_size();
+                let over = first[1] - HEIGHT - GAP;
+                let top = if over > HEADER {
+                    over
+                } else {
+                    last[1] + last[3] + GAP
+                };
+                if top < HEADER || top + HEIGHT > height - COMPOSER {
+                    return el();
+                }
+                let left = first[0].min(width - WIDEST).max(GAP);
+                let toolbar = child.clone().absolute(left, top).keeps_text_selection();
+                el().absolute(0., 0.).portal(FLOATING, toolbar)
+            }))
+    })
+    .props(|_| false)
+}
+
 fn scroll_to_bottom(motion: Rc<Motion>) -> HostNode {
     HostNode::new("scrollToBottom", move |args| {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
@@ -3805,6 +3843,7 @@ impl View {
             .node(window_drag())
             .node(image())
             .node(scroll_to_bottom(animations.clone()))
+            .node(selection_toolbar())
             .node(slide_width(animations.clone()))
             .node(swap(animations.clone()))
             .node(hide_on_hover())
@@ -3848,6 +3887,7 @@ impl View {
         }
         let (sources, checkout) = sources
             .into()
+            .or_with("ui.js", "module.exports = require('@rune/ui');")
             .with("view.js", app_view!("view.js"))
             .with("time.js", app_view!("time.js"))
             .load(name);
@@ -3980,6 +4020,15 @@ impl View {
         self.sizes.set(sizes);
         self.typography.replace(Some(fonts.clone()));
         Ok(true)
+    }
+
+    /// Takes the colors, corners and type sizes `other` was given.
+    pub(crate) fn follow_look(&self, other: &View) -> Result<(), rune_psychoscript::ScriptError> {
+        if let Some(fonts) = other.typography.borrow().clone() {
+            self.apply_typography(&fonts)?;
+        }
+        let palette = other.colors.borrow().clone();
+        self.apply_palette(&palette)
     }
 
     pub(crate) fn checkout_paths(&self) -> Vec<std::path::PathBuf> {

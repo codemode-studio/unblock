@@ -112,6 +112,7 @@ static ICONS: &[IconEntry] = &[
     myna_icon!("theme"),
     myna_icon!("palette"),
     myna_icon!("thought"),
+    myna_icon!("to-thread"),
     myna_icon!("account"),
     myna_icon!("settings"),
     myna_icon!("bell"),

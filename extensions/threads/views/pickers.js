@@ -1461,10 +1461,12 @@ function controls(thread, providers, actions) {
       )
     : available;
   const presetStore = makePresetStore(actions, presetProviders);
+  const most = access.findIndex((a) => a.mode === actions?.mostAccess);
+  const allowed = most < 0 ? access : access.slice(0, most + 1);
   const levels =
     actions && provider?.supportedRuntimeModes
-      ? access.filter((a) => provider.supportedRuntimeModes.includes(a.mode))
-      : access;
+      ? allowed.filter((a) => provider.supportedRuntimeModes.includes(a.mode))
+      : allowed;
   const change = actions ? () => actions.model(selectionOf(pick).modelSelection) : undefined;
   const canPick = !actions?.busy || actions.savingModel;
   const canSetAccess =

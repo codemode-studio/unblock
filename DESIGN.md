@@ -208,10 +208,11 @@ Keep the gap when space runs out. Move actions to a second row before they clip.
 
 ### Right panel
 
-- The right panel holds surfaces: Browser, Terminal, Files, Review, Pull request, Linked items, Gallery and Device. **Paper only:** Side chat and Computer. Code changes are read there, never as a card in the thread.
+- The right panel holds surfaces: Browser, Terminal, Files, Review, Pull request, Linked items, Gallery, Device and Side chat. **Paper only:** Computer. Code changes are read there, never as a card in the thread.
 - Let a preview or player fill the pane. Keep it on the panel background and align the first toolbar target with the tabs above. Play supported media in place.
 - Panel tabs keep their width and scroll horizontally with a wheel or trackpad. Fade the clipped edges and hide the scrollbar. Keep the new tab, expand and collapse buttons fixed. Reveal the active tab and its close button on selection, rename and resize.
 - Disable Pull request and Linked items along with their shortcuts when the thread has no corresponding link. Keep the list tab open when a detail opens. Reuse an open tab for the same URL. Different repositories can have the same issue or pull request number.
+- A side chat is the thread's own conversation and composer in a tab, titled as the chat is. A tab that isn't open shows its chat's status in place of its icon. It never appears in the sidebar: its thread's details list it, newest first. “Ask in side chat” floats over a passage selected in a reply, 6px above it. “Quote in thread” puts an answer in the thread's composer as a “From side chat” row of the dock.
 - Issue and pull request headers keep one primary action (Start thread or View diff) beside the same trailing ellipsis menu, even at the minimum panel width. Put composer actions, tracker links and copy shortcuts in that menu.
 
 ## Sidebar

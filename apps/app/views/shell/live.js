@@ -183,7 +183,7 @@ function devicesOpened(watch, frame) {
   }
   for (const { item } of frame.result) {
     for (const { threadId, order } of item.opened)
-      if (order > watch.order) panels.open(threadId, "device");
+      if (order > watch.order) panels.open(sideChatHost(threadId) ?? threadId, "device");
     watch.order = Math.max(watch.order ?? 0, ...item.opened.map(({ order }) => order));
   }
 }
@@ -206,6 +206,21 @@ function watchLinked() {
     method: "stream.subscribe",
     params: { id: "machines.linked", input: {} },
   });
+}
+
+/** The thread `chat` is a side chat of, also while no tab shows it. */
+function sideChatHost(chat) {
+  return (
+    panels.hostOf(chat) ??
+    snapshot.threads
+      .values()
+      .find(({ sideChats }) => sideChats?.some(({ threadId }) => threadId === chat))?.threadId
+  );
+}
+
+/** The kernel deletes a side chat that closes before anyone wrote in it. */
+function closeSideChat(threadId, chat) {
+  if (connected) invoke("threads.closeSideChat", { threadId: chat }, machineOf(threadId));
 }
 
 function follow(name) {
@@ -889,6 +904,7 @@ module.exports = {
   takeCommand: keymap.take,
   deleted(id) {
     panels.remove(id);
+    panels.closeSideChat(id);
     if (snapshot.threads.has(id)) {
       update(data.rows, "threadId", id);
       for (const { rows } of machines.values()) update(rows, "threadId", id);
@@ -908,6 +924,10 @@ module.exports = {
   receive,
   patch(patches) {
     for (const [id, patch] of Object.entries(patches)) {
+      if (patch.sideChat && !panels.sideChatStarted(id, patch.sideChat))
+        closeSideChat(id, patch.sideChat.chat);
+      const host = patch.openPanel && panels.hostOf(id);
+      if (host) for (const request of [patch.openPanel].flat()) panels.open(host, request);
       if (patch.botThread) pages.botThread(id, patch.botThread);
       if (patch.botSent) pages.refreshBotActivity(id);
       if (patch.botUpdated) pages.updateBot(patch.botUpdated);
@@ -1149,6 +1169,34 @@ module.exports = {
     const linked = known ? linkedSurfaces.get(known.threadId) : null;
     const hasPullRequest = linked ? linked.hasPullRequest : Boolean(known?.pullRequest);
     const hasLinkedItems = linked ? linked.hasLinkedItems : Boolean(known?.issues?.length);
+    const contentThread = thread
+      ? {
+          threadId: thread.threadId,
+          projectId: thread.projectId,
+          noProject: thread.noProject,
+          title: thread.title,
+          machine: thread.machine,
+          away: machines.get(thread.machine)?.away,
+          branch: thread.branch,
+          worktreePath: thread.worktreePath,
+          modelSelection: thread.modelSelection,
+          providerInstanceId: thread.providerInstanceId,
+          runtimeMode: thread.runtimeMode,
+          settledAt: thread.settledAt,
+          move: thread.move,
+        }
+      : null;
+    const conversation = {
+      thread: contentThread,
+      connected,
+      cwd: thread?.worktreePath ?? project?.workspaceRoot,
+      hiddenModels: preferences["threads.hiddenModels"],
+      modelPresets: preferences["threads.modelPresets"],
+      hasSpacePresets: pages.localSetting("threads.modelPresets")?.layer === "space",
+      modelOrder: preferences["threads.modelOrder"],
+      defaultModel: project?.defaultModelSelection ?? preferences["threads.defaultModel"],
+      fallbackModel: preferences["threads.fallbackModel"],
+    };
     pages.beginViews();
     panels.contribute(pages.viewPanels());
     const panel = panels.layout(inline ? null : known, project, chrome, {
@@ -1161,10 +1209,13 @@ module.exports = {
       projects: projects ? [...projects.values()] : [],
       hasPullRequest,
       hasLinkedItems,
+      sideChats: known?.sideChats,
+      conversation,
       onCloseTab(threadId, closed) {
         if (connected && closed?.kind === "browser" && closed.browserTabId) {
           invoke("browser.close", { threadId, tabId: closed.browserTabId });
         }
+        if (closed?.side?.chat) closeSideChat(threadId, closed.side.chat);
       },
     });
     if (pages.selectedBot() && (!panel.sidebar || chrome.width >= 1040))
@@ -1317,23 +1368,8 @@ module.exports = {
           branch: known.branch,
           worktreePath: known.worktreePath,
           move: known.move,
-        }
-      : null;
-    const contentThread = thread
-      ? {
-          threadId: thread.threadId,
-          projectId: thread.projectId,
-          noProject: thread.noProject,
-          title: thread.title,
-          machine: thread.machine,
-          away: machines.get(thread.machine)?.away,
-          branch: thread.branch,
-          worktreePath: thread.worktreePath,
-          modelSelection: thread.modelSelection,
-          providerInstanceId: thread.providerInstanceId,
-          runtimeMode: thread.runtimeMode,
-          settledAt: thread.settledAt,
-          move: thread.move,
+          sideChats: known.sideChats,
+          unlisted: !snapshot.threads.has(known.threadId),
         }
       : null;
     const drawing = panels.frame(
@@ -1384,20 +1420,10 @@ module.exports = {
                     name: "thread.content",
                     id: "thread-" + selection,
                     input: {
-                      thread: contentThread,
-                      connected,
+                      ...conversation,
                       panel: panel.active,
-                      cwd: thread?.worktreePath ?? project?.workspaceRoot,
                       draft,
                       source: draft ? (draftMember ?? last) : null,
-                      hiddenModels: preferences["threads.hiddenModels"],
-                      modelPresets: preferences["threads.modelPresets"],
-                      hasSpacePresets:
-                        pages.localSetting("threads.modelPresets")?.layer === "space",
-                      modelOrder: preferences["threads.modelOrder"],
-                      defaultModel:
-                        project?.defaultModelSelection ?? preferences["threads.defaultModel"],
-                      fallbackModel: preferences["threads.fallbackModel"],
                       ...draftInput,
                     },
                   }),

@@ -112,6 +112,7 @@ export const MYNAUI_ICONS = {
   test: "flask-conical",
   theme: "circle-half",
   thought: "chat-dots",
+  "to-thread": "message-reply",
   ultracode: "code",
   ultrafast: "rocket",
   unread: "notification",

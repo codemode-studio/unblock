@@ -196,7 +196,13 @@ impl Drafts {
         } else {
             merge_changes(&mut disk.text, &previous.text, &self.text);
             let mut pending = serde_json::json!({});
-            for (list, key) in [("files", "threadId"), ("sends", "key"), ("choices", "key")] {
+            for (list, key) in [
+                ("files", "threadId"),
+                ("sends", "key"),
+                ("choices", "key"),
+                ("sideFiles", "threadId"),
+                ("sideSends", "key"),
+            ] {
                 let mut entries = disk.records(list, key);
                 merge_changes(
                     &mut entries,

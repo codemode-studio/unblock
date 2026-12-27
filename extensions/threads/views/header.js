@@ -149,7 +149,29 @@ function projectScripts(threadId, scripts, live, browser) {
   );
 }
 
-function detailsMenu(machine, threadId, live, hasScripts) {
+function sideChatItem(threadId, chat) {
+  const { threadId: id, title, needsYou, working } = chat;
+  return menuItem({
+    key: "side-chat-" + id,
+    symbol: "comment",
+    title,
+    height: 34,
+    trailing: [
+      waitsOnYou(chat)
+        ? icon("attention", "status-warning", 14)
+        : needsYou === "failed"
+          ? icon("failed", "status-danger", 14)
+          : working
+            ? icon("working", "text-interactive", 14)
+            : null,
+    ],
+    onPress: act(() =>
+      patch(threadId, { openPanel: { kind: "side-chat", title, side: { chat: id } } }),
+    ),
+  });
+}
+
+function detailsMenu(machine, threadId, live, hasScripts, sideChats) {
   const repo = live ? live.repo : git(threadId);
   const changes = repo?.base && (repo.additions || repo.deletions);
   const option = menuItems(sub, (key) => (sub = key));
@@ -241,6 +263,15 @@ function detailsMenu(machine, threadId, live, hasScripts) {
           ],
         })
       : null,
+    ...(sideChats?.length
+      ? [
+          menuDivider(),
+          row({ h: 26, px: menuLayout.rowPad, align: "center", shrink: false }, [
+            label("Side chats", "section"),
+          ]),
+          ...sideChats.toReversed().map((chat) => sideChatItem(threadId, chat)),
+        ]
+      : []),
   ]);
 }
 
@@ -454,7 +485,13 @@ function confirmDelete(thread, invoke, deletion, busy, dismiss, ctrl) {
         }),
         label(
           warning ??
-            "This permanently deletes the thread, related chats and unshared Unblock worktrees.",
+            "This permanently deletes the thread, " +
+              (deletion?.sideChats === 1
+                ? "its side chat, "
+                : deletion?.sideChats
+                  ? "its " + deletion.sideChats + " side chats, "
+                  : "") +
+              "its subagents and unshared Unblock worktrees.",
           "meta",
           {
             key: warning ? "delete-warning" : "delete-description",
@@ -807,7 +844,15 @@ module.exports = function header(
             gap: 6,
             onDismiss: close,
           },
-          [detailsMenu(machine, thread.threadId, details, Boolean(scripts?.length))],
+          [
+            detailsMenu(
+              machine,
+              thread.threadId,
+              details,
+              Boolean(scripts?.length),
+              thread.sideChats ?? details?.sideChats,
+            ),
+          ],
         )
       : null,
     open === "details" && sub === "script" && scripts?.length

@@ -86,6 +86,15 @@ impl ViewSources {
         self
     }
 
+    /// `with`, unless the view brought a file of its own under that name.
+    pub(crate) fn or_with(self, name: &str, source: impl Into<Source>) -> Self {
+        if self.files.iter().any(|(known, _)| known == name) {
+            self
+        } else {
+            self.with(name, source)
+        }
+    }
+
     /// Reads the view's repository files from `checkout` instead of the copies built into the app.
     pub fn from_checkout(mut self, checkout: Option<Arc<Path>>) -> Self {
         self.checkout = checkout;

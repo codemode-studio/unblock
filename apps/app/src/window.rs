@@ -309,6 +309,7 @@ pub struct Window {
     pub(crate) primary: bool,
     pub(crate) text_fields: std::collections::HashMap<String, rune::TextEdit>,
     patched: std::cell::Cell<(u64, f64)>,
+    side: SideView,
     lightbox: Option<LightboxImage>,
     expanded_surface: Option<SurfaceSpec>,
     lightbox_palette: Palette,
@@ -336,6 +337,37 @@ pub struct Window {
     space_generation: u64,
 }
 
+/// A second instance of the thread view, for the side chat open in the right panel beside its
+/// thread. It loads with the first one opened.
+#[derive(Default)]
+struct SideView {
+    view: std::cell::OnceCell<Rc<View>>,
+    patched: std::cell::Cell<(u64, f64)>,
+    /// On screen while a side chat is.
+    region: rune::RetainedRegion,
+    following: std::cell::Cell<bool>,
+}
+
+impl SideView {
+    /// Stops the view from following a side chat nobody sees any more, and says whether it did.
+    /// Drawing the side chat again resumes.
+    fn rest_unseen(&self) -> bool {
+        if !self.following.get() || self.region.is_mounted() {
+            return false;
+        }
+        self.following.set(false);
+        if let Some(view) = self.view.get()
+            && let Err(error) = view.script.call("rest", [])
+        {
+            eprintln!("side chat: {}", error.message);
+        }
+        true
+    }
+}
+
+/// Starts the id of each request the side chat's view makes, whose own ids are the thread view's too.
+const SIDE_REQUEST: &str = "side:";
+
 enum SpaceSnapshot {
     File(PathBuf),
     InMemory {
@@ -360,6 +392,13 @@ struct Fixture {
 enum Loaded {
     Shell,
     Rows,
+}
+
+/// Which view a result came from, when it names a draft to put back.
+#[derive(Clone, Copy)]
+enum Drafts {
+    Thread,
+    Side,
 }
 
 const SHORTCUTS_STREAM: &str = "app:shortcuts";
@@ -488,19 +527,35 @@ impl Window {
     }
 
     fn patch_sidebar(&self) {
-        let (seen, applied) = self.patched.get();
-        if self.rows.script.version() == seen {
+        if let Some(side) = self.side.view.get() {
+            self.patch_from(side, &self.side.patched);
+        }
+        self.patch_from(&self.rows, &self.patched);
+    }
+
+    /// Hands the shell what `view` changed since it last did.
+    fn patch_from(&self, view: &View, patched: &std::cell::Cell<(u64, f64)>) {
+        let (seen, applied) = patched.get();
+        if view.script.version() == seen {
             return;
         }
         let mut now = applied;
-        if let Some(Ok(Data::Map(mut changes))) =
-            self.rows.eval("changes", &[Data::Number(applied)])
-        {
+        if let Some(Ok(Data::Map(mut changes))) = view.eval("changes", &[Data::Number(applied)]) {
             let version = match changes.get("version") {
                 Some(Data::Integer(version)) => *version as f64,
                 Some(Data::Number(version)) => *version,
                 _ => applied,
             };
+            if let Some(Data::Map(patches)) = changes.get("patches") {
+                for (thread, patch) in patches {
+                    if let quoted @ Data::Map(_) = patch.get("quoted") {
+                        let quote = [Data::String(thread.clone()), quoted.clone()];
+                        if let Err(error) = self.rows.script.call("quote", quote) {
+                            eprintln!("quote: {}", error.message);
+                        }
+                    }
+                }
+            }
             match changes
                 .remove("patches")
                 .map(|p| self.shell.script.query("patch", [p]))
@@ -510,7 +565,7 @@ impl Window {
                 None => {}
             }
         }
-        self.patched.set((self.rows.script.version(), now));
+        patched.set((view.script.version(), now));
     }
 
     pub(crate) fn origin_moved(&mut self, key: &str, y: f32) -> bool {
@@ -676,7 +731,7 @@ fn slot_node(
                     .instant_changes()
                     .transition(rune::Transition::none()),
             ),
-            "thread.content" | "thread.draft" | "panel.right" => Some(
+            "thread.content" | "thread.draft" | "thread.side" | "panel.right" => Some(
                 rune::col()
                     .key(format!("slot-{name}"))
                     .w_full()
@@ -702,23 +757,31 @@ fn slot_node(
                 slot.revision = slot.revision.wrapping_add(1);
             }
             let asked = slot.revision;
-            let streams = name == "thread.content";
+            let side = name == "thread.side";
+            let streams = side || name == "thread.content";
             let memo_key = format!("slot-memo-{name}");
             let name = name.to_owned();
             let key = key.to_owned();
             let resolve = resolve.clone();
             let last_stream: Rc<std::cell::RefCell<Option<StreamCache>>> =
                 Rc::new(std::cell::RefCell::new(None));
+            let starting = side && matches!(input.get("tab").get("side").get("chat"), Data::Nil);
             let can_reuse_stream = streams
+                && !starting
                 && !matches!(input.get("draft"), Data::Bool(true))
                 && !matches!(input.get("thread"), Data::Nil);
             return Ok(
                 container.retained(&slot.region, move |window: &Window, cx| {
-                    let structure = window.rows.structure();
-                    let motion = window.rows.motion.revision();
+                    let view = if side {
+                        window.side_view()
+                    } else {
+                        &window.rows
+                    };
+                    let structure = view.structure();
+                    let motion = view.motion.revision();
                     let reduced = cx.is_reduced_motion();
                     let version = if streams {
-                        window.rows.script.version()
+                        view.script.version()
                     } else {
                         structure
                     };
@@ -735,7 +798,7 @@ fn slot_node(
                         || {
                             let mut args = if streams {
                                 let drawing = format!("{asked}:{structure}:{motion}:{reduced}");
-                                let vm_id = window.rows.script.vm_id();
+                                let vm_id = view.script.vm_id();
                                 let reuse = can_reuse_stream
                                     && last_stream.borrow().as_ref().is_some_and(|prev| {
                                         prev.vm_id == vm_id && prev.drawing == drawing
@@ -756,9 +819,9 @@ fn slot_node(
                             if !streams {
                                 args.truncate(1);
                             }
-                            let child = resolve(&name, &key, &args, &window.rows)
-                                .unwrap_or_else(|_| rune::el());
-                            match name.as_str() {
+                            let child =
+                                resolve(&name, &key, &args, view).unwrap_or_else(|_| rune::el());
+                            let drawn = match name.as_str() {
                                 "thread.header" => rune::row()
                                     .grow(1.)
                                     .min_w(0.)
@@ -766,7 +829,8 @@ fn slot_node(
                                     .instant_changes()
                                     .transition(rune::Transition::none())
                                     .child(child),
-                                "thread.content" | "thread.draft" | "panel.right" => rune::col()
+                                "thread.content" | "thread.draft" | "thread.side"
+                                | "panel.right" => rune::col()
                                     .w_full()
                                     .grow(1.)
                                     .min_h(0.)
@@ -777,7 +841,15 @@ fn slot_node(
                                     .instant_changes()
                                     .transition(rune::Transition::none())
                                     .child(child),
+                            };
+                            if !side {
+                                return drawn;
                             }
+                            window.side.following.set(true);
+                            let mark = rune::el().absolute(0., 0.);
+                            drawn.child(
+                                mark.retained(&window.side.region, |_: &Window, _| rune::el()),
+                            )
                         },
                     )
                 }),
@@ -789,8 +861,37 @@ fn slot_node(
 }
 
 impl Window {
-    pub(crate) fn views(&self) -> [&View; 2] {
-        [&self.shell, &*self.rows]
+    pub(crate) fn views(&self) -> impl Iterator<Item = &View> {
+        let side = self.side.view.get().map(|view| &**view);
+        [&self.shell, &*self.rows].into_iter().chain(side)
+    }
+
+    /// The side chat's view, loaded as the thread view was and given what that one was told since.
+    fn side_view(&self) -> &Rc<View> {
+        self.side.view.get_or_init(|| {
+            let sources = live_thread_sources()
+                .with("ui.js", app_view!("side-ui.js"))
+                .from_checkout(self.checkout.clone());
+            let view = View::load("side chat", sources, Theme::fixture(), None);
+            let told = view
+                .follow_look(&self.rows)
+                .and_then(|()| view.script.call("shortcuts", [self.shortcuts.clone()]));
+            if let Err(error) = told {
+                eprintln!("side chat: {}", error.message);
+            }
+            if let Some(wake) = &self.wake {
+                view.script.set_waker(wake.clone());
+            }
+            Rc::new(view)
+        })
+    }
+
+    /// The conversation views, the one the focus is in first.
+    fn conversations(&self, tx: &rune::Tx) -> impl Iterator<Item = &View> {
+        let side = self.side.view.get().map(|view| &**view);
+        let focused = tx.focus_within("side-chat");
+        let (first, last) = if focused { (side, None) } else { (None, side) };
+        first.into_iter().chain([&*self.rows]).chain(last)
     }
 
     fn new(sources: ViewSources, sidebar: serde_json::Value, bots: serde_json::Value) -> Self {
@@ -975,6 +1076,7 @@ impl Window {
             primary: false,
             text_fields: Default::default(),
             patched: Default::default(),
+            side: SideView::default(),
             lightbox: None,
             expanded_surface: None,
             lightbox_palette: Theme::fixture().palette(),
@@ -1025,25 +1127,21 @@ impl Window {
             "isMac" => cfg!(target_os = "macos"),
             "isDesktop" => true,
             "editableFocus" => tx.text_focused(),
-            name => self
-                .views()
-                .iter()
-                .any(|view| view.shortcut_condition(name, tx)),
+            name => self.views().any(|view| view.shortcut_condition(name, tx)),
         }
     }
 
     /// Runs `command` in the newest view within `reach` that handles it.
     fn run_command(&mut self, command: &str, reach: Reach, tx: &mut rune::Tx) -> bool {
         let Some(action) = self
-            .rows
-            .shortcut(command, reach, tx)
-            .or_else(|| self.shell.shortcut(command, reach, tx))
+            .conversations(tx)
+            .chain([&self.shell])
+            .find_map(|view| view.shortcut(command, reach, tx))
         else {
             return false;
         };
         let available = self
             .views()
-            .iter()
             .flat_map(|view| view.shortcut_commands())
             .collect();
         action.run(command, available, self, tx);
@@ -1067,44 +1165,48 @@ pub fn live(path: PathBuf) -> Window {
     connected_window(Kernel::new(path), None)
 }
 
+/// The files of the view that follows a kernel's threads.
+fn live_thread_sources() -> ViewSources {
+    thread_sources(extension_view!("threads/views/live.js"))
+        .with("queue.js", extension_view!("threads/views/queue.js"))
+        .with("context.js", extension_view!("threads/views/context.js"))
+        .with(
+            "change-card.js",
+            extension_view!("extensions/views/change-card.js"),
+        )
+        .with("session.js", extension_view!("terminal/views/session.js"))
+        .with("device.js", extension_view!("device/views/device.js"))
+        .with(
+            "device-session.js",
+            extension_view!("device/views/session.js"),
+        )
+        .with("browser.js", extension_view!("browser/views/browser.js"))
+        .with(
+            "browser-session.js",
+            extension_view!("browser/views/session.js"),
+        )
+        .with(
+            "linked.js",
+            extension_view!("source-control/views/linked.js"),
+        )
+        .with("checkout.js", extension_view!("projects/views/checkout.js"))
+        .with(
+            "pull-request-live.js",
+            extension_view!("source-control/views/pull-request-live.js"),
+        )
+        .with(
+            "attachments.js",
+            extension_view!("threads/views/attachments.js"),
+        )
+        .with("rpc.js", app_view!("rpc.js"))
+        .with("remote.js", app_view!("remote.js"))
+}
+
 fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
     let theme = Theme::fixture();
     let rows = Rc::new(View::load(
         "threads",
-        thread_sources(extension_view!("threads/views/live.js"))
-            .with("queue.js", extension_view!("threads/views/queue.js"))
-            .with("context.js", extension_view!("threads/views/context.js"))
-            .with(
-                "change-card.js",
-                extension_view!("extensions/views/change-card.js"),
-            )
-            .with("session.js", extension_view!("terminal/views/session.js"))
-            .with("device.js", extension_view!("device/views/device.js"))
-            .with(
-                "device-session.js",
-                extension_view!("device/views/session.js"),
-            )
-            .with("browser.js", extension_view!("browser/views/browser.js"))
-            .with(
-                "browser-session.js",
-                extension_view!("browser/views/session.js"),
-            )
-            .with(
-                "linked.js",
-                extension_view!("source-control/views/linked.js"),
-            )
-            .with("checkout.js", extension_view!("projects/views/checkout.js"))
-            .with(
-                "pull-request-live.js",
-                extension_view!("source-control/views/pull-request-live.js"),
-            )
-            .with(
-                "attachments.js",
-                extension_view!("threads/views/attachments.js"),
-            )
-            .with("rpc.js", app_view!("rpc.js"))
-            .with("remote.js", app_view!("remote.js"))
-            .from_checkout(checkout.clone()),
+        live_thread_sources().from_checkout(checkout.clone()),
         theme,
         None,
     ));
@@ -1115,6 +1217,7 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
             "sidebar.thread-preview" => "preview",
             "thread.header" => "header",
             "thread.content" => "thread",
+            "thread.side" => "sideChat",
             "panel.right" => "panel",
             _ => return Err("Unknown slot".into()),
         };
@@ -1170,10 +1273,7 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
             "workflows.js",
             extension_view!("workflows/views/workflows.js"),
         )
-        .with(
-            "workflow-run.js",
-            extension_view!("workflows/views/run.js"),
-        )
+        .with("workflow-run.js", extension_view!("workflows/views/run.js"))
         .with(
             "workflow-templates.js",
             extension_view!("workflows/views/templates.js"),
@@ -1234,7 +1334,10 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
 
 impl Window {
     fn open_link(&mut self, url: &str, tx: &mut rune::Tx) {
-        let next = self.pending_switch.as_ref().map(|switch| &switch.next.shell);
+        let next = self
+            .pending_switch
+            .as_ref()
+            .map(|switch| &switch.next.shell);
         let shell = next.unwrap_or(&self.shell);
         if let Err(error) = shell.script.call("openLink", [Data::String(url.into())]) {
             eprintln!("open link: {}", error.message);
@@ -1257,29 +1360,42 @@ impl Window {
         let Some(kernel) = &self.kernel else {
             return;
         };
-        let versions = (self.shell.script.version(), self.rows.script.version());
-        let drawn = (self.shell.drawn(), self.rows.drawn());
+        let side = self.side.view.get();
+        let versions = [
+            self.shell.script.version(),
+            self.rows.script.version(),
+            side.map_or(0, |view| view.script.version()),
+        ];
+        let drawn = [
+            self.shell.drawn(),
+            self.rows.drawn(),
+            side.map_or(0, |view| view.drawn()),
+        ];
         let prev_versions = kernel.dispatch_at.get();
         let prev_drawn = kernel.dispatch_drawn.get();
-        let drain_shell = prev_versions.0 != versions.0 || prev_drawn.0 != drawn.0;
-        let drain_rows = prev_versions.1 != versions.1 || prev_drawn.1 != drawn.1;
-        if !drain_shell && !drain_rows {
+        let [drain_shell, drain_rows, drain_side] = std::array::from_fn(|at| {
+            prev_versions[at] != versions[at] || prev_drawn[at] != drawn[at]
+        });
+        if !drain_shell && !drain_rows && !drain_side {
             return;
         }
-        if drain_rows && self.session.is_some() {
+        if (drain_rows || drain_side) && self.session.is_some() {
             self.save_drafts();
         }
         if kernel.writer.is_some() {
             if drain_rows {
-                self.drain_into(&self.rows, kernel);
+                self.drain_into(&self.rows, kernel, "");
             }
             if drain_shell {
-                self.drain_into(&self.shell, kernel);
+                self.drain_into(&self.shell, kernel, "");
                 if let Some(session) = &self.session
                     && let Some(Ok(Data::String(snapshot))) = self.shell.eval("session", &[])
                 {
                     session.save(&snapshot);
                 }
+            }
+            if let Some(side) = side.filter(|_| drain_side) {
+                self.drain_into(side, kernel, SIDE_REQUEST);
             }
         }
         kernel.dispatch_at.set(versions);
@@ -1295,12 +1411,25 @@ impl Window {
         }
     }
 
+    /// What the conversation views would lose on closing: messages on their way, files and choices.
+    fn pending_drafts(&self) -> Option<serde_json::Value> {
+        let of = |view: &View| match view.eval("draftState", &[]) {
+            Some(Ok(pending)) => Some(pending.to_json()),
+            _ => None,
+        };
+        let mut pending = of(&self.rows)?;
+        if let Some(mut side) = self.side.view.get().and_then(|view| of(view)) {
+            pending["sideSends"] = side["sends"].take();
+            pending["sideFiles"] = side["files"].take();
+        }
+        Some(pending)
+    }
+
     fn save_drafts(&self) {
         let Some(session) = &self.session else { return };
-        let Some(Ok(pending)) = self.rows.eval("draftState", &[]) else {
+        let Some(pending) = self.pending_drafts() else {
             return;
         };
-        let pending = pending.to_json();
         session.update(|state| {
             let mut changed = state.pending != pending;
             state.pending = pending;
@@ -1370,13 +1499,25 @@ impl Window {
         pending: Data,
         scoped: bool,
     ) -> Result<(), rune_psychoscript::ScriptError> {
-        if let Data::List(restore) = self
-            .rows
-            .script
-            .query("restoreDrafts", [pending, Data::Bool(scoped)])?
-        {
-            for result in restore {
-                self.update_composer(result)?;
+        let of_side = Data::Map(
+            [("sends", "sideSends"), ("files", "sideFiles")]
+                .map(|(list, saved)| (list.to_owned(), pending.get(saved).clone()))
+                .into(),
+        );
+        let given = |list: &str| matches!(of_side.get(list), Data::List(all) if !all.is_empty());
+        let side = (given("sends") || given("files")).then(|| (Drafts::Side, of_side.clone()));
+        for (from, pending) in std::iter::once((Drafts::Thread, pending)).chain(side) {
+            let view = match from {
+                Drafts::Thread => &self.rows,
+                Drafts::Side => self.side_view(),
+            };
+            let restored = view
+                .script
+                .query("restoreDrafts", [pending, Data::Bool(scoped)])?;
+            if let Data::List(restore) = restored {
+                for result in restore {
+                    self.update_composer(from, result)?;
+                }
             }
         }
         Ok(())
@@ -1401,6 +1542,9 @@ impl Window {
         let mut loaded = false;
         for (view, edit) in edits {
             if let Some(edit) = edit {
+                if matches!(view, Loaded::Rows) {
+                    self.side = SideView::default();
+                }
                 loaded |= self.load_edit(view, edit, &navigation);
             }
         }
@@ -1469,11 +1613,19 @@ impl Window {
         }
     }
 
-    fn drain_into(&self, view: &View, kernel: &Kernel) {
+    /// Sends what `view` asks of the kernel, each request's id behind `prefix`.
+    fn drain_into(&self, view: &View, kernel: &Kernel, prefix: &str) {
         match view.eval("drain", &[]) {
             Some(Ok(Data::List(batch))) => {
                 for frame in batch {
-                    let payload = frame.to_json();
+                    let mut payload = frame.to_json();
+                    if !prefix.is_empty() {
+                        for id in ["/id", "/params/requestId"] {
+                            if let Some(serde_json::Value::String(id)) = payload.pointer_mut(id) {
+                                id.insert_str(0, prefix);
+                            }
+                        }
+                    }
                     if self.developer_tools_enabled() {
                         self.telemetry.borrow_mut().record_outgoing(&payload);
                     }
@@ -1595,26 +1747,45 @@ impl Window {
             {
                 self.shell.script.call("spaceOpenFailed", [])?;
             }
-            self.update_composer(result)?;
+            self.update_composer(Drafts::Thread, result)?;
             return Ok(true);
         }
-        self.rows.structure();
-        let result = self.rows.script.query("receive", [frame])?;
+        let own = id
+            .and_then(|id| id.strip_prefix(SIDE_REQUEST))
+            .map(str::to_owned);
+        let (from, view, frame) = match (own, self.side.view.get(), frame) {
+            (Some(id), Some(side), Data::Map(mut frame)) => {
+                frame.insert("id".to_owned(), Data::String(id));
+                (Drafts::Side, side, Data::Map(frame))
+            }
+            (Some(_), ..) => return Ok(false),
+            (None, _, frame) => (Drafts::Thread, &self.rows, frame),
+        };
+        view.structure();
+        let result = view.script.query("receive", [frame])?;
         if matches!(result.get("sameStructure"), Data::Bool(true)) {
-            self.rows.keep_structure();
+            view.keep_structure();
         }
-        self.update_composer(result)?;
+        self.update_composer(from, result)?;
         Ok(true)
     }
 
     fn offline(&mut self) -> Result<(), rune_psychoscript::ScriptError> {
         self.telemetry.borrow_mut().clear_connection();
         let result = self.rows.script.query("offline", [])?;
-        self.update_composer(result)?;
+        self.update_composer(Drafts::Thread, result)?;
+        if let Some(side) = self.side.view.get() {
+            let result = side.script.query("offline", [])?;
+            self.update_composer(Drafts::Side, result)?;
+        }
         self.shell.script.call("offline", [])
     }
 
-    fn update_composer(&mut self, result: Data) -> Result<(), rune_psychoscript::ScriptError> {
+    fn update_composer(
+        &mut self,
+        from: Drafts,
+        result: Data,
+    ) -> Result<(), rune_psychoscript::ScriptError> {
         if let Some(id) = result.get("deletedThread").as_str() {
             if let Data::String(id) = self
                 .shell
@@ -1652,8 +1823,11 @@ impl Window {
             if edit.text.is_empty() && edit.preedit().is_none() {
                 edit.replace_text(text);
             } else {
-                self.rows
-                    .script
+                let view = match from {
+                    Drafts::Thread => &self.rows,
+                    Drafts::Side => self.side_view(),
+                };
+                view.script
                     .call("keepDraft", [Data::String(id.to_owned())])?;
             }
         } else if let Some(id) = result.get("clearDraft").as_str()
@@ -1790,12 +1964,7 @@ impl Window {
                 .filter(|(id, edit)| id.starts_with("composer-") && !edit.text.is_empty())
                 .map(|(id, edit)| (id.clone(), edit.text.clone()))
                 .collect();
-            let pending = self
-                .rows
-                .eval("draftState", &[])
-                .and_then(Result::ok)
-                .unwrap_or_default()
-                .to_json();
+            let pending = self.pending_drafts().unwrap_or_default();
             self.inactive_spaces.insert(
                 kernel.socket_path().to_owned(),
                 SpaceSnapshot::InMemory {
@@ -1894,8 +2063,8 @@ impl Window {
             kernel.writer = Some(writer);
             kernel.hello = Some(hello);
             kernel.connected_at = Some(std::time::Instant::now());
-            kernel.dispatch_at.set((u64::MAX, u64::MAX));
-            kernel.dispatch_drawn.set((u64::MAX, u64::MAX));
+            kernel.dispatch_at.set([u64::MAX; 3]);
+            kernel.dispatch_drawn.set([u64::MAX; 3]);
         }
         Ok(())
     }
@@ -1919,7 +2088,7 @@ fn starts_work(params: &serde_json::Value) -> bool {
     };
     matches!(
         command,
-        Some("threads.send" | "threads.create" | "threads.place")
+        Some("threads.send" | "threads.create" | "threads.place" | "threads.sideChat")
     )
 }
 
@@ -2229,13 +2398,13 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
             |window: &mut Window, content: &rune::ClipboardContent, tx| {
                 if window.lightbox.is_some()
                     || window.expanded_surface.is_some()
-                    || window.views().into_iter().any(View::modal_open)
+                    || window.views().any(View::modal_open)
                 {
                     return;
                 }
                 let target = window
-                    .views()
-                    .into_iter()
+                    .conversations(tx)
+                    .chain([&window.shell])
                     .find_map(View::paste_files_target);
                 if let Some((focus_id, on_paste, picker)) = target
                     && let Some(staged) = picker.stage_clipboard(content)
@@ -2378,12 +2547,8 @@ pub fn spec() -> AppSpec<Window> {
     spec.families = (&fonts["sans"], &fonts["mono"]);
     spec.min_size = Some((820., 480.));
     spec.poll = Some(|s, t, tx| {
-        for (id, transient) in s
-            .shell
-            .released_fields()
-            .into_iter()
-            .chain(s.rows.released_fields())
-        {
+        let released: Vec<_> = s.views().flat_map(View::released_fields).collect();
+        for (id, transient) in released {
             if transient
                 || s.text_fields
                     .get(&id)
@@ -2416,7 +2581,7 @@ pub fn spec() -> AppSpec<Window> {
             }
         }
         let mut moved = false;
-        let mut polled = false;
+        let mut polled = s.side.rest_unseen();
         if let Some(kernel) = &s.kernel {
             crate::video_surface::set_source(kernel.socket_path(), kernel.home());
         }
@@ -2536,9 +2701,8 @@ pub fn spec() -> AppSpec<Window> {
         if tx.key_repeat() {
             return false;
         }
-        let behind_modal = s.lightbox.is_some()
-            || s.expanded_surface.is_some()
-            || s.views().iter().any(|view| view.modal_open());
+        let behind_modal =
+            s.lightbox.is_some() || s.expanded_surface.is_some() || s.views().any(View::modal_open);
         let reach = if behind_modal {
             Reach::Focus
         } else {
@@ -2550,9 +2714,9 @@ pub fn spec() -> AppSpec<Window> {
             return true;
         }
         let own = s
-            .rows
-            .own_key(event, reach, tx)
-            .or_else(|| s.shell.own_key(event, reach, tx));
+            .conversations(tx)
+            .chain([&s.shell])
+            .find_map(|view| view.own_key(event, reach, tx));
         let Some((press, index)) = own else {
             return false;
         };
@@ -2564,11 +2728,7 @@ pub fn spec() -> AppSpec<Window> {
         if let Some(k) = &mut s.kernel {
             k.start(w.clone());
         }
-        let files: Vec<_> = s
-            .views()
-            .iter()
-            .flat_map(|view| view.checkout_paths())
-            .collect();
+        let files: Vec<_> = s.views().flat_map(View::checkout_paths).collect();
         if !files.is_empty() {
             s.edits = Some(crate::views::watch(files, w.clone()));
         }
@@ -2604,6 +2764,7 @@ mod tests {
     mod pull_request;
     mod reload;
     mod shell;
+    mod side_chats;
     mod workflows;
 
     fn press(list: &mut Runtime<Window>, key: rune::Key) {

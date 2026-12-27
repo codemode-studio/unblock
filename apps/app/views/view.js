@@ -1,4 +1,4 @@
-const ui = require("@rune/ui");
+const ui = require("./ui");
 const prepareRows = require("@unblock/prepareRows");
 const radius = require("./radius");
 const platform = require("./platform");
@@ -2467,6 +2467,7 @@ module.exports = {
   anchored: ui.anchored,
   windowDrag: ui.windowDrag,
   scrollToBottom: ui.scrollToBottom,
+  selectionToolbar: ui.selectionToolbar,
   slideWidth: ui.slideWidth,
   swap: ui.swap,
   tooltip: ui.tooltip,

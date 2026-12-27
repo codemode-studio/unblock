@@ -5,6 +5,7 @@ const {
   avatar,
   backdrop,
   box,
+  button,
   col,
   copyText,
   dropFiles,
@@ -35,6 +36,7 @@ const {
   row,
   toolbarActions,
   scrollToBottom,
+  selectionToolbar,
   shimmer,
   submitField,
   swap,
@@ -178,10 +180,19 @@ function replyQuote(text) {
 
 function formatReplyPrefix(reply) {
   if (!reply?.quote) return "";
-  return reply.quote
+  const quote = reply.quote
     .split("\n")
     .map((line) => "> " + line)
     .join("\n");
+  return reply.sideChat ? "From a side chat:\n\n" + quote : quote;
+}
+
+/** The question behind `/side` or `/btw`, or null for any other message. */
+function sideQuestion(message) {
+  const command = /^\s*\/(?:side|btw)(?=\s|$)/i;
+  if (!command.test(message)) return null;
+  // Repeated, the second one would reach the agent, which can have a /btw of its own.
+  return message.replace(/^(?:\s*\/btw(?=\s|$))+|^\s*\/side(?=\s|$)/i, "").trim();
 }
 
 function lookupMessage(detail, messageId) {
@@ -207,6 +218,42 @@ function makeReplyTarget(message) {
     preview: replyPreview(message.text),
     quote: replyQuote(message.text),
   };
+}
+
+function selectPassage(threadId, text) {
+  const quote = text.replace(/\r\n/g, "\n").trim();
+  stateOf(threadId).passage = quote ? { preview: replyPreview(quote), quote } : null;
+}
+
+/** Offers to ask about the passage selected in a reply, over the selection. */
+function passageToolbar(state, sideChat) {
+  if (!state.passage) return null;
+  return selectionToolbar({}, [
+    row(
+      {
+        key: "passage-toolbar",
+        pad: 4,
+        radius: radius.panel,
+        fill: "surface-floating",
+        shadow: "floating",
+      },
+      [
+        button({
+          key: "ask-in-side-chat",
+          title: "Ask in side chat",
+          showTitle: true,
+          symbol: "comment",
+          compact: true,
+          quiet: true,
+          onPress() {
+            const quote = state.passage;
+            state.passage = null;
+            sideChat({ quote });
+          },
+        }),
+      ],
+    ),
+  ]);
 }
 
 let extensionChanges = [];
@@ -246,6 +293,8 @@ function stateOf(threadId) {
       composerVersion: 0,
       replyTo: null,
       replyFocus: 0,
+      focusNext: false,
+      passage: null,
       version: 0,
       received: 0,
       listVersion: 0,
@@ -1462,6 +1511,7 @@ function renderMarkdown(
   maxWidth = column,
   hit = null,
   onToggle = null,
+  onSelect = undefined,
 ) {
   const activeHit = hit ?? (links?.hit?.item.id === id ? links.hit : null);
   const mdNode = markdown({
@@ -1470,6 +1520,7 @@ function renderMarkdown(
     cwd: links?.cwd,
     streaming: !!streaming,
     selectable: true,
+    onSelect,
     maxWidth,
     ...(activeHit?.query
       ? {
@@ -2693,6 +2744,17 @@ function drawRow(entry, first, last, threadId, links) {
                         : () => links.fork(entry.message.runId),
                   })
                 : null,
+              links.addToChat
+                ? iconButton({
+                    key: "add-to-chat-" + entry.message.id,
+                    title: "Quote in thread",
+                    symbol: "to-thread",
+                    size: 24,
+                    iconSize: 13,
+                    color: "icon-weak",
+                    onPress: () => links.addToChat(entry.message),
+                  })
+                : null,
               iconButton({
                 key: "reply-msg-" + entry.message.id,
                 title: "Reply to this response",
@@ -2779,6 +2841,7 @@ function drawRow(entry, first, last, threadId, links) {
               column,
               null,
               bumpRow,
+              links.sideChat ? (picked) => selectPassage(threadId, picked.text) : undefined,
             ),
             assistantFooter,
           ],
@@ -4159,8 +4222,8 @@ function composerDock(threadId, actions, failure) {
     state.replyTo
       ? dock.item({
           key: "composer-reply-bar",
-          symbol: "revert",
-          message: "Replying to",
+          symbol: state.replyTo.sideChat ? "comment" : "revert",
+          message: state.replyTo.sideChat ? "From side chat" : "Replying to",
           detail: state.replyTo.preview,
           detailKey: "composer-reply-preview",
           dismiss: () => {
@@ -4270,6 +4333,8 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       (!draftControls || (thread.modelSelection && draftControls.listed)));
 
   const launch = isCentered ? nextLaunch(threadId) : state.launched?.launch;
+  const focusNow = state.focusNext && !actions?.unavailable;
+  if (focusNow) state.focusNext = false;
 
   const mentionCandidates = bot
     ? buildMentionCandidates(actions?.mentionTargets, state.mentionQuery, state.mentions)
@@ -4289,7 +4354,10 @@ function composer(thread, request, providers, actions, draftControls, failure, i
     state.mentionQuery = "";
   };
 
-  const submit = ({ text: message, primary }) => {
+  const submit = ({ text: typed, primary }) => {
+    const asked = actions?.sideChat && !draftControls ? sideQuestion(typed) : null;
+    if (asked === "") return actions.sideChat({});
+    const message = asked ?? typed;
     const mentions = bot && state.mentions.length ? [...state.mentions] : undefined;
     const reply = state.replyTo;
     if (reply) state.replyTo = null;
@@ -4310,7 +4378,8 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       state.mentionQuery = "";
       state.composerText = "";
     }
-    if (draftControls) draftControls.submit(outgoing, picked.selection());
+    if (asked) actions.sideChat({ text: outgoing });
+    else if (draftControls) draftControls.submit(outgoing, picked.selection());
     else if (actions)
       actions.send(outgoing, primary, mentions, reply && { target: reply, text: message });
     else send(thread, outgoing, picked.selection());
@@ -4491,7 +4560,10 @@ function composer(thread, request, providers, actions, draftControls, failure, i
             ? "Ask anything"
             : "Ask anything, @ files, $ skills, / commands",
         autoFocus:
-          !!draftControls || state.draft !== undefined || (bot && state.composerVersion > 0),
+          focusNow ||
+          !!draftControls ||
+          state.draft !== undefined ||
+          (bot && state.composerVersion > 0),
         follow: actions && !draftControls ? "transcript-" + threadId + "-viewport" : undefined,
         maxLines: 8,
         pasteFiles: !bot && !!actions,
@@ -4566,6 +4638,21 @@ module.exports = {
   dropReply(threadId, target) {
     const state = stateOf(threadId);
     if (state.replyTo === target) state.replyTo = null;
+  },
+  /** A message as another thread's composer quotes it, whole. */
+  quoteOf: (message) => ({
+    ...makeReplyTarget(message),
+    quote: String(message.text ?? "").trim(),
+    sideChat: true,
+  }),
+  quote(threadId, target) {
+    const state = stateOf(threadId);
+    state.replyTo = target;
+    state.replyFocus++;
+  },
+  /** Puts the caret in the thread's composer once it is on screen. */
+  focusComposer(threadId) {
+    stateOf(threadId).focusNext = true;
   },
   startThread,
   draft,
@@ -4777,6 +4864,8 @@ module.exports = {
                   bot: actions?.bot,
                   match,
                   hit,
+                  sideChat: !!actions?.sideChat,
+                  addToChat: actions?.addToChat,
                   fork: actions?.fork,
                   forking: actions?.forking,
                   unavailable: actions?.unavailable,
@@ -4820,6 +4909,7 @@ module.exports = {
           })
         : null,
       dropOver ? fileDropOverlay() : null,
+      actions?.sideChat ? passageToolbar(state, actions.sideChat) : null,
       find
         ? anchored({ anchor: "options-anchor", side: "bottom", align: "start", gap: 6 }, [
             findBar("thread", find, null, find.dismiss),

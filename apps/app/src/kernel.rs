@@ -74,8 +74,8 @@ enum Target {
 }
 
 pub struct Kernel {
-    pub dispatch_at: std::cell::Cell<(u64, u64)>,
-    pub dispatch_drawn: std::cell::Cell<(u64, u64)>,
+    pub dispatch_at: std::cell::Cell<[u64; 3]>,
+    pub dispatch_drawn: std::cell::Cell<[u64; 3]>,
     target: Target,
     events: Receiver<Event>,
     start: Option<mpsc::SyncSender<Event>>,

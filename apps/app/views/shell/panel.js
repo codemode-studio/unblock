@@ -22,7 +22,7 @@ const surfaces = [
   { kind: "linked", title: "Linked items", symbol: "link", key: "L" },
   { kind: "gallery", title: "Gallery", symbol: "image", key: "G" },
   { kind: "device", title: "Device", symbol: "phone", key: "M" },
-  { title: "Side chat", symbol: "comment", key: "S" },
+  { kind: "side-chat", title: "Side chat", symbol: "comment", key: "S" },
 ];
 const liveSurfaces = surfaces.filter(
   ({ kind }) =>
@@ -31,6 +31,7 @@ const liveSurfaces = surfaces.filter(
     kind === "files" ||
     kind === "gallery" ||
     kind === "device" ||
+    kind === "side-chat" ||
     kind === "diff" ||
     kind === "linked" ||
     kind === "pull-request",
@@ -93,8 +94,18 @@ function select(panel, tab) {
   panel.visible = true;
 }
 
+/** A side chat's tab keeps the id of the request that starts it, so repeating it never starts two. */
+function sideChatTab(target) {
+  const side = target.side?.chat ? target.side : { requestId: crypto.randomUUID(), ...target.side };
+  return { ...target, side, id: "side-chat-" + (side.chat ?? side.requestId) };
+}
+
+const showing = (panel, chat) =>
+  panel.tabs.find((tab) => tab.kind === "side-chat" && tab.side.chat === chat);
+
 function activate(panel, target) {
-  const request = typeof target === "string" ? { kind: target } : target;
+  const asked = typeof target === "string" ? { kind: target } : target;
+  const request = asked.kind === "side-chat" ? sideChatTab(asked) : asked;
   const { kind, path } = request;
   const info = kinds.get(kind);
   if (!info) return;
@@ -180,6 +191,7 @@ function picker(
   hasLinkedItems,
 ) {
   const { threadId, noProject } = thread;
+  const departed = thread.move?.state === "departed";
   const available = live
     ? liveSurfaces
         .filter(
@@ -192,7 +204,7 @@ function picker(
         .concat(contributed)
     : surfaces;
   const isEnabled = (kind) =>
-    Boolean(kind) &&
+    (kind !== "side-chat" || (live && !departed)) &&
     (kind !== "pull-request" || hasPullRequest) &&
     (kind !== "linked" || hasLinkedItems);
   const shortcuts = available.filter(({ kind, key }) => key && isEnabled(kind));
@@ -289,22 +301,31 @@ function tabButton(panel, tab, maxW, onClose) {
   const active = panel.active === tab;
   const { id, title } = tab;
   const status = tab.link?.state?.category ?? tab.link?.state;
+  const chat = tab.status;
   const symbol =
-    tab.kind === "issue" && status === "closed"
-      ? "issue-closed"
-      : status === "merged"
-        ? "merge"
-        : tab.symbol;
+    !active && chat?.needsYou
+      ? "attention"
+      : !active && chat?.working
+        ? "working"
+        : tab.kind === "issue" && status === "closed"
+          ? "issue-closed"
+          : status === "merged"
+            ? "merge"
+            : tab.symbol;
   const color =
-    status === "open"
-      ? "status-success"
-      : status === "closed" && tab.kind === "pull-request"
-        ? "status-danger"
-        : status === "closed" || status === "merged"
-          ? "text-interactive"
-          : active
-            ? "icon-strong"
-            : "icon-base";
+    symbol === "attention"
+      ? "status-warning"
+      : symbol === "working"
+        ? "text-interactive"
+        : status === "open"
+          ? "status-success"
+          : status === "closed" && tab.kind === "pull-request"
+            ? "status-danger"
+            : status === "closed" || status === "merged"
+              ? "text-interactive"
+              : active
+                ? "icon-strong"
+                : "icon-base";
   const node = row(
     {
       key: "tab-" + id,
@@ -403,6 +424,8 @@ function layout(
     device = true,
     hasPullRequest,
     hasLinkedItems,
+    sideChats = [],
+    conversation,
     onCloseTab,
     drawView,
   },
@@ -410,6 +433,11 @@ function layout(
   const live = connected !== undefined;
   const threadId = thread?.threadId;
   const panel = threadId && state(threadId);
+  for (const tab of panel?.tabs ?? []) {
+    if (tab.kind !== "side-chat") continue;
+    tab.status = sideChats.find((chat) => chat.threadId === tab.side.chat);
+    if (tab.status) tab.title = tab.status.title;
+  }
   const startIfEmpty = terminalRequest === threadId;
   terminalRequest = null;
   const visible = !!panel?.visible;
@@ -480,7 +508,7 @@ function layout(
       active.path ?? "",
     );
   const slotInput =
-    active && active.kind !== "picker"
+    active && active.kind !== "picker" && active.kind !== "side-chat"
       ? {
           threadId,
           connected,
@@ -592,11 +620,23 @@ function layout(
                   )
                 : isView(active.kind)
                   ? drawView(active.kind.slice(5), panelWidth, panelHeight, thread)
-                  : ui.slot({
-                      name: "panel.right",
-                      id: "surface-" + threadId + "-" + active.id,
-                      input: slotInput,
-                    }),
+                  : active.kind === "side-chat"
+                    ? col({ key: "side-chat", w: "full", grow: 1, minH: 0 }, [
+                        ui.slot({
+                          name: "thread.side",
+                          id: "side-" + threadId + "-" + active.id,
+                          input: {
+                            ...conversation,
+                            threadId,
+                            tab: { id: active.id, title: active.title, side: active.side },
+                          },
+                        }),
+                      ])
+                    : ui.slot({
+                        name: "panel.right",
+                        id: "surface-" + threadId + "-" + active.id,
+                        input: slotInput,
+                      }),
             ]),
           ]),
         ],
@@ -756,6 +796,10 @@ module.exports = {
           tab.close ? item.id === tab.close : item.browserTabId === tab.closeBrowserTab,
         ),
       );
+    if (tab.side?.chat) {
+      const existing = showing(panel, tab.side.chat);
+      if (existing) return select(panel, existing);
+    }
     if (tab.browserTabId != null) {
       const existing = panel.tabs.find((item) => item.browserTabId === tab.browserTabId);
       if (existing) {
@@ -768,6 +812,22 @@ module.exports = {
       if (existing) return select(panel, existing);
     }
     activate(panel, tab);
+  },
+  /** The thread whose panel shows the side chat `chat`. */
+  hostOf(chat) {
+    for (const [id, panel] of panels) if (showing(panel, chat)) return id;
+  },
+  /** Gives a tab the side chat its request started. False when the tab closed meanwhile. */
+  sideChatStarted(id, { tabId, chat }) {
+    const tab = panels.get(id)?.tabs.find((entry) => entry.id === tabId);
+    if (tab) tab.side = { chat };
+    return !!tab;
+  },
+  closeSideChat(chat) {
+    for (const panel of panels.values()) {
+      const tab = showing(panel, chat);
+      if (tab) close(panel, tab);
+    }
   },
   title(id, { tabId, title }) {
     const tab = state(id).tabs.find((entry) => entry.id === tabId);
@@ -790,6 +850,7 @@ module.exports = {
         if (tab.browserTabId != null) saved.browserTabId = tab.browserTabId;
         if (tab.terminalId != null) saved.terminalId = tab.terminalId;
         if (tab.link) saved.link = tab.link;
+        if (tab.side) saved.side = tab.side;
         savedTabs.push(saved);
       }
       if (!savedTabs.length) continue;
@@ -834,6 +895,11 @@ module.exports = {
           const info = kinds.get(raw?.kind);
           if ((!info && !isView(raw?.kind)) || raw.kind === "picker" || typeof raw.id !== "string")
             continue;
+          if (
+            raw.kind === "side-chat" &&
+            typeof (raw.side?.chat ?? raw.side?.requestId) !== "string"
+          )
+            continue;
           const terminalMatch = /^terminal-(\d+)$/.exec(raw.id);
           if (terminalMatch) maxTerminal = Math.max(maxTerminal, Number(terminalMatch[1]));
           const browserMatch = /^browser-(\d+)$/.exec(raw.id);
@@ -849,6 +915,7 @@ module.exports = {
             ...(typeof raw.browserTabId === "string" ? { browserTabId: raw.browserTabId } : {}),
             ...(Number.isInteger(raw.terminalId) ? { terminalId: raw.terminalId } : {}),
             ...(raw.link && typeof raw.link === "object" ? { link: raw.link } : {}),
+            ...(raw.kind === "side-chat" ? { side: raw.side } : {}),
           });
         }
         if (!restoredTabs.length) continue;

@@ -1,6 +1,6 @@
 const remote = require("./remote");
 const rpc = require("./rpc");
-const { button, col, feedback, keymap, motion, noProject, emptyState } = require("./view");
+const { box, button, col, feedback, keymap, motion, noProject, emptyState } = require("./view");
 const timeline = require("./thread");
 const checkpoints = require("./checkpoints");
 const queue = require("./queue");
@@ -84,6 +84,8 @@ const QUEUE_COMMANDS = new Set([
 ]);
 const STARTS = new Set(["threads.create", "threads.place"]);
 const pendings = new Map();
+/** The side chats this view is starting, by the request of each. */
+const sideStarts = new Map();
 let awaitingRun;
 let activeBot;
 let drawnAnswered = false;
@@ -493,6 +495,9 @@ function apply(item) {
         type === "thread.settled" ||
         type === "thread.unsettled" ||
         type === "thread.metadata-updated" ||
+        type === "thread.runtime-mode-updated" ||
+        type === "thread.model-selection-updated" ||
+        type === "thread.provider-switched" ||
         type === "thread.issue-synced" ||
         type === "thread.pull-request-synced") &&
       payload?.id === active
@@ -1525,7 +1530,8 @@ function checkDelete(thread, folder, prefetch) {
 
 function parseDeletion(current, { result, error }) {
   const { threadId, title, folder, branch } = current;
-  const next = { threadId, title, folder, branch, checkedAt: Date.now() };
+  const { sideChats } = result ?? {};
+  const next = { threadId, title, folder, branch, sideChats, checkedAt: Date.now() };
   const fallback = "Could not verify that this thread can be deleted.";
   if (error) {
     next.warning = rpc.reason(error, fallback);
@@ -1658,6 +1664,21 @@ function receive(answer) {
         },
       });
     }
+    return;
+  }
+  for (const start of sideStarts.values())
+    if (start.key && start.key === frame.id) return sideChatStarted(start, frame);
+  if (details?.chatsKey && frame.id === details.chatsKey) {
+    details.chatsKey = null;
+    details.sideChats = frame.result?.threads
+      .filter((chat) => chat.latestRunId)
+      .toReversed()
+      .map((chat) => ({
+        threadId: chat.threadId,
+        title: chat.title,
+        needsYou: chat.waitingForInput ? "input" : null,
+        working: ACTIVE_RUN_STATUSES.has(chat.status),
+      }));
     return;
   }
   if (deletion?.key && frame.id === deletion.key) return checkedDeletion(frame);
@@ -1940,6 +1961,7 @@ function retryLater(pending) {
 
 function offline() {
   changeCards.disconnect();
+  for (const start of sideStarts.values()) start.key = null;
   remote.clear();
   away.clear();
   catalogs.clear();
@@ -2426,7 +2448,7 @@ function content(view, input, drawing) {
     mentionTargets: input.mentionTargets,
     activities: input.activities,
     commandError: commandErrorFor(bot?.id ?? threadId),
-    botError: bot ? headerError(threadId, connected) : null,
+    botError: bot || input.sideChatOf ? headerError(threadId, connected) : null,
     fallbackNotice: bot
       ? null
       : liveFallback(threadId, modelSelection, input.defaultModel, input.fallbackModel),
@@ -2470,6 +2492,27 @@ function content(view, input, drawing) {
       : (text, primary, _mentions, reply) => submit(threadId, text, primary, reply),
     stop: pending ? undefined : () => command("threads.interrupt", { threadId, runId: running.id }),
     drawChange: changeCards.draw,
+    sideChat:
+      bot || input.sideChatOf
+        ? null
+        : (side) => {
+            const files = side.text ? attachments.take(threadId) : null;
+            timeline.patch(threadId, {
+              openPanel: {
+                kind: "side-chat",
+                side: files?.length ? { ...side, attachments: files.map(({ id }) => id) } : side,
+              },
+            });
+          },
+    addToChat: input.sideChatOf
+      ? (message) => {
+          timeline.patch(input.sideChatOf, {
+            quoted: timeline.quoteOf(message),
+            openPanel: { uncoverThread: true },
+          });
+        }
+      : null,
+    mostAccess: input.mostAccess,
     fork: bot
       ? null
       : (runId) => {
@@ -2583,6 +2626,58 @@ function liveFallback(threadId, modelSelection, defaultModel, fallbackModel) {
       fallbackDismissed.add(threadId);
     },
   };
+}
+
+function startSideChat({ threadId, tab: { id: tabId, side } }) {
+  const { requestId, text, attachments: files, quote } = side;
+  const start = sideStarts.get(requestId) ?? { threadId, tabId, requestId, quote, text, tries: 0 };
+  sideStarts.set(requestId, start);
+  if (start.key || start.error) return start;
+  if (start.tries++ > RESENDS_MOST) {
+    start.error = unknownOutcome;
+    return start;
+  }
+  start.key = call("command.invoke", "threads.sideChat", {
+    threadId,
+    requestId,
+    ...(text && { text }),
+    ...(files?.length && { attachments: files }),
+  });
+  return start;
+}
+
+function sideChatStarted(start, { result, error }) {
+  start.key = null;
+  if (error) {
+    if (!rpc.interrupted(error)) start.error = rpc.reason(error, "Try again.");
+    return;
+  }
+  const { threadId, requestId, tabId, quote, text } = start;
+  sideStarts.delete(requestId);
+  if (placed.has(threadId)) placed.set(result.threadId, placed.get(threadId));
+  if (quote) timeline.restoreReply(result.threadId, quote);
+  if (!text) timeline.focusComposer(result.threadId);
+  timeline.patch(threadId, { sideChat: { tabId, chat: result.threadId } });
+}
+
+/** What the side chat's tab shows until its chat is there: nothing, or why it couldn't start. */
+function startingSideChat(input) {
+  const start = input.connected ? startSideChat(input) : null;
+  if (!start?.error) return box({ grow: 1 });
+  return emptyState({
+    key: "side-chat-failed",
+    symbol: "comment",
+    title: "Couldn’t start this side chat",
+    detail: start.error,
+    action: button({
+      key: "side-chat-retry",
+      title: "Try again",
+      onPress() {
+        start.error = null;
+        start.tries = 0;
+      },
+    }),
+  });
 }
 
 module.exports = {
@@ -2782,7 +2877,17 @@ module.exports = {
       deletion: check,
       autoSettle: current ? selectedThread.autoSettleDisabledAt == null : null,
       find: connected ? openFind : undefined,
-      loadDetails: refreshDetails,
+      loadDetails() {
+        refreshDetails();
+        if (input.thread.unlisted && details && !details.chatsKey)
+          details.chatsKey = call(
+            "command.invoke",
+            "threads.list",
+            { sideChatsOf: threadId },
+            undefined,
+            placed.get(threadId),
+          );
+      },
       busy: !connected || !!edits.get(threadId)?.key,
       invoke(id, fields) {
         if (!connected || active !== threadId || edits.get(threadId)?.key) return;
@@ -2916,6 +3021,41 @@ module.exports = {
       },
     );
   },
+  quote: timeline.quote,
+  /** Stops following the thread on screen, keeping what it showed for its return. */
+  rest() {
+    drawnThread = null;
+    subscribe(null);
+  },
+  /** The side chat a tab of `input.threadId`'s panel shows, beside that thread. */
+  sideChat(view, input, drawing) {
+    if (drawnThread && drawnThread.drawing === drawing)
+      return module.exports.thread(view, null, drawing);
+    const { thread: parent, tab, ...rest } = input;
+    if (parent.machine) placed.set(input.threadId, parent.machine);
+    const { chat } = tab.side;
+    if (!chat) {
+      if (active) module.exports.rest();
+      return startingSideChat(input);
+    }
+    const own = selectedThread?.id === chat ? selectedThread : parent;
+    const thread = {
+      ...parent,
+      threadId: chat,
+      title: tab.title,
+      settledAt: null,
+      branch: own.branch,
+      worktreePath: own.worktreePath,
+      modelSelection: own.modelSelection,
+      providerInstanceId: own.providerInstanceId,
+      runtimeMode: own.runtimeMode,
+    };
+    return module.exports.thread(
+      view,
+      { ...rest, thread, sideChatOf: input.threadId, mostAccess: parent.runtimeMode },
+      drawing,
+    );
+  },
   thread(view, input, drawing) {
     const frame = { w: "full", minH: 0, grow: 1 };
     if (drawnThread && drawnThread.drawing === drawing) return col(frame, [drawnThread.draw(view)]);
@@ -3002,7 +3142,7 @@ module.exports = {
       if (key !== draftId) attachments.dismiss(draftId);
       draftId = key;
     }
-    if (connected && thread && !details && !draft && !input.bot) {
+    if (connected && thread && !details && !draft && !input.bot && !input.sideChatOf) {
       machine ??= { key: call("command.invoke", "machines.status", {}) };
       details = { threadId: thread.threadId, folder: input.cwd, noProject: thread.noProject };
       refreshDetails();

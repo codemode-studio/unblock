@@ -564,6 +564,7 @@ pub fn node(
         let max_width = args.number("maxWidth").map(|n| n as f32);
         let on_link = args.press_later("onLink");
         let on_preview_html = args.press_later("onPreviewHtml");
+        let on_select = args.press_later("onSelect");
         let highlight_query = args
             .string("highlightQuery")
             .filter(|q| !q.is_empty())
@@ -983,10 +984,21 @@ pub fn node(
                 )
         });
 
-        Ok(col()
+        let root = col()
             .key(format!("md-root-{doc_id}"))
             .w_full()
-            .child(md.render_str(&style, &src)))
+            .child(md.render_str(&style, &src));
+        Ok(match on_select {
+            Some(on_select) => root.on_selection_change(move |window: &mut Window, change, tx| {
+                if change.dragging() {
+                    return tx.live_only();
+                }
+                let text = change.selection().map(|s| s.text().to_owned());
+                let text = Data::String(text.unwrap_or_default());
+                on_select.run(window, tx, vec![("text", text)]);
+            }),
+            None => root,
+        })
     })
     .props(|p| {
         matches!(
@@ -1002,6 +1014,7 @@ pub fn node(
                 | "highlightKey"
                 | "onLink"
                 | "onPreviewHtml"
+                | "onSelect"
         )
     })
 }
