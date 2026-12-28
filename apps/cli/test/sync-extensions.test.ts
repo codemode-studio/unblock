@@ -453,7 +453,7 @@ describe("syncing extensions between two computers", () => {
     expect(NodeFS.readFileSync(placed, "utf8")).toBe(settings(mine));
     await set(mac, "threads.projectOrder", "name");
     const now = await until(pc, ({ changes }) => changes[0]?.key.endsWith("projectOrder") === true);
-    expect(now.changes.filter(({ key, here: mine }) => key === keyOf("cost") && !mine)).toEqual([]);
+    expect(now.changes.filter(({ key, here: own }) => key === keyOf("cost") && !own)).toEqual([]);
     expect(NodeFS.readFileSync(NodePath.join(folderOf(pc, "cost"), "settings.json"), "utf8")).toBe(
       settings(there),
     );
