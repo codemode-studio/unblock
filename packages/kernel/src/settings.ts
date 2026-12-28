@@ -26,6 +26,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as EffectStream from "effect/Stream";
@@ -81,6 +82,10 @@ export class Settings extends Context.Service<
     ) => Secrets.Secrets["Service"];
     /** Sends a fresh snapshot when the extension that loaded, reloaded or left declares settings. */
     readonly extensionChanged: (id: ExtensionId) => Effect.Effect<void>;
+    /** Whether every settings file can be read now. */
+    readonly readable: Effect.Effect<boolean>;
+    /** Waits until every settings file can be read, as when a person repairs one. */
+    readonly repaired: Effect.Effect<void>;
     /**
      * Settings for an activation tried apart from the live one: the settings
      * declared in `registry`, with their saved values, which cannot be changed.
@@ -131,6 +136,7 @@ const failed = (error: SettingsUnavailable) =>
   new Secrets.SecretsUnavailable({ reason: error.reason });
 
 const SETTLED_AFTER = 2_000;
+const whenRepaired = Schedule.spaced("1 second");
 
 const unchangeable = new SettingsUnavailable({
   reason: "Settings cannot be changed while an extension is being tried.",
@@ -633,7 +639,14 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
       )
       .pipe(Effect.ignore);
 
-  return { forExtension, extensionChanged, externalChanged, secretsFor };
+  return {
+    forExtension,
+    extensionChanged,
+    externalChanged,
+    secretsFor,
+    readable: Effect.isSuccess(readAll),
+    repaired: Effect.asVoid(Effect.orDie(Effect.retry(readAll, whenRepaired))),
+  };
 });
 
 export const layer = Layer.effect(
@@ -653,6 +666,8 @@ export const layer = Layer.effect(
     return Settings.of({
       forExtension: live.forExtension,
       extensionChanged: live.extensionChanged,
+      readable: live.readable,
+      repaired: live.repaired,
       secretsFor: live.secretsFor,
       forTrial: (registry) =>
         makeFor(registry, false).pipe(

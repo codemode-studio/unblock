@@ -1596,6 +1596,17 @@ const make = Effect.gen(function* () {
         })),
       );
     });
+  /** What loaded without its settings loads again once a person has repaired their file. */
+  const loadAgainOnceRepaired = Effect.gen(function* () {
+    if (yield* settings.readable) return;
+    yield* Deferred.await(loadedAtStart);
+    yield* settings.repaired;
+    for (const id of initial) {
+      filesAtLoad.delete(id);
+      yield* loadAtStart(id, false);
+    }
+  });
+  yield* Effect.forkIn(loadAgainOnceRepaired, hostScope, { startImmediately: true });
   yield* Effect.gen(function* () {
     for (const id of initial) {
       preloadedAtStart.set(id, yield* Effect.forkScoped(preloadOne(id)));
