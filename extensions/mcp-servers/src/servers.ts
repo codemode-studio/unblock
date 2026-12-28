@@ -1,3 +1,4 @@
+import { seemsSecret } from "@unblock/extension-sync/secrets";
 import type * as Workspaces from "@unblock/extension-threads/workspaces";
 import { Collection, Command, Secrets, Store } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
@@ -20,16 +21,17 @@ const variableNameProblem = (name: string) =>
       ? undefined
       : `a variable's name is letters, digits and _, not starting with a digit, and ${name.slice(0, 64)} is not`;
 
+export const variablesProblem = (names: ReadonlyArray<string>) =>
+  names.length > 64
+    ? "a server takes at most 64 variables"
+    : names.map(variableNameProblem).find((problem) => problem !== undefined);
+
 /** `stored` in place of a secret's value keeps the one saved. */
 export const STORED = "stored";
 
 const Variables = <Value extends Schema.Top>(value: Value) =>
   Schema.Record(Schema.String, value).check(
-    Schema.makeFilter((variables) => {
-      const names = Object.keys(variables);
-      if (names.length > 64) return "a server takes at most 64 variables";
-      return names.map(variableNameProblem).find((problem) => problem !== undefined) ?? true;
-    }),
+    Schema.makeFilter((variables) => variablesProblem(Object.keys(variables)) ?? true),
   );
 
 const Text = Schema.String.check(Schema.isMaxLength(16_384));
@@ -39,12 +41,12 @@ export const VariableInput = Schema.Union([
   Schema.Struct({ secret: Text }),
 ]);
 
-const Transport = {
+export const Transport = {
   command: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024)),
   args: Schema.Array(Schema.String.check(Schema.isMaxLength(4096))).check(Schema.isMaxLength(64)),
 };
 
-const Url = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2048));
+export const Url = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2048));
 
 const headerNameProblem = (name: string) =>
   /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(name)
@@ -52,6 +54,13 @@ const headerNameProblem = (name: string) =>
       ? `${name} is a header an MCP server is not sent: the client sets it or fetch refuses it`
       : undefined
     : `a header's name is up to 64 letters, digits, - and _, starting with a letter, and ${name.slice(0, 64)} is not`;
+
+export const headersProblem = (names: ReadonlyArray<string>) =>
+  names.length > 32
+    ? "a server takes at most 32 headers"
+    : new Set(names.map((name) => name.toLowerCase())).size !== names.length
+      ? "each header is named once, whatever its case"
+      : names.map(headerNameProblem).find((problem) => problem !== undefined);
 
 const headerValueProblem = (name: string, value: string) =>
   /^[\t\x20-\x7e\x80-\xff]*$/.test(value)
@@ -74,23 +83,18 @@ const UNSENDABLE_HEADERS = new Set([
   "trailer",
 ]);
 
-const HeaderValue = Schema.String.check(Schema.isMaxLength(8192));
+const VALUE_MOST = 8192;
+const HeaderValue = Schema.String.check(Schema.isMaxLength(VALUE_MOST));
 
 export const HeaderInput = Schema.Union([HeaderValue, Schema.Struct({ secret: HeaderValue })]);
 
 const Headers = Schema.Record(Schema.String, HeaderInput).check(
   Schema.makeFilter((headers) => {
     const entries = Object.entries(headers);
-    if (entries.length > 32) return "a server takes at most 32 headers";
-    if (new Set(entries.map(([name]) => name.toLowerCase())).size !== entries.length) {
-      return "each header is named once, whatever its case";
-    }
-    const problems = entries.map(
-      ([name, value]) =>
-        headerNameProblem(name) ??
-        headerValueProblem(name, typeof value === "string" ? value : value.secret),
+    const problems = entries.map(([name, value]) =>
+      headerValueProblem(name, typeof value === "string" ? value : value.secret),
     );
-    return problems.find((problem) => problem !== undefined) ?? true;
+    return headersProblem(Object.keys(headers)) ?? problems.find(Boolean) ?? true;
   }),
 );
 
@@ -195,6 +199,26 @@ const droppedSecrets = (before: Server | undefined, after: Server) => [
     ? [urlSecretName(after.name)]
     : []),
 ];
+
+/** The names of the secrets a server is saved with, each with what it is for. */
+const secretsOf = (server: Server) => [
+  ...Object.entries(server.env).flatMap(([variable, stored]) =>
+    "secret" in stored ? [[variable, secretName(server.name, variable)] as const] : [],
+  ),
+  ...Object.entries(server.headers ?? {}).flatMap(([header, stored]) =>
+    typeof stored === "string" ? [] : [[header, headerSecretName(server.name, header)] as const],
+  ),
+  ...(typeof server.url === "object" ? [["url", urlSecretName(server.name)] as const] : []),
+];
+
+/** What a server is given by these names, with the values it has here. The rest are missing. */
+const keepingValues = <A>(names: ReadonlyArray<string>, here: Readonly<Record<string, A>> = {}) =>
+  Object.fromEntries(
+    names.map((each) => [
+      each,
+      Object.hasOwn(here, each) ? here[each]! : ({ secret: STORED } as const),
+    ]),
+  );
 
 const LOOPBACK = new Set(["127.0.0.1", "[::1]", "localhost"]);
 
@@ -544,9 +568,111 @@ export const make = Effect.gen(function* () {
           };
         });
 
+  /** The variables and headers whose values aren't on this computer. */
+  const missing = (server: Server) =>
+    Effect.filter(secretsOf(server), ([, name]) =>
+      Effect.map(Effect.mapError(secrets.get(name), secretFailed), (kept) => kept === undefined),
+    ).pipe(Effect.map((found) => found.map(([what]) => what)));
+
+  /**
+   * Keeps values for some of the variables or headers a server was saved with as secrets, and
+   * leaves the rest as it is. What it says of a refusal never has a value in it.
+   */
+  const giveValues = Effect.fnUntraced(function* (
+    server: string,
+    given: Readonly<Record<string, string>>,
+  ) {
+    const found = yield* get(server);
+    const names = new Map(secretsOf(found).filter(([what]) => what !== "url"));
+    const writes = [];
+    for (const [what, value] of Object.entries(given)) {
+      const name = names.get(what);
+      const problem = found.url === undefined ? undefined : headerValueProblem(what, value);
+      if (name === undefined) return yield* fail(`${server} takes no secret called ${what}.`);
+      if (value === "" || value.length > VALUE_MOST) {
+        return yield* fail(`${what}'s value is empty or longer than ${VALUE_MOST} characters.`);
+      }
+      if (problem !== undefined) return yield* fail(problem);
+      writes.push(Effect.mapError(secrets.set(name, value), secretFailed));
+    }
+    yield* Effect.all(writes, { discard: true });
+    yield* Effect.mapError(servers.put(found), storeFailed);
+    return found;
+  });
+
+  /** The plain values that look like secrets by their name or shape, which the kernel doesn't know. */
+  const plainSecrets = Effect.map(all, (kept) =>
+    kept
+      .flatMap(({ env, headers = {} }) => [
+        ...Object.entries(env).map(([name, stored]) => [name, "value" in stored && stored.value]),
+        ...Object.entries(headers),
+      ])
+      .flatMap(([name, value]) =>
+        typeof value === "string" && seemsSecret(`${String(name)}=${value}`)
+          ? [value, ...credentialOf(value)]
+          : [],
+      )
+      .filter((value) => value.length >= SCRUBBED_PART_LEAST),
+  );
+
+  /**
+   * Saves a server as another computer has it. What it is given keeps the values it has here, and
+   * the rest stays missing until a person gives it.
+   */
+  const arrive = Effect.fnUntraced(function* (
+    name: string,
+    shape:
+      | {
+          readonly command: string;
+          readonly args: ReadonlyArray<string>;
+          readonly variables: ReadonlyArray<string>;
+        }
+      | { readonly url: string; readonly headers: ReadonlyArray<string> },
+    enabled: boolean,
+  ) {
+    const before = Option.getOrUndefined(yield* Effect.mapError(servers.get(name), storeFailed));
+    if (before === undefined && (yield* all).length >= MAX_SERVERS) {
+      return yield* fail(`There are ${MAX_SERVERS} MCP servers already. Remove one first.`);
+    }
+    // What was given for one address isn't sent to another.
+    const at = typeof before?.url === "string" ? before.url : before?.url?.origin;
+    const isSame =
+      "url" in shape && at !== undefined && URL.parse(at)?.origin === URL.parse(shape.url)?.origin;
+    const server: Server = {
+      name,
+      ...("command" in shape
+        ? {
+            command: shape.command,
+            args: shape.args,
+            env: keepingValues(shape.variables, before?.env),
+          }
+        : {
+            url: shape.url,
+            args: [],
+            env: {},
+            headers: keepingValues(shape.headers, isSame ? before?.headers : {}),
+          }),
+      readOnlyTools: before?.readOnlyTools ?? [],
+      enabled,
+      projects: before?.projects ?? {},
+    };
+    const cleared = "command" in shape || isSame ? server : { ...server, headers: {} };
+    yield* Effect.forEach(
+      droppedSecrets(before, cleared),
+      (secret) => Effect.mapError(secrets.remove(secret), secretFailed),
+      { discard: true },
+    );
+    yield* Effect.mapError(servers.put(server), storeFailed);
+  });
+
   return {
     get,
     all,
+    plainSecrets,
+    giveValues,
+    missing,
+    arrive,
+    watch: servers.watch({ changesOnly: true }),
     save,
     remove,
     offer,

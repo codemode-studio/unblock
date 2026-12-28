@@ -7,6 +7,7 @@ import * as ProjectRecords from "@unblock/orchestration/host/project-records";
 import * as ThreadWorkspaces from "@unblock/orchestration/host/thread-workspaces";
 import * as EventSink from "@unblock/orchestration/orchestration/EventSink";
 import * as ProjectStore from "@unblock/orchestration/orchestration/ProjectStore";
+import * as OrchestrationEventStore from "@unblock/orchestration/persistence/OrchestrationEventStore";
 import {
   isUserProject,
   scratchProjectId,
@@ -16,7 +17,9 @@ import * as RepositoryIdentityResolver from "@unblock/orchestration/project/Repo
 import { ExtensionPoint } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 
 const refused = (error: { readonly message: string }) =>
   new Store.Refused({ message: error.message });
@@ -44,11 +47,13 @@ export const register = Effect.fnUntraced(function* (
     | ThreadWorkspaces.ThreadWorkspaces
     | RepositoryIdentityResolver.RepositoryIdentityResolver
     | EventSink.EventSinkV2
+    | OrchestrationEventStore.OrchestrationEventStore
     | SqlClient.SqlClient
   >();
   const projects = yield* ProjectStore.ProjectStoreV2;
   const workspaces = yield* ThreadWorkspaces.ThreadWorkspaces;
   const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+  const events = yield* OrchestrationEventStore.OrchestrationEventStore;
   yield* ExtensionPoint.contribute(Store.point, {
     descriptor: { title: "Threads" },
     implementation: {
@@ -88,6 +93,15 @@ export const register = Effect.fnUntraced(function* (
           Effect.provideContext(context),
         ),
       identity: (folder) => identities.resolve(folder).pipe(Effect.orElseSucceed(() => null)),
+      changed: Stream.unwrap(
+        Effect.map(events.latestApplicationSequence, (afterSequence) =>
+          events.streamProjectedApplicationEvents({
+            afterSequence,
+            project: ({ sequence }) => ({ sequence }),
+            filter: (event) => "aggregateKind" in event && event.aggregateKind === "project",
+          }),
+        ),
+      ).pipe(Stream.retry(Schedule.spaced("5 seconds")), Stream.orDie),
       folders,
     },
   });

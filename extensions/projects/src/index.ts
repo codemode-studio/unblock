@@ -14,9 +14,17 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "@unblock/orchestration-contracts";
-import { type Caller, fenced } from "@unblock/contracts/caller";
+import { type Caller, fenced, localPerson } from "@unblock/contracts/caller";
 import * as Folders from "@unblock/extension-git/folders";
-import { Calls, Command, Extension, ExtensionPoint, KernelHome, Setting } from "@unblock/sdk";
+import {
+  Calls,
+  Command,
+  Extension,
+  ExtensionPoint,
+  KernelHome,
+  Registry,
+  Setting,
+} from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -25,7 +33,11 @@ import * as Stream from "effect/Stream";
 
 import * as Files from "./files.ts";
 import * as ProjectFile from "./project-file.ts";
+import * as Shared from "./shared.ts";
 import * as Store from "./store.ts";
+
+/** The agents `threads` lists, of which only the ids matter here. */
+const AgentPoint = ExtensionPoint.make<{ readonly id: string }, never>("threads/provider");
 
 const Folder = TrimmedNonEmptyString.annotate({ description: "An absolute path." });
 
@@ -65,7 +77,16 @@ const Add = Command.make("projects.add", {
     "Makes an existing folder a project, or answers with the project it already is. Threads started in it belong to it.",
   access: "write",
   expose: ["cli"],
-  input: Schema.Struct({ folder: Folder, title: Schema.optional(TrimmedNonEmptyString) }),
+  input: Schema.Struct({
+    folder: Folder,
+    title: Schema.optional(TrimmedNonEmptyString),
+    repository: Schema.optional(
+      Schema.String.annotate({
+        description:
+          "Takes up what other computers share for this repository, named as in the key of one of sync.status's offers, such as github.com/donnes/unblock. The folder must be a checkout of it.",
+      }),
+    ),
+  }),
   output: Schema.Struct({ project: Store.Project }),
 });
 
@@ -367,6 +388,13 @@ export default Extension.make({
       order: 50,
       scopes: ["project", "machine"],
     });
+    const registry = yield* Registry;
+    const shared = yield* Shared.make({
+      agents: Effect.map(registry.descriptors(AgentPoint), (all) =>
+        all.map(({ descriptor }) => descriptor.id),
+      ),
+    });
+    yield* shared.share;
     const indexes = yield* Files.makeIndexes;
     const home = realHome((yield* KernelHome).path);
     type Reached = Effect.Success<ReturnType<typeof rootFor>>;
@@ -429,13 +457,22 @@ export default Extension.make({
       }),
     );
 
-    yield* Command.handle(Add, ({ folder, title }, caller) =>
+    yield* Command.handle(Add, ({ folder, title, repository }, caller) =>
       Effect.gen(function* () {
         const real = yield* realFolder(folder);
         yield* outsidePrivate(real, caller);
+        if (repository !== undefined && !(yield* shared.isCheckoutOf(real, repository))) {
+          return yield* refuse(
+            `${folder} isn't the top folder of a checkout of ${Shared.plainId(repository)}. Choose that folder, or clone it.`,
+          );
+        }
         const projectId = yield* (yield* store).add(real).pipe(Effect.mapError(explain));
         yield* named(projectId, title);
-        return { project: yield* shellOf(projectId) };
+        const project = yield* shellOf(projectId);
+        if (repository !== undefined) {
+          yield* Effect.mapError(shared.choose(repository, project), explain);
+        }
+        return { project };
       }),
     );
 
@@ -530,8 +567,12 @@ export default Extension.make({
             .update(projectId, { ...nextChanges, trackedFolders: [...discovered, ...extra] })
             .pipe(Effect.mapError(explain));
         }
-        return { project: yield* shellOf(projectId) };
-      }),
+        const project = yield* shellOf(projectId);
+        if (changes.scripts && localPerson(caller) && caller.thread === undefined) {
+          yield* Effect.mapError(shared.allowScripts(project), explain);
+        }
+        return { project };
+      }).pipe(shared.alone),
     );
 
     /** The threads whose deletion loses work, each with what threads.checkDelete says it loses. */

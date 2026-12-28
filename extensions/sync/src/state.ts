@@ -41,6 +41,14 @@ const replaceable = (entry: Entry.Entry, value: unknown, copy: string) =>
       : Entry.withValue(entry, value),
   );
 
+/** `state` with a new `entry`. What it asked a person to approve was for the value in force before. */
+export const entered = (state: State, entry: Entry.Entry): State => ({
+  ...(Equal.equals(Entry.winner(entry)?.value, Entry.winner(state.entry)?.value)
+    ? state
+    : without(state, "approval")),
+  entry,
+});
+
 /** `state` once the value in force is known to be here. */
 export const settled = (state: State, value: unknown, copy: string): State => ({
   ...without(state, "held", "approval"),
@@ -49,12 +57,14 @@ export const settled = (state: State, value: unknown, copy: string): State => ({
 
 /** `state` once `write` is in place here. */
 export const placed = (state: State, write: Entry.Sibling, copy: string): State => ({
-  ...settled(without(state, "base", "doing"), write.value, copy),
+  ...settled(without(state, "base", "doing", "isNew"), write.value, copy),
   ...("value" in write ? { base: write.value } : {}),
-  changes: [
-    ...state.changes.filter((each) => Entry.idOf(each) !== Entry.idOf(write)),
-    { ...write, ...("base" in state ? { before: state.base } : {}) },
-  ].slice(-CHANGES_PER_KEY),
+  changes: state.isNew
+    ? state.changes
+    : [
+        ...state.changes.filter((each) => Entry.idOf(each) !== Entry.idOf(write)),
+        { ...write, ...("base" in state ? { before: state.base } : {}) },
+      ].slice(-CHANGES_PER_KEY),
 });
 
 /**
@@ -68,22 +78,55 @@ const recovered = (seen: State, value: unknown, copy: string): State => {
   return Equal.equals(state.base, value) ? state : settled(state, value, copy);
 };
 
-/** `state` after seeing `value` here, which is an edit unless we put it there. */
-export const noticed = (
-  seen: State,
-  value: unknown,
-  author: Entry.Author,
-  joining = false,
-): State => {
+/** `seen` after seeing `value` here, which is an edit unless we put it there. */
+const noticed = (seen: State, value: unknown, author: Entry.Author, joining: boolean): State => {
   const state = recovered(seen, value, author.copy);
   if (state.separate === true || Equal.equals(state.base, value)) return state;
   const { entry, mine } = Entry.write(state.entry, author, value, state.on);
-  const next = placed({ ...state, entry }, mine, author.copy);
+  const next = placed(without({ ...state, entry }, "isNew"), mine, author.copy);
   return joining ? { ...next, changes: state.changes } : next;
 };
 
+const isForgotten = ({ entry }: State, { stays }: Listed) => {
+  const first = Entry.winner(entry);
+  return stays === true && first !== undefined && !("value" in first);
+};
+
+/** Whether what is in force has no say here: the thing isn't here, or is here but forgotten. */
+export const isApart = (state: State, item: Listed) =>
+  item.here === null || isForgotten(state, item);
+
+/** `seen` without what it remembers of a thing that was here. */
+const parted = (seen: State): State => ({
+  ...without(seen, "base", "doing", "held", "approval", "isNew"),
+  on: [],
+});
+
+/** `seen` after a look at `item` here. */
+export const looked = (seen: State, item: Listed, author: Entry.Author, joining = false): State => {
+  const { here, value } = item;
+  if (here === undefined) return noticed(seen, value, author, joining);
+  // One that sync never looked at counts as new where it was forgotten, so it is shared again.
+  const isKnown = seen.here !== undefined || isForgotten(seen, item);
+  const comes = here !== null && isKnown && seen.here !== here;
+  const first = Entry.winner(seen.entry);
+  if (comes && first?.value !== undefined) {
+    return { ...parted(seen), here, isNew: true, ...(value === undefined ? {} : { base: value }) };
+  }
+  if (comes) {
+    const on = stampsOf(seen.entry.siblings);
+    return noticed({ ...parted(seen), here, on }, value, author, joining);
+  }
+  // An edit from before this computer heard that it was forgotten still counts.
+  const isEdited = here !== null && "base" in seen && !Equal.equals(seen.base, value);
+  const state =
+    isApart(seen, item) && !isEdited ? parted(seen) : noticed(seen, value, author, joining);
+  const next = { ...state, here };
+  return Equal.equals(next, seen) ? seen : next;
+};
+
 const decodeKeyed = Schema.decodeUnknownOption(Schema.toCodecJson(Keyed));
-const KEY = /^([a-z][a-z0-9-]*)\/[\w.-]+(?:\/[\w.-]+)*$/;
+const KEY = /^([a-z][a-z0-9-]*)(?:\/[\w.~%!*'()-]+)+$/;
 const KEY_MOST = 256;
 const COPY = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 /** The last date there is. A later time would leave the writes after it no room. */
@@ -160,7 +203,8 @@ export const compare = (ours: ReadonlyArray<State>, theirs: ReadonlyArray<Keyed>
       const entry = there.get(state.key);
       const listed = known.get(state.key);
       if (entry === undefined || state.separate === true || listed === undefined) return [];
-      if (listed.held !== undefined || !Entry.differ(state.entry, entry)) return [];
+      if (listed.here === null || listed.held !== undefined || !Entry.differ(state.entry, entry))
+        return [];
       const [here, value] = [state.entry, entry].map((each) => Entry.winner(each)?.value);
       return [
         {
@@ -186,7 +230,9 @@ export const describe = (all: ReadonlyArray<State>, known: Known, copy: string) 
   choices: all.flatMap((state) => {
     const first = Entry.winner(state.entry);
     const values = Entry.choices(state.entry);
-    if (values.length < 2 || state.separate === true || !known.has(state.key)) return [];
+    const listed = known.get(state.key);
+    if (values.length < 2 || state.separate === true || listed === undefined) return [];
+    if (listed.here === null) return [];
     const choices = values
       .map((each) => ({
         id: Entry.idOf(each),
@@ -202,15 +248,20 @@ export const describe = (all: ReadonlyArray<State>, known: Known, copy: string) 
   }),
   held: [
     ...all.flatMap((state): Status["held"] => {
-      const listed = known.get(state.key)?.held;
-      const reason = fits(state) ? (listed ?? state.held) : "It is too large to send.";
+      const { held: listed, needs } = known.get(state.key) ?? {};
+      const reason = fits(state)
+        ? (listed ??
+          state.held ??
+          (needs && `It doesn't start here without ${needs.values.join(", ")}.`))
+        : "It is too large to send.";
       const first = Entry.winner(state.entry);
       if (reason === undefined || state.separate === true) return [];
       const approval =
         listed === undefined && state.approval !== undefined && first !== undefined
           ? { approval: { ...state.approval, from: first.from, at: first.at } }
           : {};
-      return [{ ...rowOf(state, known), reason, ...approval }];
+      const missing = listed === undefined && state.held === undefined && needs ? { needs } : {};
+      return [{ ...rowOf(state, known), reason, ...approval, ...missing }];
     }),
     ...[...known].flatMap(([key, { title, held }]): Status["held"] =>
       held === undefined || all.some((state) => state.key === key)
@@ -218,6 +269,14 @@ export const describe = (all: ReadonlyArray<State>, known: Known, copy: string) 
         : [{ key, title, reason: held }],
     ),
   ],
+  offers: all.flatMap((state): Status["offers"] => {
+    const listed = known.get(state.key);
+    const first = Entry.winner(state.entry);
+    if (listed?.here !== null || listed.address === undefined || state.separate === true) return [];
+    if (first?.value === undefined) return [];
+    const { from, at, value } = first;
+    return [{ ...rowOf(state, known), from, at, value, address: listed.address }];
+  }),
   separate: all.filter((state) => state.separate).map((state) => rowOf(state, known)),
   changes: all
     .flatMap((state) =>

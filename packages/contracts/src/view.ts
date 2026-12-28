@@ -285,6 +285,7 @@ export type ViewHoverIntent = typeof ViewHoverIntent.Type;
  * time it shows. Change `focusRequest` to focus an existing field without replacing it or
  * resetting the text. With `pasteFiles`, pasting files or an image into the field stages them
  * and calls `onPasteFiles` with `{ count }` or `{ error }`, leaving plain-text paste unchanged.
+ * With `secure`, what is typed is hidden, can't be copied and is forgotten with the field.
  */
 export const ViewTextField = Schema.Struct({
   id: Schema.NonEmptyString,
@@ -297,6 +298,7 @@ export const ViewTextField = Schema.Struct({
   valueVersion: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   backspaceBoundary: Schema.optionalKey(Schema.Boolean),
   pasteFiles: Schema.optionalKey(Schema.Boolean),
+  secure: Schema.optionalKey(Schema.Boolean),
 });
 export type ViewTextField = typeof ViewTextField.Type;
 

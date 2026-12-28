@@ -1080,7 +1080,7 @@ export default Extension.make({
     yield* extensions.started.pipe(
       Effect.andThen(placings.query()),
       Effect.flatMap((all) =>
-        all.length === 0 ? Effect.void : Shared.toItsEnd(inRepository(Effect.void)),
+        all.length === 0 ? Effect.void : SyncKind.toItsEnd(inRepository(Effect.void)),
       ),
       Effect.andThen(shared.clear),
       Effect.andThen(shared.signal),

@@ -3,13 +3,22 @@ import { Collection } from "@unblock/sdk";
 import * as Schema from "effect/Schema";
 
 import { Entry, Sibling, Stamp } from "./entry.ts";
-import { Approval } from "./kind.ts";
+import { Approval, Needs } from "./kind.ts";
 
 /** Raised when an older Unblock could misread what this one sends. */
 export const FORMAT = 1;
 
-/** The kinds of setup there are. One whose extension isn't loaded is still kept and passed on. */
-export const KINDS: ReadonlySet<string> = new Set(["settings", "extensions"]);
+/**
+ * The kinds of setup there are, each with the extension that shares it. One whose extension isn't
+ * loaded is still kept and passed on.
+ */
+export const KINDS: ReadonlyMap<string, string> = new Map([
+  ["settings", "sync"],
+  ["extensions", "extensions"],
+  ["projects", "projects"],
+  ["project-scripts", "projects"],
+  ["mcp-servers", "mcp-servers"],
+]);
 
 export const Keyed = Schema.Struct({ key: Schema.String, entry: Entry });
 export type Keyed = typeof Keyed.Type;
@@ -34,6 +43,10 @@ export const State = Schema.Struct({
   held: Schema.optionalKey(Schema.String),
   approval: Schema.optionalKey(Approval),
   separate: Schema.optionalKey(Schema.Literal(true)),
+  /** Which thing here it was at the last look, for one each computer has or hasn't by itself. */
+  here: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** That thing came here since, and what is shared isn't in place in it yet. */
+  isNew: Schema.optionalKey(Schema.Literal(true)),
   changes: Schema.Array(Change),
 });
 export type State = typeof State.Type;
@@ -112,6 +125,19 @@ export const Status = Schema.Struct({
       approval: Schema.optionalKey(
         Schema.Struct({ ...Approval.fields, from: Schema.String, at: Schema.Int }),
       ),
+      /** Set when it is in place and only misses values, which a person here can give it. */
+      needs: Schema.optionalKey(Needs),
+    }),
+  ),
+  /** What other computers have and this one doesn't, which someone here can add. */
+  offers: Schema.Array(
+    Schema.Struct({
+      ...Row.fields,
+      from: Schema.String,
+      at: Schema.Int,
+      value: Schema.Unknown,
+      /** Where a copy can be had, which this computer may reach another way. */
+      address: Schema.String,
     }),
   ),
   separate: Schema.Array(Row),

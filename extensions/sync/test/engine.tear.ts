@@ -13,6 +13,10 @@
  * crashing. The same files can also run as something else, or be here while they are off. Files
  * that nobody here turned on or approved, as what they run, must never run.
  *
+ * One key is a project, which people add, rename, remove and forget everywhere by themselves, with
+ * a second checkout beside it. Removing it must stay a local matter, only forgetting may take it off
+ * what is shared, and one that is added takes what is shared, not the reverse.
+ *
  * Run it with `vp run tear`; it needs Bun on PATH.
  */
 import { ExtensionId } from "@unblock/contracts/extension";
@@ -38,6 +42,7 @@ import {
   standing,
 } from "../../extensions/src/placing.ts";
 import { empty, ground, type Place } from "../../extensions/test/ground.ts";
+import { type Standing, standing as standIn } from "../../projects/src/standing.ts";
 import * as Engine from "../src/engine.ts";
 import * as Entry from "../src/entry.ts";
 import type { Kind } from "../src/kind.ts";
@@ -46,7 +51,9 @@ import { kind, storage } from "./memory.ts";
 
 const IDS = ["theme", "rules"];
 const COST = "extensions/cost";
-const KEYS = [...IDS.map((id) => `settings/${id}`), COST];
+const SEPARABLE = [...IDS.map((id) => `settings/${id}`), COST];
+const VOREA = "projects/vorea";
+const KEYS = [...SEPARABLE, VOREA];
 const ID = Schema.decodeSync(ExtensionId)("cost");
 const DAY = 86_400_000;
 const EVERYONE = 100;
@@ -75,6 +82,10 @@ const OPS = [
   ["change", 4],
   ["flip", 2],
   ["take", 1],
+  ["add", 3],
+  ["rename", 3],
+  ["drop", 2],
+  ["forget", 1],
   ["approve", 3],
   ["fetch", 2],
   ["spoil", 1],
@@ -101,6 +112,8 @@ interface Computer {
   readonly allowed: Set<string>;
   /** What a person here really turned on or approved, with what it runs as. */
   readonly trusted: Set<string>;
+  /** The checkouts of one repository here, oldest first. One is `beside` while another is shared. */
+  projects: ReadonlyArray<{ readonly id: string; title: string; beside: boolean }>;
   /** Files that don't start here for now. */
   readonly spoiled: Set<string>;
   repository: Semaphore.Semaphore;
@@ -145,6 +158,10 @@ class World {
   readonly apart = new Map<string, string>();
   /** Keys where a replaced token may come back as a choice, since nobody recorded what it replaced. */
   readonly loose = new Set<string>();
+  /** Titles of projects as they were added where one was shared, which must stay there. */
+  readonly firsts = new Set<string>();
+  /** Titles given while nothing was shared. They may be shared once something is again. */
+  readonly quiet = new Set<string>();
   readonly wires: Array<ReadonlyArray<Keyed>> = [];
   readonly problems: Array<string> = [];
   puts = 0;
@@ -167,6 +184,7 @@ class World {
       files: new Set(),
       allowed: new Set(),
       trusted: new Set(),
+      projects: [],
       spoiled: new Set(),
       repository: Semaphore.makeUnsafe(1),
       db: new Map(),
@@ -194,6 +212,23 @@ class World {
       if (each.by !== copy || known.has(Entry.idOf(each))) continue;
       for (const token of at.picking ?? []) this.replaced(token);
       const token = tokenOf(each.value);
+      if (state.key === VOREA) {
+        if (token === undefined && at.picking === undefined) {
+          this.problems.push(`${at.name} took the project away, which nobody forgot`);
+        }
+        const wasShared = last !== undefined && Entry.winner(last.entry)?.value !== undefined;
+        if (token !== undefined && this.firsts.has(token) && wasShared && !at.restored) {
+          this.problems.push(`${at.name} shared ${token} over the title that was shared`);
+        }
+        const isAgain = !at.picking?.length && last?.base === undefined;
+        const isFree = this.quiet.has(token ?? "") || (this.firsts.has(token ?? "") && !wasShared);
+        if (token !== undefined && (isAgain || isFree)) {
+          const { writes } = this.tokens.get(token) ?? { writes: 0 };
+          this.firsts.delete(token);
+          this.tokens.set(token, { key: VOREA, live: true, writes: writes + 1 });
+          continue;
+        }
+      }
       if (token === undefined) {
         // An edit is `on` right away. This removal was preferred, over every value of both sides.
         const theirs = at.meeting.find(({ key }) => key === state.key)?.entry.siblings;
@@ -225,9 +260,8 @@ class World {
     for (const key of KEYS) {
       const state = this.state(at, key);
       if (state === undefined || state.doing !== undefined) continue;
-      const { siblings } = state.entry;
       if (!Equal.equals(Entry.winner(state.entry)?.value, state.base)) continue;
-      at.choosing.set(state.key, new Set(siblings.map(({ value }) => value)).size > 1);
+      at.choosing.set(state.key, Entry.choices(state.entry).length > 1);
     }
   }
 
@@ -270,6 +304,7 @@ class World {
       kinds: Effect.succeed({
         settings: kind(() => IDS.filter((id) => !at.off.has(id)), at.settings, step),
         extensions: this.extensions(at),
+        projects: this.projects(at),
       }),
       name: Effect.succeed(at.name),
       file: `${at.name} ${at.copies}`,
@@ -376,10 +411,87 @@ class World {
         read: (hash) =>
           step(() => (at.files.has(hash) ? new TextEncoder().encode(hash) : undefined)),
         write: (hash) => step(() => void at.files.add(hash)),
-        approve: (_, hash) => step(() => void at.allowed.add(hash)),
-        diff: () => Effect.succeed(""),
       },
+      approve: (_, hash) => step(() => void at.allowed.add(hash)),
     };
+  }
+
+  /** The project here that is shared, which the real rule names. */
+  vorea(at: Computer) {
+    const last = at.db.get("checkouts") as Standing | undefined;
+    const now = standIn(
+      at.projects.map(({ id }) => id),
+      last,
+    );
+    return { now, project: at.projects.find(({ id }) => id === now?.project) };
+  }
+
+  projects(at: Computer): Kind {
+    return {
+      list: (known) =>
+        step(() => {
+          if (at.off.has("vorea")) return new Map();
+          const { now, project } = this.vorea(at);
+          if (project?.beside) this.problems.push(`${at.name} shares its second checkout`);
+          if (known.length > 0 && now !== undefined) {
+            at.db.set("checkouts", now);
+            for (const each of at.projects) each.beside = each !== project;
+          }
+          if (project === undefined && known.length === 0) return new Map();
+          const here =
+            project === undefined
+              ? { here: null, address: "vorea" }
+              : { here: project.id, stays: true as const, value: project.title };
+          return new Map([["vorea", { title: "vorea", ...here }]]);
+        }),
+      replace: (_, expected, value) =>
+        step(() => {
+          const { project } = this.vorea(at);
+          if (project === undefined || project.title !== expected) return "changed";
+          if (typeof value !== "string") {
+            this.problems.push(`${at.name} was asked to remove a project`);
+            return "changed";
+          }
+          project.title = value;
+          return "saved";
+        }),
+    };
+  }
+
+  /** A person adds a checkout, whose title is that of its folder. */
+  add(at: Computer) {
+    if (at.projects.length > 1) return;
+    const { project } = this.vorea(at);
+    const state = this.state(at, VOREA);
+    // Sync that never looked can't tell this one from one that was here all along.
+    const isKnown = state?.here !== undefined;
+    const isShared = isKnown && Entry.winner(state.entry)?.value !== undefined;
+    const title = `t${this.count++}@${at.name}`;
+    at.projects = [...at.projects, { id: `p${title}`, title, beside: false }];
+    if (isShared) this.firsts.add(title);
+    else if (state !== undefined || project !== undefined) this.quiet.add(title);
+    else this.tokens.set(title, { key: VOREA, live: true, writes: 0 });
+  }
+
+  rename(at: Computer) {
+    const { project } = this.vorea(at);
+    const state = this.state(at, VOREA);
+    if (project === undefined || at.off.has("vorea")) return;
+    const isApart = state !== undefined && Entry.winner(state.entry)?.value === undefined;
+    if (isApart) this.quiet.add((project.title = `t${this.count++}@${at.name}`));
+    else if (state?.here === project.id)
+      project.title = this.edit(at, VOREA, false) ?? project.title;
+  }
+
+  /** A person removes a checkout here, with any title it was given that sync didn't see. */
+  drop(at: Computer, last: boolean) {
+    const gone = last ? at.projects.at(-1) : this.vorea(at).project;
+    if (gone === undefined) return;
+    at.projects = at.projects.filter((each) => each !== gone);
+    if (this.tokens.get(gone.title)?.writes !== 0) return;
+    this.tokens.delete(gone.title);
+    this.quiet.add(gone.title);
+    this.loose.add(VOREA);
   }
 
   /** Brings the files `to` still misses, whichever `from` has. */
@@ -484,7 +596,9 @@ class World {
     });
   }
 
-  valueAt({ cost, settings }: Computer, key: string) {
+  valueAt(at: Computer, key: string) {
+    const { cost, settings } = at;
+    if (key === VOREA) return this.vorea(at).project?.title;
     if (key !== COST) return settings.get(key.slice("settings/".length));
     return cost.head === undefined
       ? undefined
@@ -622,7 +736,23 @@ class World {
       case "share":
         return at.off.has(id)
           ? Effect.void
-          : this.separate(at, KEYS[pick % KEYS.length]!, op === "separate");
+          : this.separate(at, SEPARABLE[pick % SEPARABLE.length]!, op === "separate");
+      case "add":
+        return Effect.map(meanwhile, () => this.add(at));
+      case "rename":
+        return Effect.map(meanwhile, () => this.rename(at));
+      case "drop":
+        return Effect.map(meanwhile, () => this.drop(at, pick === 0));
+      case "forget":
+        return this.pick(at, (engine) =>
+          Effect.gen({ self: this }, function* () {
+            yield* engine.look;
+            if ((yield* engine.status).offers.length === 0) return;
+            const siblings = this.state(at, VOREA)?.entry.siblings ?? [];
+            at.picking = siblings.map(({ value }) => tokenOf(value));
+            yield* engine.forget(VOREA);
+          }),
+        );
       case "change":
       case "take":
         return Effect.andThen(
@@ -660,7 +790,10 @@ class World {
           }),
         );
       case "turn":
-        return Effect.sync(() => void (at.off.delete(id) || at.off.add(id)));
+        return Effect.sync(() => {
+          const what = pick === 3 ? "vorea" : id;
+          if (!at.off.delete(what)) at.off.add(what);
+        });
       case "crash":
         return Effect.all(
           [
@@ -703,6 +836,7 @@ class World {
       at.copies += 1;
       at.restored = true;
       for (const key of KEYS) this.loose.add(key);
+      for (const each of at.projects) each.beside = false;
       const { backup } = at;
       at.backup = undefined;
       yield* this.crash(at, backup);
@@ -763,7 +897,8 @@ class World {
       const inForce = Entry.winner(first)?.value;
       const separate = this.state(at, key)?.separate === true;
       const value = this.valueAt(at, key);
-      if (!separate && !Equal.equals(value, inForce)) {
+      const isApart = key === VOREA && (value === undefined || inForce === undefined);
+      if (!separate && !isApart && !Equal.equals(value, inForce)) {
         const [has, wants] = [value, inForce].map((each) => JSON.stringify(each));
         this.problems.push(`${at.name} has ${has} for ${key}, not ${wants}`);
       }

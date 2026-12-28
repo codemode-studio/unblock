@@ -138,7 +138,6 @@ const failed = (error: SettingsUnavailable) =>
   new Secrets.SecretsUnavailable({ reason: error.reason });
 
 const SETTLED_AFTER = 2_000;
-const SECRET_LEAST = 8;
 const whenRepaired = Schedule.spaced("1 second");
 
 const unchangeable = new SettingsUnavailable({
@@ -637,10 +636,8 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
         for (const name of yield* fs.readDirectory(folder, { recursive: true })) {
           const file = path.join(folder, name);
           if ((yield* fs.stat(file)).type !== "File") continue;
-          const secret = (yield* secrets.read(file))?.trim();
-          if (secret !== undefined && secret.length >= SECRET_LEAST && text.includes(secret)) {
-            return true;
-          }
+          const secret = yield* secrets.read(file);
+          if (Secrets.partsOf(secret ?? "").some((part) => text.includes(part))) return true;
         }
       }
       return false;

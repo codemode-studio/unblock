@@ -13,6 +13,7 @@ import type * as Folders from "@unblock/extension-git/folders";
 import { ExtensionPoint } from "@unblock/sdk";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import type * as Stream from "effect/Stream";
 import * as Struct from "effect/Struct";
 
 /** Upstream's project without its archive date: Unblock's projects are kept or removed. */
@@ -63,6 +64,8 @@ export interface Implementation {
   readonly remove: (projectId: ProjectId) => Effect.Effect<void, Refused>;
   /** The repository identity of `folder`, as another machine would recognise it; null outside one. */
   readonly identity: (folder: string) => Effect.Effect<RepositoryIdentity | null>;
+  /** Each time a project was made, changed or removed. */
+  readonly changed?: Stream.Stream<unknown>;
   /** The projects' folders and the threads' worktrees, and who is held to fewer, as git is told. */
   readonly folders: Folders.Keeper;
 }

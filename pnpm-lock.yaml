@@ -956,6 +956,9 @@ importers:
       '@unblock/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@unblock/extension-sync':
+        specifier: workspace:*
+        version: link:../sync
       '@unblock/extension-threads':
         specifier: workspace:*
         version: link:../threads
@@ -987,6 +990,9 @@ importers:
       '@unblock/extension-git':
         specifier: workspace:*
         version: link:../git
+      '@unblock/extension-sync':
+        specifier: workspace:*
+        version: link:../sync
       '@unblock/orchestration-contracts':
         specifier: workspace:*
         version: link:../../packages/orchestration-contracts

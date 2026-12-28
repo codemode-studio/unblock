@@ -25,6 +25,7 @@ import * as Engine from "./engine.ts";
 import * as Kind from "./kind.ts";
 import { FORMAT, Keyed, KINDS, Preview, Side, Status } from "./model.ts";
 import * as Peers from "./peers.ts";
+import * as Secrets from "./secrets.ts";
 import * as Settings from "./settings.ts";
 
 /** The agents `threads` lists, of which only the ids matter here. */
@@ -117,12 +118,22 @@ const Separate = Command.make("sync.separate", {
   output: Status,
 });
 
+const Forget = Command.make("sync.forget", {
+  title: "Forget something everywhere",
+  description:
+    "Stops offering a project that isn't on this computer, here and on every computer it syncs with. Those that have it keep it. `key` is that of one of sync.status's offers.",
+  access: "admin",
+  expose: ["palette", "cli"],
+  input: Schema.Struct({ key: Schema.String }),
+  output: Status,
+});
+
 const Approvals = Schema.Array(Schema.Struct({ key: Schema.String, hash: Schema.String }));
 
 const Approve = Command.make("sync.approve", {
-  title: "Approve code from another computer",
+  title: "Approve what came from another computer",
   description:
-    "Lets extensions that arrived run here. Each is approved by the hash of its files that sync.status lists, so files that changed since ask again. Only a person at this computer approves.",
+    "Lets extensions, project scripts and MCP servers that arrived run here. Each is approved by the hash that sync.status lists, so one that changed since asks again. Only a person at this computer approves.",
   access: "admin",
   expose: ["palette", "cli"],
   input: Schema.Struct({ approvals: Approvals }),
@@ -132,7 +143,7 @@ const Approve = Command.make("sync.approve", {
 const Code = Command.make("sync.code", {
   title: "Show code that waits for approval",
   description:
-    "What a version changes, as a patch: with an approval's hash from sync.status, against what is here; with a choice's id, against the one in force.",
+    "What a version of an extension changes, as a patch: with an approval's hash from sync.status, against what is here; with a choice's id, against the one in force.",
   access: "admin",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
@@ -239,12 +250,13 @@ export default Extension.make({
       NodePath.basename(space) === "default" ? ["user", "space"] : ["space"],
       agents,
     );
+    const guarded = yield* Secrets.guard;
     const engine = yield* Engine.make({
       kinds: Effect.map(registry.contributions(Kind.point), (all) => ({
         settings: shared,
         ...Object.fromEntries(
           all.flatMap(({ extensionId, descriptor: { id }, implementation }) =>
-            KINDS.has(id) && id === extensionId ? [[id, implementation]] : [],
+            KINDS.get(id) === extensionId ? [[id, guarded(implementation)]] : [],
           ),
         ),
       })),
@@ -303,7 +315,11 @@ export default Extension.make({
     yield* Command.handle(GetStatus, (_, caller) => Effect.andThen(local(caller), status));
     yield* Stream.handle(Changes, (_, { caller }) =>
       EffectStream.fromEffectDrain(local(caller)).pipe(
-        EffectStream.concat(EffectStream.merge(engine.changed, peers.changed)),
+        EffectStream.concat(
+          EffectStream.mergeAll([engine.changed, peers.changed, contributed], {
+            concurrency: "unbounded",
+          }),
+        ),
         EffectStream.debounce("50 millis"),
         EffectStream.mapEffect(() => Effect.retry(status, again)),
         EffectStream.changesWith(Equal.equals),
@@ -373,6 +389,7 @@ export default Extension.make({
       changing(caller, Effect.andThen(engine.separate(key, separate), lookIfOn)),
     );
 
+    yield* Command.handle(Forget, ({ key }, caller) => changing(caller, engine.forget(key)));
     yield* Command.handle(Approve, ({ approvals }, caller) =>
       changing(caller, engine.approve(approvals)),
     );

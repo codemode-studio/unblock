@@ -2,6 +2,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
 
+import { holdsToken } from "@unblock/extension-sync/secrets";
 import * as Predicate from "effect/Predicate";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -19,8 +20,6 @@ const SETTINGS = "settings.json";
 const Bundle = Schema.fromJsonString(
   Schema.Array(Schema.Tuple([Schema.String, Schema.Boolean, Schema.String])),
 );
-const TOKENS =
-  /\b(?:gh[oprsu]_[A-Za-z0-9]{36}|github_pat_\w{40}|glpat-[\w-]{20}|npm_[A-Za-z0-9]{36}|sk-(?=[\w-]*\d)[\w-]{30}|xox[abeoprs]-[\w-]{20}|AKIA[A-Z0-9]{16}|AIza[\w-]{35})|-----BEGIN [A-Z ]*PRIVATE KEY-----/;
 
 const byPath = (a: File, b: File) => (a.path < b.path ? -1 : 1);
 const written = (value: unknown) => new TextEncoder().encode(`${JSON.stringify(value, null, 2)}\n`);
@@ -83,7 +82,7 @@ export const problemWith = (files: ReadonlyArray<File>) => {
   const outside = files.find(({ path }) => !isInside(path));
   if (outside !== undefined)
     return `Other computers can't have a file named ${outside.path}. Rename it and record the change.`;
-  const leaking = files.find(({ bytes }) => TOKENS.test(Buffer.from(bytes).toString()));
+  const leaking = files.find(({ bytes }) => holdsToken(Buffer.from(bytes).toString()));
   return leaking && secretIn(leaking);
 };
 

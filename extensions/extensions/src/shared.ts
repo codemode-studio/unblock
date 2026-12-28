@@ -6,15 +6,19 @@ import {
   FILES_MOST,
   type Files,
   type Held,
+  hold,
   type Kind,
   type Listed,
+  missingAgent,
+  NEEDS_APPROVAL,
   SyncFailed,
+  toItsEnd,
+  unreadable,
 } from "@unblock/extension-sync/kind";
 import { Calls, Collection, type Extension, Extensions, Store } from "@unblock/sdk";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
-import * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -115,7 +119,6 @@ const failed = (error: { readonly message: string }) => new SyncFailed({ reason:
 const attempt = <A>(run: () => Promise<A>) =>
   Effect.tryPromise({ try: run, catch: (error) => failed(Object(error)) });
 class Unreachable extends Data.TaggedError("Unreachable")<{ readonly message: string }> {}
-const NEEDS_APPROVAL = "Needs approval before it runs here.";
 const DOWNLOAD = "download ";
 const originOf = (value: Value) => ("git" in value ? value.git : undefined);
 const downloadOf = (id: string, origin: typeof Origin.Type) => `${DOWNLOAD}${id} ${asOf(origin)}`;
@@ -128,16 +131,7 @@ const lost = (file: string) =>
 const packed = (files: ReadonlyArray<Bundle.File>, project: string | undefined) =>
   Bundle.pack(project === undefined ? files : Bundle.withProject(files, { repository: project }));
 const isHeld = (answer: object): answer is Held => "held" in answer;
-const hold = (held: string, approval?: Held["approval"]): Held => ({ held, approval });
 const addressOf = ({ url, ref }: typeof Origin.Type) => `${url}, ${ref.kind} ${ref.name}`;
-const unreadable = hold("This version of Unblock can't read it. Update Unblock here.");
-
-/**
- * Runs `effect` in a fiber of its own. Unloading an extension waits for the fibers it interrupts
- * and holds up every load meanwhile, so one that is loading something would never end.
- */
-export const toItsEnd = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.flatMap(Effect.forkDetach(effect), Fiber.join);
 
 /** Shares the extensions a person wrote or added from Git, and puts those that arrive in place. */
 export const make = Effect.fnUntraced(function* (options: {
@@ -479,7 +473,7 @@ export const make = Effect.fnUntraced(function* (options: {
     for (const model of Object.values(Bundle.settingsOf(files))) {
       const agent = Predicate.isObject(model) ? model["instanceId"] : undefined;
       if (typeof agent === "string" && !known.includes(agent)) {
-        return hold(`The agent ${agent} isn't on this computer. Add it here under that id.`);
+        return hold(missingAgent(agent));
       }
     }
     const named = Bundle.repositoryOf(files);
@@ -699,24 +693,24 @@ export const make = Effect.fnUntraced(function* (options: {
           : new SyncFailed({
               reason: "The files that came in aren't the ones that were asked for.",
             }),
-      approve: (id, hash) =>
-        isId(id)
-          ? Effect.mapError(approvals.put({ key: `${id}@${hash}`, extension: id }), failed)
-          : new SyncFailed({ reason: `${id} isn't an extension.` }),
-      diff: (id, value, against) =>
-        isId(id)
-          ? Effect.gen(function* () {
-              const next = yield* treeOfValue(id, value);
-              const here = (yield* repository.trees).get(id);
-              // The version here that only waits to be turned on is shown whole.
-              const base = here === next ? undefined : here;
-              return yield* repository.compare(
-                against === undefined ? base : yield* treeOfValue(id, against.value),
-                next,
-              );
-            }).pipe(options.alone, Effect.provideContext(context), Effect.mapError(failed))
-          : new SyncFailed({ reason: `${id} isn't an extension.` }),
     },
+    approve: (id, hash) =>
+      isId(id)
+        ? Effect.mapError(approvals.put({ key: `${id}@${hash}`, extension: id }), failed)
+        : new SyncFailed({ reason: `${id} isn't an extension.` }),
+    diff: (id, value, against) =>
+      isId(id)
+        ? Effect.gen(function* () {
+            const next = yield* treeOfValue(id, value);
+            const here = (yield* repository.trees).get(id);
+            // The version here that only waits to be turned on is shown whole.
+            const base = here === next ? undefined : here;
+            return yield* repository.compare(
+              against === undefined ? base : yield* treeOfValue(id, against.value),
+              next,
+            );
+          }).pipe(options.alone, Effect.provideContext(context), Effect.mapError(failed))
+        : new SyncFailed({ reason: `${id} isn't an extension.` }),
   } satisfies Kind;
 
   return {

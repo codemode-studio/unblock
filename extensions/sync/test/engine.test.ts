@@ -23,6 +23,7 @@ const computer = (
     readonly disk?: Effect.Effect<void, SyncFailed>;
     readonly after?: Effect.Effect<void>;
     readonly extensions?: Kind;
+    readonly projects?: Kind;
   } = {},
 ) => {
   const settings = new Map<string, unknown>();
@@ -39,6 +40,7 @@ const computer = (
             ),
         },
         ...(options.extensions && { extensions: options.extensions }),
+        ...(options.projects && { projects: options.projects }),
       }),
       name: Effect.succeed(options.name ?? "pc"),
       file: "1",
@@ -71,12 +73,33 @@ const withFiles = (item: { value?: string; held?: string }) => {
         ),
       read: (hash) => Effect.sync(() => (files.has(hash) ? new Uint8Array(1) : undefined)),
       write: (hash) => Effect.sync(() => void files.add(hash)),
-      approve: (_, hash) => Effect.sync(() => void approved.add(hash)),
-      diff: () => Effect.succeed("+code"),
     },
+    approve: (_, hash) => Effect.sync(() => void approved.add(hash)),
   };
   return extensions;
 };
+
+/** A project that each computer has or hasn't by itself. */
+const withProject = (at: { title?: string }): Kind => ({
+  list: (known) =>
+    Effect.sync(() =>
+      at.title === undefined && known.length === 0
+        ? new Map()
+        : new Map([
+            [
+              "vorea",
+              at.title === undefined
+                ? { title: "vorea", here: null, address: "https://example.com/vorea" }
+                : { title: "vorea", here: "one", stays: true, value: at.title },
+            ],
+          ]),
+    ),
+  replace: (_, __, value) =>
+    Effect.sync(() => {
+      at.title = String(value);
+      return "saved";
+    }),
+});
 
 let now = 1_700_000_000_000;
 /** Runs on a clock that never gives the same time twice, so the later of two edits is clear. */
@@ -354,6 +377,52 @@ describe("one computer's side of sync", () => {
     await run(pc.engine.approve([{ key, hash: "one" }]));
     expect(item.value).toBe("one");
     expect((await run(pc.engine.status)).held).toEqual([]);
+  });
+
+  it("asks nobody to approve what a newer version took the place of", async () => {
+    const reading = { fails: false };
+    const extensions = withFiles({});
+    const list = Effect.suspend(() =>
+      reading.fails ? new SyncFailed({ reason: "The disk is away." }) : extensions.list([]),
+    );
+    const pc = computer({ extensions: { ...extensions, list: () => list } });
+    const item = { value: "one" };
+    const mac = computer({ name: "mac", extensions: withFiles(item) });
+    const send = async () => run(pc.engine.receive(await run(mac.engine.join)));
+    await send();
+    await run(pc.engine.keep("one", new Uint8Array(1)));
+    await run(pc.engine.look);
+    const asked = pc.state("extensions/cost")?.approval;
+    reading.fails = true;
+    item.value = "two";
+    await send();
+    const after = pc.state("extensions/cost");
+    reading.fails = false;
+
+    expect(asked).toEqual({ hash: "one" });
+    expect(after?.entry.siblings.map(({ value }) => value)).toEqual(["two"]);
+    expect(after).not.toHaveProperty("approval");
+    await expect(run(pc.engine.approve([{ key: "extensions/cost", hash: "one" }]))).rejects.toThrow(
+      "Cost changed since.",
+    );
+  });
+
+  it("offers a rename made before it heard that the project was forgotten", async () => {
+    const [here, there] = [{ title: "Vorea" }, {}];
+    const pc = computer({ projects: withProject(here) });
+    const mac = computer({ name: "mac", projects: withProject(there) });
+    await run(mac.engine.receive(await run(pc.engine.join)));
+    await run(mac.engine.forget("projects/vorea"));
+    here.title = "Vorea app";
+    await run(pc.engine.receive(await run(mac.engine.entries)));
+    await run(mac.engine.receive(await run(pc.engine.entries)));
+
+    expect(here.title).toBe("Vorea app");
+    expect((await run(mac.engine.status)).offers.map(({ value }) => value)).toEqual(["Vorea app"]);
+    expect((await run(pc.engine.status)).choices[0]?.choices.map(({ value }) => value)).toEqual([
+      "Vorea app",
+      undefined,
+    ]);
   });
 
   it("takes what is held at the source for neither an edit nor a removal", async () => {

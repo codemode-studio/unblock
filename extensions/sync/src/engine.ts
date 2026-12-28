@@ -16,8 +16,10 @@ import {
   changeId,
   compare,
   describe,
+  entered,
   fresh,
-  noticed,
+  isApart,
+  looked,
   placed,
   sendable,
   settled,
@@ -72,14 +74,14 @@ export const make = Effect.fnUntraced(function* (options: {
     (all) => new Map(all.map((state) => [state.key, state] as const)),
   );
 
-  /** Without `isOn`, only what costs nothing to read. */
-  const sharedNow = Effect.fnUntraced(function* (isOn: boolean) {
+  /** Without `isOn`, only the settings, which are there anyway. Any other kind takes work to read. */
+  const sharedNow = Effect.fnUntraced(function* (isOn: boolean, isKept = false) {
     const keys = [...(yield* saved).keys()].map(partsOf);
     const all = new Map<string, Shared>();
     for (const [name, kind] of Object.entries(yield* options.kinds)) {
-      if (!isOn && kind.files !== undefined) continue;
+      if (!isOn && name !== "settings") continue;
       const known = keys.flatMap(([of, id]) => (of === name ? [id] : []));
-      for (const [id, item] of yield* kind.list(known)) {
+      for (const [id, item] of yield* kind.list(known, isKept)) {
         all.set(`${name}/${id}`, { ...item, kind, id });
       }
     }
@@ -91,6 +93,7 @@ export const make = Effect.fnUntraced(function* (options: {
   const settle = Effect.fnUntraced(function* (state: State, item: Shared) {
     const first = Entry.winner(state.entry);
     if (first === undefined || state.separate === true || item.held !== undefined) return;
+    if (isApart(state, item)) return;
     if (Equal.equals(first.value, state.base)) {
       const next = settled(state, first.value, copy);
       if (!Equal.equals(next, state)) yield* states.put(next);
@@ -115,15 +118,15 @@ export const make = Effect.fnUntraced(function* (options: {
   });
 
   /** Every state after seeing what is here, without saving anything. */
-  const seeing = Effect.fnUntraced(function* (joining: boolean) {
-    const known = yield* shared;
+  const seeing = Effect.fnUntraced(function* (joining: boolean, isKept = false) {
+    const known = yield* sharedNow(true, isKept);
     const by = yield* author;
     const before = yield* saved;
     const now = new Map(before);
     for (const [key, item] of known) {
       if (item.held !== undefined) continue;
       const seen = before.get(key) ?? fresh(key);
-      const state = noticed(seen, item.value, by, joining);
+      const state = looked(seen, item, by, joining);
       if (state !== seen) now.set(key, state);
     }
     return { known, before, now };
@@ -147,7 +150,7 @@ export const make = Effect.fnUntraced(function* (options: {
 
   /** Notices what changed here and puts what waits in place. What fails doesn't stop the rest. */
   const look = Effect.fnUntraced(function* (joining = false) {
-    const { known, before, now } = yield* seeing(joining);
+    const { known, before, now } = yield* seeing(joining, true);
     for (const [key, state] of now) if (state !== before.get(key)) yield* states.put(state);
     yield* want((yield* saved).values());
     let failed: SyncFailed | undefined;
@@ -180,6 +183,7 @@ export const make = Effect.fnUntraced(function* (options: {
         prefer !== undefined &&
         preferred !== undefined &&
         state.separate !== true &&
+        state.here !== null &&
         Entry.differ(state.entry, theirs)
       ) {
         const { value } = preferred;
@@ -193,7 +197,7 @@ export const make = Effect.fnUntraced(function* (options: {
         ).entry;
       }
       if (Equal.equals(entry, state.entry)) continue;
-      const next = { ...state, entry };
+      const next = entered(state, entry);
       all.set(key, next);
       yield* states.put(next);
     }
@@ -210,6 +214,8 @@ export const make = Effect.fnUntraced(function* (options: {
           readonly value: unknown;
           readonly replaced: ReadonlyArray<Entry.Stamp>;
           readonly origin?: Entry.Sibling;
+          /** Nothing here changes with it, so it is listed now. */
+          readonly isListed?: true;
         }
       | string,
   ) =>
@@ -226,10 +232,11 @@ export const make = Effect.fnUntraced(function* (options: {
         if (found === undefined || typeof next === "string") {
           return yield* new SyncFailed({ reason: String(next) });
         }
-        const { state = found, value, replaced, origin } = next;
+        const { state = found, value, replaced, origin, isListed } = next;
         const by = { ...(yield* author), ...(origin && { origin }) };
-        const { entry } = Entry.write(state.entry, by, value, replaced);
-        yield* states.put({ ...state, entry });
+        const { entry, mine } = Entry.write(state.entry, by, value, replaced);
+        const written = entered(state, entry);
+        yield* states.put(isListed ? placed(written, mine, copy) : written);
         yield* lookLater;
       }),
     );
@@ -288,6 +295,22 @@ export const make = Effect.fnUntraced(function* (options: {
           return { state: { ...state, changes }, value: change.before, replaced };
         },
       ),
+    /** Takes something that isn't on this computer off what is shared. Where it is, it stays. */
+    forget: (key: string) =>
+      rewrite(
+        (state) => state.key === key,
+        (state) => {
+          const base = Entry.winner(state.entry)?.value;
+          return state.here !== null || base === undefined
+            ? "It isn't offered here anymore. Look again."
+            : {
+                state: { ...state, base },
+                value: undefined,
+                replaced: state.entry.siblings,
+                isListed: true,
+              };
+        },
+      ),
     /** The next look puts the shared value in place of a key that is no longer separate. */
     separate: (key: string, on: boolean) =>
       lock.withPermit(
@@ -301,7 +324,7 @@ export const make = Effect.fnUntraced(function* (options: {
           const isShared = seen.entry.siblings.length > 0;
           if (on) {
             const state =
-              isShared && item.held === undefined ? noticed(seen, item.value, yield* author) : seen;
+              isShared && item.held === undefined ? looked(seen, item, yield* author) : seen;
             return yield* states.put({ ...without(state, "held", "approval"), separate: true });
           }
           const base = isShared && item.value !== undefined ? { base: item.value } : {};
@@ -309,18 +332,18 @@ export const make = Effect.fnUntraced(function* (options: {
           yield* states.put(settled(state, item.value, copy));
         }),
       ),
-    /** Lets the files each key waits with run here, all or none, and puts them in place. */
+    /** Lets what each key waits with run here, all or none, and puts it in place. */
     approve: (approvals: ReadonlyArray<{ readonly key: string; readonly hash: string }>) =>
       lock.withPermit(
         Effect.gen(function* () {
           const [kinds, all, known] = yield* Effect.all([options.kinds, saved, shared]);
           const waiting = yield* Effect.forEach(approvals, ({ key, hash }) => {
             const [name, id] = partsOf(key);
-            const files = kinds[name]?.files;
+            const allow = kinds[name]?.approve;
             const title = known.get(key)?.title ?? key;
-            return files === undefined || all.get(key)?.approval?.hash !== hash
-              ? new SyncFailed({ reason: `${title} changed since. Look at its code again.` })
-              : Effect.succeed(files.approve(id, hash));
+            return allow === undefined || all.get(key)?.approval?.hash !== hash
+              ? new SyncFailed({ reason: `${title} changed since. Look at it again.` })
+              : Effect.succeed(allow(id, hash));
           });
           yield* Effect.all(waiting);
           yield* lookLater;
@@ -335,20 +358,20 @@ export const make = Effect.fnUntraced(function* (options: {
       asked: { readonly hash?: string | undefined; readonly choice?: string | undefined },
     ) {
       const [name, id] = partsOf(key);
-      const files = (yield* options.kinds)[name]?.files;
+      const diff = (yield* options.kinds)[name]?.diff;
       const state = (yield* saved).get(key);
       const first = state && Entry.winner(state.entry);
-      if (files === undefined || state === undefined || first === undefined) {
+      if (diff === undefined || state === undefined || first === undefined) {
         return yield* new SyncFailed({ reason: `${key} has no code to show.` });
       }
       if (asked.choice === undefined) {
-        if (state.approval?.hash === asked.hash) return yield* files.diff(id, first.value);
+        if (state.approval?.hash === asked.hash) return yield* diff(id, first.value);
         return yield* new SyncFailed({ reason: "It changed since. Look at it again." });
       }
       const other = state.entry.siblings.find((each) => Entry.idOf(each) === asked.choice);
       return other === undefined
         ? yield* new SyncFailed({ reason: "The choices changed. Look at them again." })
-        : yield* files.diff(id, other.value, { value: first.value });
+        : yield* diff(id, other.value, { value: first.value });
     }),
     /** Ends what is under way for other computers, once there are none. */
     rest: lock.withPermit(Effect.ignore(want([]))),

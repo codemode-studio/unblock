@@ -1,7 +1,9 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { type Caller, rank } from "@unblock/contracts/caller";
+import { type Caller, localPerson, rank } from "@unblock/contracts/caller";
+import * as SyncKind from "@unblock/extension-sync/kind";
+import * as SyncSecrets from "@unblock/extension-sync/secrets";
 import * as Workspaces from "@unblock/extension-threads/workspaces";
 import { Command, DataDirectory, Extension, ExtensionPoint, Registry } from "@unblock/sdk";
 import * as Duration from "effect/Duration";
@@ -9,10 +11,12 @@ import * as Effect from "effect/Effect";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import type * as Runtime from "./runtime.ts";
 import * as Servers from "./servers.ts";
+import * as Shared from "./shared.ts";
 
 const TIMEOUT_DEFAULT = 60;
 const TIMEOUT_MOST = 300;
@@ -33,6 +37,10 @@ const Listed = Schema.Struct({
   projects: Schema.Record(Schema.String, Schema.Boolean),
   running: Schema.Number,
   offered: Schema.optional(Schema.Boolean),
+  /** Names it as it is now, for mcp-servers.giveValues. */
+  version: Schema.optional(Schema.String),
+  /** The variables and headers whose values this computer doesn't have. It doesn't start without them. */
+  needs: Schema.optional(Schema.Array(Schema.String)),
 });
 
 const List = Command.make("mcp-servers.list", {
@@ -54,6 +62,20 @@ const Save = Command.make("mcp-servers.set", {
     'Saves an MCP server for the threads you offer it to: a program (command, args, env) or an HTTP server (url, headers). Each variable is { "value" } or { "secret" }, each header a string or { "secret" }, the url too; { "secret": "stored" } keeps the saved one. Send a url that carries a token as a secret. readOnlyTools run below auto; enabled offers it to every thread.',
   input: Servers.ServerInput,
   output: Listed,
+  access: "admin",
+  expose: ["palette", "cli"],
+});
+
+const GiveValues = Command.make("mcp-servers.giveValues", {
+  title: "Give an MCP server its values",
+  description:
+    "Keeps the secret values of some of a server's variables or headers, such as those `needs` in mcp-servers.list names, and changes nothing else of it. `version` is the one listed with it, so a server that changed since is refused. Answers what it still needs, never a value. Only a person at this computer gives them.",
+  input: Schema.Struct({
+    name: Schema.String,
+    version: Schema.String,
+    values: Schema.Record(Schema.String, Schema.String),
+  }),
+  output: Schema.Struct({ needs: Schema.Array(Schema.String) }),
   access: "admin",
   expose: ["palette", "cli"],
 });
@@ -135,6 +157,7 @@ const Call = Command.make("mcp-servers.call", {
 });
 
 const fail = Servers.fail;
+const isPersonHere = (caller: Caller) => localPerson(caller) && caller.thread === undefined;
 
 /** The thread whose servers a call uses: an agent's own, or the one a person at auto names. */
 const threadOf = (caller: Caller, threadId: string | undefined) => {
@@ -230,6 +253,23 @@ export default Extension.make({
         return whenLoaded((live) => live.stopServer(server));
       });
 
+    const alone = (yield* Semaphore.make(1)).withPermit;
+    const remove = (name: string) =>
+      Effect.gen(function* () {
+        yield* store.remove(name);
+        yield* changed(name);
+        yield* Effect.sync(() => NodeFS.rmSync(folderOf(name), { recursive: true, force: true }));
+      });
+    const shared = yield* Shared.make({ store, changed, remove, alone });
+    yield* ExtensionPoint.contribute(SyncSecrets.point, {
+      descriptor: { title: "MCP servers" },
+      implementation: { values: store.plainSecrets },
+    });
+    yield* ExtensionPoint.contribute(SyncKind.point, {
+      descriptor: { id: "mcp-servers" },
+      implementation: shared.kind,
+    });
+
     const workspaces = Effect.map(
       ExtensionPoint.contributions(Workspaces.point),
       ([offer]) => offer?.implementation,
@@ -247,11 +287,18 @@ export default Extension.make({
           : Effect.succeed(found),
       );
 
-    const listed = (server: Servers.Server, offered?: boolean) => ({
-      ...server,
-      running: loaded?.running(server.name) ?? 0,
-      ...(offered === undefined ? {} : { offered }),
-    });
+    const listed = (server: Servers.Server, offered?: boolean) =>
+      // A secret that can't be read is no reason not to list the servers.
+      Effect.map(
+        Effect.orElseSucceed(store.missing(server), () => []),
+        (needs) => ({
+          ...server,
+          version: Shared.versionOf(server),
+          running: loaded?.running(server.name) ?? 0,
+          ...(offered === undefined ? {} : { offered }),
+          ...(needs.length === 0 ? {} : { needs }),
+        }),
+      );
 
     const specOf = (
       server: Servers.Server,
@@ -323,7 +370,7 @@ export default Extension.make({
           const threadId = input.threadId;
           return {
             servers: yield* Effect.forEach(servers, (server) =>
-              Effect.map(store.offeredTo(server, threadId, found, workspaceOf), (offered) =>
+              Effect.flatMap(store.offeredTo(server, threadId, found, workspaceOf), (offered) =>
                 listed(server, offered),
               ),
             ),
@@ -331,7 +378,7 @@ export default Extension.make({
         }
         const projectId = input.projectId;
         return {
-          servers: servers.map((server) =>
+          servers: yield* Effect.forEach(servers, (server) =>
             listed(
               server,
               projectId === undefined ? undefined : (server.projects[projectId] ?? server.enabled),
@@ -341,32 +388,43 @@ export default Extension.make({
       }),
     );
 
-    yield* Command.handle(Save, (input) =>
+    yield* Command.handle(Save, (input, caller) =>
       Effect.gen(function* () {
         const server = yield* store.save(input);
         yield* changed(server.name);
-        return listed(server);
-      }),
+        if (isPersonHere(caller)) {
+          yield* Effect.mapError(shared.allow(server), ({ message }) => fail(message));
+        }
+        return yield* listed(server);
+      }).pipe(alone),
     );
 
-    yield* Command.handle(Remove, (input) =>
+    yield* Command.handle(GiveValues, ({ name, version, values }, caller) =>
       Effect.gen(function* () {
-        yield* store.remove(input.name);
-        yield* changed(input.name);
-        yield* Effect.sync(() =>
-          NodeFS.rmSync(folderOf(input.name), { recursive: true, force: true }),
-        );
-        return {};
-      }),
+        if (!isPersonHere(caller)) {
+          return yield* fail("Only a person at this computer can give a server its values.");
+        }
+        const server = yield* store.get(name);
+        if (Shared.versionOf(server) !== version) {
+          return yield* fail(`${name} changed since. Look at it again.`);
+        }
+        if (Object.keys(values).length > 0) {
+          yield* store.giveValues(name, values);
+          yield* changed(name);
+        }
+        return { needs: yield* store.missing(server) };
+      }).pipe(alone),
     );
 
-    yield* Command.handle(Offer, (input) =>
+    yield* Command.handle(Remove, (input) => Effect.as(remove(input.name), {}).pipe(alone));
+
+    yield* Command.handle(Offer, (input, caller) =>
       Effect.gen(function* () {
         if (input.threadId !== undefined && input.projectId !== undefined) {
           return yield* fail("Name a project or a thread, not both.");
         }
-        if (input.threadId !== undefined) yield* workspace(input.threadId);
-        const projectId = input.projectId;
+        const { threadId, projectId } = input;
+        if (threadId !== undefined) yield* workspace(threadId);
         if (projectId !== undefined) {
           const offer = yield* workspaces;
           const exists = offer === undefined ? false : yield* offer.projectExists(projectId);
@@ -376,8 +434,11 @@ export default Extension.make({
         }
         const server = yield* store.offer(input);
         yield* changed(server.name);
-        return listed(server);
-      }),
+        if (input.on && threadId === undefined && projectId === undefined && isPersonHere(caller)) {
+          yield* Effect.mapError(shared.allow(server), ({ message }) => fail(message));
+        }
+        return yield* listed(server);
+      }).pipe(alone),
     );
 
     yield* Command.handle(Tools, (input, caller) =>

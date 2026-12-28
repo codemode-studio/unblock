@@ -3,7 +3,7 @@ import type { Setting } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 
-import { type Kind, SyncFailed } from "./kind.ts";
+import { type Kind, SyncFailed, unreadable } from "./kind.ts";
 
 const failed = (error: { readonly message: string }) => new SyncFailed({ reason: error.message });
 
@@ -49,8 +49,6 @@ export const make = (
         };
       }
       const outcome = yield* settings.replace(setting, layer, expected, value);
-      return outcome === "unreadable"
-        ? { held: "This version of Unblock can't read it. Update Unblock here." }
-        : outcome;
+      return outcome === "unreadable" ? unreadable : outcome;
     }).pipe(Effect.mapError(failed)),
 });
