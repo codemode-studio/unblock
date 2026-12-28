@@ -80,9 +80,7 @@ const accountOf = (descriptor: Descriptor): Account => ({
 const checked = (account: Account) => account.available || account.installed !== undefined;
 
 const resolved = (folder: string) =>
-  folder === ""
-    ? ""
-    : NodePath.resolve(folder.replace(/^~(?=$|\/)/, () => NodeOS.homedir()));
+  folder === "" ? "" : NodePath.resolve(folder.replace(/^~(?=$|\/)/, () => NodeOS.homedir()));
 
 /** Puts the spaces that use one sign-in of an agent together, the shared sign-in first. */
 export const group = (spaces: ReadonlyArray<SpaceAccounts>): ReadonlyArray<SignIn> => {
