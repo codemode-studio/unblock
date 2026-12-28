@@ -707,6 +707,7 @@ fn provider_accounts_require_a_specific_space() {
     catalog[2]["canAuthenticate"] = json!(true);
     catalog[2]["canLogout"] = json!(true);
     reply(&mut rt, &next_page_rpc(&rx, "threads.providers"), catalog);
+    reply(&mut rt, &next_page_rpc(&rx, "threads.signIns"), json!([]));
     assert!(rt.find("setting-input-agent-codex.program").is_some());
     assert!(rt.find("provider-sign-out").is_none());
     assert!(rt.find("provider-reveal-account").is_none());
@@ -714,7 +715,10 @@ fn provider_accounts_require_a_specific_space() {
     assert!(rt.find("provider-copy-command").is_none());
     setup_click(&mut rt, "provider-add");
     assert!(rt.find("add-provider-card-codex").is_some());
-    assert!(!shows(&rt, "Signed in") && !shows(&rt, "Sign in required"));
+    assert!(rt.elements().iter().all(|e| {
+        !e.path.contains("add-provider-card")
+            || !matches!(e.text.as_deref(), Some("Signed in" | "Sign in required"))
+    }));
     setup_click(&mut rt, "add-provider-card-codex");
     setup_click(&mut rt, "add-identity-save");
     let save = next_page_rpc(&rx, "settings.set");
@@ -924,6 +928,59 @@ fn model_sections(rt: &Runtime<Window>) -> (f32, Vec<(f32, f32)>) {
 }
 
 #[test]
+fn all_spaces_show_each_sign_in_with_its_plan_and_the_spaces_that_use_it() {
+    let (mut rt, rx) = open_provider_settings();
+    let space = |id: &str, name: &str| {
+        json!({"id":id,"name":name,"running":true,"current":id == "default","path":format!("/home/spaces/{id}")})
+    };
+    let long = "Aleksandra Wiśniewska-Kowalczyk Consulting";
+    let spaces = json!([
+        space("default", "Personal"), space("work", long), space("lab", "Lab"),
+        space("jo", "Jo"), space("client", "Client")
+    ]);
+    setup_click(&mut rt, "settings-space");
+    next_page_rpc(&rx, "spaces.list");
+    setup_click(&mut rt, "settings-machine-defaults");
+    reply(&mut rt, &next_page_rpc(&rx, "settings.list"), json!([]));
+    reply(&mut rt, &next_page_rpc(&rx, "threads.providers"), setup_catalog());
+    let sign_in = |id: &str, name: &str, label: &str, folder: &str, own: bool, spaces: &[&str]| {
+        json!({"id":id,"name":name,"driver":id,"version":"2.1.0","available":true,"hasModels":true,
+            "auth":{"status":"authenticated","label":label},"signIn":{"folder":folder,"own":own},"spaces":spaces})
+    };
+    let listed = next_page_rpc(&rx, "threads.signIns");
+    assert!(element(&rt, "provider-codex").inert, "the last list stays until the spaces are known");
+    reply(&mut rt, &listed, json!([
+        sign_in("codex", "Codex", "ChatGPT Pro 200 Subscription", "", false, &["default", "work", "lab", "jo", "client"]),
+        sign_in("claudeAgent", "Claude Code", "Claude Max", "", false, &["default", "lab"]),
+        sign_in("claudeAgent", "Claude Code", "Claude Team", "~/.claude-work", true, &["work"]),
+    ]));
+    reply(&mut rt, &next_page_rpc(&rx, "spaces.list"), json!({"current":"default","spaces":spaces}));
+
+    let text_in = |rt: &Runtime<Window>, key: &str, text: &str| {
+        let row = format!("/{key}/");
+        rt.elements().iter().any(|e| !e.exiting && e.path.contains(&row) && e.text.as_deref() == Some(text))
+    };
+    assert!(text_in(&rt, "provider-codex", "ChatGPT Pro 200") && text_in(&rt, "provider-codex", "+3"));
+    assert!(text_in(&rt, "provider-claudeAgent", "Claude Max"));
+    assert!(text_in(&rt, "provider-claudeAgent@work", "Claude Team"));
+    assert_eq!(
+        element(&rt, "provider-claudeAgent").label.as_deref(),
+        Some("Claude Code, Personal, Lab")
+    );
+    let (shared, own) = (rect(&rt, "provider-claudeAgent"), rect(&rt, "provider-claudeAgent@work"));
+    assert_eq!((own[1], own[3]), (shared[1] + shared[3] + 2., shared[3]));
+
+    setup_click(&mut rt, "provider-claudeAgent@work");
+    assert!(shows(&rt, "~/.claude-work") && shows(&rt, long));
+    let (pane, edit) = (rect(&rt, "provider-panes"), rect(&rt, "provider-edit-in-work"));
+    assert!(edit[0] + edit[2] <= pane[0] + pane[2] - 20., "a long name leaves the button in view");
+    setup_click(&mut rt, "provider-edit-in-work");
+    let watch = rx.try_recv().unwrap();
+    assert_eq!(watch["params"]["id"], "settings.changes");
+    assert_eq!(watch["space"]["id"], "work");
+}
+
+#[test]
 fn a_model_changes_sections_in_one_step_and_stays_there_while_it_saves() {
     let (mut rt, rx) = open_provider_settings();
     let shared = |hidden: Value| {
@@ -935,6 +992,7 @@ fn a_model_changes_sections_in_one_step_and_stays_there_while_it_saves() {
     setup_click(&mut rt, "settings-machine-defaults");
     reply(&mut rt, &next_page_rpc(&rx, "settings.list"), shared(json!({})));
     reply(&mut rt, &next_page_rpc(&rx, "threads.providers"), setup_catalog());
+    reply(&mut rt, &next_page_rpc(&rx, "threads.signIns"), json!([]));
     let before = model_sections(&rt);
     rt.click("provider-model-toggle-mini");
     let hide = next_page_rpc(&rx, "settings.set");

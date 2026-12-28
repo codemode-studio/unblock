@@ -156,6 +156,7 @@ export interface Identity {
   readonly id: ProviderInstanceId;
   readonly name: string;
   readonly accentColor?: string;
+  readonly signIn?: Provider.SignInFolder;
 }
 
 export const DEFAULT_IDENTITY: Identity = {
@@ -195,6 +196,7 @@ export const descriptorFor = (
   capabilities,
   available: probed.reason === undefined,
   ...(identity.accentColor === undefined ? {} : { accentColor: identity.accentColor }),
+  ...(identity.signIn === undefined ? {} : { signIn: identity.signIn }),
   ...(probed.reason === undefined ? {} : { reason: probed.reason }),
   ...(probed.installed === undefined ? {} : { installed: probed.installed }),
   ...(probed.version === null ? {} : { version: probed.version }),

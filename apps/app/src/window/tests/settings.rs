@@ -1099,6 +1099,10 @@ fn settings_machine_picker_scopes_reads_and_writes_and_discards_late_replies() {
     let providers = next_page_rpc(&rx, "machines.call");
     assert_eq!(providers["params"]["input"]["command"], "threads.providers");
     reply(&mut rt, &providers, json!({"machine":"remote","output":setup_catalog()}));
+    let sign_ins = next_page_rpc(&rx, "machines.call");
+    assert_eq!(sign_ins["params"]["input"]["command"], "threads.signIns");
+    fail_page_rpc(&mut rt, &sign_ins, "no command named threads.signIns");
+    assert!(shows(&rt, "Signed in"), "a machine on an older version still shows its own");
     assert!(rt.find("provider-details-codex").is_some());
     assert!(rt.find("provider-reveal-account").is_none());
     setup_click(&mut rt, "provider-model-toggle-mini");
@@ -3151,6 +3155,8 @@ fn switching_machines_keeps_the_page_drawn_until_the_other_one_answers() {
     let read_ui = next_page_rpc(&rx, "machines.call");
     let catalog = next_page_rpc(&rx, "machines.call");
     assert_eq!(catalog["params"]["input"]["command"], "threads.providers");
+    let sign_ins = next_page_rpc(&rx, "machines.call");
+    assert_eq!(sign_ins["params"]["input"]["command"], "threads.signIns");
     rt.click("provider-codex");
     rt.frame(1. / 60.);
     assert!(
@@ -3158,6 +3164,8 @@ fn switching_machines_keeps_the_page_drawn_until_the_other_one_answers() {
         "a page waiting for another machine takes no input"
     );
     answer(&mut rt, &read_ui, standard_settings_ui());
+    swapped(&rt, &["Claude here", "Opus here", "Mini"], &[]);
+    answer(&mut rt, &sign_ins, json!([]));
     swapped(&rt, &["Claude here", "Opus here", "Mini"], &[]);
     answer(&mut rt, &catalog, machine_catalog("Claude there", "Opus there"));
     swapped(&rt, &["Claude there", "Opus there"], &["Claude here", "Opus here", "Mini"]);
@@ -3167,7 +3175,19 @@ fn switching_machines_keeps_the_page_drawn_until_the_other_one_answers() {
     rt.frame(0.3);
     rt.click("settings-machine-local");
     rt.frame(1. / 60.);
+    swapped(&rt, &["Studio", "Claude there", "Opus there"], &[]);
+    next_page_rpc(&rx, "threads.providers");
+    let sign_ins = next_page_rpc(&rx, "threads.signIns");
+    let frame = json!({"id":sign_ins["id"],"result":[]});
+    rt.update(|s, _| s.thread_frame(Data::from_json(&frame)).unwrap());
+    rt.frame(1. / 60.);
     swapped(&rt, &["Studio", "Claude here", "Opus here"], &["Claude there", "Opus there"]);
+
+    rt.click("settings-machine");
+    rt.frame(0.3);
+    rt.click("settings-machine-1");
+    rt.frame(1. / 60.);
+    swapped(&rt, &["MacBook Pro", "Claude there", "Opus there"], &["Claude here", "Opus here"]);
 }
 
 #[test]

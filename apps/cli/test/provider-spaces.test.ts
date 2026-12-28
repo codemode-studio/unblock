@@ -196,6 +196,36 @@ const setProviderSettings = (layer: "space" | "user", values: Record<string, unk
     { discard: true },
   );
 
+interface SignIn {
+  readonly id: string;
+  readonly auth?: { readonly status: string; readonly label?: string };
+  readonly signIn?: { readonly folder: string; readonly own: boolean };
+  readonly spaces: ReadonlyArray<string>;
+}
+
+/** Runs `change` in a space, and returns once its kernel saved the sign-ins `until` accepts. */
+const savingSignIns = async <A>(
+  home: string,
+  space: string,
+  until: (saved: string) => boolean,
+  change: Promise<A>,
+) => {
+  const folder = NodePath.join(home, "spaces", space, "data", "threads");
+  const saved = () => {
+    const file = NodePath.join(folder, "sign-ins.json");
+    return NodeFS.existsSync(file) && until(NodeFS.readFileSync(file, "utf8"));
+  };
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const watcher = NodeFS.watch(folder, () => saved() && resolve());
+  try {
+    const result = await change;
+    if (!saved()) await promise;
+    return result;
+  } finally {
+    watcher.close();
+  }
+};
+
 const followSignInAcrossAccounts = (home: string) =>
   Effect.gen(function* () {
     const client = yield* KernelClient.KernelClient;
@@ -550,7 +580,7 @@ describe("per-space provider configuration", () => {
           );
 
           clearLog(logFile);
-          const workResolved = await onSocket(
+          const refreshedWork = onSocket(
             workInfo.socket,
             Effect.gen(function* () {
               const claude = yield* invoke<ProviderDescriptor>("agent-claude.refresh", {});
@@ -567,6 +597,12 @@ describe("per-space provider configuration", () => {
               });
               return { claude, providers, userDefaults };
             }),
+          );
+          const workResolved = await savingSignIns(
+            home,
+            "work",
+            (saved) => saved.includes(workClaudeHome) && saved.includes(altClaudeHome),
+            refreshedWork,
           );
           const workCalls = readLog(logFile);
 
@@ -732,6 +768,31 @@ describe("per-space provider configuration", () => {
             ),
           ).toBe(true);
 
+          const signIns = () =>
+            onSocket(defaultInfo.socket, invoke<ReadonlyArray<SignIn>>("threads.signIns", {}));
+          const listed = await signIns();
+          const using = (all: ReadonlyArray<SignIn>, id: string) =>
+            all
+              .filter((each) => each.id === id)
+              .map((each) => [each.signIn?.folder, each.signIn?.own, each.spaces]);
+          expect(using(listed, "claudeAgent")).toEqual([
+            [userClaudeHome, false, ["default"]],
+            [workClaudeHome, true, ["work"]],
+          ]);
+          expect(using(listed, "claude-alt")).toEqual([[altClaudeHome, true, ["work"]]]);
+          expect(using(listed, "gemini")).toEqual([[undefined, undefined, ["default", "work"]]]);
+          expect(JSON.stringify(listed)).not.toContain("monodrive.invalid");
+          const limited = await onSocket(
+            defaultInfo.socket,
+            invokeAs<ReadonlyArray<SignIn>>(
+              { who: "automation", level: "read-only" },
+              "threads.signIns",
+              {},
+            ),
+          );
+          expect(limited.flatMap((each) => each.spaces).every((id) => id === "default")).toBe(true);
+          expect(limited.some((each) => each.signIn !== undefined)).toBe(false);
+
           const updatedUserClaude = wrapper("user-claude-v2", FAKE_CLAUDE, {
             version: "2.1.300 (Claude Code)",
             email: "user-v2@monodrive.invalid",
@@ -767,7 +828,7 @@ describe("per-space provider configuration", () => {
             ),
           );
           clearLog(logFile);
-          const afterReset = await onSocket(
+          const resetWork = onSocket(
             workInfo.socket,
             Effect.gen(function* () {
               const claude = yield* invoke<ProviderDescriptor>("agent-claude.refresh", {});
@@ -779,6 +840,12 @@ describe("per-space provider configuration", () => {
               );
               return { claude, providers };
             }),
+          );
+          const afterReset = await savingSignIns(
+            home,
+            "work",
+            (saved) => !saved.includes(workClaudeHome) && !saved.includes(altClaudeHome),
+            resetWork,
           );
           expect(afterReset.claude).toMatchObject({
             id: "claudeAgent",
@@ -889,6 +956,14 @@ describe("per-space provider configuration", () => {
               (call) => call.label === "user-claude" && call.claudeHome === userInstanceHome,
             ),
           ).toBe(true);
+
+          await un(home, ["stop", "--space", "work"], env);
+          expect(using(await signIns(), "claudeAgent"), "a stopped space stays listed").toEqual([
+            [expect.any(String), false, ["default", "work"]],
+          ]);
+          const restarted = await un(home, ["serve", "--detach", "--space", "work"], env);
+          expect(restarted.code, restarted.stderr).toBe(0);
+          await onSocket(workInfo.socket, waitAgentsActive);
 
           await onSocket(workInfo.socket, followSignInAcrossAccounts(userCodexHome));
           const fenced = await onSocket(

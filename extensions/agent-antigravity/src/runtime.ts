@@ -197,7 +197,7 @@ export const probe = Effect.fn("agent-antigravity.probe")(function* (
   }
 
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
-  auth = { status: "authenticated", label: "Google" };
+  auth = { status: "authenticated", label: "Google account" };
   if (acpProbe.success.probe.models.length > 0) {
     const { models: offered } = buildCheckedAcpRegistrySnapshot({
       instanceId: identity.id,

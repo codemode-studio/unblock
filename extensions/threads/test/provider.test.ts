@@ -29,7 +29,12 @@ it("inherits program and launchArguments across default and custom instances whi
   );
   expect(resolved).toEqual([
     {
-      identity: { id: "grok", name: "Grok Work", accentColor: "purple" },
+      identity: {
+        id: "grok",
+        name: "Grok Work",
+        accentColor: "purple",
+        signIn: { folder: "~/.grok-work", own: false },
+      },
       chosen: {
         program: "/space/grok",
         launchArguments: "--space-arg",
@@ -37,7 +42,11 @@ it("inherits program and launchArguments across default and custom instances whi
       },
     },
     {
-      identity: { id: "grok-alt", name: "Grok Alt" },
+      identity: {
+        id: "grok-alt",
+        name: "Grok Alt",
+        signIn: { folder: "~/.grok-alt", own: false },
+      },
       chosen: {
         program: "/space/grok",
         launchArguments: "--space-arg",
@@ -45,7 +54,11 @@ it("inherits program and launchArguments across default and custom instances whi
       },
     },
     {
-      identity: { id: "grok-clean", name: "Grok Clean" },
+      identity: {
+        id: "grok-clean",
+        name: "Grok Clean",
+        signIn: { folder: "", own: false },
+      },
       chosen: {
         program: "/space/grok",
         launchArguments: "",
@@ -63,15 +76,22 @@ it("applies space fields only to the inherited primary identity, including an em
     { ...base, ...shared },
     { id: "alternate", name: "Alt", ...shared },
   ];
-  const resolve = (layer: "space" | "user", list: "space" | "user") =>
+  const instancesOf = (layer: "space" | "user", list: "space" | "user") =>
     resolveInstances(base, "claude", {
       ...space,
       instances,
       layers: { program: layer, home: layer, launchArguments: layer, instances: list },
-    }).map(({ chosen }) => chosen);
+    });
+  const resolve = (layer: "space" | "user", list: "space" | "user") =>
+    instancesOf(layer, list).map(({ chosen }) => chosen);
+  const own = (layer: "space" | "user", list: "space" | "user") =>
+    instancesOf(layer, list).map(({ identity }) => identity.signIn.own);
   expect(resolve("space", "user")).toEqual([space, shared]);
   expect(resolve("space", "space")).toEqual([shared, shared]);
   expect(resolve("user", "space")).toEqual([shared, shared]);
+  expect(own("space", "user")).toEqual([true, false]);
+  expect(own("user", "space")).toEqual([true, true]);
+  expect(own("user", "user")).toEqual([false, false]);
 });
 
 it("an auth refresh can replace its own account and release the provider lock", async () => {

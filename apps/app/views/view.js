@@ -2251,7 +2251,12 @@ function avatar(name, color, size, options) {
   return withStatus(content, size, size / 2, options);
 }
 
-function withStatus(content, size, corner, { working = false, needsYou = false, halo = 0 } = {}) {
+function withStatus(
+  content,
+  size,
+  corner,
+  { working = false, needsYou = false, halo = 0, haloFill = "bg-weak" } = {},
+) {
   const around = (inset, props) =>
     ui.box({
       pin: { left: -inset, right: -inset, top: -inset, bottom: -inset },
@@ -2259,7 +2264,7 @@ function withStatus(content, size, corner, { working = false, needsYou = false, 
       ...props,
     });
   return ui.box({ w: size, h: size, shrink: false }, [
-    halo ? around(halo, { fill: "bg-weak" }) : null,
+    halo ? around(halo, { fill: haloFill }) : null,
     content,
     working ? around(2, { border: "text-interactive", borderWidth: 1 }) : null,
     needsYou

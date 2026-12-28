@@ -37,6 +37,7 @@ export interface Identity {
   readonly id: ProviderInstanceId;
   readonly name: string;
   readonly accentColor?: string;
+  readonly signIn?: Provider.SignInFolder;
 }
 
 export const DRIVER = ProviderDriverKind.make("grok");
@@ -372,6 +373,7 @@ export const descriptorFor = (
   available: probed.reason === undefined,
   description: "xAI's Grok Build coding agent over ACP",
   ...(identity.accentColor === undefined ? {} : { accentColor: identity.accentColor }),
+  ...(identity.signIn === undefined ? {} : { signIn: identity.signIn }),
   ...(probed.reason === undefined ? {} : { reason: probed.reason }),
   ...(probed.installed === undefined ? {} : { installed: probed.installed }),
   ...(probed.version === null ? {} : { version: probed.version }),

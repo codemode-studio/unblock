@@ -37,6 +37,10 @@ export const InstanceEntry = Schema.Struct({
   home: Schema.optional(Schema.String),
 });
 
+/** The config folder an agent keeps its sign-in in, empty for its default, and whether only this space uses it. */
+export const SignInFolder = Schema.Struct({ folder: Schema.String, own: Schema.Boolean });
+export type SignInFolder = typeof SignInFolder.Type;
+
 type InstanceLayers = Readonly<
   Record<"program" | "launchArguments" | "home" | "instances", SettingState["layer"]>
 >;
@@ -63,18 +67,26 @@ export const resolveInstances = (
   for (const item of input.instances) {
     if (!entries.has(item.id)) entries.set(item.id, item);
   }
-  return Array.from(entries.values(), (item) => ({
-    identity: {
-      id: ProviderInstanceId.make(item.id),
-      name: item.name.trim() || (item.id === base.id ? base.name : item.id),
-      ...(item.accentColor ? { accentColor: item.accentColor } : {}),
-    },
-    chosen: {
-      program: item.program?.trim() || program,
-      launchArguments: item.launchArguments ?? input.launchArguments,
-      home: (item.home ?? (item.id === base.id ? input.home : "")).trim(),
-    },
-  }));
+  return Array.from(entries.values(), (item) => {
+    const inherits = item.home === undefined && item.id === base.id;
+    const home = (inherits ? input.home : (item.home ?? "")).trim();
+    return {
+      identity: {
+        id: ProviderInstanceId.make(item.id),
+        name: item.name.trim() || (item.id === base.id ? base.name : item.id),
+        ...(item.accentColor ? { accentColor: item.accentColor } : {}),
+        signIn: {
+          folder: home,
+          own: input.layers?.[inherits ? "home" : "instances"] === "space",
+        },
+      },
+      chosen: {
+        program: item.program?.trim() || program,
+        launchArguments: item.launchArguments ?? input.launchArguments,
+        home,
+      },
+    };
+  });
 };
 
 const readSettingWithLayer = <A>(setting: Setting.Setting<A>) =>
@@ -135,6 +147,7 @@ export const Descriptor = Schema.Struct({
   version: Schema.optional(Schema.String),
   /** Whether an account is signed in, and which, as far as the agent says. */
   auth: Schema.optional(ServerProviderAuth),
+  signIn: Schema.optional(SignInFolder),
   /** Whether the agent supports in-app sign-in flows. */
   canAuthenticate: Schema.optional(Schema.Boolean),
   /** Whether the agent supports in-app sign-out. */
@@ -161,22 +174,22 @@ export const Descriptor = Schema.Struct({
 });
 export type Descriptor = typeof Descriptor.Type;
 
-const accountShownTo = (caller: Caller) =>
+export const accountShownTo = (caller: Caller) =>
   (caller.device === undefined || caller.level === "full-access") &&
   (linkConnection(caller) ||
     ((caller.who ?? "person") === "person" && caller.thread === undefined));
 
-const withoutEmail = (descriptor: Descriptor): Descriptor => {
+const withoutAccount = ({ signIn: _signIn, ...descriptor }: Descriptor): Descriptor => {
   if (descriptor.auth?.email === undefined) return descriptor;
   const { email: _email, ...auth } = descriptor.auth;
   return { ...descriptor, auth };
 };
 
 export const descriptorFor = (caller: Caller) =>
-  accountShownTo(caller) ? (descriptor: Descriptor) => descriptor : withoutEmail;
+  accountShownTo(caller) ? (descriptor: Descriptor) => descriptor : withoutAccount;
 
 export const listFor = (caller: Caller) => (descriptors: ReadonlyArray<Descriptor>) =>
-  accountShownTo(caller) ? descriptors : descriptors.map(withoutEmail);
+  accountShownTo(caller) ? descriptors : descriptors.map(withoutAccount);
 
 export interface Implementation {
   /**
@@ -246,13 +259,18 @@ export const refreshOnAuthChange = (refresh: Effect.Effect<void>, outer: Scope.S
 
 export const withIdentity = (
   descriptor: Descriptor,
-  identity: { readonly name: string; readonly accentColor?: string },
+  identity: {
+    readonly name: string;
+    readonly accentColor?: string;
+    readonly signIn?: SignInFolder;
+  },
 ): Descriptor => {
-  const { accentColor: _dropped, ...rest } = descriptor;
+  const { accentColor: _accentColor, signIn: _signIn, ...rest } = descriptor;
   return {
     ...rest,
     name: identity.name,
     ...(identity.accentColor === undefined ? {} : { accentColor: identity.accentColor }),
+    ...(identity.signIn === undefined ? {} : { signIn: identity.signIn }),
   };
 };
 

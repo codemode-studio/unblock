@@ -195,7 +195,7 @@ export const probe = Effect.fn("agent-grok.probe")(function* (
   }
 
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
-  auth = { status: "authenticated", label: "Grok" };
+  auth = { status: "authenticated" };
   if (acpProbe.success.probe.models.length > 0) {
     models = buildCheckedAcpRegistrySnapshot({
       instanceId: identity.id,

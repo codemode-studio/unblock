@@ -44,6 +44,7 @@ const {
   sectionHeading,
   settingsSwitch,
   selection,
+  spaceTile,
   textField,
   toolbarActions,
   emptyState,
@@ -135,12 +136,20 @@ function setupOption(provider) {
   return provider.installed !== false && (!ready(provider) || !!provider.models?.length);
 }
 
+function planOf(auth) {
+  return auth?.label?.replace(/ Subscription$/, "") || "Signed in";
+}
+
+function plainEntry(item) {
+  return { key: item.id, item, account: item, spaces: [], separate: false };
+}
+
 function status(provider) {
   if (provider.installed === false) return "Not installed";
   if (provider.auth?.status === "unauthenticated") return "Sign in required";
   if (!provider.available) return "Unavailable";
   if (!provider.models?.length) return "No models";
-  if (provider.auth?.status === "authenticated") return "Signed in";
+  if (provider.auth?.status === "authenticated") return planOf(provider.auth);
   return "Ready";
 }
 
@@ -332,6 +341,11 @@ function optimisticProvider(draft, id, name, accentColor, config) {
 module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx, host }) {
   let providers;
   let selectedId;
+  let selectedSignIn = null;
+  let signIns = null;
+  let signInsCall = null;
+  let spaces = null;
+  let spacesCall = null;
   let pendingSelectId = null;
   let request;
   let catalogEpoch = 0;
@@ -396,6 +410,63 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       if (!acp(item)) return true;
       return item.available || item.pending || enabled.includes(item.id) || customIds.has(item.id);
     });
+  }
+
+  function readSignIns() {
+    if (ctx.machineDefaults && !signInsCall) signInsCall = invoke("threads.signIns", {});
+  }
+
+  function receiveSignIns(frame) {
+    if (frame.id === signInsCall) {
+      signInsCall = null;
+      signIns = Array.isArray(frame.result) ? frame.result : [];
+      if (spansSpaces() && !spacesCall) spacesCall = invoke("spaces.list", {});
+      return true;
+    }
+    if (frame.id !== spacesCall) return false;
+    spacesCall = null;
+    spaces = new Map((frame.result?.spaces ?? []).map((space) => [space.id, space]));
+    return true;
+  }
+
+  function spansSpaces() {
+    return new Set(signIns?.flatMap((each) => each.spaces)).size > 1;
+  }
+
+  function settling() {
+    return ctx.machineDefaults && ((!signIns && !!signInsCall) || (!spaces && !!spacesCall));
+  }
+
+  function spaceOf(id) {
+    return spaces?.get(id) ?? { id, name: id };
+  }
+
+  /** The rows of the list. Across all spaces, a sign-in that only some of them use has its own. */
+  function listEntries() {
+    const shown = configuredProviders();
+    if (!ctx.machineDefaults || !signIns?.length) return shown.map(plainEntry);
+    const several = spansSpaces();
+    const entry = (item, account, separate) => ({
+      key: separate ? item.id + "@" + account.spaces.join("+") : item.id,
+      item,
+      account: Object.assign({}, account, { models: account.hasModels ? [account.id] : [] }),
+      spaces: several ? account.spaces : [],
+      separate,
+    });
+    const known = new Set(shown.map(({ id }) => id));
+    const entries = [];
+    for (const item of shown) {
+      const accounts = signIns.filter(({ id }) => id === item.id);
+      const shared = accounts.find((account) => !account.signIn?.own);
+      if (shared) entries.push(entry(item, shared, false));
+      else entries.push({ ...plainEntry(item), account: accounts.length ? null : item });
+      for (const account of accounts)
+        if (account !== shared) entries.push(entry(account, account, true));
+    }
+    for (const account of signIns)
+      if (!known.has(account.id) && (!acp(account) || account.available))
+        entries.push(entry(account, account, true));
+    return entries;
   }
 
   function active() {
@@ -736,6 +807,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
 
   function select(id) {
     pendingSelectId = null;
+    selectedSignIn = null;
     if (selectedId !== id) {
       stopAuthSub();
       clearAuthInputs();
@@ -912,10 +984,14 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       account: p?.id,
       epoch: catalogEpoch,
     };
+    if (!check) readSignIns();
   }
 
-  function start(initialProvider, catalog = null) {
-    providers = catalog;
+  function start(initialProvider, known) {
+    providers = known?.providers ?? null;
+    signIns = known?.signIns ?? null;
+    spaces = known?.spaces ?? null;
+    signInsCall = spacesCall = null;
     pendingSelectId = null;
     request = null;
     catalogEpoch++;
@@ -971,6 +1047,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   }
 
   function receive(frame) {
+    if (receiveSignIns(frame)) return true;
     if (authSub && frame.id === authSub.key) {
       const subInstanceId = authSub.instanceId;
       if (frame.chunk && Array.isArray(frame.result)) {
@@ -1137,7 +1214,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   function disconnect() {
     if (saving || hiddenCall) error = "Connection lost. Check the setting before trying again.";
     pendingSelectId = null;
-    request = null;
+    request = signInsCall = spacesCall = null;
     catalogEpoch++;
     pendingRefresh = false;
     pendingProbes.clear();
@@ -1447,7 +1524,6 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     const selectedMethod = chosenAuthMethod(p);
     const isSignedIn = p.auth?.status === "authenticated";
     const email = p.auth?.email;
-    const authLabel = p.auth?.label;
     const interaction = activeFlow ? state.interaction : null;
     const url = activeFlow
       ? (state.authorizationUrl ??
@@ -1475,7 +1551,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     } else if (p.installed === false) {
       statusDetail = "Install " + p.name + " or set its executable, then refresh.";
     } else if (isSignedIn) {
-      statusDetail = authLabel || "Signed in";
+      statusDetail = planOf(p.auth);
     } else if (p.auth?.status === "unauthenticated") {
       statusDetail = canAuth ? "Sign in to start using " + p.name + "." : "Sign in required.";
     } else if (p.reason) {
@@ -2563,6 +2639,87 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     }
   }
 
+  function spaceStack(ids) {
+    const shown = ids.slice(0, ids.length > 3 ? 2 : 3).map(spaceOf);
+    const names = ids.map((id) => spaceOf(id).name).join(", ");
+    return tooltip({ text: names }, [
+      row({ align: "center", shrink: false }, [
+        ...shown.map((space, index) =>
+          box({ ml: index ? -3 : 0, shrink: false }, [
+            spaceTile(space, 16, { halo: index ? 1 : 0, haloFill: "bg-base" }),
+          ]),
+        ),
+        ids.length > shown.length
+          ? box({ pl: 4, shrink: false }, [label("+" + (ids.length - shown.length), "count")])
+          : null,
+      ]),
+    ]);
+  }
+
+  function separateSignIn({ item, account }) {
+    const line = (title, value) =>
+      row({ w: "full", h: 36, align: "center", gap: 12, shrink: false }, [
+        label(title, "body", { color: "text-strong", shrink: false }),
+        box({ grow: 1 }),
+        value,
+      ]);
+    return col(
+      {
+        key: "provider-sign-in-" + item.id,
+        grow: 1,
+        minW: 0,
+        h: "full",
+        scrollY: true,
+        px: 20,
+        py: 8,
+        enter: "none",
+        exit: "none",
+      },
+      [
+        line(
+          "Account",
+          label(status(account), "body", {
+            color: ready(account) ? "text-weak" : "status-warning",
+            truncate: true,
+            minW: 0,
+          }),
+        ),
+        account.signIn?.folder
+          ? line(
+              "Config folder",
+              label(account.signIn.folder, "reference", {
+                color: "text-weak",
+                truncate: true,
+                minW: 0,
+                selectable: true,
+              }),
+            )
+          : null,
+        heading("Spaces"),
+        ...account.spaces.map(spaceOf).map((space) =>
+          row({ w: "full", h: 40, align: "center", gap: 10, shrink: false }, [
+            spaceTile(space, 20),
+            label(space.name, "body", {
+              color: "text-strong",
+              grow: 1,
+              minW: 0,
+              truncate: true,
+            }),
+            space.path && !ctx.target?.remote
+              ? button({
+                  key: "provider-edit-in-" + space.id,
+                  title: "Edit settings",
+                  compact: true,
+                  disabled: offline() || !host.canOpenSpace(space),
+                  onPress: () => host.editInSpace(space),
+                })
+              : null,
+          ]),
+        ),
+      ],
+    );
+  }
+
   function details(p, width) {
     const compact = width < 380;
     const accentRow = compact ? col : row;
@@ -2985,7 +3142,10 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   function render(state) {
     const { width, page } = state;
     const listWidth = width < 680 ? 172 : 222;
-    const p = active();
+    const listing = !!providers && !settling();
+    const entries = listing ? listEntries() : [];
+    const separate = entries.find((entry) => entry.separate && entry.key === selectedSignIn);
+    const p = listing ? active() : null;
     const readyProviders = readyCatalog();
     const visibleReadyProviders = visibleProviders(readyProviders, hiddenMap());
     const presetList = presetDrag ? presetDrag.current : savedPresets();
@@ -3038,16 +3198,22 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
               [
                 col(
                   { w: "full", grow: 1, minH: 0, scrollY: true, clip: true, gap: 2 },
-                  configuredProviders().map((item) => {
-                    const selected = item === p;
+                  entries.map((entry) => {
+                    const { key, item, account } = entry;
+                    const selected = separate ? entry === separate : item === p;
                     const tab = row(
                       {
-                        key: "provider-" + item.id,
+                        key: "provider-" + key,
                         role: "tab",
-                        label: item.name,
+                        label: [item.name, ...entry.spaces.map((id) => spaceOf(id).name)].join(
+                          ", ",
+                        ),
                         selected,
                         focusable: true,
-                        onPress: () => select(item.id),
+                        onPress: () => {
+                          if (entry.separate) selectedSignIn = key;
+                          else select(item.id);
+                        },
                         w: "full",
                         h: 56,
                         px: 10,
@@ -3063,15 +3229,23 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
                         col({ grow: 1, minW: 0, gap: 3 }, [
                           row({ w: "full", align: "center", gap: 6 }, [
                             label(item.name, "card", { grow: 1, truncate: true }),
-                            item.version && width >= 680
-                              ? label("v" + item.version, "count", { mono: true, truncate: true })
+                            account?.version && width >= 680
+                              ? label("v" + account.version, "count", {
+                                  mono: true,
+                                  truncate: true,
+                                })
                               : null,
                           ]),
-                          !ctx.machineDefaults && !item.pending
-                            ? label(status(item), "meta", {
-                                color: ready(item) ? "text-weak" : "status-warning",
-                                truncate: true,
-                              })
+                          account && !item.pending
+                            ? row({ w: "full", h: 16, align: "center", gap: 6 }, [
+                                label(status(account), "meta", {
+                                  color: ready(account) ? "text-weak" : "status-warning",
+                                  grow: 1,
+                                  minW: 0,
+                                  truncate: true,
+                                }),
+                                entry.spaces.length ? spaceStack(entry.spaces) : null,
+                              ])
                             : null,
                         ]),
                       ],
@@ -3110,11 +3284,13 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
                 ),
               ],
             ),
-            p
-              ? details(p, width - listWidth)
-              : providers
-                ? emptyState({ symbol: "agent", title: "No providers found" })
-                : null,
+            separate
+              ? separateSignIn(separate)
+              : p
+                ? details(p, width - listWidth)
+                : listing
+                  ? emptyState({ symbol: "agent", title: "No providers found" })
+                  : null,
           ]),
         ],
       ),
@@ -3237,9 +3413,9 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     modelValue,
     modelRows,
     suggestedModel,
-    pending: () => !providers && !!request,
-    selected: () => selectedId,
-    catalog: () => providers,
+    pending: () => (!providers && !!request) || settling(),
+    selected: () => (selectedSignIn ? selectedSignIn.split("@")[0] : selectedId),
+    catalog: () => providers && { providers, ...(signIns && { signIns, spaces }) },
     canContinue: () => !!providers?.some(hasModels),
     error: () => error,
     saveDefault: (value, done) => saveModel(defaultModel, value, done),
@@ -3263,7 +3439,8 @@ module.exports.settings = function providerSettings(host) {
   const catalogs = new Map();
   const ctx = {};
   function leave() {
-    if (page?.catalog()) catalogs.set(source, page.catalog());
+    const catalog = page?.catalog();
+    if (catalog) catalogs.set(source, { ...catalogs.get(source), ...catalog });
     selected = page?.selected();
     page?.disconnect();
     page = null;

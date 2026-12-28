@@ -819,6 +819,8 @@ module.exports = function createView({
       const available = spaceManager?.switcher().spaces ?? [];
       return available.length ? available : ctx.space ? [ctx.space] : [];
     },
+    editInSpace: (space) => selectSettingsSpace(space),
+    canOpenSpace: (space) => space.current || space.running || !!ctx.canStartSpaces,
     navigate: (pageId, options) => navigateById(pageId, options),
     consumeInitialProject: () => {
       const id = settings.initialProjectId;
