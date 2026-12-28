@@ -37,6 +37,9 @@ on:
         required: false
         type: string
     outputs:
+      # Empty when no Mac ever took the build, which a caller can't tell from its result.
+      started:
+        value: ${{ jobs.build.outputs.started }}
       arm64:
         value: ${{ jobs.build.outputs.arm64 }}
 
@@ -59,8 +62,12 @@ jobs:
     runs-on: ${{ inputs.runner || matrix.runner }}
     timeout-minutes: 100
     outputs:
+      started: ${{ steps.start.outputs.started }}
       arm64: ${{ steps.built.outputs.arm64 }}
     steps:
+      - name: Say that a Mac took this
+        id: start
+        run: echo "started=true" >>"$GITHUB_OUTPUT"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) }}

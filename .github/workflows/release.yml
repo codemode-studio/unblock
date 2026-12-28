@@ -76,7 +76,7 @@ jobs:
   build-mac-paid:
     name: Build for macOS on Namespace
     needs: [tag, build-mac]
-    if: ${{ !cancelled() && needs.build-mac.result == 'cancelled' }}
+    if: ${{ !cancelled() && vars.PUBLISH_DOWNLOADS == 'true' && needs.tag.outputs.tag != '' && needs.build-mac.outputs.started == '' }}
     uses: ./.github/workflows/download-mac.yml
     with:
       tag: ${{ needs.tag.outputs.tag }}
@@ -88,7 +88,7 @@ jobs:
   sign-mac:
     name: Sign for macOS
     needs: [tag, build-mac, build-mac-paid]
-    if: ${{ !cancelled() && vars.PUBLISH_DOWNLOADS == 'true' && github.ref == 'refs/heads/main' && (needs.build-mac.result == 'success' || needs.build-mac-paid.result == 'success') }}
+    if: ${{ !cancelled() && vars.PUBLISH_DOWNLOADS == 'true' && github.ref == 'refs/heads/main' && ((needs.build-mac.result == 'success' && needs.build-mac.outputs.arm64 != '') || needs.build-mac-paid.result == 'success') }}
     # GitHub often has no arm64 Mac free, and an Intel one signs for it as well.
     runs-on: macos-26-intel
     timeout-minutes: 25
