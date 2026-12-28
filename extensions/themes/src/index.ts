@@ -38,7 +38,7 @@ const Resolve = Command.make("themes.resolve", {
 const Resolved = Stream.make("themes.resolved", {
   title: "A resolved theme and its changes",
   description:
-    "What themes.resolve answers, again each time the theme changes. Waits for a theme that is not there yet.",
+    "What themes.resolve answers, again each time the theme changes. The default theme while this one is not installed.",
   input: Schema.Struct({ id: ThemeId, appearance: Appearance }),
   item: ResolvedTheme,
   access: "read",
@@ -61,6 +61,7 @@ const fontSize = (base: number) =>
 const Selected = Setting.make("themes.selected", {
   title: "Theme",
   description: "Color scheme, light and dark themes, and fonts.",
+  sync: true,
   schema: Schema.Struct({
     sans: family,
     mono: family,
@@ -108,6 +109,9 @@ const find = (themes: Effect.Success<typeof Theme.all>, id: ThemeId) => {
   return themes.find((contribution) => contribution.descriptor.id === current)?.descriptor;
 };
 
+/** A theme that is replaced, or read from the desktop at the start, is missing for a moment. */
+const REPLACED_WITHIN = "1 second";
+
 const same = Schema.toEquivalence(ResolvedTheme);
 
 const failure = (error: { readonly message: string }) =>
@@ -150,7 +154,13 @@ export default Extension.make({
     yield* Stream.handle(Resolved, ({ id, appearance }) =>
       Theme.changes.pipe(
         EffectStream.map((themes) => find(themes, id)),
-        EffectStream.filter((theme) => theme !== undefined),
+        EffectStream.switchMap((theme) =>
+          EffectStream.fromEffect(
+            theme === undefined
+              ? Effect.as(Effect.sleep(REPLACED_WITHIN), unblock)
+              : Effect.succeed(theme),
+          ),
+        ),
         EffectStream.mapEffect((theme) =>
           Effect.fromResult(Theme.resolve(theme, appearance, dark)),
         ),
