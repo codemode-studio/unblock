@@ -31,3 +31,6 @@ export class Secrets extends Context.Service<
     readonly remove: (name: string) => Effect.Effect<void, SecretsUnavailable>;
   }
 >()("unblock/sdk/Secrets") {}
+
+/** Whether `text` has one of the secrets this computer keeps for its user in it. */
+export type Holds = (text: string) => Effect.Effect<boolean, SecretsUnavailable>;

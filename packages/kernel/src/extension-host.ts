@@ -1203,7 +1203,13 @@ const make = Effect.gen(function* () {
         if (!enabled) {
           const refusal = disableRefusal(id);
           if (refusal !== undefined) return yield* failToggle(refusal);
-          if (disabled.has(id) && current !== undefined && current.active === undefined) {
+          const reason = disabledReasons.get(id);
+          if (
+            disabled.has(id) &&
+            current !== undefined &&
+            current.active === undefined &&
+            reason === undefined
+          ) {
             return current.status;
           }
           const nextDisabled = new Set(disabled);
@@ -1214,6 +1220,11 @@ const make = Effect.gen(function* () {
             ),
           );
           disabled.add(id);
+          if (disabledReasons.delete(id)) {
+            yield* Effect.mapError(persistDisabledReasons(disabledReasons), (error) =>
+              failToggle(`Could not save who turned ${id} off: ${error.message}`),
+            );
+          }
           yield* deactivate(current?.active);
           filesAtLoad.delete(id);
           const manifest =
@@ -1224,7 +1235,6 @@ const make = Effect.gen(function* () {
           const about = Option.isSome(manifest)
             ? described(manifest.value)
             : lastDescribed(current);
-          const reason = disabledReasons.get(id);
           const nextStatus: ExtensionStatus = {
             id,
             source: location?.source ?? current!.status.source,
@@ -1235,7 +1245,6 @@ const make = Effect.gen(function* () {
               : {}),
             generation: current?.status.generation ?? 0,
             ...about,
-            ...(reason === undefined ? {} : { error: reason }),
             enabled: false,
             canDisable: disableRefusal(id) === undefined,
           };
@@ -1457,6 +1466,7 @@ const make = Effect.gen(function* () {
     swap,
     setEnabled,
     disableMissing,
+    holdsSecret: settings.holdsSecret,
     typechecker,
   };
 
@@ -1601,7 +1611,7 @@ const make = Effect.gen(function* () {
     if (yield* settings.readable) return;
     yield* Deferred.await(loadedAtStart);
     yield* settings.repaired;
-    for (const id of initial) {
+    for (const id of [...initial, ...isolated]) {
       filesAtLoad.delete(id);
       yield* loadAtStart(id, false);
     }

@@ -9,6 +9,8 @@ import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import type { Holds } from "./secrets.ts";
+
 export class ActivationFailed extends Schema.TaggedError<ActivationFailed>()("ActivationFailed", {
   id: Schema.String,
   reason: Schema.String,
@@ -103,6 +105,8 @@ export class Extensions extends Context.Service<
      * when an activation calls it.
      */
     readonly disableMissing: (id: ExtensionId) => Effect.Effect<void, ExtensionToggleFailed>;
+    /** Tells whether text that is about to leave this computer has a stored secret in it. */
+    readonly holdsSecret: Holds;
     /** Runs the TypeScript compiler with the SDK resolvable from every extension folder. */
     readonly typechecker: { readonly command: string; readonly args: ReadonlyArray<string> };
   }

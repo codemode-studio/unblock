@@ -80,6 +80,8 @@ export class Settings extends Context.Service<
       extension: ExtensionIdentity,
       writable: boolean,
     ) => Secrets.Secrets["Service"];
+    /** Whether `text` has a secret kept in any layer in it, one long enough not to be a common word. */
+    readonly holdsSecret: Secrets.Holds;
     /** Sends a fresh snapshot when the extension that loaded, reloaded or left declares settings. */
     readonly extensionChanged: (id: ExtensionId) => Effect.Effect<void>;
     /** Whether every settings file can be read now. */
@@ -136,6 +138,7 @@ const failed = (error: SettingsUnavailable) =>
   new Secrets.SecretsUnavailable({ reason: error.reason });
 
 const SETTLED_AFTER = 2_000;
+const SECRET_LEAST = 8;
 const whenRepaired = Schedule.spaced("1 second");
 
 const unchangeable = new SettingsUnavailable({
@@ -627,6 +630,24 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
     };
   };
 
+  const holdsSecret: Secrets.Holds = Effect.fnUntraced(
+    function* (text) {
+      for (const { secrets: folder } of layers) {
+        if (!(yield* fs.exists(folder))) continue;
+        for (const name of yield* fs.readDirectory(folder, { recursive: true })) {
+          const file = path.join(folder, name);
+          if ((yield* fs.stat(file)).type !== "File") continue;
+          const secret = (yield* secrets.read(file))?.trim();
+          if (secret !== undefined && secret.length >= SECRET_LEAST && text.includes(secret)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    },
+    Effect.mapError(({ message }) => new Secrets.SecretsUnavailable({ reason: message })),
+  );
+
   const externalChanged = (layer: SettingLayer) =>
     writes
       .withPermit(
@@ -644,6 +665,7 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
     extensionChanged,
     externalChanged,
     secretsFor,
+    holdsSecret,
     readable: Effect.isSuccess(readAll),
     repaired: Effect.asVoid(Effect.orDie(Effect.retry(readAll, whenRepaired))),
   };
@@ -669,6 +691,7 @@ export const layer = Layer.effect(
       readable: live.readable,
       repaired: live.repaired,
       secretsFor: live.secretsFor,
+      holdsSecret: live.holdsSecret,
       forTrial: (registry) =>
         makeFor(registry, false).pipe(
           Effect.map(({ forExtension }) => forExtension),
