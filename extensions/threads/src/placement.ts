@@ -60,11 +60,11 @@ const MachineChoice = Schema.String.check(Schema.isMaxLength(64)).annotate({
 
 const Options = Command.make("threads.placeOptions", {
   title: "See where a new thread would run",
-  description:
-    "Which machines could start this thread, which one Auto picks and why. Starts nothing.",
+  description: "Show Auto’s choice and eligible machines. Starts nothing.",
   access: "read",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
+    machines: Schema.optional(Schema.Array(Schema.String)),
     folder: CreateInput.fields.folder,
     modelSelection: CreateInput.fields.modelSelection,
     accessMode: Schema.optional(CreateInput.fields.accessMode),
@@ -271,7 +271,11 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
    * The machines the caller could start this on, each with the folder it would use there. Auto
    * asks none it may not choose; `only` asks just that one. A caller held to this one gets no other.
    */
-  const survey = (caller: Caller, wanted: Wanted, which: { auto: boolean; only?: string }) =>
+  const survey = (
+    caller: Caller,
+    wanted: Wanted,
+    which: { auto: boolean; only?: string; machines?: readonly string[] | undefined },
+  ) =>
     Effect.gen(function* () {
       const own = yield* here(wanted.folder, wanted.model);
       if (which.only === HERE || (yield* Machine.refusalOf(caller)) !== undefined) return [own];
@@ -280,6 +284,7 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
         (link) =>
           link.ended === undefined &&
           link.status !== "expired" &&
+          (which.machines === undefined || which.machines.includes(link.machine)) &&
           (which.only === undefined || link.name === which.only) &&
           !(which.auto && weightOf(all, link.name) === "chosen"),
       );
@@ -292,9 +297,9 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
       return which.only === undefined ? [own, ...others] : others;
     });
 
-  yield* Command.handle(Options, ({ folder, modelSelection, accessMode }, caller) =>
+  yield* Command.handle(Options, ({ folder, modelSelection, accessMode, machines }, caller) =>
     Effect.map(
-      survey(caller, { folder, model: modelSelection, accessMode }, { auto: false }),
+      survey(caller, { folder, model: modelSelection, accessMode }, { auto: false, machines }),
       (found) => ({
         auto: ranked(found.map(({ candidate }) => candidate))[0]?.machine ?? null,
         candidates: found.map(({ candidate }) => candidate),

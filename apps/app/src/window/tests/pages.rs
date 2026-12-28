@@ -1220,6 +1220,7 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
     let sweep = json!({
         "id": "auto-1",
         "name": "Dependency sweep",
+        "machine": "studio",
         "enabled": true,
         "missedGraceMinutes": 360,
         "action": {"kind": "command", "command": "bots.send", "input": {"bot": "bot-chief", "text": "Sweep deps"}},
@@ -1349,10 +1350,18 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
     rt.frame(0.2);
     let triggers_2 = next_page_rpc(&rx, "automations.triggers");
     reply(&mut rt, &triggers_2, json!({"kinds": []}));
+    let scheduling = next_page_rpc(&rx, "automations.scheduling");
+    reply(
+        &mut rt,
+        &scheduling,
+        json!({"machine":"studio","name":"Studio","local":false,"synced":true,"targets":[]}),
+    );
     rt.frame(0.2);
     assert!(rt.find("modal-bot-routine").is_some());
     assert!(rt.find("routine-delete").is_some());
-    assert!(rt.find("routine-run-now").is_some());
+    assert!(shows(&rt, "Scheduled by Studio"));
+    assert!(!element(&rt, "routine-run-now").focusable);
+    assert!(rt.find("routine-move").is_some());
     let runs_req = next_page_rpc(&rx, "automations.runs");
     rt.click("routine-tab-runs");
     rt.frame(0.2);

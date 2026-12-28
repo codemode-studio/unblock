@@ -118,6 +118,7 @@ export const MYNAUI_ICONS = {
   "to-thread": "message-reply",
   ultracode: "code",
   ultrafast: "rocket",
+  unlink: "unlink",
   unread: "notification",
   up: "chevron-up",
   update: "download",

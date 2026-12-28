@@ -18,6 +18,8 @@ import * as CommandAction from "./command.ts";
 import * as Commands from "./commands.ts";
 import * as Engine from "./engine.ts";
 import * as Kinds from "./kinds.ts";
+import * as Scheduling from "./scheduling.ts";
+import * as Shared from "./shared.ts";
 import * as ThreadFinished from "./thread-finished.ts";
 import * as Threads from "./threads.ts";
 import * as Trigger from "./trigger.ts";
@@ -122,6 +124,8 @@ export default Extension.make({
         Effect.map((all) => all.find((each) => each.descriptor.id === id)?.descriptor),
         Effect.provideContext(context),
       );
+    const shared = yield* Shared.make(calls);
+    const dispatch = yield* Scheduling.register(machine.id, calls, engine, shared.fingerprint);
     yield* Commands.register({
       engine,
       machine: machine.id,
@@ -134,6 +138,8 @@ export default Extension.make({
     yield* Effect.gen(function* () {
       yield* started;
       const ready = yield* Engine.make({
+        machine: machine.id,
+        dispatch,
         threads: Threads.make(
           calls,
           ExtensionPoint.watch(Command.point).pipe(
@@ -172,6 +178,7 @@ export default Extension.make({
       });
       yield* ready.start;
       yield* Deferred.succeed(engine, ready);
+      yield* shared.register(ready, machine.id);
     }).pipe(Effect.forkScoped);
   }),
 });

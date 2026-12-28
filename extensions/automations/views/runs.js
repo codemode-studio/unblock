@@ -1,6 +1,17 @@
 const rpc = require("./rpc");
-const { dayAndTime } = require("./automation-triggers");
-const { button, col, divider, emptyState, icon, label, radius, row, box } = require("./view");
+const { choiceMenu, dayAndTime } = require("./automation-triggers");
+const {
+  button,
+  col,
+  divider,
+  emptyState,
+  feedback,
+  icon,
+  label,
+  radius,
+  row,
+  box,
+} = require("./view");
 
 const PAGE = 25;
 const MOST = 100;
@@ -24,6 +35,120 @@ const historyOf = ({ lastRun, waiting, leftOutAt } = {}) =>
   JSON.stringify([lastRun, waiting, leftOutAt]);
 const historyChanged = (before, now) => historyOf(before) !== historyOf(now);
 const over = new Set(["failed", "missed", "skipped"]);
+
+const schedulesHere = (automation, local) =>
+  !automation.machine || automation.machine === "local" || automation.machine === local?.machine;
+
+function createScheduling({ prefix, invoke, ctx }) {
+  const key = prefix + "-move";
+  let id = null;
+  let owner = null;
+  let status = null;
+  let reading = null;
+  let moving = null;
+  let error = null;
+  let open = false;
+
+  function read(inspect = false) {
+    open = false;
+    reading = invoke("automations.scheduling", { automationId: id, ...(inspect && { inspect }) });
+  }
+
+  function follow(selected) {
+    const automation = ctx.connected ? selected : null;
+    if (id === automation?.id && owner === automation?.machine) return;
+    if (id !== automation?.id) moving = null;
+    id = automation?.id;
+    owner = automation?.machine;
+    status = reading = error = null;
+    open = false;
+    if (id && !moving) read();
+  }
+
+  function receive(frame) {
+    if (reading && frame.id === reading) {
+      reading = null;
+      if (frame.error) error = rpc.reason(frame.error, "Couldn’t check scheduling.");
+      else {
+        status = frame.result;
+        open = status.targets.length > 0;
+      }
+      return true;
+    }
+    if (moving && frame.id === moving) {
+      moving = null;
+      if (frame.error) error = rpc.reason(frame.error, "Couldn’t move scheduling.");
+      read();
+      return true;
+    }
+    return false;
+  }
+
+  const local = (automation) =>
+    !moving && (status?.local ?? schedulesHere(automation, ctx.localMachine));
+  const hint = () => (status && !status.local ? "Run and retry on " + status.name : false);
+  const shared = () => status && (status.synced || !status.local || !!status.reason);
+
+  function render(busy) {
+    if (!shared() && !error && !moving) return null;
+    return col({ w: "full", gap: 6, shrink: false }, [
+      row({ w: "full", align: "center", gap: 8 }, [
+        icon("machines", "icon-weak", 14),
+        label(
+          status ? (status.local ? "Scheduled here" : "Scheduled by " + status.name) : "Scheduling",
+          "control",
+          {
+            grow: 1,
+            minW: 0,
+            truncate: true,
+          },
+        ),
+        button({
+          key,
+          title: moving ? "Moving…" : reading ? "Checking…" : "Move schedule",
+          trailingSymbol: "down",
+          compact: true,
+          disabled: busy || !!reading || !!moving,
+          onPress: () => {
+            error = null;
+            read(true);
+          },
+        }),
+      ]),
+      feedback(key + "-error", error, {
+        dismiss: () => {
+          error = null;
+        },
+      }),
+      !error && status?.reason ? label(status.reason, "meta", { wrap: true }) : null,
+    ]);
+  }
+
+  function menu() {
+    if (!open) return null;
+    const automationId = id;
+    return choiceMenu({
+      key: key + "-menu",
+      anchor: key,
+      title: "Move schedule",
+      width: 260,
+      options: status.targets.map(({ machine, name }) => ({
+        value: machine,
+        title: machine === ctx.localMachine?.machine ? "Move here" : name,
+      })),
+      onDismiss: () => {
+        open = false;
+      },
+      onSelect: (machine) => {
+        if (!open || automationId !== id) return;
+        open = false;
+        moving = invoke("automations.moveSchedule", { automationId, machine });
+      },
+    });
+  }
+
+  return { follow, receive, local, hint, shared, render, menu };
+}
 
 function took(run) {
   if (!run.startedAt || !run.finishedAt) return "";
@@ -93,7 +218,7 @@ function createRunHistory({ prefix, invoke, openThread, working }) {
     retry = { runId: run.id, key: invoke("automations.retry", { automationId, runId: run.id }) };
   }
 
-  function runRow(run, index, { now, connected, kinds, everyCause, waiting }) {
+  function runRow(run, index, { now, connected, kinds, everyCause, waiting, canRun, hint }) {
     const state = stateOf(run);
     const held =
       run.status !== "pending"
@@ -136,7 +261,7 @@ function createRunHistory({ prefix, invoke, openThread, working }) {
                 shrink: false,
               }),
               label(
-                [held || state.title, cause, run.retryOf && "run again"]
+                [held || state.title, run.machineName, cause, run.retryOf && "run again"]
                   .filter(Boolean)
                   .join(" · "),
                 "meta",
@@ -160,8 +285,8 @@ function createRunHistory({ prefix, invoke, openThread, working }) {
                 title: "Run again",
                 quiet: true,
                 compact: true,
-                tooltip: false,
-                disabled: !connected || !!retry,
+                tooltip: hint,
+                disabled: !connected || !canRun || !!retry,
                 onPress: () => runAgain(run),
               })
             : null,
@@ -187,6 +312,8 @@ function createRunHistory({ prefix, invoke, openThread, working }) {
     const shared = [
       Math.floor(state.now / 60000),
       state.connected,
+      state.canRun,
+      state.hint,
       state.waiting,
       state.kinds.version(),
       retry?.runId ?? "",
@@ -204,6 +331,7 @@ function createRunHistory({ prefix, invoke, openThread, working }) {
                 shared,
                 index === 0,
                 run.status,
+                run.machineName,
                 run.threadId,
                 run.error,
                 run.finishedAt,
@@ -256,4 +384,12 @@ function createRunHistory({ prefix, invoke, openThread, working }) {
   };
 }
 
-module.exports = { createRunHistory, historyChanged, isRunning, stateOf, took };
+module.exports = {
+  createRunHistory,
+  createScheduling,
+  historyChanged,
+  isRunning,
+  schedulesHere,
+  stateOf,
+  took,
+};

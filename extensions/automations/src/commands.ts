@@ -1,4 +1,4 @@
-import { type Caller, mayGrant } from "@unblock/contracts/caller";
+import { type Caller, localPerson, mayGrant } from "@unblock/contracts/caller";
 import { type Calls, Collection, Command, Store, Stream } from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -43,10 +43,10 @@ const EventRuns = Schema.Int.check(
   description: `Most runs events start in any hour. Default ${EVENT_RUNS_PER_HOUR}; only a person sets more.`,
 });
 const Machine = Schema.String.annotate({
-  description: "Leave out: this machine, the only one for now.",
+  description: "Omit to schedule here.",
 });
 
-const settingsFields = {
+export const settingsFields = {
   name: Name,
   triggers: Schema.Array(TriggerInput).check(Schema.isMinLength(1)),
   prompt: Schema.NonEmptyString.annotate({ description: "What a thread action's thread is sent." }),
@@ -69,8 +69,7 @@ const settingsFields = {
 
 const Create = Command.make("automations.create", {
   title: "Create an automation",
-  description:
-    "Starts threads by itself in a project with a prompt, agent and access mode, or runs one command, when one of its triggers fires.",
+  description: "Starts a project thread or runs a command when triggered.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
@@ -90,7 +89,7 @@ const Create = Command.make("automations.create", {
 
 const Update = Command.make("automations.update", {
   title: "Change an automation",
-  description: "Changes what is given and keeps the rest.",
+  description: "Changes only the supplied fields.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
@@ -113,7 +112,7 @@ const Update = Command.make("automations.update", {
 
 const SetEnabled = Command.make("automations.setEnabled", {
   title: "Turn an automation on or off",
-  description: "An automation that is off never runs.",
+  description: "Controls automatic runs.",
   access: "write",
   expose: ["palette", "cli"],
   input: Schema.Struct({ automationId: AutomationId, enabled: Schema.Boolean }),
@@ -122,7 +121,7 @@ const SetEnabled = Command.make("automations.setEnabled", {
 
 const Remove = Command.make("automations.remove", {
   title: "Delete an automation",
-  description: "Deletes it and its history. The threads its runs made stay.",
+  description: "Deletes run history and keeps threads.",
   access: "destructive",
   expose: ["palette", "cli", "agent"],
   input: Id,
@@ -131,7 +130,7 @@ const Remove = Command.make("automations.remove", {
 
 const List = Command.make("automations.list", {
   title: "List automations",
-  description: "Every automation, with who created and last changed it, its next run and last run.",
+  description: "Includes creator, last editor, last run and next run.",
   access: "read",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({}),
@@ -149,8 +148,7 @@ const Get = Command.make("automations.get", {
 
 const RunNow = Command.make("automations.run", {
   title: "Run an automation now",
-  description:
-    "Starts a run, or records it skipped while one is still going. Only a person runs one that is turned off.",
+  description: "Skips if busy. Only a person can run a disabled automation.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   input: Id,
@@ -160,7 +158,7 @@ const RunNow = Command.make("automations.run", {
 const Retry = Command.make("automations.retry", {
   title: "Run an automation's run again",
   description:
-    "Runs one that ended again, with what its trigger reported, under the current settings; automations.run carries no trigger data. Only a person runs one that is turned off.",
+    "Reuses trigger data with current settings. Only a person can retry a disabled automation.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
@@ -276,6 +274,55 @@ const freshContext = (mode: ThreadMode | undefined) =>
       )
     : Effect.void;
 
+/** What a run of this automation does is something it may do at its access mode. */
+export const checkAction = (
+  options: {
+    readonly named: CommandAction.Named;
+    readonly isStream: (id: string) => Effect.Effect<boolean>;
+  },
+  automation: {
+    readonly action?: typeof Action.Type | undefined;
+    readonly accessMode: AccessMode;
+    readonly byAgent: boolean;
+    readonly prompt: string;
+    readonly modelSelection?: typeof ModelSelection.Type | undefined;
+  },
+) =>
+  Effect.gen(function* () {
+    const action = automation.action;
+    if (action?.kind !== "command") {
+      return automation.prompt === "" || automation.modelSelection === undefined
+        ? yield* refuse("An automation that starts a thread needs a prompt and a modelSelection.")
+        : undefined;
+    }
+    const descriptor = yield* options.named(action.command);
+    if (descriptor === undefined && (yield* options.isStream(action.command))) {
+      return yield* refuse(
+        `${action.command} is a stream, not a command: an action runs a command. command.list lists them.`,
+      );
+    }
+    const refused = CommandAction.refusal(action.command, descriptor, {
+      accessMode: automation.accessMode,
+      byAgent: automation.byAgent,
+    });
+    if (refused !== undefined) return yield* refuse(refused);
+    const inputBytes = new TextEncoder().encode(JSON.stringify(action.input)).length;
+    if (inputBytes > Engine.MAX_DATA_BYTES) {
+      return yield* refuse(
+        `A command action's input can be at most ${Engine.MAX_DATA_BYTES} bytes of JSON, and this one is ${inputBytes}. Every reader of the automation gets it.`,
+      );
+    }
+    if (action.dataField !== undefined && action.dataField in Object.prototype) {
+      return yield* refuse(`dataField cannot be ${action.dataField}: that name is not allowed.`);
+    }
+    if (action.dataField !== undefined && Object.hasOwn(action.input, action.dataField)) {
+      return yield* refuse(
+        `The input already has a field ${action.dataField}; dataField must name one the trigger's data can fill.`,
+      );
+    }
+    return undefined;
+  });
+
 export const register = Effect.fnUntraced(function* (options: {
   readonly engine: Deferred.Deferred<Engine.Engine>;
   readonly machine: string;
@@ -291,7 +338,7 @@ export const register = Effect.fnUntraced(function* (options: {
     machine === undefined || machine === options.machine
       ? Effect.void
       : refuse(
-          `An automation runs only on this machine (${options.machine}) for now. Running on ${machine === "new-computer" ? "a new computer" : machine} is not built yet.`,
+          `Create the schedule on this computer (${options.machine}) first. After syncing it, use automations.moveSchedule to move it.`,
         );
 
   const projectExists = (projectId: string | undefined) =>
@@ -310,49 +357,6 @@ export const register = Effect.fnUntraced(function* (options: {
             ),
             Effect.catchTag("CallsNotAllowed", explain),
           );
-
-  /** What a run of this automation does is something it may do at its access mode. */
-  const checkAction = (automation: {
-    readonly action?: typeof Action.Type | undefined;
-    readonly accessMode: AccessMode;
-    readonly byAgent: boolean;
-    readonly prompt: string;
-    readonly modelSelection?: typeof ModelSelection.Type | undefined;
-  }) =>
-    Effect.gen(function* () {
-      const action = automation.action;
-      if (action?.kind !== "command") {
-        return automation.prompt === "" || automation.modelSelection === undefined
-          ? yield* refuse("An automation that starts a thread needs a prompt and a modelSelection.")
-          : undefined;
-      }
-      const descriptor = yield* options.named(action.command);
-      if (descriptor === undefined && (yield* options.isStream(action.command))) {
-        return yield* refuse(
-          `${action.command} is a stream, not a command: an action runs a command. command.list lists them.`,
-        );
-      }
-      const refused = CommandAction.refusal(action.command, descriptor, {
-        accessMode: automation.accessMode,
-        byAgent: automation.byAgent,
-      });
-      if (refused !== undefined) return yield* refuse(refused);
-      const inputBytes = new TextEncoder().encode(JSON.stringify(action.input)).length;
-      if (inputBytes > Engine.MAX_DATA_BYTES) {
-        return yield* refuse(
-          `A command action's input can be at most ${Engine.MAX_DATA_BYTES} bytes of JSON, and this one is ${inputBytes}. Every reader of the automation gets it.`,
-        );
-      }
-      if (action.dataField !== undefined && action.dataField in Object.prototype) {
-        return yield* refuse(`dataField cannot be ${action.dataField}: that name is not allowed.`);
-      }
-      if (action.dataField !== undefined && Object.hasOwn(action.input, action.dataField)) {
-        return yield* refuse(
-          `The input already has a field ${action.dataField}; dataField must name one the trigger's data can fill.`,
-        );
-      }
-      return undefined;
-    });
 
   const existing = (caller: Caller, automationId: AutomationId, doing: string) =>
     Effect.gen(function* () {
@@ -373,7 +377,7 @@ export const register = Effect.fnUntraced(function* (options: {
         ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
         ...(input.action === undefined ? {} : { action: input.action }),
       };
-      yield* checkAction({ ...settings, byAgent: isAgent(caller) });
+      yield* checkAction(options, { ...settings, byAgent: isAgent(caller) });
       yield* projectExists(input.projectId);
       const automation = yield* (yield* engine)
         .create(
@@ -402,7 +406,7 @@ export const register = Effect.fnUntraced(function* (options: {
     Effect.gen(function* () {
       const before = yield* existing(caller, automationId, "Changing");
       if (change.accessMode !== undefined) yield* within(caller, change.accessMode, "The change");
-      yield* checkAction({
+      yield* checkAction(options, {
         ...before,
         ...change,
         byAgent: isAgent(caller) || CommandAction.byAgent(before),
@@ -453,7 +457,11 @@ export const register = Effect.fnUntraced(function* (options: {
     Effect.gen(function* () {
       yield* existing(caller, automationId, "Running");
       const run = yield* (yield* engine)
-        .runNow(automationId, { level: caller.level, evenIfOff: isPerson(caller) })
+        .runNow(automationId, {
+          level: caller.level,
+          evenIfOff: isPerson(caller),
+          stayLocal: !localPerson(caller) || caller.thread !== undefined,
+        })
         .pipe(Effect.mapError(explain));
       return { run };
     }),
@@ -463,7 +471,11 @@ export const register = Effect.fnUntraced(function* (options: {
     Effect.gen(function* () {
       yield* existing(caller, automationId, "Running");
       const run = yield* (yield* engine)
-        .retry(automationId, runId, { level: caller.level, evenIfOff: isPerson(caller) })
+        .retry(automationId, runId, {
+          level: caller.level,
+          evenIfOff: isPerson(caller),
+          stayLocal: !localPerson(caller) || caller.thread !== undefined,
+        })
         .pipe(Effect.mapError(explain));
       return { run };
     }),

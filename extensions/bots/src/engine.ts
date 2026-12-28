@@ -1,8 +1,10 @@
+import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 
 import { Collection, Store } from "@unblock/sdk";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -126,6 +128,7 @@ export interface Threads {
 }
 
 export interface CreateInput {
+  readonly id?: BotId;
   readonly name: string;
   readonly avatar?: Avatar | undefined;
   readonly instructions?: string | undefined;
@@ -231,6 +234,7 @@ const refuse = (message: string) => Effect.fail(new Refused({ message }));
 const memoryRefusal = (error: Memory.MemoryError) => new Refused({ message: error.message });
 
 export interface EmitEvent {
+  readonly idempotencyKey?: string | undefined;
   readonly topic: string;
   readonly payload: Readonly<Record<string, Schema.Json>>;
 }
@@ -265,61 +269,66 @@ export const make = Effect.fnUntraced(function* (options: {
       yield* PubSub.publish(activityBus, activity);
     });
 
-  const recordPairExchange = (input: {
+  const recordPairExchange = Effect.fnUntraced(function* (input: {
+    readonly idempotencyKey?: string | undefined;
     readonly from: Bot;
     readonly to: Bot;
     readonly text: string;
     readonly mentions?: ReadonlyArray<Mention> | undefined;
-  }) =>
-    Effect.gen(function* () {
-      const now = yield* Clock.currentTimeMillis;
-      const pairKey = pairKeyFor(input.from.id, input.to.id);
-      const message: PairMessage = {
-        id: `pm_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`,
-        pairKey,
-        fromBotId: input.from.id,
-        fromBotName: input.from.name,
-        fromAvatar: input.from.avatar,
-        toBotId: input.to.id,
-        toBotName: input.to.name,
-        text: input.text,
-        ...(input.mentions !== undefined && input.mentions.length > 0
-          ? { mentions: [...input.mentions] }
-          : {}),
-        createdAt: now,
-      };
-      yield* Effect.orDie(pairMessages.put(message));
-      const existing = yield* Effect.orDie(pairMessages.query({ pairKey }));
-      if (existing.length > MAX_PAIR_MESSAGES_PER_PAIR) {
-        const sorted = existing.toSorted(
-          (a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id),
-        );
-        for (const stale of sorted.slice(0, sorted.length - MAX_PAIR_MESSAGES_PER_PAIR)) {
-          yield* Effect.orDie(pairMessages.delete(stale.id));
-        }
+  }) {
+    const id = `pm_${input.idempotencyKey ?? crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
+    if (
+      input.idempotencyKey !== undefined &&
+      Option.isSome(yield* Effect.orDie(pairMessages.get(id)))
+    )
+      return;
+    const now = yield* Clock.currentTimeMillis;
+    const pairKey = pairKeyFor(input.from.id, input.to.id);
+    const message: PairMessage = {
+      id,
+      pairKey,
+      fromBotId: input.from.id,
+      fromBotName: input.from.name,
+      fromAvatar: input.from.avatar,
+      toBotId: input.to.id,
+      toBotName: input.to.name,
+      text: input.text,
+      ...(input.mentions !== undefined && input.mentions.length > 0
+        ? { mentions: [...input.mentions] }
+        : {}),
+      createdAt: now,
+    };
+    yield* Effect.orDie(pairMessages.put(message));
+    const existing = yield* Effect.orDie(pairMessages.query({ pairKey }));
+    if (existing.length > MAX_PAIR_MESSAGES_PER_PAIR) {
+      const sorted = existing.toSorted(
+        (a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id),
+      );
+      for (const stale of sorted.slice(0, sorted.length - MAX_PAIR_MESSAGES_PER_PAIR)) {
+        yield* Effect.orDie(pairMessages.delete(stale.id));
       }
-      yield* recordActivity({
-        id: `act_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`,
-        botId: input.from.id,
-        kind: "messaged",
-        peerBotId: input.to.id,
-        peerBotName: input.to.name,
-        peerAvatar: input.to.avatar,
-        pairKey,
-        createdAt: now,
-      });
-      yield* recordActivity({
-        id: `act_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`,
-        botId: input.to.id,
-        kind: "message_from",
-        peerBotId: input.from.id,
-        peerBotName: input.from.name,
-        peerAvatar: input.from.avatar,
-        pairKey,
-        createdAt: now,
-      });
-      return message;
+    }
+    yield* recordActivity({
+      id: `act_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`,
+      botId: input.from.id,
+      kind: "messaged",
+      peerBotId: input.to.id,
+      peerBotName: input.to.name,
+      peerAvatar: input.to.avatar,
+      pairKey,
+      createdAt: now,
     });
+    yield* recordActivity({
+      id: `act_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`,
+      botId: input.to.id,
+      kind: "message_from",
+      peerBotId: input.from.id,
+      peerBotName: input.from.name,
+      peerAvatar: input.from.avatar,
+      pairKey,
+      createdAt: now,
+    });
+  }, lock.withPermit);
   const consolidating = new Set<string>();
   const removing = new Set<string>();
   const botMutationLocks = new Map<string, Semaphore.Semaphore>();
@@ -380,6 +389,13 @@ export const make = Effect.fnUntraced(function* (options: {
       yield* options.threads.moveMemoryRoutines(bot, previousProjectId, memoryProjectId);
       return { ...bot, memoryProjectId };
     });
+  const ensureProjectLocked = Effect.fnUntraced(function* (bot: Bot) {
+    if (bot.memoryProjectId != null) return bot.memoryProjectId;
+    yield* Memory.ensureMemoryDir(bot.memoryPath).pipe(Effect.mapError(memoryRefusal));
+    const memoryProjectId = yield* options.threads.ensureMemoryProject(bot);
+    yield* saveLocked({ ...bot, memoryProjectId });
+    return memoryProjectId;
+  });
   const load = lock.withPermit(
     Effect.gen(function* () {
       for (const bot of yield* Effect.orDie(bots.query())) {
@@ -417,6 +433,27 @@ export const make = Effect.fnUntraced(function* (options: {
     ),
     find: (botOrName: string) => lock.withPermit(requireLocked(botOrName)),
     findByThread: (threadId: string | undefined) => Effect.sync(() => findByThreadLocked(threadId)),
+    routineBot: Effect.fnUntraced(function* (id: string) {
+      const bot = cache.get(id);
+      if (!bot || removing.has(id)) return undefined;
+      return { ...bot, memoryProjectId: yield* ensureProjectLocked(bot) };
+    }, lock.withPermit),
+    setRoutine: Effect.fnUntraced(function* (id: string, automationId: string, owned: boolean) {
+      const bot = cache.get(id);
+      if (!bot || removing.has(id)) {
+        if (owned) return yield* refuse("Add the bot here before its routine.");
+        return;
+      }
+      const routines = new Set(bot.routines);
+      if (routines.has(automationId) === owned) return;
+      if (owned) routines.add(automationId);
+      else routines.delete(automationId);
+      yield* saveLocked({
+        ...bot,
+        routines: [...routines],
+        updatedAt: yield* Clock.currentTimeMillis,
+      });
+    }, lock.withPermit),
     create: (input: CreateInput) =>
       lock.withPermit(
         Effect.gen(function* () {
@@ -430,7 +467,8 @@ export const make = Effect.fnUntraced(function* (options: {
               `A bot named ${input.name} already exists. Choose a different name.`,
             );
           }
-          const id = BotId.make(`bot-${crypto.randomUUID()}`);
+          const id = input.id ?? BotId.make(`bot-${crypto.randomUUID()}`);
+          if (cache.has(id)) return yield* refuse("This bot is already on this computer.");
           const memoryPath = memoryFor(id);
           yield* Memory.ensureMemoryDir(memoryPath).pipe(Effect.mapError(memoryRefusal));
           const now = yield* Clock.currentTimeMillis;
@@ -454,7 +492,7 @@ export const make = Effect.fnUntraced(function* (options: {
           return yield* saveLocked(bot);
         }),
       ),
-    update: (botOrName: string, change: UpdateInput) =>
+    update: (botOrName: string, change: UpdateInput, source: "local" | "sync" = "local") =>
       Effect.gen(function* () {
         const target = yield* lock.withPermit(requireLocked(botOrName));
         return yield* mutationLockFor(target.id).withPermit(
@@ -493,7 +531,7 @@ export const make = Effect.fnUntraced(function* (options: {
                     Effect.ignore(setThreadAccess(changedBot, threadId, before.accessMode)),
                   );
                 }
-                if (updateRoutineAccess !== undefined) {
+                if (source === "local" && updateRoutineAccess !== undefined) {
                   for (const automationId of before.routines ?? []) {
                     yield* updateRoutineAccess(before, automationId, accessMode);
                     undo.push(
@@ -547,6 +585,7 @@ export const make = Effect.fnUntraced(function* (options: {
       cleanupOptions?: {
         readonly removeMemoryProject?: boolean;
         readonly removeMemoryDir?: boolean;
+        readonly keepRoutines?: boolean;
       },
     ) =>
       Effect.gen(function* () {
@@ -556,6 +595,9 @@ export const make = Effect.fnUntraced(function* (options: {
             const bot = yield* lock.withPermit(
               Effect.gen(function* () {
                 const found = yield* requireLocked(target.id);
+                if (cleanupOptions?.keepRoutines && found.routines?.length) {
+                  return yield* refuse("Remove this bot’s routines here before removing the bot.");
+                }
                 removing.add(found.id);
                 return found;
               }),
@@ -634,20 +676,9 @@ export const make = Effect.fnUntraced(function* (options: {
                 return yield* requireLocked(target.id);
               }),
             );
-            let projectId = input.projectId ?? bot.memoryProjectId ?? undefined;
-            if (projectId === undefined) {
-              yield* Memory.ensureMemoryDir(bot.memoryPath).pipe(Effect.mapError(memoryRefusal));
-              projectId = yield* options.threads.ensureMemoryProject(bot);
-              const resolvedProjectId = projectId;
-              yield* lock.withPermit(
-                Effect.gen(function* () {
-                  const latest = cache.get(bot.id);
-                  if (latest !== undefined && latest.memoryProjectId !== resolvedProjectId) {
-                    yield* saveLocked({ ...latest, memoryProjectId: resolvedProjectId });
-                  }
-                }),
-              );
-            }
+            const projectId =
+              input.projectId ??
+              (yield* lock.withPermit(Effect.flatMap(requireLocked(bot.id), ensureProjectLocked)));
             const command = input.command ?? "bots.send";
             const commandInput: Readonly<Record<string, Schema.Json>> =
               command === "bots.consolidate"
@@ -1093,8 +1124,15 @@ export const make = Effect.fnUntraced(function* (options: {
               mode: params.mode,
               messageId: params.messageId,
             });
+            const idempotencyKey =
+              params.messageId === undefined
+                ? undefined
+                : NodeCrypto.createHash("sha256")
+                    .update(JSON.stringify([prepared.threadId, params.messageId]))
+                    .digest("hex");
             if (prepared.sender !== undefined) {
               yield* recordPairExchange({
+                idempotencyKey,
                 from: prepared.sender,
                 to: prepared.bot,
                 text: params.text,
@@ -1103,6 +1141,7 @@ export const make = Effect.fnUntraced(function* (options: {
             }
             yield* emit({
               topic: "bot.message.sent",
+              ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
               payload: {
                 botId: prepared.bot.id,
                 botName: prepared.bot.name,
@@ -1115,6 +1154,7 @@ export const make = Effect.fnUntraced(function* (options: {
             });
             return {
               bot: prepared.bot,
+              idempotencyKey,
               botId: prepared.bot.id,
               threadId: prepared.threadId,
               runId: sent.runId,
@@ -1198,6 +1238,10 @@ export const make = Effect.fnUntraced(function* (options: {
             if (callerSender !== undefined && peer.id === callerSender.id) continue;
             const forwarded = yield* deliverOne({
               target: peer.id,
+              messageId:
+                primary.idempotencyKey === undefined
+                  ? undefined
+                  : `mention.${primary.idempotencyKey}`,
               text: input.text,
               mode: "queue",
               mentions: normalizedMentions.filter((m) => m.kind !== "bot" || m.id !== peer.id),
@@ -1212,6 +1256,9 @@ export const make = Effect.fnUntraced(function* (options: {
               });
               yield* emit({
                 topic: "bot.mentioned",
+                ...(forwarded.value.idempotencyKey === undefined
+                  ? {}
+                  : { idempotencyKey: forwarded.value.idempotencyKey }),
                 payload: {
                   botId: peer.id,
                   botName: peer.name,

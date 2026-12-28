@@ -11,7 +11,12 @@ const {
   projectNames,
   waitingTitle,
 } = require("./automation-triggers");
-const { createRunHistory, historyChanged, isRunning } = require("./automation-runs");
+const {
+  createRunHistory,
+  createScheduling,
+  historyChanged,
+  isRunning,
+} = require("./automation-runs");
 const {
   button,
   col,
@@ -64,6 +69,7 @@ module.exports = function createRoutineModal({
     error = null;
   };
   const kinds = createTriggerKinds(invoke);
+  const scheduling = createScheduling({ prefix: "routine", invoke, ctx });
   const triggers = createTriggerEditor({
     prefix: "routine",
     invoke,
@@ -101,6 +107,7 @@ module.exports = function createRoutineModal({
     saveKey = runKey = deleteKey = null;
     error = null;
     kinds.load();
+    scheduling.follow(existing);
   }
 
   function showCreate(target) {
@@ -120,12 +127,14 @@ module.exports = function createRoutineModal({
     if (!bot || automation?.id !== next.id) return;
     const before = automation;
     automation = next;
+    scheduling.follow(next);
     if (enabled === before.enabled) enabled = next.enabled;
     if (historyChanged(before, next)) history.follow(next.id);
   }
 
   function hide() {
     if (saveKey || deleteKey) return;
+    scheduling.follow(null);
     bot = null;
     triggers.closeMenus();
   }
@@ -164,7 +173,13 @@ module.exports = function createRoutineModal({
   }
 
   function receive(frame) {
-    if (kinds.receive(frame) || triggers.receive(frame) || history.receive(frame)) return true;
+    if (
+      kinds.receive(frame) ||
+      triggers.receive(frame) ||
+      history.receive(frame) ||
+      scheduling.receive(frame)
+    )
+      return true;
     if (runKey && frame.id === runKey) {
       runKey = null;
       if (frame.error) error = rpc.reason(frame.error, "Couldn’t run the routine.");
@@ -276,8 +291,8 @@ module.exports = function createRoutineModal({
               title: "Run now",
               symbol: "play",
               compact: true,
-              tooltip: false,
-              disabled: busy || !!runKey || isRunning(automation),
+              tooltip: scheduling.hint(),
+              disabled: busy || !scheduling.local(automation) || !!runKey || isRunning(automation),
               onPress: () => {
                 clearError();
                 tab = "runs";
@@ -404,6 +419,7 @@ module.exports = function createRoutineModal({
                 }),
               ],
         overlay: [
+          scheduling.menu(),
           ...triggers.overlay(),
           graceOpen
             ? graceMenu({
@@ -474,12 +490,15 @@ module.exports = function createRoutineModal({
                 history.dismiss();
               },
             }),
+            automation ? scheduling.render(busy) : null,
             ...(tab === "runs"
               ? [
                   history.render({
                     title: "Recent runs",
                     now: Date.now(),
                     connected,
+                    canRun: scheduling.local(automation),
+                    hint: scheduling.hint(),
                     kinds,
                     everyCause: true,
                     waiting: automation && waitingTitle(automation),
@@ -498,6 +517,7 @@ module.exports = function createRoutineModal({
     kinds.disconnect();
     triggers.disconnect();
     history.disconnect();
+    scheduling.follow(null);
   }
 
   return { showCreate, showEdit, sync, hide, receive, disconnect, render };

@@ -123,6 +123,9 @@ const Millis = Schema.Number.annotate({ description: "Milliseconds since the epo
 
 export const Run = Schema.Struct({
   id: RunId,
+  machine: Schema.optional(Schema.String),
+  stayLocal: Schema.optional(Schema.Boolean),
+  machineName: Schema.optional(Schema.String),
   automationId: AutomationId,
   triggerId: Schema.String,
   triggerKind: Schema.String,
@@ -162,6 +165,8 @@ export type Run = typeof Run.Type;
 
 export const RunSummary = Run.mapFields((fields) => ({
   id: fields.id,
+  machine: fields.machine,
+  machineName: fields.machineName,
   status: fields.status,
   createdAt: fields.createdAt,
   triggerId: fields.triggerId,
@@ -177,6 +182,28 @@ export const CreatedBy = Schema.Struct({
   thread: Schema.optional(Schema.String),
 });
 
+export const Handoff = Schema.Struct({
+  revision: Schema.String,
+  ticket: Schema.String,
+  generation: Schema.Int,
+  nextRuns: Schema.Record(Schema.String, Millis),
+  starts: Schema.Array(Millis),
+  events: Schema.Array(Schema.String),
+});
+export type Handoff = typeof Handoff.Type;
+
+export const Assignment = Schema.Struct({
+  id: RunId,
+  triggerId: Schema.String,
+  triggerKind: Schema.String,
+  createdAt: Millis,
+  scheduledFor: Schema.NullOr(Millis),
+  depth: Depth,
+  revision: Schema.String,
+  ticket: Schema.String,
+});
+export type Assignment = typeof Assignment.Type;
+
 export const Automation = Schema.Struct({
   id: AutomationId,
   name: Schema.String,
@@ -185,6 +212,12 @@ export const Automation = Schema.Struct({
   prompt: Schema.String,
   projectId: Schema.String,
   machine: Schema.String,
+  originMachine: Schema.optional(Schema.String),
+  routineBotId: Schema.optional(Schema.String),
+  generation: Schema.optional(Schema.Int),
+  ticket: Schema.optional(Schema.String),
+  released: Schema.optional(Handoff),
+  previousEvents: Schema.optional(Schema.Array(Schema.String)),
   /** A thread action's agent and model; a command action has none. */
   modelSelection: Schema.optional(ModelSelection),
   accessMode: AccessMode,
@@ -229,6 +262,7 @@ export const actionBy = (
 
 export const summaryOf = (run: Run): RunSummary => ({
   id: run.id,
+  ...(run.machine === undefined ? {} : { machine: run.machine, machineName: run.machineName }),
   status: run.status,
   createdAt: run.createdAt,
   triggerId: run.triggerId,

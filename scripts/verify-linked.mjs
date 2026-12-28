@@ -65,7 +65,10 @@ await there.verify(async () => {
     ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "there"],
   ])
     execFileSync("git", ["-C", there.repo, ...args], { env: there.env });
-  await there.run("projects.add", { folder: there.repo, title: "Monodrive" });
+  const { project: original } = await there.run("projects.add", {
+    folder: there.repo,
+    title: "Monodrive",
+  });
   const [bare, checkout] = ["vorea.git", "vorea"].map((name) => join(there.home, "..", name));
   const git = (...args) => execFileSync("git", args, { env: there.env });
   git("clone", "-q", "--bare", there.repo, bare);
@@ -131,6 +134,18 @@ await there.verify(async () => {
             await call("snap", { path: join(out, label + ".png") });
             await call("clock", { mode: "wall" });
             return tree.elements.filter((e) => !e.exiting);
+          };
+          const approvalShot = async (label) => {
+            const view = await shot(label);
+            assert(
+              !view.some(
+                ({ key }) =>
+                  key === "sync-history" ||
+                  key?.startsWith("sync-change-") ||
+                  key?.startsWith("sync-show-"),
+              ),
+              "history visible during review",
+            );
           };
           const openFromSpaces = async (key) => {
             await tap("spaces");
@@ -248,6 +263,12 @@ await there.verify(async () => {
           await wait({ key: "sync-prefer-here" });
           await shot("5-sync-offer");
           await tap("sync-enable");
+          const review = "machine-link-0-sync-open";
+          const closeReview = async () => {
+            await tap("sync-activity-close");
+            await gone("sync-activity");
+          };
+          await tap(review);
           await wait({ key: "sync-conflict-" + key });
           await bothHave(order, "activity");
           await shot("6-sync-choice");
@@ -294,10 +315,12 @@ await there.verify(async () => {
           await there.run("extensions.setEnabled", { id, enabled: true });
           const approval = "sync-approval-extensions/" + id;
           await timed("code from there waits here", () => wait({ key: approval }));
+          await closeReview();
           await tap("spaces");
           await wait({ key: "machines-count", text: "1" });
           await shot("8-waiting");
           await tap("open-machines");
+          await tap(review);
           await tap(approval + "-code");
           await wait({ key: approval + "-diff" });
           await shot("8a-code");
@@ -317,12 +340,14 @@ await there.verify(async () => {
           await answers(here, "4.20");
           await answers(there, "4.20");
 
+          await closeReview();
           await openProjects();
           await wait({ key: "project-settings-0" });
           await shot("8b-projects");
           await tap("workspace-page-close");
 
           const waits = "sync-approval-mcp-servers/notes";
+          await tap(review);
           await there.run("mcp-servers.set", notes);
           await timed("a server from there waits here", () => wait({ key: waits }));
           await wait({ text: "npx -y notes-server --read-only" });
@@ -337,6 +362,7 @@ await there.verify(async () => {
           assert.ok(!JSON.stringify(await shot("8d-values")).includes("machine alone"));
           await tap("sync-values-save");
           await gone("sync-held-mcp-servers/notes");
+          await closeReview();
 
           const { project } = await there.run("projects.add", { folder: checkout });
           const icon = { kind: "emoji", emoji: "🌿" };
@@ -366,13 +392,15 @@ await there.verify(async () => {
             (await here.run("projects.list")).projects.find(({ title }) => title === "Vorea app");
           await timed("it is cloned here", () => gone("add-project-dialog"));
           const scripts = "sync-approval-project-scripts/github.com/example/vorea";
+          await tap(review);
           await wait({ key: scripts });
           const cloned = await vorea();
           assert.deepEqual([cloned.projectIcon, cloned.scripts], [icon, []]);
           await wait({ key: "project:" + cloned.workspaceRoot, text: "Vorea app" });
-          await shot("8g-scripts-wait");
+          await approvalShot("8g-scripts-wait");
           await tap(scripts + "-approve");
           await gone(scripts);
+          await closeReview();
           assert.equal((await vorea()).scripts[0].command, "vp i --frozen-lockfile");
           await here.run("projects.remove", { projectId: cloned.id });
           await tap("add-project");
@@ -384,6 +412,81 @@ await there.verify(async () => {
           const kept = (await there.run("projects.list")).projects.map(({ title }) => title);
           assert.ok(kept.includes("Vorea app"), "forgetting took the project away there");
 
+          const { automation } = await there.run("automations.create", {
+            name: "Morning review",
+            projectId: original.id,
+            prompt: "Review the latest changes.",
+            triggers: [{ kind: "schedule", everyMinutes: 60 }],
+            accessMode: "full-access",
+            modelSelection: model,
+          });
+          await openFromSpaces("open-machines");
+          await wait({ text: "Sync history" });
+          await shot("8i-cards");
+          await tap(review);
+          await wait({ text: "Morning review" });
+          const history = await shot("8i-history");
+          assert(!history.some((e) => e.key?.startsWith("sync-approval-")));
+          assert.equal(
+            (await here.run("automations.get", { automationId: automation.id })).automation
+              .nextRunAt,
+            null,
+          );
+          await closeReview();
+          await tap("machines-map");
+          await tap("machine-link-0-node");
+          await wait({ key: review });
+          const map = await shot("8i-map");
+          const unlink = map.find((e) => e.key === "machine-remove");
+          assert.equal(unlink.label, "Unlink machine");
+          const [left, top, width] = map.find((e) => e.key === "machine-popover-content").rect;
+          const [x, y, w, h] = unlink.rect;
+          assert(
+            w === h && Math.abs(x + w - left - width) < 1 && Math.abs(y - top) < 1,
+            "Unlink should be a square button at the top right of the map card",
+          );
+          const details = map.find((e) => e.key === "machine-popover").rect;
+          const name = map.find((e) => e.key === "machine-details-name").rect;
+          const toggle = map.find((e) => e.key === "machine-link-0-sync-switch").rect;
+          const above = name[1] - details[1];
+          const below = details[1] + details[3] - toggle[1] - toggle[3];
+          assert(Math.abs(above - below) <= 1, `Map padding: ${above} above, ${below} below`);
+          const local = map.find((e) => e.key === "machine-local-node").rect;
+          assert(
+            details[0] >= local[0] + local[2] ||
+              details[0] + details[2] <= local[0] ||
+              details[1] >= local[1] + local[3] ||
+              details[1] + details[3] <= local[1],
+            "The sync popover covered the local machine",
+          );
+          await tap(review);
+          assert(!map.some((e) => e.key === "machine-link-0-sync-dot"));
+          await wait({ text: "Morning review" });
+          await gone("machine-popover");
+          await shot("8i-map-history");
+          await closeReview();
+          await tap("Automations");
+          await tap(automation.id);
+          await wait({ text: "Scheduled by studio" });
+          await tap("automation-move");
+          await wait({ text: "Move here" });
+          await shot("8j-schedule-move");
+          const params = { automationId: automation.id };
+          const { targets } = await here.run("automations.scheduling", {
+            ...params,
+            inspect: true,
+          });
+          await tap("automation-move-menu-" + targets[0].machine);
+          await wait({ text: "Scheduled here" });
+          await shot("8k-schedule-here");
+          assert.equal(
+            (await here.run("automations.get", params)).automation.nextRunAt,
+            automation.nextRunAt,
+          );
+          assert.equal((await there.run("automations.get", params)).automation.nextRunAt, null);
+          here.passed(
+            "An automation syncs automatically and changes scheduler without losing or doubling the next run",
+          );
           await tap(placed.threadId);
           await there.un("stop");
           await timed("says it is away", () => wait({ key: "machine-away" }));

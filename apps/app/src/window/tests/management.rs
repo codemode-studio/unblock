@@ -373,10 +373,10 @@ fn management_machines_with(status_result: Value) -> (Runtime<Window>, Receiver<
 fn management_machines_mask_both_layouts_and_confirm_before_unlinking() {
     let (mut rt, rx, _) = management_machines();
     assert_eq!(rect(&rt, "page-machines-header")[3], 48.);
-    assert_eq!(rect(&rt, "machine-local")[2..], [318., 102.]);
+    assert_eq!(rect(&rt, "machine-local")[2..], [484., 102.]);
     assert_eq!(
         rect(&rt, "machine-link-0")[0] - rect(&rt, "machine-local")[0],
-        330.
+        496.
     );
     assert!(shows(&rt, "private-sample-local") && shows(&rt, "private-sample-phone"));
     assert!(shows(&rt, "Tailscale") && shows(&rt, "private-sample-label"));
@@ -859,7 +859,7 @@ fn inside(rt: &Runtime<Window>, key: &str, card: &str) -> bool {
 }
 
 #[test]
-fn management_machines_put_each_synced_change_on_the_computer_it_names_in_words() {
+fn management_machines_keep_cards_aligned_and_group_changes_by_computer() {
     let change = |id: &str, key: &str, from: &str, more: Value| {
         let mut change = json!({"id":id,"key":key,"title":"Desktop notifications","from":from,"at":1,"here":false,"undoable":true,"undone":false});
         change
@@ -875,11 +875,24 @@ fn management_machines_put_each_synced_change_on_the_computer_it_names_in_words(
         change("c", "settings/user/threads.hiddenModels", "mac", json!({"after":{"codex":["secretish"]}})),
         change("d", "settings/user/themes.selected", "mac", json!({})),
     ]})));
-    assert!(inside(&rt, "sync-change-a", "machine-link-1"));
-    for own in ["sync-change-b", "sync-change-c", "sync-change-d"] {
-        assert!(inside(&rt, own, "machine-link-0"), "{own}");
+    rt.set_viewport((1440., 1000.), 1.);
+    rt.frame(0.4);
+    let [left, top, width, height] = rect(&rt, "machine-local");
+    for (i, key) in ["machine-link-0", "machine-link-1"].iter().enumerate() {
+        assert_eq!(
+            rect(&rt, key),
+            [left + (i + 1) as f32 * (width + 12.), top, width, height],
+            "sync activity moved {key}"
+        );
     }
-    assert!(shows(&rt, "On → Off") && shows(&rt, "Changed to On"));
+    assert!(rt.find("sync-change-a").is_none(), "history leaked onto the grid");
+    rt.click("machine-link-0-sync-open");
+    rt.frame(0.3);
+    assert!(rt.find("sync-change-a").is_none());
+    for own in ["sync-change-b", "sync-change-c", "sync-change-d"] {
+        assert!(inside(&rt, own, "sync-activity"), "{own}");
+    }
+    assert!(shows(&rt, "Changed to On"));
     assert!(shows(&rt, "Changed to Default"), "a reset value");
     assert!(
         rt.elements()
@@ -888,12 +901,83 @@ fn management_machines_put_each_synced_change_on_the_computer_it_names_in_words(
             .all(|text| !text.contains('{') && !text.contains("secretish")),
     );
 
+    rt.click("sync-activity-close");
+    rt.frame(0.3);
+    rt.click("machine-link-1-sync-open");
+    rt.frame(0.3);
+    assert!(inside(&rt, "sync-change-a", "sync-activity"));
+    assert!(rt.find("sync-change-b").is_none());
+    assert!(shows(&rt, "On → Off"));
     rt.click("sync-change-a-options");
     rt.frame(0.2);
     assert!(shows(&rt, "Undo on all computers"));
     rt.click("sync-undo");
     let undo = next_page_rpc(&rx, "sync.undo");
     assert_eq!(undo["params"]["input"], json!({"change":"a"}));
+}
+
+#[test]
+fn management_machines_review_the_same_scripts_from_cards_nodes_and_links() {
+    let (mut rt, rx, stream) = management_synced(sync_status(json!({"held":[
+        {"key":"project-scripts/github.com/donnes/vorea","title":"Scripts for Vorea","reason":"Needs approval before it runs here.",
+         "approval":{"hash":"exact","from":"mac","at":1,"runs":["Setup: vp i"]}}
+    ]})));
+    let approve = "sync-approval-project-scripts/github.com/donnes/vorea-approve";
+    assert!(rt.find(approve).is_none(), "approval leaked onto the grid");
+    rt.click("machine-link-0-sync-open");
+    rt.frame(0.3);
+    assert!(inside(&rt, approve, "sync-activity"));
+    rt.click("sync-activity-close");
+    rt.frame(0.3);
+    rt.click("machines-map");
+    rt.frame(0.3);
+    assert!(rt.find("machine-link-0-sync-dot").is_some());
+    assert!(rt.find("machine-link-1-sync-dot").is_none());
+    for anchor in ["machine-link-0-node", "machine-link-0-edge"] {
+        rt.click(anchor);
+        rt.frame(0.3);
+        assert!(inside(&rt, "machine-link-0-sync-switch", "machine-popover"));
+        rt.click("machine-link-0-sync-open");
+        rt.frame(0.3);
+        assert!(rt.find("machine-popover").is_none());
+        assert!(inside(&rt, approve, "sync-activity"));
+        assert!(rt.find("sync-history").is_none());
+        if anchor.ends_with("node") {
+            press(&mut rt, rune::Key::Escape);
+            rt.frame(0.3);
+            assert!(rt.find(approve).is_none());
+        }
+    }
+    rt.click(approve);
+    let call = next_page_rpc(&rx, "sync.approve");
+    assert_eq!(call["params"]["input"], json!({"approvals":[{"key":"project-scripts/github.com/donnes/vorea","hash":"exact"}]}));
+    reply(&mut rt, &call, json!({}));
+    deliver(&mut rt, &stream, sync_status(json!({})));
+    rt.frame(0.3);
+    assert!(rt.find(approve).is_none());
+    assert!(rt.find("machine-link-0-sync-dot").is_none());
+}
+
+#[test]
+fn management_machines_show_synced_schedules_and_conflicting_bot_edits() {
+    let (mut rt, _, _) = management_synced(sync_status(json!({
+        "changes":[{"id":"a","key":"automations/a","title":"Morning review",
+            "from":"mac","at":1,"here":false,"undoable":true,"undone":false,
+            "before":{"prompt":"Review changes"},"after":{"prompt":"Review releases"}}],
+        "choices":[{"key":"bots/c","title":"Reviewer","choices":[
+            choice("1","mac",true,json!({"instructions":"Review changes"})),
+            choice("2","mini",false,json!({"instructions":"Run checks"}))
+        ]}]
+    })));
+    rt.click("machine-link-0-sync-open");
+    rt.frame(0.3);
+    assert!(inside(&rt, "sync-change-a", "sync-activity"));
+    assert!(shows(&rt, "Prompt: Review changes → Review releases"));
+    assert!(shows(
+        &rt,
+        "Instructions: mac Review changes · mini Run checks"
+    ));
+    assert!(!shows(&rt, "Approve"));
 }
 
 #[test]
@@ -913,7 +997,7 @@ fn management_machines_show_the_exact_commands_and_addresses_that_wait() {
         json!({"id":id,"key":key,"title":title,"from":"mini","at":1,"here":false,"undoable":false,"undone":false,"before":before,"after":after})
     };
     let model = |effort: &str| json!({"title":"V","model":{"model":"m","instanceId":"a","options":[{"id":"effort","value":effort}]}});
-    let (mut rt, rx, stream) = management_synced(sync_status(json!({
+    let mut status = sync_status(json!({
         "held":[
             waits(&scripts, "Scripts for vorea", json!({"runs":["Setup: vp i (by itself in each new worktree)","Test: vp test"]})),
             waits("mcp-servers/linear", "linear", json!({"sends":"https://mcp.example.com/mcp","isOff":true,"takes":["+ header x-team"]})),
@@ -931,7 +1015,10 @@ fn management_machines_show_the_exact_commands_and_addresses_that_wait() {
             {"id":"b","key":format!("projects/{vorea}"),"title":"Vorea","from":"mac","at":1,"here":false,"undoable":false,"undone":false,
                 "before":{"title":"Vorea"}},
         ]
-    })));
+    }));
+    let (mut rt, rx, stream) = management_synced(status.clone());
+    rt.frame(0.3);
+    rt.click("machine-link-0-sync-open");
     rt.frame(0.3);
     for text in [
         "Setup: vp i (by itself in each new worktree)",
@@ -942,14 +1029,25 @@ fn management_machines_show_the_exact_commands_and_addresses_that_wait() {
         "Command: mac npx -y notes --verbose",
         "Address: mini https://notes.example.com/mcp",
         "On for every thread: mac On · mini Off",
-        "Title: vorea → Vorea",
-        "Model options: effort low → effort high",
-        "Variables: None → TOKEN",
-        "From a newer Unblock",
-        "Forgotten",
     ] {
         assert!(shows(&rt, text), "{text}");
     }
+    assert!(rt.find("sync-change-a").is_none() && rt.find("sync-change-b").is_none());
+    rt.click("sync-activity-close");
+    rt.frame(0.3);
+    rt.click("machine-link-1-sync-open");
+    rt.frame(0.3);
+    for text in [
+        "Model options: effort low → effort high",
+        "Variables: None → TOKEN",
+        "From a newer Unblock",
+    ] {
+        assert!(shows(&rt, text), "{text}");
+    }
+    rt.click("sync-activity-close");
+    rt.frame(0.3);
+    rt.click("machine-link-0-sync-open");
+    rt.frame(0.3);
     let row = format!("sync-approval-{scripts}");
     assert!(rt.find(&format!("{row}-code")).is_none(), "nothing is hidden behind a button");
     rt.click(&format!("{row}-approve"));
@@ -960,7 +1058,18 @@ fn management_machines_show_the_exact_commands_and_addresses_that_wait() {
     );
     reply(&mut rt, &approved, json!({}));
     while rx.try_recv().is_ok() {}
-    deliver(&mut rt, &stream, sync_status(json!({})));
+    status["held"].as_array_mut().unwrap().remove(0);
+    deliver(&mut rt, &stream, status.clone());
+    rt.frame(0.3);
+    assert!(rt.find("sync-change-a").is_none(), "one more approval is pending");
+    let pending = status.clone();
+    status["held"] = json!([]);
+    deliver(&mut rt, &stream, status);
+    rt.frame(0.3);
+    assert!(shows(&rt, "Title: vorea → Vorea") && shows(&rt, "Forgotten"));
+    deliver(&mut rt, &stream, pending);
+    rt.frame(0.3);
+    assert!(rt.find("sync-change-a").is_none(), "history stayed open on arrival");
     assert!(
         rx.try_iter().any(|call| call["params"]["id"] == "projects.list"),
         "the scripts that were approved show without a reload"
@@ -992,6 +1101,8 @@ fn management_machines_settle_a_choice_against_every_value_that_was_shown() {
     assert!(inside(&rt, "machines-count", "open-machines"));
     press(&mut rt, rune::Key::Escape);
     rt.frame(0.2);
+    rt.click("machine-link-0-sync-open");
+    rt.frame(0.3);
     let lines: Vec<_> = rt
         .elements()
         .iter()
@@ -1000,7 +1111,7 @@ fn management_machines_settle_a_choice_against_every_value_that_was_shown() {
         .collect();
     assert_eq!(lines.len(), 2, "only the bindings that differ: {lines:?}");
     for at in ["1", "2", "3"].map(|id| format!("sync-choice-settings/user/shortcuts.rules-{id}")) {
-        assert!(inside(&rt, &at, "machine-link-0"), "{at} leaves the card");
+        assert!(inside(&rt, &at, "sync-activity"), "{at} leaves the dialog");
     }
 
     assert!(shows(&rt, "Changed on 3 computers"));
@@ -1015,6 +1126,8 @@ fn management_machines_settle_a_choice_against_every_value_that_was_shown() {
     deliver(&mut rt, &stream, sync_status(json!({})));
     rt.frame(0.3);
     assert!(rt.find("sync-conflict-settings/user/shortcuts.rules").is_none());
+    rt.click("sync-activity-close");
+    rt.frame(0.3);
     rt.click("spaces");
     rt.frame(0.2);
     assert!(rt.find("open-machines").is_some() && rt.find("machines-count").is_none());
@@ -1031,6 +1144,8 @@ fn management_machines_keep_a_menu_on_the_row_it_opened_on() {
         "choices":[conflict(order), conflict(notify)]
     });
     let (mut rt, rx, stream) = management_synced(sync_status(first.clone()));
+    rt.click("machine-link-0-sync-open");
+    rt.frame(0.3);
     rt.click("sync-change-a-options");
     rt.frame(0.2);
     deliver(&mut rt, &stream, sync_status(shifted.clone()));
@@ -1069,12 +1184,18 @@ fn management_machines_show_more_changes_for_each_computer() {
     let (mut rt, _, _) = management_synced(sync_status(json!({"changes":changes})));
     rt.set_viewport((1200., 1600.), 1.);
     rt.frame(0.4);
+    rt.click("machine-link-1-sync-open");
+    rt.frame(0.3);
     rt.click("sync-show-more-mini-id");
     rt.frame(0.2);
     assert!(rt.find("sync-change-mini4").is_some() && rt.find("sync-change-mac4").is_none());
+    rt.click("sync-activity-close");
+    rt.frame(0.3);
+    rt.click("machine-link-0-sync-open");
+    rt.frame(0.3);
     rt.click("sync-show-more-mac-id");
     rt.frame(0.2);
-    assert!(rt.find("sync-change-mini4").is_some() && rt.find("sync-change-mac4").is_some());
+    assert!(rt.find("sync-change-mini4").is_none() && rt.find("sync-change-mac4").is_some());
 }
 
 #[test]
@@ -1092,6 +1213,8 @@ fn management_machines_say_what_is_true_of_the_computers() {
         status
     };
     let (mut rt, _, stream) = management_synced(state("away"));
+    rt.click("machine-link-0-sync-open");
+    rt.frame(0.3);
     assert!(shows(&rt, "Changed on both"), "three values from two computers");
     rt.click("sync-change-a-options");
     rt.frame(0.2);
@@ -1113,6 +1236,8 @@ fn management_machines_name_this_computer_before_its_name_is_read() {
     assert!(shows(&rt, "This computer"));
     rt.click("sync-cancel");
     rt.frame(0.2);
+    rt.click("machine-link-0-sync-open");
+    rt.frame(0.3);
     rt.click("sync-change-a-options");
     rt.frame(0.2);
     assert!(shows(&rt, "Keep separate on this computer"));
@@ -1179,11 +1304,16 @@ fn management_machines_compare_before_syncing_and_keep_a_failure_in_the_dialog()
     reply(
         &mut rt,
         &again,
-        json!({"machine":"mac-id","name":"mac","here":{"settings":1,"projects":2,"mcp-servers":1,"project-scripts":2},"there":{},
+        json!({"machine":"mac-id","name":"mac","here":{"settings":1,"projects":2,"mcp-servers":1,"project-scripts":2,"automations":3,"bots":1},"there":{},
             "differing":[{"key":"settings/user/themes.selected","title":"Theme"}]}),
     );
     rt.frame(0.2);
-    assert!(shows(&rt, "1 setting, 2 projects, 1 MCP server") && shows(&rt, "0 settings"));
+    assert!(
+        shows(
+            &rt,
+            "1 setting, 2 projects, 1 MCP server, 3 automations, 1 bot"
+        ) && shows(&rt, "0 settings")
+    );
     rt.click("sync-prefer-there");
     rt.click("sync-enable");
     let enable = next_page_rpc(&rx, "sync.enable");
@@ -1204,6 +1334,13 @@ fn management_machines_compare_before_syncing_and_keep_a_failure_in_the_dialog()
     assert!(rt.find("sync-dialog").is_none());
     assert!(shows(&rt, "Away") && shows(&rt, "old laptop isn't linked here."));
     rt.click("machine-synced-0-sync-switch");
+    rt.frame(0.3);
+    rt.click("sync-stop-cancel");
+    rt.frame(0.3);
+    assert!(!rx.try_iter().any(|call| call["params"]["id"] == "sync.disable"));
+    rt.click("machine-synced-0-sync-switch");
+    rt.frame(0.3);
+    rt.click("sync-stop-confirm");
     let off = next_page_rpc(&rx, "sync.disable");
     assert_eq!(off["params"]["input"], json!({"machine":"gone-id"}));
 }
@@ -1871,6 +2008,8 @@ fn management_machines_take_the_values_a_server_misses_without_showing_them() {
     };
     let (mut rt, rx, stream) = management_synced(held("one"));
     let sent = |id: &str| rx.try_iter().find(|call| call["params"]["id"] == id);
+    rt.click("machine-link-0-sync-open");
+    rt.frame(0.3);
     rt.click(&format!("sync-held-{key}-values"));
     rt.frame(0.2);
     assert_eq!(focused(&rt).as_deref(), Some("sync-value-TOKEN"));

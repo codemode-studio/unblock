@@ -663,6 +663,12 @@ importers:
       '@unblock/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@unblock/extension-bots':
+        specifier: workspace:*
+        version: link:../bots
+      '@unblock/extension-sync':
+        specifier: workspace:*
+        version: link:../sync
       '@unblock/orchestration':
         specifier: workspace:*
         version: link:../../packages/orchestration
@@ -691,6 +697,9 @@ importers:
       '@unblock/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@unblock/extension-sync':
+        specifier: workspace:*
+        version: link:../sync
       '@unblock/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk

@@ -1,20 +1,26 @@
 const {
   anchored,
+  box,
   button,
   col,
+  confirmDialog,
+  control,
   dialog,
   divider,
   fieldError,
+  icon: glyph,
   iconButton,
   input: textField,
   keymap,
   label,
   menu,
   menuItem,
+  radius,
   row,
   segments,
   settingsSwitch,
   shimmer,
+  tooltip,
 } = require("./view");
 const changedCode = require("./code");
 const rpc = require("./rpc");
@@ -30,11 +36,45 @@ const KINDS = {
   projects: { symbol: "folder", removed: "project.forgotten" },
   "project-scripts": { symbol: "terminal", removed: "change.removed" },
   "mcp-servers": { symbol: "link", removed: "change.removed" },
+  automations: { symbol: "automations", removed: "change.removed" },
+  bots: { symbol: "bot", removed: "change.removed" },
 };
 const breakable = (names) => names.replaceAll("_", "_\u200b");
 const kindOf = ({ key }) => key.slice(0, key.indexOf("/"));
-/** What a project or a server is made of, as a person tells one from another. */
+const agentFields = {
+  name: ({ name }) => name,
+  access: ({ accessMode }) => accessMode,
+  model: ({ modelSelection: model }) => model && [model.model, model.instanceId],
+  options: ({ modelSelection }) =>
+    modelSelection?.options?.map(({ id, value }) => id + " " + value),
+};
+
+function fieldsText(value) {
+  if (Array.isArray(value)) return value.map(fieldsText).join(", ");
+  if (!value || typeof value !== "object") return String(value);
+  return Object.entries(value)
+    .map(([key, field]) => key + " " + fieldsText(field))
+    .join(" · ");
+}
+
 const PARTS = {
+  bots: {
+    ...agentFields,
+    avatar: ({ avatar }) => avatar && [avatar.glyph, avatar.color].filter(Boolean),
+    instructions: ({ instructions }) => instructions,
+  },
+  automations: {
+    ...agentFields,
+    enabled: ({ enabled }) => enabled,
+    project: ({ project }) => project,
+    triggers: ({ triggers }) => triggers?.map(({ id: _id, ...trigger }) => fieldsText(trigger)),
+    prompt: ({ prompt }) => prompt,
+    action: ({ action }) => action && fieldsText(action),
+    workspace: ({ workspace }) => workspace,
+    thread: ({ threadMode }) => threadMode,
+    grace: ({ missedGraceMinutes }) => missedGraceMinutes?.toString(),
+    limit: ({ eventRunsPerHour }) => eventRunsPerHour?.toString(),
+  },
   projects: {
     title: ({ title }) => title,
     icon: ({ icon }) => icon && [icon.emoji ?? icon.text ?? icon.name, icon.color].filter(Boolean),
@@ -118,11 +158,12 @@ function runsAs({ git, sends, isOff }) {
 }
 
 /** What a linked computer's card shows about syncing setup with it, from `ctx.sync`. */
-module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) {
+module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail, dismiss }) {
   let themes = null;
   let themesKey = null;
   let pending = null;
   let offer = null;
+  let review = null;
   let open = null;
   let openDrawn = false;
   let recent = {};
@@ -134,7 +175,7 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
   const here = () => thisComputer() || t("computer.this");
 
   function close() {
-    offer = open = code = giving = null;
+    review = offer = open = code = giving = null;
     recent = {};
   }
 
@@ -146,7 +187,8 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
   function run(action, input, name) {
     if (pending || !ctx.connected) return;
     open = null;
-    pending = { id: invoke("sync." + action, input), action, name, offer };
+    if (review) review.error = null;
+    pending = { id: invoke("sync." + action, input), action, name, offer, review };
   }
 
   function receive(frame) {
@@ -177,11 +219,12 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
       return true;
     }
     if (frame.id !== pending?.id) return false;
-    const { action, name, offer: asked } = pending;
+    const { action, name, offer: asked, review: shown } = pending;
     pending = null;
     if (frame.error) {
       const reason = rpc.reason(frame.error, t("failed." + action));
-      if (!asked || asked !== offer) fail(reason);
+      if (shown && shown === review) review.error = reason;
+      else if (!asked || asked !== offer) fail(reason);
       else if (asked.preview.differing.length) offer.error = reason;
       else reread(reason);
     } else if (action === "enable") offer = null;
@@ -242,7 +285,7 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
     if (PARTS[kind]) {
       const parts = Object.entries(PARTS[kind]).filter(([, read]) => differ(values, read));
       const lines = parts.map(([part, read]) => ({
-        title: t(kind + "." + part),
+        title: t((kind === "bots" || kind === "automations" ? "agent" : kind) + "." + part),
         texts: words((value) => partText(read(value))),
       }));
       return { ...shown, lines };
@@ -295,7 +338,10 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
       row({ w: "full", minH: 50, py: 8, gap: 10, align: "center" }, [
         tile(symbol),
         col({ grow: 1, minW: 0, gap: 2 }, [
-          label(title, "control", { color: "text-strong", truncate: true }),
+          label(title, "control", {
+            color: "text-strong",
+            ...(entry.approval ? { wrap: true, weight: 500 } : { truncate: true }),
+          }),
           detail,
         ]),
         trailing,
@@ -525,6 +571,9 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
 
   function valuesDialog(chrome) {
     const { entry, anchor, values, id, error } = giving;
+    const cancel = () => {
+      giving = null;
+    };
     return dialog(
       {
         modalKey: "sync-values",
@@ -534,14 +583,14 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
         maxH: chrome.height - 40,
         scrollY: true,
         focusReturn: anchor,
-        onDismiss: close,
+        onDismiss: cancel,
         onPrimarySubmit: giveValues,
         footer: [
           button({
             key: "sync-values-cancel",
             title: t("offer.cancel"),
             compact: true,
-            onPress: close,
+            onPress: cancel,
           }),
           button({
             key: "sync-values-save",
@@ -631,8 +680,7 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
     });
   }
 
-  /** The card a choice or change goes on: the computer it names, or the first. */
-  function cardOf({ choices = [], approval, from = approval?.from }) {
+  function machineOf({ choices = [], approval, from = approval?.from }) {
     const { machines } = ctx.sync;
     const names = [from, ...choices.map((choice) => choice.from)];
     return (machines.find(({ name }) => names.includes(name)) ?? machines[0]).machine;
@@ -640,9 +688,9 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
 
   function entries(machine, width) {
     const { choices, held, separate, changes } = ctx.sync;
-    const mine = (all) => all.filter((entry) => cardOf(entry) === machine);
-    const history = mine(changes);
+    const mine = (all) => all.filter((entry) => machineOf(entry) === machine);
     const approvals = mine(held).filter(({ approval }) => approval);
+    const history = approvals.length ? [] : mine(changes);
     const most = recent[machine] ?? RECENT;
     const more = (key, title, count) =>
       button({
@@ -687,47 +735,150 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
   const peerOf = (machine) =>
     machine && ctx.sync?.machines.find((peer) => peer.machine === machine);
 
-  function section({ key, machine, name, linked }, width) {
+  function waiting(machine) {
+    const mine = (item) => machineOf(item) === machine;
+    return [...ctx.sync.choices.filter(mine), ...ctx.sync.held.filter(mine)];
+  }
+
+  function indicator({ key, machine }) {
+    if (!peerOf(machine)) return null;
+    const count = waiting(machine).length;
+    return count
+      ? tooltip({ text: t("review.count", { count }) }, [
+          box({
+            key: key + "-sync-dot",
+            w: 8,
+            h: 8,
+            radius: 4,
+            fill: "status-warning",
+            shrink: false,
+          }),
+        ])
+      : null;
+  }
+
+  function controls({ key, machine, name, linked }, anchor) {
     const peer = peerOf(machine);
     if (!ctx.sync || (!peer && !linked)) return [];
-    const listed = peer ? entries(machine, width) : [];
-    const state =
-      peer?.state === "away"
-        ? t("state.away")
-        : peer?.state === "on" && !listed.length
-          ? t("state.quiet")
-          : null;
+    const count = peer ? waiting(machine).length : 0;
+    const title = count ? t("review.count", { count }) : t("review.history");
+    const openKey = key + "-sync-open";
+    const busy = !!pending || !ctx.connected;
+    const ink = count ? "status-warning" : "text-weak";
+    const away = peer?.state === "away";
+    const inPopover = anchor !== undefined;
     return [
       divider(),
-      row({ key: key + "-sync", w: "full", h: 43, gap: 10, align: "center" }, [
-        label(t("sync.title"), "control", { color: "text-strong", grow: 1, minW: 0 }),
-        state ? label(state, "meta", { key: key + "-sync-state", shrink: false }) : null,
-        settingsSwitch({
-          key: key + "-sync-switch",
-          title: t("sync.title"),
-          checked: !!peer,
-          disabled: !!pending || !ctx.connected,
-          onPress: () =>
-            peer ? run("disable", { machine }, name) : compare(machine, name, key + "-sync-switch"),
-        }),
-      ]),
+      row(
+        { key: key + "-sync", w: "full", h: inPopover ? control.h : 43, gap: 8, align: "center" },
+        [
+          peer
+            ? row(
+                {
+                  key: openKey,
+                  role: "button",
+                  label: title,
+                  focusable: true,
+                  minW: 0,
+                  h: 28,
+                  gap: 5,
+                  align: "center",
+                  radius: radius.md,
+                  hover: "surface-hover",
+                  onPress: () => {
+                    dismiss();
+                    review = { machine, anchor: anchor ?? openKey };
+                  },
+                },
+                [
+                  count
+                    ? box({ w: 6, h: 6, radius: 3, fill: ink, shrink: false })
+                    : glyph("clock", ink, 14),
+                  label(title, "meta", { weight: 500, color: ink, truncate: true, minW: 0 }),
+                  glyph("right", ink, 12),
+                ],
+              )
+            : null,
+          peer ? box({ grow: 1 }) : null,
+          away ? label(t("state.away"), "meta", { key: key + "-sync-state", shrink: false }) : null,
+          label(t("sync.title"), "control", {
+            color: "text-weak",
+            shrink: false,
+            grow: peer ? 0 : 1,
+          }),
+          settingsSwitch({
+            key: key + "-sync-switch",
+            title: t("sync.title"),
+            checked: !!peer,
+            disabled: busy,
+            onPress: () => {
+              dismiss();
+              const target = anchor ?? key + "-sync-switch";
+              if (peer) review = { machine, anchor: target, stop: true };
+              else compare(machine, name, target);
+            },
+          }),
+        ],
+      ),
       peer?.state === "stopped"
-        ? row({ key: key + "-sync-reason", w: "full", pb: 12 }, [
+        ? row({ key: key + "-sync-reason", w: "full", pb: inPopover ? 0 : 12 }, [
             label(peer.reason, "meta", { color: "status-warning", wrap: true, grow: 1, minW: 0 }),
           ])
         : null,
-      ...listed,
     ];
   }
 
-  /** Drawn after every card, so a menu whose row is gone closes here. */
+  function activityDialog(chrome, peer) {
+    const { machine, anchor, error } = review;
+    if (review.stop)
+      return confirmDialog({
+        key: "sync-stop",
+        title: t("review.stop", { name: peer.name }),
+        message: t("review.stays"),
+        focusReturn: anchor,
+        confirmTitle: t("review.turnOff"),
+        confirmSymbol: null,
+        danger: false,
+        confirmDisabled: !!pending || !ctx.connected,
+        onCancel: close,
+        onConfirm: () => {
+          close();
+          run("disable", { machine }, peer.name);
+        },
+      });
+    const width = Math.min(680, chrome.width - 40);
+    const listed = entries(machine, width - 40);
+    return dialog(
+      {
+        modalKey: "sync-activity",
+        key: "sync-activity",
+        title: t("sync.activity", { name: peer.name }),
+        focusReturn: anchor,
+        onDismiss: close,
+        width,
+        maxH: chrome.height - 40,
+        scrollY: true,
+      },
+      [
+        error ? fieldError("sync-review-error", error) : null,
+        listed.length
+          ? col({ w: "full", shrink: false }, listed)
+          : label(t("state.quiet"), "control"),
+      ],
+    );
+  }
+
   function render(chrome) {
-    if (!openDrawn) open = null;
-    openDrawn = false;
+    if (review && !peerOf(review.machine)) close();
     const needed = giving && ctx.sync?.held.find(({ key }) => key === giving.entry.key)?.needs;
-    // What is typed is for what the row showed, and for nothing that takes its place.
     if (JSON.stringify(needed) !== JSON.stringify(giving?.entry.needs)) giving = null;
     if (giving) return valuesDialog(chrome);
+    if (review) {
+      openDrawn = false;
+      const result = activityDialog(chrome, peerOf(review.machine));
+      if (!openDrawn) open = null;
+      return result;
+    }
     if (!offer) return null;
     const { machine, name, anchor, preview, prefer, error } = offer;
     const differs = !!preview?.differing.length;
@@ -736,7 +887,7 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
     const half = (width - 48) / 2;
     const title = thisComputer() || t("computer.title");
     const countText = (counts) =>
-      ["settings", "extensions", "projects", "mcp-servers"]
+      ["settings", "extensions", "projects", "mcp-servers", "automations", "bots"]
         .filter((kind) => counts[kind])
         .map((kind) => t("offer." + kind, { count: counts[kind] }))
         .join(", ") || t("offer.settings", { count: 0 });
@@ -811,5 +962,5 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
     );
   }
 
-  return { receive, close, disconnect, section, on: (machine) => !!peerOf(machine), render };
+  return { receive, close, disconnect, controls, indicator, render };
 };

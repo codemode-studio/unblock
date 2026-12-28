@@ -28,7 +28,7 @@ const BotRef = Schema.String.check(
 ).annotate({ description: "A bot's id or name." });
 
 const Machine = Schema.String.annotate({
-  description: "Leave out: this machine, the only one for now.",
+  description: "Omit to create here.",
 });
 
 const everyone = ["palette", "cli", "agent"] as const;
@@ -60,7 +60,7 @@ const Get = Command.make("bots.get", {
 const Create = Command.make("bots.create", {
   title: "Create a bot",
   description:
-    "Creates a named bot with standing instructions, a persistent thread and an editable memory folder. dailyMemory adds a daily memory consolidation routine.",
+    "Creates a bot with a persistent thread and local memory. `dailyMemory` schedules daily consolidation.",
   access: "write",
   expose: everyone,
   input: Schema.Struct({
@@ -111,8 +111,7 @@ const EVENT_RUNS_PER_HOUR = 10;
 
 const AddRoutine = Command.make("bots.addRoutine", {
   title: "Add a routine to a bot",
-  description:
-    "Creates an automation owned by this bot that messages its thread when a schedule or event trigger fires.",
+  description: "Creates a scheduled or event-driven automation that messages this bot.",
   access: "write",
   expose: everyone,
   input: Schema.Struct({
@@ -372,6 +371,7 @@ const notItsThread = (doing: string, bot: Bot) =>
 
 export const register = Effect.fnUntraced(function* (options: {
   readonly engine: Deferred.Deferred<Engine.Engine>;
+  readonly alone: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   readonly machine: string;
 }) {
   const engine = Deferred.await(options.engine);
@@ -465,7 +465,7 @@ export const register = Effect.fnUntraced(function* (options: {
         bot = yield* ready.find(bot.id).pipe(Effect.mapError(explain));
       }
       return { bot };
-    }),
+    }).pipe(options.alone),
   );
 
   yield* Command.handle(Update, ({ bot: ref, ...change }, caller) =>
@@ -479,7 +479,7 @@ export const register = Effect.fnUntraced(function* (options: {
       }
       const bot = yield* ready.update(before.id, change).pipe(Effect.mapError(explain));
       return { bot };
-    }),
+    }).pipe(options.alone),
   );
 
   yield* Command.handle(Remove, ({ bot: ref }, caller) =>
@@ -490,7 +490,7 @@ export const register = Effect.fnUntraced(function* (options: {
       yield* ownBotOnly(ready, caller, before, notItsThread("delete", before));
       yield* ready.remove(before.id).pipe(Effect.mapError(explain));
       return { removed: true };
-    }),
+    }).pipe(options.alone),
   );
 
   yield* Command.handle(AddRoutine, (input, caller) =>

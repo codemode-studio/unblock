@@ -27,6 +27,7 @@ const {
   menuItem,
   pageHeader,
   popover: sharedPopover,
+  popoverFacts,
   radius,
   row,
   toolbarActions,
@@ -149,18 +150,18 @@ function count(n, noun, many = noun + "s") {
   return n + " " + (n === 1 ? noun : many);
 }
 
-function tile(symbol) {
+function tile(symbol, size = 26) {
   return row(
     {
-      w: 26,
-      h: 26,
+      w: size,
+      h: size,
       center: true,
       shrink: false,
       radius: radius.md,
       fill: "bg-weak",
       shadow: "track",
     },
-    [icon(symbol, "icon-strong", 14)],
+    [icon(symbol, "icon-strong", size === 26 ? 14 : 20)],
   );
 }
 
@@ -168,13 +169,10 @@ function rule() {
   return divider();
 }
 
-function fact(name, value, minH = 30) {
-  return col({ w: "full", shrink: false }, [
-    rule(),
-    row({ w: "full", minH, gap: 12, align: "center" }, [
-      row({ w: 76, shrink: false }, [label(name, "meta")]),
-      ...value,
-    ]),
+function fact(name, value) {
+  return row({ w: "full", gap: 12, align: "center" }, [
+    row({ w: 76, shrink: false }, [label(name, "meta")]),
+    ...value,
   ]);
 }
 
@@ -345,6 +343,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     invoke,
     ctx,
     tile,
+    dismiss,
     thisComputer: () => ownName() ?? "",
     fail: (message) => {
       error = { message };
@@ -1456,13 +1455,13 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     const route = routeName(request.route);
     return [
       label(request.name, "card", { key: "machine-request-name", color: "text-strong" }),
-      col({ w: "full", shrink: false }, [
+      popoverFacts([
         fact("Phrase", [
           panelSecret("machine-reveal-phrase", "phrase", request.phrase, "reference"),
         ]),
         route ? fact("Route", [label(route, "meta", { color: "text-strong" })]) : null,
-        accessFact(),
       ]),
+      accessFact(),
       label("Approve only if the phrase matches the one on the device.", "meta", {
         wrap: true,
         color: "text-weak",
@@ -1478,6 +1477,11 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         }),
       ]),
     ];
+  }
+
+  function askToRemove(item, anchor) {
+    dismiss();
+    removing = { item, anchor };
   }
 
   function removal() {
@@ -1515,6 +1519,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     const { type, data } = item;
     const device = type === "device";
     const link = type === "link";
+    const controls = tab === "machines-map" ? sync.controls(item, panel.anchor) : [];
     const remove = removalOf(item);
     const busy = !!pending || !ctx.connected;
     return [
@@ -1524,15 +1529,26 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           weight: 500,
           color: "text-strong",
           grow: 1,
+          minW: 0,
           truncate: true,
         }),
         box({ w: 6, h: 6, shrink: false, radius: 3, fill: item.color }),
-        label(item.activity, "meta", {
+        label(item.activity ?? item.subtitle, "meta", {
           truncate: true,
+          shrink: !link,
           color: item.expired ? "status-warning" : "text-weak",
         }),
+        link && remove
+          ? iconButton({
+              key: "machine-remove",
+              title: remove,
+              symbol: "unlink",
+              color: "status-danger",
+              onPress: busy ? undefined : () => askToRemove(item, panel.anchor),
+            })
+          : null,
       ]),
-      col({ w: "full", shrink: false }, [
+      popoverFacts([
         item.route ? fact("Route", [label(item.route, "meta", { color: "text-strong" })]) : null,
         data.level
           ? fact("Access", [
@@ -1553,11 +1569,11 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
               label(ago(data.pairedAt ?? data.linkedAt), "meta", { color: "text-strong" }),
             ])
           : null,
-        rule(),
-        !link && data.addresses?.length
-          ? col({ w: "full", pt: 10, gap: 10, shrink: false }, addressRows(data.addresses))
-          : null,
       ]),
+      controls.length ? col({ w: "full", shrink: false }, controls) : null,
+      !link && data.addresses?.length
+        ? col({ w: "full", gap: 10, shrink: false }, [rule(), ...addressRows(data.addresses)])
+        : null,
       device && data.level !== "read-only" && data.status === "active"
         ? [
             accessFact(data.level, data.kind === "link"),
@@ -1570,18 +1586,14 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
             }),
           ]
         : [],
-      remove
+      device && remove
         ? dialogActions([
             button({
               key: "machine-remove",
               title: remove,
               danger: true,
               disabled: busy,
-              onPress: () => {
-                const anchor = panel.anchor;
-                dismiss();
-                removing = { item, anchor };
-              },
+              onPress: () => askToRemove(item, panel.anchor),
             }),
           ])
         : null,
@@ -1592,10 +1604,13 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     const height = chrome.height;
     if (!panel) return null;
     const { anchor } = panel;
-    const item =
-      panel.item?.type === "link"
-        ? (machines.find((each) => each.machine === panel.item.machine) ?? panel.item)
-        : panel.item;
+    const item = panel.item?.machine
+      ? machines.find((each) => each.machine === panel.item.machine)
+      : panel.item;
+    if (panel.item && !item) {
+      dismiss();
+      return null;
+    }
     if (!item) return anchor === "machines-add" ? setupDialog(chrome) : shareDialog(chrome);
     const request = item.type === "request";
     const routes = tab === "machines-list" && !request && item.type !== "device";
@@ -1612,8 +1627,8 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       {
         key: "machine-popover",
         anchor,
-        side: tab === "machines-map" ? "right" : "bottom",
-        align: tab === "machines-map" ? "start" : "end",
+        side: "bottom",
+        align: tab === "machines-map" && item.type === "local" ? "start" : "end",
         width: tab === "machines-map" && item.type !== "device" ? 302 : routes ? 420 : 372,
         maxH: height - 96,
         scrollY: true,
@@ -1827,10 +1842,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
                 danger: true,
                 height: 28,
                 disabled: !!pending || !ctx.connected,
-                onPress: () => {
-                  dismiss();
-                  removing = { item, anchor: key };
-                },
+                onPress: () => askToRemove(item, key),
               })
             : null,
         ]),
@@ -1839,24 +1851,36 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   }
 
   function machineCard(item, width) {
+    const local = item.type === "local";
+    const plainLink = item.route === "Linked" && !item.expired;
     return card({ key: item.key, w: width }, [
       col({ w: "full", pt: 12, px: 14, gap: 10 }, [
         row({ w: "full", align: "center", gap: 8 }, [
-          tile(item.icon),
-          identity(item, item.subtitle),
-          item.route ? chip({ text: item.route, tone: "subtle" }) : null,
+          tile(local ? "laptop" : item.icon, 36),
+          identity(
+            item,
+            local ? item.route : plainLink ? item.route + " · " + item.subtitle : item.subtitle,
+          ),
+          !local && !plainLink && item.route ? chip({ text: item.route, tone: "subtle" }) : null,
           ...(item.type === "synced" ? [] : [optionsButton(item), optionsMenu(item)]),
         ]),
         col({ w: "full" }, [
           ...(item.type === "local"
             ? [
                 rule(),
-                row({ w: "full", h: 43, align: "center" }, [
-                  label(item.activity, "control", { color: "text-strong", truncate: true }),
+                row({ w: "full", h: 43, gap: 8, align: "center" }, [
+                  icon("branch", "icon-weak", 14),
+                  label(count(ctx.threads.size, "thread"), "meta", {
+                    grow: 1,
+                    truncate: true,
+                    color: "text-weak",
+                  }),
+                  icon("link", "icon-weak", 14),
+                  label(count(links.length, "link"), "meta", { color: "text-weak" }),
                 ]),
               ]
             : []),
-          ...sync.section(item, width - 28),
+          ...sync.controls(item),
         ]),
       ]),
     ]);
@@ -1890,15 +1914,12 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   function list(machines, clients, width) {
     const pad = width < 640 ? 14 : 32;
     const available = Math.min(980, width - 2 * pad);
-    const columns = Math.min(3, Math.max(1, Math.floor((available + 12) / 312)));
+    const columns = Math.max(1, Math.min(3, machines.length, Math.floor((available + 12) / 312)));
     const cardWidth = Math.floor((available - 12 * (columns - 1)) / columns);
     const rows = [];
     for (const item of machines) {
-      const wide = sync.on(item.machine);
-      const last = rows.at(-1);
-      if (wide || !last || last.wide || last.items.length === columns)
-        rows.push({ wide, items: [item] });
-      else last.items.push(item);
+      if (!rows.length || rows.at(-1).length === columns) rows.push([]);
+      rows.at(-1).push(machineCard(item, cardWidth));
     }
     return col(
       {
@@ -1920,16 +1941,16 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           rows.length
             ? col(
                 { key: "machine-rows", w: "full", gap: 12, shrink: false },
-                rows.map(({ wide, items }) =>
+                rows.map((cards, index) =>
                   row(
                     {
-                      key: items[0].key + "-row",
+                      key: "machine-row-" + index,
                       w: "full",
                       gap: 12,
                       align: "stretch",
                       shrink: false,
                     },
-                    items.map((item) => machineCard(item, wide ? available : cardWidth)),
+                    cards,
                   ),
                 ),
               )
@@ -1971,7 +1992,11 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         borderWidth: selected ? 1 : 0,
         onPress: () => select(key, item),
       },
-      [icon(item.icon), identity(item, item.type === "local" ? item.activity : item.route)],
+      [
+        icon(item.icon),
+        identity(item, item.type === "local" ? item.activity : (item.route ?? item.subtitle)),
+        sync.indicator(item),
+      ],
     );
   }
 
@@ -1997,6 +2022,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     };
     const branch = (peer, index) => {
       const y = index * 100 + 50;
+      if (peer.type === "synced") return [mapNode(peer, peerX, y - 28)];
       const key = peer.key + "-edge";
       const outgoing = peer.type === "link";
       const color = peer.expired
@@ -2244,6 +2270,10 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     });
     const clients = paired.filter((client) => !remote.some(({ back }) => back === client));
     const reached = reachedUs(clients);
+    const peers = [...remote, ...reached];
+    const devicesOnly = clients.filter(
+      ({ data }) => !reached.some((item) => item.machine === data.id),
+    );
     const compact = width - chrome.headerInset < 460;
     return col(
       {
@@ -2335,13 +2365,9 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
             })
           : null,
         tab === "machines-list"
-          ? list(
-              [local, ...remote, ...reached].filter(Boolean),
-              clients.filter(({ data }) => !reached.some((item) => item.machine === data.id)),
-              width,
-            )
-          : map(local, [...remote, ...clients], width, chrome.height),
-        popover(chrome, remote),
+          ? list([local, ...peers].filter(Boolean), devicesOnly, width)
+          : map(local, [...peers, ...devicesOnly], width, chrome.height),
+        popover(chrome, peers),
         removal(),
         sync.render(chrome),
       ],

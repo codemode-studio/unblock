@@ -6,6 +6,8 @@ import * as Schema from "effect/Schema";
 
 import * as Commands from "./commands.ts";
 import * as Engine from "./engine.ts";
+import * as Routines from "./routines.ts";
+import * as Shared from "./shared.ts";
 import { type AccessMode, ModelSelection } from "./model.ts";
 
 const runLevel = (mode: AccessMode): AccessMode =>
@@ -424,16 +426,17 @@ export default Extension.make({
     const { started } = yield* Extensions.Extensions;
     const engine = yield* Deferred.make<Engine.Engine>();
 
-    yield* Commands.register({ engine, machine: machine.id });
+    const alone = yield* Shared.register({
+      engine: Deferred.await(engine),
+      machine: machine.id,
+      calls,
+    });
+    yield* Commands.register({ engine, machine: machine.id, alone });
     yield* Effect.gen(function* () {
       yield* started;
       const emitEvent = (event: Engine.EmitEvent) =>
         calls
-          .run(
-            "events.publish",
-            { topic: event.topic, payload: event.payload },
-            { who: "bot", level: "auto-accept-edits" },
-          )
+          .run("events.publish", event, { who: "bot", level: "auto-accept-edits" })
           .pipe(Effect.asVoid, Effect.ignore);
       const ready = yield* Engine.make({
         dataDir,
@@ -441,6 +444,11 @@ export default Extension.make({
         emitEvent,
       });
       yield* ready.start;
+      yield* Routines.reconcile(ready, calls).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning(`Could not check bot routines. ${error.message}`),
+        ),
+      );
       yield* Deferred.succeed(engine, ready);
     }).pipe(Effect.forkScoped);
   }),

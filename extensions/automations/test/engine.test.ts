@@ -166,10 +166,12 @@ const engineOn = (
   maxRunning = 4,
   commands = noCommands,
   extraKinds: ReadonlyArray<Engine.Kind> = [],
+  machine = "machine:here",
 ) =>
   Effect.gen(function* () {
     const scope = yield* Scope.make();
     const engine = yield* Engine.make({
+      machine,
       threads,
       commands,
       kinds: Effect.succeed([...kinds, ...extraKinds]),
@@ -444,6 +446,115 @@ describe("automations", () => {
 
     expect(result.runs).toEqual([{ status: "succeeded", threadId: "thread-1" }]);
     expect(result.next).toBe(2 * HOUR);
+  });
+
+  it("does not start an occurrence twice when a restart finds its run but the old schedule cursor", async () => {
+    await test(
+      Effect.gen(function* () {
+        const storage = memoryStorage();
+        const fake = yield* fakeThreads(true);
+        const first = yield* engineOn(storage, fake.threads);
+        const automation = yield* first.engine.create(settings(), { who: "person" });
+        yield* TestClock.adjust(HOUR);
+        yield* settle;
+        yield* first.stop;
+        const rows = yield* Store.collection(Engine.Automations).pipe(
+          Effect.provideService(Store.Storage, storage),
+        );
+        yield* rows.put(automation);
+        const second = yield* engineOn(storage, fake.threads);
+        expect(yield* runsOf(second.engine, automation)).toEqual([
+          { status: "succeeded", threadId: "thread-1" },
+        ]);
+        expect((yield* second.engine.get(automation.id)).nextRunAt).toBe(2 * HOUR);
+        yield* second.stop;
+      }),
+    );
+  });
+
+  it("waits through a split, catches up within grace and never lets the former scheduler reclaim a released timer", async () => {
+    await test(
+      Effect.gen(function* () {
+        const pc = memoryStorage();
+        const laptop = memoryStorage();
+        const fake = yield* fakeThreads(true);
+        const owner = yield* engineOn(pc, fake.threads);
+        const replica = yield* engineOn(laptop, fake.threads, 4, noCommands, [], "machine:there");
+        const task = yield* owner.engine.create(settings(), { who: "person" });
+        yield* replica.engine.replaceShared(undefined, task);
+        yield* owner.stop;
+        yield* TestClock.adjust(HOUR + 5 * MINUTE);
+        yield* settle;
+        expect(fake.count()).toBe(0);
+        const resumed = yield* engineOn(pc, fake.threads);
+        expect(fake.count()).toBe(1);
+        const target = yield* replica.engine.get(task.id);
+        const current = yield* resumed.engine.get(task.id);
+        const released = yield* resumed.engine.release(
+          current,
+          "machine:there",
+          target.ticket!,
+          "same",
+        );
+        yield* resumed.stop;
+        const restarted = yield* engineOn(pc, fake.threads);
+        yield* TestClock.adjust(HOUR);
+        yield* settle;
+        expect(fake.count()).toBe(1);
+        const moved = yield* replica.engine.acquire(target, "machine:here", released.released!);
+        yield* settle;
+        expect(fake.count()).toBe(2);
+        expect((yield* restarted.engine.get(task.id)).nextRunAt).toBeNull();
+        expect((yield* replica.engine.get(task.id)).nextRunAt).toBe(3 * HOUR);
+        expect(
+          yield* outcome(replica.engine.acquire(moved, "machine:here", released.released!)),
+        ).not.toEqual("done");
+        yield* replica.stop;
+        yield* restarted.stop;
+      }),
+    );
+  });
+
+  it("returns the same worker receipt after a lost answer and rejects the old ticket after history expires", async () => {
+    await test(
+      Effect.gen(function* () {
+        const fake = yield* fakeThreads(true);
+        const source = yield* engineOn(memoryStorage(), fake.threads);
+        const storage = memoryStorage();
+        const other = yield* engineOn(storage, fake.threads, 4, noCommands, [], "machine:there");
+        const task = yield* source.engine.create(settings({ accessMode: "full-access" }), {
+          who: "person",
+        });
+        yield* other.engine.replaceShared(undefined, task);
+        const copy = yield* other.engine.get(task.id);
+        const work = {
+          id: RunId.make("run-sent"),
+          ticket: copy.ticket!,
+          triggerId: "t1",
+          triggerKind: "schedule",
+          createdAt: HOUR,
+          scheduledFor: HOUR,
+          depth: 0 as const,
+          revision: "same",
+        };
+        yield* other.engine.accept(copy, task.machine, work);
+        yield* settle;
+        yield* other.stop;
+        const second = yield* engineOn(storage, fake.threads, 4, noCommands, [], "machine:there");
+        const current = yield* second.engine.get(task.id);
+        yield* second.engine.accept(current, task.machine, work);
+        const history = yield* Store.collection(Engine.Runs).pipe(
+          Effect.provideService(Store.Storage, storage),
+        );
+        yield* history.delete(work.id);
+        expect(yield* outcome(second.engine.accept(current, task.machine, work))).not.toEqual(
+          "done",
+        );
+        expect(fake.count()).toBe(1);
+        yield* source.stop;
+        yield* second.stop;
+      }),
+    );
   });
 
   it("records one missed run past the grace period and never fires an interval in a burst", async () => {

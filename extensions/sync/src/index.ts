@@ -34,10 +34,19 @@ const AgentPoint = ExtensionPoint.make<{ readonly id: string }, never>("threads/
 const Nothing = Schema.Struct({});
 const Format = Schema.Struct({ format: Schema.Int });
 
+const Partners = Command.make("sync.partners", {
+  title: "Computers sharing schedules",
+  access: "read",
+  expose: [],
+  input: Nothing,
+  output: Schema.Struct({
+    machines: Schema.Array(Schema.Struct({ machine: MachineId, name: Schema.String })),
+  }),
+});
+
 const GetStatus = Command.make("sync.status", {
   title: "Show what syncs",
-  description:
-    "The computers this space syncs its setup with, what changed, what waits for a choice, and what stays here and why.",
+  description: "Lists computers, changes, conflicts and why items stay local.",
   access: "admin",
   expose: ["palette", "cli", "agent"],
   input: Nothing,
@@ -54,8 +63,7 @@ const Changes = Stream.make("sync.changes", {
 
 const GetPreview = Command.make("sync.preview", {
   title: "Compare setups before syncing",
-  description:
-    "What turning on sync with a linked computer would change on each side, without changing anything. `differing` lists what both have with different values.",
+  description: "Previews both sides. `differing` lists shared keys with different values.",
   access: "admin",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({ machine: Schema.String }),
@@ -65,7 +73,7 @@ const GetPreview = Command.make("sync.preview", {
 const Enable = Command.make("sync.enable", {
   title: "Sync setup with a computer",
   description:
-    "Keeps this space's setup the same here and on a computer linked at full access. Where the two differ, `prefer` says whose value wins; the other stays as a choice. Threads, accounts and secrets stay on each computer.",
+    "Requires full access. Both computers can run synced bots and automations, including edits. `prefer` picks a default for conflicts. Threads, accounts and secrets stay local.",
   access: "admin",
   expose: ["palette", "cli"],
   input: Schema.Struct({ machine: Schema.String, prefer: Schema.optional(Side) }),
@@ -74,8 +82,7 @@ const Enable = Command.make("sync.enable", {
 
 const Disable = Command.make("sync.disable", {
   title: "Stop syncing setup with a computer",
-  description:
-    "Everything stays as it is on both. Edits made since are taken up if it is on again.",
+  description: "Keeps both copies. Edits sync when reconnected.",
   access: "admin",
   expose: ["palette", "cli"],
   input: Schema.Struct({ machine: Schema.String }),
@@ -87,8 +94,7 @@ const Disable = Command.make("sync.disable", {
 
 const Choose = Command.make("sync.choose", {
   title: "Choose between synced values",
-  description:
-    "Settles a key both computers changed. `choice` is the id to keep and `over` the ids of the others that were shown. One that arrived since stays a choice.",
+  description: "Keep `choice` over the IDs in `over`. Later edits remain choices.",
   access: "admin",
   expose: ["palette", "cli"],
   input: Schema.Struct({
@@ -101,7 +107,7 @@ const Choose = Command.make("sync.choose", {
 
 const Undo = Command.make("sync.undo", {
   title: "Undo a synced change",
-  description: "Puts the value before a change back, here and on every computer it syncs with.",
+  description: "Restores the previous value on all synced computers.",
   access: "admin",
   expose: ["palette", "cli"],
   input: Schema.Struct({ change: Schema.String }),
@@ -110,8 +116,7 @@ const Undo = Command.make("sync.undo", {
 
 const Separate = Command.make("sync.separate", {
   title: "Keep a synced value separate here",
-  description:
-    "While separate, this computer neither takes nor sends the key, such as settings/user/themes.selected. Turning it off puts the shared value in place.",
+  description: "Stops sending and receiving this key. Rejoining applies the shared value.",
   access: "admin",
   expose: ["palette", "cli"],
   input: Schema.Struct({ key: Schema.String, separate: Schema.Boolean }),
@@ -121,7 +126,7 @@ const Separate = Command.make("sync.separate", {
 const Forget = Command.make("sync.forget", {
   title: "Forget something everywhere",
   description:
-    "Stops offering a project that isn't on this computer, here and on every computer it syncs with. Those that have it keep it. `key` is that of one of sync.status's offers.",
+    "Removes a project offer from all computers. Existing checkouts stay. Use a key from sync.status.",
   access: "admin",
   expose: ["palette", "cli"],
   input: Schema.Struct({ key: Schema.String }),
@@ -133,7 +138,7 @@ const Approvals = Schema.Array(Schema.Struct({ key: Schema.String, hash: Schema.
 const Approve = Command.make("sync.approve", {
   title: "Approve what came from another computer",
   description:
-    "Lets extensions, project scripts and MCP servers that arrived run here. Each is approved by the hash that sync.status lists, so one that changed since asks again. Only a person at this computer approves.",
+    "Only a local person can approve extensions, project scripts and MCP servers. Use exact hashes from sync.status.",
   access: "admin",
   expose: ["palette", "cli"],
   input: Schema.Struct({ approvals: Approvals }),
@@ -143,7 +148,7 @@ const Approve = Command.make("sync.approve", {
 const Code = Command.make("sync.code", {
   title: "Show code that waits for approval",
   description:
-    "What a version of an extension changes, as a patch: with an approval's hash from sync.status, against what is here; with a choice's id, against the one in force.",
+    "Compares an extension with local files by approval hash or with the active version by choice ID.",
   access: "admin",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
@@ -312,6 +317,13 @@ export default Extension.make({
       };
     }).pipe(Effect.mapError(failure));
 
+    yield* Command.handle(Partners, (_, caller) =>
+      caller.extension === "automations" &&
+      caller.origin === undefined &&
+      caller.device === undefined
+        ? Effect.map(peers.all, (machines) => ({ machines })).pipe(Effect.mapError(failure))
+        : refused("Only the scheduler on this computer can look up sync partners."),
+    );
     yield* Command.handle(GetStatus, (_, caller) => Effect.andThen(local(caller), status));
     yield* Stream.handle(Changes, (_, { caller }) =>
       EffectStream.fromEffectDrain(local(caller)).pipe(

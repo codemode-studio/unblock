@@ -309,6 +309,73 @@ fn a_late_history_never_shows_under_another_automation() {
 }
 
 #[test]
+fn scheduling_checks_online_destinations_and_tracks_the_owner_separately_from_the_worker() {
+    let (mut rt, rx) = live_header();
+    let failed = run(
+        "r",
+        json!({"triggerKind":"schedule","status":"failed","machine":"laptop","machineName":"Notebook"}),
+    );
+    let mut task = automation(
+        "task",
+        "Sweep",
+        json!({"machine":"desktop","lastRun":failed}),
+    );
+    let stream = open(&mut rt, &rx, json!([task]));
+    let requests: Vec<_> = rx.try_iter().collect();
+    let asked = |id: &str| requests.iter().find(|r| r["params"]["id"] == id).unwrap();
+    let here = json!({"machine":"desktop","name":"Studio","local":true,"synced":true,"targets":[]});
+    reply(&mut rt, asked("automations.scheduling"), here.clone());
+    reply(&mut rt, asked("automations.runs"), json!({"runs":[failed]}));
+    assert!(shows(&rt, "Scheduled here"));
+    assert!(shows(&rt, "Failed · Notebook"));
+    click(&mut rt, "automation-move");
+    let check = call(&rx, "automations.scheduling");
+    assert_eq!(
+        check["params"]["input"],
+        json!({"automationId":"task","inspect":true})
+    );
+    let mut away = here.clone();
+    away["reason"] = "Notebook is offline.".into();
+    reply(&mut rt, &check, away);
+    assert!(shows(&rt, "Notebook is offline."));
+    click(&mut rt, "automation-move");
+    let mut online = here;
+    online["targets"] =
+        json!([{"machine":"laptop","name":"Alexandria’s MacBook Pro — development and testing"}]);
+    reply(&mut rt, &call(&rx, "automations.scheduling"), online);
+    click(&mut rt, "automation-move-menu-laptop");
+    let moved = call(&rx, "automations.moveSchedule");
+    assert_eq!(
+        moved["params"]["input"],
+        json!({"automationId":"task","machine":"laptop"})
+    );
+    task["machine"] = "laptop".into();
+    deliver(&mut rt, &stream, json!({"_tag":"Put","document":task}));
+    reply(&mut rt, &moved, json!({"automation":task}));
+    let refresh = call(&rx, "automations.scheduling");
+    reply(
+        &mut rt,
+        &refresh,
+        json!({"machine":"laptop","name":"Notebook","local":false,"synced":true,"targets":[]}),
+    );
+    assert!(shows(&rt, "Scheduled by Notebook"));
+    assert!(!element(&rt, "automation-run").focusable);
+    assert!(!element(&rt, "automation-run-again-r").focusable);
+    click(&mut rt, "automation-move");
+    let late = call(&rx, "automations.scheduling");
+    let other = automation("other", "Other", json!({"createdAt": 2}));
+    deliver(&mut rt, &stream, json!({"_tag":"Put","document":other}));
+    click(&mut rt, "other");
+    reply(
+        &mut rt,
+        &late,
+        json!({"machine":"laptop","name":"Notebook","local":false,"synced":true,
+        "targets":[{"machine":"desktop","name":"This computer"}]}),
+    );
+    assert!(rt.find("automation-move-menu-desktop").is_none());
+}
+
+#[test]
 fn a_failed_run_says_why_and_runs_again_as_itself() {
     let (mut rt, rx) = live_header();
     let failed = run(

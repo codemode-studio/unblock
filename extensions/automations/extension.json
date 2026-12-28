@@ -3,6 +3,6 @@
   "name": "Automations",
   "version": "0.1.0",
   "description": "Starts threads on a schedule or an event.",
-  "capabilities": ["commands", "secrets"],
+  "capabilities": ["commands", "links", "secrets"],
   "offers": ["@unblock/extension-automations/trigger"]
 }

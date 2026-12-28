@@ -6,7 +6,7 @@ const {
   triggerSymbol,
   waitingTitle,
 } = require("./automation-triggers");
-const { isRunning } = require("./automation-runs");
+const { isRunning, schedulesHere } = require("./automation-runs");
 const {
   accessLevels,
   anchored,
@@ -669,7 +669,10 @@ module.exports = function createBotInspector({
                     key: "bot-routine-run",
                     symbol: "play",
                     title: "Run now",
-                    disabled: !connected || !!routineActionKey,
+                    disabled:
+                      !connected ||
+                      !schedulesHere(activeRoutineItem, machine) ||
+                      !!routineActionKey,
                     onPress: () => {
                       const id = activeRoutineItem.id;
                       routineMenuId = null;

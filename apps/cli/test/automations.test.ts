@@ -882,7 +882,7 @@ describe("automations", IN_ORDER, () => {
     expect(result.changed).toContain("works at full-access");
     expect(result.removed).toContain("works at full-access");
     expect(result.removedOwn).toContain("needs the auto level");
-    expect(result.elsewhere).toContain("not built yet");
+    expect(result.elsewhere).toContain("automations.moveSchedule");
     expect(result.createdBy).toEqual({ who: "agent", thread: "thread-parent" });
     expect(result.rewritten).toEqual([
       { who: "person" },

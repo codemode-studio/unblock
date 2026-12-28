@@ -20,7 +20,13 @@ const {
   until,
   waitingTitle,
 } = require("./automation-triggers");
-const { createRunHistory, historyChanged, isRunning, stateOf } = require("./automation-runs");
+const {
+  createRunHistory,
+  createScheduling,
+  historyChanged,
+  isRunning,
+  stateOf,
+} = require("./automation-runs");
 const createAgentRequest = require("./ask-agent");
 const { categories, templates } = require("./automation-templates");
 const {
@@ -162,6 +168,7 @@ module.exports = function createPage({
   let revision = 0;
 
   const kinds = createTriggerKinds(invoke);
+  const scheduling = createScheduling({ prefix: "automation", invoke, ctx });
   const history = createRunHistory({
     prefix: "automation",
     invoke,
@@ -265,6 +272,7 @@ module.exports = function createPage({
     if (area === "workflows") workflowsTab().follow();
     else readWorkflows();
     if (opened) readForDetail();
+    scheduling.follow(automations.get(selectedId));
     if (selectedId) history.follow(selectedId);
   }
 
@@ -303,6 +311,7 @@ module.exports = function createPage({
   }
 
   function hide() {
+    scheduling.follow(null);
     closeMenus();
     removing = null;
     if (stream) unsubscribe(stream);
@@ -314,6 +323,7 @@ module.exports = function createPage({
   }
 
   function disconnect() {
+    scheduling.follow(null);
     stream = botsKey = providersKey = machineKey = null;
     kinds.disconnect();
     history.disconnect();
@@ -367,8 +377,9 @@ module.exports = function createPage({
       open.triggers.set(automation.triggers);
     }
     if (open && before?.prompt !== automation.prompt) open.version = ++formVersion;
-    if (automation.id === selectedId && historyChanged(before, automation)) {
-      history.follow(automation.id);
+    if (automation.id === selectedId) {
+      scheduling.follow(automation);
+      if (historyChanged(before, automation)) history.follow(automation.id);
     }
   }
 
@@ -424,6 +435,7 @@ module.exports = function createPage({
       const left = forms.get(selectedId);
       if (left && !dirty(left) && !left.saving) forms.delete(selectedId);
       selectedId = id;
+      scheduling.follow(automations.get(id));
       tab = automations.get(id)?.lastRun?.status === "failed" ? "runs" : "settings";
       if (ctx.connected) history.follow(id);
     }
@@ -685,7 +697,13 @@ module.exports = function createPage({
       }
       return true;
     }
-    if (kinds.receive(frame) || history.receive(frame) || agent.receive(frame)) return true;
+    if (
+      kinds.receive(frame) ||
+      history.receive(frame) ||
+      scheduling.receive(frame) ||
+      agent.receive(frame)
+    )
+      return true;
     if (listed.key && frame.id === listed.key) {
       listed.key = null;
       if (listed.stale) readWorkflows();
@@ -915,6 +933,7 @@ module.exports = function createPage({
     access,
     opened: menuName,
     openMenu: open,
+    showMachine = true,
   }) {
     const project = projectOf(projectId);
     const toggle = (name) => () => open(menuName === name ? null : name);
@@ -991,7 +1010,7 @@ module.exports = function createPage({
             onSelect: access.onChange,
           })
         : null,
-      machine?.name
+      showMachine && machine?.name
         ? row({ align: "center", gap: 6, px: 4, minW: 0 }, [
             icon("machines", "icon-weak", 14),
             label(machine.name, "control", { truncate: true }),
@@ -1004,6 +1023,7 @@ module.exports = function createPage({
     workControls({
       prefix: "automation",
       busy,
+      showMachine: !entry.id || !scheduling.shared(),
       projectId: values.projectId,
       onProject: (id) => {
         const before = repositoryOn(values.projectId);
@@ -1259,8 +1279,9 @@ module.exports = function createPage({
           key: "automation-run",
           title: "Run now",
           symbol: "play",
-          tooltip: false,
-          disabled: !ctx.connected || !!starting || isRunning(automation),
+          tooltip: scheduling.hint(),
+          disabled:
+            !ctx.connected || !scheduling.local(automation) || !!starting || isRunning(automation),
           onPress: () => runNow(automation),
         }),
         iconButton({
@@ -1313,11 +1334,14 @@ module.exports = function createPage({
           scrollY: true,
         },
         [
+          scheduling.render(busy),
           ...(tab === "runs"
             ? [
                 history.render({
                   now: Date.now(),
                   connected: ctx.connected,
+                  canRun: scheduling.local(automation),
+                  hint: scheduling.hint(),
                   kinds,
                   waiting: waitingTitle(automation),
                   memo: chrome.memo,
@@ -1336,6 +1360,7 @@ module.exports = function createPage({
           })
         : null,
       options(automation),
+      scheduling.menu(),
     ]);
   }
 

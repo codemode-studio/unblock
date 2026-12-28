@@ -4,6 +4,7 @@ const { ago } = require("./time");
 const createAgentRequest = require("./ask-agent");
 const createRun = require("./workflow-run");
 const createTemplates = require("./workflow-templates");
+const { createScheduling } = require("./automation-runs");
 const {
   choiceRow,
   createTriggerEditor,
@@ -247,6 +248,7 @@ module.exports = function createWorkflows({
 
   function hide() {
     closeMenus();
+    for (const each of form?.editors ?? []) each.scheduling.follow(null);
     if (stream) unsubscribe(stream);
     stream = null;
     opened = false;
@@ -262,7 +264,10 @@ module.exports = function createWorkflows({
     starting = null;
     saves.clear();
     if (form?.saving) form = null;
-    for (const each of form?.editors ?? []) each.editor.disconnect();
+    for (const each of form?.editors ?? []) {
+      each.editor.disconnect();
+      each.scheduling.follow(null);
+    }
     run.disconnect();
     agent.disconnect();
     templates.disconnect();
@@ -388,9 +393,14 @@ module.exports = function createWorkflows({
       error: null,
     };
     next.editors = (automated.length ? automated : [null]).map((automation, index) => {
-      const entry = { automation, editor: null };
+      const prefix = "workflow" + (index ? "-" + index : "");
+      const entry = {
+        automation,
+        editor: null,
+        scheduling: createScheduling({ prefix, invoke, ctx }),
+      };
       entry.editor = createTriggerEditor({
-        prefix: "workflow" + (index ? "-" + index : ""),
+        prefix,
         invoke,
         kinds,
         name: nameProject,
@@ -636,7 +646,12 @@ module.exports = function createWorkflows({
       saved(frame);
       return true;
     }
-    if (form?.editors.some(({ editor }) => editor.receive(frame))) return true;
+    if (
+      form?.editors.some(
+        ({ editor, scheduling }) => editor.receive(frame) || scheduling.receive(frame),
+      )
+    )
+      return true;
     if (templates.receive(frame)) return true;
     return run.receive(frame) || agent.receive(frame);
   }
@@ -872,14 +887,16 @@ module.exports = function createWorkflows({
     return [
       group(
         "When",
-        editors.flatMap(({ automation, editor }, index) => {
+        editors.flatMap(({ automation, editor, scheduling }, index) => {
+          const starter = live.get(automation?.id);
+          scheduling.follow(starter);
+          const owner = scheduling.render(disabled);
           const rows = editor.rows({
             disabled,
             now,
-            nextRuns: live.get(automation?.id)?.enabled
-              ? live.get(automation.id).nextRuns
-              : undefined,
+            nextRuns: starter?.enabled ? starter.nextRuns : undefined,
           });
+          if (owner) rows.unshift(box({ w: "full", px: 12, py: 6 }, [owner]));
           return index === editors.length - 1 ? rows : rows.slice(0, -1);
         }),
         { key: "workflow-when" },
@@ -916,7 +933,7 @@ module.exports = function createWorkflows({
           )
         : null,
       changeBox(definition),
-      ...editors.flatMap(({ editor }) => editor.overlay()),
+      ...editors.flatMap(({ editor, scheduling }) => editor.overlay().concat(scheduling.menu())),
       openMenu === "limit"
         ? limitMenu({
             key: "workflow-limit-menu",

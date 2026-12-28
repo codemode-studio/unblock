@@ -490,6 +490,17 @@ fn what_starts_a_workflow_is_edited_there_and_left_out_of_the_tasks() {
     );
     assert!(page.shows("Mondays at 8:00 · Project"));
     assert!(page.shows("Started by you · Project"));
+    let asked = page.call("automations.scheduling");
+    assert_eq!(
+        asked["params"]["input"],
+        json!({"automationId":"automation-w"})
+    );
+    page.answer(
+        &asked,
+        json!({"machine":"desktop","name":"Studio","local":false,"synced":true,"targets":[]}),
+    );
+    assert!(page.shows("Scheduled by Studio"));
+    assert!(page.rt.find("workflow-move").is_some());
     page.click("workflow-switch-ship");
     assert_eq!(
         page.call("automations.setEnabled")["params"]["input"],

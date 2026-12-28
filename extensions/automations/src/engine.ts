@@ -11,6 +11,8 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import {
   type Action,
+  type Assignment,
+  type Handoff,
   actionBy,
   Automation,
   AutomationId,
@@ -35,6 +37,15 @@ import {
 import * as Trigger from "./trigger.ts";
 
 export const Automations = Collection.make("automations", { schema: Automation, key: "id" });
+const RemovedSchedules = Collection.make("removedSchedules", {
+  key: "id",
+  schema: Schema.Struct({
+    id: AutomationId,
+    origin: Schema.String,
+    machine: Schema.String,
+    generation: Schema.Int,
+  }),
+});
 export const ThreadDepths = Collection.make("threads", { schema: ThreadDepth, key: "threadId" });
 export const RunDepths = Collection.make("runDepths", { schema: RunDepth, key: "runId" });
 export const StartTimes = Collection.make("starts", { schema: Starts, key: "automationId" });
@@ -130,6 +141,7 @@ export interface Settings {
 interface ByHand {
   readonly level?: AccessLevel;
   readonly evenIfOff?: boolean;
+  readonly stayLocal?: boolean;
 }
 
 const MAX_SLEEP_MS = 86_400_000;
@@ -253,16 +265,37 @@ const promptFor = (automation: Automation, run: Run) =>
 const failedWith = (error: string) => ({ status: "failed" as const, error });
 
 /** The command's input, with what the trigger reported in the field the action names. */
-const commandInput = (action: Extract<Action, { kind: "command" }>, run: Run) =>
-  action.dataField === undefined || run.data === undefined
-    ? action.input
-    : { ...action.input, [action.dataField]: run.data };
+const commandInput = (action: Extract<Action, { kind: "command" }>, run: Run) => {
+  const input =
+    action.dataField === undefined || run.data === undefined
+      ? action.input
+      : { ...action.input, [action.dataField]: run.data };
+  return action.command === "bots.send" && input.messageId === undefined
+    ? { ...input, messageId: `automation.${run.id}` }
+    : input;
+};
 
 const decodeTrigger = Schema.decodeUnknownEffect(StoredTrigger);
 
 const newRunId = () => RunId.make(`run-${crypto.randomUUID()}`);
 
+type Outcome = Pick<Run, "status" | "error">;
+export interface Dispatch {
+  readonly assign: (
+    automation: Automation,
+    run: Run,
+    pin: (machine: string, name: string) => Effect.Effect<void, RunFailed>,
+  ) => Effect.Effect<Outcome | undefined, RunFailed>;
+  readonly follow: (
+    machine: string,
+    automationId: AutomationId,
+    runId: RunId,
+  ) => Effect.Effect<Outcome, RunFailed>;
+}
+
 export const make = Effect.fnUntraced(function* (options: {
+  readonly machine?: string;
+  readonly dispatch?: Dispatch;
   readonly threads: Threads;
   readonly commands: Commands;
   readonly kinds: Effect.Effect<ReadonlyArray<Kind>>;
@@ -281,6 +314,7 @@ export const make = Effect.fnUntraced(function* (options: {
   ) => Effect.Effect<void, Refused>;
 }) {
   const automations = yield* Store.collection(Automations);
+  const removedSchedules = yield* Store.collection(RemovedSchedules);
   const runs = yield* Store.collection(Runs);
   const threadDepths = yield* Store.collection(ThreadDepths);
   const runDepths = yield* Store.collection(RunDepths);
@@ -299,13 +333,16 @@ export const make = Effect.fnUntraced(function* (options: {
   const kindOf = (kind: string) =>
     Effect.map(options.kinds, (all) => all.find((each) => each.descriptor.kind === kind));
 
+  const owns = (automation: Automation) =>
+    options.machine === undefined || automation.machine === options.machine;
+
   const putRun = (run: Run) => Effect.orDie(runs.put(run));
 
   const refreshArmed = Effect.suspend(() =>
     SubscriptionRef.set(
       armed,
       [...cache.values()].flatMap((automation) =>
-        automation.enabled
+        automation.enabled && owns(automation)
           ? automation.triggers.map((trigger) => ({
               automationId: automation.id,
               projectId: automation.projectId,
@@ -328,7 +365,7 @@ export const make = Effect.fnUntraced(function* (options: {
     if (timer !== undefined) yield* Fiber.interrupt(timer);
     let earliest = Number.POSITIVE_INFINITY;
     for (const automation of cache.values()) {
-      if (automation.enabled && automation.nextRunAt !== null) {
+      if (owns(automation) && automation.enabled && automation.nextRunAt !== null) {
         earliest = Math.min(earliest, automation.nextRunAt);
       }
     }
@@ -360,7 +397,7 @@ export const make = Effect.fnUntraced(function* (options: {
     kept: (triggerId: string) => number | undefined,
   ) =>
     Effect.gen(function* () {
-      if (!automation.enabled) return { ...automation, nextRuns: {} };
+      if (!automation.enabled || !owns(automation)) return { ...automation, nextRuns: {} };
       const nextRuns: Record<string, number> = {};
       for (const trigger of automation.triggers) {
         const kind = yield* kindOf(trigger.kind);
@@ -561,7 +598,7 @@ export const make = Effect.fnUntraced(function* (options: {
           );
   });
 
-  const execute = (runId: RunId) =>
+  const execute = (runId: RunId, accepted?: Automation) =>
     Effect.gen(function* () {
       const started = yield* lock.withPermit(
         Effect.gen(function* () {
@@ -569,7 +606,10 @@ export const make = Effect.fnUntraced(function* (options: {
           if (current._tag === "None") return undefined;
           const automation = cache.get(current.value.automationId);
           if (automation === undefined) return undefined;
-          const refused = refusedNow(automation, current.value);
+          const refused =
+            accepted !== undefined && accepted !== automation
+              ? "The automation changed after this computer accepted the run."
+              : refusedNow(automation, current.value);
           if (refused !== undefined) {
             const now = yield* Clock.currentTimeMillis;
             yield* record({
@@ -593,11 +633,38 @@ export const make = Effect.fnUntraced(function* (options: {
             yield* countStart(automation.id, run.startedAt ?? 0);
             yield* showWaiting;
           }
-          return { automation, run };
+          return { automation: cache.get(automation.id) ?? automation, run };
         }),
       );
       if (started === undefined) return;
       const { automation, run } = started;
+      if (options.dispatch !== undefined && owns(automation) && run.threadId === null) {
+        const pin = (machine: string, name: string) =>
+          lock.withPermit(
+            Effect.gen(function* () {
+              if (cache.get(automation.id) !== automation)
+                return yield* new RunFailed({
+                  message: "The automation changed before it could be sent.",
+                });
+              yield* record({ ...run, machine, machineName: name });
+            }),
+          );
+        const remote =
+          run.machine !== undefined
+            ? options.dispatch.follow(run.machine, automation.id, run.id)
+            : options.dispatch.assign(automation, run, pin);
+        const result = yield* remote.pipe(
+          Effect.catch((error) => Effect.succeed(failedWith(error.message))),
+        );
+        if (result !== undefined) {
+          const status = result.status;
+          yield* finishRun(runId, {
+            status: status === "succeeded" || status === "waiting" ? status : "failed",
+            error: result.error,
+          });
+          return;
+        }
+      }
       const action = automation.action;
       const outcome =
         run.threadId === null && action?.kind === "command"
@@ -633,9 +700,9 @@ export const make = Effect.fnUntraced(function* (options: {
   };
 
   /** Starts `run`'s work. Holds the lock, so the work begins only once the caller lets go. */
-  const launch = (run: Run) =>
+  const launch = (run: Run, accepted?: Automation) =>
     Effect.gen(function* () {
-      const fiber = yield* execute(run.id).pipe(
+      const fiber = yield* execute(run.id, accepted).pipe(
         Effect.ensuring(
           Effect.suspend(() => {
             if (active.get(run.automationId) === fiber) {
@@ -755,8 +822,11 @@ export const make = Effect.fnUntraced(function* (options: {
 
   /** Whether the automation already has a run for this event of this trigger. */
   const alreadyRan = (automation: Automation, triggerId: string, eventKey: string) =>
-    Effect.map(Effect.orDie(runs.query({ automationId: automation.id })), (all) =>
-      all.some((run) => run.triggerId === triggerId && run.eventKey === eventKey),
+    Effect.map(
+      Effect.orDie(runs.query({ automationId: automation.id })),
+      (all) =>
+        automation.previousEvents?.includes(JSON.stringify([triggerId, eventKey])) === true ||
+        all.some((run) => run.triggerId === triggerId && run.eventKey === eventKey),
     );
 
   /**
@@ -770,6 +840,7 @@ export const make = Effect.fnUntraced(function* (options: {
       readonly scheduledFor?: number | undefined;
       readonly retryOf?: RunId | undefined;
       readonly fromEvent?: true;
+      readonly stayLocal?: boolean | undefined;
     } & Pick<
       Trigger.Firing,
       "eventKey" | "cause" | "each" | "missedAt" | "data" | "level" | "trace"
@@ -805,6 +876,7 @@ export const make = Effect.fnUntraced(function* (options: {
         threadId: null,
         error: missed ? MISSED : skipped ? BUSY : null,
         eventKey: firing.eventKey ?? null,
+        ...(firing.stayLocal ? { stayLocal: true } : {}),
         ...(firing.cause === undefined ? {} : { cause: firing.cause }),
         ...(firing.fromEvent === undefined ? {} : { fromEvent: true }),
         ...(firing.trace === undefined || over || !traceable ? {} : { trace: firing.trace }),
@@ -829,7 +901,7 @@ export const make = Effect.fnUntraced(function* (options: {
   const dueNow = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     for (const automation of cache.values()) {
-      if (!automation.enabled) continue;
+      if (!owns(automation) || !automation.enabled) continue;
       const nextRuns = { ...automation.nextRuns };
       let changed = false;
       for (const [triggerId, due] of Object.entries(automation.nextRuns)) {
@@ -845,7 +917,13 @@ export const make = Effect.fnUntraced(function* (options: {
         const grace = automation.missedGraceMinutes * 60_000;
         const latest = now - due <= grace ? due : yield* nextAfter(trigger, now - grace - 1);
         const slot = latest !== null && latest <= now ? latest : null;
-        if (slot === null) {
+        const recorded = (yield* Effect.orDie(runs.query({ automationId: automation.id }))).some(
+          (run) =>
+            run.triggerId === triggerId &&
+            run.scheduledFor === (slot ?? due) &&
+            run.retryOf === undefined,
+        );
+        if (!recorded && slot === null) {
           yield* record({
             id: newRunId(),
             automationId: automation.id,
@@ -861,7 +939,7 @@ export const make = Effect.fnUntraced(function* (options: {
             eventKey: null,
             depth: 0,
           });
-        } else {
+        } else if (!recorded && slot !== null) {
           yield* fireLocked(cache.get(automation.id) ?? automation, trigger, {
             scheduledFor: slot,
           });
@@ -889,6 +967,10 @@ export const make = Effect.fnUntraced(function* (options: {
         const refused = owner === undefined ? undefined : refusedNow(owner, run);
         if (owner === undefined) {
           yield* Effect.orDie(runs.delete(run.id));
+        } else if (run.machine !== undefined && run.machine !== options.machine && owns(owner)) {
+          yield* launch(run);
+        } else if (!owns(owner) && run.machine !== options.machine) {
+          yield* record({ ...run, status: "skipped", finishedAt: now, error: WITHDRAWN });
         } else if (run.command !== undefined) {
           yield* record({ ...run, status: "failed", finishedAt: now, error: COMMAND_STOPPED });
         } else if (run.threadId === null) {
@@ -905,8 +987,13 @@ export const make = Effect.fnUntraced(function* (options: {
         const refused = owner === undefined ? undefined : refusedNow(owner, run);
         if (owner === undefined) {
           yield* Effect.orDie(runs.delete(run.id));
-        } else if (refused !== undefined) {
-          yield* record({ ...run, status: "skipped", finishedAt: now, error: refused });
+        } else if (refused !== undefined || !owns(owner)) {
+          yield* record({
+            ...run,
+            status: "skipped",
+            finishedAt: now,
+            error: refused ?? WITHDRAWN,
+          });
         } else {
           yield* queue(run);
         }
@@ -952,7 +1039,13 @@ export const make = Effect.fnUntraced(function* (options: {
       Effect.gen(function* () {
         const automation = cache.get(firing.automationId);
         const trigger = automation?.triggers.find((each) => each.id === firing.triggerId);
-        if (automation === undefined || trigger === undefined || !automation.enabled) return;
+        if (
+          automation === undefined ||
+          trigger === undefined ||
+          !automation.enabled ||
+          !owns(automation)
+        )
+          return;
         if (firing.expectedTrigger !== undefined && !sameJson(trigger, firing.expectedTrigger)) {
           return;
         }
@@ -1001,7 +1094,7 @@ export const make = Effect.fnUntraced(function* (options: {
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         for (const automation of cache.values()) {
-          if (!automation.enabled) continue;
+          if (!owns(automation) || !automation.enabled) continue;
           const nextRuns = { ...automation.nextRuns };
           for (const trigger of automation.triggers) {
             if (trigger.id in nextRuns) continue;
@@ -1116,16 +1209,274 @@ export const make = Effect.fnUntraced(function* (options: {
 
   const foundToRun = (id: string, by: ByHand) =>
     Effect.flatMap(foundWithin(id, by.level), (automation) =>
-      automation.enabled || by.evenIfOff === true
-        ? Effect.succeed(automation)
-        : Effect.fail(
+      !owns(automation)
+        ? Effect.fail(
             new Refused({
-              message: `Automation ${id} is turned off. A person can run it by hand to try it, or turn it on with automations.update.`,
+              message: "Run this on the computer that schedules it, or move the schedule first.",
             }),
-          ),
+          )
+        : automation.enabled || by.evenIfOff === true
+          ? Effect.succeed(automation)
+          : Effect.fail(
+              new Refused({
+                message: `Automation ${id} is turned off. A person can run it by hand to try it, or turn it on with automations.update.`,
+              }),
+            ),
     );
 
+  const applyUpdate = Effect.fnUntraced(function* (
+    before: Automation,
+    after: Automation,
+    now: number,
+  ) {
+    const { id, triggers } = after;
+    const addedTriggers = after.triggers.filter(
+      (trigger) =>
+        !before.triggers.some((each) => each.id === trigger.id && each.kind === trigger.kind),
+    );
+    const removedTriggers = before.triggers.filter(
+      (trigger) =>
+        !after.triggers.some((each) => each.id === trigger.id && each.kind === trigger.kind),
+    );
+    if (addedTriggers.length > 0 && options.beforeTriggersAdded !== undefined) {
+      yield* options.beforeTriggersAdded(before.id, addedTriggers);
+    }
+    const keep = (triggerId: string) =>
+      before.enabled &&
+      triggers.find((each) => each.id === triggerId) ===
+        before.triggers.find((each) => each.id === triggerId)
+        ? before.nextRuns[triggerId]
+        : undefined;
+    const saved = yield* save(yield* scheduleFrom(after, now, keep));
+    for (let i = waiting.length - 1; i >= 0; i--) {
+      const pendingRun = waiting[i]!;
+      if (pendingRun.automationId !== id) continue;
+      const error = calledOff(saved, pendingRun);
+      if (error === undefined) continue;
+      waiting.splice(i, 1);
+      yield* record({ ...pendingRun, status: "skipped", finishedAt: now, error });
+    }
+    yield* drain;
+    if (removedTriggers.length > 0 && options.afterTriggersRemoved !== undefined) {
+      yield* options.afterTriggersRemoved(before.id, removedTriggers);
+    }
+    return cache.get(id) ?? saved;
+  });
+  const erase = Effect.fnUntraced(function* (before: Automation) {
+    const { id } = before;
+    const running = active.get(id);
+    if (running !== undefined) yield* Fiber.interrupt(running);
+    for (const run of yield* Effect.orDie(runs.query({ automationId: id }))) {
+      yield* Effect.orDie(runs.delete(run.id));
+    }
+    yield* Effect.orDie(
+      removedSchedules.put({
+        id,
+        origin: before.originMachine ?? before.machine,
+        machine: before.machine,
+        generation: before.generation ?? 0,
+      }),
+    );
+    yield* Effect.orDie(automations.delete(id));
+    yield* Effect.orDie(startTimes.delete(id));
+    eventStarts.delete(id);
+    cache.delete(id);
+    for (let i = waiting.length - 1; i >= 0; i--) {
+      if (waiting[i]!.automationId === id) waiting.splice(i, 1);
+    }
+    yield* refreshArmed;
+    if (before.triggers.length > 0 && options.afterTriggersRemoved !== undefined) {
+      yield* options.afterTriggersRemoved(id, before.triggers);
+    }
+  });
+  const idle = (expected: Automation) => {
+    if (cache.get(expected.id) !== expected || active.has(expected.id) || inLine(expected.id) > 0) {
+      return Effect.fail(
+        new Refused({
+          message:
+            "This automation changed or has work in progress. Wait for it to finish and try again.",
+        }),
+      );
+    }
+    return Effect.void;
+  };
+
   return {
+    replaceShared: Effect.fnUntraced(function* (
+      expected: Automation | undefined,
+      value: Automation | undefined,
+    ) {
+      const checked =
+        value === undefined ? [] : yield* checkTriggers(value.triggers, expected?.triggers ?? []);
+      if (value !== undefined && !sameJson(checked, value.triggers))
+        return yield* new Refused({
+          message: "The schedule’s triggers differ between computers.",
+        });
+      return yield* changed(
+        Effect.gen(function* () {
+          const id = expected?.id ?? value?.id;
+          if (id === undefined || !sameJson(cache.get(id), expected)) return "changed" as const;
+          if (value === undefined) {
+            if (expected !== undefined) yield* erase(expected);
+          } else if (expected === undefined) {
+            const removed = yield* Effect.orDie(removedSchedules.get(id));
+            const prior = removed._tag === "Some" ? removed.value : undefined;
+            if (prior ? prior.origin !== (value.originMachine ?? value.machine) : owns(value))
+              return yield* new Refused({
+                message: "Only an online handoff can make this computer the scheduler.",
+              });
+            if (cache.size >= MAX_AUTOMATIONS)
+              return yield* new Refused({ message: "Remove an automation before adding another." });
+            const restored = {
+              ...value,
+              triggers: checked,
+              machine: prior?.machine ?? value.machine,
+              generation: prior?.generation,
+            };
+            yield* save(
+              owns(restored)
+                ? yield* scheduleFrom(restored, yield* Clock.currentTimeMillis, () => undefined)
+                : { ...restored, nextRuns: {}, ticket: crypto.randomUUID() },
+            );
+            if (prior) yield* Effect.orDie(removedSchedules.delete(id));
+          } else {
+            const moved =
+              value.threadMode !== expected.threadMode || value.projectId !== expected.projectId;
+            const after: Automation = {
+              ...value,
+              triggers: checked,
+              machine: expected.machine,
+              originMachine: expected.originMachine,
+              generation: expected.generation,
+              released: expected.released,
+              ticket: expected.ticket,
+              previousEvents: expected.previousEvents,
+              threadId: moved ? null : expected.threadId,
+              lastRun: expected.lastRun,
+              nextRuns: expected.nextRuns,
+            };
+            yield* applyUpdate(expected, after, yield* Clock.currentTimeMillis);
+          }
+          return "saved" as const;
+        }),
+      );
+    }),
+    release: (expected: Automation, machine: string, ticket: string, revision: string) =>
+      changed(
+        Effect.gen(function* () {
+          yield* idle(expected);
+          if (!owns(expected) || machine === options.machine)
+            return yield* new Refused({
+              message: "Only the current scheduler can transfer this schedule.",
+            });
+          const now = yield* Clock.currentTimeMillis;
+          const recent = yield* Effect.orDie(runs.query({ automationId: expected.id }));
+          const events = [
+            ...new Set([
+              ...(expected.previousEvents ?? []),
+              ...recent.flatMap((run) =>
+                run.eventKey === null ? [] : [JSON.stringify([run.triggerId, run.eventKey])],
+              ),
+            ]),
+          ].slice(-RUNS_KEPT);
+          const released: Handoff = {
+            ticket,
+            revision,
+            generation: (expected.generation ?? 0) + 1,
+            nextRuns: expected.nextRuns,
+            starts: inTheHour(expected.id, now),
+            events,
+          };
+          return yield* save({
+            ...expected,
+            machine,
+            originMachine: expected.originMachine ?? expected.machine,
+            generation: released.generation,
+            ticket: crypto.randomUUID(),
+            released,
+            nextRuns: {},
+          });
+        }),
+      ),
+    acquire: (expected: Automation, source: string, handoff: Handoff) =>
+      changed(
+        Effect.gen(function* () {
+          yield* idle(expected);
+          if (
+            options.machine === undefined ||
+            owns(expected) ||
+            source !== expected.machine ||
+            expected.ticket !== handoff.ticket ||
+            handoff.generation <= (expected.generation ?? 0)
+          ) {
+            return yield* new Refused({
+              message:
+                "This handoff no longer matches the schedule. Read its current owner and try again.",
+            });
+          }
+          yield* Effect.orDie(startTimes.put({ automationId: expected.id, times: handoff.starts }));
+          eventStarts.set(expected.id, handoff.starts);
+          const { released: _released, ticket: _ticket, ...rest } = expected;
+          return yield* save({
+            ...rest,
+            machine: options.machine,
+            originMachine: expected.originMachine ?? expected.machine,
+            generation: handoff.generation,
+            nextRuns: handoff.nextRuns,
+            previousEvents: handoff.events,
+          });
+        }),
+      ),
+    available: (id: AutomationId) =>
+      Effect.map(
+        options.maxRunning,
+        (limit) => !active.has(id) && inLine(id) === 0 && active.size < limit,
+      ),
+    accept: (expected: Automation, source: string, work: Assignment) =>
+      lock.withPermit(
+        Effect.gen(function* () {
+          const prior = yield* Effect.orDie(runs.get(work.id));
+          if (
+            prior._tag === "Some" &&
+            prior.value.automationId === expected.id &&
+            prior.value.machine === options.machine
+          )
+            return;
+          yield* idle(expected);
+          if (
+            owns(expected) ||
+            expected.machine !== source ||
+            expected.ticket !== work.ticket ||
+            !expected.enabled ||
+            active.size >= (yield* options.maxRunning)
+          ) {
+            return yield* new Refused({
+              message: "This computer cannot take the run. Check the schedule and available slots.",
+            });
+          }
+          const run: Run = {
+            id: work.id,
+            automationId: expected.id,
+            triggerId: work.triggerId,
+            triggerKind: work.triggerKind,
+            scheduledFor: work.scheduledFor,
+            createdAt: work.createdAt,
+            depth: work.depth,
+            machine: options.machine,
+            machineName: "This computer",
+            status: "running",
+            startedAt: yield* Clock.currentTimeMillis,
+            finishedAt: null,
+            error: null,
+            threadId: null,
+            eventKey: null,
+            ...(expected.action?.kind === "command" ? { command: expected.action.command } : {}),
+          };
+          yield* save({ ...expected, ticket: crypto.randomUUID() });
+          yield* record(run);
+          yield* launch(run, cache.get(expected.id));
+        }),
+      ),
     start,
     fire,
     list: Effect.sync(() => [...cache.values()].toSorted((a, b) => a.createdAt - b.createdAt)),
@@ -1201,37 +1552,7 @@ export const make = Effect.fnUntraced(function* (options: {
                 : actionBy(before),
             updatedAt: now,
           };
-          const addedTriggers = after.triggers.filter(
-            (trigger) =>
-              !before.triggers.some((each) => each.id === trigger.id && each.kind === trigger.kind),
-          );
-          const removedTriggers = before.triggers.filter(
-            (trigger) =>
-              !after.triggers.some((each) => each.id === trigger.id && each.kind === trigger.kind),
-          );
-          if (addedTriggers.length > 0 && options.beforeTriggersAdded !== undefined) {
-            yield* options.beforeTriggersAdded(before.id, addedTriggers);
-          }
-          const keep = (triggerId: string) =>
-            before.enabled &&
-            triggers.find((each) => each.id === triggerId) ===
-              before.triggers.find((each) => each.id === triggerId)
-              ? before.nextRuns[triggerId]
-              : undefined;
-          const saved = yield* save(yield* scheduleFrom(after, now, keep));
-          for (let i = waiting.length - 1; i >= 0; i--) {
-            const pendingRun = waiting[i]!;
-            if (pendingRun.automationId !== id) continue;
-            const error = calledOff(saved, pendingRun);
-            if (error === undefined) continue;
-            waiting.splice(i, 1);
-            yield* record({ ...pendingRun, status: "skipped", finishedAt: now, error });
-          }
-          yield* drain;
-          if (removedTriggers.length > 0 && options.afterTriggersRemoved !== undefined) {
-            yield* options.afterTriggersRemoved(before.id, removedTriggers);
-          }
-          return cache.get(id) ?? saved;
+          return yield* applyUpdate(before, after, now);
         }),
       );
     }),
@@ -1240,22 +1561,7 @@ export const make = Effect.fnUntraced(function* (options: {
       changed(
         Effect.gen(function* () {
           const before = yield* foundWithin(id, level);
-          const running = active.get(id);
-          if (running !== undefined) yield* Fiber.interrupt(running);
-          for (const run of yield* Effect.orDie(runs.query({ automationId: id }))) {
-            yield* Effect.orDie(runs.delete(run.id));
-          }
-          yield* Effect.orDie(automations.delete(id));
-          yield* Effect.orDie(startTimes.delete(id));
-          eventStarts.delete(id);
-          cache.delete(id);
-          for (let i = waiting.length - 1; i >= 0; i--) {
-            if (waiting[i]!.automationId === id) waiting.splice(i, 1);
-          }
-          yield* refreshArmed;
-          if (before.triggers.length > 0 && options.afterTriggersRemoved !== undefined) {
-            yield* options.afterTriggersRemoved(id, before.triggers);
-          }
+          yield* erase(before);
         }),
       ),
     /**
@@ -1270,7 +1576,10 @@ export const make = Effect.fnUntraced(function* (options: {
             id: "manual",
             kind: "manual",
           };
-          return yield* fireLocked(automation, trigger, { level: by.level });
+          return yield* fireLocked(automation, trigger, {
+            level: by.level,
+            stayLocal: by.stayLocal,
+          });
         }),
       ),
     /**
@@ -1298,6 +1607,7 @@ export const make = Effect.fnUntraced(function* (options: {
             {
               data: before.data,
               level: by.level,
+              stayLocal: by.stayLocal,
               retryOf: before.id,
               ...(before.eventKey === null ? {} : { eventKey: before.eventKey }),
               ...(before.cause === undefined ? {} : { cause: before.cause }),

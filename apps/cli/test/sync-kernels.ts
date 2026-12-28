@@ -3,7 +3,7 @@ import type { Caller } from "@unblock/contracts/caller";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { afterEach } from "vite-plus/test";
+import { afterEach, expect } from "vite-plus/test";
 
 import type { Status } from "../../../extensions/sync/src/model.ts";
 import { invoke, type ScriptedKernel, start } from "./scripted-kernel.ts";
@@ -83,6 +83,27 @@ export const arrived = (id: string, value: unknown) => (now: Status) =>
       change.undoable &&
       JSON.stringify(change.after) === JSON.stringify(value),
   );
+export const applied = async (
+  kernel: ScriptedKernel,
+  key: string,
+  fields: Record<string, unknown> = {},
+) => {
+  const expected = expect.objectContaining(fields);
+  const now = await until(
+    kernel,
+    ({ held, changes }) =>
+      held.some((item) => item.key === key && item.approval) ||
+      changes.some(
+        (item) =>
+          item.key === key &&
+          item.undoable &&
+          item.after !== undefined &&
+          expected.asymmetricMatch(item.after),
+      ),
+  );
+  expect(now.held.find((item) => item.key === key)?.approval).toBeUndefined();
+};
+
 export const isOn = (now: Status) => now.machines[0]?.state === "on";
 
 /** A PC that holds a full-access link to a Mac, with sync on. */
