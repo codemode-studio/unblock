@@ -3568,7 +3568,7 @@ module.exports = {
       : 0,
   readUsage,
   usageMenu,
-  updateReady: () => updates.state?.phase === "ready",
+  updateReady: () => ["ready", "restarting"].includes(updates.state?.phase),
   updateTitle,
   update() {
     const step = updateStep();

@@ -762,25 +762,13 @@ function footer(workspace, layout, setLayout, live, devtools) {
       row({ w: 12, h: 12, center: true }, [icon("up", "icon-weak", 12)]),
     ],
   );
-  const update = box({ w: toolbarLayout.size, h: toolbarLayout.size, shrink: false }, [
-    iconButton({
-      key: "update",
-      title: updateTitle ?? "Updates",
-      symbol: "update",
-      onPress: runUpdate,
-    }),
-    updateReady
-      ? box({
-          pin: { right: 2, top: 2 },
-          w: 11,
-          h: 11,
-          radius: 5.5,
-          fill: "accent",
-          border: "bg-weak",
-          borderWidth: 2,
-        })
-      : null,
-  ]);
+  const update = iconButton({
+    key: "update",
+    title: updateTitle ?? "Updates",
+    symbol: updateReady ? "reload" : "update",
+    color: updateReady ? "text-interactive" : undefined,
+    onPress: runUpdate,
+  });
   return row(
     {
       key: "footer",
