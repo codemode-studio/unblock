@@ -91,7 +91,7 @@ jobs:
     if: ${{ !cancelled() && vars.PUBLISH_DOWNLOADS == 'true' && github.ref == 'refs/heads/main' && (needs.build-mac.result == 'success' || needs.build-mac-paid.result == 'success') }}
     # GitHub often has no arm64 Mac free, and an Intel one signs for it as well.
     runs-on: macos-26-intel
-    timeout-minutes: 45
+    timeout-minutes: 25
     environment: mac-signing
     permissions:
       contents: read
@@ -148,13 +148,14 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  # GitHub's Macs sometimes stop answering halfway, and a release can't get its app later.
+  # GitHub's Macs sometimes stop answering halfway, and a release can't get its app later. Signing
+  # takes 13 minutes, so a longer wait means this one is gone.
   sign-mac-again:
     name: Sign for macOS again
     needs: [tag, build-mac, build-mac-paid, sign-mac]
     if: ${{ !cancelled() && vars.PUBLISH_DOWNLOADS == 'true' && github.ref == 'refs/heads/main' && contains(fromJSON('["failure", "cancelled"]'), needs.sign-mac.result) }}
-    runs-on: macos-26
-    timeout-minutes: 45
+    runs-on: macos-26-intel
+    timeout-minutes: 25
     environment: mac-signing
     permissions:
       contents: read
