@@ -907,6 +907,62 @@ fn providers_write_to_the_space_in_the_header_and_revert_to_the_machine_default(
     );
 }
 
+/// Where the hidden models' heading is, and each drawn copy of Mini's row with its opacity.
+fn model_sections(rt: &Runtime<Window>) -> (f32, Vec<(f32, f32)>) {
+    let elements = rt.elements();
+    let heading = elements
+        .iter()
+        .find(|e| !e.exiting && e.text.as_deref() == Some("Hidden from picker"))
+        .map(|e| e.rect[1])
+        .expect("the heading of the hidden models");
+    let rows = elements
+        .iter()
+        .filter(|e| e.key.as_deref() == Some("provider-model-mini"))
+        .map(|e| (e.rect[1], e.opacity))
+        .collect();
+    (heading, rows)
+}
+
+#[test]
+fn a_model_changes_sections_in_one_step_and_stays_there_while_it_saves() {
+    let (mut rt, rx) = open_provider_settings();
+    let shared = |hidden: Value| {
+        json!([{"id":"threads.hiddenModels","extensionId":"threads","value":hidden,"layer":"user",
+            "ui":{"page":"providers","scopes":["user","space"],"hidden":true}}])
+    };
+    setup_click(&mut rt, "settings-space");
+    next_page_rpc(&rx, "spaces.list");
+    setup_click(&mut rt, "settings-machine-defaults");
+    reply(&mut rt, &next_page_rpc(&rx, "settings.list"), shared(json!({})));
+    reply(&mut rt, &next_page_rpc(&rx, "threads.providers"), setup_catalog());
+    let before = model_sections(&rt);
+    rt.click("provider-model-toggle-mini");
+    let hide = next_page_rpc(&rx, "settings.set");
+    assert_eq!(hide["params"]["input"]["layer"], "user");
+    let mut seen = vec![];
+    for frame in 0..40 {
+        if frame == 3 {
+            reply(
+                &mut rt,
+                &hide,
+                json!({"id":"threads.hiddenModels","layer":"space","value":{"opencode":["base"]}}),
+            );
+        }
+        if frame == 6 {
+            let reread = next_page_rpc(&rx, "settings.list");
+            reply(&mut rt, &reread, shared(hide["params"]["input"]["value"].clone()));
+        }
+        rt.frame(0.008);
+        seen.push(model_sections(&rt));
+    }
+    let settled = seen.last().unwrap().clone();
+    assert_ne!(settled, before);
+    assert!(
+        seen.iter().all(|each| *each == settled),
+        "the row and the heading land at once, without a second copy or a way back: {seen:?}"
+    );
+}
+
 #[test]
 fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_model_picker() {
     let (mut rt, rx) = open_provider_settings();

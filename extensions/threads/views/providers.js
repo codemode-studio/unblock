@@ -1090,9 +1090,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
           const next = queuedHidden;
           queuedHidden = undefined;
           sendHidden(next);
-        } else if (masked) {
-          pendingHidden = undefined;
-        } else {
+        } else if (!masked) {
           pendingHidden = frame.result.value;
         }
       }
@@ -2581,6 +2579,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       const reordered = modelDrag.current.map((s) => bySlug.get(s)).filter(Boolean);
       return reordered.length === list.length ? reordered : list;
     };
+    const dragging = modelDrag?.providerId === p.id;
     const shownModels = applyDrag("shown", baseShown);
     const hiddenModels = applyDrag("hidden", baseHidden);
     const runtimeRows =
@@ -2605,6 +2604,8 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
           gap: 8,
           align: "center",
           shrink: false,
+          enter: "none",
+          exit: "none",
         },
         [
           dragHandle(
@@ -2728,7 +2729,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
           : null,
         shownModels.length
           ? motion(
-              { key: "provider-models-shown", moveFrame: true },
+              { key: "provider-models-shown", moveFrame: dragging },
               shownModels.map((model) => modelRow(model, true)),
             )
           : null,
@@ -2742,7 +2743,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
           : null,
         hiddenModels.length
           ? motion(
-              { key: "provider-models-hidden", moveFrame: true },
+              { key: "provider-models-hidden", moveFrame: dragging },
               hiddenModels.map((model) => modelRow(model, false)),
             )
           : null,
