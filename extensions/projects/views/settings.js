@@ -145,6 +145,15 @@ const BROADCAST_FIELDS = new Set([
   "pinned",
 ]);
 
+/** A kernel from before linked machines could read projects refuses instead of answering. */
+function isOutdated(error) {
+  return /not available to agents|no command named/i.test(rpc.reason(error, ""));
+}
+
+function namesOf(machines) {
+  return machines.map((m) => m.name).join(", ");
+}
+
 function workspaceLabel(value) {
   return value === "worktree" ? "New worktree" : "Current checkout";
 }
@@ -459,7 +468,7 @@ module.exports = function createProjectSettingsViews(host) {
           bucket.projects = result.projects;
           bucket.failed = false;
         } else {
-          bucket.failed = true;
+          bucket.failed = isOutdated(frame.error) ? "outdated" : "unanswered";
           if (!req.target?.remote) {
             bucket.projects = bucket.projects ?? [];
             error = rpc.reason(frame.error, "Couldn’t read projects.");
@@ -1689,22 +1698,36 @@ module.exports = function createProjectSettingsViews(host) {
       return !!bucket?.failed;
     });
     const disabled = state.disabled || !!writeKey || !detail || !!detailKey || remotesLoading;
+    const failedBy = (failed) =>
+      failedRemotes.filter((m) => machineProjects.get(machineCacheKey(m, state)).failed === failed);
+    const outdated = failedBy("outdated");
+    const unanswered = failedBy("unanswered");
     const remoteNotice =
       !script && !removing && failedRemotes.length
-        ? feedback(
-            "project-settings-remote-unavailable",
-            "Couldn’t read projects on " + failedRemotes.map((m) => m.name).join(", ") + ".",
-            {
-              action: button({
-                key: "project-settings-remote-retry",
-                title: "Retry",
-                compact: true,
-                onPress: () => {
-                  for (const m of failedRemotes) ensureListed(m, state, true);
-                },
-              }),
-            },
-          )
+        ? col({ w: "full", pb: 12, gap: 8, shrink: false }, [
+            outdated.length
+              ? feedback(
+                  "project-settings-remote-outdated",
+                  "Update Unblock on " + namesOf(outdated) + " to see its projects here.",
+                )
+              : null,
+            unanswered.length
+              ? feedback(
+                  "project-settings-remote-unavailable",
+                  "Couldn’t read projects on " + namesOf(unanswered) + ".",
+                  {
+                    action: button({
+                      key: "project-settings-remote-retry",
+                      title: "Retry",
+                      compact: true,
+                      onPress: () => {
+                        for (const m of unanswered) ensureListed(m, state, true);
+                      },
+                    }),
+                  },
+                )
+              : null,
+          ])
         : null;
     const issue =
       !script && !removing && error

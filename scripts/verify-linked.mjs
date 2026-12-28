@@ -113,6 +113,14 @@ await there.verify(async () => {
             await call("clock", { mode: "wall" });
             return tree.elements.filter((e) => !e.exiting);
           };
+          const openProjects = async () => {
+            await tap("spaces");
+            await wait({ key: "open-settings" });
+            await settledFrame(call, (e) => e.moving);
+            await call("clock", { mode: "wall" });
+            await tap("open-settings");
+            await tap("settings-nav-projects");
+          };
           await wait({ text: "Speed up thread reads" });
           const { link } = await there.run("machines.pair", { kind: "link", level: "full-access" });
           await here.run("machines.link", { link, name: "studio" });
@@ -285,6 +293,11 @@ await there.verify(async () => {
           await answers(here, "4.20");
           await answers(there, "4.20");
 
+          await openProjects();
+          await wait({ key: "project-settings-0" });
+          await shot("8c-projects");
+          await tap("workspace-page-close");
+
           await tap(placed.threadId);
           await there.un("stop");
           await timed("says it is away", () => wait({ key: "machine-away" }));
@@ -292,6 +305,9 @@ await there.verify(async () => {
           await tap("Machines");
           await wait({ key: "machine-link-0-sync-state", text: "Away" });
           await shot("10-sync-away");
+          await openProjects();
+          await wait({ key: "project-settings-search-search" });
+          await shot("11-projects-away");
           console.log("timing", timing);
           here.passed("Linked threads list, open, answer, start and go away in a real window");
           here.passed(

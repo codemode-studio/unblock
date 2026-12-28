@@ -361,6 +361,68 @@ fn sidebar_project_settings_open_the_local_project_with_linked_machines() {
 }
 
 #[test]
+fn the_projects_page_says_which_machine_needs_an_update_and_retries_only_one_that_did_not_answer() {
+    let (mut rt, rx) = live_header();
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "settings.list");
+    let ui = next_page_rpc(&rx, "settings.ui");
+    for (command, result) in [
+        ("machines.status", json!({"machine":"local","name":"Studio"})),
+        ("spaces.current", json!({"space":{"id":"personal","name":"Personal"}})),
+        (
+            "machines.links",
+            json!({"links":[
+                {"machine":"old","name":"mbp","label":"MacBook Pro","level":"full-access"},
+                {"machine":"away","name":"lab","label":"Lab","level":"full-access"}
+            ]}),
+        ),
+    ] {
+        reply(&mut rt, &next_page_rpc(&rx, command), result);
+    }
+    reply(
+        &mut rt,
+        &ui,
+        json!({"pages":[
+            {"id":"general","extensionId":"settings","title":"General","order":10},
+            {"id":"projects","extensionId":"projects","title":"Projects","view":"projects.settings","order":105}
+        ],"sections":[]}),
+    );
+    reply(&mut rt, &list, json!([]));
+    while rx.try_recv().is_ok() {}
+    setup_click(&mut rt, "settings-nav-projects");
+    let local = next_page_rpc(&rx, "projects.list");
+    reply(
+        &mut rt,
+        &local,
+        json!({"projects":[{"id":"p","title":"unblock","workspaceRoot":"/repo","scripts":[]}]}),
+    );
+    let [old, away] = ["old", "away"].map(|machine| {
+        let call = next_page_rpc(&rx, "machines.call");
+        assert_eq!(call["params"]["input"]["machine"], machine);
+        call
+    });
+    fail_page_rpc(
+        &mut rt,
+        &old,
+        "machines.call failed: mbp refused projects.list: projects.list is not available to agents.",
+    );
+    fail_page_rpc(&mut rt, &away, "Nothing was sent to lab: it can't be reached.");
+    rt.frame(0.2);
+    assert!(shows(&rt, "Update Unblock on MacBook Pro to see its projects here."));
+    assert!(shows(&rt, "Couldn’t read projects on Lab."));
+    let notice = rect(&rt, "project-settings-remote-unavailable");
+    let search = rect(&rt, "project-settings-search-search");
+    assert!(search[1] - notice[1] - notice[3] >= 12.);
+    setup_click(&mut rt, "project-settings-remote-retry");
+    let again = next_page_rpc(&rx, "machines.call");
+    assert_eq!(again["params"]["input"]["machine"], "away");
+    assert!(rx.try_recv().is_err());
+    reply(&mut rt, &again, json!({"machine":"away","output":{"projects":[]}}));
+    assert!(rt.find("project-settings-remote-unavailable").is_none());
+}
+
+#[test]
 fn project_settings_all_machines_shows_machine_icons_filters_by_machine_and_shows_mixed() {
     let (mut rt, rx) = live_header();
     workspace_action(&mut rt, "open-settings");

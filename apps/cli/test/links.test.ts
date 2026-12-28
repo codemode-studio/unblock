@@ -1138,6 +1138,9 @@ const namesOn = async (kernel: Kernel) => {
     devices: devices.map(({ name }) => name),
   };
 };
+const projectsOnBotBox = () =>
+  call<{ projects: ReadonlyArray<{ id: string; title: string }> }>("bot-box", "projects.list");
+
 describe("a link's life", () => {
   let a: Kernel;
   let b: Kernel;
@@ -1209,6 +1212,59 @@ describe("a link's life", () => {
           "machines.call failed: Nothing was sent to bot-box: it no longer has this link. Link again with a code from `un pair --link` there.",
         ended: [["expired", "unpaired"]],
         again: "Linked again to bot-box, now at auto-accept-edits (was read-only).",
+      });
+    },
+  );
+
+  it(
+    "shows, changes and removes a linked machine's projects only at full access",
+    SLOW,
+    async () => {
+      const repo = repository(b, "retired");
+      const { project } = await b.run(
+        invoke<{ project: { id: string } }>("projects.add", { folder: repo }),
+      );
+      await b.run(
+        invoke("threads.create", {
+          folder: repo,
+          modelSelection: scripted,
+          accessMode: "full-access",
+          workspace: { type: "folder" },
+        }),
+      );
+      const projectId = project.id;
+      await link(a, b, "auto-accept-edits");
+      const below = await a.run(why(projectsOnBotBox()));
+
+      await link(a, b, "full-access");
+      const result = await a.run(
+        Effect.gen(function* () {
+          yield* call("bot-box", "projects.update", { projectId, title: "Renamed from afar" });
+          const { projects } = yield* projectsOnBotBox();
+          const read = yield* call<{ threadCount: number }>("bot-box", "projects.get", {
+            projectId,
+          });
+          const check = yield* call("bot-box", "projects.checkRemove", { projectId });
+          const removed = yield* call("bot-box", "projects.remove", {
+            projectId,
+            deleteThreads: true,
+          });
+          return {
+            title: projects.find(({ id }) => id === projectId)?.title,
+            threads: read.threadCount,
+            check,
+            removed,
+            left: (yield* projectsOnBotBox()).projects.some(({ id }) => id === projectId),
+          };
+        }),
+      );
+      expect(below).toContain("projects.list");
+      expect(result).toEqual({
+        title: "Renamed from afar",
+        threads: 1,
+        check: { losses: [] },
+        removed: { removed: true, threadsDeleted: 1 },
+        left: false,
       });
     },
   );

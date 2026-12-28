@@ -34,7 +34,7 @@ const List = Command.make("projects.list", {
   description:
     "The projects threads work in, pinned ones first. threads.shell streams them and each change.",
   access: "read",
-  expose: ["palette", "cli"],
+  expose: ["palette", "cli", "link"],
   acceptsAutomations: true,
   input: Schema.Struct({}),
   output: Schema.Struct({ projects: Schema.Array(Store.Project) }),
@@ -45,7 +45,7 @@ const Get = Command.make("projects.get", {
   description:
     "A project with its repository identity, the repositories one folder down, and what its checked-in .un/project.json asks for. Unblock does not run those commands.",
   access: "read",
-  expose: ["palette", "cli"],
+  expose: ["palette", "cli", "link"],
   input: Schema.Struct({ projectId: ProjectId }),
   output: Schema.Struct({
     project: Store.Project,
@@ -87,7 +87,7 @@ const Update = Command.make("projects.update", {
   description:
     "Changes a project's title, icon, default model, where new threads work (local folder or worktree), added folders, scripts or pin. What is left out stays as it is.",
   access: "write",
-  expose: ["cli"],
+  expose: ["cli", "link"],
   input: Schema.Struct({
     projectId: ProjectId,
     title: Schema.optionalKey(TrimmedNonEmptyString),
@@ -106,7 +106,7 @@ const CheckRemove = Command.make("projects.checkRemove", {
   title: "Check a project before removal",
   description: "The threads whose unsaved work projects.remove would lose with deleteThreads.",
   access: "read",
-  expose: ["cli"],
+  expose: ["cli", "link"],
   input: Schema.Struct({ projectId: ProjectId }),
   output: Schema.Struct({
     losses: Schema.Array(
@@ -120,7 +120,7 @@ const Remove = Command.make("projects.remove", {
   description:
     "Forgets a project; its folder is never touched. deleteThreads deletes its threads first, as threads.delete does. Losing the work projects.checkRemove lists needs discardChanges.",
   access: "destructive",
-  expose: ["cli"],
+  expose: ["cli", "link"],
   input: Schema.Struct({
     projectId: ProjectId,
     deleteThreads: Schema.optional(Schema.Boolean),
