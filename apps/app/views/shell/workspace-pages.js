@@ -3547,7 +3547,10 @@ module.exports = {
   inline: () => !!currentPage,
   inboxUnread: () => inbox.unread,
   workflowsWaiting: () => ctx.workflowsWaiting,
-  syncChoices: () => (ctx.sync?.machines.length ? ctx.sync.choices.length : 0),
+  syncChoices: () =>
+    ctx.sync?.machines.length
+      ? ctx.sync.choices.length + ctx.sync.held.filter(({ approval }) => approval).length
+      : 0,
   readUsage,
   usageMenu,
   updateReady: () => updates.state?.phase === "ready",

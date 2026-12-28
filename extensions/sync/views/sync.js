@@ -15,6 +15,7 @@ const {
   settingsSwitch,
   shimmer,
 } = require("./view");
+const changedCode = require("./code");
 const rpc = require("./rpc");
 const strings = require("./sync-strings");
 const { ago } = require("./time");
@@ -56,6 +57,19 @@ function chordText({ key, when }) {
 /** A command without rules of its own answers to its default keys. */
 const keysText = (rules) => rules.map(chordText).join(", ") || t("value.default");
 
+/** What happened to an extension between two of its values. */
+function extensionText(before, after) {
+  if (after === undefined) return t("extension.removed");
+  if (before === undefined) return t("extension.added");
+  const isSame = JSON.stringify({ ...before, on: 0 }) === JSON.stringify({ ...after, on: 0 });
+  return t(isSame ? (after.on ? "extension.on" : "extension.off") : "change.changed");
+}
+
+function runsAs({ git }) {
+  if (!git) return t("approval.own");
+  return t(git.before ? "approval.moved" : "approval.git", git);
+}
+
 /** What a linked computer's card shows about syncing setup with it, from `ctx.sync`. */
 module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) {
   let themes = null;
@@ -65,11 +79,13 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
   let open = null;
   let openDrawn = false;
   let recent = {};
+  /** The code someone looks at, by the exact versions their row showed: one patch for each. */
+  let code = null;
 
   const here = () => thisComputer() || t("computer.this");
 
   function close() {
-    offer = open = null;
+    offer = open = code = null;
     recent = {};
   }
 
@@ -88,6 +104,13 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
     if (frame.id === themesKey) {
       themesKey = null;
       themes = Array.isArray(frame.result) ? frame.result : [];
+      return true;
+    }
+    const part = code?.parts.find(({ id }) => id === frame.id);
+    if (part) {
+      part.id = null;
+      if (frame.error) part.error = rpc.reason(frame.error, t("failed.code"));
+      else part.diff = frame.result.diff;
       return true;
     }
     if (offer && frame.id === offer.key) {
@@ -148,6 +171,11 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
     const id = /^settings\/(?:user|space)\/(.+)$/.exec(entry.key)?.[1];
     const setting = id && ctx.describeSetting(id);
     const shown = { title: entry.title, symbol: setting?.symbol ?? "settings", texts: [] };
+    if (entry.key.startsWith("extensions/")) {
+      const isOne = new Set(values.map((value) => JSON.stringify({ ...value, on: 0 }))).size === 1;
+      const texts = values.map((value) => (value ? t(value.on ? "value.on" : "value.off") : null));
+      return { ...shown, symbol: "extensions", texts: isOne ? texts : [] };
+    }
     const words = (write) => values.map((value) => (value === undefined ? null : write(value)));
     if (id === "shortcuts.rules") {
       const lines = keymap
@@ -234,13 +262,50 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
     ]);
   }
 
+  /** A button for the code of `versions`, each `{ asked, title }`, and what it shows when open. */
+  function codeOf(key, versions) {
+    const of = JSON.stringify(versions);
+    const isOpen = code?.of === of;
+    return {
+      toggle: button({
+        key: key + "-code",
+        title: isOpen ? t("code.hide") : t("code.view"),
+        compact: true,
+        disabled: !ctx.connected,
+        onPress: () => {
+          if (isOpen) code = null;
+          else {
+            code = { of, parts: [] };
+            for (const { asked, title } of versions)
+              code.parts.push({ title, id: invoke("sync.code", asked) });
+          }
+        },
+      }),
+      panels: (isOpen ? code.parts : []).flatMap((part, at) => [
+        part.title && (part.diff ?? part.error) !== undefined ? label(part.title, "meta") : null,
+        part.error ? label(part.error, "meta", { color: "status-warning", wrap: true }) : null,
+        part.diff !== undefined
+          ? changedCode({
+              key: key + "-diff" + (at || ""),
+              diff: part.diff,
+              shown: part.shown,
+              more: (shown) => {
+                part.shown = shown;
+              },
+            })
+          : null,
+      ]),
+    };
+  }
+
   function choiceRow(entry, width) {
     const { choices } = entry;
     const shown = describe(
       entry,
       choices.map(({ value }) => value),
     );
-    const text = (at) => ("value" in choices[at] ? shown.texts[at] : t("value.default"));
+    const none = entry.key.startsWith("extensions/") ? "extension.removed" : "value.default";
+    const text = (at) => ("value" in choices[at] ? shown.texts[at] : t(none));
     const computers = new Set(choices.map(({ of }) => of)).size;
     const named = new Set(choices.map(({ from }) => from)).size === choices.length;
     const narrow = width < NARROW;
@@ -266,16 +331,76 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
       const sides = choices.flatMap(({ from }, at) => (texts[at] ? [from + " " + texts[at]] : []));
       return label(title + ": " + sides.join(" · "), "meta", { wrap: true });
     });
-    return entryRow("sync-conflict-" + entry.key, entry, shown, {
+    const key = "sync-conflict-" + entry.key;
+    const others = choices.filter(({ inForce }) => !inForce);
+    const files =
+      entry.key.startsWith("extensions/") && !shown.texts.length
+        ? codeOf(
+            key,
+            others.map(({ id, from }) => ({
+              asked: { key: entry.key, choice: id },
+              title: others.length > 1 && from,
+            })),
+          )
+        : null;
+    return entryRow(key, entry, shown, {
       detail: label(
         computers > 2 ? t("choice.several", { count: computers }) : t("choice.both"),
         "meta",
         { color: "status-warning", truncate: true },
       ),
-      trailing: narrow ? null : picker,
-      below: narrow ? [picker, ...lines] : lines,
+      trailing: narrow
+        ? null
+        : row({ gap: 6, align: "center", shrink: false }, [files?.toggle, picker]),
+      below: [
+        ...(narrow ? [picker, files?.toggle] : []),
+        ...lines,
+        ...(files?.panels ?? []),
+      ].filter(Boolean),
       separate: true,
     });
+  }
+
+  function approvalRow(entry, width) {
+    const { approval, title } = entry;
+    const key = "sync-approval-" + entry.key;
+    const files = codeOf(key, [{ asked: { key: entry.key, hash: approval.hash } }]);
+    const busy = !!pending || !ctx.connected;
+    const narrow = width < NARROW;
+    const needed = label(t("approval.needed"), "meta", { color: "status-warning", shrink: false });
+    const inline = { w: "full", minW: 0, gap: 4 };
+    const from = (name) => [
+      label(name, "meta", { truncate: true, minW: 0 }),
+      label("· " + ago(approval.at), "meta", { shrink: false }),
+    ];
+    const actions = row({ gap: 6, shrink: false }, [
+      files.toggle,
+      button({
+        key: key + "-approve",
+        title: t("approval.approve"),
+        tooltip: t("approval.from", { title, name: approval.from }),
+        primary: true,
+        compact: true,
+        disabled: busy,
+        onPress: () => approve([entry]),
+      }),
+    ]);
+    return entryRow(key, entry, describe(entry, []), {
+      detail: col({ w: "full", gap: 2 }, [
+        ...(narrow
+          ? [needed, row(inline, from(approval.from))]
+          : [row(inline, [needed, ...from("· " + approval.from)])]),
+        label(runsAs(approval), "meta", { key: key + "-as", wrap: true }),
+      ]),
+      trailing: narrow ? null : actions,
+      below: [narrow ? actions : null, ...files.panels].filter(Boolean),
+      separate: true,
+    });
+  }
+
+  function approve(shown) {
+    const approvals = shown.map(({ key, approval: { hash } }) => ({ key, hash }));
+    run("approve", { approvals });
   }
 
   function heldRow(entry) {
@@ -302,13 +427,15 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
   function changeRow(change, narrow) {
     const shown = describe(change, [change.before, change.after]);
     const [before, after] = shown.texts;
-    const text = after
-      ? before
-        ? before + " → " + after
-        : t("change.to", { value: after })
-      : !("after" in change)
-        ? t("change.to", { value: t("value.default") })
-        : shown.lines?.map(({ title }) => title).join(", ") || t("change.changed");
+    const text = change.key.startsWith("extensions/")
+      ? extensionText(change.before, change.after)
+      : after
+        ? before
+          ? before + " → " + after
+          : t("change.to", { value: after })
+        : !("after" in change)
+          ? t("change.to", { value: t("value.default") })
+          : shown.lines?.map(({ title }) => title).join(", ") || t("change.changed");
     const when =
       "· " + [ago(change.at), change.undone && t("change.undone")].filter(Boolean).join(" · ");
     const what = label(text, "meta", { truncate: true, minW: 0 });
@@ -327,7 +454,7 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
   }
 
   /** The card a choice or change goes on: the computer it names, or the first. */
-  function cardOf({ choices = [], from }) {
+  function cardOf({ choices = [], approval, from = approval?.from }) {
     const { machines } = ctx.sync;
     const names = [from, ...choices.map((choice) => choice.from)];
     return (machines.find(({ name }) => names.includes(name)) ?? machines[0]).machine;
@@ -337,6 +464,7 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
     const { choices, held, separate, changes } = ctx.sync;
     const mine = (all) => all.filter((entry) => cardOf(entry) === machine);
     const history = mine(changes);
+    const approvals = mine(held).filter(({ approval }) => approval);
     const most = recent[machine] ?? RECENT;
     const more = (key, title, count) =>
       button({
@@ -350,7 +478,21 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
       });
     return [
       ...mine(choices).map((entry) => choiceRow(entry, width)),
-      ...mine(held).map(heldRow),
+      ...approvals.map((entry) => approvalRow(entry, width)),
+      approvals.length > 1
+        ? row({ key: "sync-approve-all-" + machine, w: "full", pb: 10, justify: "end" }, [
+            button({
+              key: "sync-approve-all-of-" + machine,
+              title: t("approval.all"),
+              compact: true,
+              disabled: !!pending || !ctx.connected,
+              onPress: () => approve(approvals),
+            }),
+          ])
+        : null,
+      ...mine(held)
+        .filter(({ approval }) => !approval)
+        .map(heldRow),
       ...mine(separate).map(separateRow),
       ...history.slice(0, most).map((change) => changeRow(change, width < NARROW)),
       ...(history.length > RECENT
@@ -417,9 +559,17 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
         reading
           ? shimmer({ shrink: false }, [label(t("offer.reading"), "control")])
           : counts
-            ? label(t("offer.settings", { count: counts.settings ?? 0 }), "control", {
-                shrink: false,
-              })
+            ? label(
+                [
+                  (counts.settings || !counts.extensions) &&
+                    t("offer.settings", { count: counts.settings ?? 0 }),
+                  counts.extensions && t("offer.extensions", { count: counts.extensions }),
+                ]
+                  .filter(Boolean)
+                  .join(", "),
+                "control",
+                { shrink: false },
+              )
             : null,
       ]);
     return dialog(

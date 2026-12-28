@@ -17,6 +17,26 @@ const origin = (repo, env) =>
     { env },
   );
 const set = (kernel, id, value) => kernel.run("settings.set", { id, value });
+const costs = (folder, total) =>
+  writeFileSync(
+    join(folder, "src", "index.ts"),
+    `import { Command, Extension } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+const Total = Command.make("cost-on-rows.total", {
+  title: "Total cost",
+  access: "read",
+  expose: ["cli"],
+  input: Schema.Struct({}),
+  output: Schema.Struct({ total: Schema.String }),
+});
+
+export default Extension.make({
+  activate: Command.handle(Total, () => Effect.succeed({ total: "${total}" })),
+});
+`,
+  );
 const timing = {};
 const timed = async (name, work) => {
   const from = performance.now();
@@ -229,6 +249,42 @@ await there.verify(async () => {
           await tap("sync-separate-" + key + "-share");
           await bothHave(order, "name");
 
+          const draft = join(there.home, "..", "cost-on-rows");
+          mkdirSync(join(draft, "src"), { recursive: true });
+          const manifest = JSON.stringify({ name: "Cost on rows", version: "0.1.0" });
+          writeFileSync(join(draft, "extension.json"), manifest);
+          costs(draft, "4.20");
+          const id = "cost-on-rows";
+          const answers = async (kernel, total) => {
+            let seen;
+            for (let tries = 0; tries < 40 && seen !== total; tries++)
+              seen = (await kernel.run(id + ".total").catch(() => ({}))).total;
+            assert.equal(seen, total, "the total on " + kernel.name);
+          };
+          await there.run("extensions.import", { source: draft, kind: "folder" });
+          await there.run("extensions.setEnabled", { id, enabled: true });
+          const approval = "sync-approval-extensions/" + id;
+          await timed("code from there waits here", () => wait({ key: approval }));
+          await wait({ key: "machines-count", text: "1" });
+          await tap(approval + "-code");
+          await wait({ key: approval + "-diff" });
+          await shot("8a-code");
+          await tap(approval + "-approve");
+          await answers(here, "4.20");
+          costs(join(there.home, "spaces", "default", "extensions", id), "4.75");
+          await there.run("extensions.commit", { id });
+          await wait({ key: approval });
+          await answers(here, "4.20");
+          await tap(approval + "-approve");
+          await answers(here, "4.75");
+          await wait({ text: "Changed" });
+          await shot("8b-approved");
+          await tap((await latest()) + "-options");
+          await tap("sync-undo");
+          await wait({ text: "· Just now · Undone" });
+          await answers(here, "4.20");
+          await answers(there, "4.20");
+
           await tap(placed.threadId);
           await there.un("stop");
           await timed("says it is away", () => wait({ key: "machine-away" }));
@@ -238,6 +294,9 @@ await there.verify(async () => {
           await shot("10-sync-away");
           console.log("timing", timing);
           here.passed("Linked threads list, open, answer, start and go away in a real window");
+          here.passed(
+            "Code from the other machine waits for approval, runs, asks again and is undone on both",
+          );
           here.passed(
             "Setup syncs, is chosen, undone, kept separate and waits for the other machine",
           );

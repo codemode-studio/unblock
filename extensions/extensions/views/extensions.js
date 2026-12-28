@@ -31,6 +31,7 @@ const {
   windowDrag,
   wrapAnywhere,
 } = require("./view");
+const changedCode = require("./code");
 const rpc = require("./rpc");
 const { ago } = require("./time");
 
@@ -56,7 +57,6 @@ const capabilities = {
   commands: "read what other extensions show",
 };
 
-const DIFF_LINES = 300;
 const PAGE_WIDTH = 980;
 
 const sources = [
@@ -106,25 +106,6 @@ function fact(name, values) {
       col({ grow: 1, minW: 0, gap: 4 }, values),
     ]),
   ]);
-}
-
-function diffLines(diff) {
-  const lines = diff.trimEnd().split("\n");
-  const shown = lines.slice(0, DIFF_LINES).map((line) =>
-    label(line || " ", "reference", {
-      wrap: true,
-      exit: "none",
-      color:
-        line.startsWith("+") && !line.startsWith("+++")
-          ? "status-success"
-          : line.startsWith("-") && !line.startsWith("---")
-            ? "status-danger"
-            : "text-weaker",
-    }),
-  );
-  return lines.length > DIFF_LINES
-    ? [...shown, label("… " + (lines.length - DIFF_LINES) + " more lines", "reference")]
-    : shown;
 }
 
 function repositoryName({ url, ref }) {
@@ -869,19 +850,14 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
         }),
       ]),
       selected && review.diff !== undefined
-        ? col(
-            {
-              key: key + "-diff",
-              w: "full",
-              shrink: false,
-              px: 12,
-              py: 10,
-              radius: radius.lg,
-              fill: "bg-base",
-              shadow: "track",
+        ? changedCode({
+            key: key + "-diff",
+            diff: review.diff,
+            shown: review.shown,
+            more: (shown) => {
+              review.shown = shown;
             },
-            review.diff.trim() ? diffLines(review.diff) : [label("No edits.", "reference")],
-          )
+          })
         : null,
       selected && change && review.diff !== undefined
         ? dialogActions(
