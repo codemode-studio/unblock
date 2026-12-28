@@ -19,6 +19,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -147,6 +148,44 @@ it.effect("takes chunks in any order and once each, and resumes from what is mis
       [0o700, 0o700, 0o600, 0o600],
     );
   }),
+);
+
+it.effect("keeps a chunk whose connection drops while it is recorded, and the one after it", () =>
+  Effect.gen(function* () {
+    const folder = yield* scratchFolder("arrivals-dropped-");
+    const bytes = NodeCrypto.randomBytes(ThreadArrivals.CHUNK_BYTES * 2 + 100);
+    const begin = {
+      link: LINK,
+      handoffId: handoffId(),
+      kind: "history" as const,
+      size: bytes.length,
+      sha256: sha256(bytes),
+    };
+    const uploads = yield* ThreadArrivals.makeUploads({ folder, freeBytes: plenty });
+    const { uploadId } = yield* uploads.begin(begin);
+    const send = (index: number) =>
+      uploads.chunk({ link: LINK, uploadId, index, data: chunkOf(bytes, index) });
+
+    const recording = Promise.withResolvers<void>();
+    const recorded = Promise.withResolvers<void>();
+    const { rename } = NodeFS.promises;
+    const held = vi.spyOn(NodeFS.promises, "rename").mockImplementationOnce(async (from, to) => {
+      recording.resolve();
+      await recorded.promise;
+      await rename(from, to);
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(() => held.mockRestore()));
+
+    const dropped = yield* Effect.forkChild(send(0));
+    yield* Effect.promise(() => recording.promise);
+    const next = yield* Effect.forkChild(send(1));
+    const dropping = yield* Effect.forkChild(Fiber.interrupt(dropped));
+    yield* Effect.repeat(Effect.yieldNow, { times: 20 });
+    recorded.resolve();
+    yield* Fiber.join(dropping);
+    yield* Fiber.join(next);
+    assert.deepStrictEqual((yield* uploads.begin(begin)).missing, [2]);
+  }).pipe(Effect.scoped),
 );
 
 it.effect("drops an upload whose chunks or digest don't match what it was begun with", () =>

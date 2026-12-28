@@ -351,11 +351,15 @@ export const makeUploads = Effect.fnUntraced(function* (options: UploadsOptions)
           received: [...meta.received, input.index],
           touchedAt: yield* Clock.currentTimeMillis,
         };
-        yield* save(input.uploadId, next);
-        yield* Effect.logDebug("threads.upload.chunk", {
-          uploadId: input.uploadId,
-          index: input.index,
-        });
+        yield* save(input.uploadId, next).pipe(
+          Effect.andThen(
+            Effect.logDebug("threads.upload.chunk", {
+              uploadId: input.uploadId,
+              index: input.index,
+            }),
+          ),
+          Effect.uninterruptible,
+        );
         return { missing: chunksIn(next.size) - new Set(next.received).size };
       }),
     );
