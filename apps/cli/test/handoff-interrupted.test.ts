@@ -111,10 +111,10 @@ describe("a move that is interrupted", () => {
         open();
       }
       expect(cut).toBe(true);
+      await finishRun(botBox, moved.handoff.threadId ?? "");
       const chunks = chunksSince(botBox, fromB);
       const bundle = [...chunks.values()].find((indices) => indices.length > 1) ?? [];
       const calls = startsOf(botBox, fromB, "threads.uploadChunk").length;
-      await finishRun(botBox, moved.handoff.threadId ?? "");
       const data = NodePath.join(botBox.home, "spaces", "default", "data", "threads");
       const attachments = NodeFS.readdirSync(NodePath.join(data, "userdata", "attachments")).map(
         (name) => NodeFS.readFileSync(NodePath.join(data, "userdata", "attachments", name)),
