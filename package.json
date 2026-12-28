@@ -10,7 +10,7 @@
     "lint": "vp lint",
     "test": "vp run -r --cache --parallel --concurrency-limit 2 test",
     "test:port": "UNBLOCK_PORT_TESTS=1 vp test run",
-    "tear": "tear test packages/kernel/test/devices.tear.ts --runs 300 --schedule random && tear test packages/kernel/test/links.tear.ts --runs 300 --schedule random && tear test packages/orchestration/test/thread-moves.tear.ts --runs 300 --schedule random",
+    "tear": "tear test packages/kernel/test/devices.tear.ts --runs 300 --schedule random && tear test packages/kernel/test/links.tear.ts --runs 300 --schedule random && tear test packages/orchestration/test/thread-moves.tear.ts --runs 300 --schedule random && tear test extensions/sync/test/engine.tear.ts --runs 300 --schedule random",
     "typecheck": "tsc --noEmit",
     "un": "UNBLOCK_HOME=${UNBLOCK_HOME:-$PWD/.scratch/home} node apps/cli/src/main.ts",
     "port": "node scripts/port.ts",

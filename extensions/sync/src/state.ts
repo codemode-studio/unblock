@@ -1,0 +1,225 @@
+import * as Equal from "effect/Equal";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+import * as Entry from "./entry.ts";
+import { Keyed, type State } from "./model.ts";
+
+type Change = State["changes"][number];
+type Known = ReadonlyMap<string, { readonly title: string }>;
+
+const CHANGES_PER_KEY = 20;
+const CHANGES_LISTED = 200;
+/** Under the 256 KiB a call over a link may take. */
+const BATCH_MOST = 200 * 1024;
+
+const sizeOf = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+
+export const fresh = (key: string): State => ({ key, entry: Entry.empty, on: [], changes: [] });
+
+export const without = <A extends object, K extends keyof A>(
+  value: A,
+  ...keys: ReadonlyArray<K>
+): Omit<A, K> => {
+  const copy = { ...value };
+  for (const key of keys) delete copy[key];
+  return copy;
+};
+
+export const stampsOf = (writes: ReadonlyArray<Entry.Stamp>) =>
+  writes.map(({ by, at }) => ({ by, at }));
+
+/**
+ * What an edit here replaces once `value` is in place: what its author has in front of them, or,
+ * while a choice is open, only what came from this computer, so the others stay beside the edit.
+ */
+const replaceable = (entry: Entry.Entry, value: unknown, copy: string) =>
+  stampsOf(
+    Entry.choices(entry).length > 1
+      ? entry.siblings.filter((each) => each.of === copy)
+      : Entry.withValue(entry, value),
+  );
+
+/** `state` once the value in force is known to be here. */
+export const settled = (state: State, value: unknown, copy: string): State => ({
+  ...without(state, "held"),
+  on: replaceable(state.entry, value, copy),
+});
+
+/** `state` once `write` is in place here. */
+export const placed = (state: State, write: Entry.Sibling, copy: string): State => ({
+  ...settled(without(state, "base", "doing"), write.value, copy),
+  ...("value" in write ? { base: write.value } : {}),
+  changes: [
+    ...state.changes.filter((each) => Entry.idOf(each) !== Entry.idOf(write)),
+    { ...write, ...("base" in state ? { before: state.base } : {}) },
+  ].slice(-CHANGES_PER_KEY),
+});
+
+/**
+ * Settles what a crash left half done, now that `value` is here. Any third value is an edit of one
+ * of the two, and nobody knows which, so it replaces neither but this computer's own.
+ */
+const recovered = (seen: State, value: unknown, copy: string): State => {
+  if (seen.doing === undefined) return seen;
+  if (Equal.equals(seen.doing.value, value)) return placed(seen, seen.doing, copy);
+  const state = without(seen, "doing");
+  return Equal.equals(state.base, value) ? state : settled(state, value, copy);
+};
+
+/** `state` after seeing `value` here, which is an edit unless we put it there. */
+export const noticed = (
+  seen: State,
+  value: unknown,
+  author: Entry.Author,
+  joining = false,
+): State => {
+  const state = recovered(seen, value, author.copy);
+  if (state.separate === true || Equal.equals(state.base, value)) return state;
+  const { entry, mine } = Entry.write(state.entry, author, value, state.on);
+  const next = placed({ ...state, entry }, mine, author.copy);
+  return joining ? { ...next, changes: state.changes } : next;
+};
+
+const decodeKeyed = Schema.decodeUnknownOption(Schema.toCodecJson(Keyed));
+const KEY = /^([a-z][a-z0-9-]*)\/[\w.-]+(?:\/[\w.-]+)*$/;
+const KEY_MOST = 256;
+const COPY = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+/** The last date there is. A later time would leave the writes after it no room. */
+const LATEST = 8.64e15;
+const isStamp = ([by, at]: readonly [string, number]) => COPY.test(by) && at >= 1 && at <= LATEST;
+
+/** Those of `sent` that an engine like this one could have made. */
+export const sound = (
+  sent: ReadonlyArray<unknown>,
+  kinds: Readonly<Record<string, unknown>>,
+): ReadonlyArray<Keyed> =>
+  sent.flatMap((each) => {
+    const keyed = Option.getOrUndefined(decodeKeyed(each));
+    if (keyed === undefined) return [];
+    const { context, siblings } = keyed.entry;
+    const isSound =
+      keyed.key.length <= KEY_MOST &&
+      Object.hasOwn(kinds, KEY.exec(keyed.key)?.[1] ?? "") &&
+      Object.entries(context).every(isStamp) &&
+      siblings.length > 0 &&
+      siblings.every(
+        ({ by, at, of }) => COPY.test(of) && isStamp([by, at]) && at <= (context[by] ?? 0),
+      ) &&
+      new Set(siblings.map(Entry.idOf)).size === siblings.length;
+    return isSound ? [keyed] : [];
+  });
+
+/** The entries to send, in batches one call over a link can take. */
+export const batchesOf = (all: Iterable<Keyed>) => {
+  const batches: Array<Array<Keyed>> = [];
+  let room = 0;
+  for (const { key, entry } of all) {
+    const size = sizeOf({ key, entry });
+    if (size > room) {
+      batches.push([]);
+      room = BATCH_MOST;
+    }
+    batches.at(-1)?.push({ key, entry });
+    room -= size;
+  }
+  return batches;
+};
+
+const fits = ({ entry }: Keyed) => sizeOf(entry) <= BATCH_MOST;
+
+export const sendable = (all: Iterable<State>): ReadonlyArray<Keyed> =>
+  [...all].flatMap(({ key, entry }) =>
+    entry.siblings.length > 0 && fits({ key, entry }) ? [{ key, entry }] : [],
+  );
+
+/** What whoever holds `theirs` lacks of `ours`. */
+export const lacking = (ours: ReadonlyArray<Keyed>, theirs: ReadonlyMap<string, Entry.Entry>) =>
+  ours.filter(({ key, entry }) => {
+    const known = theirs.get(key) ?? Entry.empty;
+    return !Equal.equals(Entry.merge(known, entry), known);
+  });
+
+const rowOf = ({ key }: State, known: Known) => ({ key, title: known.get(key)?.title ?? key });
+
+const countOf = (all: ReadonlyArray<Keyed>) => {
+  const counts: Record<string, number> = {};
+  for (const { key, entry } of all) {
+    if (Entry.winner(entry)?.value === undefined) continue;
+    const kind = key.slice(0, key.indexOf("/"));
+    counts[kind] = (counts[kind] ?? 0) + 1;
+  }
+  return counts;
+};
+
+/** What a person decides on before syncing with a computer that has `theirs`. */
+export const compare = (ours: ReadonlyArray<State>, theirs: ReadonlyArray<Keyed>, known: Known) => {
+  const there = new Map(theirs.map(({ key, entry }) => [key, entry] as const));
+  return {
+    here: countOf(sendable(ours)),
+    there: countOf(theirs),
+    differing: ours.flatMap((state) => {
+      const entry = there.get(state.key);
+      if (entry === undefined || state.separate === true || !known.has(state.key)) return [];
+      if (!Entry.differ(state.entry, entry)) return [];
+      const [here, value] = [state.entry, entry].map((each) => Entry.winner(each)?.value);
+      return [
+        {
+          ...rowOf(state, known),
+          ...(here === undefined ? {} : { here }),
+          ...(value === undefined ? {} : { there: value }),
+        },
+      ];
+    }),
+  };
+};
+
+export const changeId = (state: State, change: Change) => `${state.key}#${Entry.idOf(change)}`;
+
+export const undoable = (state: State, change: Change) =>
+  state.changes.at(-1) === change &&
+  change.undone !== true &&
+  state.separate !== true &&
+  Equal.equals(state.base, change.value);
+
+/** What a person sees of `all`, with the choices of what is shared on this computer now. */
+export const describe = (all: ReadonlyArray<State>, known: Known, copy: string) => ({
+  choices: all.flatMap((state) => {
+    const first = Entry.winner(state.entry);
+    const values = Entry.choices(state.entry);
+    if (values.length < 2 || state.separate === true || !known.has(state.key)) return [];
+    const choices = values
+      .map((each) => ({
+        id: Entry.idOf(each),
+        of: each.of,
+        from: each.from,
+        at: each.at,
+        here: each.of === copy,
+        inForce: Equal.equals(each.value, first?.value),
+        ...Entry.valued(each.value),
+      }))
+      .toSorted((a, b) => Number(b.inForce) - Number(a.inForce));
+    return [{ ...rowOf(state, known), choices }];
+  }),
+  held: all.flatMap((state) => {
+    const reason = fits(state) ? state.held : "It is too large to send.";
+    return reason === undefined ? [] : [{ ...rowOf(state, known), reason }];
+  }),
+  separate: all.filter((state) => state.separate).map((state) => rowOf(state, known)),
+  changes: all
+    .flatMap((state) =>
+      state.changes.map((change) => ({
+        id: changeId(state, change),
+        ...rowOf(state, known),
+        from: change.from,
+        at: change.at,
+        here: change.of === copy,
+        ...("before" in change ? { before: change.before } : {}),
+        ...("value" in change ? { after: change.value } : {}),
+        undoable: undoable(state, change),
+        undone: change.undone === true,
+      })),
+    )
+    .toSorted((a, b) => b.at - a.at)
+    .slice(0, CHANGES_LISTED),
+});
