@@ -903,7 +903,7 @@ function developerMenu(live, devtools) {
           scrollY: true,
           clip: true,
         },
-        [col({ w: "full", pb: 4, shrink: false }, [body])],
+        [col({ w: "full", shrink: false }, [body])],
       ),
     ],
   );

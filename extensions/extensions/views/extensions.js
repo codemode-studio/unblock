@@ -23,6 +23,7 @@ const {
   pageHeader,
   pickFolder,
   popover,
+  popoverFacts,
   radius,
   row,
   segments,
@@ -99,12 +100,9 @@ function tile(child) {
 }
 
 function fact(name, values) {
-  return col({ w: "full", shrink: false }, [
-    divider(),
-    row({ w: "full", py: 7, gap: 12 }, [
-      row({ w: 64, shrink: false }, [label(name, "meta")]),
-      col({ grow: 1, minW: 0, gap: 4 }, values),
-    ]),
+  return row({ w: "full", gap: 12 }, [
+    row({ w: 64, shrink: false }, [label(name, "meta")]),
+    col({ grow: 1, minW: 0, gap: 4 }, values),
   ]);
 }
 
@@ -527,7 +525,7 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
           }),
           failed ? icon("failed", "status-danger", 14) : null,
         ]),
-        col({ w: "full", shrink: false }, [
+        popoverFacts([
           entry.version
             ? fact("Version", [label(entry.version, "meta", { color: "text-strong" })])
             : null,

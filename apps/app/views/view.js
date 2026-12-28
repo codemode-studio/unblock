@@ -1137,6 +1137,15 @@ function textarea({
   return boxNode;
 }
 
+function popoverFacts(rows) {
+  const visible = rows.filter(Boolean);
+  if (!visible.length) return null;
+  return ui.col(
+    { w: "full", shrink: false, gap: 7 },
+    visible.flatMap((row) => [divider(), row]),
+  );
+}
+
 function popover(
   {
     key,
@@ -1155,46 +1164,31 @@ function popover(
   },
   children,
 ) {
+  const frame = {
+    ...(key ? { key } : {}),
+    ...(role ? { role } : {}),
+    ...(name ? { label: name } : {}),
+    ...(width != null ? { w: width } : {}),
+    ...(maxH != null ? { maxH } : {}),
+    fill: "surface-floating",
+    radius: radius.panel,
+    shadow: "floating",
+  };
+  const spacing = flush ? {} : { pad: 12, gap: 8 };
   const surface = scrollY
-    ? ui.col(
-        {
-          ...(key ? { key } : {}),
-          ...(role ? { role } : {}),
-          ...(name ? { label: name } : {}),
-          ...(width != null ? { w: width } : {}),
-          ...(maxH != null ? { maxH } : {}),
-          fill: "surface-floating",
-          radius: radius.panel,
-          shadow: "floating",
-        },
-        [
-          ui.col(
-            {
-              w: "full",
-              ...(maxH != null ? { maxH } : {}),
-              scrollY: true,
-              pad: flush ? menuLayout.pad : 12,
-              gap: flush ? 2 : 8,
-              radius: radius.panel,
-            },
-            children,
-          ),
-        ],
-      )
-    : ui.col(
-        {
-          ...(key ? { key } : {}),
-          ...(role ? { role } : {}),
-          ...(name ? { label: name } : {}),
-          ...(width != null ? { w: width } : {}),
-          ...(maxH != null ? { maxH } : {}),
-          ...(flush ? {} : { pad: 12, gap: 8 }),
-          fill: "surface-floating",
-          radius: radius.panel,
-          shadow: "floating",
-        },
-        children,
-      );
+    ? ui.col(frame, [
+        ui.col(
+          {
+            w: "full",
+            ...(maxH != null ? { maxH } : {}),
+            scrollY: true,
+            ...(flush ? { pad: menuLayout.pad, gap: 2 } : spacing),
+            radius: radius.panel,
+          },
+          children,
+        ),
+      ])
+    : ui.col({ ...frame, ...spacing }, children);
   if (!anchor) return surface;
   return ui.anchored(
     {
@@ -2440,6 +2434,7 @@ module.exports = {
   input,
   textarea,
   popover,
+  popoverFacts,
   select,
   formRow,
   settingRow,

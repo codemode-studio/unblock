@@ -173,6 +173,8 @@ Keep the gap when space runs out. Move actions to a second row before they clip.
 - The active tab is 26px high with 5px corners in the default theme, inset 3px from the track so the dark track shows between their rings. Leave 2px between tab faces and keep their click targets touching. Vertical tabs use a 32px-wide track and 26px square faces. Use the vertical track for the model picker’s provider rail.
 - A labelled button that opens a menu ends in a chevron. A split button keeps its most likely action on the face and the rest behind the chevron (“Start thread” offers Current checkout and New worktree).
 
+- **Popovers.** Standard popovers supply 12px of padding on every side, including when the body scrolls. Put space between rows and leave the first and last edges to the popover. Use `popoverFacts` for details separated by rules. Compact menus and flush pickers manage their own insets.
+
 ### Empty, waiting and failed states
 
 - Use `emptyState` for an empty page, pane or list, except where a browse page fills it. Show a symbol on a fanned tile, a title and the action that fills it, if one exists. Hide search when there is nothing to search. Menus, pickers and one-line sections use a short label.

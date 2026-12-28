@@ -543,7 +543,7 @@ function handoff(thread, project, machines, ctrl) {
       width: 320,
     },
     [
-      col({ w: "full", px: menuLayout.rowPad, pt: 6 }, [
+      col({ w: "full", px: menuLayout.rowPad }, [
         label("Continue on another machine", "control", { color: "text-strong", weight: 500 }),
       ]),
       col(
@@ -579,23 +579,20 @@ function handoff(thread, project, machines, ctrl) {
             ),
           ])
         : null,
-      dialogActions(
-        [
-          button({ key: "handoff-cancel", compact: true, title: "Cancel", onPress: ctrl.close }),
-          button({
-            key: "handoff-move",
-            compact: true,
-            title: chosen ? "Move to " + chosen.name : "Move thread",
-            primary: true,
-            onPress: chosen
-              ? actWith(ctrl.close, () =>
-                  patch(thread.threadId, { move: { state: "departed", machine: chosen.name } }),
-                )
-              : undefined,
-          }),
-        ],
-        { px: menuLayout.rowPad, pb: 6 },
-      ),
+      dialogActions([
+        button({ key: "handoff-cancel", compact: true, title: "Cancel", onPress: ctrl.close }),
+        button({
+          key: "handoff-move",
+          compact: true,
+          title: chosen ? "Move to " + chosen.name : "Move thread",
+          primary: true,
+          onPress: chosen
+            ? actWith(ctrl.close, () =>
+                patch(thread.threadId, { move: { state: "departed", machine: chosen.name } }),
+              )
+            : undefined,
+        }),
+      ]),
     ],
   );
 }

@@ -3270,7 +3270,7 @@ function renderHandoff(chrome, thread) {
   const body = col(
     { key: "handoff-body", w: "full", maxH: chrome.height - 140, gap: 8, scrollY: true },
     [
-      col({ w: "full", px: menuLayout.rowPad, pt: 6 }, [
+      col({ w: "full", px: menuLayout.rowPad }, [
         label("Continue on another machine", "control", { weight: 500, color: "text-strong" }),
       ]),
       handoff.error

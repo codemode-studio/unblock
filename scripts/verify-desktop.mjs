@@ -908,6 +908,17 @@ await verify(async (socket) => {
       await tap("extension-github-toggle");
       await wait({ key: "extension-source-control-needed", text: "Needed by GitHub" });
       passed("Extensions named what holds Source control on, and let go while GitHub was off");
+      await tap("extension-machines-details");
+      await wait({ key: "extension-details-path" });
+      const builtin = await capture("extensions-builtin-details");
+      const panel = builtin.find((e) => e.key === "extension-details").rect;
+      const title = builtin.find((e) => e.key === "extension-details-name").rect;
+      const path = builtin.find((e) => e.key === "extension-details-path").rect;
+      const above = title[1] - panel[1];
+      const below = panel[1] + panel[3] - path[1] - path[3];
+      assert(Math.abs(above - below) <= 1, `Details padding: ${above} above, ${below} below`);
+      await escape();
+      await gone("extension-details");
       await tap("extensions-add");
       await wait({ key: "extensions-add-menu", text: "Clone GitHub owner/repo" });
       const sources = await capture("extensions-add-menu");
