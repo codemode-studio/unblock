@@ -180,7 +180,7 @@ const LOCAL = [
   "automations.maxRunning",
   "automations.webhookHost",
   "automations.webhookPort",
-  "device.openh264",
+  ...(process.platform === "linux" ? ["device.openh264"] : []),
   "extensions.autoUpdate",
   "git.fetchInterval",
   "github.apiUrl",
