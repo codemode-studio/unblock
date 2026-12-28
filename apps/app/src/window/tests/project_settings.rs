@@ -48,6 +48,39 @@ fn projects_page_without_projects_offers_to_add_one_and_hides_search() {
     assert!(rt.find("project-settings-search-search").is_none());
 }
 
+#[test]
+fn thread_details_add_a_script_on_the_projects_scripts_tab() {
+    let (mut rt, rx) = live_header();
+    open_details(&mut rt);
+    checkout_read(&rx, "/repo");
+    setup_click(&mut rt, "details-add-script");
+    assert!(rt.find("thread-details-menu").is_none());
+    next_page_rpc(&rx, "settings.list");
+    let ui = next_page_rpc(&rx, "settings.ui");
+    for command in ["machines.status", "spaces.current", "machines.links"] {
+        next_page_rpc(&rx, command);
+    }
+    let project = json!({"id":"p","title":"unblock","workspaceRoot":"/repo","scripts":[]});
+    reply(
+        &mut rt,
+        &ui,
+        json!({"pages":[
+            {"id":"projects","extensionId":"projects","title":"Projects","view":"projects.settings","order":105}
+        ],"sections":[]}),
+    );
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "projects.list"),
+        json!({"projects":[project]}),
+    );
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "projects.get"),
+        json!({"project":project,"threadCount":1,"repositories":[],"checkouts":[]}),
+    );
+    assert!(rt.find("project-script-add").is_some());
+}
+
 fn project_settings_for_remote(
     count: usize,
     default_model: Value,

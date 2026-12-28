@@ -49,12 +49,9 @@ fn working_thread(reduced: bool) -> (Runtime<Window>, String) {
     (rt, stream)
 }
 
-/// Where the dock and the composer start, as one block above the window's edge.
+/// Where the island and the composer start, as one block above the window's edge.
 fn top(rt: &Runtime<Window>) -> f32 {
-    let dock = rt
-        .find("composer-dock-frame")
-        .map(|_| "composer-dock-frame");
-    rect(rt, dock.unwrap_or("composer"))[1]
+    rect(rt, rt.find("island").map_or("composer", |_| "island"))[1]
 }
 
 fn change(
@@ -136,18 +133,18 @@ fn every_composer_state_changes_with_the_same_transition() {
         change(
             &mut rt,
             "asking",
-            Some("request-card-req-1"),
+            Some("island-body"),
             reduced,
             |rt| event(rt, &stream, "turn-item.updated", approval("waiting")),
         );
-        change(&mut rt, "approved", Some("composer-body"), reduced, |rt| {
+        change(&mut rt, "approved", Some("working-pill"), reduced, |rt| {
             event(rt, &stream, "turn-item.updated", approval("completed"))
         });
 
         change(
             &mut rt,
             "question",
-            Some("request-card-req-2"),
+            Some("island-body"),
             reduced,
             |rt| event(rt, &stream, "turn-item.updated", question("waiting")),
         );
@@ -156,21 +153,19 @@ fn every_composer_state_changes_with_the_same_transition() {
         change(
             &mut rt,
             "next question",
-            Some("request-card-req-2"),
+            Some("island-body"),
             reduced,
             |rt| rt.click("request-next"),
         );
-        change(&mut rt, "answered", Some("composer-body"), reduced, |rt| {
+        change(&mut rt, "answered", Some("working-pill"), reduced, |rt| {
             event(rt, &stream, "turn-item.updated", question("completed"))
         });
 
-        change(
-            &mut rt,
-            "queued",
-            Some("composer-dock-rows"),
-            reduced,
-            |rt| event(rt, &stream, "run.updated", queued("queued")),
-        );
+        event(&mut rt, &stream, "run.updated", queued("queued"));
+        rt.frame(0.5);
+        change(&mut rt, "opened", Some("island-body"), reduced, |rt| {
+            rt.click("island-toggle")
+        });
         change(&mut rt, "queue emptied", None, reduced, |rt| {
             event(rt, &stream, "run.updated", queued("cancelled"))
         });
@@ -208,13 +203,13 @@ fn a_tall_question_stays_inside_a_short_window() {
     event(&mut rt, &stream, "turn-item.updated", long);
     rt.frame(0.5);
     rt.frame(0.5);
-    let natural = rect(&rt, "composer")[3];
+    let natural = rect(&rt, "island")[3];
 
     rt.set_viewport((820., 480.), 1.);
     for _ in 0..3 {
         rt.frame(0.3);
     }
-    let [x, y, w, h] = rect(&rt, "composer");
+    let [x, y, w, h] = rect(&rt, "island");
     let header = rect(&rt, "page-header");
     assert!(h < natural);
     assert!(
@@ -237,5 +232,5 @@ fn a_tall_question_stays_inside_a_short_window() {
     for _ in 0..3 {
         rt.frame(0.3);
     }
-    assert_eq!(rect(&rt, "composer")[3], natural);
+    assert_eq!(rect(&rt, "island")[3], natural);
 }

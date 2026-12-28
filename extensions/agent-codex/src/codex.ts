@@ -194,6 +194,7 @@ export const descriptorFor = (
   canLogout: true,
   authMethods: AUTH_METHODS,
   models: probed.models,
+  compactsContext: true,
   textGeneration: true,
   configPaths: [".codex/"],
   environment: ["CODEX_", "OPENAI_"],

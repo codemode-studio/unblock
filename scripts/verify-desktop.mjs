@@ -361,7 +361,7 @@ await verify(async (socket) => {
       const slot = primary(opened, "Send");
       assert.deepEqual([...slot.rect.slice(2), slot.radius], [28, 28, 8]);
       assert.deepEqual(primary(live, "Stop"), slot);
-      assert.ok(live.some((e) => e.key === "working-indicator"));
+      assert.ok(live.some((e) => e.key === "working-pill"));
       assert.match(live.find((e) => e.key === "working-elapsed")?.text, /^\d+s$/);
       assert.equal(duration(live, initialRun), firstDuration);
       once(live, message);
@@ -374,7 +374,7 @@ await verify(async (socket) => {
       await wait({ text: answer, key: "worked-" + agent.runId });
       const done = await capture("completed");
       assert.deepEqual(primary(done, "Send"), slot);
-      assert.ok(!done.some((e) => e.key === "working-indicator"));
+      assert.ok(!done.some((e) => e.key === "working-pill"));
       duration(done, agent.runId);
       once(done, message);
       once(done, answer);
@@ -410,13 +410,16 @@ await verify(async (socket) => {
       await type(threadId, queued);
       await wait({ key: "send" });
       await input({ type: "key", name: "Enter", cmd: true }, { type: "key-up", name: "Enter" });
-      await wait({ key: "queue-tray", text: queued });
+      await wait({ key: "working-pill", text: "1 queued" });
+      await capture("island-work");
+      await tap("island-toggle");
       const queue = await run("threads.queue", { threadId });
       assert.deepEqual(
         queue.messages.map((m) => m.text),
         [queued],
       );
       await wait({ key: "queue-item-" + queue.messages[0].runId, text: queued });
+      await capture("island-queue");
       await tap("interrupt");
       await waitForRun(interrupted, "interrupted");
       const next = await nextTurn(threadId);
@@ -651,7 +654,7 @@ await verify(async (socket) => {
       await wait({ key: "details-changes", text: "Studio" });
       const details = await capture("thread-details");
       assert.equal(details.find((e) => e.key === "details-branch")?.label, refName);
-      assert.equal(details.find((e) => e.key === "details-changes")?.label, scope);
+      assert.equal(details.find((e) => e.key === "details-changes")?.label, "Changes");
       assert.ok(details.find((e) => e.key === "details-changes")?.focusable);
       await tap("details-changes");
       await wait({ key: "diff-line-0-new-1", text: scope });

@@ -64,6 +64,10 @@ const FOLD_SPRING: Spring = Spring::new(0.19, 0.);
 const SWAP_SPRING: Spring = Spring::new(0.22, 0.);
 const SWAP_SETTLED: f64 = 0.5;
 const SWAP_MIN_HEIGHT: f32 = 160.;
+const ISLAND_WIDTH_SPRING: Spring = Spring::new(0.3, 0.15);
+const ISLAND_ENTRY: f32 = 0.6;
+/// Rune sends no press to what it last drew at zero opacity.
+const ISLAND_FADE: f32 = 0.02;
 
 /// The height a `swap` last measured, and what it was showing then.
 struct SwapState {
@@ -74,6 +78,21 @@ struct SwapState {
     resizing: Rc<Cell<bool>>,
     until: Rc<Cell<f64>>,
     fits_window: bool,
+    mounted: Weak<()>,
+}
+
+/// The size an `island` last measured, and what it was showing then.
+struct IslandState {
+    width: rune::Live<f32>,
+    height: rune::Live<f32>,
+    room: rune::Live<f32>,
+    shown: rune::Live<f32>,
+    cap_fade: rune::Live<f32>,
+    body_fade: rune::Live<f32>,
+    widest: Rc<Cell<f32>>,
+    cap: Option<String>,
+    body: Option<String>,
+    changing: Rc<Cell<bool>>,
     mounted: Weak<()>,
 }
 
@@ -93,6 +112,7 @@ pub(crate) struct Motion {
     scroll_returning: RefCell<HashMap<String, Rc<Cell<Option<f32>>>>>,
     widths: RefCell<HashMap<String, rune::Live<f32>>>,
     swaps: RefCell<HashMap<String, SwapState>>,
+    islands: RefCell<HashMap<String, IslandState>>,
     height: Cell<f32>,
     now: Cell<f64>,
     epoch: std::cell::OnceCell<f64>,
@@ -872,10 +892,13 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
             let max_seen = motion.scroll_max(id);
             let returning = motion.scroll_returning(id);
             let viewport_key = key.clone();
+            let redraw = motion.clone();
             viewport = viewport
                 .key(&key)
                 .on_scroll_offset_handler(move |_, p, tx| {
-                    offset.set(p.offset[1]);
+                    let was_away = away.get();
+                    let was_at_bottom = at_bottom.get();
+                    let moved = p.offset[1] - offset.replace(p.offset[1]);
                     max_seen.set(p.max[1]);
                     let dist = (p.max[1] - p.offset[1]).max(0.0);
                     if !matches!(
@@ -899,7 +922,11 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
                         }
                     } else {
                         at_bottom.set(stick_bottom && (p.max[1] <= 1.0 || dist <= 16.0));
-                        let next = if p.max[1] > 1.0 && dist > 48.0 {
+                        let left_the_end = moved < -0.5
+                            || !was_at_bottom
+                                && moved.abs() <= 0.5
+                                && p.source == rune::ScrollSource::None;
+                        let next = if p.max[1] > 1.0 && dist > 48.0 && left_the_end {
                             1.0
                         } else if dist <= 16.0 || p.max[1] <= 1.0 {
                             0.0
@@ -908,12 +935,18 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
                         };
                         away.set(next);
                     }
-                    tx.live_only();
+                    if away.get() == was_away {
+                        tx.live_only();
+                    } else {
+                        redraw.invalidate();
+                    }
                 });
             if let Some(saved) = motion.offsets.borrow_mut().remove(id).filter(|y| *y > 0.) {
+                let away = motion.scroll_away(id);
                 let restore = Cell::new(true);
                 viewport = viewport.on_layout_tx(move |_: &mut Window, _, tx| {
                     if restore.replace(false) {
+                        away.set(1.0);
                         tx.scroll_to_instant(key.clone(), 0., saved);
                     }
                     tx.live_only();
@@ -1782,28 +1815,196 @@ fn selection_toolbar() -> HostNode {
     .props(|_| false)
 }
 
-fn scroll_to_bottom(motion: Rc<Motion>) -> HostNode {
-    HostNode::new("scrollToBottom", move |args| {
-        let [child]: [El; 1] = std::mem::take(&mut args.children)
-            .try_into()
-            .map_err(|_| "Expected one child")?;
-        let id = args.string("list").ok_or("Missing list id")?;
-        let viewport = format!("{id}-viewport");
-        let away = motion.scroll_away(id);
-        let max_seen = motion.scroll_max(id);
-        let returning = motion.scroll_returning(id);
-        let child = if args.reduced_motion() {
-            child.live_opacity(&away)
+/// A shape above the composer that springs to the size of what it shows. A lone `cap` is `line` high. Its first child is its edge,
+/// drawn behind it. Then come a `cap` line, a `body` over it and, while `list` is scrolled up,
+/// the way back to the end, which is shown alone. A new
+/// `cap` or `body` fades in as the one it replaces leaves. Any other change of size, such as a second
+/// passing, lands at once. Scrolling up keeps the room it had, so the text being read stays put. The body stays `room` shorter than the window and must scroll.
+fn island(motion: Rc<Motion>) -> HostNode {
+    HostNode::new("island", move |args| {
+        let mut children = std::mem::take(&mut args.children).into_iter();
+        let edge = children.next().ok_or("Missing island edge")?;
+        let id = args.string("id").ok_or("Missing island id")?.to_owned();
+        let radius = args.number("corner").ok_or("Missing island corner")? as f32;
+        let gap = args.number("gap").ok_or("Missing island gap")? as f32;
+        let line = args.number("line").ok_or("Missing island line")? as f32;
+        let most = args.number("most").ok_or("Missing island width")? as f32;
+        let tint = args.palette("surface-1").ok_or("Missing island color")?;
+        let mut cap_state = args.string("cap").map(str::to_owned);
+        let mut body_state = args.string("body").map(str::to_owned);
+        let mut cap = cap_state.as_ref().and_then(|_| children.next());
+        let mut body = body_state.as_ref().and_then(|_| children.next());
+        let mut scrolled_up = false;
+        if let Some(list) = args.string("list") {
+            let end = children.next().ok_or("Expected a way back to the end")?;
+            let away = motion.scroll_away(list);
+            if away.get() > 0.5 {
+                let viewport = format!("{list}-viewport");
+                let max_seen = motion.scroll_max(list);
+                let returning = motion.scroll_returning(list);
+                let redraw = motion.clone();
+                cap = Some(end.on_press(move |_: &mut Window, tx: &mut rune::Tx| {
+                    returning.set(Some(max_seen.get()));
+                    away.set(0.0);
+                    redraw.invalidate();
+                    tx.scroll_to_bottom(viewport.clone());
+                }));
+                cap_state = Some("end".into());
+                scrolled_up = true;
+                body = None;
+                body_state = None;
+            }
+        }
+        let reduced = args.reduced_motion();
+        let mut islands = motion.islands.borrow_mut();
+        let previous = islands
+            .remove(&id)
+            .and_then(|island| Some((island.mounted.upgrade()?, island)));
+        let eases = previous.is_some() && !reduced;
+        let (mounted, mut island) = previous
+            .unwrap_or_else(|| {
+                let mounted = Arc::new(());
+                let island = IslandState {
+                    width: rune::Live::new(0.),
+                    height: rune::Live::new(0.),
+                    room: rune::Live::new(0.),
+                    shown: rune::Live::new(ISLAND_FADE),
+                    cap_fade: rune::Live::new(1.),
+                    body_fade: rune::Live::new(1.),
+                    widest: Rc::new(Cell::new(most)),
+                    cap: None,
+                    body: None,
+                    changing: Rc::default(),
+                    mounted: Arc::downgrade(&mounted),
+                };
+                (mounted, island)
+            });
+        let entering = island.cap.is_none() && cap_state.is_some();
+        if island.cap != cap_state || island.body != body_state {
+            island.changing.set(eases);
+            if eases && island.cap != cap_state {
+                island.cap_fade = rune::Live::new(ISLAND_FADE);
+            }
+            if eases && island.body != body_state {
+                island.body_fade = rune::Live::new(ISLAND_FADE);
+            }
+        }
+        island.cap = cap_state;
+        island.body = body_state;
+        let showing = cap.is_some();
+        if entering && body.is_none() && !scrolled_up {
+            island.height.snap(line);
+            island.room.snap(line + gap);
+        }
+        if !showing {
+            island.room.set(0.);
+            island.shown.set(0.);
+        }
+        let limit = (motion.height.get() - args.number("room").unwrap_or_default() as f32)
+            .max(SWAP_MIN_HEIGHT);
+        let content = cap.map(|cap| {
+            let (width, height) = (island.width.clone(), island.height.clone());
+            let (room, shown) = (island.room.clone(), island.shown.clone());
+            let (cap_fade, body_fade) = (island.cap_fade.clone(), island.body_fade.clone());
+            let changing = island.changing.clone();
+            let widest = island.widest.get();
+            let body = body.map(|body| {
+                body.max_h(limit)
+                    .max_w(widest)
+                    .live_opacity(island.body_fade.smooth(SWAP_SPRING))
+                    .instant_changes()
+            });
+            rune::col()
+                .key("island-content")
+                .shrink_by(0.)
+                .items_center()
+                .max_w(widest)
+                .transition(Transition::none())
+                .children(body)
+                .child(
+                    cap.max_w(widest)
+                        .live_opacity(island.cap_fade.smooth(SWAP_SPRING))
+                        .instant_changes(),
+                )
+                .on_layout_tx(move |_: &mut Window, [_, _, w, h], tx| {
+                    if changing.replace(false) {
+                        if entering {
+                            width.snap(w * ISLAND_ENTRY);
+                            height.snap(h);
+                        }
+                        width.set(w);
+                        height.set(h);
+                        if !scrolled_up {
+                            room.set(h + gap);
+                        }
+                        shown.set(1.);
+                    } else {
+                        width.snap(w);
+                        height.snap(h);
+                        if !scrolled_up {
+                            room.snap(h + gap);
+                        }
+                        shown.snap(1.);
+                    }
+                    cap_fade.set(1.);
+                    body_fade.set(1.);
+                    tx.live_only();
+                })
+        });
+        let clipped = rune::row()
+            .key("island-clip")
+            .live_width(island.width.smooth(ISLAND_WIDTH_SPRING))
+            .live_height(island.height.smooth(SWAP_SPRING))
+            .justify_center()
+            .items_end()
+            .instant_changes()
+            .clip_rounded(radius)
+            .children(content);
+        let surface = rune::col()
+            .key("island")
+            .radius(radius)
+            .live_opacity(island.shown.smooth(SWAP_SPRING))
+            .instant_changes()
+            .child(edge.pin(Some(0.), Some(0.), Some(0.), Some(0.)))
+            .child(clipped);
+        let surface = if motion.opaque.get() {
+            surface.fill(tint)
         } else {
-            child.live_opacity(away.smooth(Spring::new(0.16, 0.0)))
+            surface.backdrop_blur(12.).fill(tint.alpha(0.78))
         };
-        Ok(child.on_press(move |_: &mut Window, tx: &mut rune::Tx| {
-            returning.set(Some(max_seen.get()));
-            away.set(0.0);
-            tx.scroll_to_bottom(viewport.clone());
-        }))
+        let widest = island.widest.clone();
+        let width = island.width.clone();
+        let redraw = motion.clone();
+        let frame = rune::row()
+            .w_full()
+            .live_height(island.room.smooth(SWAP_SPRING))
+            .instant_changes()
+            .data(mounted)
+            .on_layout_tx(move |_: &mut Window, [_, _, w, _], tx| {
+                let was = widest.replace(w.min(most));
+                let bound = was < most && width.get() >= was;
+                if width.get() > widest.get() || bound && was != widest.get() {
+                    redraw.invalidate();
+                } else {
+                    tx.live_only();
+                }
+            })
+            .child(
+                rune::row()
+                    .pin(Some(0.), None, Some(0.), Some(gap))
+                    .justify_center()
+                    .instant_changes()
+                    .children((showing || island.width.get() > 0.).then_some(surface)),
+            );
+        islands.insert(id, island);
+        Ok(frame)
     })
-    .props(|p| p == "list")
+    .props(|p| {
+        matches!(
+            p,
+            "id" | "corner" | "gap" | "line" | "most" | "cap" | "body" | "list" | "room"
+        )
+    })
 }
 
 fn slide_width(motion: Rc<Motion>) -> HostNode {
@@ -3383,7 +3584,9 @@ fn text_field(
         let built = rune::runtime_commit_generation();
         let mut registry = fields.borrow_mut();
         registry.retain(|key, field| {
-            let keep = *key == id || field.region.is_mounted() || field.built == built;
+            let keep = *key == id
+                || field.region.is_mounted()
+                || built.saturating_sub(field.built) <= 1;
             if !keep {
                 released.borrow_mut().push((key.clone(), field.transient));
             }
@@ -3817,6 +4020,7 @@ impl View {
                 state.scroll_max.borrow_mut().clear();
                 state.scroll_returning.borrow_mut().clear();
                 state.widths.borrow_mut().clear();
+                state.islands.borrow_mut().clear();
                 let state = state.clone();
                 let prepare = host.ctx().new_local_fn("prepareRows", move |ctx, args| {
                     state.prepare(ctx, args.get(0), args.get(1).as_bool().unwrap_or_default())
@@ -3940,12 +4144,12 @@ impl View {
             .node(window_overlay())
             .node(window_drag())
             .node(image())
-            .node(scroll_to_bottom(animations.clone()))
             .node(selection_toolbar())
             .node(crate::canvas::node(canvases.clone()))
             .node(crate::canvas::action(canvases))
             .node(slide_width(animations.clone()))
             .node(swap(animations.clone()))
+            .node(island(animations.clone()))
             .node(hide_on_hover())
             .node(after_frame())
             .node(text_field(

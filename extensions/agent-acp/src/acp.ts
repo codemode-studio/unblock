@@ -190,7 +190,7 @@ export const offDescriptor = (agent: Chosen): Provider.Descriptor => ({
 
 type Checked = Pick<
   ServerProvider,
-  "installed" | "auth" | "status" | "message" | "version" | "models"
+  "installed" | "auth" | "status" | "message" | "version" | "models" | "slashCommands"
 >;
 
 export const descriptorFor = (
@@ -221,6 +221,7 @@ export const descriptorFor = (
           installed: provider.installed,
           ...(provider.version === null ? {} : { version: provider.version }),
           auth: provider.auth,
+          compactsContext: provider.slashCommands.some(({ name }) => name === "compact"),
         }),
     models: provider?.models ?? [],
   };

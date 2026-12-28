@@ -22,7 +22,6 @@ const {
   popover,
   dialogActions,
   divider,
-  fadeScroll,
   fold,
   icon,
   iconButton,
@@ -35,7 +34,6 @@ const {
   reveal,
   row,
   toolbarActions,
-  scrollToBottom,
   selectionToolbar,
   shimmer,
   submitField,
@@ -53,6 +51,7 @@ const { controls } = require("./pickers");
 const { formatResetTime } = require("./usage-limits");
 const checkpointsUi = require("./checkpoints");
 const dock = require("./dock");
+const { island, spinner } = require("./island");
 const events = require("./events");
 
 const column = 744;
@@ -60,7 +59,8 @@ const botColumn = 640;
 const itemGap = 20;
 const timerGap = 4;
 const bubbleGap = 12;
-const aroundComposer = 96;
+const aroundComposer = 240;
+const doneShows = 2400;
 let transcripts = {};
 
 const opened = new Set();
@@ -292,6 +292,9 @@ function stateOf(threadId) {
       composerText: "",
       composerVersion: 0,
       replyTo: null,
+      islandOpened: new Set(),
+      ran: null,
+      done: null,
       replyFocus: 0,
       focusNext: false,
       passage: null,
@@ -2333,42 +2336,25 @@ function drawRow(entry, first, last, threadId, links) {
     const latest =
       entry.fold?.findLast((item) => item.status === "running" && workKind(item)) ??
       entry.fold?.findLast(workKind);
-    const line = row({ align: "center", gap: 5, h: 24 }, [
-      elapsed("working-elapsed", workingSince(threadId, entry.working), "body", {
-        shimmer: label("Working for", "body", { key: "working-label" }),
-      }),
-      entry.fold
-        ? row({ w: 12, h: 12, center: true, rotate: open ? 90 : 0 }, [
-            icon("right", "text-weaker", 12),
-          ])
+    const lines = [
+      thought
+        ? workLine(
+            {},
+            "thought",
+            [
+              label(thoughtTitle(thought), "control", {
+                truncate: true,
+                minW: 0,
+                color: "text-weak",
+              }),
+            ],
+            latest ? undefined : open,
+          )
         : null,
-    ]);
-    const current = col({ w: "full", gap: 4 }, [
-      line,
-      entry.working.agent
-        ? row({ key: "starting-agent", h: 22, gap: 6, align: "center", shrink: false }, [
-            agentIcon(
-              entry.working.agent.driver,
-              14,
-              entry.working.agent.id,
-              entry.working.agent.accentColor,
-            ),
-            label(entry.working.agent.text, "control", { color: "text-weak" }),
-          ])
-        : null,
-      !open && thought
-        ? workLine({}, "thought", [
-            label(thoughtTitle(thought), "control", {
-              truncate: true,
-              minW: 0,
-              color: "text-weak",
-            }),
-          ])
-        : null,
-      !open && latest ? toolsLine([latest]) : null,
-    ]);
+      latest || !thought ? toolsLine(latest ? [latest] : entry.fold, open) : null,
+    ];
+    const current = col({ w: "full", gap: 4 }, lines);
     const key = "working-indicator";
-    if (!entry.fold) return fold(frame, [place(current, { key })]);
     return fold(
       {
         ...frame,
@@ -2943,38 +2929,9 @@ function composerFrame(
   below = null,
   dockNode = null,
   isCentered = false,
-  scrollList = null,
   launch = null,
   status = null,
 ) {
-  const jumpToBottom = scrollList
-    ? box({ w: "full", maxW, h: 0, shrink: false }, [
-        box({ pin: { right: 0, bottom: 10 } }, [
-          scrollToBottom({ list: scrollList }, [
-            tooltip({ text: "Jump to bottom" }, [
-              row(
-                {
-                  key: "scroll-to-bottom",
-                  role: "button",
-                  label: "Jump to bottom",
-                  focusable: true,
-                  pressScale: 0.94,
-                  w: 28,
-                  h: 28,
-                  center: true,
-                  radius: radius.lg,
-                  fill: "surface-1",
-                  hover: "surface-2",
-                  press: "surface-press",
-                  shadow: "button",
-                },
-                [icon("arrow-down", "icon-base", 14)],
-              ),
-            ]),
-          ]),
-        ]),
-      ])
-    : null;
   const card = backdrop(
     {
       key: "composer",
@@ -3006,7 +2963,6 @@ function composerFrame(
     },
     [
       status,
-      jumpToBottom,
       dockNode,
       flight(
         launch && "composer-" + launch,
@@ -3354,19 +3310,10 @@ function requestComposer(
   const notResumable = runtime?.responseCapability?.type === "not_resumable";
   const actionButtons =
     notResumable && actions?.running ? [...card.actions, stopButton(actions.stop)] : card.actions;
-  const docked = composerDock(threadId, actions, failure);
   return composerFrame(
     threadId,
-    {
-      key: "request-card-" + request.requestId,
-      state: card.fieldId,
-      size: card.size,
-      room: aroundComposer + docked.room,
-    },
+    { key: "request-field-" + request.requestId, state: card.fieldId },
     [
-      fadeScroll({ fade: 20, fromTop: true }, [
-        col({ key: "request-body", ml: -10, pl: 10, gap: 12, minH: 0, shrink: true }, card.body),
-      ]),
       commentChips(threadId),
       card.showField
         ? textField({
@@ -3380,13 +3327,31 @@ function requestComposer(
             onSubmitBlank: card.primary,
             onEscape: card.dismiss,
           })
-        : null,
-      dialogActions(actionButtons, { key: "request-actions" }),
+        : label(card.unanswerable, "body", { color: "text-weaker" }),
+      row({ w: "full", h: toolbarLayout.size, align: "center" }, [
+        box({ grow: 1 }),
+        card.showField && card.reply
+          ? fieldAction({ key: "request-reply", field: card.fieldId, filled: false }, [
+              disabledPrimary("Send"),
+              sendButton(card.fieldId),
+              sendButton(card.fieldId),
+            ])
+          : disabledPrimary("Send"),
+      ]),
     ],
     null,
-    docked.node,
-    false,
-    "transcript-" + threadId,
+    aboveComposer(threadId, actions, failure, {
+      list: "transcript-" + threadId,
+      request: {
+        key: "request-card-" + request.requestId,
+        tone: "warning",
+        symbol: card.symbol,
+        message: card.title,
+        step: card.step,
+        children: card.body.filter(Boolean),
+        footer: dialogActions(actionButtons, { key: "request-actions" }),
+      },
+    }),
   );
 }
 
@@ -3406,9 +3371,13 @@ function movedNotice(thread) {
       ]),
     ],
     null,
-    null,
-    false,
-    "transcript-" + thread.threadId,
+    island({
+      threadId: thread.threadId,
+      states: [],
+      opened: new Set(),
+      list: "transcript-" + thread.threadId,
+      maxW: column,
+    }),
   );
 }
 
@@ -4054,7 +4023,7 @@ function limitRow(failure, actions) {
           ? "Reset " + timeLabel
           : "Resets " + timeLabel
       : "Reset time unavailable; retry manually";
-  return dock.item({
+  return {
     key: "usage-limit-banner",
     tone: "warning",
     symbol: "gauge",
@@ -4081,7 +4050,7 @@ function limitRow(failure, actions) {
           }),
         ]
       : [],
-  });
+  };
 }
 
 function fallbackStrip(info) {
@@ -4164,7 +4133,7 @@ function fallbackStrip(info) {
 }
 
 function errorRow({ key, symbol = "failed", reason, copy, copyKey, copyTitle, action, dismiss }) {
-  return dock.item({
+  return {
     key,
     tone: "danger",
     symbol,
@@ -4183,14 +4152,14 @@ function errorRow({ key, symbol = "failed", reason, copy, copyKey, copyTitle, ac
     ],
     dismiss,
     dismissKey: key + "-dismiss",
-  });
+  };
 }
 
 function backgroundRow(tasks) {
   if (!tasks?.length) return null;
   const forUser = tasks.filter((task) => task.needsUserAction);
   const shown = forUser.length ? forUser : tasks;
-  return dock.item({
+  return {
     key: "background-work",
     tone: forUser.length ? "warning" : "neutral",
     symbol: forUser.length
@@ -4202,70 +4171,118 @@ function backgroundRow(tasks) {
     detail: shown
       .map((task) => firstLine(task.description ?? task.command ?? "Background task"))
       .join(", "),
-  });
+  };
 }
 
-function composerDock(threadId, actions, failure) {
+function planStep(detail, runId) {
+  const items = detail.items ?? [];
+  const plan = items.findLast((item) => item.type === "todo_list" && item.runId === runId);
+  const steps = plan?.steps ?? [];
+  const at = steps.findIndex((step) => step.status === "in_progress");
+  if (at < 0) return null;
+  const { step, title, text } = steps[at];
+  return workLine({ key: "working-plan" }, "details", [
+    label(at + 1 + " of " + steps.length + " · " + (step ?? title ?? text ?? ""), "control", {
+      color: "text-weak",
+      minW: 0,
+      truncate: true,
+    }),
+  ]);
+}
+
+function workingState(threadId, detail, working) {
+  const latest = detail.items?.findLast(
+    (item) => item.runId === working.id && item.status === "running" && workKind(item),
+  );
+  const { agent } = working;
+  return {
+    key: "working-pill",
+    lead: () =>
+      agent
+        ? agentIcon(agent.driver, 15, agent.id, agent.accentColor)
+        : spinner("working-" + threadId),
+    message: agent?.text ?? "Working",
+    time: elapsed("working-elapsed", workingSince(threadId, working), "control", {
+      color: "text-weaker",
+    }),
+    children: [
+      planStep(detail, working.id),
+      latest ? toolsLine([latest], undefined, { key: "working-step" }) : null,
+    ].filter(Boolean),
+  };
+}
+
+function doneState(state, detail, working) {
+  if (working) state.ran = working.id;
+  else if (state.ran) {
+    const run = detail?.runs?.get(state.ran);
+    state.ran = null;
+    if (run?.status === "completed" && run.startedAt && run.completedAt) {
+      const done = { time: duration(seconds(run.startedAt, run.completedAt)) };
+      state.done = done;
+      setTimeout(() => {
+        if (state.done === done) state.done = null;
+      }, doneShows);
+    }
+  }
+  if (!state.done || working) return null;
+  return {
+    key: "done",
+    lead: () => icon("passed", "status-success", 15),
+    message: "Done",
+    detail: state.done.time,
+  };
+}
+
+function threadError(error) {
+  if (!error) return null;
+  return error.key === "machine-away"
+    ? { key: error.key, tone: "warning", symbol: "machines", ...dock.sentence(error.reason) }
+    : errorRow(error);
+}
+
+function aboveComposer(threadId, actions, failure, { list = null, request = null } = {}) {
   const state = stateOf(threadId);
   const bot = actions?.bot;
-  const queue = actions?.queue ?? { errors: [] };
+  const maxW = bot ? botColumn : column;
+  const queue = actions?.queue ?? { count: 0, errors: [] };
   const rewind = actions?.rewind;
   const notice = rewind?.notice;
   const recovery = actions?.recovery;
   const commandError = actions?.commandError;
+  const detail = transcripts[threadId];
+  const working = bot || !list ? null : detail?.working;
   const runFailed =
     failure &&
     actions?.failedRun === failure.runId &&
     failure.failure?.class !== "usage_limit" &&
     state.dismissedFailure !== failure.id;
   const runDetail = failure?.failure?.message ?? failure?.title ?? null;
-  const rows = [
-    state.replyTo
-      ? dock.item({
-          key: "composer-reply-bar",
-          symbol: state.replyTo.sideChat ? "comment" : "revert",
-          message: state.replyTo.sideChat ? "From side chat" : "Replying to",
-          detail: state.replyTo.preview,
-          detailKey: "composer-reply-preview",
-          dismiss: () => {
-            state.replyTo = null;
-          },
-          dismissKey: "composer-reply-dismiss",
-          dismissTitle: "Cancel reply",
-        })
-      : null,
-    backgroundRow(actions?.background),
-    queue.queue,
-    queue.editing,
-    notice
-      ? dock.item({
-          key: "rollback-notice",
-          symbol: "reload",
-          ...dock.sentence(checkpointsUi.noticeText(notice)),
-          messageKey: "rollback-notice-text",
-          actions: [
-            notice.restoreFiles && !notice.restoredBefore && notice.beforeRollback
-              ? dock.action({
-                  key: "rollback-undo-files",
-                  title: "Undo file revert",
-                  disabled: !!rewind.busy,
-                  onPress: rewind.undoFiles,
-                })
-              : null,
-          ],
-          dismiss: rewind.dismiss,
-        })
-      : null,
-    limitRow(failure, actions),
-    queue.paused,
-    actions?.attachmentError
+  const background = backgroundRow(actions?.background);
+  const states = [
+    recovery
       ? errorRow({
-          key: "attachment-error",
-          symbol: "attach",
-          reason: actions.attachmentError,
-          dismiss: actions.dismissAttachmentError,
+          key: "send-warning",
+          reason: recovery.reason,
+          copy: recovery.copy,
+          copyKey: "copy-unsent",
+          copyTitle: "Copy submitted text",
         })
       : null,
+    runFailed
+      ? {
+          key: "run-error",
+          tone: "danger",
+          symbol: "failed",
+          message: "The run failed",
+          detail: runDetail === "The run failed." ? null : runDetail,
+          dismiss: () => {
+            state.dismissedFailure = failure.id;
+          },
+        }
+      : null,
+    threadError(actions?.threadError),
+    ...queue.errors,
     commandError
       ? errorRow({
           key: commandError.key,
@@ -4277,34 +4294,68 @@ function composerDock(threadId, actions, failure) {
           dismiss: commandError.dismiss,
         })
       : null,
-    ...queue.errors,
-    actions?.botError ? errorRow(actions.botError) : null,
-    runFailed
-      ? dock.item({
-          key: "run-error",
-          tone: "danger",
-          symbol: "failed",
-          message: "The run failed",
-          detail: runDetail === "The run failed." ? null : runDetail,
-          dismiss: () => {
-            state.dismissedFailure = failure.id;
-          },
-        })
-      : null,
-    recovery
+    actions?.attachmentError
       ? errorRow({
-          key: "send-warning",
-          reason: recovery.reason,
-          copy: recovery.copy,
-          copyKey: "copy-unsent",
-          copyTitle: "Copy submitted text",
+          key: "attachment-error",
+          symbol: "attach",
+          reason: actions.attachmentError,
+          dismiss: actions.dismissAttachmentError,
         })
       : null,
-  ].filter(Boolean);
-  return {
-    node: dock.dock(threadId, rows, bot ? 640 : column),
-    room: rows.length ? dock.maxH : 0,
-  };
+    queue.paused,
+    limitRow(failure, actions),
+    background?.tone === "warning" ? background : null,
+    notice
+      ? {
+          key: "rollback-notice",
+          symbol: "reload",
+          ...dock.sentence(checkpointsUi.noticeText(notice)),
+          actions: [
+            notice.restoreFiles && !notice.restoredBefore && notice.beforeRollback
+              ? dock.action({
+                  key: "rollback-undo-files",
+                  title: "Undo file revert",
+                  disabled: !!rewind.busy,
+                  onPress: rewind.undoFiles,
+                })
+              : null,
+          ],
+          dismiss: rewind.dismiss,
+        }
+      : null,
+    working ? workingState(threadId, detail, working) : null,
+    queue.editing,
+    queue.queue,
+    background?.tone === "warning" ? null : background,
+    bot || !list ? null : doneState(state, detail, working),
+  ];
+  const reply = state.replyTo
+    ? dock.item({
+        key: "composer-reply-bar",
+        symbol: state.replyTo.sideChat ? "comment" : "revert",
+        message: state.replyTo.sideChat ? "From side chat" : "Replying to",
+        detail: state.replyTo.preview,
+        detailKey: "composer-reply-preview",
+        dismiss: () => {
+          state.replyTo = null;
+        },
+        dismissKey: "composer-reply-dismiss",
+        dismissTitle: "Cancel reply",
+      })
+    : null;
+  return col({ w: "full", maxW, shrink: false }, [
+    island({
+      threadId,
+      states: states.filter(Boolean),
+      request,
+      opened: state.islandOpened,
+      queued: queue.count,
+      list,
+      maxW,
+      room: aroundComposer,
+    }),
+    dock.dock(threadId, [reply], maxW),
+  ]);
 }
 
 function composer(thread, request, providers, actions, draftControls, failure, isCentered = false) {
@@ -4596,9 +4647,10 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       mentionPopover,
     ],
     draftControls?.toolbar ?? fallbackStrip(actions?.fallbackNotice),
-    composerDock(threadId, actions, failure).node,
+    aboveComposer(threadId, actions, failure, {
+      list: !isCentered && !draftControls ? "transcript-" + threadId : null,
+    }),
     isCentered,
-    !isCentered && !draftControls ? "transcript-" + threadId : null,
     launch,
     bot
       ? botStatus(
@@ -4725,6 +4777,7 @@ module.exports = {
     const rewindVersion = rewind ? ":" + rewind.version + (rewind.busy ? ":busy" : "") : "";
     for (let i = 0; i < allRows.length; i++) {
       const entry = allRows[i];
+      if (entry.working && !entry.fold) continue;
       if (
         actions?.bot &&
         !entry.user &&

@@ -417,8 +417,8 @@ const runSingle = async (
 
       if (want.has("long-reply")) {
         const shown = (await call("tree")) as { tree: { elements: ReadonlyArray<TreeElement> } };
-        if (shown.tree.elements.some((e) => e.key === "scroll-to-bottom" && (e.opacity ?? 1) > 0)) {
-          await tap("scroll-to-bottom");
+        if (shown.tree.elements.some((e) => e.key === "scroll-to-end")) {
+          await tap("scroll-to-end");
         }
       }
       await measure("long-reply", async () => {

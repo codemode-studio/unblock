@@ -152,10 +152,7 @@ fn threads_of_a_linked_machine_are_listed_and_everything_they_ask_goes_there() {
     rt.frame(0.3);
 
     deliver(&mut rt, stream, json!({"away":"The connection ended."}));
-    assert!(shows(
-        &rt,
-        "studio isn’t answering. This thread continues when it does."
-    ));
+    assert!(shows(&rt, "studio isn’t answering"));
     assert!(shows(&rt, "Hello from the studio"));
     deliver(&mut rt, stream, json!({"item":{"kind":"synchronized"}}));
     assert!(rt.find("machine-away").is_none());

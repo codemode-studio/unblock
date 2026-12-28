@@ -26,9 +26,9 @@ let session;
 module.exports = {
   shortcuts: keymap.receive,
   preview: require("./preview"),
-  header(view, input, machine) {
+  header(view, input, machine, providers) {
     if (!input.thread) return header.draft(threadView.draftProject(input), input.compact);
-    return header(view, input, machine, session);
+    return header(view, input, machine, { ...session, providers });
   },
   contextMenu(view, input) {
     if (!input.thread) return null;

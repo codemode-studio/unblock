@@ -824,7 +824,7 @@ module.exports = function createView({
     navigate: (pageId, options) => navigateById(pageId, options),
     consumeInitialProject: () => {
       const id = settings.initialProjectId;
-      settings.initialProjectId = null;
+      settings.initialProjectId = settings.initialProjectTab = null;
       return id;
     },
     isOpenSelect: (id) => openSelect === id,
@@ -1746,6 +1746,7 @@ module.exports = function createView({
     shownView = activeView;
     const viewStateBase = {
       initialProjectId: settings.initialProjectId,
+      initialProjectTab: settings.initialProjectTab,
       spaceId: space?.id ?? null,
       spaceName: space?.name ?? null,
       activeSpaceName: ctx.space?.name ?? null,

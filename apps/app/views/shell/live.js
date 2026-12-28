@@ -973,6 +973,7 @@ module.exports = {
       if (patch.openPairChat) pages.openPairChat(patch.openPairChat);
       if (patch.openMachineSetup) pages.open("machines", { setup: true });
       if (patch.openSettings) pages.openSettings(patch.openSettings);
+      if (patch.openProjectScripts) pages.openProjectScripts(patch.openProjectScripts);
       if (patch.openRoutine) pages.openRoutine(patch.openRoutine);
       if (patch.selectThread) select(id);
       if (patch.closeThreadMenu !== undefined) sidebar.closeThreadMenu(patch.closeThreadMenu);
@@ -1410,6 +1411,7 @@ module.exports = {
           worktreePath: known.worktreePath,
           move: known.move,
           sideChats: known.sideChats,
+          modelSelection: known.modelSelection,
           unlisted: !snapshot.threads.has(known.threadId),
         }
       : null;

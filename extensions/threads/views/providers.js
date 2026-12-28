@@ -11,12 +11,19 @@ const {
   visibleProviders,
   withModelHidden,
 } = require("./pickers");
-const { currentUsageWindow, formatResetTime, readyProvider: ready } = require("./usage-limits");
+const {
+  currentUsageWindow,
+  formatResetTime,
+  percentUsed,
+  readyProvider: ready,
+  usageTone,
+} = require("./usage-limits");
 const {
   anchored,
   privateText,
   agentIcon,
   box,
+  meterBar,
   button,
   buttonFace,
   col,
@@ -221,10 +228,8 @@ function usageRows(limits, keyPrefix) {
 }
 
 function usageWindow(window, keyPrefix, now = Date.now()) {
-  const used = Number.isFinite(window.usedPercent) ? window.usedPercent : 0;
-  const pct = Math.max(0, Math.min(100, Math.round(used)));
+  const pct = percentUsed(window);
   const reset = window.resetsAt ? formatResetTime(window.resetsAt, now) : null;
-  const fillColor = pct >= 100 ? "status-danger" : pct >= 80 ? "status-warning" : "accent";
   return col({ key: keyPrefix + window.id, w: "full", gap: 4, shrink: false }, [
     row({ w: "full", align: "center", gap: 8 }, [
       label(window.label, "meta", { color: "text-strong", grow: 1, truncate: true }),
@@ -234,10 +239,7 @@ function usageWindow(window, keyPrefix, now = Date.now()) {
         shrink: false,
       }),
     ]),
-    row({ w: "full", h: 4, radius: 2, fill: "surface-3", clip: true }, [
-      pct > 0 ? box({ grow: pct, h: 4, radius: 2, fill: fillColor }) : null,
-      pct < 100 ? box({ grow: 100 - pct, h: 4 }) : null,
-    ]),
+    meterBar({ percent: pct, fill: usageTone(pct) ?? "accent" }),
   ]);
 }
 

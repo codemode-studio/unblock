@@ -2066,16 +2066,10 @@ fn bot_composer_docks_its_errors_at_the_narrower_width() {
     );
     rt.frame(0.3);
 
-    let dock = rect(&rt, "composer-dock");
+    let pill = rect(&rt, "command-error");
     let composer = rect(&rt, "composer");
     assert_eq!(composer[2], 640.);
-    assert_eq!(dock[2], 600.);
-    assert_eq!(dock[0], composer[0] + 20.);
-    assert!(
-        element(&rt, "command-error")
-            .path
-            .starts_with(&format!("{}/", element(&rt, "composer-dock").path))
-    );
+    assert!(pill[0] >= composer[0] && pill[0] + pill[2] <= composer[0] + composer[2]);
     assert!(shows(&rt, "Radar is paused") && shows(&rt, "Resume it in Settings"));
     assert!(rt.find("copy-unsent").is_some());
 

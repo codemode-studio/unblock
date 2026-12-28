@@ -653,6 +653,7 @@ fn thread_sources(entry: Source) -> ViewSources {
         .with("line.js", extension_view!("threads/views/line.js"))
         .with("request.js", extension_view!("threads/views/request.js"))
         .with("dock.js", extension_view!("threads/views/dock.js"))
+        .with("island.js", extension_view!("threads/views/island.js"))
         .with("events.js", extension_view!("threads/views/events.js"))
         .with("pickers.js", extension_view!("threads/views/pickers.js"))
         .with(
@@ -1029,7 +1030,9 @@ impl Window {
                 "sidebar.thread-menu" => Ok(renderer.slot("contextMenu", key, &[input])),
                 "panel.right" => Ok(renderer.slot("panel", key, &[input])),
                 "git.summary" => Ok(renderer.slot("summary", key, &[input])),
-                "thread.header" => Ok(renderer.slot("header", key, &[input, machine.clone()])),
+                "thread.header" => {
+                    Ok(renderer.slot("header", key, &[input, machine.clone(), providers.clone()]))
+                }
                 "thread.content" => Ok(renderer.slot("thread", key, &[input, providers.clone()])),
                 "thread.draft" => Ok(renderer.slot("draft", key, &[input, providers.clone()])),
                 "sidebar.thread-preview" => {
@@ -2916,6 +2919,13 @@ mod tests {
         assert_eq!(
             machine["params"],
             json!({"id":"machines.status","input":{}})
+        );
+        let apps = rx.try_recv().expect("prefetch the apps that open folders");
+        assert_eq!(apps["params"], json!({"id":"projects.apps","input":{}}));
+        reply(
+            rt,
+            &apps,
+            json!({"apps":[{"id":"file-manager","name":"Finder"},{"id":"zed","name":"Zed"}],"preferred":"file-manager"}),
         );
         let git = checkout_read(rx, "/repo");
         let changes = rx.try_recv().expect("follow the changes agents make");
@@ -4812,10 +4822,8 @@ mod tests {
         assert!(rt.find("user-pending").is_some() && rt.find("send-warning").is_none());
         refuse_resend(&mut rt, &rx, &send);
         rt.frame(0.5);
-        let [x, y, w, h] = rect(&rt, "send-warning");
-        let composer = rect(&rt, "composer");
-        assert_eq!([x, w], [composer[0] + 20., composer[2] - 40.]);
-        assert!((y + 30. - composer[1]).abs() <= 1. && h >= 30.);
+        let [_, y, _, h] = rect(&rt, "send-warning");
+        assert!((y + h + 10. - rect(&rt, "composer")[1]).abs() <= 1. && h == 36.);
         assert!(rt.find("kernel-error").is_none() && rt.find("copy-unsent").is_some());
         assert!(rt.find("user-pending").is_none());
         assert_local_feedback(&rt, "send-warning", "Send refused again");
@@ -5009,7 +5017,7 @@ mod tests {
                 "_tag":"Cause","code":0,"message":cause.to_string(),"data":cause
             }})),
         );
-        assert_local_feedback(&rt, "header-t", reason);
+        assert_local_feedback(&rt, "thread-error", reason.trim_end_matches('.'));
         assert!(shows(&rt, "Keep this message") && shows(&rt, "Keep my draft"));
         assert!(rt.find("send-disabled").is_some());
         rt.click("retry");
@@ -5193,45 +5201,18 @@ mod tests {
             rt.capture_subtree_pixels(key).unwrap().to_rgba().unwrap().2
         };
         assert!(rt.find("spinner-t").is_none());
-        let bounds = element(&rt, "working-label").target;
-        let mut sweep = Vec::new();
-        for _ in 0..36 {
-            rt.frame(0.1);
-            assert_eq!(element(&rt, "working-label").target, bounds);
-            let (width, _, rgba) = rt
-                .capture_subtree_pixels("working-label")
-                .unwrap()
-                .to_rgba()
-                .unwrap();
-            let mut brightness = [0u8; 3];
-            for (index, pixel) in rgba.as_chunks::<4>().0.iter().enumerate() {
-                let third = (index % width as usize) * 3 / width as usize;
-                if pixel[3] > 180 {
-                    brightness[third] = brightness[third].max(pixel[0]);
-                }
-            }
-            let brightest = brightness.iter().max().unwrap();
-            if brightest - brightness.iter().min().unwrap() > 16 {
-                let third = brightness.iter().position(|v| v == brightest).unwrap();
-                if sweep.last() != Some(&third) {
-                    sweep.push(third);
-                }
-            }
-        }
-        assert!(
-            sweep.windows(3).any(|w| w == [0, 1, 2]),
-            "no left-to-right text highlight: {sweep:?}"
-        );
-        assert!(rt.find("working-spinner").is_none());
+        let bounds = element(&rt, "working-pill-message").target;
+        rt.frame(0.1);
+        assert_eq!(element(&rt, "working-pill-message").target, bounds);
         rt.set_system_reduced_motion(true);
         rt.frame(0.1);
-        let still = pixels(&mut rt, "working-label");
+        let still = pixels(&mut rt, "island-spinner");
         let reduced = times(&rt);
         for _ in 0..5 {
             rt.frame(0.25);
             assert!(
-                still == pixels(&mut rt, "working-label"),
-                "highlight moves with reduced motion"
+                still == pixels(&mut rt, "island-spinner"),
+                "the spinner turns with reduced motion"
             );
         }
         assert_ne!(reduced, times(&rt));
@@ -5243,10 +5224,15 @@ mod tests {
             &mut rt,
             &stream,
             json!({"kind":"event","event":{"type":"run.updated",
-            "payload":{"id":"run","ordinal":1,"status":"completed","completedAt":"2026-01-01T00:00:08.000Z"}}}),
+            "payload":{"id":"run","ordinal":1,"status":"completed","startedAt":"2026-01-01T00:00:00.000Z","completedAt":"2026-01-01T00:00:08.000Z"}}}),
         );
         rt.frame(0.5);
-        assert!(rt.find("working-indicator").is_none());
+        assert!(rt.find("working-pill").is_none() && rt.find("working-indicator").is_none());
+        assert!(shows(&rt, "Done") && shows(&rt, "8s"));
+        for _ in 0..30 {
+            rt.frame(0.1);
+        }
+        assert!(!shows(&rt, "Done"), "a finished run leaves on its own");
         assert!(rt.find("interrupt").is_none());
         assert!(rt.find("send").is_some());
     }
@@ -5582,7 +5568,10 @@ mod tests {
             }}}),
         );
         settle(&mut rt);
-        assert!(at_end(&rt), "submitting did not resume following");
+        assert!(
+            rt.find("scroll-to-end").is_none() && element(&rt, "user-steer").visible[3] > 20.,
+            "submitting did not resume following"
+        );
         assert!(shows(&rt, "new message"));
     }
 
@@ -5614,7 +5603,7 @@ mod tests {
             &send,
             json!({"delivery":"started","runId":"r","messageId":"m"}),
         );
-        assert!(rt.find("working-indicator").is_some());
+        assert!(rt.find("working-pill").is_some());
         let run =
             json!({"id":"r","ordinal":1,"status":"running","startedAt":"2026-12-15T10:00:00Z"});
         rt.frame(0.4);
@@ -5639,7 +5628,7 @@ mod tests {
         });
         for _ in 0..24 {
             rt.frame(1. / 60.);
-            positions.push(rect(&rt, "working-label")[1]);
+            positions.push(rect(&rt, "working-pill-message")[1]);
         }
         let y = *positions.last().unwrap();
         assert!(y > bubble[1] + bubble[3]);
@@ -5663,24 +5652,18 @@ mod tests {
             json!({"id":"final","type":"assistant_message","phase":"final_answer","text":"Done","status":"completed","runId":"r"}),
         );
         assert!(
-            (rect(&rt, "working-label")[1] - y).abs() < 1.,
-            "timer moved below the answer"
+            (rect(&rt, "working-pill-message")[1] - y).abs() < 1.,
+            "the answer moved the timer"
         );
         let answer_y = rect(&rt, "final-0")[1];
-        assert!(answer_y > y);
+        assert!(answer_y < y);
         event(
             &mut rt,
             "run.updated",
             json!({"status":"completed","id":"r","ordinal":1,"startedAt":"2026-12-15T10:00:00Z","completedAt":"2026-12-15T10:00:05Z"}),
         );
         assert!(shows(&rt, "Worked for 5s"));
-        assert!((rect(&rt, "final-0")[1] - answer_y).abs() < 1.);
-        assert!(
-            !rt.elements()
-                .iter()
-                .any(|e| e.key.as_deref() == Some("working-label") && e.opacity > 0.01),
-            "outgoing timer overlaps the answer"
-        );
+        assert!(rt.find("working-pill").is_none() && shows(&rt, "Done"));
     }
 
     #[test]
@@ -9336,13 +9319,14 @@ diff --git a/unresolved "b/\377"
         open_details(&mut rt);
         let opening = rect(&rt, "thread-details-menu");
         let [x, _, w, _] = rect(&rt, "right-panel");
-        assert_eq!(opening, [x + w - 300., 52., 300., 153.]);
+        assert_eq!(opening, [x + w - 300., 52., 300., 187.]);
         let refresh = checkout_read(&rx, "/worktree");
         assert!(shows(&rt, "+7") && element(&rt, "details-changes").focusable);
         reply(&mut rt, &refresh, status);
         assert_eq!(opening, rect(&rt, "thread-details-menu"));
         assert!(shows(&rt, "Studio") && shows(&rt, "retry"));
-        assert!(shows(&rt, "Changes vs develop") && shows(&rt, "+7") && shows(&rt, "−2"));
+        assert!(shows(&rt, "Worktree") && shows(&rt, "Changes"));
+        assert!(shows(&rt, "+7") && shows(&rt, "−2"));
         for key in ["details-script", "details-commit", "pull-request"] {
             assert!(rt.find(key).is_none(), "unsupported action {key}");
         }
@@ -9403,6 +9387,127 @@ diff --git a/unresolved "b/\377"
             json!({"id":"projects.listEntries","input":{"cwd":"/worktree"}})
         );
         assert!(rt.find("panel-tab-files").is_some() && rt.find("selection-t").is_some());
+    }
+
+    #[test]
+    fn live_details_show_what_is_left_of_the_limits_on_the_threads_model() {
+        let (mut rt, rx) = live_runtime();
+        let (stream, agents) = follow_thread(&mut rt, &rx);
+        answer_projects(&mut rt, &rx);
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"snapshot","projection":{
+                "thread":{"id":"t","activeProviderThreadId":"main"},
+                "providerThreads":[{"id":"main","appThreadId":"t","updatedAt":"2026-12-15T16:27:01.650Z",
+                    "contextUsage":{"usedTokens":32000,"maxTokens":200000}}],
+                "runs":[],"visibleTurnItems":[]
+            }}),
+        );
+        let limits = |session: u32| {
+            json!([{"id":"scripted","driver":"scripted","available":true,"usageLimits":{"windows":[
+                {"id":"five_hour","kind":"session","label":"Session","usedPercent":session},
+                {"id":"seven_day","kind":"weekly","label":"Weekly","usedPercent":61},
+                {"id":"other","kind":"weekly","label":"Weekly other","usedPercent":7,"modelIds":["other-model"]},
+                {"id":"past","kind":"weekly","label":"Weekly past","usedPercent":7,"resetsAt":"2020-01-01T00:00:00.000Z"}
+            ]}}])
+        };
+        deliver(&mut rt, &agents, limits(38));
+        open_details(&mut rt);
+        for text in ["Session", "62%", "Weekly", "39%", "Context", "16%"] {
+            assert!(shows(&rt, text), "missing {text}");
+        }
+        assert!(!shows(&rt, "Weekly other") && !shows(&rt, "Weekly past"));
+        let opening = rect(&rt, "thread-details-menu");
+        deliver(&mut rt, &agents, limits(95));
+        assert!(shows(&rt, "5%") && !shows(&rt, "62%"));
+        assert_eq!(opening, rect(&rt, "thread-details-menu"));
+    }
+
+    #[test]
+    fn live_details_compact_an_idle_thread_only_for_agents_that_can_and_keep_its_draft() {
+        let (mut rt, rx) = live_runtime();
+        let (stream, agents) = follow_thread(&mut rt, &rx);
+        answer_projects(&mut rt, &rx);
+        let snapshot = |status: &str| {
+            json!({"kind":"snapshot","projection":{
+                "thread":{"id":"t","activeProviderThreadId":"main"},
+                "providerThreads":[{"id":"main","appThreadId":"t","updatedAt":"2026-12-15T16:27:01.650Z",
+                    "contextUsage":{"usedTokens":32000,"maxTokens":200000}}],
+                "runs":[{"id":"r","status":status}],"visibleTurnItems":[]
+            }})
+        };
+        deliver(&mut rt, &stream, snapshot("completed"));
+        rt.click("composer-t");
+        rt.paste("Unsent text");
+        rt.frame(0.2);
+        open_details(&mut rt);
+        assert!(rt.find("details-context").is_some() && rt.find("details-compact").is_none());
+        deliver(
+            &mut rt,
+            &agents,
+            json!([{"id":"scripted","driver":"scripted","available":true,"compactsContext":true}]),
+        );
+        rx.try_iter().for_each(drop);
+        rt.click("details-compact");
+        rt.frame(0.3);
+        assert!(rt.find("thread-details-menu").is_none());
+        let sent = rx
+            .try_iter()
+            .find(|frame| frame["params"]["id"] == "threads.send")
+            .expect("compact the thread");
+        assert_eq!(sent["params"]["input"]["threadId"], "t");
+        assert_eq!(sent["params"]["input"]["text"], "/compact");
+        assert!(shows(&rt, "Unsent text"));
+        reply(&mut rt, &sent, json!({"runId":"r2"}));
+        deliver(&mut rt, &stream, snapshot("running"));
+        open_details(&mut rt);
+        assert!(!element(&rt, "details-compact").focusable);
+    }
+
+    #[test]
+    fn live_details_open_the_checkout_in_a_chosen_app_and_keep_a_refusal_in_view() {
+        let (mut rt, rx) = live_header();
+        open_details(&mut rt);
+        checkout_read(&rx, "/repo");
+        rt.click("details-open-in");
+        rt.frame(0.3);
+        rt.click("open-in-zed");
+        rt.frame(0.3);
+        assert!(rt.find("details-open-menu").is_none());
+        let open = rx.try_recv().unwrap();
+        assert_eq!(
+            open["params"],
+            json!({"id":"projects.openIn","input":{"cwd":"/repo","app":"zed"}})
+        );
+        receive(
+            &mut rt,
+            Data::from_json(&json!({"id":open["id"],"error":{"message":"Zed could not open"}})),
+        );
+        assert!(shows(&rt, "Zed could not open"));
+        rt.click("details-open-in");
+        rt.frame(0.3);
+        rt.click("open-in-zed");
+        rt.frame(0.3);
+        reply(&mut rt, &rx.try_recv().unwrap(), json!({"app":"zed"}));
+        rt.frame(0.3);
+        assert!(rt.find("thread-details-menu").is_none());
+        open_details(&mut rt);
+        assert!(!shows(&rt, "Zed could not open"));
+        rt.click("details-open-in");
+        rt.frame(0.3);
+        let icons = |key: &str| {
+            let row = element(&rt, key).path;
+            rt.elements()
+                .iter()
+                .filter(|e| e.role == "icon" && e.path.starts_with(&row))
+                .count()
+        };
+        assert_eq!(
+            [icons("open-in-file-manager"), icons("open-in-zed")],
+            [1, 2],
+            "the check follows the app used last"
+        );
     }
 
     #[test]

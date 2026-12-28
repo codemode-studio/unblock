@@ -17,23 +17,58 @@ function currentUsageWindow(window, now = Date.now()) {
   return reset === null || reset > now;
 }
 
+function limitsModel(window, provider, model) {
+  if (Array.isArray(window.modelIds) && !window.modelIds.includes(model)) return false;
+  if (
+    Array.isArray(window.providerIds) &&
+    !window.providerIds.includes(String(model).split("/")[0] ?? "")
+  )
+    return false;
+  switch (provider.driver) {
+    case "antigravity": {
+      const slug = provider.models?.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
+      const family = slug.match(/^(gemini|claude|gpt)-/)?.[1];
+      const pool = window.id.match(/^(gemini|3p)-/)?.[1];
+      return (
+        pool === undefined || family === undefined || (pool === "gemini") === (family === "gemini")
+      );
+    }
+    case "claudeAgent": {
+      if (!window.id.startsWith("seven_day_")) return true;
+      const token = String(model)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "_");
+      return token.includes(window.id.slice("seven_day_".length));
+    }
+    case "opencode":
+      return !window.id.startsWith("go_") || model.startsWith("opencode-go/");
+    default:
+      return true;
+  }
+}
+
+function usageWindowsFor(provider, model, now = Date.now()) {
+  if (!readyProvider(provider)) return [];
+  return (provider.usageLimits?.windows ?? []).filter(
+    (window) =>
+      currentUsageWindow(window, now) &&
+      (model === undefined || limitsModel(window, provider, model)),
+  );
+}
+
+function percentUsed(window) {
+  const used = Number.isFinite(window.usedPercent) ? window.usedPercent : 0;
+  return Math.max(0, Math.min(100, Math.round(used)));
+}
+
+function usageTone(percent) {
+  return percent >= 100 ? "status-danger" : percent >= 80 ? "status-warning" : null;
+}
+
 function exhaustedUsageWindow(provider, now = Date.now(), model) {
-  if (!readyProvider(provider)) return null;
-  const windows = provider?.usageLimits?.windows ?? [];
-  const exhausted = windows.filter((window) => {
-    if ((window.usedPercent ?? 0) < 100) return false;
-    if (model !== undefined && Array.isArray(window.modelIds) && !window.modelIds.includes(model)) {
-      return false;
-    }
-    if (
-      model !== undefined &&
-      Array.isArray(window.providerIds) &&
-      !window.providerIds.includes(String(model).split("/")[0] ?? "")
-    ) {
-      return false;
-    }
-    return currentUsageWindow(window, now);
-  });
+  const exhausted = usageWindowsFor(provider, model, now).filter(
+    (window) => (window.usedPercent ?? 0) >= 100,
+  );
   if (exhausted.length === 0) return null;
   if (model === undefined) return exhausted[0];
 
@@ -43,41 +78,12 @@ function exhaustedUsageWindow(provider, now = Date.now(), model) {
       const auto = exhausted.find((w) => w.id === "autoPercentUsed") ?? null;
       return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;
     }
-    case "antigravity": {
-      const slug = provider.models?.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
-      const family = slug.match(/^(gemini|claude|gpt)-/)?.[1];
-      return (
-        exhausted.find((w) => {
-          const pool = w.id.match(/^(gemini|3p)-/)?.[1];
-          return (
-            pool === undefined ||
-            family === undefined ||
-            (pool === "gemini") === (family === "gemini")
-          );
-        }) ?? null
-      );
-    }
     case "codex": {
-      const hasPlan = windows.some(
+      const hasPlan = provider.usageLimits.windows.some(
         (w) => currentUsageWindow(w, now) && (w.id === "primary" || w.id === "secondary"),
       );
       return exhausted.find((w) => w.id !== "individual" || !hasPlan) ?? null;
     }
-    case "claudeAgent": {
-      const token = String(model)
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "_");
-      return (
-        exhausted.find((w) => {
-          if (!w.id.startsWith("seven_day_")) return true;
-          return token.includes(w.id.slice("seven_day_".length));
-        }) ?? null
-      );
-    }
-    case "opencode":
-      return (
-        exhausted.find((w) => !w.id.startsWith("go_") || model.startsWith("opencode-go/")) ?? null
-      );
     default:
       return exhausted[0];
   }
@@ -158,6 +164,9 @@ module.exports = {
   tokens,
   readyProvider,
   currentUsageWindow,
+  usageWindowsFor,
+  percentUsed,
+  usageTone,
   exhaustedUsageWindow,
   resolveNewThreadModelSelection,
   formatResetTime,

@@ -1,6 +1,7 @@
 const ui = require("./view");
 const { theme, icons: glyphs } = require("./tokens");
 const dock = require("./dock");
+const { island, spinner } = require("./island");
 const { row, col, box, label, icon, radius } = ui;
 
 function copy(key, title, text) {
@@ -918,28 +919,14 @@ function composerDock() {
     shadow: "raised",
     fill: "surface-1",
   });
-  const queued = (n, text) =>
-    dock.queued({
-      key: "example-queued-" + n,
-      text,
-      actions: [
-        ui.iconButton({
-          key: "example-remove-" + n,
-          title: "Remove from queue",
-          symbol: "close",
-          size: 22,
-          onPress() {},
-        }),
-      ],
-    });
   const stack = (id, rows, maxW = 744) =>
     col({ w: "full", maxW, align: "center" }, [dock.dock(id, rows, maxW), composer]);
   return [
     intro(
       "Composer dock",
-      "One row per state above the composer, least urgent at the top and most urgent nearest the box.",
+      "What belongs to the message being written, on the composer's top edge.",
     ),
-    section("Reply and queue", [
+    section("Reply", [
       stack("example-queue", [
         dock.item({
           key: "example-reply",
@@ -948,78 +935,87 @@ function composerDock() {
           detail: "Cache the session token in memory and refresh it on 401",
           dismiss() {},
         }),
-        dock.item({
-          key: "example-queue",
-          symbol: "queue",
-          message: "4 queued",
-          children: [
-            queued(1, "Then run the checkout tests and fix anything that fails."),
-            queued(2, "Write the release note for the cart fix in CHANGELOG.md."),
-            dock.more({ key: "example-more", title: "Show 2 more", onPress() {} }),
-          ],
-        }),
       ]),
     ]),
-    section("Warning and errors", [
-      stack("example-errors", [
-        dock.item({
-          key: "example-limit",
+    code("dock.dock(threadId, [dock.item({ key, symbol, message, detail, dismiss })], maxW)"),
+  ];
+}
+
+const islandOpened = new Set();
+const islandOver = (threadId, states, props = {}) =>
+  col({ w: "full", maxW: 744, align: "center" }, [
+    island({ threadId, states, opened: islandOpened, maxW: 744, room: 240, ...props }),
+    box({ w: "full", h: 86, radius: radius.panel, shadow: "raised", fill: "surface-1" }),
+  ]);
+
+function threadIsland() {
+  const limit = {
+    key: "example-limit",
+    tone: "warning",
+    symbol: "gauge",
+    message: "Usage limit reached",
+    detail: "Resets 3:40 PM",
+    actions: [
+      dock.action({ key: "example-snooze", title: "Snooze until reset", onPress() {} }),
+      dock.action({ key: "example-resume", title: "Resume at reset", raised: true, onPress() {} }),
+    ],
+  };
+  return [
+    intro(
+      "Thread island",
+      "One pill over the composer. The most urgent state takes it and opens into what it needs.",
+    ),
+    section("Work", [
+      islandOver(
+        "example-work",
+        [
+          {
+            key: "example-working",
+            lead: () => spinner("example"),
+            message: "Working",
+            detail: "1m 12s",
+            children: [label("3 of 5 · Restore the filters", "control", { color: "text-weak" })],
+          },
+        ],
+        { queued: 2 },
+      ),
+    ]),
+    section("An approval", [
+      islandOver("example-ask", [], {
+        request: {
+          key: "example-request",
           tone: "warning",
-          symbol: "gauge",
-          message: "Usage limit reached",
-          detail: "Resets 3:40 PM",
-          actions: [
-            dock.action({ key: "example-snooze", title: "Snooze until reset", onPress() {} }),
-            dock.action({
-              key: "example-resume",
-              title: "Resume at reset",
-              raised: true,
+          symbol: "access",
+          message: "Run this command?",
+          children: [label("pnpm db:migrate --local", "reference", { color: "text-weak" })],
+          footer: ui.dialogActions([
+            ui.button({ key: "example-deny", title: "Deny", quiet: true, compact: true }),
+            ui.button({
+              key: "example-allow",
+              title: "Allow once",
+              primary: true,
+              compact: true,
               onPress() {},
             }),
-          ],
-        }),
-        dock.item({
+          ]),
+        },
+      }),
+    ]),
+    section("A limit", [islandOver("example-limited", [limit])]),
+    section("An error over a limit", [
+      islandOver("example-failed", [
+        {
           key: "example-attach",
           tone: "danger",
           symbol: "attach",
           ...dock.sentence("Attach report.pdf again."),
           dismiss() {},
-        }),
-        dock.item({
-          key: "example-recovery",
-          tone: "danger",
-          symbol: "failed",
-          ...dock.sentence("Connection lost. Check the thread before trying again."),
-          actions: [
-            dock.action({ key: "example-copy", title: "Copy submitted text", onPress() {} }),
-          ],
-        }),
+        },
+        { ...limit, key: "example-waiting", actions: [] },
       ]),
     ]),
-    section("Bot", [
-      stack(
-        "example-bot",
-        [
-          dock.item({
-            key: "example-bot-error",
-            tone: "danger",
-            symbol: "failed",
-            message: "Couldn't load the chat",
-            actions: [
-              dock.action({
-                key: "example-reconnect",
-                title: "Reconnect",
-                raised: true,
-                onPress() {},
-              }),
-            ],
-          }),
-        ],
-        640,
-      ),
-    ]),
     code(
-      "dock.dock(threadId, [dock.item({ key, tone, symbol, message, detail, actions, dismiss })], maxW)",
+      "island({ threadId, states: [{ key, tone, symbol, message, detail, actions, dismiss, children }], request, opened, queued, list, maxW, room })",
     ),
   ];
 }
@@ -1092,6 +1088,7 @@ module.exports = {
   status,
   rows: threadRows,
   composerDock,
+  threadIsland,
   typography,
   colors,
   surfaces,

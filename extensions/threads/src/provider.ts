@@ -160,6 +160,8 @@ export const Descriptor = Schema.Struct({
   models: Schema.optional(Schema.Array(ServerProviderModel)),
   /** The access modes the agent can run in; a thread in another runs as approval-required. */
   supportedRuntimeModes: Schema.optional(Schema.Array(RuntimeMode)),
+  /** Whether the agent shortens its own context when a thread sends /compact. */
+  compactsContext: Schema.optional(Schema.Boolean),
   /** Whether the agent writes short text, such as a thread's title; its implementation then has textGeneration. */
   textGeneration: Schema.optional(Schema.Boolean),
   /**

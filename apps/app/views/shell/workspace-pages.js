@@ -660,10 +660,11 @@ const paletteView = require("./palette")({
   extensionIcon: (id) => extensionIcons.get(id),
 });
 
-function openSettingsSection(group, initialProjectId = null) {
+function openSettingsSection(group, initialProjectId = null, initialProjectTab = null) {
   currentDialog = "settings";
   settings.editingId = null;
   settings.initialProjectId = initialProjectId;
+  settings.initialProjectTab = initialProjectTab;
   const pageId = initialProjectId ? "projects" : group;
   settings.group = pageId;
   resetSettingsSession();
@@ -1912,6 +1913,7 @@ function open(page, target) {
     currentDialog = "settings";
     settings.editingId = null;
     settings.initialProjectId = target;
+    settings.initialProjectTab = null;
     const pageId = target ? "projects" : page === "providers" ? page : "general";
     settings.group = pageId;
     resetSettingsSession();
@@ -3528,6 +3530,7 @@ module.exports = {
     viewsKey || !ctx.views || !ctx.extensionStates ? null : extensionViews.list("panel"),
   drawViewPanel: extensionViews.panel,
   openInvitation,
+  openProjectScripts: (projectId) => openSettingsSection("projects", projectId, "scripts"),
   beginViews: extensionViews.begin,
   settleViews: extensionViews.settle,
   select: activateThread,

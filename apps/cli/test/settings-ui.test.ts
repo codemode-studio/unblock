@@ -186,6 +186,7 @@ const LOCAL = [
   "github.apiUrl",
   "machines.listen",
   "machines.name",
+  "projects.openIn",
   "settings.updateTrack",
   "source-control.accounts",
   "source-control.projectAccounts",

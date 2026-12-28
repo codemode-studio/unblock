@@ -15,6 +15,10 @@ fn init() -> Window {
                 include_str!("../../../../extensions/threads/views/dock.js"),
             )
             .with(
+                "island.js",
+                include_str!("../../../../extensions/threads/views/island.js"),
+            )
+            .with(
                 "tokens.js",
                 format!("module.exports = {{icons: {names}, theme: {theme}}};"),
             ),

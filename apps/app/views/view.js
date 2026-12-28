@@ -455,6 +455,13 @@ function menuItems(open, setOpen) {
   };
 }
 
+function meterBar({ percent, fill, ...props }) {
+  return ui.row({ w: "full", h: 4, radius: 2, fill: "surface-3", clip: true, ...props }, [
+    percent > 0 ? ui.box({ grow: percent, h: 4, radius: 2, fill }) : null,
+    percent < 100 ? ui.box({ grow: 100 - percent, h: 4 }) : null,
+  ]);
+}
+
 function menuDivider() {
   return ui.box({ w: "full", py: 4, shrink: false }, [
     ui.box({ w: "full", h: 1, fill: "border-weak" }),
@@ -2410,6 +2417,8 @@ module.exports = {
   fadeScroll: ui.fadeScroll,
   shimmer: ui.shimmer,
   reveal: ui.reveal,
+  spin: ui.spin,
+  island: ui.island,
   hoverIntent: ui.hoverIntent,
   contextMenu: ui.contextMenu,
   row: ui.row,
@@ -2452,6 +2461,7 @@ module.exports = {
   menuItem,
   menuItems,
   menuDivider,
+  meterBar,
   dotGrid: ui.dotGrid,
   panZoom: ui.panZoom,
   canvasAction: ui.canvasAction,

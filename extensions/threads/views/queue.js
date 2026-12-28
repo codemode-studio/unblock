@@ -179,7 +179,7 @@ function render({ threadId, state, running, busy, unavailable, actions }) {
   const edit = edits.get(threadId);
   const staleNotice = staleNotices.get(threadId);
   const error = errors.get(threadId);
-  const rows = { queue: null, editing: null, paused: null, errors: [] };
+  const rows = { count: entries.length, queue: null, editing: null, paused: null, errors: [] };
   const canMutate = !busy && !unavailable && !settled && !departed;
   const editedIndex = edit ? entries.findIndex((entry) => entry.runId === edit.runId) : -1;
   const listed = entries.filter((_, index) => index !== editedIndex);
@@ -187,7 +187,7 @@ function render({ threadId, state, running, busy, unavailable, actions }) {
     const isExpanded = expanded.has(threadId);
     const visible = isExpanded ? listed : listed.slice(0, VISIBLE_ROWS);
     const hiddenCount = listed.length - VISIBLE_ROWS;
-    rows.queue = dock.item({
+    rows.queue = {
       key: "queue-tray",
       symbol: "queue",
       message: entries.length + " queued",
@@ -283,7 +283,7 @@ function render({ threadId, state, running, busy, unavailable, actions }) {
             })
           : null,
       ],
-    });
+    };
   }
   if (edit && editedIndex >= 0) {
     const entry = entries[editedIndex];
@@ -308,8 +308,9 @@ function render({ threadId, state, running, busy, unavailable, actions }) {
       disabled: !canSave,
       onPress: canSave ? () => commit(edit.text) : undefined,
     });
-    rows.editing = dock.item({
+    rows.editing = {
       key: "queue-editor-" + entry.runId,
+      open: true,
       symbol: "rename",
       message: "Editing queued message " + (editedIndex + 1) + " of " + entries.length,
       actions: [
@@ -342,11 +343,11 @@ function render({ threadId, state, running, busy, unavailable, actions }) {
           }),
         ]),
       ],
-    });
+    };
   }
   if (paused) {
     const canResume = canMutate && !running;
-    rows.paused = dock.item({
+    rows.paused = {
       key: "queue-paused",
       tone: "warning",
       symbol: "attention",
@@ -360,7 +361,7 @@ function render({ threadId, state, running, busy, unavailable, actions }) {
           onPress: canResume ? () => actions.resume() : undefined,
         }),
       ],
-    });
+    };
   }
   for (const [key, notice, copyKey, copyTitle] of [
     ["queue-stale-notice", staleNotice, "queue-copy-draft", "Copy edited text"],
@@ -368,24 +369,22 @@ function render({ threadId, state, running, busy, unavailable, actions }) {
   ]) {
     if (!notice) continue;
     const forget = () => (key === "queue-error" ? errors : staleNotices).delete(threadId);
-    rows.errors.push(
-      dock.item({
-        key,
-        tone: "danger",
-        symbol: "failed",
-        ...dock.sentence(notice.reason),
-        dismiss: forget,
-        actions: [
-          notice.text
-            ? dock.action({
-                key: copyKey,
-                title: copyTitle,
-                copy: { text: notice.text, onCopied: forget },
-              })
-            : null,
-        ],
-      }),
-    );
+    rows.errors.push({
+      key,
+      tone: "danger",
+      symbol: "failed",
+      ...dock.sentence(notice.reason),
+      dismiss: forget,
+      actions: [
+        notice.text
+          ? dock.action({
+              key: copyKey,
+              title: copyTitle,
+              copy: { text: notice.text, onCopied: forget },
+            })
+          : null,
+      ],
+    });
   }
   return rows;
 }

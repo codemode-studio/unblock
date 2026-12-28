@@ -31,6 +31,14 @@
     { "name": "bot-box", "symbol": "machines", "usable": true },
     { "name": "donnes-mac", "symbol": "laptop", "usable": false }
   ],
+  "folderApps": {
+    "apps": [
+      { "id": "file-manager", "name": "Files" },
+      { "id": "zed", "name": "Zed" },
+      { "id": "vscode", "name": "VS Code" }
+    ],
+    "preferred": "file-manager"
+  },
   "presets": [
     { "provider": "claudeAgent", "slug": "claude-opus-5-5", "options": { "effort": "high" } },
     {

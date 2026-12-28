@@ -23,7 +23,6 @@ function pending(items, answers, runtimeRequests) {
 
 function heading(content, badgeText = null) {
   return row({ w: "full", gap: 10, align: "center" }, [
-    icon("attention", "status-warning", 14),
     prose(content, { weight: 500, grow: 1 }),
     badgeText ? label(badgeText, "meta", { color: "text-weaker", shrink: false }) : null,
   ]);
@@ -146,11 +145,14 @@ function approval(item, respond, runtime) {
         ? "Required by the provider even with full access."
         : null;
   return {
+    symbol: "access",
+    title: command ? "Run this command?" : "Waiting for your approval",
+    unanswerable: "Choose above to continue",
     fieldId: "request-" + item.requestId,
     showField: supportsFeedback && !!decline,
     transientField: false,
     body: [
-      heading(command ? "Run this command?" : (item.prompt ?? "Allow this?")),
+      command ? null : heading(item.prompt ?? "Allow this?"),
       item.appName ? label(item.appName, "meta", { color: "text-weak" }) : null,
       command
         ? col({ w: "full", fill: "bg-weak", radius: radius.lg, py: 10, px: 12 }, [
@@ -377,6 +379,10 @@ function question(item, respond, store, runtime) {
       : nextButton,
   ].filter(Boolean);
   return {
+    symbol: "chat",
+    title: "Waiting for your answer",
+    unanswerable: "Choose an answer above",
+    step: String(state.index),
     fieldId,
     size: asked.options.some((option) => option.preview) ? draft.selected.join() : "",
     showField,
@@ -395,7 +401,8 @@ function question(item, respond, store, runtime) {
               key: "choices",
               role: multi ? "group" : "radiogroup",
               label: asked.header,
-              ml: -10,
+              ml: -8,
+              mr: -8,
             },
             asked.options.map((option, i) => {
               const value = optionValue(option);

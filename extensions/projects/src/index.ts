@@ -31,6 +31,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as Apps from "./apps.ts";
 import * as Files from "./files.ts";
 import * as ProjectFile from "./project-file.ts";
 import * as Shared from "./shared.ts";
@@ -212,6 +213,24 @@ const WriteFile = Command.make("projects.writeFile", {
   expose: ["palette", "cli"],
   input: Schema.Struct({ cwd: Cwd, relativePath: RelativePath, contents: Schema.String }),
   output: Schema.Struct({ relativePath: Schema.String }),
+});
+
+const ListApps = Command.make("projects.apps", {
+  title: "List the apps that open folders",
+  description: "The file manager and editors on this machine, and the one used last.",
+  access: "read",
+  expose: ["cli"],
+  input: Schema.Struct({}),
+  output: Apps.Listing,
+});
+
+const OpenIn = Command.make("projects.openIn", {
+  title: "Open a folder in an app",
+  description: "Opens cwd in an app from projects.apps, or in the one used last.",
+  access: "write",
+  expose: ["cli"],
+  input: Schema.Struct({ cwd: Cwd, app: Schema.optional(Schema.String) }),
+  output: Schema.Struct({ app: Schema.String }),
 });
 
 const DeleteCheck = Schema.Union([
@@ -415,6 +434,14 @@ export default Extension.make({
     /** The entry path of the kernel's home inside `root`, left out of what a caller below full access sees. */
     const hiddenIn = (reached: Reached, caller: Caller) =>
       keepsHome(caller, reached) ? Files.entryPathOf(reached.root, home) : undefined;
+    yield* Setting.declare(Apps.Preferred);
+    yield* Command.handle(ListApps, () => Apps.list.pipe(Effect.mapError(explain)));
+    yield* Command.handle(OpenIn, ({ cwd, app }, caller) =>
+      Effect.gen(function* () {
+        const { root } = yield* rootFor(cwd, caller, "read");
+        return yield* Apps.open(root, app).pipe(Effect.mapError(explain));
+      }),
+    );
     yield* Command.handle(List, () =>
       Effect.gen(function* () {
         const keeper = yield* store;

@@ -282,6 +282,7 @@ export const descriptorFor = (
   canLogout: true,
   authMethods: AUTH_METHODS,
   models: probed.models,
+  compactsContext: true,
   configPaths: [".gemini/"],
   environment: ["AGY_", "GEMINI_"],
 });

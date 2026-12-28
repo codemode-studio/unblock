@@ -35,6 +35,7 @@ let details;
 let find;
 let older;
 let machine;
+let folderApps;
 let comparison;
 let reader;
 let terminal;
@@ -160,6 +161,13 @@ function agentsOf(threadId) {
     catalogs.set(target, known);
   }
   return known.providers;
+}
+
+function rereadLinkedAgents(threadId) {
+  const target = placed.get(threadId);
+  const known = catalogs.get(target);
+  if (known && !known.key)
+    known.key = call("command.invoke", "threads.providers", {}, undefined, target);
 }
 
 function command(id, input, text, rollback) {
@@ -897,6 +905,12 @@ function submit(threadId, text, primary, reply) {
   } else {
     sendSubmitted(submission, queued);
   }
+  refresh();
+}
+
+function compactContext(threadId) {
+  if (pendings.has(threadId)) return;
+  sendSubmitted(begin(threadId, "/compact", false), false);
   refresh();
 }
 
@@ -1701,6 +1715,19 @@ function receive(answer) {
       : { name: frame.result.name };
     return;
   }
+  if (folderApps?.key && frame.id === folderApps.key) {
+    folderApps = frame.error ? {} : frame.result;
+    return;
+  }
+  if (details?.openKey && frame.id === details.openKey) {
+    details.openKey = null;
+    if (frame.error) details.openError = rpc.reason(frame.error, "Could not open the folder.");
+    else {
+      if (folderApps) folderApps.preferred = frame.result.app;
+      header.closeDetails();
+    }
+    return;
+  }
   if (details?.gitKey && frame.id === details.gitKey) {
     details.gitKey = null;
     details.repo = null;
@@ -1967,6 +1994,7 @@ function offline() {
   catalogs.clear();
   placing = null;
   machine = null;
+  folderApps = null;
   details = null;
   ctxDeletion = null;
   ctxMeta = null;
@@ -2449,7 +2477,9 @@ function content(view, input, drawing) {
     mentionTargets: input.mentionTargets,
     activities: input.activities,
     commandError: commandErrorFor(bot?.id ?? threadId),
-    botError: bot || input.sideChatOf ? headerError(threadId, connected) : null,
+    threadError:
+      threadError(threadId, connected) ??
+      (bot || input.sideChatOf ? (editError(threadId) ?? historyError(threadId)) : null),
     fallbackNotice: bot
       ? null
       : liveFallback(threadId, modelSelection, input.defaultModel, input.fallbackModel),
@@ -2558,7 +2588,14 @@ function content(view, input, drawing) {
   return draw(view);
 }
 
-function headerError(threadId, connected) {
+function editError(threadId) {
+  const edit = edits.get(threadId);
+  return edit?.error
+    ? { key: "edit-error", reason: edit.error, dismiss: () => edits.delete(threadId) }
+    : null;
+}
+
+function threadError(threadId, connected) {
   if (active === threadId && loadError)
     return {
       key: "thread-error",
@@ -2575,9 +2612,11 @@ function headerError(threadId, connected) {
       key: "machine-away",
       reason: placed.get(threadId) + " isn’t answering. This thread continues when it does.",
     };
-  const edit = edits.get(threadId);
-  if (edit?.error)
-    return { key: "edit-error", reason: edit.error, dismiss: () => edits.delete(threadId) };
+  return null;
+}
+
+/** What failed at the top of the thread, where the island above the composer would not be seen. */
+function historyError(threadId) {
   if (active === threadId && older?.error && !find?.result?.history)
     return {
       key: "history-error",
@@ -2592,8 +2631,8 @@ function headerError(threadId, connected) {
   return null;
 }
 
-function headerFeedback(threadId, connected) {
-  const error = headerError(threadId, connected);
+function headerFeedback(threadId) {
+  const error = editError(threadId) ?? historyError(threadId);
   if (!error) return null;
   const { key, title, disabled, onPress } = error.action ?? {};
   return feedback(error.key, error.reason, {
@@ -2870,7 +2909,19 @@ module.exports = {
     return header(view, { ...input, project }, machineOf(threadId), {
       details,
       scripts: input.terminal !== false && project?.scripts?.length ? project.scripts : [],
-      notice: headerFeedback(threadId, connected),
+      addScript:
+        input.terminal !== false && project && !input.thread.noProject && !input.thread.machine
+          ? () => timeline.patch(threadId, { openProjectScripts: project.id })
+          : undefined,
+      providers: agentsOf(threadId),
+      compactContext: idle ? () => compactContext(threadId) : undefined,
+      folderApps: details?.folder && !input.thread.machine ? folderApps : null,
+      openIn(app) {
+        if (!details || details.openKey) return;
+        details.openError = null;
+        details.openKey = call("command.invoke", "projects.openIn", { cwd: details.folder, app });
+      },
+      notice: headerFeedback(threadId),
       changes: latestChanges,
       onOpenDiff: openDiff,
       context: ready ? meter?.usage : null,
@@ -2879,7 +2930,9 @@ module.exports = {
       autoSettle: current ? selectedThread.autoSettleDisabledAt == null : null,
       find: connected ? openFind : undefined,
       loadDetails() {
+        if (details) details.openError = null;
         refreshDetails();
+        rereadLinkedAgents(threadId);
         if (input.thread.unlisted && details && !details.chatsKey)
           details.chatsKey = call(
             "command.invoke",
@@ -3145,6 +3198,7 @@ module.exports = {
     }
     if (connected && thread && !details && !draft && !input.bot && !input.sideChatOf) {
       machine ??= { key: call("command.invoke", "machines.status", {}) };
+      folderApps ??= { key: call("command.invoke", "projects.apps", {}) };
       details = { threadId: thread.threadId, folder: input.cwd, noProject: thread.noProject };
       refreshDetails();
     }

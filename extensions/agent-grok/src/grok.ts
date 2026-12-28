@@ -382,6 +382,7 @@ export const descriptorFor = (
   canLogout: true,
   authMethods: AUTH_METHODS,
   models: probed.models,
+  compactsContext: true,
   configPaths: [".grok/"],
   environment: ["GROK_", "XAI_"],
 });

@@ -1833,6 +1833,7 @@ module.exports = function createProjectSettingsViews(host) {
         if (state.initialProjectId && !project && !detailKey) {
           const initialId = host.consumeInitialProject?.() ?? state.initialProjectId;
           selectById(initialId, state);
+          if (state.initialProjectTab) tab = state.initialProjectTab;
         }
         for (const m of targets) {
           if (m?.remote) ensureListed(m, state);

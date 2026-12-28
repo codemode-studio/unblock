@@ -81,9 +81,17 @@ const pages = [
     "Patterns",
     "Composer dock",
     "queue",
-    "reply queue rewind fallback usage limit error attachment recovery dismiss",
+    "reply quote side chat dismiss",
     examples.composerDock,
     thread + "dock.js",
+  ],
+  [
+    "Patterns",
+    "Thread island",
+    "working",
+    "island pill working approval question queue usage limit error attachment recovery scroll to end",
+    examples.threadIsland,
+    thread + "island.js",
   ],
   [
     "Patterns",

@@ -41,20 +41,19 @@ function action({ key, title, raised = false, disabled = false, onPress, copy })
       ...(disabled || (!onPress && !copy)
         ? { disabled: true }
         : { focusable: true, onPress: onPress ?? (() => {}) }),
-      h: 22,
-      px: raised ? 8 : 6,
+      h: 26,
+      px: 10,
       center: true,
       shrink: false,
-      radius: radius.lg,
-      fill: raised ? "surface-hover" : undefined,
-      shadow: raised ? "button" : undefined,
-      hover: disabled ? undefined : raised ? "surface-2" : "surface-hover",
-      press: "surface-press",
+      radius: 13,
+      fill: raised ? (disabled ? "surface-press" : "surface-inverse") : undefined,
+      hover: disabled ? undefined : raised ? "surface-inverse-hover" : "surface-hover",
+      press: raised ? "surface-inverse-hover" : "surface-press",
     },
     [
-      label(title, "meta", {
+      label(title, "control", {
         weight: 500,
-        color: disabled ? "text-weaker" : raised ? "text-strong" : "text-weak",
+        color: disabled ? "text-weaker" : raised ? "text-on-inverse" : "text-weak",
       }),
     ],
   );
@@ -68,8 +67,10 @@ function item({
   key,
   tone = "neutral",
   symbol,
+  lead,
   message,
   detail = null,
+  time = null,
   messageKey = key + "-message",
   detailKey = key + "-detail",
   actions = [],
@@ -103,7 +104,7 @@ function item({
           shrink: false,
         },
         [
-          icon(symbol, ink.symbol, 14),
+          lead ? lead() : icon(symbol, ink.symbol, 14),
           row({ grow: 1, minW: 0, gap: 6, align: "center", clip: true }, [
             label(message, "meta", {
               key: messageKey,
@@ -113,6 +114,7 @@ function item({
                 ? { shrink: false }
                 : { minW: 0, shrink: true, truncate: true }),
             }),
+            time,
             detail
               ? label(detail, "meta", {
                   key: detailKey,

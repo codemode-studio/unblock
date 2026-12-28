@@ -102,6 +102,13 @@
       }
     },
     "available": true,
+    "usageLimits": {
+      "checkedAt": "2026-12-11T14:59:00.000Z",
+      "windows": [
+        { "id": "five_hour", "kind": "session", "label": "Session", "usedPercent": 38 },
+        { "id": "seven_day", "kind": "weekly", "label": "Weekly", "usedPercent": 61 }
+      ]
+    },
     "models": [
       {
         "slug": "claude-fable-5-2",
@@ -303,6 +310,7 @@
       }
     ],
     "textGeneration": true,
+    "compactsContext": true,
     "configPaths": [".claude/", ".mcp.json"]
   },
   {

@@ -32,7 +32,7 @@ fn inside(rt: &Runtime<Window>, parent: &str, child: &str) -> bool {
 }
 
 #[test]
-fn dock_stacks_states_least_urgent_first_and_dismisses_one_row_at_a_time() {
+fn the_most_urgent_state_is_the_pill_and_the_rest_open_above_it() {
     let (mut rt, rx) = live_runtime();
     let stream = connect(&mut rt, &rx);
     deliver(&mut rt, &stream, queued_thread(true, 1));
@@ -45,7 +45,11 @@ fn dock_stacks_states_least_urgent_first_and_dismisses_one_row_at_a_time() {
     rt.frame(0.1);
     rt.resolve_file_dialog_files(Some(vec!["unused".into(); 101]))
         .unwrap();
-    rt.frame(0.2);
+    rt.frame(0.3);
+    assert!(shows(&rt, "1 queued") && shows(&rt, "1 more"));
+    assert!(rt.find("queue-paused").is_none(), "the pill shows one state");
+    rt.click("island-toggle");
+    rt.frame(0.3);
     rt.click("queue-cancel-r2");
     rt.frame(0.1);
     let cancel = rx
@@ -57,87 +61,121 @@ fn dock_stacks_states_least_urgent_first_and_dismisses_one_row_at_a_time() {
         Data::from_json(&json!({"id": cancel["id"], "error": {"message": "Queue locked"}})),
     );
     rt.frame(0.3);
+    assert!(shows(&rt, "Queue locked"), "a new error takes the pill");
+    rt.click("island-toggle");
+    rt.frame(0.5);
 
     let order = [
-        "composer-reply-bar",
         "queue-tray",
         "queue-paused",
         "attachment-error",
         "queue-error",
+        "composer-reply-bar",
+        "composer",
     ];
     let tops = order.map(|key| rect(&rt, key)[1]);
     assert!(
         tops.windows(2).all(|pair| pair[0] < pair[1]),
-        "rows must stack least urgent first: {order:?} at {tops:?}"
+        "the most urgent sits nearest the composer: {order:?} at {tops:?}"
     );
-    for key in order {
-        assert!(
-            inside(&rt, "composer-dock", key),
-            "{key} must be in the dock"
-        );
+    for key in &order[..4] {
+        assert!(inside(&rt, "island", key), "{key} must be in the island");
     }
-    assert!(shows(&rt, "Replying to") && shows(&rt, "1 queued"));
-    assert!(shows(&rt, "Queue paused") && shows(&rt, "Queue locked"));
-
-    let dock = rect(&rt, "composer-dock");
-    let composer = rect(&rt, "composer");
-    assert!(
-        (composer[1] - (dock[1] + dock[3]) - 1.).abs() < 0.5,
-        "the dock sits 1px above the composer: {dock:?} {composer:?}"
-    );
-    assert_eq!(dock[0], composer[0] + 20.);
-    assert_eq!(dock[2], composer[2] - 40.);
-    assert!(dock[3] <= 190., "the dock scrolls past 190px, got {dock:?}");
-    let urgent = rect(&rt, "queue-error");
-    assert!(
-        (urgent[1] + urgent[3] - (dock[1] + dock[3])).abs() < 1.,
-        "the dock opens on its most urgent row: {urgent:?} {dock:?}"
-    );
-    assert_eq!(rect(&rt, "composer-reply-bar")[3], 30.);
-
-    let colors = &Theme::fixture().colors;
-    let tone = |token: &str| rune::color::hex(&colors[token]);
-    for (key, token) in [
-        ("composer-reply-bar", "text-weak"),
-        ("queue-paused", "status-warning"),
-        ("attachment-error", "status-danger"),
-        ("queue-error", "status-danger"),
-    ] {
-        assert_eq!(
-            element(&rt, key).fill.a,
-            0.,
-            "{key} keeps the dock's surface"
-        );
-        assert_eq!(
-            element(&rt, &format!("{key}-message")).text_color,
-            tone(token)
-        );
-    }
-    assert_eq!(
-        element(&rt, "composer-reply-preview").text_color,
-        tone("text-weak")
-    );
+    assert!(inside(&rt, "composer-dock", "composer-reply-bar"));
 
     rt.click("composer-reply-dismiss");
-    rt.frame(0.2);
-    assert!(rt.find("composer-reply-bar").is_none());
     rt.click("attachment-error-dismiss");
-    rt.frame(0.2);
-    assert!(rt.find("attachment-error").is_none());
+    rt.frame(0.3);
+    assert!(rt.find("composer-reply-bar").is_none() && rt.find("attachment-error").is_none());
     for key in ["queue-tray", "queue-paused", "queue-error"] {
-        assert!(inside(&rt, "composer-dock", key), "{key} must stay");
+        assert!(inside(&rt, "island", key), "{key} must stay");
     }
 }
 
 #[test]
-fn dock_queue_shows_two_messages_then_the_rest_on_request() {
+fn an_approval_opens_by_itself_and_folds_to_a_pill_that_still_says_so() {
     let (mut rt, rx) = live_runtime();
     let stream = connect(&mut rt, &rx);
-    deliver(&mut rt, &stream, queued_thread(false, 4));
+    let request = |status: &str| {
+        json!({"kind":"snapshot","projection":{
+            "runs":[{"id":"r","ordinal":1,"status":"waiting"}],
+            "visibleTurnItems":[{"item":{"id":"ap","runId":"r","type":"approval_request","status":status,
+                "requestId":"req","requestKind":"command","prompt":"Run `git push`?"}}]
+        }})
+    };
+    deliver(&mut rt, &stream, request("waiting"));
+    rt.frame(0.5);
+    assert!(rt.find("decide-accept").is_some() && shows(&rt, "git push"));
+    rt.click("island-toggle");
+    rt.frame(0.5);
+    assert!(rt.find("decide-accept").is_none() && shows(&rt, "Run this command?"));
+    assert_eq!(rect(&rt, "island")[3], 36.);
+    rt.click("request-req");
+    rt.paste("Open a pull request instead");
+    press(&mut rt, rune::Key::Enter);
+    let refusal = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "threads.respond")
+        .expect("the composer still answers");
+    assert_eq!(refusal["params"]["input"]["decision"], "decline");
+}
+
+#[test]
+fn a_long_error_is_cut_to_a_narrow_composer_and_read_in_full_when_opened() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let why = "The agent stopped because its program could not be started from the folder this thread works in, which was moved while it ran";
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{
+            "runs":[{"id":"r","ordinal":1,"status":"failed"}],
+            "visibleTurnItems":[
+                {"item":{"id":"u","runId":"r","type":"user_message","text":"Go"}},
+                {"item":{"id":"e","runId":"r","type":"error","status":"failed","failure":{"message":why}}}]
+        }}),
+    );
+    for size in [(1440., 900.), (820., 600.), (1440., 900.)] {
+        rt.set_viewport(size, 1.);
+        for _ in 0..6 {
+            rt.frame(0.2);
+        }
+        let (pill, composer) = (rect(&rt, "island"), rect(&rt, "composer"));
+        assert!(
+            pill[0] >= composer[0] - 0.5 && pill[0] + pill[2] <= composer[0] + composer[2] + 0.5,
+            "{pill:?} leaves {composer:?} at {size:?}"
+        );
+        let dismiss = rect(&rt, "run-error-dismiss");
+        assert!(dismiss[0] + dismiss[2] <= pill[0] + pill[2]);
+    }
+    rt.click("island-toggle");
+    rt.frame(0.5);
+    assert!(shows(&rt, &format!("The run failed. {why}")));
+    rt.click("run-error-dismiss");
+    rt.frame(0.5);
+    assert!(rt.find("run-error").is_none());
+}
+
+#[test]
+fn work_opens_to_its_step_and_every_queued_message() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let mut thread = queued_thread(false, 4);
+    thread["projection"]["runs"][0]["status"] = json!("running");
+    thread["projection"]["visibleTurnItems"] = json!([
+        {"item":{"id":"plan","type":"todo_list","runId":"r1","steps":[
+            {"step":"Read the routes","status":"completed"},{"step":"Restore the filters","status":"in_progress"}]}},
+        {"item":{"id":"cmd","type":"command_execution","runId":"r1","status":"running","input":"vp test"}}
+    ]);
+    deliver(&mut rt, &stream, thread);
     rt.frame(0.3);
     let _ = rx.try_iter().collect::<Vec<_>>();
+    assert!(shows(&rt, "Working") && shows(&rt, "4 queued"));
+    assert!(rt.find("queue-item-r2").is_none());
 
-    assert!(shows(&rt, "4 queued"));
+    rt.click("island-toggle");
+    rt.frame(0.3);
+    assert!(shows(&rt, "2 of 2 · Restore the filters") && rt.find("working-step").is_some());
     let listed = |rt: &Runtime<Window>| {
         ["r2", "r3", "r4", "r5"].map(|run| rt.find(&format!("queue-item-{run}")).is_some())
     };
@@ -147,17 +185,11 @@ fn dock_queue_shows_two_messages_then_the_rest_on_request() {
         element(&rt, "queue-expand").label.as_deref(),
         Some("Show 2 more")
     );
-
     rt.click("queue-expand");
-    rt.frame(0.2);
+    rt.frame(0.3);
     assert_eq!(listed(&rt), [true; 4]);
-    assert_eq!(
-        element(&rt, "queue-expand").label.as_deref(),
-        Some("Show fewer")
-    );
-
     rt.click("queue-expand");
-    rt.frame(0.2);
+    rt.frame(0.3);
     assert_eq!(listed(&rt), [true, true, false, false]);
 }
 

@@ -205,6 +205,7 @@ export const descriptorFor = (
   canLogout: true,
   authMethods: AUTH_METHODS,
   models: resolveClaudeModelsForVersion(catalog, probed.version),
+  compactsContext: true,
   textGeneration: true,
   textFromCode: true,
   configPaths: [".claude/", ".mcp.json"],

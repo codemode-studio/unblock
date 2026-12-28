@@ -6,6 +6,7 @@ const {
   copyText,
   icon,
   iconButton,
+  image,
   keymap,
   label,
   menu,
@@ -14,19 +15,28 @@ const {
   menuDivider,
   menuItem,
   menuItems,
+  meterBar,
   dialogActions,
   popover: sharedPopover,
   progressRing,
+  radius,
   row,
   shortcuts,
   textField,
   tile,
   toolbarActions,
+  toolbarLayout,
   tooltip,
 } = require("./view");
 const { snoozeTimes } = require("./time");
 const { turnChanges } = require("./checkpoints");
-const { tokens } = require("./usage-limits");
+const {
+  formatResetTime,
+  percentUsed,
+  tokens,
+  usageTone,
+  usageWindowsFor,
+} = require("./usage-limits");
 const { git, patch, usage } = require("./thread");
 
 let open = null;
@@ -121,10 +131,9 @@ function pullRequest(pr, threadId) {
   });
 }
 
-function projectScripts(threadId, scripts, live, browser) {
-  return menu(
-    { key: "details-script-menu", width: 214, label: "Project scripts" },
-    scripts.map((script) =>
+function projectScripts(threadId, scripts, live, browser, addScript) {
+  return menu({ key: "details-script-menu", width: 214, label: "Project scripts" }, [
+    ...scripts.map((script) =>
       menuItem({
         key: "script-" + script.id,
         symbol: script.icon === "lint" ? "check" : script.icon,
@@ -146,7 +155,81 @@ function projectScripts(threadId, scripts, live, browser) {
         ),
       }),
     ),
-  );
+    ...(addScript ? [menuDivider(), addScriptItem(addScript)] : []),
+  ]);
+}
+
+function addScriptItem(addScript) {
+  return menuItem({
+    key: "details-add-script",
+    symbol: "plus",
+    title: "Add script",
+    height: 34,
+    onPress: act(addScript),
+  });
+}
+
+function usageItem(window) {
+  const used = percentUsed(window);
+  const reset = formatResetTime(window.resetsAt);
+  const item = menuItem({
+    key: "details-usage-" + window.id,
+    symbol: window.kind === "session" ? "clock" : "calendar",
+    title: window.label,
+    readOnly: true,
+    height: 34,
+    trailing: [
+      row({ gap: 4, align: "center", shrink: false }, [
+        label(100 - used + "%", "control", {
+          color: usageTone(used) ?? "text-strong",
+          tabular: true,
+        }),
+        label("left", "control", { color: "text-weaker" }),
+      ]),
+    ],
+  });
+  return reset ? tooltip({ text: "Resets " + reset, side: "left" }, [item]) : item;
+}
+
+function contextItem(use, compactContext) {
+  const item = tooltip({ text: use.text, side: "left" }, [
+    menuItem({
+      key: "details-context",
+      symbol: "context",
+      title: "Context",
+      titleNode: row({ grow: 1, minW: 0, gap: 12, align: "center" }, [
+        label("Context", "control", { color: "text-strong", shrink: false }),
+        meterBar({ percent: use.percent, fill: "text-weak", grow: 1 }),
+      ]),
+      readOnly: true,
+      height: 34,
+      trailing: [
+        label(use.percent + "%", "control", {
+          color: "text-weaker",
+          tabular: true,
+          shrink: false,
+        }),
+      ],
+    }),
+  ]);
+  if (!compactContext) return item;
+  return row({ w: "full", align: "center", pr: menuLayout.rowPad, shrink: false }, [
+    col({ grow: 1, minW: 0 }, [item]),
+    iconButton({
+      key: "details-compact",
+      title: "Compact context",
+      symbol: "restore",
+      iconSize: 14,
+      onPress: compactContext.run && act(compactContext.run),
+    }),
+  ]);
+}
+
+function usageSection(provider, model, context, compactContext) {
+  const use = contextUse(context);
+  const items = usageWindowsFor(provider, model).map(usageItem);
+  if (use) items.push(contextItem(use, compactContext));
+  return items.length ? col({ key: "details-usage", w: "full" }, items) : null;
 }
 
 function sideChatItem(threadId, chat) {
@@ -171,40 +254,120 @@ function sideChatItem(threadId, chat) {
   });
 }
 
-function detailsMenu(machine, threadId, live, hasScripts, sideChats) {
+function appIcon(app, size) {
+  const symbol = app.id === "file-manager" ? "folder" : "code";
+  return app.icon
+    ? image({ src: app.icon, size, radius: 0 }, [icon(symbol, "icon-base", size)])
+    : icon(symbol, "icon-base", size);
+}
+
+function openInButton({ apps, preferred }) {
+  const app = apps.find(({ id }) => id === preferred) ?? apps[0];
+  const pressed = sub === "open-in";
+  return tooltip({ text: "Open in" }, [
+    row(
+      {
+        key: "details-open-in",
+        role: "button",
+        label: "Open in",
+        focusable: true,
+        onPress: () => (sub = pressed ? null : "open-in"),
+        h: toolbarLayout.size,
+        px: 6,
+        gap: 6,
+        align: "center",
+        shrink: false,
+        radius: radius.lg,
+        fill: pressed ? "surface-press" : undefined,
+        hover: "surface-hover",
+        press: "surface-press",
+        hoverTransition: 0.1,
+      },
+      [appIcon(app, 18), row({ w: 12, h: 12, center: true }, [icon("down", "icon-weak", 12)])],
+    ),
+  ]);
+}
+
+function openInMenu({ apps, preferred }, openIn) {
+  return menu(
+    { key: "details-open-menu", width: 214, label: "Open in" },
+    apps.map((app) =>
+      menuItem({
+        key: "open-in-" + app.id,
+        leading: appIcon(app, 16),
+        title: app.name,
+        marked: app.id === preferred,
+        autoFocus: app.id === preferred,
+        onPress: () => {
+          sub = null;
+          openIn(app.id);
+        },
+      }),
+    ),
+  );
+}
+
+function changeCount(sign, count, color) {
+  return label(sign + (count ?? 0), "reference", { color: count ? color : "text-weaker" });
+}
+
+function detailsMenu({
+  machine,
+  thread,
+  live,
+  hasScripts,
+  addScript,
+  sideChats,
+  provider,
+  context,
+  folderApps,
+  compactContext,
+}) {
+  const { threadId } = thread;
   const repo = live ? live.repo : git(threadId);
   const changes = repo?.base && (repo.additions || repo.deletions);
   const option = menuItems(sub, (key) => (sub = key));
-  return menu({ key: "thread-details-menu", width: 300, label: "Thread details" }, [
-    machine?.name || machine?.error
-      ? menuItem({
-          key: "details-machine",
-          symbol: "machines",
-          title: machine.name ?? machine.error,
-          readOnly: true,
-          height: 34,
-          trailing: machine.name ? [box({ w: 6, h: 6, radius: 3, fill: "status-success" })] : null,
+  const named = machine?.name || machine?.error;
+  const checkout = !live || live.folder;
+  const footer = usageSection(
+    provider,
+    thread.modelSelection?.model,
+    context,
+    provider?.compactsContext ? { run: compactContext } : null,
+  );
+  return menu({ key: "thread-details-menu", width: 300, label: "Thread details", footer }, [
+    named
+      ? row({ w: "full", align: "center", pr: menuLayout.rowPad, shrink: false }, [
+          col({ grow: 1, minW: 0 }, [
+            menuItem({
+              key: "details-machine",
+              symbol: "machines",
+              title: named,
+              readOnly: true,
+              height: 34,
+            }),
+          ]),
+          folderApps?.apps?.length ? openInButton(folderApps) : null,
+        ])
+      : null,
+    live?.openError
+      ? label(live.openError, "control", {
+          key: "details-open-error",
+          color: "status-danger",
+          wrap: true,
+          pad: 10,
         })
       : null,
-    !live || live.folder
+    named && (checkout || hasScripts || addScript || repo) ? menuDivider() : null,
+    checkout
       ? menuItem({
           key: "details-folder",
           symbol: "folder",
-          title: "Open folder",
+          title: thread.noProject ? "Files" : thread.worktreePath ? "Worktree" : "Current checkout",
           height: 34,
           onPress: act(() => patch(threadId, { openPanel: "files" })),
         })
       : null,
-    hasScripts
-      ? option({
-          key: "details-script",
-          symbol: "terminal",
-          title: "Run project script",
-          height: 34,
-          submenu: "script",
-        })
-      : null,
-    repo?.branch || changes || live?.gitError ? menuDivider() : null,
     live?.gitError
       ? label(live.gitError, "control", {
           key: "details-error",
@@ -251,18 +414,25 @@ function detailsMenu(machine, threadId, live, hasScripts, sideChats) {
             }),
           ),
           symbol: "diff",
-          title: "Changes vs " + repo.base,
+          title: "Changes",
           height: 34,
           trailing: [
-            repo.additions
-              ? label("+" + repo.additions, "reference", { color: "status-success" })
-              : null,
-            repo.deletions
-              ? label("−" + repo.deletions, "reference", { color: "status-danger" })
-              : null,
+            changeCount("+", repo.additions, "status-success"),
+            changeCount("−", repo.deletions, "status-danger"),
           ],
         })
       : null,
+    hasScripts
+      ? option({
+          key: "details-script",
+          symbol: "terminal",
+          title: "Run project script",
+          height: 34,
+          submenu: "script",
+        })
+      : addScript
+        ? addScriptItem(addScript)
+        : null,
     ...(sideChats?.length
       ? [
           menuDivider(),
@@ -684,7 +854,7 @@ function heading(id, project, compact, children) {
   );
 }
 
-function contextMeter(context) {
+function contextUse(context) {
   const { usedTokens, maxTokens } = context ?? {};
   if (
     !Number.isSafeInteger(usedTokens) ||
@@ -693,38 +863,45 @@ function contextMeter(context) {
     maxTokens <= 0
   )
     return null;
-  return tooltip(
-    {
-      text: "Context used: " + tokens(usedTokens) + " / " + tokens(maxTokens) + " tokens",
-      side: "bottom",
-    },
-    [
-      row(
-        {
-          key: "context",
-          role: "meter",
-          label: "Context used: " + usedTokens + " of " + maxTokens + " tokens",
-          h: 28,
-          px: 6,
-          gap: 6,
-          align: "center",
+  const fraction = Math.min(1, usedTokens / maxTokens);
+  return {
+    usedTokens,
+    maxTokens,
+    fraction,
+    percent: Math.round(fraction * 100),
+    text: "Context used: " + tokens(usedTokens) + " / " + tokens(maxTokens) + " tokens",
+  };
+}
+
+function contextMeter(context) {
+  const use = contextUse(context);
+  if (!use) return null;
+  return tooltip({ text: use.text, side: "bottom" }, [
+    row(
+      {
+        key: "context",
+        role: "meter",
+        label: "Context used: " + use.usedTokens + " of " + use.maxTokens + " tokens",
+        h: 28,
+        px: 6,
+        gap: 6,
+        align: "center",
+        shrink: false,
+        enter: "none",
+        exit: "none",
+      },
+      [
+        progressRing({
+          key: "context-ring",
+          fraction: use.fraction,
+          w: 14,
+          h: 14,
           shrink: false,
-          enter: "none",
-          exit: "none",
-        },
-        [
-          progressRing({
-            key: "context-ring",
-            fraction: Math.min(1, usedTokens / maxTokens),
-            w: 14,
-            h: 14,
-            shrink: false,
-          }),
-          label(tokens(usedTokens), "reference"),
-        ],
-      ),
-    ],
-  );
+        }),
+        label(tokens(use.usedTokens), "reference"),
+      ],
+    ),
+  ]);
 }
 
 module.exports = function header(
@@ -740,6 +917,11 @@ module.exports = function header(
     details,
     notice,
     loadDetails,
+    addScript,
+    providers,
+    folderApps,
+    openIn = close,
+    compactContext,
     find,
     changes,
     onOpenDiff,
@@ -757,6 +939,7 @@ module.exports = function header(
     if (deletion?.warning && !busy) patch(thread.threadId, { deleteError: null });
     close();
   }
+  const contextUsage = invoke ? context : usage(thread.threadId);
   const panelSearch = panel === "code" || panel === "terminal";
   const optionsButton = iconButton({
     key: "thread-options",
@@ -789,7 +972,7 @@ module.exports = function header(
     ]),
     notice ?? box({ grow: 1 }),
     toolbarActions([
-      compact ? null : contextMeter(invoke ? context : usage(thread.threadId)),
+      compact ? null : contextMeter(contextUsage),
       turnChanges({ checkpoint: changes, onOpenDiff }),
       row({ key: "details-anchor", shrink: false }, [
         iconButton({
@@ -842,14 +1025,32 @@ module.exports = function header(
             onDismiss: close,
           },
           [
-            detailsMenu(
+            detailsMenu({
               machine,
-              thread.threadId,
-              details,
-              Boolean(scripts?.length),
-              thread.sideChats ?? details?.sideChats,
-            ),
+              thread,
+              live: details,
+              hasScripts: Boolean(scripts?.length),
+              addScript,
+              sideChats: thread.sideChats ?? details?.sideChats,
+              provider: providers?.find((each) => each.id === thread.modelSelection?.instanceId),
+              context: contextUsage,
+              folderApps,
+              compactContext,
+            }),
           ],
+        )
+      : null,
+    open === "details" && sub === "open-in" && folderApps?.apps?.length
+      ? anchored(
+          {
+            key: "popover-open-in",
+            anchor: "details-open-in",
+            onClose: () => (sub = null),
+            side: "bottom",
+            align: "end",
+            gap: 4,
+          },
+          [openInMenu(folderApps, openIn)],
         )
       : null,
     open === "details" && sub === "script" && scripts?.length
@@ -864,7 +1065,7 @@ module.exports = function header(
             align: "start",
             gap: 4,
           },
-          [projectScripts(thread.threadId, scripts, Boolean(invoke), browser)],
+          [projectScripts(thread.threadId, scripts, Boolean(invoke), browser, addScript)],
         )
       : null,
   ]);
@@ -873,6 +1074,10 @@ module.exports = function header(
 module.exports.reset = function reset() {
   close();
   renaming = null;
+};
+
+module.exports.closeDetails = function closeDetails() {
+  if (open === "details") close();
 };
 
 module.exports.confirmingDelete = function confirmingDelete() {

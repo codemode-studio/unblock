@@ -1189,9 +1189,9 @@ fn a_send_names_the_agent_it_starts_until_the_agent_is_up() {
     let shown = |rt: &Runtime<Window>| {
         rt.elements()
             .iter()
-            .filter(|e| !e.exiting && e.path.contains("starting-agent"))
+            .filter(|e| !e.exiting && e.key.as_deref() == Some("working-pill-message"))
             .filter_map(|e| e.text.clone())
-            .next_back()
+            .find(|text| text != "Working")
     };
     let event = |rt: &mut Runtime<Window>, kind: &str, payload: Value| {
         deliver(
@@ -1248,7 +1248,7 @@ fn a_send_names_the_agent_it_starts_until_the_agent_is_up() {
         session("running", Value::Null),
     );
     assert_eq!(shown(&rt), None);
-    assert_eq!(rect(&rt, "working-elapsed")[..2], timer[..2]);
+    assert_eq!(rect(&rt, "working-elapsed")[1], timer[1]);
 
     event(
         &mut rt,
@@ -1326,7 +1326,7 @@ fn a_starting_agent_shows_which_of_its_accounts_runs() {
     let elements = rt.elements();
     let line: Vec<_> = elements
         .iter()
-        .filter(|e| e.path.contains("starting-agent"))
+        .filter(|e| e.path.contains("/working-pill/"))
         .collect();
     assert!(
         line.iter()

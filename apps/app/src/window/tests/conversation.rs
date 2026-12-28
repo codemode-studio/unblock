@@ -162,9 +162,8 @@ fn pending_command_keeps_typed_approval_and_custom_answers_intact() {
     );
     assert_local_feedback(&rt, "command-error", "Approval expired");
     assert!(
-        rect(&rt, "composer-dock")[1] + rect(&rt, "composer-dock")[3]
-            < rect(&rt, "request-card-req-2")[1],
-        "a request card keeps the dock above it"
+        rect(&rt, "command-error")[1] < rect(&rt, "choice-0")[1],
+        "a refusal shows inside the question it refused"
     );
     assert!(rt.find("copy-unsent").is_some());
     assert!(element(&rt, "answer").focusable);
@@ -1314,7 +1313,7 @@ fn text_delta_streams_incrementally_across_paragraphs() {
         .collect();
     assert_eq!(expected_paras.len(), 3);
     assert!(shows(&rt, expected_paras[2]));
-    assert!(rt.find("working-indicator").is_some());
+    assert!(rt.find("working-pill").is_some());
 
     deliver(
         &mut rt,
@@ -1482,7 +1481,7 @@ fn a_starting_turn_redraws_no_settled_answer() {
                 "id":"r2","ordinal":2,"status":"running","startedAt":"2026-01-01T00:01:00.000Z"
             }}}),
         );
-        assert!(rt.find("working-indicator").is_some());
+        assert!(rt.find("working-pill").is_some());
         rt.state.rows.script.metrics().vm_calls - calls
     };
     assert_eq!(redrawn(1), redrawn(5));
@@ -2222,10 +2221,9 @@ fn live_queue_visibility_actions_and_paused_stale_safety() {
     deliver(&mut rt, &stream, snapshot);
     let _ = rx.try_iter().collect::<Vec<_>>();
 
-    assert!(
-        rt.find("queue-tray").is_some(),
-        "queued runs must be visible"
-    );
+    assert!(shows(&rt, "4 queued"), "queued runs must be visible");
+    rt.click("island-toggle");
+    rt.frame(0.3);
     assert!(
         rt.find("user-u2").is_none(),
         "pending queued_turn message must not duplicate in transcript"
@@ -2359,6 +2357,8 @@ fn live_queue_visibility_actions_and_paused_stale_safety() {
         "Steer must hide when idle"
     );
     assert!(element(&rt, "queue-resume").focusable);
+    rt.click("island-toggle");
+    rt.frame(0.3);
     assert!(element(&rt, "queue-start-r3").focusable);
 
     rt.click("queue-start-r3");
@@ -2564,7 +2564,9 @@ flowchart LR
             }
         }),
     );
-    rt.frame(0.3);
+    for _ in 0..20 {
+        rt.frame(0.05);
+    }
 
     // Rich markdown heading, table cells, alert, code card, mermaid card
     assert!(shows(&rt, "Architecture summary"));
@@ -3638,7 +3640,7 @@ fn draft_composer_live_markdown_works_and_plain_fields_stay_unstyled() {
 }
 
 #[test]
-fn scroll_to_bottom_button_appears_above_composer_right_edge_when_scrolled_up_and_jumps_to_bottom()
+fn the_island_becomes_the_way_back_to_the_end_while_scrolled_up()
 {
     let (mut rt, _rx, stream) = active_thread();
     let mut items = Vec::new();
@@ -3680,8 +3682,8 @@ fn scroll_to_bottom_button_appears_above_composer_right_edge_when_scrolled_up_an
     rt.frame(0.5);
 
     assert!(
-        element(&rt, "scroll-to-bottom").opacity < 0.01,
-        "scroll-to-bottom button must stay hidden when already at the bottom"
+        rt.find("scroll-to-end").is_none(),
+        "the way back must stay hidden when already at the end"
     );
 
     // Scroll up away from the bottom with a real wheel gesture
@@ -3689,32 +3691,23 @@ fn scroll_to_bottom_button_appears_above_composer_right_edge_when_scrolled_up_an
     rt.frame(0.05);
     rt.frame(0.5);
 
-    let btn = element(&rt, "scroll-to-bottom");
+    let pill = rect(&rt, "scroll-to-end");
     let composer = rect(&rt, "composer");
     assert!(
-        btn.opacity > 0.99,
-        "scroll-to-bottom button must appear when scrolled up (opacity={})",
-        btn.opacity
+        ((pill[0] + pill[2] / 2.) - (composer[0] + composer[2] / 2.)).abs() < 0.5,
+        "{pill:?} must be centered over {composer:?}"
     );
     assert!(
-        ((btn.rect[0] + btn.rect[2]) - (composer[0] + composer[2])).abs() < 0.5,
-        "scroll-to-bottom right edge ({}) must align with composer right edge ({})",
-        btn.rect[0] + btn.rect[2],
-        composer[0] + composer[2]
-    );
-    assert!(
-        btn.rect[1] + btn.rect[3] <= composer[1] - 8.,
-        "scroll-to-bottom ({:?}) must sit above composer ({composer:?})",
-        btn.rect
+        (composer[1] - pill[1] - pill[3] - 10.).abs() < 0.5,
+        "{pill:?} must float 10px above {composer:?}"
     );
 
-    // Clicking scroll-to-bottom smoothly returns to the bottom and hides the button
-    rt.click("scroll-to-bottom");
+    rt.click("scroll-to-end");
     rt.frame(0.5);
     rt.frame(0.5);
     assert!(
-        element(&rt, "scroll-to-bottom").opacity < 0.01,
-        "scroll-to-bottom button must hide once scrolled back to the bottom"
+        rt.find("scroll-to-end").is_none(),
+        "the way back must go once at the end"
     );
 }
 
@@ -3750,11 +3743,11 @@ fn scroll_to_bottom_mid_stream_hides_button_and_resumes_following_without_bounci
         rt.frame(0.04);
     }
     assert!(
-        element(&rt, "scroll-to-bottom").opacity > 0.99,
-        "scroll-to-bottom must be shown while scrolled up"
+        rt.find("scroll-to-end").is_some() && rt.find("working-pill").is_none(),
+        "the way back must replace the work pill while scrolled up"
     );
 
-    let btn_rect = rect(&rt, "scroll-to-bottom");
+    let btn_rect = rect(&rt, "scroll-to-end");
     let (bx, by) = (
         btn_rect[0] + btn_rect[2] * 0.5,
         btn_rect[1] + btn_rect[3] * 0.5,
@@ -3764,7 +3757,7 @@ fn scroll_to_bottom_mid_stream_hides_button_and_resumes_following_without_bounci
     // Stream chunks arriving every ~112 ms at real 60 Hz frame steps (without click()'s synthetic settle).
     let mut paragraphs = 25;
     let mut max_dip = 0.0_f32;
-    let mut max_btn = 0.0_f32;
+    let mut offered = false;
     for step in 0..15 {
         paragraphs += 3;
         let text = (1..=paragraphs)
@@ -3787,10 +3780,10 @@ fn scroll_to_bottom_mid_stream_hides_button_and_resumes_following_without_bounci
             rt.frame(0.016);
             if step >= 4 {
                 let composer = rect(&rt, "composer");
-                let working = element(&rt, "working-indicator");
-                let dip = (working.rect[1] + working.rect[3]) - composer[1];
+                let reply = element(&rt, "row-msg-reply");
+                let dip = (reply.rect[1] + reply.rect[3]) - composer[1];
                 max_dip = max_dip.max(dip);
-                max_btn = max_btn.max(element(&rt, "scroll-to-bottom").opacity);
+                offered |= rt.find("scroll-to-end").is_some();
             }
         }
     }
@@ -3799,16 +3792,16 @@ fn scroll_to_bottom_mid_stream_hides_button_and_resumes_following_without_bounci
         "viewport bounced {max_dip:.1}px behind the composer during streaming after Jump to bottom"
     );
     assert!(
-        max_btn < 0.05,
-        "scroll-to-bottom button flickered back on (max opacity {max_btn:.2}) after Jump to bottom"
+        !offered,
+        "the way back flickered on while following the end"
     );
 
     // Scrolling up mid-glide must cancel the return and leave the reader where they scrolled.
     rt.wheel(800., 400., 900.);
     rt.frame(0.05);
     rt.frame(0.5);
-    assert!(element(&rt, "scroll-to-bottom").opacity > 0.99);
-    let btn_rect = rect(&rt, "scroll-to-bottom");
+    assert!(rt.find("scroll-to-end").is_some());
+    let btn_rect = rect(&rt, "scroll-to-end");
     let (bx, by) = (
         btn_rect[0] + btn_rect[2] * 0.5,
         btn_rect[1] + btn_rect[3] * 0.5,
@@ -3821,8 +3814,8 @@ fn scroll_to_bottom_mid_stream_hides_button_and_resumes_following_without_bounci
         rt.frame(0.04);
     }
     assert!(
-        element(&rt, "scroll-to-bottom").opacity > 0.99,
-        "wheeling up mid-glide must cancel the jump and keep scroll-to-bottom visible"
+        rt.find("scroll-to-end").is_some(),
+        "wheeling up mid-glide must cancel the jump"
     );
 }
 
@@ -3881,7 +3874,7 @@ fn switching_away_from_a_following_thread_and_returning_stays_at_the_bottom() {
     rt.wheel(800., 400., -800.);
     rt.frame(0.05);
     rt.frame(0.5);
-    assert!(element(&rt, "scroll-to-bottom").opacity < 0.01);
+    assert!(rt.find("scroll-to-end").is_none());
     assert!(shows(&rt, "Answer 19."));
 
     // Switch to t2 so t's virtual list unmounts and Motion::tick runs.
@@ -3923,7 +3916,7 @@ fn switching_away_from_a_following_thread_and_returning_stays_at_the_bottom() {
         "returning to a thread that was following the bottom must show the newest message"
     );
     assert!(
-        element(&rt, "scroll-to-bottom").opacity < 0.01,
+        rt.find("scroll-to-end").is_none(),
         "returning to a following thread must stay at the bottom"
     );
 
@@ -3932,7 +3925,7 @@ fn switching_away_from_a_following_thread_and_returning_stays_at_the_bottom() {
     rt.frame(0.05);
     rt.frame(0.5);
     let scrolled_y = element(&rt, "transcript-t-viewport").scrolled[1];
-    assert!(element(&rt, "scroll-to-bottom").opacity > 0.99);
+    assert!(rt.find("scroll-to-end").is_some());
     rt.click("t2");
     rt.frame(0.1);
     rt.frame(0.1);
@@ -4263,6 +4256,8 @@ fn uncertain_upload_blocks_send_until_explicitly_dismissed() {
         rx.try_recv().is_err(),
         "sent without the missing attachment"
     );
+    rt.click("island-toggle");
+    rt.frame(0.3);
     rt.click("attachment-error-dismiss");
     rt.frame(0.2);
     rt.click("send");
@@ -4357,7 +4352,7 @@ fn reconnect_queued_send(status: &str) {
         rt.find("user-pending").is_none(),
         "still showing a preview for a {status} send"
     );
-    assert_eq!(shows(&rt, "Handle this next"), status == "queued");
+    assert_eq!(shows(&rt, "1 queued"), status == "queued");
 }
 
 #[test]
@@ -4721,7 +4716,7 @@ fn transcript_rail_jumps_to_the_selected_prompt() {
         assert!(bubble.visible[3] > 5.);
         assert!(bubble.rect[1] + bubble.rect[3] <= rect(&rt, "composer-area")[1]);
     }
-    rt.click("scroll-to-bottom");
+    rt.click("scroll-to-end");
     settle(&mut rt);
     assert!(element(&rt, "user-bubble-u15").visible[3] > 5.);
     rt.click("jump-u1");
