@@ -538,7 +538,16 @@ const waiting = watched("workflows", "workflows.waiting", ({ count } = { count: 
   ctx.workflowsWaiting = count;
   return changed;
 });
+/** What of `status` tells that a project here changed, which the sidebar only hears with threads. */
+const projectsIn = (status) =>
+  JSON.stringify([
+    status?.offers?.map(({ key }) => key),
+    [...(status?.changes ?? []), ...(status?.held ?? [])]
+      .filter(({ key }) => key.startsWith("project"))
+      .map(({ id, key, undone, approval }) => [id ?? key, undone, approval?.hash]),
+  ]);
 const synced = watched("sync", "sync.changes", (status = null) => {
+  if (ctx.sync && status && projectsIn(ctx.sync) !== projectsIn(status)) ctx.projectsChanged?.();
   ctx.sync = status;
   return true;
 });
@@ -3570,6 +3579,7 @@ module.exports = {
   inline: () => !!currentPage,
   inboxUnread: () => inbox.unread,
   workflowsWaiting: () => ctx.workflowsWaiting,
+  syncOffers: () => ctx.sync?.offers ?? [],
   syncChoices: () =>
     ctx.sync?.machines.length
       ? ctx.sync.choices.length + ctx.sync.held.filter(({ approval }) => approval).length

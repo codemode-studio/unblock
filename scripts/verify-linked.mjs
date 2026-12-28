@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { headlessDisplay, settledFrame, withApp } from "../apps/app/inspector.mjs";
 import { SCRATCH } from "./git-isolation.ts";
 import { verification } from "./verification.ts";
@@ -37,6 +38,12 @@ export default Extension.make({
 });
 `,
   );
+const notes = {
+  name: "notes",
+  command: "npx",
+  args: ["-y", "notes-server", "--read-only"],
+  env: { NOTES_TOKEN: { secret: "for one machine alone" } },
+};
 const timing = {};
 const timed = async (name, work) => {
   const from = performance.now();
@@ -59,6 +66,11 @@ await there.verify(async () => {
   ])
     execFileSync("git", ["-C", there.repo, ...args], { env: there.env });
   await there.run("projects.add", { folder: there.repo, title: "Monodrive" });
+  const [bare, checkout] = ["vorea.git", "vorea"].map((name) => join(there.home, "..", name));
+  const git = (...args) => execFileSync("git", args, { env: there.env });
+  git("clone", "-q", "--bare", there.repo, bare);
+  git("clone", "-q", bare, checkout);
+  git("-C", checkout, "remote", "set-url", "origin", "https://github.com/example/vorea.git");
   const old = await there.run("threads.create", {
     folder: there.repo,
     title: "Benchmark startup on Linux",
@@ -97,6 +109,13 @@ await there.verify(async () => {
                 cause: error,
               });
             }
+          };
+          const gone = async (key) => {
+            for (let tries = 0; tries < 60; tries++) {
+              if (!(await elements()).some((e) => e.key === key && !e.exiting)) return;
+              await sleep(100);
+            }
+            throw new Error(key + " is still there");
           };
           const input = (...events) => call("input", { events });
           const tap = async (key) => {
@@ -300,8 +319,70 @@ await there.verify(async () => {
 
           await openProjects();
           await wait({ key: "project-settings-0" });
-          await shot("8c-projects");
+          await shot("8b-projects");
           await tap("workspace-page-close");
+
+          const waits = "sync-approval-mcp-servers/notes";
+          await there.run("mcp-servers.set", notes);
+          await timed("a server from there waits here", () => wait({ key: waits }));
+          await wait({ text: "npx -y notes-server --read-only" });
+          assert.deepEqual((await here.run("mcp-servers.list")).servers, []);
+          await shot("8c-server-waits");
+          await tap(waits + "-approve");
+          await wait({ key: "sync-held-mcp-servers/notes" });
+          await shot("8d-server-needs");
+          await tap("sync-held-mcp-servers/notes-values");
+          await wait({ key: "sync-value-NOTES_TOKEN" });
+          await input({ type: "type", text: "for this machine alone", every: 0 });
+          assert.ok(!JSON.stringify(await shot("8d-values")).includes("machine alone"));
+          await tap("sync-values-save");
+          await gone("sync-held-mcp-servers/notes");
+
+          const { project } = await there.run("projects.add", { folder: checkout });
+          const icon = { kind: "emoji", emoji: "🌿" };
+          await there.run("projects.update", {
+            projectId: project.id,
+            title: "Vorea app",
+            projectIcon: icon,
+            scripts: [
+              {
+                id: "setup",
+                name: "Setup",
+                command: "vp i --frozen-lockfile",
+                icon: "configure",
+                runOnWorktreeCreate: true,
+              },
+            ],
+          });
+          const offer = "add-project-offer-projects/github.com/example/vorea";
+          await tap("add-project");
+          await timed("a project there is offered here", () => wait({ key: offer }));
+          await shot("8e-offers");
+          await tap(offer);
+          await wait({ key: "add-project-offer-folder" });
+          await shot("8f-offer");
+          await tap("add-project-submit");
+          const vorea = async () =>
+            (await here.run("projects.list")).projects.find(({ title }) => title === "Vorea app");
+          await timed("it is cloned here", () => gone("add-project-dialog"));
+          const scripts = "sync-approval-project-scripts/github.com/example/vorea";
+          await wait({ key: scripts });
+          const cloned = await vorea();
+          assert.deepEqual([cloned.projectIcon, cloned.scripts], [icon, []]);
+          await wait({ key: "project:" + cloned.workspaceRoot, text: "Vorea app" });
+          await shot("8g-scripts-wait");
+          await tap(scripts + "-approve");
+          await gone(scripts);
+          assert.equal((await vorea()).scripts[0].command, "vp i --frozen-lockfile");
+          await here.run("projects.remove", { projectId: cloned.id });
+          await tap("add-project");
+          await tap(offer);
+          await tap("add-project-offer-forget");
+          await gone(offer);
+          await shot("8h-forgotten");
+          await input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
+          const kept = (await there.run("projects.list")).projects.map(({ title }) => title);
+          assert.ok(kept.includes("Vorea app"), "forgetting took the project away there");
 
           await tap(placed.threadId);
           await there.un("stop");
@@ -319,6 +400,9 @@ await there.verify(async () => {
             "Code from the other machine waits for approval, runs, asks again and is undone on both",
           );
           here.passed(
+            "A project and an MCP server from the other machine are offered, approved, removed here and forgotten",
+          );
+          here.passed(
             "Setup syncs, is chosen, undone, kept separate and waits for the other machine",
           );
         },
@@ -326,5 +410,6 @@ await there.verify(async () => {
       );
     },
     () => ({ timing }),
+    ["https://github.com/example/vorea=" + bare],
   );
 });

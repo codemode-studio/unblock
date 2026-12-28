@@ -17,6 +17,7 @@ const {
   reveal,
   progressRing,
   menuLayout,
+  tile,
 } = require("./view");
 
 const SOURCES = [
@@ -79,6 +80,24 @@ let cloneCancelRequest = null;
 let cloneActivePath = null;
 let cloneProgress = null;
 let cloneError = null;
+
+/** What other machines share and this one lacks, and the one that is open. */
+let offers = [];
+const nameOf = ({ title, value }) => (typeof value?.title === "string" ? value.title : title);
+
+const repositoryOf = ({ key }) => key.slice(key.indexOf("/") + 1);
+
+/** Its tile, or the one its name gives when the icon is one this version can't draw. */
+function offerTile(each) {
+  const title = nameOf(each);
+  try {
+    return tile({ title, projectIcon: each.value?.icon }, 16);
+  } catch {
+    return tile({ title }, 16);
+  }
+}
+let offer = null;
+let forgetRequest = null;
 
 function invoke(id, input) {
   const key = "project-picker:" + ++serial;
@@ -158,6 +177,8 @@ function resetTransient() {
   cloneActivePath = null;
   cloneProgress = null;
   cloneError = null;
+  offer = null;
+  forgetRequest = null;
 }
 
 let focusReturn;
@@ -200,9 +221,12 @@ function disconnect() {
   resetTransient();
 }
 
+const busy = () => Boolean(createRequest || cloneRequest || cloneCancelRequest || forgetRequest);
+
 function goSources() {
-  if (createRequest || cloneRequest || cloneCancelRequest) return;
+  if (busy()) return;
   step = "sources";
+  offer = null;
   browseRequest = null;
   browseError = null;
   createError = null;
@@ -246,6 +270,18 @@ function enterGitUrl() {
   refocus();
 }
 
+function enterOffer(chosen) {
+  enterGitUrl();
+  offer = chosen;
+  setInput(chosen.address);
+}
+
+function forget() {
+  if (busy()) return;
+  cloneError = null;
+  forgetRequest = invoke("sync.forget", { key: offer.key });
+}
+
 function browseTo(dir) {
   if (!dir) return;
   highlight = 0;
@@ -274,6 +310,13 @@ function visibleSources() {
       source.title.toLowerCase().includes(needle) ||
       source.detail.toLowerCase().includes(needle) ||
       source.terms.includes(needle),
+  );
+}
+
+function visibleOffers() {
+  const needle = inputText.trim().toLowerCase();
+  return offers.filter((each) =>
+    [each.title, nameOf(each)].some((name) => name.toLowerCase().includes(needle)),
   );
 }
 
@@ -339,7 +382,7 @@ function submitNew() {
 }
 
 function submitClone() {
-  if (!onAddProject || cloneRequest || cloneCancelRequest) return;
+  if (!onAddProject || busy()) return;
   const url = inputText.trim();
   if (!url) {
     cloneError = "Enter a Git repository URL.";
@@ -365,10 +408,15 @@ function submitPrimary() {
   if (step === "local") return submitLocal();
   if (step === "new") return submitNew();
   if (step === "git-url") return submitClone();
+  activateHighlighted();
+}
+
+function activateHighlighted() {
   const sources = visibleSources();
-  if (!sources.length) return;
-  const chosen = sources[Math.max(0, Math.min(sources.length - 1, highlight))];
-  activateSource(chosen.id);
+  const all = [...sources, ...visibleOffers()];
+  const at = Math.max(0, Math.min(all.length - 1, highlight));
+  if (at < sources.length) activateSource(sources[at].id);
+  else if (all.length) enterOffer(all[at]);
 }
 
 function activateSource(id) {
@@ -379,13 +427,7 @@ function activateSource(id) {
 
 function handleEnter(primary) {
   if (primary) return submitPrimary();
-  if (step === "sources") {
-    const sources = visibleSources();
-    if (!sources.length) return;
-    const chosen = sources[Math.max(0, Math.min(sources.length - 1, highlight))];
-    activateSource(chosen.id);
-    return;
-  }
+  if (step === "sources") return activateHighlighted();
   if (step === "local") {
     const entries = visibleBrowseEntries();
     if (entries.length > 0) {
@@ -403,7 +445,7 @@ function handleEnter(primary) {
 function moveHighlight(delta) {
   const count =
     step === "sources"
-      ? visibleSources().length
+      ? visibleSources().length + visibleOffers().length
       : step === "local"
         ? visibleBrowseEntries().length
         : 0;
@@ -516,8 +558,10 @@ function receive(frame) {
     if (!clone) return true;
     if (clone.state === "done") {
       const callback = onAddProject;
+      const isOffered = offer && clone.repository === repositoryOf(offer);
+      const taken = isOffered ? { repository: clone.repository } : {};
       close();
-      callback?.({ folder: clone.path });
+      callback?.({ folder: clone.path, ...taken });
       return true;
     }
     if (clone.state === "failed") {
@@ -534,6 +578,13 @@ function receive(frame) {
         folder: clone.path,
       });
     }
+    return true;
+  }
+
+  if (forgetRequest && id === forgetRequest) {
+    forgetRequest = null;
+    if (frame.error) cloneError = rpc.reason(frame.error, "Unable to forget the project.");
+    else goSources();
     return true;
   }
 
@@ -580,14 +631,17 @@ function renderInput(placeholder, options = {}) {
 
 function renderSourcesBody() {
   const sources = visibleSources();
-  const active = Math.max(0, Math.min(sources.length - 1, highlight));
+  const others = visibleOffers();
+  const active = Math.max(0, Math.min(sources.length + others.length - 1, highlight));
+  const section = (title) =>
+    row({ w: "full", h: 24, px: menuLayout.rowPad, align: "center", shrink: false }, [
+      label(title, "section"),
+    ]);
   return col({ w: "full", grow: 1, minH: 0, gap: 8 }, [
     renderInput("Choose a source"),
     col({ w: "full", gap: 2, minH: 0, shrink: true, scrollY: true, key: "add-project-list" }, [
-      row({ w: "full", h: 24, px: menuLayout.rowPad, align: "center", shrink: false }, [
-        label("Sources", "section"),
-      ]),
-      ...(sources.length
+      sources.length || !others.length ? section("Sources") : null,
+      ...(sources.length || others.length
         ? sources.map((source, index) =>
             menuItem({
               key: source.key,
@@ -604,6 +658,19 @@ function renderSourcesBody() {
               label("No matching sources", "meta"),
             ]),
           ]),
+      others.length ? section("On other machines") : null,
+      ...others.map((each, index) =>
+        menuItem({
+          key: "add-project-offer-" + each.key,
+          leading: offerTile(each),
+          title: nameOf(each),
+          detail: each.title + " · " + each.from,
+          active: sources.length + index === active,
+          trailing:
+            sources.length + index === active ? [icon("right", "text-weaker", 10)] : undefined,
+          onPress: () => enterOffer(each),
+        }),
+      ),
     ]),
   ]);
 }
@@ -764,7 +831,44 @@ function localHeader(openedSession, canSubmit) {
   );
 }
 
-function renderFooter(canSubmit) {
+function offerFooter(openedSession, canSubmit) {
+  const isIdle = canSubmit && !busy();
+  const choose = button({
+    key: "add-project-offer-folder",
+    title: "Choose folder",
+    compact: true,
+    disabled: !isIdle,
+  });
+  const repository = repositoryOf(offer);
+  return {
+    footerLeft: [
+      button({
+        key: "add-project-offer-forget",
+        title: "Forget everywhere",
+        quiet: true,
+        danger: true,
+        compact: true,
+        disabled: !isIdle,
+        onPress: forget,
+      }),
+    ],
+    choose: isIdle
+      ? pickFolder(
+          {
+            onPick(answer) {
+              if (openedSession !== session || !answer) return;
+              const callback = onAddProject;
+              close();
+              callback?.({ ...answer, repository });
+            },
+          },
+          [choose],
+        )
+      : choose,
+  };
+}
+
+function renderFooter(canSubmit, openedSession) {
   if (step === "sources") {
     return {
       footer: [
@@ -808,36 +912,46 @@ function renderFooter(canSubmit) {
       ],
     };
   }
+  const offered = offer && !cloneRequest ? offerFooter(openedSession, canSubmit) : null;
   return {
+    footerLeft: offered?.footerLeft,
     footer: [
-      button({
-        key: "add-project-cancel",
-        title: "Cancel",
-        compact: true,
-        disabled: Boolean(cloneCancelRequest),
-        onPress: cancelAction,
-      }),
+      offered?.choose ??
+        button({
+          key: "add-project-cancel",
+          title: "Cancel",
+          compact: true,
+          disabled: Boolean(cloneCancelRequest),
+          onPress: cancelAction,
+        }),
       button({
         key: "add-project-submit",
         title: "Clone",
         primary: true,
         compact: true,
-        disabled:
-          !canSubmit || Boolean(cloneRequest) || Boolean(cloneCancelRequest) || !inputText.trim(),
+        disabled: !canSubmit || busy() || !inputText.trim(),
         onPress: submitClone,
       }),
     ],
   };
 }
 
-function render(chrome, addProject) {
+function render(chrome, addProject, offered) {
   if (!opened) return null;
+  offers = offered;
   onAddProject = addProject ?? null;
   const openedSession = session;
   const canSubmit = typeof onAddProject === "function";
   const width = Math.min(520, Math.max(320, (chrome?.width ?? 1440) - 32));
   const maxHeight = Math.min(460, Math.max(240, (chrome?.height ?? 900) - 64));
-  const title = step === "new" ? "New project" : step === "git-url" ? "Git URL" : "Add project";
+  const title =
+    step === "new"
+      ? "New project"
+      : step === "git-url"
+        ? offer
+          ? nameOf(offer)
+          : "Git URL"
+        : "Add project";
   const body =
     step === "local"
       ? renderLocalBody()
@@ -867,10 +981,10 @@ function render(chrome, addProject) {
               key: "add-project-back",
               title: "Back",
               symbol: "left",
-              onPress: createRequest || cloneRequest || cloneCancelRequest ? undefined : goSources,
+              onPress: busy() ? undefined : goSources,
             })
           : null,
-      ...renderFooter(canSubmit),
+      ...renderFooter(canSubmit, openedSession),
     },
     [body],
   );

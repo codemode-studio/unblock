@@ -641,7 +641,10 @@ function projectAdded(from, project) {
   }
 }
 
-function addProject({ folder, project: created, commitError, error: pickerError }, source) {
+function addProject(
+  { folder, repository, project: created, commitError, error: pickerError },
+  source,
+) {
   const from = addingFrom;
   if (source !== connection || !connected || (from === "sidebar" && !canAddProject())) return;
   const title = "Add project";
@@ -660,12 +663,13 @@ function addProject({ folder, project: created, commitError, error: pickerError 
   projectValidation = null;
   projectEdits.delete(null);
   for (const project of projects?.values() ?? []) {
-    if (project.workspaceRoot === folder) {
+    if (project.workspaceRoot === folder && !repository) {
       projectAdded(from, project);
       return;
     }
   }
-  projectEdits.set(null, { title, from, key: invoke("projects.add", { folder }) });
+  const input = { folder, ...(repository ? { repository } : {}) };
+  projectEdits.set(null, { title, from, key: invoke("projects.add", input) });
 }
 
 function pinProject(project, pinned) {
@@ -1466,7 +1470,7 @@ module.exports = {
       pages.overlay(chrome),
       pages.dialog(chrome),
       sidebar.navigation(snapshot, inline ? null : selection, select),
-      picker.render(chrome, (answer) => addProject(answer, source)),
+      picker.render(chrome, (answer) => addProject(answer, source), pages.syncOffers()),
       toasts(draft, chrome, panel),
     );
     pages.settleViews();

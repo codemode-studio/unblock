@@ -97,13 +97,27 @@ export const verification = (prefix: string) => {
     return state.pid;
   };
 
-  const verify = async (check: (socket: string) => Promise<void>, extra?: () => object) => {
+  const verify = async (
+    check: (socket: string) => Promise<void>,
+    extra?: () => object,
+    /** Bare repositories that Git reaches by an address, as `<url>=<folder>`. */
+    remotes: ReadonlyArray<string> = [],
+  ) => {
     fs.mkdirSync(path.dirname(evidence), { recursive: true });
     assert.ok(!fs.existsSync(folder));
     let complete = false;
     try {
       const kernel = launch(
-        JSON.parse(await scratch("up", name, "--scripted", "--fake-agents", "--repo")),
+        JSON.parse(
+          await scratch(
+            "up",
+            name,
+            "--scripted",
+            "--fake-agents",
+            "--repo",
+            ...remotes.flatMap((remote) => ["--remote", remote]),
+          ),
+        ),
       );
       assert.equal(kernel.env.UNBLOCK_HOME, home);
       Object.assign(env, kernel.env);

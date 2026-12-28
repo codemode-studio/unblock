@@ -3374,7 +3374,8 @@ fn text_field(
         let field = registry.entry(id.clone()).or_default();
         released.borrow_mut().retain(|(key, _)| key != &id);
         field.built = built;
-        field.transient = args.flag("transient");
+        let secure = args.flag("secure");
+        field.transient = secure || args.flag("transient");
         field.follow = args.string("follow").map(str::to_owned);
         field.on_submit = args.press_later("onSubmit");
         field.on_change = args.press_later("onChange");
@@ -3423,6 +3424,9 @@ fn text_field(
             container.on_mount(move |window: &mut Window, tx: &mut rune::Tx| {
                 if let Some(initial) = &initial {
                     let mut edit = rune::TextEdit::new(initial);
+                    if secure {
+                        edit = edit.secure();
+                    }
                     if select {
                         edit.set_selection(0, initial.len());
                     }
@@ -3695,6 +3699,7 @@ fn text_field(
                 | "selectAll"
                 | "maxLines"
                 | "transient"
+                | "secure"
                 | "initial"
                 | "downTo"
         )

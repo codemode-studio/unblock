@@ -6,6 +6,7 @@ const {
   divider,
   fieldError,
   iconButton,
+  input: textField,
   keymap,
   label,
   menu,
@@ -23,6 +24,34 @@ const { ago } = require("./time");
 const RECENT = 3;
 const MORE = 20;
 const NARROW = 560;
+const KINDS = {
+  settings: { symbol: "settings", removed: "value.default" },
+  extensions: { symbol: "extensions", removed: "change.removed" },
+  projects: { symbol: "folder", removed: "project.forgotten" },
+  "project-scripts": { symbol: "terminal", removed: "change.removed" },
+  "mcp-servers": { symbol: "link", removed: "change.removed" },
+};
+const breakable = (names) => names.replaceAll("_", "_\u200b");
+const kindOf = ({ key }) => key.slice(0, key.indexOf("/"));
+/** What a project or a server is made of, as a person tells one from another. */
+const PARTS = {
+  projects: {
+    title: ({ title }) => title,
+    icon: ({ icon }) => icon && [icon.emoji ?? icon.text ?? icon.name, icon.color].filter(Boolean),
+    image: ({ image }) => image,
+    model: ({ model }) => model && [model.model, model.instanceId],
+    options: ({ model }) => model?.options?.map(({ id, value }) => id + " " + value),
+    mode: ({ mode }) => mode && t("project.mode." + mode),
+    pinned: ({ pinned }) => !!pinned,
+  },
+  "mcp-servers": {
+    command: ({ server: { command, args } }) => (command ? [command, ...args].join(" ") : null),
+    address: ({ server: { url = null } }) => url,
+    variables: ({ server: { variables = null } }) => variables,
+    headers: ({ server: { headers = null } }) => headers,
+    on: ({ on }) => on,
+  },
+};
 const THEME_PARTS = ["scheme", "light", "dark", "sans", "mono", "sansSize", "monoSize"];
 
 function t(key, values = {}) {
@@ -57,15 +86,33 @@ function chordText({ key, when }) {
 /** A command without rules of its own answers to its default keys. */
 const keysText = (rules) => rules.map(chordText).join(", ") || t("value.default");
 
+/** What `draw` gives, or `otherwise` for a value from a newer Unblock that it can't read. */
+function safely(draw, otherwise) {
+  try {
+    return draw();
+  } catch {
+    return otherwise;
+  }
+}
+
+function partText(value) {
+  if (typeof value === "boolean") return t(value ? "value.on" : "value.off");
+  if (value === undefined) return t("value.default");
+  return Array.isArray(value) ? value.join(", ") || t("value.none") : value;
+}
+
 /** What happened to an extension between two of its values. */
 function extensionText(before, after) {
-  if (after === undefined) return t("extension.removed");
-  if (before === undefined) return t("extension.added");
   const isSame = JSON.stringify({ ...before, on: 0 }) === JSON.stringify({ ...after, on: 0 });
   return t(isSame ? (after.on ? "extension.on" : "extension.off") : "change.changed");
 }
 
-function runsAs({ git }) {
+const scriptsText = (scripts) =>
+  scripts.map(({ name, command }) => name + ": " + command).join(" · ");
+
+function runsAs({ git, sends, isOff }) {
+  if (isOff) return runsAs({ sends }) + " · " + t("approval.off");
+  if (sends) return t("approval.sends");
   if (!git) return t("approval.own");
   return t(git.before ? "approval.moved" : "approval.git", git);
 }
@@ -81,11 +128,13 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
   let recent = {};
   /** The code someone looks at, by the exact versions their row showed: one patch for each. */
   let code = null;
+  /** The server someone gives values to, which are here only until they are saved. */
+  let giving = null;
 
   const here = () => thisComputer() || t("computer.this");
 
   function close() {
-    offer = open = code = null;
+    offer = open = code = giving = null;
     recent = {};
   }
 
@@ -111,6 +160,12 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
       part.id = null;
       if (frame.error) part.error = rpc.reason(frame.error, t("failed.code"));
       else part.diff = frame.result.diff;
+      return true;
+    }
+    if (giving?.id && frame.id === giving.id) {
+      giving.id = null;
+      if (frame.error) giving.error = rpc.reason(frame.error, t("failed.values"));
+      else giving = null;
       return true;
     }
     if (offer && frame.id === offer.key) {
@@ -168,15 +223,31 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
    * short form. `lines` are the shortcuts that differ, when there are several.
    */
   function describe(entry, values) {
+    const symbol = KINDS[kindOf(entry)]?.symbol ?? "settings";
+    return safely(() => described(entry, values), { title: entry.title, symbol, texts: [] });
+  }
+
+  function described(entry, values) {
     const id = /^settings\/(?:user|space)\/(.+)$/.exec(entry.key)?.[1];
     const setting = id && ctx.describeSetting(id);
-    const shown = { title: entry.title, symbol: setting?.symbol ?? "settings", texts: [] };
-    if (entry.key.startsWith("extensions/")) {
+    const kind = kindOf(entry);
+    const symbol = setting?.symbol ?? KINDS[kind].symbol;
+    const shown = { title: entry.title, symbol, texts: [] };
+    if (kind === "extensions") {
       const isOne = new Set(values.map((value) => JSON.stringify({ ...value, on: 0 }))).size === 1;
       const texts = values.map((value) => (value ? t(value.on ? "value.on" : "value.off") : null));
-      return { ...shown, symbol: "extensions", texts: isOne ? texts : [] };
+      return { ...shown, texts: isOne ? texts : [] };
     }
     const words = (write) => values.map((value) => (value === undefined ? null : write(value)));
+    if (PARTS[kind]) {
+      const parts = Object.entries(PARTS[kind]).filter(([, read]) => differ(values, read));
+      const lines = parts.map(([part, read]) => ({
+        title: t(kind + "." + part),
+        texts: words((value) => partText(read(value))),
+      }));
+      return { ...shown, lines };
+    }
+    if (kind === "project-scripts") return { ...shown, calls: words(scriptsText) };
     if (id === "shortcuts.rules") {
       const lines = keymap
         .snapshot()
@@ -304,8 +375,10 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
       entry,
       choices.map(({ value }) => value),
     );
-    const none = entry.key.startsWith("extensions/") ? "extension.removed" : "value.default";
-    const text = (at) => ("value" in choices[at] ? shown.texts[at] : t(none));
+    const text = (at) =>
+      "value" in choices[at]
+        ? shown.texts[at]
+        : t(KINDS[kindOf(entry)]?.removed ?? "change.removed");
     const computers = new Set(choices.map(({ of }) => of)).size;
     const named = new Set(choices.map(({ from }) => from)).size === choices.length;
     const narrow = width < NARROW;
@@ -329,12 +402,16 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
     );
     const lines = (shown.lines ?? []).map(({ title, texts }) => {
       const sides = choices.flatMap(({ from }, at) => (texts[at] ? [from + " " + texts[at]] : []));
-      return label(title + ": " + sides.join(" · "), "meta", { wrap: true });
+      return label(breakable(title + ": " + sides.join(" · ")), "meta", { wrap: true });
     });
+    for (const [at, { from }] of choices.entries()) {
+      const calls = shown.calls?.[at];
+      if (calls) lines.push(label(from + ": " + calls, "meta", { wrap: true }));
+    }
     const key = "sync-conflict-" + entry.key;
     const others = choices.filter(({ inForce }) => !inForce);
     const files =
-      entry.key.startsWith("extensions/") && !shown.texts.length
+      kindOf(entry) === "extensions" && !shown.texts.length
         ? codeOf(
             key,
             others.map(({ id, from }) => ({
@@ -364,7 +441,18 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
   function approvalRow(entry, width) {
     const { approval, title } = entry;
     const key = "sync-approval-" + entry.key;
-    const files = codeOf(key, [{ asked: { key: entry.key, hash: approval.hash } }]);
+    const calls = approval.runs ?? (approval.sends && [approval.sends]);
+    const files = calls
+      ? {
+          panels: [
+            changedCode({
+              key: key + "-calls",
+              diff: breakable([...calls, ...(approval.takes ?? [])].join("\n")),
+              shown: Infinity,
+            }),
+          ],
+        }
+      : codeOf(key, [{ asked: { key: entry.key, hash: approval.hash } }]);
     const busy = !!pending || !ctx.connected;
     const narrow = width < NARROW;
     const needed = label(t("approval.needed"), "meta", { color: "status-warning", shrink: false });
@@ -393,7 +481,10 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
         label(runsAs(approval), "meta", { key: key + "-as", wrap: true }),
       ]),
       trailing: narrow ? null : actions,
-      below: [narrow ? actions : null, ...files.panels].filter(Boolean),
+      below: (calls
+        ? [...files.panels, narrow && actions]
+        : [narrow && actions, ...files.panels]
+      ).filter(Boolean),
       separate: true,
     });
   }
@@ -403,11 +494,90 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
     run("approve", { approvals });
   }
 
-  function heldRow(entry) {
-    return entryRow("sync-held-" + entry.key, entry, describe(entry, []), {
-      detail: label(entry.reason, "meta", { color: "status-warning", wrap: true }),
+  function heldRow(entry, width) {
+    const key = "sync-held-" + entry.key;
+    const add =
+      entry.needs &&
+      button({
+        key: key + "-values",
+        title: t("values.add"),
+        compact: true,
+        disabled: !ctx.connected,
+        onPress: () => {
+          giving = { entry, anchor: key + "-values", values: {} };
+        },
+      });
+    const narrow = width < NARROW;
+    return entryRow(key, entry, describe(entry, []), {
+      detail: label(breakable(entry.reason), "meta", { color: "status-warning", wrap: true }),
+      trailing: narrow ? null : add,
+      below: narrow && add ? [add] : [],
       separate: true,
     });
+  }
+
+  function giveValues() {
+    const { entry, values, id } = giving;
+    if (id || !ctx.connected || !Object.keys(values).length) return;
+    const name = entry.key.slice(entry.key.indexOf("/") + 1);
+    giving.id = invoke("mcp-servers.giveValues", { name, version: entry.needs.hash, values });
+  }
+
+  function valuesDialog(chrome) {
+    const { entry, anchor, values, id, error } = giving;
+    return dialog(
+      {
+        modalKey: "sync-values",
+        key: "sync-values-dialog",
+        title: t("values.title", entry),
+        width: Math.min(420, chrome.width - 40),
+        maxH: chrome.height - 40,
+        scrollY: true,
+        focusReturn: anchor,
+        onDismiss: close,
+        onPrimarySubmit: giveValues,
+        footer: [
+          button({
+            key: "sync-values-cancel",
+            title: t("offer.cancel"),
+            compact: true,
+            onPress: close,
+          }),
+          button({
+            key: "sync-values-save",
+            title: t("values.save"),
+            primary: true,
+            compact: true,
+            disabled: !!id || !ctx.connected || !Object.keys(values).length,
+            onPress: giveValues,
+          }),
+        ],
+      },
+      [
+        label(breakable(entry.needs.sends ?? entry.needs.runs.join("\n")), "reference", {
+          key: "sync-values-for",
+          wrap: true,
+        }),
+        ...entry.needs.values.map((name, at) =>
+          col({ key: "sync-value-of-" + name, w: "full", gap: 6, shrink: false }, [
+            label(breakable(name), "section", { wrap: true }),
+            textField({
+              id: "sync-value-" + name,
+              name,
+              placeholder: "",
+              secure: true,
+              keepText: true,
+              autoFocus: at === 0,
+              onChange: ({ text }) => {
+                if (text) values[name] = text;
+                else delete values[name];
+              },
+            }),
+          ]),
+        ),
+        error ? fieldError("sync-values-error", error) : null,
+      ],
+    );
   }
 
   function separateRow(entry) {
@@ -427,15 +597,23 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
   function changeRow(change, narrow) {
     const shown = describe(change, [change.before, change.after]);
     const [before, after] = shown.texts;
-    const text = change.key.startsWith("extensions/")
-      ? extensionText(change.before, change.after)
-      : after
-        ? before
-          ? before + " → " + after
-          : t("change.to", { value: after })
-        : !("after" in change)
-          ? t("change.to", { value: t("value.default") })
-          : shown.lines?.map(({ title }) => title).join(", ") || t("change.changed");
+    const kind = kindOf(change);
+    const changed = () => {
+      if (kind !== "settings") {
+        if (!("after" in change)) return t(KINDS[kind].removed);
+        if (!("before" in change)) return t("change.added");
+        if (kind === "extensions") return extensionText(change.before, change.after);
+        if (shown.calls) return t("change.to", { value: shown.calls[1] });
+        if (shown.lines?.length === 1) {
+          const [{ title, texts }] = shown.lines;
+          return title + (texts[0] === texts[1] ? "" : ": " + texts.join(" → "));
+        }
+      }
+      if (after) return before ? before + " → " + after : t("change.to", { value: after });
+      if (!("after" in change)) return t("change.to", { value: t("value.default") });
+      return shown.lines?.map(({ title }) => title).join(", ") || t("change.changed");
+    };
+    const text = safely(changed, t("change.changed"));
     const when =
       "· " + [ago(change.at), change.undone && t("change.undone")].filter(Boolean).join(" · ");
     const what = label(text, "meta", { truncate: true, minW: 0 });
@@ -492,7 +670,7 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
         : null,
       ...mine(held)
         .filter(({ approval }) => !approval)
-        .map(heldRow),
+        .map((entry) => heldRow(entry, width)),
       ...mine(separate).map(separateRow),
       ...history.slice(0, most).map((change) => changeRow(change, width < NARROW)),
       ...(history.length > RECENT
@@ -546,6 +724,10 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
   function render(chrome) {
     if (!openDrawn) open = null;
     openDrawn = false;
+    const needed = giving && ctx.sync?.held.find(({ key }) => key === giving.entry.key)?.needs;
+    // What is typed is for what the row showed, and for nothing that takes its place.
+    if (JSON.stringify(needed) !== JSON.stringify(giving?.entry.needs)) giving = null;
+    if (giving) return valuesDialog(chrome);
     if (!offer) return null;
     const { machine, name, anchor, preview, prefer, error } = offer;
     const differs = !!preview?.differing.length;
@@ -553,23 +735,18 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail }) 
     const width = Math.min(420, chrome.width - 40);
     const half = (width - 48) / 2;
     const title = thisComputer() || t("computer.title");
+    const countText = (counts) =>
+      ["settings", "extensions", "projects", "mcp-servers"]
+        .filter((kind) => counts[kind])
+        .map((kind) => t("offer." + kind, { count: counts[kind] }))
+        .join(", ") || t("offer.settings", { count: 0 });
     const computer = (key, called, counts, reading) =>
-      row({ key, w: "full", h: 32, gap: 12, align: "center" }, [
-        label(called, "control", { color: "text-strong", grow: 1, minW: 0, truncate: true }),
+      col({ key, w: "full", py: 8, gap: 2 }, [
+        label(called, "control", { color: "text-strong", truncate: true }),
         reading
-          ? shimmer({ shrink: false }, [label(t("offer.reading"), "control")])
+          ? shimmer({ shrink: false }, [label(t("offer.reading"), "meta")])
           : counts
-            ? label(
-                [
-                  (counts.settings || !counts.extensions) &&
-                    t("offer.settings", { count: counts.settings ?? 0 }),
-                  counts.extensions && t("offer.extensions", { count: counts.extensions }),
-                ]
-                  .filter(Boolean)
-                  .join(", "),
-                "control",
-                { shrink: false },
-              )
+            ? label(countText(counts), "meta", { wrap: true })
             : null,
       ]);
     return dialog(

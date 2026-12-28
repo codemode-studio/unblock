@@ -897,6 +897,77 @@ fn management_machines_put_each_synced_change_on_the_computer_it_names_in_words(
 }
 
 #[test]
+fn management_machines_show_the_exact_commands_and_addresses_that_wait() {
+    let vorea = "github.com/donnes/vorea";
+    let waits = |key: &str, title: &str, asked: Value| {
+        let mut approval = json!({"hash":key,"from":"mac","at":1});
+        approval
+            .as_object_mut()
+            .unwrap()
+            .extend(asked.as_object().unwrap().clone());
+        json!({"key":key,"title":title,"reason":"Needs approval before it runs here.","approval":approval})
+    };
+    let scripts = format!("project-scripts/{vorea}");
+    let server = |args: Value| json!({"server":{"command":"npx","args":args,"variables":[]},"on":true});
+    let changed = |id: &str, key: &str, title: &str, before: Value, after: Value| {
+        json!({"id":id,"key":key,"title":title,"from":"mini","at":1,"here":false,"undoable":false,"undone":false,"before":before,"after":after})
+    };
+    let model = |effort: &str| json!({"title":"V","model":{"model":"m","instanceId":"a","options":[{"id":"effort","value":effort}]}});
+    let (mut rt, rx, stream) = management_synced(sync_status(json!({
+        "held":[
+            waits(&scripts, "Scripts for vorea", json!({"runs":["Setup: vp i (by itself in each new worktree)","Test: vp test"]})),
+            waits("mcp-servers/linear", "linear", json!({"sends":"https://mcp.example.com/mcp","isOff":true,"takes":["+ header x-team"]})),
+        ],
+        "choices":[{"key":"mcp-servers/notes","title":"notes","choices":[
+            choice("1", "mac", true, server(json!(["-y", "notes", "--verbose"]))),
+            choice("2", "mini", false, json!({"server":{"url":"https://notes.example.com/mcp","headers":[]},"on":false})),
+        ]}],
+        "changes":[
+            changed("c", "projects/x/y", "V", model("low"), model("high")),
+            changed("d", "mcp-servers/s", "s", server(json!([])), json!({"server":{"command":"npx","args":[],"variables":["TOKEN"]},"on":true})),
+            changed("e", "mcp-servers/new", "From a newer Unblock", json!({"next":1}), Value::Null),
+            {"id":"a","key":format!("projects/{vorea}"),"title":"Vorea","from":"mac","at":2,"here":false,"undoable":true,"undone":false,
+                "before":{"title":"vorea","mode":"local"},"after":{"title":"Vorea","mode":"local"}},
+            {"id":"b","key":format!("projects/{vorea}"),"title":"Vorea","from":"mac","at":1,"here":false,"undoable":false,"undone":false,
+                "before":{"title":"Vorea"}},
+        ]
+    })));
+    rt.frame(0.3);
+    for text in [
+        "Setup: vp i (by itself in each new worktree)",
+        "Test: vp test",
+        "https://mcp.example.com/mcp",
+        "Agents send it what they work on · Off there, so it stays off here",
+        "+ header x-team",
+        "Command: mac npx -y notes --verbose",
+        "Address: mini https://notes.example.com/mcp",
+        "On for every thread: mac On · mini Off",
+        "Title: vorea → Vorea",
+        "Model options: effort low → effort high",
+        "Variables: None → TOKEN",
+        "From a newer Unblock",
+        "Forgotten",
+    ] {
+        assert!(shows(&rt, text), "{text}");
+    }
+    let row = format!("sync-approval-{scripts}");
+    assert!(rt.find(&format!("{row}-code")).is_none(), "nothing is hidden behind a button");
+    rt.click(&format!("{row}-approve"));
+    let approved = next_page_rpc(&rx, "sync.approve");
+    assert_eq!(
+        approved["params"]["input"],
+        json!({"approvals":[{"key":scripts,"hash":scripts}]})
+    );
+    reply(&mut rt, &approved, json!({}));
+    while rx.try_recv().is_ok() {}
+    deliver(&mut rt, &stream, sync_status(json!({})));
+    assert!(
+        rx.try_iter().any(|call| call["params"]["id"] == "projects.list"),
+        "the scripts that were approved show without a reload"
+    );
+}
+
+#[test]
 fn management_machines_leave_sync_out_below_full_access() {
     let (rt, _, _) = management_synced(Value::Null);
     assert!(rt.find("machine-link-0").is_some());
@@ -1108,11 +1179,11 @@ fn management_machines_compare_before_syncing_and_keep_a_failure_in_the_dialog()
     reply(
         &mut rt,
         &again,
-        json!({"machine":"mac-id","name":"mac","here":{"settings":1},"there":{},
+        json!({"machine":"mac-id","name":"mac","here":{"settings":1,"projects":2,"mcp-servers":1,"project-scripts":2},"there":{},
             "differing":[{"key":"settings/user/themes.selected","title":"Theme"}]}),
     );
     rt.frame(0.2);
-    assert!(shows(&rt, "1 setting") && shows(&rt, "0 settings"));
+    assert!(shows(&rt, "1 setting, 2 projects, 1 MCP server") && shows(&rt, "0 settings"));
     rt.click("sync-prefer-there");
     rt.click("sync-enable");
     let enable = next_page_rpc(&rx, "sync.enable");
@@ -1689,4 +1760,130 @@ fn set_up_machine_says_when_it_finds_no_computer_and_keeps_what_was_typed() {
     );
     rt.frame(0.2);
     assert!(shows(&rt, why), "a blocked search is not an empty one");
+}
+
+#[test]
+fn add_project_offers_what_other_machines_share_with_its_address_a_folder_and_forgetting() {
+    let offer = |name: &str, title: &str| {
+        json!({"key":format!("projects/github.com/donnes/{name}"),"title":format!("donnes/{name}"),"from":"mac","at":1,
+            "address":format!("https://github.com/donnes/{name}"),"value":{"title":title,"icon":{"kind":"emoji","emoji":"🌿"}}})
+    };
+    let (mut rt, rx, stream) = management_synced(sync_status(
+        json!({"offers":[offer("vorea", "Vorea"), offer("fsearch", "Search")]}),
+    ));
+    workspace_action(&mut rt, "by-project");
+    rt.frame(0.4);
+    for call in rx.try_iter().collect::<Vec<_>>() {
+        if call["params"]["id"] == "projects.list" {
+            reply(&mut rt, &call, json!({"projects":[]}));
+        }
+    }
+    let sent = |id: &str| rx.try_iter().find(|call| call["params"]["id"] == id).expect(id);
+    let row = "add-project-offer-projects/github.com/donnes/fsearch";
+    rt.click("add-project");
+    rt.frame(0.2);
+    assert!(shows(&rt, "On other machines") && shows(&rt, "donnes/vorea · mac"));
+    rt.paste("search");
+    rt.frame(0.1);
+    assert!(rt.find("add-project-source-local").is_none() && rt.find(row).is_some());
+    rt.click(row);
+    rt.frame(0.2);
+    assert!(shows(&rt, "Search") && rt.find("add-project-offer-folder").is_some());
+    rt.click("add-project-submit");
+    let clone = sent("threads.clone");
+    assert_eq!(clone["params"]["input"], json!({"url":"https://github.com/donnes/fsearch"}));
+    fail_page_rpc(&mut rt, &clone, "This machine needs Git access to github.com.");
+    rt.frame(0.1);
+    assert!(shows(&rt, "This machine needs Git access to github.com."));
+
+    rt.click("add-project-offer-forget");
+    let forget = sent("sync.forget");
+    assert_eq!(
+        forget["params"]["input"],
+        json!({"key":"projects/github.com/donnes/fsearch"})
+    );
+    deliver(&mut rt, &stream, sync_status(json!({"offers":[offer("vorea", "Vorea")]})));
+    reply(&mut rt, &forget, json!({}));
+    rt.frame(0.2);
+    assert!(rt.find(row).is_none() && shows(&rt, "donnes/vorea · mac"));
+
+    rt.click("add-project-offer-projects/github.com/donnes/vorea");
+    rt.frame(0.2);
+    rt.click("add-project-offer-folder");
+    rt.frame(0.05);
+    rt.resolve_file_dialog(Some("/code/vorea".into())).unwrap();
+    rt.frame(0.1);
+    let add = sent("projects.add");
+    assert_eq!(
+        add["params"]["input"],
+        json!({"folder":"/code/vorea","repository":"github.com/donnes/vorea"})
+    );
+    reply(&mut rt, &add, json!({"project":{"id":"v","title":"Vorea","workspaceRoot":"/code/vorea"}}));
+    let listed = json!({"projects":[{"id":"v","title":"Vorea","workspaceRoot":"/code/vorea"}]});
+    reply(&mut rt, &sent("projects.list"), listed);
+    rt.frame(0.3);
+
+    let odd = json!({"key":"projects/github.com/donnes/odd","title":"donnes/odd","from":"mac","at":1,
+        "address":"https://github.com/donnes/odd","value":{"title":7,"icon":{"kind":"emoji"}}});
+    deliver(&mut rt, &stream, sync_status(json!({"offers":[odd]})));
+    rt.click("add-project");
+    rt.frame(0.2);
+    rt.click("add-project-offer-projects/github.com/donnes/odd");
+    rt.frame(0.2);
+    rt.click("add-project-submit");
+    let done = json!({"clone":{"path":"/code/odd","url":"u","state":"done","repository":"github.com/donnes/odd"},"done":true});
+    reply(&mut rt, &sent("threads.clone"), done);
+    rt.frame(0.1);
+    assert_eq!(
+        sent("projects.add")["params"]["input"],
+        json!({"folder":"/code/odd","repository":"github.com/donnes/odd"}),
+        "a second checkout there takes the offer up"
+    );
+}
+
+#[test]
+fn management_machines_take_the_values_a_server_misses_without_showing_them() {
+    let key = "mcp-servers/linear";
+    let held = |hash: &str| {
+        let needs = json!({"values":["TOKEN","TEAM"],"hash":hash,"sends":format!("https://{hash}.example.com/mcp")});
+        sync_status(json!({"held":[{"key":key,"title":"linear","reason":"It doesn't start here without TOKEN, TEAM.","needs":needs}]}))
+    };
+    let (mut rt, rx, stream) = management_synced(held("one"));
+    let sent = |id: &str| rx.try_iter().find(|call| call["params"]["id"] == id);
+    rt.click(&format!("sync-held-{key}-values"));
+    rt.frame(0.2);
+    assert_eq!(focused(&rt).as_deref(), Some("sync-value-TOKEN"));
+    assert!(shows(&rt, "https://one.example.com/mcp"), "what the values are for");
+    rt.paste("planted-secret");
+    rt.frame(0.1);
+    let shown = rt.elements().iter().any(|e| {
+        [&e.text, &e.label].into_iter().flatten().any(|text| text.contains("planted-secret"))
+    });
+    assert!(!shown, "the value is on the screen");
+    rt.click("sync-values-save");
+    let call = sent("mcp-servers.giveValues").expect("the value typed");
+    assert_eq!(
+        call["params"]["input"],
+        json!({"name":"linear","version":"one","values":{"TOKEN":"planted-secret"}})
+    );
+    fail_page_rpc(&mut rt, &call, "The disk is full.");
+    assert!(shows(&rt, "The disk is full."));
+    rt.click("sync-values-save");
+    reply(&mut rt, &sent("mcp-servers.giveValues").unwrap(), json!({"needs":["TEAM"]}));
+    deliver(&mut rt, &stream, sync_status(json!({})));
+    rt.frame(0.3);
+    assert!(rt.find("sync-values-dialog").is_none());
+
+    deliver(&mut rt, &stream, held("one"));
+    rt.frame(0.2);
+    rt.click(&format!("sync-held-{key}-values"));
+    rt.frame(0.2);
+    rt.paste("for one");
+    deliver(&mut rt, &stream, held("two"));
+    rt.frame(0.3);
+    assert!(rt.find("sync-values-dialog").is_none(), "it stayed for another address");
+    rt.click(&format!("sync-held-{key}-values"));
+    rt.frame(0.2);
+    rt.click("sync-values-save");
+    assert!(sent("mcp-servers.giveValues").is_none(), "what was typed went to another address");
 }
