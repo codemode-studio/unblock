@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { signInGh } from "./fake-gh.ts";
 import { overMcp } from "./stdio-mcp.ts";
 import {
+  SIGNED_IN,
   checkout,
   github,
   invoke,
@@ -246,5 +248,24 @@ describe("GitHub triggers", () => {
       ]),
     });
     expect(labels).toMatchObject({ options: [{ value: "e2e", label: "e2e" }] });
+  });
+
+  it("show GitHub connected as soon as an account signs in", SLOW, async () => {
+    const kernel = await startKernel("github-connected");
+    const connected = async () => {
+      const { kinds } = (await kernel.run(invoke("automations.triggers", {}))) as {
+        kinds: ReadonlyArray<{ kind: string; connected?: boolean }>;
+      };
+      return kinds.find(({ kind }) => kind === "github.issueOpened")?.connected;
+    };
+    signInGh(kernel.home, []);
+    for (const login of ["donnes-work", null]) {
+      await kernel.run(invoke("source-control.chooseAccount", { host: "github.com", login }));
+    }
+    await expect.poll(connected, { interval: 20, timeout: 10_000 }).toBe(false);
+
+    signInGh(kernel.home, SIGNED_IN);
+
+    expect(await connected()).toBe(true);
   });
 });

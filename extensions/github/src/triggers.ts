@@ -264,7 +264,7 @@ export const make = Effect.fnUntraced(function* (options: {
   const nudge = Queue.offer(wake, undefined);
 
   let hasAccount = false;
-  const checkAccount = yield* accountFor().pipe(
+  const checkAccount = accountFor().pipe(
     Effect.as(true),
     Effect.orElseSucceed(() => false),
     Effect.tap((found) =>
@@ -272,7 +272,6 @@ export const make = Effect.fnUntraced(function* (options: {
         hasAccount = found;
       }),
     ),
-    Effect.cachedWithTTL("100 millis"),
   );
   /** Answers at once while there was an account, and looks again for next time. */
   const connected = Effect.suspend(() =>
