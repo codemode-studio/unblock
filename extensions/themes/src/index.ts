@@ -123,7 +123,7 @@ export default Extension.make({
       id: "themes",
       view: "themes.settings",
       titleKey: "page.themes.title",
-      icon: "theme",
+      icon: "palette",
       order: 20,
       scopes: ["user", "space"],
     });

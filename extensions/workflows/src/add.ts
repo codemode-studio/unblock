@@ -159,7 +159,7 @@ const filesOf = (
 ): Effect.Effect<Record<string, string>> =>
   Effect.promise(async () => {
     const { files, summary } = Catalog.templates[id];
-    const manifest = { name: title, version: "0.1.0", description: summary, icon: "queue" };
+    const manifest = { name: title, version: "0.1.0", description: summary, icon: "workflows" };
     return {
       "extension.json": written(manifest),
       "settings.json": written(settings),

@@ -1,4 +1,5 @@
 {
+  "icon": "events",
   "name": "Events",
   "version": "0.1.0",
   "description": "An event bus for the space.",

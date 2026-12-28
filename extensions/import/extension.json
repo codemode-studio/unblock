@@ -1,5 +1,5 @@
 {
-  "icon": "move",
+  "icon": "import",
   "name": "Import",
   "version": "0.1.0",
   "description": "Brings in work from other coding tools.",

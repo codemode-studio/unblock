@@ -1,5 +1,5 @@
 {
-  "icon": "machines",
+  "icon": "servers",
   "name": "SSH",
   "version": "0.1.0",
   "description": "Sets up Unblock on machines you reach over SSH and links them.",

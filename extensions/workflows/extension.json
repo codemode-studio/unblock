@@ -1,5 +1,5 @@
 {
-  "icon": "queue",
+  "icon": "workflows",
   "name": "Workflows",
   "version": "0.1.0",
   "description": "Durable workflows that survive a restart.",

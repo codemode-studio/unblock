@@ -1,4 +1,5 @@
 {
+  "icon": "extensions",
   "name": "Extensions",
   "version": "0.1.0",
   "description": "Create, change and undo extensions.",

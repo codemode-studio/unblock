@@ -1,4 +1,5 @@
 {
+  "icon": "mcp",
   "name": "MCP servers",
   "version": "0.1.0",
   "description": "Your MCP servers, offered to threads.",

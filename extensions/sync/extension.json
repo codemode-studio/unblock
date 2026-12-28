@@ -1,5 +1,5 @@
 {
-  "icon": "machines",
+  "icon": "reload",
   "name": "Sync",
   "version": "0.1.0",
   "description": "Keeps a space's setup the same on linked computers.",

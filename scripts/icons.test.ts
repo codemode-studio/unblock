@@ -32,6 +32,21 @@ it("a black or white mark takes its ink from the theme, so it shows on light and
   expect(fixed.map((file) => path.basename(file))).toEqual([]);
 });
 
+it("every built-in extension names an icon the app draws, instead of falling back to the puzzle", () => {
+  const drawn = new Set(
+    [...fs.readFileSync(icons, "utf8").matchAll(/(?:myna_icon|brand_icon)!\(\s*"([^"]+)"/g)].map(
+      ([, name = ""]) => name,
+    ),
+  );
+  drawn.add("antigravity");
+  const folder = path.join(import.meta.dirname, "../extensions");
+  const missing = fs.readdirSync(folder).filter((id) => {
+    const { icon } = JSON.parse(fs.readFileSync(path.join(folder, id, "extension.json"), "utf8"));
+    return !drawn.has(icon);
+  });
+  expect(missing).toEqual([]);
+});
+
 it("every MynaUI icon in apps/app/icons matches @mynaui/icons regular and solid sources", () => {
   for (const variant of ["regular", "solid"] as const) {
     const dir = path.join(APP_ICONS_DIR, variant);
