@@ -3077,3 +3077,137 @@ fn settings_space_scope_all_machines_isolation_remote_error_and_failed_other_spa
     );
     assert!(rx.try_recv().is_err(), "no unscoped writes may be sent to active space");
 }
+
+fn machine_catalog(provider: &str, model: &str) -> Value {
+    json!([
+        {"id":"codex","name":"Codex","driver":"codex","version":"1.2.3","available":true,
+         "auth":{"status":"authenticated"},"models":[{"slug":"mini","name":"Mini"}]},
+        {"id":"claudeAgent","name":provider,"driver":"claudeAgent","available":true,
+         "auth":{"status":"authenticated"},"models":[{"slug":"opus","name":model}]}
+    ])
+}
+
+fn preset_setting(provider: &str, slug: &str) -> Value {
+    json!({"id":"threads.modelPresets","extensionId":"threads","layer":"user","default":[],
+        "value":[{"id":"one","instanceId":provider,"model":slug,"options":[]}],
+        "ui":{"page":"providers","hidden":true}})
+}
+
+/// The very next frame after `call` is answered, before anything had time to animate.
+fn answer(rt: &mut Runtime<Window>, call: &Value, output: Value) {
+    let frame = json!({"id":call["id"],"result":{"machine":"remote","output":output}});
+    rt.update(|s, _| s.thread_frame(Data::from_json(&frame)).unwrap());
+    rt.frame(1. / 60.);
+}
+
+/// The frame just drawn shows `there` and nothing of `gone`, not even fading out.
+fn swapped(rt: &Runtime<Window>, there: &[&str], gone: &[&str]) {
+    let elements = rt.elements();
+    for text in there {
+        assert!(
+            elements.iter().any(|e| !e.exiting && e.opacity > 0.99 && e.text.as_deref() == Some(*text)),
+            "{text} is not fully drawn"
+        );
+    }
+    for text in gone {
+        assert!(
+            elements.iter().all(|e| e.text.as_deref() != Some(*text)),
+            "{text} is still on screen"
+        );
+    }
+}
+
+#[test]
+fn switching_machines_keeps_the_page_drawn_until_the_other_one_answers() {
+    let (mut rt, rx) = live_header();
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "settings.list");
+    reply(&mut rt, &next_page_rpc(&rx, "settings.ui"), standard_settings_ui());
+    reply(&mut rt, &next_page_rpc(&rx, "machines.status"), json!({"machine":"local","name":"Studio"}));
+    reply(&mut rt, &next_page_rpc(&rx, "spaces.current"), json!({"space":{"id":"personal","name":"Personal"}}));
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "machines.links"),
+        json!({"links":[{"machine":"remote","name":"mbp","label":"MacBook Pro","level":"full-access"}]}),
+    );
+    reply(&mut rt, &list, json!([preset_setting("codex", "mini")]));
+    let prefetch = next_page_rpc(&rx, "machines.call");
+    reply(&mut rt, &prefetch, json!({"machine":"remote","output":[preset_setting("claudeAgent", "opus")]}));
+    setup_click(&mut rt, "settings-nav-providers");
+    reply(&mut rt, &next_page_rpc(&rx, "threads.providers"), machine_catalog("Claude here", "Opus here"));
+    rt.click("provider-claudeAgent");
+    rt.frame(0.5);
+    swapped(&rt, &["Claude here", "Opus here", "Mini"], &["Claude there"]);
+    assert!(rt.find("provider-details-claudeAgent").is_some());
+
+    rt.click("settings-machine");
+    rt.frame(0.3);
+    rt.click("settings-machine-1");
+    for _ in 0..6 {
+        rt.frame(1. / 60.);
+        swapped(&rt, &["MacBook Pro", "Claude here", "Opus here", "Mini"], &[]);
+    }
+    let read_ui = next_page_rpc(&rx, "machines.call");
+    let catalog = next_page_rpc(&rx, "machines.call");
+    assert_eq!(catalog["params"]["input"]["command"], "threads.providers");
+    rt.click("provider-codex");
+    rt.frame(1. / 60.);
+    assert!(
+        rt.find("provider-details-claudeAgent").is_some(),
+        "a page waiting for another machine takes no input"
+    );
+    answer(&mut rt, &read_ui, standard_settings_ui());
+    swapped(&rt, &["Claude here", "Opus here", "Mini"], &[]);
+    answer(&mut rt, &catalog, machine_catalog("Claude there", "Opus there"));
+    swapped(&rt, &["Claude there", "Opus there"], &["Claude here", "Opus here", "Mini"]);
+    assert!(rt.find("provider-details-claudeAgent").is_some());
+
+    rt.click("settings-machine");
+    rt.frame(0.3);
+    rt.click("settings-machine-local");
+    rt.frame(1. / 60.);
+    swapped(&rt, &["Studio", "Claude here", "Opus here"], &["Claude there", "Opus there"]);
+}
+
+#[test]
+fn a_settings_page_waiting_for_another_machine_lets_go_when_it_fails() {
+    let (mut rt, rx) = live_header();
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "settings.list");
+    let mut ui = standard_settings_ui();
+    ui["pages"].as_array_mut().unwrap().push(json!({
+        "id":"shortcuts","extensionId":"shortcuts","title":"Shortcuts","icon":"keyboard","order":30,"view":"shortcuts.page"
+    }));
+    reply(&mut rt, &next_page_rpc(&rx, "settings.ui"), ui);
+    reply(&mut rt, &next_page_rpc(&rx, "machines.status"), json!({"machine":"local","name":"Studio"}));
+    reply(&mut rt, &next_page_rpc(&rx, "spaces.current"), json!({"space":{"id":"personal","name":"Personal"}}));
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "machines.links"),
+        json!({"links":[{"machine":"remote","name":"mbp","label":"MacBook Pro","level":"full-access"}]}),
+    );
+    reply(&mut rt, &list, json!([preset_setting("codex", "mini")]));
+    let prefetch = next_page_rpc(&rx, "machines.call");
+    reply(&mut rt, &prefetch, json!({"machine":"remote","output":[preset_setting("codex", "mini")]}));
+    setup_click(&mut rt, "settings-nav-shortcuts");
+    reply(&mut rt, &next_page_rpc(&rx, "shortcuts.list"), shortcut_snapshot(|_| {}));
+    let row = "shortcut-sidebar.toggle-keys";
+    assert!(rt.find(row).is_some());
+
+    setup_click(&mut rt, "settings-machine");
+    setup_click(&mut rt, "settings-machine-1");
+    let _ui = next_page_rpc(&rx, "machines.call");
+    let read = next_page_rpc(&rx, "machines.call");
+    assert_eq!(read["params"]["input"]["command"], "shortcuts.list");
+    assert!(rt.find(row).is_some(), "the shortcuts stay drawn while the other machine answers");
+    let held = element(&rt, row);
+    assert!(held.inert && held.opacity == 1., "a quick switch never dims");
+    rt.frame(1.);
+    rt.frame(0.1);
+    assert_eq!(element(&rt, row).opacity, 0.5, "a slow one shows it is waiting");
+    fail_page_rpc(&mut rt, &read, "Offline");
+    assert!(shows(&rt, "Offline"));
+    assert!(rt.find(row).is_none(), "another machine's shortcuts never stay as this one's");
+}

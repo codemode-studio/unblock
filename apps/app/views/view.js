@@ -2403,6 +2403,7 @@ module.exports = {
   recoveryToasts,
   virtualList: ui.virtualList,
   motion: ui.motion,
+  hold: ui.hold,
   virtualRows,
   fold: ui.fold,
   scrollOrigin: ui.scrollOrigin,

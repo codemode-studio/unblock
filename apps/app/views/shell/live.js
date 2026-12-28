@@ -1468,7 +1468,7 @@ module.exports = {
                 : box({ grow: 1 }),
           ],
       pages.overlay(chrome),
-      pages.dialog(chrome),
+      pages.dialog({ ...chrome, memo: view.Memo }),
       sidebar.navigation(snapshot, inline ? null : selection, select),
       picker.render(chrome, (answer) => addProject(answer, source), pages.syncOffers()),
       toasts(draft, chrome, panel),

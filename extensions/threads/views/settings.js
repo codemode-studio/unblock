@@ -1,34 +1,28 @@
 const rpc = require("./rpc");
 const { settingsModelPicker } = require("./pickers");
-
-function scopeOf(state) {
-  return (
-    (state.target?.remote ? state.target.machine : "local") +
-    ":" +
-    (state.spaceId ?? (state.otherSpace ? "other" : "all"))
-  );
-}
+const { catalogSource } = require("./providers");
 
 function makePickerView(host, settingId, { writer = false, fallback } = {}) {
   let catalog = null;
   let catalogError = null;
   let catalogKey = null;
-  let catalogScope = null;
+  let catalogFrom = null;
   let epoch = 0;
+  const catalogs = new Map();
 
   function resetCatalog() {
     epoch++;
     catalog = null;
     catalogError = null;
     catalogKey = null;
-    catalogScope = null;
+    catalogFrom = null;
   }
 
   function refresh(state) {
     if (catalogKey || !state?.connected) return;
     catalogError = null;
     const currentEpoch = epoch;
-    catalogScope = scopeOf(state);
+    catalogFrom = catalogSource(state);
     catalogKey = {
       id: host.invoke("threads.providers", {}),
       epoch: currentEpoch,
@@ -36,9 +30,11 @@ function makePickerView(host, settingId, { writer = false, fallback } = {}) {
   }
 
   function ensureLoaded(state) {
-    const scope = scopeOf(state);
-    if (catalogScope && catalogScope !== scope) {
+    const source = catalogSource(state);
+    if (catalogFrom && catalogFrom !== source) {
       resetCatalog();
+      catalog = catalogs.get(source) ?? null;
+      refresh(state);
     }
     if (!catalog && !catalogKey && !catalogError && state?.connected) {
       refresh(state);
@@ -55,6 +51,7 @@ function makePickerView(host, settingId, { writer = false, fallback } = {}) {
       catalogError = rpc.reason(frame.error, "Unable to read models.");
     } else {
       catalog = result;
+      catalogs.set(catalogFrom, result);
     }
     return true;
   }
@@ -73,7 +70,9 @@ function makePickerView(host, settingId, { writer = false, fallback } = {}) {
     },
     onTargetChange() {
       resetCatalog();
+      catalogs.clear();
     },
+    pending: () => !catalog && !!catalogKey,
     onHide() {
       if (host.isOpenSelect(settingId)) host.closeSelect();
     },

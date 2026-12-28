@@ -56,33 +56,39 @@ module.exports = function createShortcutsSettingsViews(host) {
   let recording = null;
   let saving = null;
   let error = null;
-  const remote = { scope: null, key: null, data: null, defaults: false };
+  const remote = { scope: null, cached: null, key: null, defaults: false };
   const snapshotCache = new Map();
 
   function data(state) {
     if (!usesSnapshot(state)) return keymap.snapshot();
-    return snapshotCache.get(state.scopeKey) ?? empty;
+    return snapshotCache.get(state.scope) ?? empty;
   }
 
-  function read(scope = remote.scope) {
+  function read() {
     const id = host.invoke("shortcuts.list", remote.defaults ? { layer: "user" } : {});
-    remote.key = id ? { id, scope } : null;
+    remote.key = id ? { id, scope: remote.scope, cached: remote.cached } : null;
   }
 
   function clear() {
     saving = recording = error = null;
-    remote.scope = remote.key = remote.data = null;
+    remote.scope = remote.cached = remote.key = null;
     snapshotCache.clear();
   }
 
   function save(state, command, input) {
     recording = null;
-    if (saving || state.disabled || (usesSnapshot(state) && !snapshotCache.has(state.scopeKey))) {
+    if (saving || state.disabled || (usesSnapshot(state) && !snapshotCache.has(state.scope))) {
       return;
     }
     error = null;
     const id = host.invoke(command, { ...input, layer: state.spaceLayer });
-    if (id) saving = { id, scope: remote.scope, defaults: remote.defaults };
+    if (id)
+      saving = {
+        id,
+        scope: remote.scope,
+        cached: remote.cached,
+        defaults: remote.defaults,
+      };
   }
 
   function recorder(state, command, keys, id) {
@@ -192,12 +198,11 @@ module.exports = function createShortcutsSettingsViews(host) {
         }
         if (!state.connected || remote.scope === state.scopeKey) return;
         remote.scope = state.scopeKey;
+        remote.cached = state.scope;
         remote.defaults = state.spaceLayer === "user";
-        if (snapshotCache.has(state.scopeKey)) {
-          remote.data = snapshotCache.get(state.scopeKey);
-        }
-        read(state.scopeKey);
+        read();
       },
+      pending: (state) => usesSnapshot(state) && !snapshotCache.has(state.scope) && !!remote.key,
       onScopeChange() {
         recording = null;
         error = null;
@@ -223,12 +228,11 @@ module.exports = function createShortcutsSettingsViews(host) {
           if (frame.error || !result)
             error = rpc.reason(frame.error, "Couldn’t save the shortcut.");
           else if (req.scope && req.defaults) {
-            if (remote.scope === req.scope) read(req.scope);
-            else snapshotCache.delete(req.scope);
+            if (remote.scope === req.scope) read();
+            else snapshotCache.delete(req.cached);
             return true;
           } else if (result?.bindings) {
-            if (remote.scope === req.scope) remote.data = result;
-            if (req.scope) snapshotCache.set(req.scope, result);
+            if (req.scope) snapshotCache.set(req.cached, result);
           }
           return true;
         }
@@ -240,12 +244,11 @@ module.exports = function createShortcutsSettingsViews(host) {
           }
           return true;
         }
-        if (req.scope === remote.scope) remote.data = result;
-        if (req.scope) snapshotCache.set(req.scope, result);
+        if (req.scope) snapshotCache.set(req.cached, result);
         return true;
       },
       render(state) {
-        const missingSnapshot = usesSnapshot(state) && !snapshotCache.has(state.scopeKey);
+        const missingSnapshot = usesSnapshot(state) && !snapshotCache.has(state.scope);
         const effectiveState = missingSnapshot ? { ...state, disabled: true } : state;
         const { bindings, commands, groups, issues } = data(state);
         const titles = new Map(commands.map((command) => [command.id, command.title]));

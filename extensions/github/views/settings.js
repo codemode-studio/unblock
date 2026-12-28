@@ -340,6 +340,10 @@ module.exports = function createGithubSettingsViews(host, folder) {
           refreshHost(entry, state);
         }
       },
+      pending(state) {
+        const entry = entryFor(state.section?.props?.host || "github.com", state);
+        return !entry.loaded && !!entry.readKey;
+      },
       onScopeChange() {
         lastScopeKey = null;
         hideAll();

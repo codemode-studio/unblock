@@ -8,6 +8,7 @@ const {
   control,
   dialog,
   feedback,
+  hold,
   icon,
   iconButton,
   input: textInput,
@@ -31,6 +32,7 @@ const {
 } = require("./view");
 const createSettingsViews = require("./settings-views");
 
+const SLOW_SCOPE_MS = 1000;
 const STANDARD_NAV_ORDER = [null, "Workspace", "Code", "Connections"];
 
 function formatSeconds(value, zeroLabel) {
@@ -555,6 +557,16 @@ module.exports = function createView({
   let inputVersion = 0;
   let navHistory = [];
   let lastValidItems = [];
+  let drawn = null;
+  let drawnVersion = 0;
+  let holding = false;
+  let slow = false;
+  let slowTimer = null;
+
+  function release() {
+    holding = slow = false;
+    clearTimeout(slowTimer);
+  }
 
   function clearPrivacy() {
     inputs.clear();
@@ -837,10 +849,14 @@ module.exports = function createView({
     }
   }
 
-  function currentScopeKey(pageId) {
+  function currentScope() {
     const machine = settings.target === null ? "all" : (settings.target?.machine ?? "local");
     const space = settings.target?.remote ? "remote" : (selectedSpace()?.id ?? "all");
-    return machine + ":" + space + ":" + (pageId ?? "") + ":" + sessionEpoch;
+    return machine + ":" + space;
+  }
+
+  function currentScopeKey(pageId) {
+    return currentScope() + ":" + (pageId ?? "") + ":" + sessionEpoch;
   }
 
   function beginEdit(setting, meta) {
@@ -1753,6 +1769,7 @@ module.exports = function createView({
       disabled: !ctx.connected || busy,
       target: currentMachine,
       hasLinks: settings.links.length > 0,
+      scope: currentScope(),
       scopeKey: currentScopeKey(activePage?.id),
     };
 
@@ -2019,24 +2036,35 @@ module.exports = function createView({
       ],
     );
 
-    let contentBody;
-    if (searching) {
-      contentBody = renderSearchPage(pages, needle, byId);
-    } else if (spaces) {
-      contentBody = spaceManager.body();
-    } else if (activePage?.view && registeredViews.has(activePage.view)) {
-      const pageNode = registeredViews.get(activePage.view).render({
-        ...viewStateBase,
-        page: activePage,
-      });
-      contentBody = Array.isArray(pageNode) ? pageNode : pageNode ? [pageNode] : [];
-    } else {
-      contentBody = renderPageSections(activePage, viewStateBase);
-      const intro = contributedView(activePage, null);
-      if (intro) contentBody.unshift(intro);
-    }
-
     const pageKey = searching ? "search" : spaces ? "spaces" : (activePage?.id ?? "general");
+    const waiting =
+      ctx.connected &&
+      !settings.error &&
+      !searching &&
+      !spaces &&
+      (busy ||
+        !!registeredViews.get(activePage?.view)?.pending?.(viewStateBase) ||
+        !!activePage?.sections.some((section) =>
+          registeredViews.get(section.view)?.pending?.({ ...viewStateBase, section }),
+        ));
+    if (holding && !(waiting && drawn.page === pageKey)) release();
+
+    if (!holding) drawn = { page: pageKey, scope: currentScope(), version: ++drawnVersion };
+
+    function pageBody() {
+      if (searching) return renderSearchPage(pages, needle, byId);
+      if (spaces) return spaceManager.body();
+      if (activePage?.view && registeredViews.has(activePage.view)) {
+        const pageNode = registeredViews.get(activePage.view).render({
+          ...viewStateBase,
+          page: activePage,
+        });
+        return Array.isArray(pageNode) ? pageNode : pageNode ? [pageNode] : [];
+      }
+      const sections = renderPageSections(activePage, viewStateBase);
+      const intro = contributedView(activePage, null);
+      return intro ? [intro, ...sections] : sections;
+    }
 
     const mainPane = col(
       {
@@ -2070,15 +2098,19 @@ module.exports = function createView({
             scrollY: true,
           },
           [
-            col(
+            hold(
               {
                 key: "settings-page-" + pageKey,
                 w: "full",
                 shrink: false,
-                enter: "none",
-                exit: "none",
+                active: holding,
+                dim: slow,
               },
-              contentBody,
+              [
+                chrome.memo("settings-scope-" + drawn.scope, [drawn.version], () =>
+                  col({ w: "full", shrink: false, enter: "none", exit: "none" }, pageBody()),
+                ),
+              ],
             ),
           ],
         ),
@@ -2137,6 +2169,13 @@ module.exports = function createView({
     },
     onScopeChange() {
       sessionEpoch++;
+      release();
+      if (drawn) {
+        holding = true;
+        slowTimer = setTimeout(() => {
+          slow = true;
+        }, SLOW_SCOPE_MS);
+      }
       openSelect = null;
       structured = null;
       clearPrivacy();
@@ -2146,6 +2185,8 @@ module.exports = function createView({
     },
     onTargetChange() {
       sessionEpoch++;
+      drawn = null;
+      release();
       openSelect = null;
       structured = null;
       navHistory = [];
@@ -2157,6 +2198,8 @@ module.exports = function createView({
     },
     onOpen() {
       sessionEpoch++;
+      drawn = null;
+      release();
       openSelect = null;
       structured = null;
       navHistory = [];

@@ -1208,6 +1208,24 @@ fn layer() -> HostNode {
     .props(|p| p == "order")
 }
 
+/// Keeps its child drawn but out of reach while `active`, and dims it once `dim` is set.
+fn hold() -> HostNode {
+    HostNode::new("hold", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let held = rune::col()
+            .child(child)
+            .opacity(if args.flag("dim") { 0.5 } else { 1. });
+        Ok(if args.flag("active") {
+            held.inert()
+        } else {
+            held
+        })
+    })
+    .props(|p| matches!(p, "active" | "dim"))
+}
+
 fn motion() -> HostNode {
     HostNode::new("motion", |args| {
         let children = std::mem::take(&mut args.children);
@@ -3898,6 +3916,7 @@ impl View {
             }))
             .node(motion())
             .node(layer())
+            .node(hold())
             .node(progress_ring())
             .node(dot_grid())
             .node(connector())

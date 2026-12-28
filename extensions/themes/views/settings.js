@@ -442,6 +442,7 @@ module.exports = function createThemesSettings(host) {
         else error = rpc.reason(frame.error, "Unable to read themes.");
         return true;
       },
+      pending: () => !catalog && !!request,
       onScopeChange: reset,
       onHide: reset,
       onTargetChange: reset,

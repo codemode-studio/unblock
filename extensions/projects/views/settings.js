@@ -676,6 +676,10 @@ module.exports = function createProjectSettingsViews(host) {
     });
   }
 
+  function isListing(m, state) {
+    return !!machineProjects.get(machineCacheKey(m, state))?.key;
+  }
+
   function hasNoProjects(state) {
     return isLoaded(state) && !buildGroupedRows(state).length;
   }
@@ -1834,6 +1838,10 @@ module.exports = function createProjectSettingsViews(host) {
           if (m?.remote) ensureListed(m, state);
         }
         if (project && tab === "overview") accounts?.onShow(state);
+      },
+      pending(state) {
+        if (project) return !detail && !!detailKey;
+        return !isLoaded(state) && targetMachines(state).some((m) => isListing(m, state));
       },
       onScopeChange() {
         closeDialog();

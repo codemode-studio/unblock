@@ -1540,7 +1540,7 @@ function applyPageScope(pageId, { forceUserLocal = false, prevScope } = {}) {
       settings.target = machine;
       settings.scope = null;
       settings.remote = cached.items;
-      settings.remoteUi = cached.ui ?? { pages: [], sections: [] };
+      settings.remoteUi = cached.ui ?? settings.localUi;
     } else {
       settings.requested = machine;
       settings.requestedFrom = {
@@ -1711,7 +1711,7 @@ function receiveSettingsScope(frame) {
           settings.target = cached.target;
           settings.scope = null;
           settings.remote = cached.items;
-          settings.remoteUi = cached.ui ?? settings.remoteUi ?? { pages: [], sections: [] };
+          settings.remoteUi = cached.ui ?? settings.remoteUi ?? settings.localUi;
           settingsView.onScopeChange?.();
         }
         if (needsUserRefresh && !cached.listKey) {

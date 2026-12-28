@@ -751,6 +751,12 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     resumeAuth();
   }
 
+  function selectVisible() {
+    const visible = configuredProviders();
+    if (visible.some((p) => p.id === selectedId)) return;
+    select((visible.find(setupOption) ?? visible[0] ?? providers[0])?.id);
+  }
+
   function selectWhenReady(id) {
     const visible = configuredProviders();
     if (visible.some((p) => p.id === id)) {
@@ -908,8 +914,8 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     };
   }
 
-  function start(initialProvider) {
-    providers = null;
+  function start(initialProvider, catalog = null) {
+    providers = catalog;
     pendingSelectId = null;
     request = null;
     catalogEpoch++;
@@ -931,6 +937,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     addSearchVersion++;
     clearAuthState();
     select(initialProvider ?? ctx.preferences?.[defaultModel]?.instanceId);
+    if (providers) selectVisible();
     refresh();
   }
 
@@ -1028,15 +1035,11 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
         refresh(false);
       } else {
         providers = frame.result.toSorted((a, b) => Number(hasModels(b)) - Number(hasModels(a)));
-        const visible = configuredProviders();
-        if (pendingSelectId && visible.some((p) => p.id === pendingSelectId)) {
+        if (pendingSelectId && configuredProviders().some((p) => p.id === pendingSelectId)) {
           select(pendingSelectId);
         } else {
           pendingSelectId = null;
-          const current = visible.find((p) => p.id === selectedId);
-          if (!current) {
-            select((visible.find(setupOption) ?? visible[0] ?? providers[0])?.id);
-          }
+          selectVisible();
         }
         if (pendingProbes.size || pendingRefresh) refresh();
       }
@@ -3234,22 +3237,36 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     modelValue,
     modelRows,
     suggestedModel,
+    pending: () => !providers && !!request,
+    selected: () => selectedId,
+    catalog: () => providers,
     canContinue: () => !!providers?.some(hasModels),
     error: () => error,
     saveDefault: (value, done) => saveModel(defaultModel, value, done),
   };
 };
 
+/** Which kernel lists the providers `state` shows: a linked machine's, another space's or this one's. */
+function catalogSource(state) {
+  if (state.target?.remote) return "machine:" + state.target.machine;
+  return state.otherSpace ? "space:" + state.spaceId : "here";
+}
+
 module.exports.usageRows = usageRows;
+module.exports.catalogSource = catalogSource;
 
 module.exports.settings = function providerSettings(host) {
   let page;
-  let activeScopeKey = null;
+  let activeScope = null;
+  let source = null;
+  let selected;
+  const catalogs = new Map();
   const ctx = {};
-  function clear() {
+  function leave() {
+    if (page?.catalog()) catalogs.set(source, page.catalog());
+    selected = page?.selected();
     page?.disconnect();
     page = null;
-    activeScopeKey = null;
   }
   return {
     onHide() {
@@ -3258,7 +3275,12 @@ module.exports.settings = function providerSettings(host) {
     onScopeChange() {
       page?.hideTransient?.();
     },
-    onTargetChange: clear,
+    onTargetChange() {
+      leave();
+      catalogs.clear();
+      activeScope = source = selected = null;
+    },
+    pending: () => !!page?.pending(),
     disconnect() {
       ctx.connected = false;
       page?.disconnect();
@@ -3269,11 +3291,10 @@ module.exports.settings = function providerSettings(host) {
         state.spaceLayer === "space"
           ? (state.spaceId ?? (state.otherSpace ? "other" : "current"))
           : "user";
-      const scopeKey = targetMachine + ":" + targetSpace;
-      if (activeScopeKey && activeScopeKey !== scopeKey) {
-        clear();
-      }
-      activeScopeKey = scopeKey;
+      const nextScope = targetMachine + ":" + targetSpace;
+      if (activeScope && activeScope !== nextScope) leave();
+      activeScope = nextScope;
+      source = catalogSource(state);
       const previous = ctx.byId;
       const wasConnected = ctx.connected;
       ctx.machineDefaults = state.machineDefaults;
@@ -3312,7 +3333,7 @@ module.exports.settings = function providerSettings(host) {
           unsubscribe: host.unsubscribe,
           open: host.open,
         });
-        page.start();
+        page.start(selected, catalogs.get(source));
       } else if (page && ctx.connected && !reloaded) {
         if (!wasConnected) page.refresh();
         else page.resumeAuth();
