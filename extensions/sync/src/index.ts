@@ -19,9 +19,11 @@ import * as Equal from "effect/Equal";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as EffectStream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as Engine from "./engine.ts";
-import { FORMAT, Keyed, Preview, Side, Status } from "./model.ts";
+import * as Kind from "./kind.ts";
+import { FORMAT, Keyed, KINDS, Preview, Side, Status } from "./model.ts";
 import * as Peers from "./peers.ts";
 import * as Settings from "./settings.ts";
 
@@ -115,6 +117,32 @@ const Separate = Command.make("sync.separate", {
   output: Status,
 });
 
+const Approvals = Schema.Array(Schema.Struct({ key: Schema.String, hash: Schema.String }));
+
+const Approve = Command.make("sync.approve", {
+  title: "Approve code from another computer",
+  description:
+    "Lets extensions that arrived run here. Each is approved by the hash of its files that sync.status lists, so files that changed since ask again. Only a person at this computer approves.",
+  access: "admin",
+  expose: ["palette", "cli"],
+  input: Schema.Struct({ approvals: Approvals }),
+  output: Status,
+});
+
+const Code = Command.make("sync.code", {
+  title: "Show code that waits for approval",
+  description:
+    "What a version changes, as a patch: with an approval's hash from sync.status, against what is here; with a choice's id, against the one in force.",
+  access: "admin",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({
+    key: Schema.String,
+    hash: Schema.optional(Schema.String),
+    choice: Schema.optional(Schema.String),
+  }),
+  output: Schema.Struct({ diff: Schema.String }),
+});
+
 const Meet = Command.make("sync.meet", {
   title: "Start syncing with a linked computer",
   access: "admin",
@@ -139,13 +167,39 @@ const Receive = Command.make("sync.receive", {
   output: Nothing,
 });
 
+const FileOf = {
+  ...Format.fields,
+  hash: Schema.String,
+  from: Peers.From,
+};
+
+const Read = Command.make("sync.files", {
+  title: "Read files a linked computer shares",
+  access: "admin",
+  expose: ["link"],
+  input: Schema.Struct(FileOf),
+  output: Peers.Sent,
+});
+
+const Put = Command.make("sync.put", {
+  title: "Take in files from a linked computer",
+  access: "admin",
+  expose: ["link"],
+  input: Schema.Struct({ ...FileOf, piece: Peers.Piece }),
+  output: Nothing,
+});
+
 /** Reachable below full access so that this side can say why it refuses. */
 const Entries = Stream.make("sync.entries", {
   title: "Setup shared with a linked computer",
   access: "read",
   acceptsLinks: true,
   input: Format,
-  item: Schema.Struct({ entries: Schema.Array(Keyed) }),
+  item: Schema.Struct({
+    entries: Schema.Array(Keyed),
+    /** The files missing here, by hash, in an item of their own. */
+    wants: Schema.optionalKey(Schema.Array(Schema.String)),
+  }),
 });
 
 const failure = (error: { readonly message: string }) =>
@@ -180,14 +234,20 @@ export default Extension.make({
     const agents = Effect.map(registry.descriptors(AgentPoint), (all) =>
       all.map(({ descriptor }) => descriptor.id),
     );
+    const shared = Settings.make(
+      settings,
+      NodePath.basename(space) === "default" ? ["user", "space"] : ["space"],
+      agents,
+    );
     const engine = yield* Engine.make({
-      kinds: {
-        settings: Settings.make(
-          settings,
-          NodePath.basename(space) === "default" ? ["user", "space"] : ["space"],
-          agents,
+      kinds: Effect.map(registry.contributions(Kind.point), (all) => ({
+        settings: shared,
+        ...Object.fromEntries(
+          all.flatMap(({ extensionId, descriptor: { id }, implementation }) =>
+            KINDS.has(id) && id === extensionId ? [[id, implementation]] : [],
+          ),
         ),
-      },
+      })),
       name,
       file: `${database?.ino} ${database?.birthtimeNs}`,
     });
@@ -195,7 +255,7 @@ export default Extension.make({
     const peers = yield* Peers.make(engine, yield* Machine.Links, self);
 
     const lookIfOn = Effect.flatMap(peers.all, (all) =>
-      all.length === 0 ? Effect.void : engine.look,
+      all.length === 0 ? engine.rest : engine.look,
     );
     const again = Schedule.spaced(Engine.RETRY);
     // Each new subscription starts with a snapshot, so what changed in between is seen too.
@@ -208,7 +268,20 @@ export default Extension.make({
       EffectStream.mapEffect(() => agents),
       EffectStream.changesWith(Equal.equals),
     );
-    yield* EffectStream.mergeAll([edited, unfinished, agentsChanged], {
+    const contributed = registry
+      .watch(Kind.point)
+      .pipe(
+        EffectStream.switchMap((all) =>
+          EffectStream.mergeAll(
+            [
+              EffectStream.make(undefined),
+              ...all.map(({ implementation }) => implementation.changed ?? EffectStream.empty),
+            ],
+            { concurrency: "unbounded" },
+          ),
+        ),
+      );
+    yield* EffectStream.mergeAll([edited, unfinished, agentsChanged, contributed, peers.listed], {
       concurrency: "unbounded",
     }).pipe(
       EffectStream.debounce("50 millis"),
@@ -223,7 +296,7 @@ export default Extension.make({
           const { state = "away", ...reason } = reach.get(machine) ?? {};
           return { machine, name: called, state, ...reason };
         }),
-        ...(yield* engine.status),
+        ...(yield* (yield* peers.all).length > 0 ? engine.status : engine.statusAtRest),
       };
     }).pipe(Effect.mapError(failure));
 
@@ -280,6 +353,7 @@ export default Extension.make({
           return yield* refused(`Sync isn't on with ${machine}.`);
         }
         yield* peers.remove(peer.machine);
+        yield* lookIfOn;
         if (!peer.drives) return { there: "off" as const };
         return yield* peers.call(peer.machine, "sync.leave", {}).pipe(
           Effect.timeout("10 seconds"),
@@ -298,6 +372,18 @@ export default Extension.make({
     yield* Command.handle(Separate, ({ key, separate }, caller) =>
       changing(caller, Effect.andThen(engine.separate(key, separate), lookIfOn)),
     );
+
+    yield* Command.handle(Approve, ({ approvals }, caller) =>
+      changing(caller, engine.approve(approvals)),
+    );
+    yield* Command.handle(Code, ({ key, ...asked }, caller) =>
+      Effect.andThen(
+        local(caller),
+        Effect.map(engine.code(key, asked), (diff) => ({ diff })),
+      ).pipe(Effect.mapError(failure)),
+    );
+
+    const receiving = Peers.receiving(engine);
 
     /** The computer calling, when sync may run with it. */
     const admitted = Effect.fnUntraced(function* (caller: Caller, format: number) {
@@ -320,7 +406,7 @@ export default Extension.make({
     });
     const admittedPeer = Effect.fnUntraced(function* (caller: Caller, format: number) {
       const { machine, peer } = yield* admitted(caller, format);
-      const off = new Engine.SyncFailed({ reason: `Sync was turned off on ${yield* name}.` });
+      const off = new Kind.SyncFailed({ reason: `Sync was turned off on ${yield* name}.` });
       if (peer === undefined) return yield* off;
       return { machine, off };
     });
@@ -335,6 +421,7 @@ export default Extension.make({
     yield* Command.handle(Leave, ({ format }, caller) =>
       admitted(caller, format).pipe(
         Effect.flatMap(({ machine }) => peers.remove(machine)),
+        Effect.andThen(lookIfOn),
         Effect.as({}),
         Effect.mapError(failure),
       ),
@@ -346,15 +433,36 @@ export default Extension.make({
         Effect.mapError(failure),
       ),
     );
+    yield* Command.handle(Read, ({ format, hash, from }, caller) =>
+      Effect.gen(function* () {
+        yield* admittedPeer(caller, format);
+        const bytes = yield* engine.fileOf(hash);
+        return bytes === undefined ? {} : { piece: Peers.pieceOf(bytes, from) };
+      }).pipe(Effect.mapError(failure)),
+    );
+    yield* Command.handle(Put, ({ format, ...sent }, caller) =>
+      admittedPeer(caller, format).pipe(
+        Effect.flatMap(({ machine }) => receiving.take(machine, sent)),
+        Effect.as({}),
+        Effect.mapError(failure),
+      ),
+    );
     yield* Stream.handle(Entries, ({ format }, { caller }) =>
       EffectStream.unwrap(
         Effect.gen(function* () {
           const { machine, off } = yield* admittedPeer(caller, format);
           yield* Effect.acquireRelease(peers.mark(machine, { state: "on" }), () =>
-            peers.mark(machine, { state: "away" }),
+            Effect.andThen(receiving.drop(machine), peers.mark(machine, { state: "away" })),
+          );
+          const wants = SubscriptionRef.changes(engine.wanted).pipe(
+            EffectStream.map((all) => [...all.keys()]),
+            EffectStream.changesWith((a, b) => Equal.equals(a, b)),
+            EffectStream.map((all) => ({ entries: [], wants: all })),
           );
           return engine.sent.pipe(
-            EffectStream.map(({ sequence, entries }) => ({ sequence, item: { entries } })),
+            EffectStream.merge(wants),
+            EffectStream.zipWithIndex,
+            EffectStream.map(([item, index]) => ({ sequence: index + 1, item })),
             EffectStream.interruptWhen(peers.untilRemoved(machine, off)),
           );
         }),

@@ -1,7 +1,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs/promises";
 
-import { AccessLevel, type Caller, mayGrant, rank } from "@unblock/contracts/caller";
+import { AccessLevel, type Caller, localPerson, mayGrant, rank } from "@unblock/contracts/caller";
 import { type Calls, Collection, Command, Store } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Latch from "effect/Latch";
@@ -303,7 +303,12 @@ export const make = Effect.fnUntraced(function* ({ calls, defined, started }: Op
       const { files, ...rest } = addition;
       const change = yield* call(
         "extensions.add",
-        { id: addition.workflow, title: `Add “${addition.title}”`, files },
+        {
+          id: addition.workflow,
+          title: `Add “${addition.title}”`,
+          files,
+          byPersonHere: as.for !== undefined && localPerson(as.for) && as.for.thread === undefined,
+        },
         as,
         Change,
       );

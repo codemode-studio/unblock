@@ -3,9 +3,13 @@ import { Collection } from "@unblock/sdk";
 import * as Schema from "effect/Schema";
 
 import { Entry, Sibling, Stamp } from "./entry.ts";
+import { Approval } from "./kind.ts";
 
 /** Raised when an older Unblock could misread what this one sends. */
 export const FORMAT = 1;
+
+/** The kinds of setup there are. One whose extension isn't loaded is still kept and passed on. */
+export const KINDS: ReadonlySet<string> = new Set(["settings", "extensions"]);
 
 export const Keyed = Schema.Struct({ key: Schema.String, entry: Entry });
 export type Keyed = typeof Keyed.Type;
@@ -28,6 +32,7 @@ export const State = Schema.Struct({
   doing: Schema.optionalKey(Sibling),
   /** Why the value in force isn't in place here. */
   held: Schema.optionalKey(Schema.String),
+  approval: Schema.optionalKey(Approval),
   separate: Schema.optionalKey(Schema.Literal(true)),
   changes: Schema.Array(Change),
 });
@@ -99,7 +104,16 @@ export const Status = Schema.Struct({
     }),
   ),
   /** What isn't put in place here or sent for now, with the reason. */
-  held: Schema.Array(Schema.Struct({ ...Row.fields, reason: Schema.String })),
+  held: Schema.Array(
+    Schema.Struct({
+      ...Row.fields,
+      reason: Schema.String,
+      /** Set when it waits for a person to approve it, with the computer it came from. */
+      approval: Schema.optionalKey(
+        Schema.Struct({ ...Approval.fields, from: Schema.String, at: Schema.Int }),
+      ),
+    }),
+  ),
   separate: Schema.Array(Row),
   /** Newest first. */
   changes: Schema.Array(

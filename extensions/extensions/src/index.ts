@@ -1,7 +1,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeURL from "node:url";
 
-import { Caller } from "@unblock/contracts/caller";
+import { Caller, localPerson } from "@unblock/contracts/caller";
 import type { CommandExposure } from "@unblock/contracts/command";
 import {
   ExtensionIcon,
@@ -9,12 +9,15 @@ import {
   ExtensionStatus,
   ExtensionViewSource,
 } from "@unblock/contracts/extension";
+import * as SyncKind from "@unblock/extension-sync/kind";
 import {
   Collection,
   Command,
   DataDirectory,
   Extension,
+  ExtensionPoint,
   Extensions,
+  Registry,
   Setting,
   Store,
   Stream,
@@ -31,7 +34,10 @@ import * as EffectStream from "effect/Stream";
 
 import { check, Problem } from "./check.ts";
 import { makeRepository } from "./git.ts";
+import { writeInto } from "./bundle.ts";
 import { ImportKind, importRef, importSource, stageImport } from "./import.ts";
+import { type Ground, Placing, recordingAllows, recover } from "./placing.ts";
+import * as Shared from "./shared.ts";
 import { template } from "./template.ts";
 import { makeUpdates, Source, Sources } from "./updates.ts";
 
@@ -62,6 +68,10 @@ const Removal = Schema.Struct({
   disabled: Schema.Boolean,
   source: Schema.optional(Source),
 });
+
+const Placings = Collection.make("placings", { schema: Placing, key: "extension" });
+/** The agents `threads` lists, of which only the ids matter here. */
+const AgentPoint = ExtensionPoint.make<{ readonly id: string }, never>("threads/provider");
 
 const Removals = Collection.make("removals", { schema: Removal, key: "change" });
 const GUIDE = NodeURL.fileURLToPath(
@@ -149,6 +159,8 @@ const Add = Command.make("extensions.add", {
     id: ExtensionId,
     title: Schema.String,
     files: Schema.Record(OwnFile, Schema.String),
+    /** A person at this computer asked for it, so it may run here. */
+    byPersonHere: Schema.optional(Schema.Boolean),
   }),
   output: Change,
 });
@@ -299,6 +311,11 @@ const SourcesStream = Stream.make("extensions.sources", {
   access: "read",
 });
 
+const LOCK = Symbol.for("unblock/extensions/repository");
+const SYNC: Caller = { who: "extension", extension: "sync", level: "full-access" };
+
+/** One for the kernel: an extension that loads again waits for work its last load still does. */
+const repositoryLock: typeof globalThis & { [LOCK]?: Semaphore.Semaphore } = globalThis;
 const UPDATER: Caller = { who: "extension", extension: "extensions", level: "full-access" };
 
 const failure = (reason: string) => new Command.Failure({ reason });
@@ -316,6 +333,8 @@ const requirePerson = (caller: Caller, action: string) => {
   }
   return Effect.void;
 };
+
+const isPersonHere = (caller: Caller) => localPerson(caller) && caller.thread === undefined;
 
 const requireLocalPerson = (caller: Caller, action: string) => {
   if (caller.origin !== undefined) {
@@ -363,6 +382,7 @@ export default Extension.make({
     const repository = yield* makeRepository(space);
     const changes = yield* Store.collection(Changes);
     const removals = yield* Store.collection(Removals);
+    const placings = yield* Store.collection(Placings);
     const sources = yield* Store.collection(Sources);
     const removedFolders = path.join((yield* DataDirectory).path, "removed");
     const removedFolder = (name: string | undefined) => {
@@ -372,12 +392,24 @@ export default Extension.make({
         : path.join(removedFolders, base);
     };
     const setupCompleted = yield* Store.value("setupCompleted", Schema.Boolean);
-    const oneAtATime = yield* Semaphore.make(1);
+    const oneAtATime = (repositoryLock[LOCK] ??= Semaphore.makeUnsafe(1));
 
+    /** Finishes or takes back what a stopped kernel was putting in place, before anything else. */
+    const settled = Effect.suspend(() =>
+      Effect.flatMap(placings.query(), (all) =>
+        Effect.forEach(all, (placing) =>
+          Effect.ignore(Effect.uninterruptible(recover(ground, placing)), {
+            log: "Warn",
+            message: `Could not settle ${placing.extension}, which was on its way in`,
+          }),
+        ),
+      ),
+    );
     const inRepository = <A, E extends { readonly message: string }, R>(
       effect: Effect.Effect<A, E, R>,
+      withFolders = true,
     ) =>
-      Effect.andThen(repository.ensure, effect).pipe(
+      Effect.andThen(repository.ensure(withFolders), Effect.andThen(settled, effect)).pipe(
         oneAtATime.withPermit,
         Effect.mapError(asFailure),
       );
@@ -458,6 +490,14 @@ export default Extension.make({
 
     const sourceOf = (id: ExtensionId) => Effect.map(sources.get(id), Option.getOrUndefined);
 
+    /** What a person here records while it is on already runs, by their hand. */
+    const allowIfOn = Effect.fnUntraced(function* (id: ExtensionId, caller: Caller) {
+      const status = (yield* extensions.list).find((each) => each.id === id);
+      if (recordingAllows(isPersonHere(caller), status?.enabled === true)) {
+        yield* shared.allowRecorded(id);
+      }
+    });
+
     const store = Effect.fnUntraced(function* (
       commit: string,
       id: ExtensionId,
@@ -477,11 +517,27 @@ export default Extension.make({
         ...((yield* sourceOf(id)) === undefined ? {} : { fromGit: true }),
       };
       yield* changes.put(change);
+      yield* allowIfOn(id, caller);
       return change;
     });
 
     const record = Effect.fnUntraced(function* (id: ExtensionId, title: string, caller: Caller) {
       const commit = yield* repository.record(id, commitMessage(title, id, caller));
+      return commit === undefined ? undefined : yield* store(commit, id, title, caller);
+    });
+
+    /** Records one that was only there when recording started, which nobody asked for by itself. */
+    const recordFromStart = Effect.fnUntraced(function* (
+      id: ExtensionId,
+      title: string,
+      caller: Caller,
+    ) {
+      const isKnown = (yield* changes.query()).some(({ extension }) => extension === id);
+      const tree = (yield* repository.trees).get(id);
+      if (isKnown || tree === undefined || tree !== (yield* repository.start).get(id)) {
+        return undefined;
+      }
+      const commit = yield* repository.recordAsIs(id, commitMessage(title, id, caller));
       return commit === undefined ? undefined : yield* store(commit, id, title, caller);
     });
 
@@ -504,6 +560,90 @@ export default Extension.make({
         );
       }),
     });
+
+    const context = yield* Effect.context<Extension.Services>();
+    const step = <A, E extends { readonly message: string }>(
+      effect: Effect.Effect<A, E, Extension.Services>,
+    ) => Effect.provideContext(effect, context);
+    const data = (yield* DataDirectory).path;
+    const placingIn = (id: string) => path.join(data, "placing", id);
+    const swapStaged = (id: ExtensionId) =>
+      Effect.map(extensions.swap(id, placingIn(id)), ({ enabled, error }) =>
+        enabled === false ? undefined : error,
+      );
+    const recordedTree = (id: ExtensionId) =>
+      step(Effect.map(repository.trees, (trees) => trees.get(id)));
+    const ground: Ground = {
+      note: placings.put,
+      forget: (id) =>
+        Effect.andThen(
+          fs.remove(placingIn(id), { recursive: true, force: true }),
+          placings.delete(id),
+        ),
+      recorded: recordedTree,
+      present: (id) =>
+        step(
+          Effect.flatMap(kindOf(path.join(space, id)), (kind) =>
+            kind === "Directory" ? repository.treeIn(path.join(space, id)) : Effect.undefined,
+          ),
+        ),
+      stageRecorded: (id) =>
+        step(
+          Effect.gen(function* () {
+            const files = yield* repository.filesOf(yield* repository.treeOf(id));
+            if (typeof files === "string") return yield* failure(`${files} can't be put back.`);
+            yield* Effect.tryPromise({
+              try: () => writeInto(placingIn(id), files),
+              catch: (error) => failure(`Couldn't put ${id} back: ${Object(error).message}`),
+            });
+          }),
+        ),
+      swap: swapStaged,
+      moveIn: (id) =>
+        Effect.andThen(
+          extensions.disableMissing(id),
+          fs.rename(placingIn(id), path.join(space, id)),
+        ),
+      moveOut: ({ extension: id, aside }) =>
+        Effect.andThen(
+          fs.makeDirectory(removedFolders, { recursive: true }),
+          fs.rename(path.join(space, id), path.join(removedFolders, aside ?? id)),
+        ),
+      discard: (id) => fs.remove(path.join(space, id), { recursive: true }),
+      turn: extensions.setEnabled,
+      leaveOff: (id, on) => Effect.suspend(() => shared.leaveOff(id, on)),
+      lift: (id) => Effect.suspend(() => shared.lift(id)),
+      setSource: (id, source) => (source === undefined ? sources.delete(id) : sources.put(source)),
+      record: ({ extension: id, title, tree }) =>
+        step(
+          Effect.gen(function* () {
+            const commit = yield* repository.record(id, commitMessage(title, id, SYNC), true);
+            if ((yield* recordedTree(id)) === tree) return;
+            if (commit !== undefined) yield* repository.drop(commit);
+            return yield* failure("Its files can't be kept here exactly as they were sent.");
+          }),
+        ),
+      list: ({ extension: id, title, tree, aside, was }) =>
+        step(
+          Effect.gen(function* () {
+            const commit = yield* repository.latest(id);
+            if (tree === was.tree || Option.isSome(yield* changes.get(commit))) return;
+            const change = yield* store(commit, id, title, SYNC);
+            yield* changes.put({ ...change, reviewed: true });
+            if (tree !== undefined) return;
+            const { source } = was;
+            yield* removals.put({
+              change: commit,
+              extension: id,
+              ...(aside === undefined ? {} : { folder: aside }),
+              at: change.at,
+              disabled: !was.on,
+              ...(source === undefined ? {} : { source }),
+            });
+            yield* prune;
+          }),
+        ),
+    };
 
     const prune = Effect.gen(function* () {
       const kept = (yield* removals.query())
@@ -623,7 +763,7 @@ export default Extension.make({
         return true;
       });
 
-    yield* Command.handle(Add, ({ id, title, files }, caller) =>
+    yield* Command.handle(Add, ({ id, title, files, byPersonHere }, caller) =>
       Effect.gen(function* () {
         yield* requireBuiltIn(caller, yield* extensions.list);
         return yield* inRepository(
@@ -655,6 +795,7 @@ export default Extension.make({
               const made = yield* repository.record(id, commitMessage(title, id, caller), true);
               return yield* Effect.gen(function* () {
                 yield* extensions.setEnabled(id, true);
+                if (byPersonHere) yield* shared.allowRecorded(id);
                 const commit = made ?? (yield* repository.latest(id));
                 const known = yield* changes.get(commit);
                 return Option.isSome(known) ? known.value : yield* store(commit, id, title, caller);
@@ -742,7 +883,9 @@ export default Extension.make({
               );
             }
           }
-          const change = yield* record(id, title ?? `Change ${id}`, caller);
+          const named = title ?? `Change ${id}`;
+          const change =
+            (yield* record(id, named, caller)) ?? (yield* recordFromStart(id, named, caller));
           if (change === undefined) return yield* failure(`${id} has no edits to record.`);
           if (!exists) {
             const source = yield* sourceOf(id);
@@ -835,6 +978,7 @@ export default Extension.make({
               ),
             );
             yield* prune;
+            yield* shared.lift(id);
             for (const view of failures.keys())
               if (view.startsWith(`${id}.`)) failures.delete(view);
             return change;
@@ -893,6 +1037,7 @@ export default Extension.make({
               }
             }
             yield* changes.delete(change.id);
+            yield* allowIfOn(change.extension, caller);
             return change;
           }),
         ),
@@ -908,10 +1053,49 @@ export default Extension.make({
       }).pipe(Effect.mapError(asFailure)),
     );
 
+    const registry = yield* Registry;
+    const shared = yield* Shared.make({
+      space,
+      folder: data,
+      repository,
+      ground,
+      staged: placingIn,
+      placings: placings.query(),
+      agents: Effect.map(registry.descriptors(AgentPoint), (all) =>
+        all.map(({ descriptor }) => descriptor.id),
+      ),
+      alone: (effect) => inRepository(effect, false),
+      recorded: Effect.map(changes.query(), (all) => new Set(all.map((each) => each.extension))),
+    });
+    yield* ExtensionPoint.contribute(SyncKind.point, {
+      descriptor: { id: "extensions" },
+      implementation: {
+        ...shared.kind,
+        changed: EffectStream.merge(
+          shared.kind.changed,
+          EffectStream.orDie(changes.watch({ changesOnly: true })),
+        ),
+      },
+    });
+    yield* extensions.started.pipe(
+      Effect.andThen(placings.query()),
+      Effect.flatMap((all) =>
+        all.length === 0 ? Effect.void : Shared.toItsEnd(inRepository(Effect.void)),
+      ),
+      Effect.andThen(shared.clear),
+      Effect.andThen(shared.signal),
+      Effect.ignore({ log: "Warn", message: "Could not settle an extension that was arriving" }),
+      Effect.forkScoped,
+    );
+
     yield* Command.handle(SetEnabled, ({ id, enabled }, caller) =>
       Effect.gen(function* () {
         yield* requirePerson(caller, `${enabled ? "enable" : "disable"} extensions`);
-        return yield* extensions.setEnabled(id, enabled);
+        yield* shared.turn(id, enabled, true);
+        if (enabled && isPersonHere(caller)) yield* shared.allowRecorded(id);
+        yield* shared.signal;
+        const status = (yield* extensions.list).find((each) => each.id === id);
+        return status ?? (yield* failure(`No extension named ${id}.`));
       }).pipe(Effect.mapError(asFailure)),
     );
 

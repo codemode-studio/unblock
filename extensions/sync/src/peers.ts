@@ -10,23 +10,90 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
-import { type Engine, RETRY, SyncFailed } from "./engine.ts";
+import { type Engine, RETRY } from "./engine.ts";
 import * as Entry from "./entry.ts";
+import { FILES_MOST, SyncFailed } from "./kind.ts";
 import { FORMAT, type Peer, Peers, type Status } from "./model.ts";
-import { batchesOf, lacking } from "./state.ts";
+import { batchesOf, lacking, sound } from "./state.ts";
 
 type Links = Machine.Links["Service"];
 type Reach = Pick<Status["machines"][number], "state" | "reason">;
 
 const KERNEL: Caller = { level: "full-access", who: "kernel" };
 const decodeItem = Schema.decodeUnknownEffect(
-  Schema.Struct({ entries: Schema.Array(Schema.Unknown) }),
+  Schema.Struct({
+    entries: Schema.Array(Schema.Unknown),
+    wants: Schema.optionalKey(Schema.Array(Schema.String)),
+  }),
 );
+/** Files move in pieces, so that as text each is under the 256 KiB a call over a link may take. */
+const PIECE = 128 * 1024;
+const ASK_AGAIN = "30 seconds";
+
+/** Where in the files a piece starts. */
+export const From = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+export const Piece = Schema.Struct({ data: Schema.String, more: Schema.Boolean });
+/** Without a piece, the files aren't there. */
+export const Sent = Schema.Struct({ piece: Schema.optionalKey(Piece) });
+const decodeSent = Schema.decodeUnknownEffect(Sent);
+
+export const pieceOf = (bytes: Uint8Array, from: number): typeof Piece.Type => ({
+  data: Buffer.from(bytes.subarray(from, from + PIECE)).toString("base64"),
+  more: from + PIECE < bytes.length,
+});
+
+/** Puts pieces together again, in order and never past what files may take. */
+const gather = () => {
+  const parts: Array<Buffer> = [];
+  let size = 0;
+  return {
+    size: () => size,
+    /** All of it once `piece` was the last one. */
+    add: ({ data, more }: typeof Piece.Type) => {
+      const part = Buffer.from(data, "base64");
+      size += part.length;
+      if (size > FILES_MOST || (more && part.length === 0)) {
+        return Effect.fail(new SyncFailed({ reason: "The files are larger than any that sync." }));
+      }
+      parts.push(part);
+      return Effect.succeed(more ? undefined : Buffer.concat(parts));
+    },
+  };
+};
+
+/** Takes in what computers send in pieces: only what is wanted, one at a time from each. */
+export const receiving = (engine: Pick<Engine, "wants" | "keep">) => {
+  const under = new Map<string, { hash: string; files: ReturnType<typeof gather> }>();
+  const outOfOrder = new SyncFailed({ reason: "The files came in out of order. Send them again." });
+  return {
+    /** Forgets what `machine` was in the middle of. */
+    drop: (machine: string) => Effect.sync(() => void under.delete(machine)),
+    take: Effect.fnUntraced(function* (
+      machine: string,
+      { hash, from, piece }: { hash: string; from: number; piece: typeof Piece.Type },
+    ) {
+      const before = under.get(machine);
+      under.delete(machine);
+      if (!(yield* engine.wants(hash))) {
+        return yield* new SyncFailed({ reason: "Nothing here waits for these files." });
+      }
+      const files = from === 0 ? gather() : before?.hash === hash ? before.files : undefined;
+      if (files?.size() !== from) return yield* outOfOrder;
+      const bytes = yield* files.add(piece);
+      if (bytes === undefined) under.set(machine, { hash, files });
+      else yield* engine.keep(hash, bytes);
+    }),
+  };
+};
 
 export const sameMachine =
   "Both computers have the same identity, as when a whole Unblock home was copied. Set one of them up with a home of its own to sync them.";
 export const lowered = (name: string, level: string) =>
   `Sync stopped: ${name} allows only ${level} access now, and sync needs full access. Link the two again at full access, then turn sync on again.`;
+
+/** One that doesn't get across is asked for again later and holds up no other. */
+const alone = (hash: string) =>
+  Effect.ignore({ log: "Debug", message: `The files ${hash} didn't get across` });
 
 /** The computers sync is on with, and the exchange with each one this computer holds a link to. */
 export const make = Effect.fnUntraced(function* (engine: Engine, links: Links, self: MachineId) {
@@ -72,10 +139,27 @@ export const make = Effect.fnUntraced(function* (engine: Engine, links: Links, s
       ),
     );
 
+  const pull = Effect.fnUntraced(function* (machine: MachineId, hash: string) {
+    const gathered = gather();
+    for (;;) {
+      const input = { hash, from: gathered.size() };
+      const { piece } = yield* decodeSent(yield* call(machine, "sync.files", input));
+      if (piece === undefined) return;
+      const bytes = yield* gathered.add(piece);
+      if (bytes !== undefined) return yield* engine.keep(hash, bytes);
+    }
+  });
+  const push = Effect.fnUntraced(function* (machine: MachineId, hash: string, bytes: Uint8Array) {
+    for (let from = 0; from < bytes.length; from += PIECE) {
+      yield* call(machine, "sync.put", { hash, from, piece: pieceOf(bytes, from) });
+    }
+  });
+
   /** Follows what `machine` shares and sends what it lacks, until either can't go on. */
   const follow = Effect.fnUntraced(function* (machine: MachineId) {
     yield* linkTo(machine);
     const theirs = new Map<string, Entry.Entry>();
+    let theyWant: ReadonlyArray<string> = [];
     let connected = false;
     const wake = yield* Queue.sliding<void>(1);
     const taking = links
@@ -88,8 +172,12 @@ export const make = Effect.fnUntraced(function* (engine: Engine, links: Links, s
               theirs.clear();
               return yield* mark(machine, { state: "away" });
             }
-            const { entries } = yield* decodeItem(watched.item);
-            for (const { key, entry } of engine.readable(entries)) theirs.set(key, entry);
+            const { entries, wants } = yield* decodeItem(watched.item);
+            if (wants !== undefined) {
+              theyWant = wants;
+              return yield* Queue.offer(wake, undefined);
+            }
+            for (const { key, entry } of sound(entries)) theirs.set(key, entry);
             if (entries.length > 0) {
               yield* engine.receive(entries);
             }
@@ -109,14 +197,33 @@ export const make = Effect.fnUntraced(function* (engine: Engine, links: Links, s
           theirs.set(key, Entry.merge(theirs.get(key) ?? Entry.empty, entry));
         }
       }
+      const pushing = Effect.forEach(theyWant, (hash) =>
+        Effect.gen(function* () {
+          const bytes = yield* engine.fileOf(hash);
+          if (bytes === undefined) return;
+          yield* push(machine, hash, bytes);
+          theyWant = theyWant.filter((each) => each !== hash);
+        }).pipe(alone(hash)),
+      );
+      const wanted = [...(yield* SubscriptionRef.get(engine.wanted)).keys()];
+      yield* pushing;
+      yield* Effect.forEach(wanted, (hash) => alone(hash)(pull(machine, hash)));
     }).pipe(
       Effect.catch(() => Effect.andThen(Effect.sleep(RETRY), Queue.offer(wake, undefined))),
       Effect.forever,
     );
-    const noticing = Stream.runForEach(engine.changed, () => Queue.offer(wake, undefined));
+    const noticing = Stream.runForEach(
+      Stream.merge(engine.changed, SubscriptionRef.changes(engine.wanted)),
+      () => Queue.offer(wake, undefined),
+    );
+    // Another computer may get the files later than this one asks for them.
+    const asking = Effect.gen(function* () {
+      const wanted = yield* SubscriptionRef.get(engine.wanted);
+      if (wanted.size + theyWant.length > 0) yield* Queue.offer(wake, undefined);
+    }).pipe(Effect.delay(ASK_AGAIN), Effect.forever);
     return yield* Effect.raceFirst(
       taking,
-      Effect.all([send, noticing], { concurrency: "unbounded" }),
+      Effect.all([send, noticing, asking], { concurrency: "unbounded" }),
     );
   });
 
@@ -158,6 +265,7 @@ export const make = Effect.fnUntraced(function* (engine: Engine, links: Links, s
     mark,
     remove,
     reach: SubscriptionRef.get(reach),
+    listed: Stream.orDie(peers.watch({ changesOnly: true })),
     changed: Stream.merge(peers.watch({ changesOnly: true }), SubscriptionRef.changes(reach)),
     /** Keeps `peer` and, when this computer drives, starts over with it. */
     add: Effect.fnUntraced(function* (peer: Peer) {

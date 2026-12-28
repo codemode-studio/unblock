@@ -4,11 +4,12 @@ import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
-import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as Entry from "./entry.ts";
+import { type Files, type Kind, type Listed, SyncFailed } from "./kind.ts";
 import { Copy, type Side, type State, States } from "./model.ts";
 import {
   batchesOf,
@@ -25,47 +26,21 @@ import {
   without,
 } from "./state.ts";
 
-export class SyncFailed extends Schema.TaggedError<SyncFailed>()("SyncFailed", {
-  reason: Schema.String,
-}) {
-  override get message() {
-    return this.reason;
-  }
-}
-
 export const RETRY = "5 seconds";
 
-/** What one feature shares. Its keys are `<kind>/<id>`. */
-export interface Kind {
-  /**
-   * What this version can share, by id, with its value here. An id that is left out, as when its
-   * extension is off, is kept and passed on but never put in place or taken for removed.
-   */
-  readonly list: Effect.Effect<
-    ReadonlyMap<string, { readonly title: string; readonly value?: unknown }>,
-    SyncFailed
-  >;
-  /**
-   * Puts `value` in place only while `expected` is there. Undefined is nothing. It answers "changed"
-   * when something else is, or why the value can't be here for now.
-   */
-  readonly replace: (
-    id: string,
-    expected: unknown,
-    value: unknown,
-  ) => Effect.Effect<"saved" | "changed" | { readonly held: string }, SyncFailed>;
-}
-
-interface Shared {
+interface Shared extends Listed {
   readonly kind: Kind;
   readonly id: string;
-  readonly title: string;
-  readonly value?: unknown;
 }
+
+const partsOf = (key: string) => {
+  const slash = key.indexOf("/");
+  return [key.slice(0, slash), key.slice(slash + 1)] as const;
+};
 
 /** One computer's side: notices edits here, takes in what others send and puts it in place. */
 export const make = Effect.fnUntraced(function* (options: {
-  readonly kinds: Readonly<Record<string, Kind>>;
+  readonly kinds: Effect.Effect<Readonly<Record<string, Kind>>>;
   readonly name: Effect.Effect<string>;
   /** Tells one database file from another, so a restored or copied one gets a new copy id. */
   readonly file: string;
@@ -74,7 +49,9 @@ export const make = Effect.fnUntraced(function* (options: {
   const savedCopy = yield* Store.value("copy", Copy);
   const lock = yield* Semaphore.make(1);
   const unfinished = yield* Queue.sliding<void>(1);
-  const again = Queue.offer(unfinished, undefined);
+  const again = Effect.asVoid(Queue.offer(unfinished, undefined));
+  /** The files that entries name and aren't here, with whose they are. */
+  const wanted = yield* SubscriptionRef.make<ReadonlyMap<string, Files>>(new Map());
 
   const last = Option.getOrUndefined(yield* savedCopy.get);
   const copy = last?.file === options.file ? last.id : crypto.randomUUID();
@@ -90,24 +67,30 @@ export const make = Effect.fnUntraced(function* (options: {
     now: Clock.currentTimeMillis,
   });
 
-  const shared = Effect.map(
-    Effect.forEach(Object.entries(options.kinds), ([name, kind]) =>
-      Effect.map(kind.list, (all) =>
-        [...all].map(([id, item]) => [`${name}/${id}`, { ...item, kind, id }] as const),
-      ),
-    ),
-    (all) => new Map<string, Shared>(all.flat()),
-  );
-
   const saved = Effect.map(
     states.query(),
     (all) => new Map(all.map((state) => [state.key, state] as const)),
   );
 
+  /** Without `isOn`, only what costs nothing to read. */
+  const sharedNow = Effect.fnUntraced(function* (isOn: boolean) {
+    const keys = [...(yield* saved).keys()].map(partsOf);
+    const all = new Map<string, Shared>();
+    for (const [name, kind] of Object.entries(yield* options.kinds)) {
+      if (!isOn && kind.files !== undefined) continue;
+      const known = keys.flatMap(([of, id]) => (of === name ? [id] : []));
+      for (const [id, item] of yield* kind.list(known)) {
+        all.set(`${name}/${id}`, { ...item, kind, id });
+      }
+    }
+    return all;
+  });
+  const shared = sharedNow(true);
+
   /** Makes the value here the one in force, or says why it isn't. */
   const settle = Effect.fnUntraced(function* (state: State, item: Shared) {
     const first = Entry.winner(state.entry);
-    if (first === undefined || state.separate === true) return;
+    if (first === undefined || state.separate === true || item.held !== undefined) return;
     if (Equal.equals(first.value, state.base)) {
       const next = settled(state, first.value, copy);
       if (!Equal.equals(next, state)) yield* states.put(next);
@@ -116,15 +99,19 @@ export const make = Effect.fnUntraced(function* (options: {
     yield* states.put({ ...state, doing: first });
     const outcome = yield* item.kind
       .replace(item.id, state.base, first.value)
-      .pipe(Effect.tapError(({ reason }) => states.put({ ...state, held: reason })));
+      .pipe(
+        Effect.tapError(({ reason }) =>
+          states.put({ ...without(state, "approval"), held: reason }),
+        ),
+      );
     if (outcome === "changed") yield* again;
-    yield* states.put(
-      outcome === "saved"
-        ? placed(state, first, copy)
-        : outcome === "changed"
-          ? state
-          : { ...state, ...outcome },
-    );
+    if (outcome === "saved") yield* states.put(placed(state, first, copy));
+    else if (outcome === "changed") yield* states.put(state);
+    else {
+      const { held, approval } = outcome;
+      const waits = approval === undefined ? {} : { approval };
+      yield* states.put({ ...without(state, "approval"), held, ...waits });
+    }
   });
 
   /** Every state after seeing what is here, without saving anything. */
@@ -134,6 +121,7 @@ export const make = Effect.fnUntraced(function* (options: {
     const before = yield* saved;
     const now = new Map(before);
     for (const [key, item] of known) {
+      if (item.held !== undefined) continue;
       const seen = before.get(key) ?? fresh(key);
       const state = noticed(seen, item.value, by, joining);
       if (state !== seen) now.set(key, state);
@@ -141,23 +129,43 @@ export const make = Effect.fnUntraced(function* (options: {
     return { known, before, now };
   });
 
-  /** Notices what changed here and puts what waits in place, until something fails. */
+  /** Asks for the files that `all` need, and ends work on any others. */
+  const want = Effect.fnUntraced(function* (all: Iterable<State>) {
+    const missing = new Map<string, Files>();
+    for (const [name, { files }] of Object.entries(yield* options.kinds)) {
+      if (files === undefined) continue;
+      const values = [...all].flatMap(({ key, entry, separate }) => {
+        const [of, id] = partsOf(key);
+        return of === name && separate !== true
+          ? entry.siblings.map(({ value }) => ({ id, value }))
+          : [];
+      });
+      for (const hash of yield* files.want(values)) missing.set(hash, files);
+    }
+    yield* SubscriptionRef.set(wanted, missing);
+  });
+
+  /** Notices what changed here and puts what waits in place. What fails doesn't stop the rest. */
   const look = Effect.fnUntraced(function* (joining = false) {
     const { known, before, now } = yield* seeing(joining);
     for (const [key, state] of now) if (state !== before.get(key)) yield* states.put(state);
+    yield* want((yield* saved).values());
+    let failed: SyncFailed | undefined;
     for (const [key, item] of known) {
       const state = now.get(key);
-      if (state !== undefined) yield* settle(state, item);
+      if (state === undefined) continue;
+      yield* Effect.catchTag(settle(state, item), "SyncFailed", (error) =>
+        Effect.sync(() => (failed ??= error)),
+      );
     }
+    if (failed !== undefined) return yield* failed;
   });
   const lookLater = Effect.catchTag(look(), "SyncFailed", ({ reason }) =>
     Effect.andThen(Effect.logWarning(`Sync looks again in ${RETRY}. ${reason}`), again),
   );
 
-  const readable = (sent: ReadonlyArray<unknown>) => sound(sent, options.kinds);
-
   const take = Effect.fnUntraced(function* (sent: ReadonlyArray<unknown>, prefer?: Side) {
-    const entries = readable(sent);
+    const entries = sound(sent);
     if (entries.length < sent.length) {
       yield* Effect.logWarning(
         `Sync left out ${sent.length - entries.length} things that came in.`,
@@ -201,6 +209,7 @@ export const make = Effect.fnUntraced(function* (options: {
           readonly state?: State;
           readonly value: unknown;
           readonly replaced: ReadonlyArray<Entry.Stamp>;
+          readonly origin?: Entry.Sibling;
         }
       | string,
   ) =>
@@ -217,11 +226,17 @@ export const make = Effect.fnUntraced(function* (options: {
         if (found === undefined || typeof next === "string") {
           return yield* new SyncFailed({ reason: String(next) });
         }
-        const { state = found, value, replaced } = next;
-        const { entry } = Entry.write(state.entry, yield* author, value, replaced);
+        const { state = found, value, replaced, origin } = next;
+        const by = { ...(yield* author), ...(origin && { origin }) };
+        const { entry } = Entry.write(state.entry, by, value, replaced);
         yield* states.put({ ...state, entry });
         yield* lookLater;
       }),
+    );
+
+  const statusOf = (isOn: boolean) =>
+    Effect.map(lock.withPermit(Effect.all([sharedNow(isOn), saved])), ([known, all]) =>
+      describe([...all.values()], known, copy),
     );
 
   return {
@@ -233,11 +248,9 @@ export const make = Effect.fnUntraced(function* (options: {
     join: lock.withPermit(Effect.andThen(look(true), entries)),
     /** What `join` would answer now. */
     preview: Effect.map(lock.withPermit(seeing(true)), ({ now }) => sendable(now.values())),
-    /** Those of what another computer sent that this one can take in. */
-    readable,
     compare: (theirs: ReadonlyArray<unknown>) =>
       Effect.map(lock.withPermit(seeing(true)), ({ known, now }) =>
-        compare([...now.values()], readable(theirs), known),
+        compare([...now.values()], sound(theirs), known),
       ),
     /** The first exchange with another computer: where the two differ, `prefer`'s value wins. */
     meet: (theirs: ReadonlyArray<unknown>, prefer: Side | undefined) =>
@@ -255,6 +268,7 @@ export const make = Effect.fnUntraced(function* (options: {
             ? "The choices changed. Look at them again."
             : {
                 value: chosen.value,
+                origin: chosen,
                 replaced: shown.flatMap((each) => Entry.withValue(entry, each.value)),
               };
         },
@@ -286,32 +300,90 @@ export const make = Effect.fnUntraced(function* (options: {
           if ((seen.separate === true) === on) return;
           const isShared = seen.entry.siblings.length > 0;
           if (on) {
-            const state = isShared ? noticed(seen, item.value, yield* author) : seen;
-            return yield* states.put({ ...without(state, "held"), separate: true });
+            const state =
+              isShared && item.held === undefined ? noticed(seen, item.value, yield* author) : seen;
+            return yield* states.put({ ...without(state, "held", "approval"), separate: true });
           }
           const base = isShared && item.value !== undefined ? { base: item.value } : {};
           const state = { ...without(seen, "separate", "base"), ...base };
           yield* states.put(settled(state, item.value, copy));
         }),
       ),
+    /** Lets the files each key waits with run here, all or none, and puts them in place. */
+    approve: (approvals: ReadonlyArray<{ readonly key: string; readonly hash: string }>) =>
+      lock.withPermit(
+        Effect.gen(function* () {
+          const [kinds, all, known] = yield* Effect.all([options.kinds, saved, shared]);
+          const waiting = yield* Effect.forEach(approvals, ({ key, hash }) => {
+            const [name, id] = partsOf(key);
+            const files = kinds[name]?.files;
+            const title = known.get(key)?.title ?? key;
+            return files === undefined || all.get(key)?.approval?.hash !== hash
+              ? new SyncFailed({ reason: `${title} changed since. Look at its code again.` })
+              : Effect.succeed(files.approve(id, hash));
+          });
+          yield* Effect.all(waiting);
+          yield* lookLater;
+        }),
+      ),
+    /**
+     * What the version a key waits with would change here, or, at a choice, what `choice` changes
+     * against the one in force.
+     */
+    code: Effect.fnUntraced(function* (
+      key: string,
+      asked: { readonly hash?: string | undefined; readonly choice?: string | undefined },
+    ) {
+      const [name, id] = partsOf(key);
+      const files = (yield* options.kinds)[name]?.files;
+      const state = (yield* saved).get(key);
+      const first = state && Entry.winner(state.entry);
+      if (files === undefined || state === undefined || first === undefined) {
+        return yield* new SyncFailed({ reason: `${key} has no code to show.` });
+      }
+      if (asked.choice === undefined) {
+        if (state.approval?.hash === asked.hash) return yield* files.diff(id, first.value);
+        return yield* new SyncFailed({ reason: "It changed since. Look at it again." });
+      }
+      const other = state.entry.siblings.find((each) => Entry.idOf(each) === asked.choice);
+      return other === undefined
+        ? yield* new SyncFailed({ reason: "The choices changed. Look at them again." })
+        : yield* files.diff(id, other.value, { value: first.value });
+    }),
+    /** Ends what is under way for other computers, once there are none. */
+    rest: lock.withPermit(Effect.ignore(want([]))),
+    wanted,
+    fileOf: Effect.fnUntraced(function* (hash: string) {
+      for (const { files } of Object.values(yield* options.kinds)) {
+        const bytes = yield* files?.read(hash) ?? Effect.undefined;
+        if (bytes !== undefined) return bytes;
+      }
+      return undefined;
+    }),
+    wants: (hash: string) =>
+      Effect.map(SubscriptionRef.get(wanted), (missing) => missing.has(hash)),
+    /** Keeps files another computer sent. Those nobody waits for anymore are dropped. */
+    keep: Effect.fnUntraced(function* (hash: string, bytes: Uint8Array) {
+      yield* (yield* SubscriptionRef.get(wanted)).get(hash)?.write(hash, bytes) ?? Effect.void;
+    }),
     /** Waits for a look under way, which works on this computer's files alone. */
-    status: Effect.map(lock.withPermit(Effect.all([shared, saved])), ([known, all]) =>
-      describe([...all.values()], known, copy),
-    ),
+    status: statusOf(true),
+    /** Without what only matters while a computer syncs. */
+    statusAtRest: statusOf(false),
     entries: lock.withPermit(entries),
     changed: states.watch({ changesOnly: true }),
     /** Every entry in batches, at least one, then each entry that changes. */
     sent: Stream.suspend(() => {
       const known = new Map<string, Entry.Entry>();
       return states.watch().pipe(
-        Stream.map(({ sequence, item }) => {
+        Stream.map(({ item }) => {
           const all =
             item._tag === "Snapshot" ? item.documents : item._tag === "Put" ? [item.document] : [];
           const moved = all.filter(({ key, entry }) => !Equal.equals(known.get(key), entry));
           for (const { key, entry } of moved) known.set(key, entry);
           const batches = batchesOf(sendable(moved));
           const first = item._tag === "Snapshot" && batches.length === 0;
-          return (first ? [[]] : batches).map((batch) => ({ sequence, entries: batch }));
+          return (first ? [[]] : batches).map((batch) => ({ entries: batch }));
         }),
         Stream.flattenIterable,
       );

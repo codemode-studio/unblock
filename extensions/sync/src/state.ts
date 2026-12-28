@@ -3,10 +3,11 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as Entry from "./entry.ts";
-import { Keyed, type State } from "./model.ts";
+import type { Listed } from "./kind.ts";
+import { Keyed, KINDS, type State, type Status } from "./model.ts";
 
 type Change = State["changes"][number];
-type Known = ReadonlyMap<string, { readonly title: string }>;
+type Known = ReadonlyMap<string, Listed>;
 
 const CHANGES_PER_KEY = 20;
 const CHANGES_LISTED = 200;
@@ -42,7 +43,7 @@ const replaceable = (entry: Entry.Entry, value: unknown, copy: string) =>
 
 /** `state` once the value in force is known to be here. */
 export const settled = (state: State, value: unknown, copy: string): State => ({
-  ...without(state, "held"),
+  ...without(state, "held", "approval"),
   on: replaceable(state.entry, value, copy),
 });
 
@@ -90,17 +91,14 @@ const LATEST = 8.64e15;
 const isStamp = ([by, at]: readonly [string, number]) => COPY.test(by) && at >= 1 && at <= LATEST;
 
 /** Those of `sent` that an engine like this one could have made. */
-export const sound = (
-  sent: ReadonlyArray<unknown>,
-  kinds: Readonly<Record<string, unknown>>,
-): ReadonlyArray<Keyed> =>
+export const sound = (sent: ReadonlyArray<unknown>): ReadonlyArray<Keyed> =>
   sent.flatMap((each) => {
     const keyed = Option.getOrUndefined(decodeKeyed(each));
     if (keyed === undefined) return [];
     const { context, siblings } = keyed.entry;
     const isSound =
       keyed.key.length <= KEY_MOST &&
-      Object.hasOwn(kinds, KEY.exec(keyed.key)?.[1] ?? "") &&
+      KINDS.has(KEY.exec(keyed.key)?.[1] ?? "") &&
       Object.entries(context).every(isStamp) &&
       siblings.length > 0 &&
       siblings.every(
@@ -160,8 +158,9 @@ export const compare = (ours: ReadonlyArray<State>, theirs: ReadonlyArray<Keyed>
     there: countOf(theirs),
     differing: ours.flatMap((state) => {
       const entry = there.get(state.key);
-      if (entry === undefined || state.separate === true || !known.has(state.key)) return [];
-      if (!Entry.differ(state.entry, entry)) return [];
+      const listed = known.get(state.key);
+      if (entry === undefined || state.separate === true || listed === undefined) return [];
+      if (listed.held !== undefined || !Entry.differ(state.entry, entry)) return [];
       const [here, value] = [state.entry, entry].map((each) => Entry.winner(each)?.value);
       return [
         {
@@ -201,10 +200,24 @@ export const describe = (all: ReadonlyArray<State>, known: Known, copy: string) 
       .toSorted((a, b) => Number(b.inForce) - Number(a.inForce));
     return [{ ...rowOf(state, known), choices }];
   }),
-  held: all.flatMap((state) => {
-    const reason = fits(state) ? state.held : "It is too large to send.";
-    return reason === undefined ? [] : [{ ...rowOf(state, known), reason }];
-  }),
+  held: [
+    ...all.flatMap((state): Status["held"] => {
+      const listed = known.get(state.key)?.held;
+      const reason = fits(state) ? (listed ?? state.held) : "It is too large to send.";
+      const first = Entry.winner(state.entry);
+      if (reason === undefined || state.separate === true) return [];
+      const approval =
+        listed === undefined && state.approval !== undefined && first !== undefined
+          ? { approval: { ...state.approval, from: first.from, at: first.at } }
+          : {};
+      return [{ ...rowOf(state, known), reason, ...approval }];
+    }),
+    ...[...known].flatMap(([key, { title, held }]): Status["held"] =>
+      held === undefined || all.some((state) => state.key === key)
+        ? []
+        : [{ key, title, reason: held }],
+    ),
+  ],
   separate: all.filter((state) => state.separate).map((state) => rowOf(state, known)),
   changes: all
     .flatMap((state) =>

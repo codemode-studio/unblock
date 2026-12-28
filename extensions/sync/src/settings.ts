@@ -3,7 +3,7 @@ import type { Setting } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 
-import { type Kind, SyncFailed } from "./engine.ts";
+import { type Kind, SyncFailed } from "./kind.ts";
 
 const failed = (error: { readonly message: string }) => new SyncFailed({ reason: error.message });
 
@@ -24,19 +24,20 @@ export const make = (
   layers: ReadonlyArray<SettingLayer>,
   agents: Effect.Effect<ReadonlyArray<string>>,
 ): Kind => ({
-  list: settings.layered.pipe(
-    Effect.map(
-      (all) =>
-        new Map(
-          all.flatMap(({ layer, state: { id, title, value, sync, issue, layer: from } }) =>
-            sync === true && issue === undefined && layers.includes(layer)
-              ? [[`${layer}/${id}`, from === "default" ? { title } : { title, value }] as const]
-              : [],
+  list: () =>
+    settings.layered.pipe(
+      Effect.map(
+        (all) =>
+          new Map(
+            all.flatMap(({ layer, state: { id, title, value, sync, issue, layer: from } }) =>
+              sync === true && issue === undefined && layers.includes(layer)
+                ? [[`${layer}/${id}`, from === "default" ? { title } : { title, value }] as const]
+                : [],
+            ),
           ),
-        ),
+      ),
+      Effect.mapError(failed),
     ),
-    Effect.mapError(failed),
-  ),
   replace: (id, expected, value) =>
     Effect.gen(function* () {
       const layer = id.startsWith("space/") ? "space" : "user";

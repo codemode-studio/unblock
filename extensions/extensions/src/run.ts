@@ -6,19 +6,20 @@ import * as Stream from "effect/Stream";
 
 export const firstLine = (text: string) => text.trim().split("\n")[0] ?? "";
 
-const text = <E>(output: Stream.Stream<Uint8Array, E>) =>
-  output.pipe(Stream.decodeText(), Stream.mkString);
+const bytes = <E>(output: Stream.Stream<Uint8Array, E>) =>
+  Effect.map(Stream.runCollect(output), (chunks) => Buffer.concat(chunks));
 
 /**
  * Runs a program to its end and collects what it printed. Given `env`, the
- * program gets that environment and nothing of the kernel's.
+ * program gets that environment and nothing of the kernel's. `input` is what it reads.
  */
-export const run = (
+export const runBytes = (
   command: string,
   args: ReadonlyArray<string>,
   options: {
     readonly cwd: string;
     readonly env?: Readonly<Record<string, string>>;
+    readonly input?: string;
   },
 ) =>
   Effect.gen(function* () {
@@ -28,15 +29,18 @@ export const run = (
         cwd: options.cwd,
         env: options.env,
         extendEnv: options.env === undefined,
-        stdin: "ignore",
+        stdin:
+          options.input === undefined
+            ? "ignore"
+            : Stream.make(new TextEncoder().encode(options.input)),
         forceKillAfter: "1 second",
       }),
     );
     const [stdout, stderr, exitCode] = yield* Effect.all(
-      [text(handle.stdout), text(handle.stderr), handle.exitCode],
+      [bytes(handle.stdout), bytes(handle.stderr), handle.exitCode],
       { concurrency: "unbounded" },
     );
-    return { stdout, stderr, exitCode: Number(exitCode) };
+    return { stdout, stderr: stderr.toString(), exitCode: Number(exitCode) };
   }).pipe(
     Effect.scoped,
     Effect.mapError(
@@ -44,3 +48,9 @@ export const run = (
         new Command.Failure({ reason: `Could not run ${command}: ${firstLine(String(error))}` }),
     ),
   );
+
+export const run = (...args: Parameters<typeof runBytes>) =>
+  Effect.map(runBytes(...args), ({ stdout, ...ended }) => ({
+    ...ended,
+    stdout: stdout.toString(),
+  }));

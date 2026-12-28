@@ -1,99 +1,34 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import * as KernelClient from "@unblock/client";
-import type { Caller } from "@unblock/contracts/caller";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import * as Stream from "effect/Stream";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import type { Preview, Status } from "../../../extensions/sync/src/model.ts";
 import { userSettingsLockPath, withExclusiveFileLock } from "../src/space-lock.ts";
-import { invoke, invokeAs, type ScriptedKernel, start, why } from "./scripted-kernel.ts";
-import { steadyPort } from "./steady-port.ts";
+import { invoke, invokeAs, type ScriptedKernel, why } from "./scripted-kernel.ts";
+import {
+  arrived,
+  computer,
+  follow,
+  isOn,
+  link,
+  set,
+  SLOW,
+  status,
+  synced,
+  until,
+} from "./sync-kernels.ts";
 
-const SLOW = { timeout: 120_000 };
 const THEME = "settings/user/themes.selected";
 const RULES = "settings/user/shortcuts.rules";
 const SORT = "settings/user/threads.projectOrder";
 
-const starting: Array<Promise<ScriptedKernel>> = [];
-/** Also closes a kernel that was still starting when its test failed, and one that won't stop. */
-afterEach(async () => {
-  await Promise.allSettled(
-    starting.splice(0).map(async (kernel) => {
-      const { stop, kill } = await kernel;
-      const late = setTimeout(kill, 5_000);
-      await stop();
-      clearTimeout(late);
-    }),
-  );
-}, 60_000);
-
 const theme = (dark: string) => ({ light: "themes.dawn", dark });
-
-const set = (kernel: ScriptedKernel, id: string, value: unknown) =>
-  kernel.run(invoke("settings.set", { id, value }));
 
 const saved = (kernel: ScriptedKernel): Record<string, unknown> => {
   const file = NodePath.join(kernel.home, "settings.json");
   return JSON.parse(NodeFS.readFileSync(file, "utf8"));
-};
-
-/** A kernel on a home of its own, listening on this computer only. */
-const computer = async (name: string) => {
-  const kernel = await starting[starting.push(start(`sync-${name}-`)) - 1]!;
-  await set(kernel, "machines.name", name);
-  const port = await steadyPort(19_000);
-  await set(kernel, "machines.listen", { enabled: true, host: "127.0.0.1", port });
-  return kernel;
-};
-
-const link = async (from: ScriptedKernel, to: ScriptedKernel, name: string, level: string) => {
-  const pairing = await to.run(invoke<{ link: string }>("machines.pair", { kind: "link", level }));
-  await from.run(invoke("machines.link", { link: pairing.link, name }));
-};
-
-const status = (kernel: ScriptedKernel) => kernel.run(invoke<Status>("sync.status", {}));
-
-const follow = (caller?: Caller) =>
-  Effect.flatMap(KernelClient.KernelClient, (client) =>
-    Stream.runHead(
-      client["stream.subscribe"]({ id: "sync.changes", input: {}, ...(caller && { caller }) }),
-    ),
-  );
-
-/** The first status of `kernel`, now or later, that `holds` accepts. */
-const until = (kernel: ScriptedKernel, holds: (status: Status) => boolean) =>
-  kernel.run(
-    Effect.gen(function* () {
-      const client = yield* KernelClient.KernelClient;
-      const found = yield* client["stream.subscribe"]({ id: "sync.changes", input: {} }).pipe(
-        Stream.map(({ item }) => item as Status),
-        Stream.filter(holds),
-        Stream.runHead,
-      );
-      return Option.getOrThrow(found);
-    }),
-  );
-
-const arrived = (id: string, value: unknown) => (now: Status) =>
-  now.changes.some(
-    (change) =>
-      change.key === id &&
-      change.undoable &&
-      JSON.stringify(change.after) === JSON.stringify(value),
-  );
-const isOn = (now: Status) => now.machines[0]?.state === "on";
-
-/** A PC that holds a full-access link to a Mac, with sync on. */
-const synced = async () => {
-  const [pc, mac] = await Promise.all([computer("pc"), computer("mac")]);
-  await link(pc, mac, "mac", "full-access");
-  await pc.run(invoke("sync.enable", { machine: "mac" }));
-  await Promise.all([until(pc, isOn), until(mac, isOn)]);
-  return { pc, mac };
 };
 
 const inConflict = (now: Status) => now.choices.length === 1;

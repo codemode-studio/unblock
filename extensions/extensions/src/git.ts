@@ -4,10 +4,14 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { firstLine, run } from "./run.ts";
+import type { File } from "./bundle.ts";
+import { firstLine, run, runBytes } from "./run.ts";
 
 const NAME = "Unblock";
 const EMAIL = "unblock@localhost";
+
+/** Git's name for a tree without files, the same in every repository. */
+const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 const CONFIG = [
   "-c",
@@ -246,8 +250,11 @@ export const makeRepository = Effect.fnUntraced(function* (directory: string) {
     ),
   );
 
-  /** Makes the folder a repository the first time, with what it holds as the starting point. */
-  const ensure = Effect.gen(function* () {
+  /**
+   * Makes the folder a repository the first time, with what it holds as the starting point, or
+   * with nothing when nobody here asked to record it.
+   */
+  const ensure = Effect.fnUntraced(function* (withFolders = true) {
     if (yield* exists) return;
     const init = yield* run("git", [...CONFIG, "init", "--quiet", "--end-of-options", directory], {
       cwd: directory,
@@ -258,7 +265,7 @@ export const makeRepository = Effect.fnUntraced(function* (directory: string) {
     yield* git(["symbolic-ref", "HEAD", "refs/heads/main"]);
     const ignore = path.join(directory, ".gitignore");
     if (!(yield* fs.exists(ignore))) yield* fs.writeFileString(ignore, "node_modules/\n");
-    yield* git(["add", "--all"]);
+    yield* git(["add", "--all", ...(withFolders ? [] : ["--", ".gitignore"])]);
     yield* git(["commit", "--quiet", "--allow-empty", "-m", "Start recording changes"]);
   });
 
@@ -300,6 +307,94 @@ export const makeRepository = Effect.fnUntraced(function* (directory: string) {
   const treeOf = (folder: string, commit = "HEAD") =>
     Effect.map(git(["rev-parse", "--verify", `${commit}:${folder}`]), (tree) => tree.trim());
 
+  /** The tree recorded for each folder, by name. Nothing is recorded before the repository exists. */
+  const treesAt = Effect.fnUntraced(function* (commit: string) {
+    if (!(yield* exists)) return new Map<string, string>();
+    const listed = yield* git(["ls-tree", "-d", "-z", commit]);
+    return new Map(
+      listed.split("\0").flatMap((line) => {
+        const [, tree, name] = /^\d+ tree (\w+)\t(.+)$/s.exec(line) ?? [];
+        return tree === undefined || name === undefined ? [] : [[name, tree] as const];
+      }),
+    );
+  });
+
+  const trees = treesAt("HEAD");
+  let atStart: ReadonlyMap<string, string> | undefined;
+  /** The trees of what was there when recording started. */
+  const start = Effect.gen(function* () {
+    if (atStart !== undefined || !(yield* exists)) return atStart ?? new Map<string, string>();
+    const first = yield* git(["rev-list", "--max-parents=0", "HEAD"]);
+    return (atStart = yield* treesAt(first.trim().split("\n")[0] ?? "HEAD"));
+  });
+  /** Records `folder` as it already is, for one that was only there when recording started. */
+  const recordAsIs = Effect.fnUntraced(function* (folder: string, message: string) {
+    if (!(yield* isClean(folder))) return undefined;
+    yield* git(["commit", "--quiet", "--allow-empty", "-m", message]);
+    return (yield* git(["rev-parse", "HEAD"])).trim();
+  });
+
+  /** The files of a recorded tree as they are stored, or what it holds that isn't a file. */
+  const filesOf = Effect.fnUntraced(function* (tree: string) {
+    const listed = (yield* git(["ls-tree", "-r", "-z", tree])).split("\0").flatMap((line) => {
+      const [, mode, blob, name] = /^(\d+) \w+ (\w+)\t(.+)$/s.exec(line) ?? [];
+      return mode === undefined || blob === undefined || name === undefined
+        ? []
+        : [{ mode, blob, name }];
+    });
+    const odd = listed.find(({ mode }) => !mode.startsWith("100"));
+    if (odd !== undefined) return odd.name;
+    const read = yield* runBytes(
+      "git",
+      ["--git-dir", gitDirectory, ...CONFIG, "cat-file", "--batch"],
+      {
+        cwd: directory,
+        env: environment,
+        input: listed.map(({ blob }) => `${blob}\n`).join(""),
+      },
+    );
+    if (read.exitCode !== 0) return yield* failed("git cat-file failed", { ...read, stdout: "" });
+    let at = 0;
+    return listed.map(({ mode, name }): File => {
+      const from = read.stdout.indexOf("\n", at) + 1;
+      const size = Number(read.stdout.toString("latin1", at, from).split(" ")[2]);
+      at = from + size + 1;
+      const isProgram = mode === "100755";
+      return { path: name, isProgram, bytes: read.stdout.subarray(from, from + size) };
+    });
+  });
+
+  /** The tree the files under `folder` would be recorded as. */
+  const treeIn = Effect.fnUntraced(function* (folder: string) {
+    const index = path.join(gitDirectory, "un-tree-index");
+    const inFolder = (...args: ReadonlyArray<string>) =>
+      Effect.flatMap(
+        run("git", ["--git-dir", gitDirectory, "--work-tree", folder, ...CONFIG, ...args], {
+          cwd: folder,
+          env: { ...environment, GIT_INDEX_FILE: index },
+        }),
+        (output) =>
+          output.exitCode === 0
+            ? Effect.succeed(output.stdout.trim())
+            : Effect.fail(failed(`git ${args[0]} failed`, output)),
+      );
+    yield* inFolder("read-tree", "--empty");
+    yield* inFolder("add", "--all", "--force", "--", ".");
+    return yield* inFolder("write-tree");
+  });
+
+  const compare = (before: string | undefined, after: string | undefined) =>
+    git(["diff", "--no-color", before ?? EMPTY_TREE, after ?? EMPTY_TREE]);
+
+  /** What `folder` holds that isn't recorded, ignored files included, since those would be lost. */
+  const unrecorded = (folder: string) =>
+    Effect.map(git(["status", "--porcelain", "-z", "--ignored", "--", folder]), (status) =>
+      status
+        .split("\0")
+        .map((line) => line.slice(3))
+        .find((file) => file !== "" && !file.endsWith("node_modules/")),
+    );
+
   const isClean = (folder: string) =>
     Effect.map(git(["status", "--porcelain", "--", folder]), (status) => status.trim() === "");
 
@@ -314,7 +409,7 @@ export const makeRepository = Effect.fnUntraced(function* (directory: string) {
           })
         : failed("git revert failed", reverted);
     }
-    yield* git(["commit", "--quiet", "-m", message]);
+    yield* git(["commit", "--quiet", "--allow-empty", "-m", message]);
   });
 
   /**
@@ -344,6 +439,13 @@ export const makeRepository = Effect.fnUntraced(function* (directory: string) {
     lineCounts,
     tracks,
     treeOf,
+    trees,
+    start,
+    recordAsIs,
+    filesOf,
+    treeIn,
+    compare,
+    unrecorded,
     isClean,
     revert,
     diff,

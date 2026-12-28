@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Stream from "effect/Stream";
 
-import type { Kind } from "../src/engine.ts";
+import type { Kind } from "../src/kind.ts";
 
 type Step = <A>(run: () => A) => Effect.Effect<A>;
 
@@ -35,7 +35,7 @@ export const kind = (
   settings: Map<string, unknown>,
   step: Step = Effect.sync,
 ): Kind => ({
-  list: step(() => new Map(ids().map((id) => [id, { title: id, value: settings.get(id) }]))),
+  list: () => step(() => new Map(ids().map((id) => [id, { title: id, value: settings.get(id) }]))),
   replace: (id, expected, value) =>
     step(() => {
       if (!Equal.equals(settings.get(id), expected)) return "changed";

@@ -8,8 +8,14 @@
  * their own computer, and the others must stay. Once everyone has talked, exactly the tokens nobody replaced
  * must be left.
  *
+ * One key is an extension, put in place by the real steps over a pretend folder. Its files travel
+ * apart from its entry, it waits for a person's approval, may not start and is turned off for
+ * crashing. The same files can also run as something else, or be here while they are off. Files
+ * that nobody here turned on or approved, as what they run, must never run.
+ *
  * Run it with `vp run tear`; it needs Bun on PATH.
  */
+import { ExtensionId } from "@unblock/contracts/extension";
 import { Store } from "@unblock/sdk";
 import { EffectHostScheduler } from "@anomaly/tear/host/effect";
 import { assert, type Choice, g, generated, host, test } from "@anomaly/tear/mbt";
@@ -21,13 +27,27 @@ import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import {
+  approvalOf,
+  place,
+  recordingAllows,
+  recover,
+  runsMore,
+  standing,
+} from "../../extensions/src/placing.ts";
+import { empty, ground, type Place } from "../../extensions/test/ground.ts";
 import * as Engine from "../src/engine.ts";
 import * as Entry from "../src/entry.ts";
+import type { Kind } from "../src/kind.ts";
 import type { Keyed, State } from "../src/model.ts";
 import { kind, storage } from "./memory.ts";
 
 const IDS = ["theme", "rules"];
+const COST = "extensions/cost";
+const KEYS = [...IDS.map((id) => `settings/${id}`), COST];
+const ID = Schema.decodeSync(ExtensionId)("cost");
 const DAY = 86_400_000;
 const EVERYONE = 100;
 
@@ -52,7 +72,15 @@ const OPS = [
   ["separate", 1],
   ["share", 1],
   ["turn", 1],
-  ["crash", 2],
+  ["change", 4],
+  ["flip", 2],
+  ["take", 1],
+  ["approve", 3],
+  ["fetch", 2],
+  ["spoil", 1],
+  ["stop", 1],
+  ["lose", 1],
+  ["crash", 4],
   ["backup", 1],
   ["settle", 1],
 ] as const;
@@ -67,6 +95,15 @@ interface Computer {
   readonly choosing: Map<string, boolean>;
   /** Keys a crash left half done. */
   readonly left: Set<string>;
+  /** The extension here, the files that arrived, and the approvals it goes by. */
+  readonly cost: Place;
+  readonly files: Set<string>;
+  readonly allowed: Set<string>;
+  /** What a person here really turned on or approved, with what it runs as. */
+  readonly trusted: Set<string>;
+  /** Files that don't start here for now. */
+  readonly spoiled: Set<string>;
+  repository: Semaphore.Semaphore;
   db: Map<string, unknown>;
   copies: number;
   engine: Deferred.Deferred<Engine.Engine>;
@@ -78,7 +115,21 @@ interface Computer {
   restored: boolean;
 }
 
-const tokenOf = (value: unknown) => (typeof value === "string" ? value : undefined);
+/** `files` is new with each write, for the oracle. What would be hashed and run is `code`. */
+interface Version {
+  readonly files: string;
+  readonly code: string;
+  readonly as: string;
+  readonly on: boolean;
+}
+const treeOf = ({ files, code, as }: Omit<Version, "on">) => [files, code, as].join(" ");
+const versionIn = (tree: string) => {
+  const [files = "", code = "", as = ""] = tree.split(" ");
+  return { files, code, as };
+};
+const isVersion = (value: unknown): value is Version => typeof value === "object" && value !== null;
+const tokenOf = (value: unknown) =>
+  isVersion(value) ? value.files : typeof value === "string" ? value : undefined;
 const by = (token: string) => token.slice(token.indexOf("@") + 1);
 
 const step = <A>(run: () => A) => Effect.andThen(Effect.yieldNow, Effect.sync(run));
@@ -112,6 +163,12 @@ class World {
       running: new Set(),
       choosing: new Map(),
       left: new Set(),
+      cost: empty(),
+      files: new Set(),
+      allowed: new Set(),
+      trusted: new Set(),
+      spoiled: new Set(),
+      repository: Semaphore.makeUnsafe(1),
       db: new Map(),
       copies: 0,
       engine: Deferred.makeUnsafe(),
@@ -165,8 +222,8 @@ class World {
 
   /** Notes what a person sees here now that nothing is under way. */
   shows(at: Computer) {
-    for (const id of IDS) {
-      const state = this.state(at, `settings/${id}`);
+    for (const key of KEYS) {
+      const state = this.state(at, key);
       if (state === undefined || state.doing !== undefined) continue;
       const { siblings } = state.entry;
       if (!Equal.equals(Entry.winner(state.entry)?.value, state.base)) continue;
@@ -210,7 +267,10 @@ class World {
 
   boot(at: Computer) {
     return Engine.make({
-      kinds: { settings: kind(() => IDS.filter((id) => !at.off.has(id)), at.settings, step) },
+      kinds: Effect.succeed({
+        settings: kind(() => IDS.filter((id) => !at.off.has(id)), at.settings, step),
+        extensions: this.extensions(at),
+      }),
       name: Effect.succeed(at.name),
       file: `${at.name} ${at.copies}`,
     }).pipe(
@@ -226,32 +286,220 @@ class World {
     );
   }
 
+  starts(at: Computer, tree: string) {
+    const { code, as } = versionIn(tree);
+    if (!at.trusted.has(`${code} ${as}`)) {
+      this.problems.push(`${at.name} ran ${tree}, which nobody there let run`);
+    }
+    return at.spoiled.has(code) ? "It doesn't start." : undefined;
+  }
+
+  steps(at: Computer) {
+    return ground(at.cost, step, (tree) => this.starts(at, tree));
+  }
+
+  /** With the repository to itself, once what a crash left is settled, as the extension does. */
+  repositoryFor<A, E>(at: Computer, effect: Effect.Effect<A, E>) {
+    return Effect.suspend(() =>
+      at.cost.placing === undefined ? Effect.void : recover(this.steps(at), at.cost.placing),
+    ).pipe(Effect.orDie, Effect.andThen(effect), at.repository.withPermit);
+  }
+
+  extensions(at: Computer): Kind {
+    const { cost } = at;
+    const value = () => {
+      const stands = standing({
+        recorded: cost.head !== undefined,
+        folder: cost.folder !== undefined,
+        loaded: true,
+        placing: cost.placing !== undefined,
+      });
+      if (stands === "unclear" || stands === "unrecorded") return undefined;
+      return stands === "none"
+        ? { title: "cost" }
+        : { title: "cost", value: this.valueAt(at, COST) };
+    };
+    const list = step(() => {
+      const now = value();
+      return new Map(now === undefined ? [] : [["cost", now]]);
+    });
+    const put = Effect.fnUntraced({ self: this }, function* (expected: unknown, wanted: unknown) {
+      const now = value();
+      if (now === undefined || !Equal.equals(now.value, expected)) return "changed";
+      const was = {
+        on: isVersion(expected) && expected.on,
+        crashed: cost.crashed !== undefined,
+        ...(cost.head === undefined ? {} : { tree: cost.head }),
+      };
+      const placing = { extension: ID, title: "cost", was };
+      if (!isVersion(wanted)) {
+        yield* place(this.steps(at), { ...placing, on: false });
+        return "saved";
+      }
+      const { code, as, on } = wanted;
+      const tree = treeOf(wanted);
+      const approval = approvalOf(code, as);
+      const isAllowed = at.allowed.has(approval);
+      if (isVersion(expected) && expected.code === code && expected.as === as) {
+        if (cost.crashed === undefined && runsMore(expected, wanted, true) && !isAllowed) {
+          return { held: "Needs approval.", approval: { hash: approval } };
+        }
+        const problem = yield* step(() => {
+          const runs = on && cost.crashed === undefined;
+          const why = runs && !cost.on ? this.starts(at, tree) : undefined;
+          if (why !== undefined) return why;
+          cost.head = cost.folder = tree;
+          if (cost.crashed !== undefined) cost.crashed = { on };
+          else cost.on = on;
+          cost.running = runs ? tree : undefined;
+          return undefined;
+        });
+        return problem === undefined ? "saved" : { held: problem };
+      }
+      if (!at.files.has(code)) return { held: "Waiting for its files." };
+      if (!isAllowed) return { held: "Needs approval.", approval: { hash: approval } };
+      yield* step(() => (cost.staged = tree));
+      const problem = yield* place(this.steps(at), { ...placing, tree, on });
+      if (problem !== undefined) return { held: problem };
+      return "saved";
+    });
+    return {
+      list: () => list,
+      replace: (_, expected, wanted) => Effect.orDie(this.repositoryFor(at, put(expected, wanted))),
+      files: {
+        want: (values) =>
+          step(() =>
+            values.flatMap(({ value: each }) =>
+              isVersion(each) && !at.files.has(each.code) ? [each.code] : [],
+            ),
+          ),
+        read: (hash) =>
+          step(() => (at.files.has(hash) ? new TextEncoder().encode(hash) : undefined)),
+        write: (hash) => step(() => void at.files.add(hash)),
+        approve: (_, hash) => step(() => void at.allowed.add(hash)),
+        diff: () => Effect.succeed(""),
+      },
+    };
+  }
+
+  /** Brings the files `to` still misses, whichever `from` has. */
+  fetch(from: Computer, to: Computer) {
+    return Effect.gen({ self: this }, function* () {
+      const wanted = yield* this.on(to, (engine) => SubscriptionRef.get(engine.wanted));
+      for (const hash of wanted?.keys() ?? []) {
+        const bytes = yield* this.on(from, (engine) => engine.fileOf(hash));
+        if (bytes !== undefined) yield* this.on(to, (engine) => engine.keep(hash, bytes));
+      }
+      yield* this.on(to, (engine) => engine.look);
+    });
+  }
+
+  /** Waits until the extension here is on its way in, if it is, and `steps` more. */
+  placing({ cost }: Computer, steps: number) {
+    return Effect.gen(function* () {
+      for (let most = 300; most > 0 && cost.placing === undefined; most--) yield* Effect.yieldNow;
+      for (let more = 0; more < steps; more++) yield* Effect.yieldNow;
+    });
+  }
+
+  /** A person puts a folder that got lost back. */
+  find(at: Computer) {
+    const { cost } = at;
+    return this.repositoryFor(
+      at,
+      Effect.sync(() => {
+        cost.folder ??= cost.head;
+        if (cost.on && cost.crashed === undefined) cost.running = cost.folder;
+      }),
+    );
+  }
+
+  /** A person lets everything that waits here run. */
+  approve(at: Computer) {
+    return this.on(at, (engine) =>
+      Effect.gen({ self: this }, function* () {
+        const { held } = yield* engine.status;
+        const shown = held.flatMap(({ key, approval }) => {
+          const value = Entry.winner(this.state(at, key)?.entry ?? Entry.empty)?.value;
+          if (approval === undefined || !isVersion(value)) return [];
+          const { code, as } = value;
+          if (approval.hash === approvalOf(code, as)) at.trusted.add(`${code} ${as}`);
+          return [{ key, hash: approval.hash }];
+        });
+        yield* engine.approve(shown);
+      }),
+    );
+  }
+
+  /**
+   * A person records another version of the extension here, or removes it. `how` makes it new code,
+   * the code that is here as something else, or the version here turned on or off.
+   */
+  change(at: Computer, on: boolean, how: "new" | "other" | "flip" | "remove") {
+    const { cost } = at;
+    return this.repositoryFor(
+      at,
+      Effect.sync(() => {
+        const last = cost.head === undefined ? undefined : versionIn(cost.head);
+        if (how === "flip" && (last === undefined || cost.crashed !== undefined)) return;
+        const files = this.edit(at, COST, how === "remove");
+        if (files === undefined) return;
+        const isOn = how === "flip" ? !cost.on : on && how !== "remove";
+        const { code, as } =
+          last === undefined || how === "new" ? { code: `of-${files}`, as: "own" } : last;
+        const other = as === "own" ? "git" : "own";
+        const version = { files, code, as: how === "other" ? other : as };
+        const tree = how === "remove" ? undefined : treeOf(version);
+        cost.crashed = undefined;
+        cost.head = cost.folder = tree;
+        cost.on = isOn;
+        cost.running = isOn ? tree : undefined;
+        if (tree === undefined) return;
+        at.files.add(code);
+        if (isOn) at.trusted.add(`${code} ${version.as}`);
+        if (recordingAllows(true, isOn)) at.allowed.add(approvalOf(code, version.as));
+      }),
+    );
+  }
+
   crash(at: Computer, db: Map<string, unknown>) {
     return Effect.gen({ self: this }, function* () {
       const { running } = at;
       at.engine = Deferred.makeUnsafe();
       yield* Fiber.interruptAll([...running]);
-      for (const id of IDS) {
-        const state = this.state(at, `settings/${id}`);
+      at.repository = Semaphore.makeUnsafe(1);
+      for (const key of KEYS) {
+        const state = this.state(at, key);
         if (state?.doing === undefined) continue;
-        at.left.add(id);
-        const value = at.settings.get(id);
-        if (value !== state.base && value !== state.doing.value) this.loose.add(state.key);
+        at.left.add(key);
+        const value = this.valueAt(at, key);
+        if (!Equal.equals(value, state.base) && !Equal.equals(value, state.doing.value)) {
+          this.loose.add(state.key);
+        }
       }
       at.db = db;
       yield* this.boot(at);
+      yield* this.on(at, (engine) => engine.look);
+      yield* this.repositoryFor(at, Effect.void);
     });
   }
 
-  edit(at: Computer, id: string, removes: boolean) {
-    const key = `settings/${id}`;
-    if (at.off.has(id) || at.picking !== undefined) return;
+  valueAt({ cost, settings }: Computer, key: string) {
+    if (key !== COST) return settings.get(key.slice("settings/".length));
+    return cost.head === undefined
+      ? undefined
+      : { ...versionIn(cost.head), on: cost.crashed?.on ?? cost.on };
+  }
+
+  /** Books the token a person writes over what is here, for `save` to put there. */
+  edit(at: Computer, key: string, removes: boolean) {
+    if (at.off.has(key.slice(key.indexOf("/") + 1)) || at.picking !== undefined) return undefined;
     const state = this.state(at, key);
-    if (state?.doing !== undefined && at.left.has(id)) this.loose.add(key);
+    if (state?.doing !== undefined && at.left.has(key)) this.loose.add(key);
     const token = `t${this.count++}@${at.name}`;
     if (state?.separate === true) this.apart.set(token, at.name);
     else {
-      const seen = tokenOf(at.settings.get(id));
+      const seen = tokenOf(this.valueAt(at, key));
       const booked = seen === undefined ? undefined : this.tokens.get(seen);
       const choosing = at.choosing.get(key);
       if (choosing === false || booked?.writes === 0) this.replaced(seen);
@@ -264,6 +512,12 @@ class World {
       }
       if (!removes) this.tokens.set(token, { key, live: true, writes: 0 });
     }
+    return token;
+  }
+
+  set(at: Computer, id: string, removes: boolean) {
+    const token = this.edit(at, `settings/${id}`, removes);
+    if (token === undefined) return;
     if (removes) at.settings.delete(id);
     else at.settings.set(id, token);
   }
@@ -287,11 +541,10 @@ class World {
     });
   }
 
-  separate(at: Computer, id: string, on: boolean) {
-    const key = `settings/${id}`;
+  separate(at: Computer, key: string, on: boolean) {
     return Effect.gen({ self: this }, function* () {
       yield* this.pick(at, (engine) => engine.separate(key, on));
-      const token = tokenOf(at.settings.get(id));
+      const token = tokenOf(this.valueAt(at, key));
       const state = this.state(at, key);
       if (token === undefined || (state?.separate === true) !== on) return;
       if (on && this.tokens.get(token)?.writes === 0) {
@@ -313,7 +566,7 @@ class World {
       case "edit":
       case "remove":
         return Effect.andThen(
-          Effect.map(meanwhile, () => this.edit(at, id, op === "remove")),
+          Effect.map(meanwhile, () => this.set(at, id, op === "remove")),
           pick < 3 ? this.on(at, (engine) => engine.look) : Effect.void,
         );
       case "look":
@@ -367,20 +620,62 @@ class World {
         );
       case "separate":
       case "share":
-        return at.off.has(id) ? Effect.void : this.separate(at, id, op === "separate");
+        return at.off.has(id)
+          ? Effect.void
+          : this.separate(at, KEYS[pick % KEYS.length]!, op === "separate");
+      case "change":
+      case "take":
+        return Effect.andThen(
+          meanwhile,
+          this.change(at, pick > 0, op === "take" ? "remove" : pick === 3 ? "other" : "new"),
+        );
+      case "flip":
+        return Effect.andThen(meanwhile, this.change(at, true, "flip"));
+      case "approve":
+        return this.approve(at);
+      case "fetch":
+        return this.fetch(to, at);
+      case "spoil":
+        return Effect.sync(() => {
+          const { code } = Object(this.state(at, COST)?.entry.siblings.at(-1)?.value);
+          if (typeof code === "string") at.spoiled.add(code);
+        });
+      case "stop":
+        return this.repositoryFor(
+          at,
+          Effect.sync(() => {
+            const { cost } = at;
+            if (cost.running === undefined) return;
+            cost.crashed = { on: true };
+            cost.on = false;
+            cost.running = undefined;
+          }),
+        );
+      case "lose":
+        return this.repositoryFor(
+          at,
+          Effect.sync(() => {
+            at.cost.folder = undefined;
+            at.cost.running = undefined;
+          }),
+        );
       case "turn":
         return Effect.sync(() => void (at.off.delete(id) || at.off.add(id)));
       case "crash":
         return Effect.all(
           [
-            this.send(to, at),
+            Effect.gen({ self: this }, function* () {
+              yield* this.send(to, at);
+              if (pick % 2 === 1) yield* this.fetch(to, at);
+              yield* this.approve(at);
+            }),
             Effect.andThen(
-              meanwhile,
+              pick % 2 === 1 ? this.placing(at, wait % 20) : meanwhile,
               Effect.suspend(() => this.crash(at, at.db)),
             ),
           ],
           { concurrency: "unbounded" },
-        ).pipe(Effect.map(() => pick > 1 && this.edit(at, id, false)));
+        ).pipe(Effect.map(() => pick > 1 && this.set(at, id, false)));
       case "backup":
         return this.alone(this.restore(at, to));
       case "settle":
@@ -407,7 +702,7 @@ class World {
       yield* this.send(at, to);
       at.copies += 1;
       at.restored = true;
-      for (const id of IDS) this.loose.add(`settings/${id}`);
+      for (const key of KEYS) this.loose.add(key);
       const { backup } = at;
       at.backup = undefined;
       yield* this.crash(at, backup);
@@ -420,8 +715,15 @@ class World {
       const talk = Effect.gen({ self: this }, function* () {
         for (const at of this.computers) {
           at.off.clear();
+          at.spoiled.clear();
+          yield* this.find(at);
           yield* this.on(at, (engine) => engine.look);
-          for (const to of this.computers) if (to !== at) yield* this.send(at, to);
+          for (const to of this.computers) {
+            if (to === at) continue;
+            yield* this.send(at, to);
+            yield* this.fetch(at, to);
+            yield* this.approve(to);
+          }
         }
       });
       yield* talk;
@@ -430,18 +732,24 @@ class World {
       const puts = this.puts;
       yield* talk;
       if (this.puts !== puts) this.problems.push("hearing the same things again changed something");
-      for (const id of IDS) this.settled(`settings/${id}`, id);
+      for (const key of KEYS) this.settled(key);
+      for (const { name, cost } of this.computers) {
+        const meant = cost.crashed === undefined && cost.on ? cost.head : undefined;
+        if (cost.folder !== cost.head || cost.running !== meant || cost.placing !== undefined) {
+          this.problems.push(`${name} has a half-done extension: ${JSON.stringify(cost)}`);
+        }
+      }
     });
   }
 
-  settled(key: string, id: string) {
+  settled(key: string) {
     const [first = Entry.empty, ...others] = this.computers.map(
       (at) => this.state(at, key)?.entry ?? Entry.empty,
     );
     if (others.some((each) => !Equal.equals(each, first))) {
       this.problems.push(`the computers differ on ${key}`);
     }
-    const have = new Set(first.siblings.map(({ value }) => value));
+    const have = new Set(first.siblings.map(({ value }) => tokenOf(value)));
     for (const [token, booked] of this.tokens) {
       if (booked.key !== key) continue;
       if (booked.live && !have.has(token)) {
@@ -454,10 +762,12 @@ class World {
     for (const at of this.computers) {
       const inForce = Entry.winner(first)?.value;
       const separate = this.state(at, key)?.separate === true;
-      if (!separate && at.settings.get(id) !== inForce) {
-        this.problems.push(`${at.name} has ${at.settings.get(id)} for ${key}, not ${inForce}`);
+      const value = this.valueAt(at, key);
+      if (!separate && !Equal.equals(value, inForce)) {
+        const [has, wants] = [value, inForce].map((each) => JSON.stringify(each));
+        this.problems.push(`${at.name} has ${has} for ${key}, not ${wants}`);
       }
-      const everything = JSON.stringify([[...at.db], [...at.settings]]);
+      const everything = JSON.stringify([[...at.db], [...at.settings], at.cost, [...at.files]]);
       for (const [token, owner] of this.apart) {
         if (owner !== at.name && everything.includes(`"${token}"`)) {
           this.problems.push(`${at.name} has ${token}, which ${owner} keeps separate`);

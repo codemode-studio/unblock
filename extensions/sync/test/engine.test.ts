@@ -4,9 +4,11 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { describe, expect, it } from "vite-plus/test";
 
 import * as Engine from "../src/engine.ts";
+import { type Kind, SyncFailed } from "../src/kind.ts";
 import type { State } from "../src/model.ts";
 import { kind, storage } from "./memory.ts";
 
@@ -18,8 +20,9 @@ const computer = (
   options: {
     readonly name?: string;
     /** Before and after a value is put in place. */
-    readonly disk?: Effect.Effect<void, Engine.SyncFailed>;
+    readonly disk?: Effect.Effect<void, SyncFailed>;
     readonly after?: Effect.Effect<void>;
+    readonly extensions?: Kind;
   } = {},
 ) => {
   const settings = new Map<string, unknown>();
@@ -27,7 +30,7 @@ const computer = (
   const shared = kind(() => ["theme", "order"], settings);
   const engine = Effect.runSync(
     Engine.make({
-      kinds: {
+      kinds: Effect.succeed({
         settings: {
           ...shared,
           replace: (...input) =>
@@ -35,7 +38,8 @@ const computer = (
               Effect.tap(() => options.after ?? Effect.void),
             ),
         },
-      },
+        ...(options.extensions && { extensions: options.extensions }),
+      }),
       name: Effect.succeed(options.name ?? "pc"),
       file: "1",
     }).pipe(Effect.provideService(Store.Storage, storage(db))),
@@ -45,6 +49,33 @@ const computer = (
     engine,
     state: (key: string) => db.get(`states/${key}`) as State | undefined,
   };
+};
+
+/** A kind whose values are the hashes of files, as an extension's are. */
+const withFiles = (item: { value?: string; held?: string }) => {
+  const [files, approved] = [new Set<string>(), new Set<string>()];
+  const extensions: Kind = {
+    list: () => Effect.sync(() => new Map([["cost", { title: "Cost", ...item }]])),
+    replace: (_, __, value) =>
+      Effect.sync(() => {
+        const hash = String(value);
+        if (!files.has(hash)) return { held: "No files." };
+        if (!approved.has(hash)) return { held: "Not approved.", approval: { hash } };
+        item.value = hash;
+        return "saved";
+      }),
+    files: {
+      want: (values) =>
+        Effect.sync(() =>
+          values.map(({ value }) => String(value)).filter((hash) => !files.has(hash)),
+        ),
+      read: (hash) => Effect.sync(() => (files.has(hash) ? new Uint8Array(1) : undefined)),
+      write: (hash) => Effect.sync(() => void files.add(hash)),
+      approve: (_, hash) => Effect.sync(() => void approved.add(hash)),
+      diff: () => Effect.succeed("+code"),
+    },
+  };
+  return extensions;
 };
 
 let now = 1_700_000_000_000;
@@ -87,6 +118,12 @@ describe("one computer's side of sync", () => {
       ["mac", "macchiato"],
     ]);
     expect(there.choices[0]?.choices.map(({ value }) => value)).toEqual(["light", "macchiato"]);
+
+    const [mine, other] = here.choices[0]!.choices;
+    await run(pc.engine.choose("settings/theme", other!.id, [mine!.id]));
+    expect(pc.state("settings/theme")?.entry.siblings).toMatchObject([
+      { from: "mac", value: "macchiato" },
+    ]);
   });
 
   it.each([
@@ -234,7 +271,7 @@ describe("one computer's side of sync", () => {
       { key: THEME, entry: { context: { constructor: 9 }, siblings: entry(9).siblings } },
       { key: THEME, entry: { ...entry(9), siblings: [{ ...entry(9).siblings[0], of: "mac" }] } },
       { key: "nonsense", entry: entry(9) },
-      { key: "extensions/evil", entry: entry(9) },
+      { key: "plugins/evil", entry: entry(9) },
       { key: THEME },
       null,
     ];
@@ -245,7 +282,7 @@ describe("one computer's side of sync", () => {
     await run(pc.engine.look);
 
     expect(once[0]?.entry.siblings.map(({ value }) => value)).toEqual(["dawn"]);
-    expect([pc.state("nonsense"), pc.state("extensions/evil")]).toEqual([undefined, undefined]);
+    expect([pc.state("nonsense"), pc.state("plugins/evil")]).toEqual([undefined, undefined]);
     expect(pc.settings.get("order")).toBe("name");
     expect(pc.state("settings/order")).toEqual(once[1]);
     expect(pc.state(THEME)?.base).toBe("moss");
@@ -291,9 +328,51 @@ describe("one computer's side of sync", () => {
     expect(pc.settings.get("order")).toBe(false);
   });
 
+  it("asks for files, then for approval of the ones shown, all of them or none", async () => {
+    const item: { value?: string } = {};
+    const pc = computer({ extensions: withFiles(item) });
+    const mac = computer({ name: "mac", extensions: withFiles({ value: "one" }) });
+    const key = "extensions/cost";
+    await run(pc.engine.receive(await run(mac.engine.join)));
+    const wanted = [...(await run(SubscriptionRef.get(pc.engine.wanted))).keys()];
+    await run(pc.engine.keep("other", new Uint8Array(1)));
+    const uninvited = await run(pc.engine.fileOf("other"));
+    await run(pc.engine.keep("one", new Uint8Array(1)));
+    await run(pc.engine.look);
+    const { held } = await run(pc.engine.status);
+    const outdated = pc.engine.approve([
+      { key, hash: "one" },
+      { key, hash: "older" },
+    ]);
+
+    expect(wanted).toEqual(["one"]);
+    expect(uninvited).toBeUndefined();
+    expect(held).toMatchObject([{ key, approval: { hash: "one", from: "mac" } }]);
+    await expect(run(outdated)).rejects.toThrow("Cost changed since.");
+    await run(pc.engine.look);
+    expect(item.value).toBeUndefined();
+    await run(pc.engine.approve([{ key, hash: "one" }]));
+    expect(item.value).toBe("one");
+    expect((await run(pc.engine.status)).held).toEqual([]);
+  });
+
+  it("takes what is held at the source for neither an edit nor a removal", async () => {
+    const item: { value?: string; held?: string } = { value: "one" };
+    const pc = computer({ extensions: withFiles(item) });
+    await run(pc.engine.join);
+    const before = await run(pc.engine.entries);
+    Object.assign(item, { value: undefined, held: "It has a secret in it." });
+    await run(pc.engine.look);
+
+    expect(await run(pc.engine.entries)).toEqual(before);
+    expect((await run(pc.engine.status)).held).toEqual([
+      { key: "extensions/cost", title: "Cost", reason: "It has a secret in it." },
+    ]);
+  });
+
   it.each([
     ["an edit got in first", Effect.void],
-    ["its file was locked", new Engine.SyncFailed({ reason: "The file is locked." })],
+    ["its file was locked", new SyncFailed({ reason: "The file is locked." })],
   ])("asks for another look when an arrival wasn't put in place because %s", async (_, disk) => {
     const edit = Effect.sync(() => void pc.settings.set("theme", "moss"));
     const pc: ReturnType<typeof computer> = computer({ disk: Effect.andThen(edit, disk) });
