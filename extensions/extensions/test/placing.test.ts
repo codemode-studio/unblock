@@ -100,6 +100,7 @@ const until = async (
         problems.push("code from Git loaded as the person's own");
       }
       if (tree === "old" && move.crashed) problems.push("the version that crashed ran again");
+      if (tree === "old" && move.was?.on === false) problems.push("the version that is off ran");
       return breaks && tree === "new" ? "It is broken." : undefined;
     },
   );

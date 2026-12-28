@@ -113,6 +113,7 @@ const back = Effect.fnUntraced(function* (
     if (now !== undefined && now === tree) yield* ground.discard(id);
   } else if (now === undefined || (now === tree && now !== was.tree)) {
     yield* ground.stageRecorded(id);
+    if (!was.on) yield* ground.turn(id, false);
     yield* now === undefined ? ground.moveIn(id) : ground.swap(id);
   }
   yield* ground.setSource(id, was.source);
