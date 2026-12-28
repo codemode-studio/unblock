@@ -141,6 +141,8 @@ function updateStatus({ held, error, edited, checkedAt }) {
   return null;
 }
 
+const alwaysOn = (entry) => !entry.canDisable && !entry.neededBy?.length;
+
 function extensionIcon(entry) {
   return icon(entry.icon ?? "extensions", "icon-strong", 14, "extensions");
 }
@@ -712,6 +714,9 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
     });
   }
 
+  const neededBy = ({ neededBy: ids = [] }) =>
+    ids.map((id) => installed.find((entry) => entry.id === id)?.name ?? id).join(", ");
+
   function extensionCard(entry, index, { cardWidth, height }) {
     const local = entry.source === "space";
     const key = "extension-" + (local ? "local-" + index : entry.id);
@@ -774,7 +779,14 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
                     );
                   }),
               })
-            : null,
+            : entry.neededBy?.length
+              ? label("Needed by " + neededBy(entry), "meta", {
+                  key: key + "-needed",
+                  maxW: 160,
+                  shrink: false,
+                  truncate: true,
+                })
+              : null,
           local
             ? iconButton({
                 key: key + "-options",
@@ -1005,13 +1017,13 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
                     group(
                       "Always on",
                       "lock",
-                      installed.filter((e) => e.source === "builtin" && !e.canDisable),
+                      installed.filter((e) => e.source === "builtin" && alwaysOn(e)),
                       grid,
                     ),
                     group(
                       "Built in",
                       "grid",
-                      installed.filter((e) => e.source === "builtin" && e.canDisable),
+                      installed.filter((e) => e.source === "builtin" && !alwaysOn(e)),
                       grid,
                     ),
                     group(

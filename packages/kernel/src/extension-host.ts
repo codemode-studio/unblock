@@ -151,6 +151,11 @@ const decodeLocaleCatalog = Schema.decodeUnknownEffect(Schema.fromJsonString(Loc
 const decodeDisabledIds = Schema.decodeUnknownOption(Schema.Array(ExtensionId));
 const decodeDisabledReasons = Schema.decodeUnknownOption(Schema.Record(ExtensionId, Schema.String));
 
+const sameDisabling = (
+  a: Pick<ExtensionStatus, "canDisable" | "neededBy">,
+  b: Pick<ExtensionStatus, "canDisable" | "neededBy">,
+) => a.canDisable === b.canDisable && a.neededBy?.join() === b.neededBy?.join();
+
 const sameStatus = (a: ExtensionStatus, b: ExtensionStatus) =>
   a.id === b.id &&
   a.source === b.source &&
@@ -162,7 +167,7 @@ const sameStatus = (a: ExtensionStatus, b: ExtensionStatus) =>
   a.description === b.description &&
   a.error === b.error &&
   a.enabled === b.enabled &&
-  a.canDisable === b.canDisable &&
+  sameDisabling(a, b) &&
   a.icon === b.icon &&
   a.hasIcons === b.hasIcons &&
   (a.views?.length ?? 0) === (b.views?.length ?? 0) &&
@@ -327,6 +332,13 @@ const make = Effect.gen(function* () {
     return blockers.toSorted();
   };
 
+  const enabledDependentsOf = (id: ExtensionId): ReadonlyArray<ExtensionId> =>
+    [...loaded.keys()]
+      .filter(
+        (other) => other !== id && !disabled.has(other) && directDependenciesOf(other).has(id),
+      )
+      .toSorted();
+
   const disableRefusal = (id: ExtensionId): string | undefined => {
     if (requiredSet.has(id)) {
       return `${id} is a required foundation extension and cannot be disabled.`;
@@ -336,17 +348,21 @@ const make = Effect.gen(function* () {
       const list = reqBlockers.join(", ");
       return `${id} cannot be disabled because required extension ${list} depends on it.`;
     }
-    const dependents: Array<ExtensionId> = [];
-    for (const [otherId] of loaded) {
-      if (otherId === id || disabled.has(otherId)) continue;
-      if (directDependenciesOf(otherId).has(id)) dependents.push(otherId);
-    }
+    const dependents = enabledDependentsOf(id);
     if (dependents.length > 0) {
-      dependents.sort();
       const list = dependents.join(", ");
       return `Cannot disable ${id} while ${list} ${dependents.length === 1 ? "is" : "are"} enabled. Disable ${list} first.`;
     }
     return undefined;
+  };
+
+  const disabling = (id: ExtensionId): Pick<ExtensionStatus, "canDisable" | "neededBy"> => {
+    const alwaysOn = requiredSet.has(id) || protectedByRequired(id).length > 0;
+    const neededBy = alwaysOn ? [] : enabledDependentsOf(id);
+    return {
+      canDisable: disableRefusal(id) === undefined,
+      ...(neededBy.length === 0 ? {} : { neededBy }),
+    };
   };
 
   const persistDisabled = (next: ReadonlySet<ExtensionId>) =>
@@ -924,11 +940,12 @@ const make = Effect.gen(function* () {
     yield* changes.publish({ _tag: "Updated", status });
   });
 
-  const refreshCanDisable = Effect.fnUntraced(function* () {
+  const refreshDisabling = Effect.fnUntraced(function* () {
     for (const [otherId, entry] of loaded) {
-      const nextCanDisable = disableRefusal(otherId) === undefined;
-      if (entry.status.canDisable === nextCanDisable) continue;
-      const status: ExtensionStatus = { ...entry.status, canDisable: nextCanDisable };
+      const next = disabling(otherId);
+      if (sameDisabling(entry.status, next)) continue;
+      const { neededBy: _before, ...rest } = entry.status;
+      const status: ExtensionStatus = { ...rest, ...next };
       loaded.set(otherId, { ...entry, status });
       yield* changes.publish({ _tag: "Updated", status });
     }
@@ -1008,7 +1025,7 @@ const make = Effect.gen(function* () {
                   ...(manifest === undefined ? {} : described(manifest)),
                   error: reason,
                   enabled: true,
-                  canDisable: disableRefusal(id) === undefined,
+                  ...disabling(id),
                 }
               : {
                   ...place,
@@ -1017,13 +1034,13 @@ const make = Effect.gen(function* () {
                   ...described(active.manifest),
                   error: reason,
                   enabled: true,
-                  canDisable: disableRefusal(id) === undefined,
+                  ...disabling(id),
                   ...(active.icon === undefined ? {} : { icon: active.icon }),
                   ...(active.icons.length ? { hasIcons: true } : {}),
                   ...(active.views.length === 0 ? {} : { views: active.views.map((v) => v.id) }),
                 },
         });
-        yield* refreshCanDisable();
+        yield* refreshDisabling();
       });
 
     const candidate = preloaded ?? (yield* loadCandidate(location, id));
@@ -1051,13 +1068,13 @@ const make = Effect.gen(function* () {
           generation: (current?.status.generation ?? 0) + 1,
           ...described(manifest),
           enabled: true,
-          canDisable: disableRefusal(id) === undefined,
+          ...disabling(id),
           ...(icon === undefined ? {} : { icon }),
           ...(icons.length ? { hasIcons: true } : {}),
           ...(views.length === 0 ? {} : { views: views.map((v) => v.id) }),
         },
       });
-      yield* refreshCanDisable();
+      yield* refreshDisabling();
       return;
     }
 
@@ -1100,7 +1117,7 @@ const make = Effect.gen(function* () {
             active: undefined,
             status: { ...status, state: "failed", error: activation.reason },
           });
-          yield* refreshCanDisable();
+          yield* refreshDisabling();
         }
         yield* settings.extensionChanged(id);
       }),
@@ -1135,7 +1152,7 @@ const make = Effect.gen(function* () {
       }
       yield* Effect.logDebug("Extension removed").pipe(Effect.annotateLogs({ extension: id }));
       yield* changes.publish({ _tag: "Removed", id });
-      yield* refreshCanDisable();
+      yield* refreshDisabling();
       return true;
     }
 
@@ -1156,7 +1173,7 @@ const make = Effect.gen(function* () {
         ...about,
         ...(reason === undefined ? {} : { error: reason }),
         enabled: false,
-        canDisable: disableRefusal(id) === undefined,
+        ...disabling(id),
       };
       if (
         current !== undefined &&
@@ -1168,7 +1185,7 @@ const make = Effect.gen(function* () {
       yield* deactivate(current?.active);
       filesAtLoad.delete(id);
       yield* publish(id, { active: undefined, status: nextStatus });
-      yield* refreshCanDisable();
+      yield* refreshDisabling();
       return true;
     }
 
@@ -1246,10 +1263,10 @@ const make = Effect.gen(function* () {
             generation: current?.status.generation ?? 0,
             ...about,
             enabled: false,
-            canDisable: disableRefusal(id) === undefined,
+            ...disabling(id),
           };
           yield* publish(id, { active: undefined, status: nextStatus });
-          yield* refreshCanDisable();
+          yield* refreshDisabling();
           yield* settings.extensionChanged(id);
           return loaded.get(id)?.status ?? nextStatus;
         }
@@ -1303,7 +1320,7 @@ const make = Effect.gen(function* () {
           generation: (current?.status.generation ?? 0) + 1,
           ...described(manifest),
           enabled: true,
-          canDisable: disableRefusal(id) === undefined,
+          ...disabling(id),
           ...(icon === undefined ? {} : { icon }),
           ...(icons.length ? { hasIcons: true } : {}),
           ...(views.length === 0 ? {} : { views: views.map((v) => v.id) }),
@@ -1312,7 +1329,7 @@ const make = Effect.gen(function* () {
           active: { extension, manifest, locales, icons, views, icon, scope: activation.scope },
           status: nextStatus,
         });
-        yield* refreshCanDisable();
+        yield* refreshDisabling();
         yield* settings.extensionChanged(id);
         return loaded.get(id)?.status ?? nextStatus;
       }),

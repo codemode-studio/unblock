@@ -996,6 +996,61 @@ fn an_agent_opening_a_browser_tab_reveals_it_in_the_selected_thread() {
     assert!(shows(&rt, "127.0.0.1:4123"));
 }
 
+#[test]
+fn turning_the_browser_off_closes_its_tabs_and_sends_links_to_the_system_browser() {
+    web_surface::fake::install_controller();
+    let (mut rt, rx) = live_runtime();
+    let stream = connect_thread(&mut rt, &rx);
+    let preferences = next_call(&rx, "settings.changes");
+    deliver(
+        &mut rt,
+        preferences["id"].as_str().unwrap(),
+        json!({"_tag":"Snapshot","settings":[]}),
+    );
+    let extensions = rx
+        .try_iter()
+        .find(|frame| frame["method"] == "extension.watch")
+        .expect("watch extensions");
+    let browser = |rt: &mut Runtime<Window>, state: &str| {
+        receive(
+            rt,
+            Data::from_json(&json!({"id":extensions["id"],"chunk":true,"result":[
+                {"_tag":"Updated","status":{"id":"browser","state":state}}
+            ]})),
+        );
+        rt.frame(0.4);
+    };
+    let follow = |rt: &mut Runtime<Window>| {
+        rt.update(|s, _| {
+            s.shell
+                .script
+                .call(
+                    "patch",
+                    [Data::from_json(
+                        &json!({"t":{"openPanel":{"kind":"browser","url":"https://unblock.dev"}}}),
+                    )],
+                )
+                .unwrap();
+        });
+        rt.frame(0.4);
+    };
+    browser(&mut rt, "active");
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":[]}}),
+    );
+    follow(&mut rt);
+    assert!(shows(&rt, "unblock.dev"));
+    assert!(rt.take_url_requests().is_empty());
+
+    browser(&mut rt, "disabled");
+    assert!(rt.find("panel").is_none());
+    follow(&mut rt);
+    assert!(rt.find("panel").is_none());
+    assert_eq!(rt.take_url_requests(), ["https://unblock.dev"]);
+}
+
 fn devices(state: &str, acting: bool, order: Option<u32>) -> Value {
     devices_with("getting", state, acting, order)
 }

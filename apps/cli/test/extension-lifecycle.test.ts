@@ -194,6 +194,12 @@ esac
   return { bin, calls };
 };
 
+const holdOf = (id: string) =>
+  Effect.map(invoke<ReadonlyArray<ExtensionStatus>>("extensions.list", {}), (all) => {
+    const found = all.find((each) => each.id === id);
+    return { canDisable: found?.canDisable, neededBy: found?.neededBy };
+  });
+
 describe("extension lifecycle and per-space setup", () => {
   it(
     "imports a folder as one disabled, undoable extension without running its code",
@@ -640,100 +646,94 @@ describe("extension lifecycle and per-space setup", () => {
               const list = yield* invoke<ReadonlyArray<ExtensionStatus>>("extensions.list", {});
               const byId = new Map<string, ExtensionStatus>(list.map((each) => [each.id, each]));
 
-              const foundationRefusals = yield* Effect.forEach(
-                [
-                  "browser",
-                  "extensions",
-                  "settings",
-                  "spaces",
-                  "themes",
-                  "threads",
-                  "projects",
-                  "git",
-                ],
-                (id) =>
-                  Effect.map(
-                    why(invoke("extensions.setEnabled", { id, enabled: false })),
-                    (message) => [id, message] as const,
-                  ),
+              const foundations = [
+                "events",
+                "extensions",
+                "machines",
+                "settings",
+                "shortcuts",
+                "spaces",
+                "themes",
+                "threads",
+                "updater",
+                "projects",
+                "git",
+              ];
+              const foundationRefusals = yield* Effect.forEach(foundations, (id) =>
+                Effect.map(
+                  why(invoke("extensions.setEnabled", { id, enabled: false })),
+                  (message) => [id, message] as const,
+                ),
               );
 
-              const machinesBlocked = yield* why(
-                invoke("extensions.setEnabled", { id: "machines", enabled: false }),
-              );
               const sourceControlBlocked = yield* why(
                 invoke("extensions.setEnabled", { id: "source-control", enabled: false }),
               );
 
-              // Disable tailscale first, then machines becomes disableable.
-              const tailscaleDisabled = yield* invoke<ExtensionStatus>("extensions.setEnabled", {
-                id: "tailscale",
+              // Disable github first, then source-control becomes disableable.
+              const githubDisabled = yield* invoke<ExtensionStatus>("extensions.setEnabled", {
+                id: "github",
                 enabled: false,
               });
-              const afterTailscale = new Map<string, ExtensionStatus>(
-                (yield* invoke<ReadonlyArray<ExtensionStatus>>("extensions.list", {})).map(
-                  (each) => [each.id, each],
-                ),
+              const sourceControlAfterGithub = yield* holdOf("source-control");
+              const sourceControlDisabled = yield* invoke<ExtensionStatus>(
+                "extensions.setEnabled",
+                { id: "source-control", enabled: false },
               );
-              const machinesDisabled = yield* invoke<ExtensionStatus>("extensions.setEnabled", {
-                id: "machines",
-                enabled: false,
-              });
-              const machinesCmdGone = yield* Effect.flip(invoke("machines.status", {}));
-              const tailscaleEnableBlocked = yield* why(
-                invoke("extensions.setEnabled", { id: "tailscale", enabled: true }),
+              const sourceControlCmdGone = yield* Effect.flip(invoke("source-control.hosts", {}));
+              const githubEnableBlocked = yield* why(
+                invoke("extensions.setEnabled", { id: "github", enabled: true }),
               );
 
-              // Re-enable in dependency order: machines first, then tailscale.
-              const machinesEnabled = yield* invoke<ExtensionStatus>("extensions.setEnabled", {
-                id: "machines",
+              // Re-enable in dependency order: source-control first, then github.
+              const sourceControlEnabled = yield* invoke<ExtensionStatus>("extensions.setEnabled", {
+                id: "source-control",
                 enabled: true,
               });
-              const tailscaleEnabled = yield* invoke<ExtensionStatus>("extensions.setEnabled", {
-                id: "tailscale",
+              const githubEnabled = yield* invoke<ExtensionStatus>("extensions.setEnabled", {
+                id: "github",
                 enabled: true,
               });
-              const afterRestore = new Map<string, ExtensionStatus>(
-                (yield* invoke<ReadonlyArray<ExtensionStatus>>("extensions.list", {})).map(
-                  (each) => [each.id, each],
-                ),
-              );
+              const sourceControlAfterRestore = yield* holdOf("source-control");
+
+              const browserDisabled = yield* invoke<ExtensionStatus>("extensions.setEnabled", {
+                id: "browser",
+                enabled: false,
+              });
+              const browserCmdGone = yield* Effect.flip(invoke("browser.list", {}));
+              const browserEnabled = yield* invoke<ExtensionStatus>("extensions.setEnabled", {
+                id: "browser",
+                enabled: true,
+              });
 
               return {
                 allHaveFlags: list.every(
                   (each) =>
                     typeof each.enabled === "boolean" && typeof each.canDisable === "boolean",
                 ),
-                foundations: [
-                  "browser",
-                  "extensions",
-                  "settings",
-                  "spaces",
-                  "themes",
-                  "threads",
-                  "projects",
-                  "git",
-                ].map((id) => ({
+                foundations: foundations.map((id) => ({
                   id,
                   enabled: byId.get(id)?.enabled,
                   canDisable: byId.get(id)?.canDisable,
+                  neededBy: byId.get(id)?.neededBy,
                 })),
                 failed: list.filter((each) => each.state === "failed").map((each) => each.id),
-                machinesInitialCanDisable: byId.get("machines")?.canDisable,
-                sourceControlInitialCanDisable: byId.get("source-control")?.canDisable,
-                tailscaleInitialCanDisable: byId.get("tailscale")?.canDisable,
+                sourceControlInitial: byId.get("source-control"),
+                githubInitialCanDisable: byId.get("github")?.canDisable,
                 inboxInitialCanDisable: byId.get("inbox")?.canDisable,
                 foundationRefusals: Object.fromEntries(foundationRefusals),
-                machinesBlocked,
                 sourceControlBlocked,
-                tailscaleDisabled,
-                machinesAfterTailscaleCanDisable: afterTailscale.get("machines")?.canDisable,
-                machinesDisabled,
-                machinesCmdGoneTag: machinesCmdGone._tag,
-                tailscaleEnableBlocked,
-                machinesEnabled,
-                tailscaleEnabled,
-                machinesAfterRestoreCanDisable: afterRestore.get("machines")?.canDisable,
+                githubDisabled,
+                sourceControlAfterGithub,
+                sourceControlDisabled,
+                sourceControlCmdGoneTag: sourceControlCmdGone._tag,
+                githubEnableBlocked,
+                sourceControlEnabled,
+                githubEnabled,
+                sourceControlAfterRestore,
+                browserDisabled,
+                browserCmdGoneTag: browserCmdGone._tag,
+                browserEnabled,
               };
             }),
           );
@@ -741,33 +741,35 @@ describe("extension lifecycle and per-space setup", () => {
           expect(initial.allHaveFlags).toBe(true);
           expect(initial.failed).toEqual([]);
           for (const entry of initial.foundations) {
-            expect(entry).toEqual({ id: entry.id, enabled: true, canDisable: false });
+            expect(entry).toEqual({
+              id: entry.id,
+              enabled: true,
+              canDisable: false,
+              neededBy: undefined,
+            });
+            expect(initial.foundationRefusals[entry.id]).toContain(
+              ["projects", "git"].includes(entry.id) ? "threads" : "required foundation",
+            );
           }
-          expect(initial.machinesInitialCanDisable).toBe(false);
-          expect(initial.sourceControlInitialCanDisable).toBe(false);
-          expect(initial.tailscaleInitialCanDisable).toBe(true);
+          const heldByGithub = { canDisable: false, neededBy: ["github"] };
+          expect(initial.sourceControlInitial).toMatchObject(heldByGithub);
+          expect(initial.githubInitialCanDisable).toBe(true);
           expect(initial.inboxInitialCanDisable).toBe(true);
-          expect(initial.foundationRefusals["browser"]).toContain("required foundation");
-          expect(initial.foundationRefusals["extensions"]).toContain("required foundation");
-          expect(initial.foundationRefusals["spaces"]).toContain("required foundation");
-          expect(initial.foundationRefusals["themes"]).toContain("required foundation");
-          expect(initial.foundationRefusals["threads"]).toContain("required foundation");
-          expect(initial.foundationRefusals["projects"]).toContain("threads");
-          expect(initial.foundationRefusals["git"]).toContain("threads");
-          expect(initial.machinesBlocked).toContain("tailscale");
           expect(initial.sourceControlBlocked).toContain("github");
-          expect(initial.tailscaleDisabled.state).toBe("disabled");
-          expect(initial.tailscaleDisabled.enabled).toBe(false);
-          expect(initial.machinesAfterTailscaleCanDisable).toBe(true);
-          expect(initial.machinesDisabled.state).toBe("disabled");
-          expect(initial.machinesDisabled.enabled).toBe(false);
-          expect(initial.machinesCmdGoneTag).toBe("CommandNotFound");
-          expect(initial.tailscaleEnableBlocked).toContain("machines");
-          expect(initial.machinesEnabled.state).toBe("active");
-          expect(initial.machinesEnabled.enabled).toBe(true);
-          expect(initial.tailscaleEnabled.state).toBe("active");
-          expect(initial.tailscaleEnabled.enabled).toBe(true);
-          expect(initial.machinesAfterRestoreCanDisable).toBe(false);
+          expect(initial.githubDisabled).toMatchObject({ state: "disabled", enabled: false });
+          expect(initial.sourceControlAfterGithub).toEqual({ canDisable: true });
+          expect(initial.sourceControlDisabled).toMatchObject({
+            state: "disabled",
+            enabled: false,
+          });
+          expect(initial.sourceControlCmdGoneTag).toBe("CommandNotFound");
+          expect(initial.githubEnableBlocked).toContain("source-control");
+          expect(initial.sourceControlEnabled).toMatchObject({ state: "active", enabled: true });
+          expect(initial.githubEnabled).toMatchObject({ state: "active", enabled: true });
+          expect(initial.sourceControlAfterRestore).toEqual(heldByGithub);
+          expect(initial.browserDisabled).toMatchObject({ state: "disabled", enabled: false });
+          expect(initial.browserCmdGoneTag).toBe("CommandNotFound");
+          expect(initial.browserEnabled).toMatchObject({ state: "active", enabled: true });
 
           // 2. Add space extensions with manifest `requires` and test disable, edit-while-disabled,
           //    non-destructive files, restart persistence, and safe rollback.

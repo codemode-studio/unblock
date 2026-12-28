@@ -54,12 +54,15 @@ const SWEPT_MOST = 256;
 const STARTING_GRACE_MS = 10_000;
 
 const REQUIRED_EXTENSIONS: ReadonlyArray<ExtensionId> = [
-  "browser",
+  "events",
   "extensions",
+  "machines",
   "settings",
+  "shortcuts",
   "spaces",
   "themes",
   "threads",
+  "updater",
 ].map((id) => ExtensionId.make(id));
 
 const BUILTIN_DEPENDENCIES: Readonly<Record<string, ReadonlyArray<ExtensionId>>> = {

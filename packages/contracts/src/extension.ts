@@ -97,6 +97,8 @@ export const ExtensionStatus = Schema.Struct({
   error: Schema.optional(Schema.String),
   enabled: Schema.optional(Schema.Boolean),
   canDisable: Schema.optional(Schema.Boolean),
+  /** The enabled extensions to turn off before this one can be. Left out by an extension that is always on. */
+  neededBy: Schema.optional(Schema.Array(ExtensionId)),
   icon: Schema.optional(Schema.String),
   hasIcons: Schema.optional(Schema.Boolean),
   views: Schema.optional(Schema.Array(Schema.String)),

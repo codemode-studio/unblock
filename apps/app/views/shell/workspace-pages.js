@@ -3501,6 +3501,7 @@ module.exports = {
   },
   enabled,
   running,
+  openExternal,
   initialWorkspace,
   spaceManager,
   setupNotice: () => setupNotice?.(),

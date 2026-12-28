@@ -55,13 +55,19 @@ function contribute(views) {
     symbol: symbol ?? "extensions",
   }));
   for (const entry of contributed) kinds.set(entry.kind, entry);
+  closeTabs((tab) => isView(tab.kind) && !kinds.has(tab.kind));
   for (const panel of panels.values()) {
-    panel.tabs = panel.tabs.filter((tab) => !isView(tab.kind) || kinds.has(tab.kind));
     for (const tab of panel.tabs) {
       if (!isView(tab.kind)) continue;
       const { title, symbol } = kinds.get(tab.kind);
       Object.assign(tab, { title, symbol });
     }
+  }
+}
+
+function closeTabs(gone) {
+  for (const panel of panels.values()) {
+    panel.tabs = panel.tabs.filter((tab) => !gone(tab));
     if (panel.active && !panel.tabs.includes(panel.active)) {
       panel.active = panel.tabs.at(-1) ?? null;
       if (!panel.active) panel.visible = panel.full = false;
@@ -781,6 +787,7 @@ module.exports = {
   frame,
   layout,
   contribute,
+  closeTabs,
   toggleInset,
   open(id, tab) {
     const panel = state(id);

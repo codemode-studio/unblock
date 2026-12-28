@@ -141,6 +141,11 @@ function initialWorkspace() {
   }
 }
 
+function openPanel(threadId, request) {
+  if (request.kind !== "browser" || pages.enabled("browser")) panels.open(threadId, request);
+  else if (request.url) pages.openExternal(request.url);
+}
+
 function watchBrowser() {
   if (!connected || browserWatch || !pages.running("browser")) return;
   browserWatch = "shell:" + ++serial;
@@ -957,7 +962,7 @@ module.exports = {
       if (patch.sideChat && !panels.sideChatStarted(id, patch.sideChat))
         closeSideChat(id, patch.sideChat.chat);
       const host = patch.openPanel && panels.hostOf(id);
-      if (host) for (const request of [patch.openPanel].flat()) panels.open(host, request);
+      if (host) for (const request of [patch.openPanel].flat()) openPanel(host, request);
       if (patch.botThread) pages.botThread(id, patch.botThread);
       if (patch.botSent) pages.refreshBotActivity(id);
       if (patch.botUpdated) pages.updateBot(patch.botUpdated);
@@ -1003,7 +1008,7 @@ module.exports = {
     const target = patches[selection]?.openPanel;
     if (target && connected && (snapshot.threads.has(selection) || offPage)) {
       const requests = Array.isArray(target) ? target : [target];
-      for (const request of requests) panels.open(selection, request);
+      for (const request of requests) openPanel(selection, request);
     }
   },
   spaceOpenFailed() {
@@ -1231,6 +1236,7 @@ module.exports = {
     };
     pages.beginViews();
     panels.contribute(pages.viewPanels());
+    if (!pages.enabled("browser")) panels.closeTabs((tab) => tab.kind === "browser");
     const panel = panels.layout(inline ? null : known, project, chrome, {
       drawView: pages.drawViewPanel,
       connected,
@@ -1266,7 +1272,7 @@ module.exports = {
       projects,
       projectsReady,
       currentProject: known ? (known.noProject ? null : known.projectId) : draftProject()?.id,
-      openPanel: known ? (panelTarget) => panels.open(known.threadId, panelTarget) : undefined,
+      openPanel: known ? (panelTarget) => openPanel(known.threadId, panelTarget) : undefined,
       hasPullRequest,
       hasLinkedItems,
       renameThread: known ? () => sidebar.startRenameThread(known.threadId) : undefined,

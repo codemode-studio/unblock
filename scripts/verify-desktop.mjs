@@ -901,7 +901,13 @@ await verify(async (socket) => {
       await tap("spaces");
       await tap("open-extensions");
       await wait({ key: "page-extensions", text: "Always on" });
-      await capture("extensions");
+      once(await capture("extensions"), "Needed by GitHub");
+      await tap("extension-github-toggle");
+      await gone("extension-source-control-needed");
+      await capture("extensions-github-off");
+      await tap("extension-github-toggle");
+      await wait({ key: "extension-source-control-needed", text: "Needed by GitHub" });
+      passed("Extensions named what holds Source control on, and let go while GitHub was off");
       await tap("extensions-add");
       await wait({ key: "extensions-add-menu", text: "Clone GitHub owner/repo" });
       const sources = await capture("extensions-add-menu");

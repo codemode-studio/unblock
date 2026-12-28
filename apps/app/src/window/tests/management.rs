@@ -1446,8 +1446,29 @@ fn management_navigation_follows_extension_availability_without_a_restart() {
         .find(|r| r["params"]["id"] == "extensions.list")
         .unwrap();
     let mut status = json!({"id":"machines","name":"Machines","source":"builtin","state":"active","enabled":true,"canDisable":false});
-    reply(&mut rt, &list, json!([status]));
+    let mut held = json!({"id":"source-control","name":"Source control","source":"builtin","state":"active","enabled":true,"canDisable":false,"neededBy":["github"]});
+    let github = json!({"id":"github","name":"GitHub","source":"builtin","state":"active","enabled":true,"canDisable":true});
+    reply(&mut rt, &list, json!([status, held, github]));
+    rt.frame(0.3);
     assert!(rt.find("extension-machines-toggle").is_none());
+    assert!(rt.find("extension-machines-needed").is_none());
+    assert!(rt.find("extension-source-control-toggle").is_none());
+    assert_eq!(
+        element(&rt, "extension-source-control-needed")
+            .text
+            .as_deref(),
+        Some("Needed by GitHub")
+    );
+    let top = |rt: &Runtime<Window>, id: &str| rect(rt, &format!("extension-{id}"))[1];
+    assert!(
+        top(&rt, "source-control") > top(&rt, "machines"),
+        "one that another holds on is listed with those that have a switch"
+    );
+    held["canDisable"] = json!(true);
+    held.as_object_mut().unwrap().remove("neededBy");
+    send(&mut rt, json!({"_tag":"Updated","status":held}));
+    assert!(rt.find("extension-source-control-needed").is_none());
+    assert!(rt.find("extension-source-control-toggle").is_some());
     status["canDisable"] = json!(true);
     send(&mut rt, json!({"_tag":"Updated","status":status}));
     assert!(
