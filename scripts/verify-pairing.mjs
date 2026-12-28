@@ -87,5 +87,6 @@ export async function checkPairing({ call, run, passed, wait, gone, tap, input, 
       value: { enabled: true, host: "127.0.0.1", port: 0 },
     });
     await gone("machine-link-0");
+    await gone("machines-refresh");
   });
 }

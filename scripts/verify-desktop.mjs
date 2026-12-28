@@ -935,6 +935,7 @@ await verify(async (socket) => {
       assert.ok(existsSync(added));
       await tap("extension-removal-confirm");
       await wait({ text: "Changes, 1" });
+      await gone("extension-removal");
       await tap("extensions-changes");
       await wait({ text: "Remove cost-on-rows" });
       assert.ok(!existsSync(added));
