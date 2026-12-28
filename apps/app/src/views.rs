@@ -14,10 +14,19 @@ pub struct Source {
     path: Option<&'static str>,
 }
 
+/// A JSON file, such as an extension's locale, reads as a module that exports it.
+fn module(path: &str, text: String) -> String {
+    if path.ends_with(".json") {
+        format!("module.exports = {text}")
+    } else {
+        text
+    }
+}
+
 impl Source {
     pub fn file(path: &'static str, text: &'static str) -> Self {
         Self {
-            text: text.into(),
+            text: module(path, text.into()).into(),
             path: Some(path),
         }
     }
@@ -144,7 +153,7 @@ impl Checkout {
         for (name, path) in &self.files {
             let text = fs::read_to_string(self.root.join(path))
                 .map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))?;
-            next.insert(name, text);
+            next.insert(name, module(path, text));
         }
         Ok(next)
     }

@@ -1792,6 +1792,7 @@ function render(
   const counts = {
     inbox: live ? live.pages?.inboxUnread?.() : 3,
     automations: live?.pages?.workflowsWaiting?.(),
+    machines: live?.pages?.syncChoices?.(),
   };
   const pageRows = pageNames.map((name) => {
     const id = name.toLowerCase();

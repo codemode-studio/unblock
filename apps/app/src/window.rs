@@ -1249,6 +1249,8 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
             extension_view!("extensions/views/extensions.js"),
         )
         .with("machines.js", extension_view!("machines/views/machines.js"))
+        .with("sync.js", extension_view!("sync/views/sync.js"))
+        .with("sync-strings.js", extension_view!("sync/locales/en.json"))
         .with(
             "automations.js",
             extension_view!("automations/views/automations.js"),

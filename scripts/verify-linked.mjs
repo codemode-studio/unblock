@@ -16,6 +16,7 @@ const origin = (repo, env) =>
     ["-C", repo, "remote", "add", "origin", "https://github.com/example/monodrive.git"],
     { env },
   );
+const set = (kernel, id, value) => kernel.run("settings.set", { id, value });
 const timing = {};
 const timed = async (name, work) => {
   const from = performance.now();
@@ -46,6 +47,7 @@ await there.verify(async () => {
   });
   await here.verify(
     async (socket) => {
+      await here.run("settings.set", { id: "machines.name", value: "macbook" });
       origin(here.repo, here.env);
       await here.run("projects.add", { folder: here.repo, title: "Monodrive" });
       await here.run("threads.create", {
@@ -178,11 +180,67 @@ await there.verify(async () => {
           await wait({ text: "Starting there." });
           await shot("4-placed");
 
+          const bothHave = async (id, value) => {
+            for (const kernel of [here, there]) {
+              let saved;
+              for (let tries = 0; tries < 20 && saved !== value; tries++)
+                saved = (await kernel.run("settings.get", { id })).value;
+              assert.equal(saved, value, id + " on " + kernel.name);
+            }
+          };
+          const order = "threads.projectOrder";
+          const key = "settings/user/" + order;
+          const latest = async () => "sync-change-" + (await here.run("sync.status")).changes[0].id;
+          await set(here, order, "activity");
+          await set(there, order, "name");
+          await tap("Machines");
+          await tap("machine-link-0-sync-switch");
+          await wait({ key: "sync-prefer-here" });
+          await shot("5-sync-offer");
+          await tap("sync-enable");
+          await wait({ key: "sync-conflict-" + key });
+          await wait({ key: "machines-count" });
+          await bothHave(order, "activity");
+          await shot("6-sync-choice");
+          const [{ choices }] = (await here.run("sync.status")).choices;
+          await tap("sync-choice-" + key + "-" + choices[1].id);
+          await wait({ text: "Last activity → Name" });
+          await bothHave(order, "name");
+
+          await set(there, "threads.notifyEnabled", false);
+          await timed("a change there shows here", () => wait({ text: "Changed to Off" }));
+          await tap((await latest()) + "-options");
+          await wait({ key: "sync-menu" });
+          await shot("7-sync-menu");
+          await tap("sync-undo");
+          await wait({ text: "· Just now · Undone" });
+          await bothHave("threads.notifyEnabled", true);
+
+          await set(there, order, "activity");
+          await wait({ text: "Name → Last activity" });
+          await tap((await latest()) + "-options");
+          await tap("sync-separate");
+          await wait({ key: "sync-separate-" + key + "-share" });
+          await shot("8-sync-separate");
+          await set(there, order, "name");
+          await set(there, "threads.separateWorking", false);
+          await wait({ text: "Show working threads separately" });
+          assert.equal((await here.run("settings.get", { id: order })).value, "activity");
+          await tap("sync-separate-" + key + "-share");
+          await bothHave(order, "name");
+
+          await tap(placed.threadId);
           await there.un("stop");
           await timed("says it is away", () => wait({ key: "machine-away" }));
-          await shot("5-away");
+          await shot("9-away");
+          await tap("Machines");
+          await wait({ key: "machine-link-0-sync-state", text: "Away" });
+          await shot("10-sync-away");
           console.log("timing", timing);
           here.passed("Linked threads list, open, answer, start and go away in a real window");
+          here.passed(
+            "Setup syncs, is chosen, undone, kept separate and waits for the other machine",
+          );
         },
         display.env,
       );

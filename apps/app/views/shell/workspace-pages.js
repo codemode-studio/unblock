@@ -2,6 +2,8 @@ const remote = require("./remote");
 const rpc = require("./rpc");
 const onlyPage = require("@unblock/onlyPage");
 const inboxView = require("./inbox");
+const createSettingsView = require("./settings");
+const { displayName, entryOf } = require("./pickers");
 
 function inboxItemStatus(entry) {
   return entry.doneAt ? "done" : entry.snoozedUntil ? "snoozed" : "active";
@@ -76,6 +78,7 @@ const ctx = {
     return activeThread;
   },
   workflowsWaiting: 0,
+  sync: null,
   extensionProblems: new Map(),
   generations: new Map(),
   machineKey: null,
@@ -83,6 +86,7 @@ const ctx = {
   space: null,
   spaceKey: null,
   localSetting,
+  describeSetting,
   get preferences() {
     const { local } = settings;
     if (preferences.from !== local) {
@@ -95,8 +99,6 @@ const ctx = {
   },
 };
 let preferences = { from: null, values: {} };
-let waitingStream = null;
-let waitingGeneration;
 
 let providers = null;
 let providersKey = null;
@@ -248,6 +250,20 @@ let appearance = "dark",
 function localSetting(id) {
   return settings.local.find((entry) => entry.id === id);
 }
+/** How Settings shows the setting `id`: the icon of its page and its values as text. */
+function describeSetting(id) {
+  const setting = localSetting(id);
+  if (!setting) return null;
+  return {
+    symbol: settings.localUi.pages.find((page) => page.id === setting.ui?.page)?.icon,
+    text(value) {
+      if (typeof value?.model !== "string") return createSettingsView.valueText(setting, value);
+      ensureProviders();
+      const { instanceId, agent, model } = value;
+      return displayName(entryOf(providers ?? [], instanceId ?? agent, model)?.model, model);
+    },
+  };
+}
 function followTheme() {
   const selected = localSetting("themes.selected")?.value;
   const scheme =
@@ -388,7 +404,8 @@ function extensionChanges(events) {
   followUpdates();
   followInboxUnread();
   followInboxAll();
-  followWaiting();
+  waiting.follow();
+  synced.follow();
   if (!hadShortcuts && enabled("shortcuts"))
     outgoing.push({
       id: "app:shortcuts",
@@ -486,27 +503,45 @@ function followInboxUnread() {
   }
 }
 
-function followWaiting() {
-  const loaded = running("workflows");
-  const generation = ctx.generations.get("workflows");
-  if (!loaded || waitingGeneration !== generation) {
-    unsubscribe(waitingStream);
-    waitingStream = null;
-  }
-  if (!loaded) ctx.workflowsWaiting = 0;
-  else if (!waitingStream) {
-    waitingGeneration = generation;
-    waitingStream = subscribe("workflows.waiting", {});
-  }
+/** Follows a stream on every page while its extension runs. `take` gets undefined once it doesn't. */
+function watched(extension, stream, take) {
+  let key = null;
+  let generation;
+  return {
+    follow() {
+      const loaded = running(extension);
+      const now = ctx.generations.get(extension);
+      if (!loaded || generation !== now) {
+        unsubscribe(key);
+        key = null;
+      }
+      if (!loaded) take();
+      else if (!key) {
+        generation = now;
+        key = subscribe(stream, {});
+      }
+    },
+    receive(frame) {
+      if (!key || frame.id !== key) return false;
+      if (!frame.chunk) key = null;
+      const latest = frame.result?.at?.(-1)?.item;
+      return (latest && take(latest)) || { sameStructure: true };
+    },
+    lost() {
+      key = null;
+    },
+  };
 }
 
-function waitingFrame(frame) {
-  if (!frame.chunk) waitingStream = null;
-  const count = frame.result?.at?.(-1)?.item.count ?? ctx.workflowsWaiting;
-  if (count === ctx.workflowsWaiting) return { sameStructure: true };
+const waiting = watched("workflows", "workflows.waiting", ({ count } = { count: 0 }) => {
+  const changed = count !== ctx.workflowsWaiting;
   ctx.workflowsWaiting = count;
+  return changed;
+});
+const synced = watched("sync", "sync.changes", (status = null) => {
+  ctx.sync = status;
   return true;
-}
+});
 
 function followInboxAll() {
   const want = currentPage === "inbox" && extensionStates.get("inbox") === "active";
@@ -2007,7 +2042,10 @@ function receive(frame) {
     return true;
   }
 
-  if (waitingStream && frame.id === waitingStream) return waitingFrame(frame);
+  for (const stream of [waiting, synced]) {
+    const taken = stream.receive(frame);
+    if (taken) return taken;
+  }
   if (frame.id === inbox.unreadStream) {
     if (frame.chunk && Array.isArray(frame.result)) {
       const latest = frame.result.at(-1)?.item;
@@ -2599,7 +2637,9 @@ function disconnect() {
   inbox.listKey = null;
   inbox.choicesKey = null;
   inbox.refreshKey = null;
-  waitingStream = null;
+  waiting.lost();
+  synced.lost();
+  ctx.sync = null;
   inbox.unreadStream = null;
   inbox.allStream = null;
   inbox.allStreamSynced = false;
@@ -3166,7 +3206,7 @@ function renderBots(chrome) {
   ]);
 }
 
-const settingsView = require("./settings")({
+const settingsView = createSettingsView({
   spaceManager,
   open,
   settings,
@@ -3507,6 +3547,7 @@ module.exports = {
   inline: () => !!currentPage,
   inboxUnread: () => inbox.unread,
   workflowsWaiting: () => ctx.workflowsWaiting,
+  syncChoices: () => (ctx.sync?.machines.length ? ctx.sync.choices.length : 0),
   readUsage,
   usageMenu,
   updateReady: () => updates.state?.phase === "ready",

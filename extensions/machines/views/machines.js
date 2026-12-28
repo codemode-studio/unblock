@@ -36,6 +36,7 @@ const {
 } = require("./view");
 const rpc = require("./rpc");
 const { ago } = require("./time");
+const createSync = require("./sync");
 
 const levels = Object.fromEntries(
   Object.entries(accessLevels).map(([level, option]) => [level, option.title]),
@@ -176,7 +177,7 @@ function addressRows(addresses) {
 }
 
 function identity(item, inMap = false) {
-  const accessMeta = !inMap && item.type === "link" ? accessLevels[item.data.level] : null;
+  const accessMeta = inMap ? null : accessLevels[item.data.level];
   const subColor = item.expired
     ? "status-warning"
     : accessMeta?.warning
@@ -329,6 +330,16 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   let nearbyKey = null;
   let blocked;
   let searching;
+  const read = { links: false, devices: false };
+  const sync = createSync({
+    invoke,
+    ctx,
+    tile,
+    thisComputer: () => machine?.name ?? "",
+    fail: (message) => {
+      error = { message };
+    },
+  });
 
   /** A closed Share stops being found and stops taking its code; the link someone copied lives on. */
   function closeCode() {
@@ -373,6 +384,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   function start(target) {
     tab = "machines-list";
     refresh();
+    sync.close();
     if (target?.link) {
       select("machines-add");
       panel.wanted = target.link;
@@ -394,6 +406,8 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
 
   function disconnect() {
     dismiss();
+    sync.disconnect();
+    read.links = read.devices = false;
     arrived = null;
     statusKey = linksKey = accessKey = routesKey = hostsKey = pending = null;
     codeKey = nearbyKey = shortCode = nearby = null;
@@ -419,6 +433,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       case "Snapshot":
         requests.clear();
         devices.clear();
+        read.devices = true;
         for (const d of event.devices) devices.set(d.id, d);
         for (const r of event.requests) requests.set(r.id, r);
         break;
@@ -454,6 +469,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   }
 
   function apply(frame) {
+    if (sync.receive(frame)) return true;
     if (frame.id === routesKey && routesKey) {
       if (!frame.chunk) routesKey = null;
       else if (machine) {
@@ -494,6 +510,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       if (frame.error) error = { message: "Couldn’t list linked machines.", retry: true };
       else {
         links = frame.result.links;
+        read.links = true;
         if (panel?.item?.type === "link") dismiss();
       }
       return true;
@@ -1770,23 +1787,25 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           tile(item.icon),
           identity(item),
           item.route && width >= 280 ? chip({ text: item.route, tone: "subtle" }) : null,
-          optionsButton(item),
-          optionsMenu(item),
+          ...(item.type === "synced" ? [] : [optionsButton(item), optionsMenu(item)]),
         ]),
         col({ w: "full" }, [
-          rule(),
-          row({ w: "full", h: 35, gap: 10, align: "center" }, [
-            label(item.activity, "meta", {
-              color: item.expired ? "status-warning" : "text-strong",
-              grow: 1,
-              truncate: true,
-            }),
-            width < 280
-              ? chip({ text: item.route, tone: "subtle" })
-              : item.last
-                ? label(item.last, "meta", { truncate: true })
-                : null,
-          ]),
+          item.activity ? rule() : null,
+          item.activity
+            ? row({ w: "full", h: 35, gap: 10, align: "center" }, [
+                label(item.activity, "meta", {
+                  color: item.expired ? "status-warning" : "text-strong",
+                  grow: 1,
+                  truncate: true,
+                }),
+                width < 280
+                  ? chip({ text: item.route, tone: "subtle" })
+                  : item.last
+                    ? label(item.last, "meta", { truncate: true })
+                    : null,
+              ])
+            : null,
+          ...sync.section(item, width - 28),
         ]),
       ]),
     ]);
@@ -1823,13 +1842,13 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     const columns = Math.min(3, Math.max(1, Math.floor((available + 12) / 312)));
     const cardWidth = Math.floor((available - 12 * (columns - 1)) / columns);
     const rows = [];
-    for (let i = 0; i < machines.length; i += columns)
-      rows.push(
-        row(
-          { w: "full", gap: 12, shrink: false },
-          machines.slice(i, i + columns).map((item) => machineCard(item, cardWidth)),
-        ),
-      );
+    for (const item of machines) {
+      const wide = sync.on(item.machine);
+      const last = rows.at(-1);
+      if (wide || !last || last.wide || last.items.length === columns)
+        rows.push({ wide, items: [item] });
+      else last.items.push(item);
+    }
     return col(
       {
         key: "machines-body",
@@ -1848,7 +1867,15 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         col({ w: "full", maxW: 980, shrink: false, gap: 28 }, [
           ...Array.from(requests.values()).map(requestRow),
           rows.length
-            ? col({ key: "machine-rows", w: "full", gap: 12, shrink: false }, rows)
+            ? col(
+                { key: "machine-rows", w: "full", gap: 12, shrink: false },
+                rows.map(({ wide, items }) =>
+                  row(
+                    { key: items[0].key + "-row", w: "full", gap: 12, shrink: false },
+                    items.map((item) => machineCard(item, wide ? available : cardWidth)),
+                  ),
+                ),
+              )
             : null,
           clients.length
             ? col({ key: "device-rows", w: "full", gap: 4, shrink: false }, [
@@ -2076,6 +2103,32 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     );
   }
 
+  /** The computers sync is on with that this one holds no link to, each drawn as a machine. */
+  function reachedUs(clients) {
+    if (!read.links || !read.devices) return [];
+    return (ctx.sync?.machines ?? [])
+      .filter((peer) => !links.some((link) => link.machine === peer.machine))
+      .map(({ machine: id, name }, index) => {
+        const client = clients.find(({ data }) => data.id === id);
+        return client
+          ? Object.assign({}, client, {
+              machine: id,
+              name,
+              subtitle: levels[client.data.level],
+            })
+          : {
+              key: "machine-synced-" + index,
+              type: "synced",
+              machine: id,
+              name,
+              data: { name },
+              icon: "machines",
+              color: "icon-weaker",
+              subtitle: "Not linked",
+            };
+      });
+  }
+
   function render(chrome) {
     takeInvitation();
     const width = chrome.width - (chrome.headerInset > 20 ? 16 : 288);
@@ -2102,6 +2155,9 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       return {
         key: "machine-link-" + index,
         type: "link",
+        machine: link.machine,
+        name: link.name,
+        linked: link.level === "full-access" && !expired,
         data: link,
         icon: "machines",
         expired,
@@ -2136,6 +2192,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         activity: expired ? "Expired" : data.connections ? "Active now" : ago(data.lastUsedAt),
       };
     });
+    const reached = reachedUs(clients);
     const compact = width - chrome.headerInset < 460;
     return col(
       {
@@ -2224,13 +2281,23 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
             })
           : null,
         tab === "machines-list"
-          ? list(local ? [local, ...remote] : remote, clients, width)
+          ? list(
+              [local, ...remote, ...reached].filter(Boolean),
+              clients.filter(({ data }) => !reached.some((item) => item.machine === data.id)),
+              width,
+            )
           : map(local, [...remote, ...clients], width, chrome.height),
         popover(chrome),
         removal(),
+        sync.render(chrome),
       ],
     );
   }
 
-  return { start, refresh, receive, disconnect, hide: dismiss, render };
+  function hide() {
+    dismiss();
+    sync.close();
+  }
+
+  return { start, refresh, receive, disconnect, hide, render };
 };

@@ -1327,6 +1327,7 @@ module.exports = {
         panel.sidebarWidth,
         pages.inboxUnread(),
         pages.workflowsWaiting(),
+        pages.syncChoices(),
       ],
       () =>
         col({ h: "full", shrink: false }, [

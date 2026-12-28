@@ -9,7 +9,10 @@ fn checkout() -> PathBuf {
             let target = to.join(path.file_name().unwrap());
             if path.is_dir() {
                 copy_views(&path, &target);
-            } else if path.extension().is_some_and(|extension| extension == "js") {
+            } else if path
+                .extension()
+                .is_some_and(|extension| extension == "js" || extension == "json")
+            {
                 fs::create_dir_all(to).unwrap();
                 fs::copy(&path, target).unwrap();
             }
@@ -22,10 +25,13 @@ fn checkout() -> PathBuf {
         &root.join("apps/app/views"),
     );
     for extension in fs::read_dir(repository.join("extensions")).unwrap() {
-        let views = extension.unwrap().path().join("views");
-        if views.is_dir() {
-            let id = views.parent().unwrap().file_name().unwrap();
-            copy_views(&views, &root.join("extensions").join(id).join("views"));
+        let extension = extension.unwrap().path();
+        for folder in ["views", "locales"] {
+            let from = extension.join(folder);
+            if from.is_dir() {
+                let id = extension.file_name().unwrap();
+                copy_views(&from, &root.join("extensions").join(id).join(folder));
+            }
         }
     }
     root

@@ -2159,3 +2159,11 @@ module.exports = function createView({
     },
   };
 };
+
+/** `value` as the row of `setting` shows it, or null when it has no short form. */
+module.exports.valueText = (setting, value) => {
+  const meta = settingMeta(setting);
+  const plain = !value || typeof value !== "object";
+  if (!plain && !meta.options && !meta.summary && !meta.sensitive) return null;
+  return formatMachineSettingValue(setting, meta, value, false);
+};

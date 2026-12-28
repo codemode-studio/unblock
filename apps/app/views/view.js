@@ -287,9 +287,10 @@ const shortcuts = {
     const shortcut = keymap.shortcuts.get(command);
     return shortcut ? keycaps(shortcut) : [];
   },
+  text: (shortcut) => keycaps(shortcut).join(platform.mac ? "" : " "),
   label(command) {
     const shortcut = keymap.shortcuts.get(command);
-    return shortcut ? keycaps(shortcut).join(platform.mac ? "" : " ") : "";
+    return shortcut ? shortcuts.text(shortcut) : "";
   },
   run(command) {
     keymap.requested = command;
@@ -1878,7 +1879,7 @@ function segments(options, value, onChange, group, compact = false, subject = ""
       h: control.h,
       ...(group ? { key: group, grow: compact ? 0 : 1, role: "radiogroup" } : {}),
     },
-    options.map(({ key, title, symbol, count, warning, alert }, index) => {
+    options.map(({ key, title, detail, maxW, symbol, count, warning, alert }, index) => {
       const selected = key === value;
       const id = group ? group + "-" + key : key;
       const pin = {
@@ -1893,15 +1894,17 @@ function segments(options, value, onChange, group, compact = false, subject = ""
         {
           key: id,
           role: group ? "radio" : "button",
-          label: count ? title + ", " + count : title,
+          label: [title, detail, count].filter(Boolean).join(", "),
           selected,
           h: tabSize,
-          ...(compact
-            ? { px: 10, shrink: false }
-            : group
-              ? { grow: 1, px: 5 }
-              : { px: 11, shrink: false }),
-          gap: symbol || alert ? 6 : count ? 5 : 0,
+          ...(detail !== undefined
+            ? { px: 10, minW: 0, maxW }
+            : compact
+              ? { px: 10, shrink: false }
+              : group
+                ? { grow: 1, minW: 0, maxW, px: 5 }
+                : { px: 11, shrink: false }),
+          gap: symbol || alert ? 6 : count || detail ? 5 : 0,
           center: true,
           focusable: true,
           radius: tabRadius(),
@@ -1921,7 +1924,14 @@ function segments(options, value, onChange, group, compact = false, subject = ""
             : label(title, "control", {
                 color: tone,
                 weight: 500,
+                truncate: true,
+                minW: 0,
               }),
+          detail
+            ? ui.row({ shrink: false, maxW: maxW && maxW * 0.45 }, [
+                label(detail, "meta", { truncate: true, minW: 0 }),
+              ])
+            : null,
           count ? label(String(count), "count", { tabular: true }) : null,
           alert
             ? ui.box({
@@ -1934,7 +1944,7 @@ function segments(options, value, onChange, group, compact = false, subject = ""
             : null,
         ],
       );
-      const wrapped = withTooltip(tab, title);
+      const wrapped = withTooltip(tab, detail ? title + " · " + detail : title);
       return selected ? layer(-1, wrapped) : wrapped;
     }),
   );
