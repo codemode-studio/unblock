@@ -19,7 +19,7 @@ jobs:
   publish:
     name: Publish
     if: vars.PUBLISH_AUR == 'true' && github.repository == 'codemode-studio/unblock' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: nscloud-ubuntu-24.04-amd64-2x4
     timeout-minutes: 10
     # Only main may use it. It holds AUR_SSH_KEY.
     environment: aur

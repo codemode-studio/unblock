@@ -45,19 +45,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Podman makes namespaces of its own, which a Namespace runner allows only when it is privileged.
           - arch: x64
-            runner:
-              [
-                nscloud-ubuntu-24.04-amd64-8x16-with-features,
-                "namespace-features:container.privileged=true",
-              ]
+            runner: amd64
             systems: docker.io/library/ubuntu:20.04 docker.io/library/ubuntu:22.04 docker.io/library/archlinux:latest
           # Arch publishes no arm64 image.
           - arch: arm64
-            runner: ubuntu-24.04-arm
+            runner: arm64
             systems: docker.io/library/ubuntu:20.04 docker.io/library/ubuntu:22.04
-    runs-on: ${{ matrix.runner }}
+    # Rootless Podman needs nested namespaces on both architectures.
+    runs-on:
+      - nscloud-ubuntu-24.04-${{ matrix.runner }}-8x16-with-features
+      - namespace-features:container.privileged=true
     timeout-minutes: 60
     outputs:
       x64: ${{ steps.built.outputs.x64 }}
