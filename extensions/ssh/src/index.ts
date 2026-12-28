@@ -1,5 +1,3 @@
-import { spawn } from "node:child_process";
-import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -16,6 +14,7 @@ import * as Scope from "effect/Scope";
 import * as EffectStream from "effect/Stream";
 
 import * as Forward from "./forward.ts";
+import * as Release from "./release.ts";
 import * as Remote from "./remote.ts";
 import * as Ssh from "./ssh.ts";
 
@@ -115,42 +114,7 @@ const HostsStream = Stream.make("ssh.hosts", {
 
 const ROOT = NodePath.resolve(import.meta.dirname, "../../..");
 
-const run = (command: string, args: ReadonlyArray<string>) =>
-  Effect.callback<Buffer, Command.Failure>((resume) => {
-    const child = spawn(command, args, { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] });
-    const out: Array<Buffer> = [];
-    let said = "";
-    child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
-    child.stderr.on("data", (chunk: Buffer) => {
-      said = (said + chunk.toString("utf8")).slice(-1024);
-    });
-    child.on("error", (error) =>
-      resume(
-        Effect.fail(new Command.Failure({ reason: `Couldn't run ${command}: ${error.message}` })),
-      ),
-    );
-    child.on("close", (code) =>
-      code === 0
-        ? resume(Effect.succeed(Buffer.concat(out)))
-        : resume(
-            Effect.fail(
-              new Command.Failure({
-                reason: `This machine's Unblock at ${ROOT} must be a Git checkout to send it: ${said.trim()}`,
-              }),
-            ),
-          ),
-    );
-  });
-
 const cameAsDownload = NodeFS.existsSync(NodePath.join(ROOT, "release.json"));
-
-/** The commit this kernel runs from, and the archive of it that goes there. */
-const release = Effect.gen(function* () {
-  const commit = (yield* run("git", ["rev-parse", "HEAD"])).toString("utf8").trim();
-  const archive = yield* run("git", ["archive", "--format=tar.gz", commit]);
-  const sha256 = NodeCrypto.createHash("sha256").update(archive).digest("hex");
-  return { commit, archive: new Uint8Array(archive), sha256 };
-});
 
 const nameFor = (host: string) => {
   const slug = host
@@ -311,7 +275,7 @@ export default Extension.make({
         yield* save(record);
         return yield* Effect.gen(function* () {
           const found = yield* Remote.probe(host);
-          const { commit, archive, sha256 } = yield* release;
+          const { commit, archive, sha256 } = yield* Release.of(ROOT);
           const short = commit.slice(0, 8);
           const change =
             found.commit === "" ? "fresh" : found.commit === commit ? "current" : "update";
