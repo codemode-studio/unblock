@@ -43,7 +43,8 @@ export interface LocalImportedMessage {
 export interface LocalImportInput {
   readonly source: string;
   readonly sourceThreadId: string;
-  readonly projectId: string;
+  /** Null for No project, where the thread gets a private folder of its own. */
+  readonly projectId: string | null;
   readonly title: string;
   readonly modelSelection: {
     readonly instanceId: string;
@@ -87,6 +88,11 @@ export interface Implementation {
    * seeded with history. Importing it again appends the source's newer messages until it first runs here.
    */
   readonly importThread?: (input: LocalImportInput) => Effect.Effect<LocalImportResult, string>;
+  /**
+   * Moves a project's threads to No project, each to a private folder of its own, and forgets the
+   * project. Answers why each thread that stayed did, which keeps the project.
+   */
+  readonly toNoProject?: (projectId: string) => Effect.Effect<ReadonlyArray<string>, string>;
   /**
    * Of the threads given, those that no longer exist, then each thread deleted from now on, whose
    * worktree goes with it.

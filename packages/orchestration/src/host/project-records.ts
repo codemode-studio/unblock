@@ -12,6 +12,7 @@ import {
   type ProjectScript,
   type ProjectTrackedFolder,
   type ThreadEnvMode,
+  ThreadId,
 } from "@unblock/orchestration-contracts";
 import * as NodeSqliteClient from "@unblock/orchestration-shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
@@ -96,6 +97,27 @@ export const threadCount = (projectId: ProjectId) =>
     return rows[0]?.count ?? 0;
   });
 
+/** The threads of a project that are not deleted, without those deleted with their parent: its side chats and subagents. */
+export const threads = (projectId: ProjectId) =>
+  explained(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const rows = yield* sql<{ readonly threadId: string; readonly title: string }>`
+        SELECT t.thread_id AS "threadId", json_extract(t.payload_json, '$.title') AS title
+        FROM orchestration_v2_projection_threads t
+        LEFT JOIN orchestration_v2_projection_threads parent
+          ON parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
+          AND parent.project_id = t.project_id
+          AND parent.deleted_at IS NULL
+          AND (json_extract(t.payload_json, '$.lineage.sideChat')
+            OR json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent')
+        WHERE t.project_id = ${projectId} AND t.deleted_at IS NULL AND parent.thread_id IS NULL
+        ORDER BY t.thread_id
+      `.pipe(NodeSqliteClient.readOnly);
+      return rows.map(({ threadId, title }) => ({ threadId: ThreadId.make(threadId), title }));
+    }),
+  );
+
 export const usage = (projectId: ProjectId) =>
   explained(
     Effect.gen(function* () {
@@ -123,10 +145,10 @@ export const usage = (projectId: ProjectId) =>
 export const remove = (projectId: ProjectId) =>
   explained(
     Effect.gen(function* () {
-      const threads = yield* threadCount(projectId);
-      if (threads > 0) {
+      const kept = yield* threadCount(projectId);
+      if (kept > 0) {
         return yield* refused(
-          `The project has ${threads} thread${threads === 1 ? "" : "s"}. Delete ${threads === 1 ? "it" : "them"} with threads.delete first; the project's folder is never touched.`,
+          `The project has ${kept} thread${kept === 1 ? "" : "s"}. Pass deleteThreads to projects.remove to delete ${kept === 1 ? "it" : "them"} too; the project's folder is never touched.`,
         );
       }
       yield* commit({ type: "project.delete", commandId: commandId(), projectId });

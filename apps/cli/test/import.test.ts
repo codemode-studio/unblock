@@ -247,6 +247,25 @@ afterAll(async () => {
   for (const home of homes.splice(0)) NodeFS.rmSync(home, { recursive: true, force: true });
 });
 
+const readThread = (threadId: string) =>
+  invoke<{
+    agentFolder: string;
+    projection: {
+      thread: { projectId: string; settledAt: string | null; pinnedAt: string | null };
+      messages: ReadonlyArray<{ text: string }>;
+    };
+  }>("threads.get", { threadId });
+const converse = (threadId: string, text: string) =>
+  Effect.gen(function* () {
+    yield* invoke("threads.send", { threadId, text });
+    const turn = yield* invoke<{ turn: number; cwd: string; text: string }>("scripted.next-turn", {
+      threadId,
+    });
+    yield* invoke("scripted.complete", { turn: turn.turn });
+    yield* invoke("threads.wait", { threadId, timeoutSeconds: 30 });
+    return turn;
+  });
+
 describe("importing from other apps", () => {
   let kernel: Awaited<ReturnType<typeof startKernel>>;
   let folder: string;
@@ -576,6 +595,101 @@ describe("importing from other apps", () => {
       expect(agentImports.x1.threads).toEqual({ imported: 1, existing: 0, skipped: 0 });
       expect(agentImports.x2.threads).toEqual({ imported: 0, existing: 1, skipped: 0 });
       expect(agentImports.x2.threadIds).toEqual(agentImports.x1.threadIds);
+    },
+  );
+
+  it(
+    "imports T3 Code threads without a project into No project, and moves there those an earlier import made a project of",
+    SLOW,
+    async () => {
+      const base = NodePath.join(kernel.home, "t3");
+      const scratch = NodePath.join(base, "scratch");
+      const userdata = NodePath.join(base, "userdata");
+      NodeFS.mkdirSync(scratch, { recursive: true });
+      NodeFS.mkdirSync(userdata);
+      const outside = buildSourceDb(base, scratch);
+      const source = new DatabaseSync(outside);
+      source.exec(`
+        UPDATE orchestration_v2_projection_threads SET thread_id = 'loose-' || thread_id;
+        UPDATE orchestration_v2_projection_turn_items SET thread_id = 'loose-' || thread_id;
+        UPDATE scheduled_tasks SET task_id = 'loose-' || task_id;
+        UPDATE projection_projects SET title = 'Studio Mac' WHERE project_id = 'proj-1';
+      `);
+      source.close();
+      const recognized = NodePath.join(userdata, "statev2.sqlite");
+      NodeFS.copyFileSync(outside, recognized);
+
+      interface Imported {
+        readonly projects: { readonly imported: number; readonly existing: number };
+        readonly threads: { readonly imported: number; readonly existing: number };
+        readonly threadIds: ReadonlyArray<string>;
+        readonly warnings: ReadonlyArray<string>;
+      }
+      const run = (from: string) =>
+        invoke<Imported>("import.run", { source: "t3code", from, includeSchedules: false });
+      const titles = Effect.map(
+        invoke<{ projects: ReadonlyArray<{ title: string }> }>("projects.list", {}),
+        ({ projects }) => projects.map(({ title }) => title),
+      );
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const earlier = yield* run(outside);
+          const before = yield* titles;
+          const [archivedId, activeId] = earlier.threadIds;
+          const there = yield* converse(activeId!, "Carry on in the old project.");
+          const again = yield* run(recognized);
+          const after = yield* titles;
+          const active = yield* readThread(activeId!);
+          const archived = yield* readThread(archivedId!);
+          const here = yield* converse(activeId!, "Carry on without a project.");
+          const rows = new DatabaseSync(recognized);
+          rows.exec(`
+            UPDATE orchestration_v2_projection_threads SET thread_id = 'fresh-' || thread_id;
+            UPDATE orchestration_v2_projection_turn_items SET thread_id = 'fresh-' || thread_id;
+          `);
+          rows.close();
+          const fresh = yield* invoke<Imported>("import.run", {
+            source: "t3code",
+            from: recognized,
+          });
+          return {
+            earlier,
+            before,
+            there,
+            again,
+            after,
+            active,
+            archived,
+            here,
+            fresh,
+            freshThread: yield* readThread(fresh.threadIds[1]!),
+            finally: yield* titles,
+          };
+        }),
+      );
+
+      expect(result.before).toContain("Studio Mac");
+      expect(result.there.cwd).toBe(NodeFS.realpathSync(scratch));
+      expect(result.after).not.toContain("Studio Mac");
+      expect(result.again.threads).toMatchObject({ imported: 0, existing: 2 });
+      expect(result.again.threadIds).toEqual(result.earlier.threadIds);
+      expect(result.active.projection.thread.projectId).toBe("project:scratch");
+      expect(result.active.projection.thread.pinnedAt).not.toBeNull();
+      expect(result.active.projection.messages.map(({ text }) => text)).toContain(
+        "Noted: source database stays untouched.",
+      );
+      expect(result.archived.projection.thread).toMatchObject({
+        projectId: "project:scratch",
+        settledAt: expect.any(String),
+      });
+      expect(result.archived.agentFolder).not.toBe(result.active.agentFolder);
+      expect(result.here.cwd).toBe(NodeFS.realpathSync(result.active.agentFolder));
+      expect(result.here.cwd).not.toContain(NodeFS.realpathSync(base));
+
+      expect(result.fresh.threads).toMatchObject({ imported: 2, existing: 0 });
+      expect(result.fresh.warnings).toContainEqual(expect.stringContaining("Weekly triage"));
+      expect(result.freshThread.projection.thread.projectId).toBe("project:scratch");
+      expect(result.finally).toEqual(result.after);
     },
   );
 

@@ -45,6 +45,13 @@ const resolveDbPath = (from?: string): string => {
   return from;
 };
 
+/** T3 Code's own folder for threads without a project, which it lists as a project named after the machine. */
+const scratchFolders = (dbPath: string) =>
+  new Set([
+    NodePath.join(NodePath.dirname(NodePath.dirname(NodePath.resolve(dbPath))), "scratch"),
+    NodePath.join(NodeOS.homedir(), ".t3", "scratch"),
+  ]);
+
 const columnsOf = (db: DatabaseSync, tableName: string): Set<string> =>
   new Set(
     db
@@ -169,6 +176,7 @@ const readDatabase = (options: {
     const projectFilter = options.projectIds ? new Set(options.projectIds) : undefined;
     const threadFilter = options.threadIds ? new Set(options.threadIds) : undefined;
 
+    const scratch = scratchFolders(dbPath);
     const projects: Array<Source.SourceProject> = [];
     if (tables.has("projection_projects")) {
       const projectCols = columnsOf(db, "projection_projects");
@@ -186,12 +194,14 @@ const readDatabase = (options: {
         const workspaceRoot = str(row.workspace_root);
         if (projectId.length === 0 || workspaceRoot.length === 0) continue;
         if (projectFilter !== undefined && !projectFilter.has(projectId)) continue;
+        const noProject = scratch.has(NodePath.resolve(workspaceRoot));
         projects.push({
           sourceId: projectId,
-          title,
+          title: noProject ? "No project" : title,
           folder: workspaceRoot,
           pinned: hasPinnedAt && optStr(row.pinned_at) !== null,
           exists: NodeFS.existsSync(workspaceRoot),
+          ...(noProject ? { noProject } : {}),
         });
       }
     }

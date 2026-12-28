@@ -1559,6 +1559,7 @@ function confirmDialog({
   cancelTitle = "Cancel",
   danger = true,
   disabled = false,
+  confirmDisabled = false,
   focusReturn,
   onCancel,
   onConfirm,
@@ -1588,7 +1589,7 @@ function confirmDialog({
               symbol: confirmSymbol,
               danger,
               compact: true,
-              disabled,
+              disabled: disabled || confirmDisabled,
               onPress: onConfirm,
             })
           : button({
@@ -1596,7 +1597,7 @@ function confirmDialog({
               title: confirmTitle,
               danger,
               compact: true,
-              disabled,
+              disabled: disabled || confirmDisabled,
               onPress: onConfirm,
             }),
       ],

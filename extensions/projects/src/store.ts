@@ -7,6 +7,7 @@ import type {
   ProjectTrackedFolder,
   RepositoryIdentity,
   ThreadEnvMode,
+  ThreadId,
 } from "@unblock/orchestration-contracts";
 import type * as Folders from "@unblock/extension-git/folders";
 import { ExtensionPoint } from "@unblock/sdk";
@@ -48,6 +49,13 @@ export interface Implementation {
       readonly threadCount: number;
       readonly checkouts: ReadonlyArray<{ readonly path: string; readonly branch?: string }>;
     },
+    Refused
+  >;
+  /** The project's threads, settled ones included, without those deleted with their parent. */
+  readonly threads: (
+    projectId: ProjectId,
+  ) => Effect.Effect<
+    ReadonlyArray<{ readonly threadId: ThreadId; readonly title: string }>,
     Refused
   >;
   readonly update: (projectId: ProjectId, changes: Changes) => Effect.Effect<void, Refused>;

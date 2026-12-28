@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vite-plus/test";
 
-import { gitIn, invoke, repository, scripted, start, why } from "./scripted-kernel.ts";
+import { gitIn, invoke, invokeAs, repository, scripted, start, why } from "./scripted-kernel.ts";
 import { SLOW, type Project, kernel, at } from "./projects-kernel.ts";
 
 const list = () =>
@@ -14,6 +14,15 @@ const list = () =>
     invoke<{ projects: ReadonlyArray<Project> }>("projects.list", {}),
     ({ projects }) => projects,
   );
+
+const createIn = (folder: string, title: string, workspace: object) =>
+  invoke<{ threadId: string; worktreePath: string | null }>("threads.create", {
+    folder,
+    title,
+    modelSelection: scripted,
+    accessMode: "full-access",
+    workspace,
+  });
 
 describe("projects", () => {
   it(
@@ -99,12 +108,83 @@ describe("projects", () => {
         result.other.project.id,
         result.added.project.id,
       ]);
-      expect(result.keptWhileThreads).toContain("threads.delete");
+      expect(result.keptWhileThreads).toContain("deleteThreads");
       expect(NodeFS.existsSync(result.folder)).toBe(true);
       expect(result.removed.removed).toBe(true);
       expect(result.afterRemoval.map((project) => project.id)).toEqual([result.other.project.id]);
       expect(result.notAFolder).toContain("There is no folder");
       expect(result.relative).toContain("absolute path");
+    },
+  );
+
+  it(
+    "removes a project with its threads only when asked, and keeps every thread while one would lose work",
+    SLOW,
+    async () => {
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const folder = repository(at("retired"));
+          const other = repository(at("kept"));
+          const settled = yield* createIn(folder, "Settled", { type: "folder" });
+          yield* invoke("threads.settle", { threadId: settled.threadId });
+          const running = yield* createIn(folder, "Running", { type: "folder" });
+          yield* invoke("threads.send", { threadId: running.threadId, text: "Take your time." });
+          yield* invoke("scripted.next-turn", { threadId: running.threadId });
+          const edited = yield* createIn(folder, "Edited", { type: "worktree" });
+          const elsewhere = yield* createIn(other, "Elsewhere", { type: "folder" });
+          const { projection } = yield* invoke<{
+            projection: { thread: { projectId: string; worktreePath: string } };
+          }>("threads.get", { threadId: edited.threadId });
+          const { projectId, worktreePath } = projection.thread;
+          NodeFS.writeFileSync(NodePath.join(worktreePath, "draft.md"), "Unsaved\n");
+          const live = Effect.map(
+            invoke<{ threads: ReadonlyArray<{ threadId: string }> }>("threads.list", {}),
+            ({ threads }) => threads.map(({ threadId }) => threadId),
+          );
+          const check = yield* invoke<{
+            losses: ReadonlyArray<{ title: string; reason: string }>;
+          }>("projects.checkRemove", { projectId });
+          const refused = yield* why(invoke("projects.remove", { projectId, deleteThreads: true }));
+          const afterRefusal = yield* live;
+          const belowLevel = yield* why(
+            invokeAs({ who: "person", level: "auto-accept-edits" }, "projects.remove", {
+              projectId,
+              deleteThreads: true,
+              discardChanges: true,
+            }),
+          );
+          const removed = yield* invoke("projects.remove", {
+            projectId,
+            deleteThreads: true,
+            discardChanges: true,
+          });
+          return {
+            ids: { running, edited, elsewhere },
+            check,
+            refused,
+            afterRefusal,
+            belowLevel,
+            removed,
+            worktreeLeft: NodeFS.existsSync(worktreePath),
+            folderLeft: NodeFS.existsSync(NodePath.join(folder, ".git")),
+            left: yield* live,
+            projects: (yield* list()).map((project) => project.id),
+            projectId,
+          };
+        }),
+      );
+      expect(result.check).toMatchObject({ losses: [{ title: "Edited" }] });
+      expect(result.refused).toContain("“Edited”");
+      expect(result.afterRefusal).toEqual(
+        expect.arrayContaining([result.ids.running.threadId, result.ids.edited.threadId]),
+      );
+      expect(result.belowLevel).toContain("projects.remove");
+      expect(result.removed).toEqual({ removed: true, threadsDeleted: 3 });
+      expect(result.worktreeLeft).toBe(false);
+      expect(result.folderLeft).toBe(true);
+      expect(result.left).toContain(result.ids.elsewhere.threadId);
+      expect(result.left).not.toContain(result.ids.running.threadId);
+      expect(result.projects).not.toContain(result.projectId);
     },
   );
 

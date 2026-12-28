@@ -11,11 +11,12 @@ import {
   ProjectScript,
   RepositoryIdentity,
   ThreadEnvMode,
+  ThreadId,
   TrimmedNonEmptyString,
 } from "@unblock/orchestration-contracts";
 import { type Caller, fenced } from "@unblock/contracts/caller";
 import * as Folders from "@unblock/extension-git/folders";
-import { Command, Extension, ExtensionPoint, KernelHome, Setting } from "@unblock/sdk";
+import { Calls, Command, Extension, ExtensionPoint, KernelHome, Setting } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -101,14 +102,34 @@ const Update = Command.make("projects.update", {
   output: Schema.Struct({ project: Store.Project }),
 });
 
+const CheckRemove = Command.make("projects.checkRemove", {
+  title: "Check a project before removal",
+  description: "The threads whose unsaved work projects.remove would lose with deleteThreads.",
+  access: "read",
+  expose: ["cli"],
+  input: Schema.Struct({ projectId: ProjectId }),
+  output: Schema.Struct({
+    losses: Schema.Array(
+      Schema.Struct({ threadId: ThreadId, title: Schema.String, reason: Schema.String }),
+    ),
+  }),
+});
+
 const Remove = Command.make("projects.remove", {
   title: "Remove a project",
   description:
-    "Forgets a project that has no threads left. Its folder and files are never touched.",
+    "Forgets a project; its folder is never touched. deleteThreads deletes its threads first, as threads.delete does. Losing the work projects.checkRemove lists needs discardChanges.",
   access: "destructive",
   expose: ["cli"],
-  input: Schema.Struct({ projectId: ProjectId }),
-  output: Schema.Struct({ removed: Schema.Boolean }),
+  input: Schema.Struct({
+    projectId: ProjectId,
+    deleteThreads: Schema.optional(Schema.Boolean),
+    discardChanges: Schema.optional(Schema.Boolean),
+  }),
+  output: Schema.Struct({
+    removed: Schema.Boolean,
+    threadsDeleted: Schema.optional(Schema.Int),
+  }),
 });
 
 const Cwd = TrimmedNonEmptyString.annotate({
@@ -171,6 +192,11 @@ const WriteFile = Command.make("projects.writeFile", {
   input: Schema.Struct({ cwd: Cwd, relativePath: RelativePath, contents: Schema.String }),
   output: Schema.Struct({ relativePath: Schema.String }),
 });
+
+const DeleteCheck = Schema.Union([
+  Schema.Struct({ allowed: Schema.Literal(true) }),
+  Schema.Struct({ allowed: Schema.Literal(false), reason: Schema.String }),
+]);
 
 const refuse = (reason: string) => Effect.fail(new Command.Failure({ reason }));
 
@@ -318,8 +344,20 @@ const realHome = (path: string) => {
   }
 };
 
+const threadsOf = (projectId: ProjectId) =>
+  Effect.gen(function* () {
+    yield* shellOf(projectId);
+    return yield* (yield* store).threads(projectId).pipe(Effect.mapError(explain));
+  });
+const forCaller = (caller: Caller): Calls.As => ({
+  who: "automation",
+  level: caller.level,
+  for: caller,
+});
+
 export default Extension.make({
   activate: Effect.gen(function* () {
+    const calls = yield* Calls.Calls;
     yield* Setting.declarePage({
       id: "projects",
       view: "projects.settings",
@@ -496,12 +534,62 @@ export default Extension.make({
       }),
     );
 
-    yield* Command.handle(Remove, ({ projectId }) =>
+    /** The threads whose deletion loses work, each with what threads.checkDelete says it loses. */
+    const lossesOf = (
+      threads: ReadonlyArray<{ readonly threadId: ThreadId; readonly title: string }>,
+      caller: Caller,
+    ) =>
+      Effect.forEach(
+        threads,
+        ({ threadId, title }) =>
+          calls.run("threads.checkDelete", { threadId }, forCaller(caller)).pipe(
+            Effect.flatMap(Schema.decodeUnknownEffect(DeleteCheck)),
+            Effect.mapError(explain),
+            Effect.map((check) =>
+              check.allowed ? [] : [{ threadId, title, reason: check.reason }],
+            ),
+          ),
+        { concurrency: 8 },
+      ).pipe(Effect.map((all) => all.flat()));
+
+    yield* Command.handle(CheckRemove, ({ projectId }, caller) =>
       Effect.gen(function* () {
-        yield* shellOf(projectId);
-        yield* (yield* store).remove(projectId).pipe(Effect.mapError(explain));
-        return { removed: true };
+        return { losses: yield* lossesOf(yield* threadsOf(projectId), caller) };
       }),
+    );
+
+    yield* Command.handle(
+      Remove,
+      ({ projectId, deleteThreads = false, discardChanges = false }, caller) =>
+        Effect.gen(function* () {
+          const threads = yield* threadsOf(projectId);
+          if (deleteThreads && !discardChanges) {
+            const losses = yield* lossesOf(threads, caller);
+            if (losses.length > 0) {
+              return yield* refuse(
+                `Nothing was deleted, because this loses work: ${losses.map(({ title, reason }) => `“${title}”: ${reason}`).join(" ")} Pass discardChanges to delete it anyway.`,
+              );
+            }
+          }
+          if (deleteThreads) {
+            for (const [deleted, { threadId, title }] of threads.entries()) {
+              yield* calls
+                .run("threads.delete", { threadId, discardChanges }, forCaller(caller))
+                .pipe(
+                  Effect.catch(({ message }) =>
+                    refuse(
+                      `The project was kept: ${deleted} of its ${threads.length} threads were deleted, then “${title}” could not be. ${message}`,
+                    ),
+                  ),
+                );
+            }
+          }
+          yield* (yield* store).remove(projectId).pipe(Effect.mapError(explain));
+          return {
+            removed: true,
+            ...(deleteThreads ? { threadsDeleted: threads.length } : {}),
+          };
+        }),
     );
     yield* Command.handle(ListEntries, ({ cwd, directoryPath }, caller) =>
       Effect.gen(function* () {

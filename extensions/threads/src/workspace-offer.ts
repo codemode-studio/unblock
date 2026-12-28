@@ -1,3 +1,5 @@
+import * as NodeCrypto from "node:crypto";
+
 import { DeviceId } from "@unblock/contracts/machine";
 import {
   CommandId,
@@ -9,20 +11,26 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "@unblock/orchestration-contracts";
+import * as ProjectRecords from "@unblock/orchestration/host/project-records";
 import * as ThreadFolders from "@unblock/orchestration/host/thread-folders";
 import * as ThreadLinks from "@unblock/orchestration/host/thread-links";
+import * as ThreadWorkspaces from "@unblock/orchestration/host/thread-workspaces";
 import * as OrchestrationEventStore from "@unblock/orchestration/persistence/OrchestrationEventStore";
 import * as EventSink from "@unblock/orchestration/orchestration/EventSink";
 import * as ImportedHistory from "@unblock/orchestration/orchestration/importedHistory";
 import * as ProjectStore from "@unblock/orchestration/orchestration/ProjectStore";
 import * as ProjectionStore from "@unblock/orchestration/orchestration/ProjectionStore";
-import { isUserProject } from "@unblock/orchestration/project/ManagedProjectFolders";
+import {
+  isUserProject,
+  scratchProjectId,
+} from "@unblock/orchestration/project/ManagedProjectFolders";
 import * as ThreadImportService from "@unblock/orchestration/orchestration/ThreadImportService";
 import * as ThreadManagementService from "@unblock/orchestration/orchestration/ThreadManagementService";
 import { ExtensionPoint } from "@unblock/sdk";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -75,6 +83,11 @@ export const register = (
     const events = yield* OrchestrationEventStore.OrchestrationEventStore;
     const importer = yield* ThreadImportService.ThreadImportService;
     const threads = yield* ThreadManagementService.ThreadManagementService;
+    const workspaces = yield* ThreadWorkspaces.ThreadWorkspaces;
+    const context = yield* Effect.context<
+      ProjectStore.ProjectStoreV2 | EventSink.EventSinkV2 | SqlClient.SqlClient
+    >();
+    const privateFolder = Effect.scoped(workspaces.prepare({ folder: null, workspace: undefined }));
     const sink = yield* EventSink.EventSinkV2;
     const appendHistory = Effect.fn(function* (
       threadId: ThreadId,
@@ -159,9 +172,12 @@ export const register = (
         ),
       importThread: (input) =>
         Effect.gen(function* () {
-          const projectId = yield* decodeProjectId(input.projectId).pipe(
-            Effect.mapError((error) => error.message),
-          );
+          const projectId =
+            input.projectId === null
+              ? scratchProjectId
+              : yield* decodeProjectId(input.projectId).pipe(
+                  Effect.mapError((error) => error.message),
+                );
           const modelSelection = yield* decodeModelSelection(input.modelSelection).pipe(
             Effect.mapError((error) => error.message),
           );
@@ -190,6 +206,16 @@ export const register = (
               interactionMode: "default",
               linkOrigin: undefined,
               messages,
+              ...(input.projectId === null
+                ? {
+                    workspace: () =>
+                      Effect.map(privateFolder, (prepared) => ({
+                        worktreePath: prepared.agentFolder,
+                        branch: null,
+                        undo: workspaces.discard({ folder: null, prepared }),
+                      })),
+                  }
+                : {}),
             })
             .pipe(Effect.mapError((error) => error.message));
           if (result.created) {
@@ -215,6 +241,37 @@ export const register = (
           const appended = result.created ? 0 : yield* appendHistory(result.threadId, messages);
           return { threadId: result.threadId, created: result.created, appended };
         }),
+      toNoProject: (id) =>
+        Effect.gen(function* () {
+          const projectId = yield* decodeProjectId(id);
+          const stayed: Array<string> = [];
+          for (const { threadId, title } of yield* ProjectRecords.threads(projectId)) {
+            const thread = yield* projections.getThread(threadId);
+            const prepared = yield* privateFolder;
+            const moved = yield* threads
+              .dispatch({
+                type: "thread.workspace.move",
+                commandId: CommandId.make(`command:no-project:${NodeCrypto.randomUUID()}`),
+                threadId,
+                projectId: prepared.projectId,
+                worktreePath: prepared.agentFolder,
+                expectedProjectId: thread.projectId,
+                expectedWorktreePath: thread.worktreePath,
+              })
+              .pipe(
+                Effect.tapError(() => workspaces.discard({ folder: null, prepared })),
+                Effect.result,
+              );
+            if (Result.isFailure(moved)) {
+              stayed.push(`Kept thread ${title} in its project: ${moved.failure.message}`);
+            }
+          }
+          if (stayed.length === 0) yield* ProjectRecords.remove(projectId);
+          return stayed;
+        }).pipe(
+          Effect.provideContext(context),
+          Effect.mapError((error) => error.message),
+        ),
       removed: (known) =>
         Stream.unwrap(
           Effect.gen(function* () {

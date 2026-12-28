@@ -33,6 +33,8 @@ export const SourceProject = Schema.Struct({
   folder: Schema.String,
   pinned: Schema.Boolean,
   exists: Schema.Boolean,
+  /** Where the source keeps threads without a project. They import into No project. */
+  noProject: Schema.optional(Schema.Literal(true)),
 });
 export type SourceProject = typeof SourceProject.Type;
 

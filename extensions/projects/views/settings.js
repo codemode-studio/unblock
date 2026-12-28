@@ -187,14 +187,46 @@ module.exports = function createProjectSettingsViews(host) {
   let error = null;
   let script = null;
   let removing = false;
+  let removalKey = null;
+  let losses = null;
   let query = "";
   let draftName = null;
   let revealed = null;
   let revision = 0;
 
+  function checkRemoval() {
+    losses = null;
+    removalKey = invokeFor(projectTarget, "projects.checkRemove", { projectId: project.id });
+  }
+
+  /** After a refusal the project may have other threads than the dialog counted. */
+  function rereadForRemoval() {
+    losses = null;
+    const id = invokeFor(projectTarget, "projects.get", { projectId: project.id });
+    detailKey = id
+      ? { id, projectId: project.id, target: projectTarget, spaceKey: projectSpaceKey }
+      : null;
+  }
+
+  function removalMessage(count) {
+    if (!count) return "This removes the project from Unblock. Its folder and files stay on disk.";
+    const threads =
+      count === 1 ? "its thread" : "its " + count + " threads, settled ones included,";
+    const lost = losses?.length ? " Unsaved or unmerged work in those worktrees is lost." : "";
+    return (
+      "This stops and permanently deletes " +
+      threads +
+      " and Unblock’s worktrees for them." +
+      lost +
+      " The project’s own folder stays on disk."
+    );
+  }
+
   function closeDialog() {
     host.closeSelect();
     removing = false;
+    removalKey = null;
+    losses = null;
     script = null;
     error = null;
     revision++;
@@ -470,6 +502,7 @@ module.exports = function createProjectSettingsViews(host) {
         error = rpc.reason(frame.error, "Couldn’t read the project.");
       } else {
         detail = result;
+        if (removing && detail.threadCount) checkRemoval();
         const identity =
           result.project.repositoryIdentity ??
           project?.repositoryIdentity ??
@@ -485,12 +518,20 @@ module.exports = function createProjectSettingsViews(host) {
       }
       return true;
     }
+    if (removalKey && id === removalKey) {
+      removalKey = null;
+      const result = host.unwrapForMachine(frame, projectTarget ?? null);
+      if (result?.losses) losses = result.losses;
+      else error = rpc.reason(frame.error, "Couldn’t check the project’s threads.");
+      return true;
+    }
     if (writeKey && id === writeKey.id) {
       const req = writeKey;
       writeKey = null;
       const result = host.unwrapForMachine(frame, req.target ?? null);
       if (!result?.project && !result?.removed) {
         error = rpc.reason(frame.error, "Couldn’t save the project.");
+        if (removing) rereadForRemoval();
         return true;
       }
       revealed = null;
@@ -1202,32 +1243,39 @@ module.exports = function createProjectSettingsViews(host) {
             key: "project-remove",
             title: "Remove project",
             danger: true,
-            disabled: disabled || count !== 0,
+            disabled,
             onPress: () => {
               removing = true;
               error = null;
+              if (count) checkRemoval();
             },
           }),
         ],
-        count === 1
-          ? "Delete the remaining thread first."
-          : count
-            ? "Delete the " + count + " remaining threads first, including settled threads."
-            : null,
+        null,
         56,
       ),
       removing
         ? confirmDialog({
             key: "project-remove-dialog",
-            title: "Remove " + project.title + "?",
-            message:
-              error ?? "This removes the project from Unblock. Its folder and files stay on disk.",
-            confirmTitle: "Remove project",
-            disabled,
+            title: count
+              ? "Delete " + project.title + " and its " + (count === 1 ? "thread?" : "threads?")
+              : "Remove " + project.title + "?",
+            message: error ?? removalMessage(count),
+            confirmTitle: losses?.length
+              ? "Delete anyway"
+              : count
+                ? "Delete project and threads"
+                : "Remove project",
+            disabled: !!writeKey,
+            confirmDisabled: disabled || (!!count && !losses),
             focusReturn: "project-remove",
             onCancel: closeDialog,
             onConfirm: () => {
-              const reqId = invokeFor(projectTarget, "projects.remove", { projectId: project.id });
+              const reqId = invokeFor(projectTarget, "projects.remove", {
+                projectId: project.id,
+                ...(count ? { deleteThreads: true } : {}),
+                ...(losses?.length ? { discardChanges: true } : {}),
+              });
               if (reqId) {
                 writeKey = {
                   id: reqId,

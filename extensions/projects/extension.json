@@ -3,5 +3,6 @@
   "name": "Projects",
   "version": "0.1.0",
   "description": "The folders threads work in.",
+  "capabilities": ["commands"],
   "offers": ["@unblock/extension-projects/store"]
 }

@@ -110,7 +110,6 @@ fn project_saved(
 fn project_settings_save_project_model_options_and_reset_without_changing_the_global_setting() {
     let (mut rt, rx, mut project) =
         project_settings(3, json!({"instanceId":"agent","model":"base"}));
-    assert!(!element(&rt, "project-remove").focusable);
     assert!(shows(&rt, "Base model"));
     assert_eq!(rect(&rt, "project-settings-tabs")[1], 166.);
     setup_click(&mut rt, "project-model");
@@ -178,6 +177,47 @@ fn project_settings_confirm_removal_and_keep_a_refusal_in_the_dialog() {
     assert!(shows(&rt, "A new thread was added."));
     setup_click(&mut rt, "project-remove-dialog-cancel");
     assert!(rt.find("project-remove-dialog").is_none());
+}
+
+#[test]
+fn removing_a_project_with_threads_names_what_is_lost_before_deleting_them() {
+    let (mut rt, rx, project) = project_settings(5, Value::Null);
+    let confirm = "project-remove-dialog-confirm";
+    setup_click(&mut rt, "project-remove");
+    assert!(shows(&rt, "Delete unblock and its threads?"));
+    assert!(!element(&rt, confirm).focusable, "not before the threads are checked");
+    let check = next_page_rpc(&rx, "projects.checkRemove");
+    assert_eq!(check["params"]["input"], json!({"projectId":"p"}));
+    reply(&mut rt, &check, json!({"losses":[]}));
+    assert_eq!(element(&rt, confirm).label.as_deref(), Some("Delete project and threads"));
+    setup_click(&mut rt, confirm);
+    let remove = next_page_rpc(&rx, "projects.remove");
+    assert_eq!(remove["params"]["input"], json!({"projectId":"p","deleteThreads":true}));
+    fail_page_rpc(&mut rt, &remove, "Nothing was deleted, because this loses work.");
+    assert!(shows(&rt, "Nothing was deleted, because this loses work."));
+
+    let detail = next_page_rpc(&rx, "projects.get");
+    assert!(element(&rt, "project-remove-dialog-cancel").focusable && !element(&rt, confirm).focusable);
+    reply(
+        &mut rt,
+        &detail,
+        json!({"project":project,"threadCount":5,"repository":null,"repositories":[],"checkouts":[]}),
+    );
+    let losses = json!([{"threadId":"t","title":"One","reason":"Uncommitted changes."}]);
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "projects.checkRemove"),
+        json!({"losses":losses}),
+    );
+    assert_eq!(element(&rt, confirm).label.as_deref(), Some("Delete anyway"));
+    setup_click(&mut rt, confirm);
+    let remove = next_page_rpc(&rx, "projects.remove");
+    assert_eq!(
+        remove["params"]["input"],
+        json!({"projectId":"p","deleteThreads":true,"discardChanges":true})
+    );
+    reply(&mut rt, &remove, json!({"removed":true,"threadsDeleted":5}));
+    assert!(rt.find("project-remove-dialog").is_none() && rt.find("projects-back").is_none());
 }
 
 #[test]

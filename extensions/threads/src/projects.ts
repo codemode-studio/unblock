@@ -70,6 +70,11 @@ export const register = Effect.fnUntraced(function* (
           Effect.mapError(refused),
           Effect.provideContext(context),
         ),
+      threads: (projectId) =>
+        ProjectRecords.threads(projectId).pipe(
+          Effect.mapError(refused),
+          Effect.provideContext(context),
+        ),
       update: (projectId, changes) =>
         projectId === scratchProjectId
           ? Effect.fail(new Store.Refused({ message: `There is no project ${projectId}.` }))

@@ -311,12 +311,23 @@ export default Extension.make({
               Effect.orElseSucceed(() => []),
             );
 
-          const projectMap = new Map<string, string>();
+          const projectMap = new Map<string, string | null>();
           let projectsImported = 0;
           let projectsExisting = 0;
           let projectsSkipped = 0;
 
           for (const project of payload.projects) {
+            if (project.noProject) {
+              projectMap.set(project.sourceId, null);
+              const listed = existingProjects.get(canonicalFolder(project.folder));
+              if (listed !== undefined && offer.toNoProject !== undefined) {
+                const problems = yield* offer
+                  .toNoProject(listed)
+                  .pipe(Effect.catch((reason) => Effect.succeed([reason])));
+                warnings.push(...problems);
+              }
+              continue;
+            }
             if (!project.exists) {
               projectsSkipped++;
               warnings.push(
@@ -429,6 +440,13 @@ export default Extension.make({
                 schedulesSkipped++;
                 warnings.push(
                   `Skipped schedule ${schedule.title}: its project (${schedule.projectSourceId}) was not imported.`,
+                );
+                continue;
+              }
+              if (targetProjectId === null) {
+                schedulesSkipped++;
+                warnings.push(
+                  `Skipped schedule ${schedule.title}: it has no project, and an automation needs one.`,
                 );
                 continue;
               }
