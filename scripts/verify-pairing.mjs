@@ -43,7 +43,7 @@ export async function checkPairing({ call, run, passed, wait, gone, tap, input, 
     await tap("machines-code-input");
     await type(shortCode.toLowerCase());
     await gone("machines-code-input");
-    await wait({ key: "machine-link-0-name", text: "macbook" });
+    await wait({ key: "machine-link-0-name", text: "MacBook" });
     await capture("machines-linked-by-code");
     const { devices } = await mac.run("machines.devices");
     assert.deepEqual(
@@ -86,7 +86,6 @@ export async function checkPairing({ call, run, passed, wait, gone, tap, input, 
       id: "machines.listen",
       value: { enabled: true, host: "127.0.0.1", port: 0 },
     });
-    await tap("machines-refresh");
     await gone("machine-link-0");
   });
 }

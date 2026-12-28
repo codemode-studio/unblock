@@ -210,6 +210,7 @@ describe("syncing extensions between two computers", () => {
         key: keyOf("cost"),
         choice: other!.id,
       });
+      await expect.poll(() => mac.run(Effect.isSuccess(versus)), { timeout: 20_000 }).toBe(true);
       const compared = await mac.run(versus);
       NodeFS.rmSync(kept(mac), { recursive: true });
       const lost = await mac.run(why(versus));
