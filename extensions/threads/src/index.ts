@@ -85,6 +85,7 @@ import * as Writing from "./writing.ts";
 const SidebarGrouping = Setting.make("threads.sidebarGrouping", {
   title: "Group threads by",
   description: "Organize the desktop sidebar by status or project.",
+  sync: true,
   schema: Schema.Literals(["by-status", "by-project"]),
   default: "by-status",
   ui: {
@@ -104,6 +105,7 @@ const SidebarGrouping = Setting.make("threads.sidebarGrouping", {
 const ProjectOrder = Setting.make("threads.projectOrder", {
   title: "Project order",
   description: "Sort sidebar projects after pinned projects.",
+  sync: true,
   schema: Schema.Literals(["activity", "name"]),
   default: "activity",
   ui: {
@@ -124,6 +126,7 @@ const ProjectOrder = Setting.make("threads.projectOrder", {
 const SeparateWorking = Setting.make("threads.separateWorking", {
   title: "Show working threads separately",
   description: "Give running threads their own section when grouped by status.",
+  sync: true,
   schema: Schema.Boolean,
   default: true,
   ui: {
@@ -140,6 +143,7 @@ const SeparateWorking = Setting.make("threads.separateWorking", {
 const DefaultModel = Setting.make("threads.defaultModel", {
   title: "Default model for new threads",
   description: "Desktop drafts use this model unless the project specifies its own.",
+  sync: true,
   schema: Schema.NullOr(AgentModelSelection),
   default: null,
   ui: {
@@ -156,6 +160,7 @@ const DefaultModel = Setting.make("threads.defaultModel", {
 const FallbackModel = Setting.make("threads.fallbackModel", {
   title: "Fallback model for new threads",
   description: "Used for new threads when the default model's provider is out of usage.",
+  sync: true,
   schema: Schema.NullOr(AgentModelSelection),
   default: null,
   ui: {
@@ -173,6 +178,7 @@ const HiddenModels = Setting.make("threads.hiddenModels", {
   title: "Hidden models",
   description:
     "Models hidden from the model picker, grouped by provider id. Older models start hidden; `+` before one's id shows it.",
+  sync: true,
   schema: Schema.Record(Schema.String, Schema.Array(Schema.String)),
   default: {},
   ui: {
@@ -213,6 +219,7 @@ const DefaultPermissions = Setting.make("threads.defaultPermissions", {
 const DefaultWorkspace = Setting.make("threads.defaultWorkspace", {
   title: "Workspace for new threads",
   description: "Checkout for new desktop drafts unless the project specifies its own.",
+  sync: true,
   schema: ThreadEnvMode,
   default: "worktree",
   ui: {
@@ -234,6 +241,7 @@ const DefaultWorkspace = Setting.make("threads.defaultWorkspace", {
 const ResponseStreaming = Setting.make("threads.responseStreaming", {
   title: "How an agent's answer streams in",
   description: "By paragraph, or the whole turn at once.",
+  sync: true,
   schema: ResponseStreamingMode,
   default: DEFAULT_SERVER_SETTINGS.responseStreamingMode,
   ui: {
@@ -272,6 +280,7 @@ const ContinueAfterRestart = Setting.make("threads.continueAfterRestart", {
 const AutoResumeLimitedThreads = Setting.make("threads.autoResumeLimitedThreads", {
   title: "Auto-resume threads when usage resets",
   description: "Automatically continue a thread once its provider's usage window resets.",
+  sync: true,
   schema: Schema.Boolean,
   default: DEFAULT_SERVER_SETTINGS.autoResumeLimitedThreads,
   ui: {
@@ -289,6 +298,7 @@ const AutoResumeLimitedThreads = Setting.make("threads.autoResumeLimitedThreads"
 const SnoozeLimitedThreads = Setting.make("threads.snoozeLimitedThreads", {
   title: "Snooze threads when usage limit is reached",
   description: "Automatically snooze a thread until its provider's usage window resets.",
+  sync: true,
   schema: Schema.Boolean,
   default: DEFAULT_SERVER_SETTINGS.snoozeLimitedThreads,
   ui: {
@@ -307,6 +317,7 @@ const Submodules = Setting.make("threads.worktreeSubmodules", {
   title: "Submodules in a thread's worktree",
   description:
     "none leaves them empty; top-level or recursive fetches them from their remotes and writes their URLs into the repository's Git config.",
+  sync: true,
   schema: WorktreeSubmodules,
   default: "recursive" as const,
   ui: {
@@ -330,6 +341,7 @@ const AutoSettleAfterDays = Setting.make("threads.autoSettleAfterDays", {
   title: "Settle threads after days without activity",
   description:
     "From 1 to 90 days; 0 turns it off. A pinned or snoozed thread, one that runs or waits for an answer, and one with threads.setAutoSettle off stay where they are.",
+  sync: true,
   schema: Schema.Union([Schema.Literal(0), SidebarAutoSettleAfterDays]),
   default: DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7,
   ui: {
@@ -362,6 +374,7 @@ const SettleOnMerge = Setting.make("threads.settleOnMerge", {
   title: "Settle a thread when its pull request merges",
   description:
     "A thread whose pull request merged after it last asked for work settles on its own, unless it is pinned, runs or waits for an answer. One whose pull request was closed without merging settles the same way even with this off, while this or threads.autoSettleAfterDays is on.",
+  sync: true,
   schema: Schema.Boolean,
   default: DEFAULT_SERVER_SETTINGS.sidebarAutoSettleOnMerge,
   ui: {

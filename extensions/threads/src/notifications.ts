@@ -52,6 +52,7 @@ export const NotificationsStream = UnblockStream.make("threads.notifications", {
 export const NotifyEnabled = Setting.make("threads.notifyEnabled", {
   title: "Desktop notifications",
   description: "Show native notifications for thread events.",
+  sync: true,
   schema: Schema.Boolean,
   default: true,
   ui: {
@@ -69,6 +70,7 @@ export const NotifyEnabled = Setting.make("threads.notifyEnabled", {
 export const NotifyApprovals = Setting.make("threads.notifyApprovals", {
   title: "Notify on approvals and questions",
   description: "Notify when an agent pauses for approval or input.",
+  sync: true,
   schema: Schema.Boolean,
   default: true,
   ui: {
@@ -85,6 +87,7 @@ export const NotifyApprovals = Setting.make("threads.notifyApprovals", {
 export const NotifyCompleted = Setting.make("threads.notifyCompleted", {
   title: "Notify when runs finish",
   description: "Notify when a thread finishes working.",
+  sync: true,
   schema: Schema.Boolean,
   default: true,
   ui: {
@@ -101,6 +104,7 @@ export const NotifyCompleted = Setting.make("threads.notifyCompleted", {
 export const NotifyFailed = Setting.make("threads.notifyFailed", {
   title: "Notify when runs fail",
   description: "Notify when a thread run fails.",
+  sync: true,
   schema: Schema.Boolean,
   default: true,
   ui: {
@@ -117,6 +121,7 @@ export const NotifyFailed = Setting.make("threads.notifyFailed", {
 export const NotifySound = Setting.make("threads.notifySound", {
   title: "Play notification sound",
   description: "Play the system notification sound for alerts.",
+  sync: true,
   schema: Schema.Boolean,
   default: true,
   ui: {
@@ -133,6 +138,7 @@ export const NotifySound = Setting.make("threads.notifySound", {
 export const NotifyOnlyWhenUnfocused = Setting.make("threads.notifyOnlyWhenUnfocused", {
   title: "Only when Unblock is unfocused",
   description: "Suppress desktop notifications while the Unblock window is focused.",
+  sync: true,
   schema: Schema.Boolean,
   default: true,
   ui: {

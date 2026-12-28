@@ -4,6 +4,7 @@ import * as NodePath from "node:path";
 import * as KernelClient from "@unblock/client";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
 import type { SettingsEvent, SettingState, SettingsUiSnapshot } from "@unblock/contracts/setting";
+import type { ResolvedTheme } from "@unblock/contracts/theme";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -121,7 +122,135 @@ afterAll(async () => {
   NodeFS.rmSync(kernel.home, { recursive: true, force: true });
 });
 
+/** What goes to the person's other computers when they sync a space. Everything else stays. */
+const SYNCED = [
+  "bots.defaultModel",
+  "inbox.pollInterval",
+  "settings.developerTools",
+  "shortcuts.rules",
+  "source-control.mergeMethod",
+  "source-control.projectMergeMethods",
+  "terminal.confirmEnd",
+  "themes.selected",
+  "threads.autoResumeLimitedThreads",
+  "threads.autoSettleAfterDays",
+  "threads.defaultModel",
+  "threads.defaultWorkspace",
+  "threads.fallbackModel",
+  "threads.hiddenModels",
+  "threads.modelOrder",
+  "threads.modelPresets",
+  "threads.notifyApprovals",
+  "threads.notifyCompleted",
+  "threads.notifyEnabled",
+  "threads.notifyFailed",
+  "threads.notifyOnlyWhenUnfocused",
+  "threads.notifySound",
+  "threads.projectOrder",
+  "threads.responseStreaming",
+  "threads.separateWorking",
+  "threads.settleOnMerge",
+  "threads.sidebarGrouping",
+  "threads.snoozeLimitedThreads",
+  "threads.worktreeSubmodules",
+  "threads.writer",
+];
+/** Programs, folders, accounts, ports, permissions and limits of one computer. */
+const LOCAL = [
+  "agent-acp.agents",
+  "agent-acp.enabled",
+  "agent-acp.programs",
+  "agent-antigravity.home",
+  "agent-antigravity.instances",
+  "agent-antigravity.launchArguments",
+  "agent-antigravity.program",
+  "agent-claude.home",
+  "agent-claude.instances",
+  "agent-claude.launchArguments",
+  "agent-claude.mcpOnFirstUse",
+  "agent-claude.program",
+  "agent-codex.home",
+  "agent-codex.instances",
+  "agent-codex.launchArguments",
+  "agent-codex.program",
+  "agent-grok.home",
+  "agent-grok.instances",
+  "agent-grok.launchArguments",
+  "agent-grok.program",
+  "automations.maxRunning",
+  "automations.webhookHost",
+  "automations.webhookPort",
+  "device.openh264",
+  "extensions.autoUpdate",
+  "git.fetchInterval",
+  "github.apiUrl",
+  "machines.listen",
+  "machines.name",
+  "settings.updateTrack",
+  "source-control.accounts",
+  "source-control.projectAccounts",
+  "source-control.token",
+  "tailscale.expose",
+  "tailscale.program",
+  "terminal.shell",
+  "threads.cloneFolder",
+  "threads.continueAfterRestart",
+  "threads.defaultPermissions",
+  "threads.linkFolders",
+  "threads.modelListUrl",
+  "threads.placement",
+  "threads.pruneEventHistory",
+  "workflows.maxRunning",
+  "workflows.maxSteps",
+];
+
 describe("extension-owned Settings UI and locales", () => {
+  it("has every built-in setting on one side: synced between computers or not", SLOW, async () => {
+    const settings = await kernel.run(invoke<ReadonlyArray<SettingState>>("settings.list", {}));
+    const ids = (sync: boolean) =>
+      settings
+        .filter((each) => each.extensionId !== "scripted" && (each.sync === true) === sync)
+        .map((each) => String(each.id))
+        .toSorted();
+
+    expect(ids(true)).toEqual(SYNCED);
+    expect(ids(false)).toEqual(LOCAL);
+  });
+
+  it("draws the default look while a theme isn't installed, then the theme", SLOW, async () => {
+    const id = "far-away";
+    const value = { light: `${id}.sepia`, dark: `${id}.sepia` };
+    const looks = await kernel.run(
+      Effect.gen(function* () {
+        yield* invoke("settings.set", { id: "themes.selected", value });
+        const client = yield* KernelClient.KernelClient;
+        const seen = yield* Queue.unbounded<ResolvedTheme>();
+        yield* client["stream.subscribe"]({
+          id: "themes.resolved",
+          input: { id: value.dark, appearance: "dark" },
+        }).pipe(
+          Stream.runForEach(({ item }) => Queue.offer(seen, item as ResolvedTheme)),
+          Effect.forkScoped,
+        );
+        const before = yield* Queue.take(seen);
+        writeSpaceExtension(id, {
+          version: "0.1.0",
+          source: `import { Extension, Theme } from "@unblock/sdk";
+export default Extension.make({
+  activate: Theme.provide({ id: "${id}.sepia", name: "Sepia", dark: { colors: { "bg-base": "#221100" } } }),
+});
+`,
+        });
+        const after = yield* Queue.take(seen);
+        const kept = yield* invoke<SettingState>("settings.get", { id: "themes.selected" });
+        yield* invoke("settings.reset", { id: "themes.selected" });
+        return { before: before.id, after: after.colors["bg-base"], kept: kept.value };
+      }),
+    );
+
+    expect(looks).toEqual({ before: "themes.unblock", after: "#221100", kept: value });
+  });
+
   it(
     "delivers localized Setting.declare UI metadata and Settings pages/sections from all built-in extensions",
     SLOW,

@@ -23,6 +23,7 @@ export const WriterSetting = Setting.make("threads.writer", {
   title: "Agent that writes commit messages, pull requests and branch names",
   description:
     "The agent from threads.providers, and optionally its model, that git.writeCommitMessage, source-control.writePullRequest and threads.writeBranchName send changes or a thread's first message to, with your own sign-in. Only an agent that writes without running commands can be named. Without a model it writes on the small model it picks.",
+  sync: true,
   schema: Schema.Struct({
     agent: ProviderInstanceId,
     model: Schema.optional(TrimmedNonEmptyString),

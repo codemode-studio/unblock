@@ -159,6 +159,8 @@ export const SettingDescriptor = Schema.Struct({
   default: Schema.Unknown,
   /** The fields whose values are secrets. */
   secrets: Schema.Array(SecretField),
+  /** Whether a saved value may go to the person's other computers. */
+  sync: Schema.optional(Schema.Boolean),
   /** Optional declarative UI presentation metadata owned by the declaring extension. */
   ui: Schema.optional(SettingUi),
 });

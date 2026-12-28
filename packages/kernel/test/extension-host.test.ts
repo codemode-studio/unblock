@@ -214,6 +214,18 @@ const loader = Layer.succeed(ExtensionLoader.ExtensionLoader, {
         });
         return Extension.make({ activate: Setting.declare(choice) });
       }
+      if (behavior === "fields" || behavior.startsWith("synced-")) {
+        const look = Setting.make(`${NodePath.basename(root)}.look`, {
+          title: "Look",
+          schema: Schema.Struct({
+            dark: behavior === "synced-secret" ? Setting.Secret : Schema.String,
+          }),
+          default: { dark: "" },
+          sync: behavior !== "fields",
+          ui: { scopes: behavior === "synced-machine" ? ["machine"] : ["user"] },
+        });
+        return Extension.make({ activate: Setting.declare(look) });
+      }
       if (behavior === "counter") {
         const choice = Setting.make(`${NodePath.basename(root)}.choice${attempt}`, {
           title: "Choice",
@@ -446,7 +458,13 @@ const settings = () =>
   Settings.layer.pipe(
     Layer.provide(
       Layer.succeed(Settings.SettingsConfig, {
-        layers: [{ layer: "user", file: NodePath.join(home, "settings.json"), secrets: home }],
+        layers: [
+          {
+            layer: "user",
+            file: NodePath.join(home, "settings.json"),
+            secrets: NodePath.join(home, "secrets"),
+          },
+        ],
       }),
     ),
     Layer.provide(
@@ -1441,6 +1459,57 @@ describe("ExtensionHost", () => {
     );
 
     expect(next).toBe("Changed");
+  });
+
+  it("replaces a setting only while it saves what the caller expects and this version reads all of the value", async () => {
+    setup();
+    write(space(), "chooser", "fields");
+
+    const result = await run(
+      Effect.gen(function* () {
+        const id = "chooser.look";
+        const chooser = (yield* Settings.Settings).forExtension({
+          id: Schema.decodeSync(ExtensionId)("chooser"),
+          manifest: { name: "chooser", version: "1.0.0" },
+        });
+        const replace = (expected: unknown, value: unknown) =>
+          chooser.replace(id, "user", expected, value);
+        return {
+          first: yield* replace(undefined, { dark: "a" }),
+          stale: yield* replace(undefined, { dark: "b" }),
+          newer: yield* replace({ dark: "a" }, { dark: "b", contrast: "high" }),
+          kept: (yield* chooser.layered).map(({ layer, state }) => [layer, state.id, state.value]),
+          removed: yield* replace({ dark: "a" }, undefined),
+          left: (yield* chooser.inspect(id, "user")).layer,
+        };
+      }),
+    );
+
+    expect(result).toEqual({
+      first: "saved",
+      stale: "changed",
+      newer: "unreadable",
+      kept: [["user", "chooser.look", { dark: "a" }]],
+      removed: "saved",
+      left: "default",
+    });
+  });
+
+  it("refuses to sync a setting with a secret or one that belongs to a machine", async () => {
+    setup();
+    write(space(), "chooser", "synced-secret");
+    write(space(), "other", "synced-machine");
+
+    const errors = await run(
+      Effect.map(
+        until((extensions) => ["chooser", "other"].every((id) => extensions.get(id)?.error)),
+        (extensions) => ["chooser", "other"].map((id) => extensions.get(id)?.error),
+      ),
+    );
+
+    for (const error of errors) {
+      expect(error).toContain("a setting with secrets or for one machine can't sync");
+    }
   });
 
   it("reads a settings file changed outside the kernel, however long it had stayed the same before", async () => {

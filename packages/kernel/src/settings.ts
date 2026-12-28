@@ -20,6 +20,7 @@ import { type ExtensionPoint, Registry, Secrets, Setting, type Stream } from "@u
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -273,6 +274,14 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
       ),
     );
 
+  const layered = Effect.flatMap(Effect.all([declared, readAll]), ([all, files]) =>
+    Effect.forEach(
+      files.flatMap((file) => all.map((setting) => ({ file, setting }))),
+      ({ file, setting }) =>
+        Effect.map(stateOf(setting, [file]), (state) => ({ layer: file.layer, state })),
+    ),
+  );
+
   const readSnapshot = Effect.flatMap(Effect.all([declared, readAll]), ([all, files]) =>
     Effect.map(
       Effect.forEach(all, (setting) => stateOf(setting, files)),
@@ -425,6 +434,25 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
       }),
     );
 
+  const replace = (id: string, layer: SettingLayer, expected: unknown, value: unknown) =>
+    changing(
+      layer,
+      Effect.gen(function* () {
+        const setting = yield* find(id);
+        if (value !== undefined) {
+          const read = yield* Effect.option(setting.implementation.normalize(value));
+          if (Option.isNone(read) || !Equal.equals(read.value, value)) return "unreadable" as const;
+        }
+        const saved = yield* inspect(id, layer);
+        const current = saved.layer === "default" ? undefined : saved.value;
+        if (saved.issue !== undefined || !Equal.equals(current, expected)) {
+          return "changed" as const;
+        }
+        yield* value === undefined ? resetLocked(id, layer) : setLocked(id, value, layer);
+        return "saved" as const;
+      }),
+    );
+
   const changes = (mayReach: (owner: ExtensionId) => boolean) => (after: number | undefined) =>
     events.subscribe({
       snapshot: writes.withPermit(
@@ -548,12 +576,15 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
         pages: snapshot.pages.filter((page) => mayReach(page.extensionId)),
         sections: snapshot.sections.filter((section) => mayReach(section.extensionId)),
       })),
+      layered: Effect.map(layered, (all) => all.filter(({ state }) => mayReach(state.extensionId))),
       inspect: (id, layer) => Effect.andThen(reachable(id), inspect(id, layer)),
       set: (id, value, layer) =>
         Effect.andThen(reachable(id), changing(layer, setLocked(id, value, layer))),
       reset: (id, layer) => Effect.andThen(reachable(id), changing(layer, resetLocked(id, layer))),
       setEntry: (id, layer, key, value) =>
         Effect.andThen(reachable(id), setEntry(id, layer, key, value)),
+      replace: (id, layer, expected, value) =>
+        Effect.andThen(reachable(id), replace(id, layer, expected, value)),
       changes: changes(mayReach),
       read,
     };

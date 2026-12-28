@@ -137,6 +137,12 @@ export interface Setting<A> {
   readonly description?: string | undefined;
   readonly schema: Schema.Codec<A, unknown>;
   readonly default: A;
+  /**
+   * A value saved for this setting may go to the person's other computers. Without it, it never
+   * leaves this one. It is sent and shown as it is, so the setting must have no place for a secret.
+   * Refused on a setting with secrets or with `machine` among its scopes.
+   */
+  readonly sync?: boolean | undefined;
   readonly ui?: SettingUiInput | undefined;
 }
 
@@ -241,6 +247,11 @@ export class Settings extends Context.Service<
   {
     readonly list: Effect.Effect<ReadonlyArray<SettingState>, SettingsUnavailable>;
     readonly ui: Effect.Effect<SettingsUiSnapshot, SettingsUnavailable>;
+    /** Every setting once for each layer, as that layer alone has it, from one read of the files. */
+    readonly layered: Effect.Effect<
+      ReadonlyArray<{ readonly layer: SettingLayer; readonly state: SettingState }>,
+      SettingsUnavailable
+    >;
     /**
      * The setting as it is in force. With `layer`, as that layer alone has it: its saved value,
      * or the default with `layer` "default" when it saves none.
@@ -271,6 +282,20 @@ export class Settings extends Context.Service<
       id: string,
       layer: SettingLayer,
     ) => Effect.Effect<SettingState, SettingNotFound | SettingNotAllowed | SettingsUnavailable>;
+    /**
+     * Saves `value` only while the layer still saves `expected`, undefined being nothing saved.
+     * Answers "changed" when it saves something else, and "unreadable" when this version would
+     * refuse `value` or drop a part of it.
+     */
+    readonly replace: (
+      id: string,
+      layer: SettingLayer,
+      expected: unknown,
+      value: unknown,
+    ) => Effect.Effect<
+      "saved" | "changed" | "unreadable",
+      SettingNotFound | SettingNotAllowed | SettingInvalid | SettingsUnavailable
+    >;
     /**
      * Every setting, then each change. Resuming after the latest sequence sends
      * only what is new; after any other, a fresh snapshot first.
@@ -433,6 +458,10 @@ export const declare = Effect.fnUntraced(function* <A>(
     }
   }
 
+  if (setting.sync === true && (secrets.length > 0 || ui?.scopes?.includes("machine"))) {
+    return yield* notRegistered("a setting with secrets or for one machine can't sync");
+  }
+
   yield* ExtensionPoint.contribute(point, {
     descriptor: {
       id,
@@ -442,6 +471,7 @@ export const declare = Effect.fnUntraced(function* <A>(
       schema: jsonSchema(setting.schema),
       default: withoutSecrets(defaultValue, secrets),
       secrets,
+      ...(setting.sync === true ? { sync: true } : {}),
       ...(ui === undefined ? {} : { ui }),
     },
     implementation: {

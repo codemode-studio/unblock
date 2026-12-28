@@ -120,6 +120,8 @@ export default Extension.make({
 
 Today, settings resolve across `default` → `user` → `space` layers and are served through `settings.list`, `settings.get`, `settings.set`, `settings.reset`, and the `settings.changes` stream.
 
+A saved value stays on its computer. Add `sync: true` when a person would want the same value on their other computers, as for a color or a sort order. The value is sent and shown as it is, so such a setting must have no place for a secret. Leave it out for programs, folders, addresses, accounts, limits and permissions. The kernel refuses it on a setting with a secret or with `machine` among its `ui.scopes`.
+
 ### Adding options and sections to the Settings modal
 
 Extensions integrate with the Settings modal in two tiers so agents and authors can add options cleanly without hardcoding per-extension logic into the desktop shell:

@@ -15,6 +15,7 @@ const Id = Schema.Struct({ id: Schema.String });
 const DeveloperTools = Setting.make("settings.developerTools", {
   title: "Show developer tools",
   description: "Show performance and kernel diagnostics in the sidebar.",
+  sync: true,
   schema: Schema.Boolean,
   default: process.env.UNBLOCK_TEST_KERNEL === "1",
   ui: {

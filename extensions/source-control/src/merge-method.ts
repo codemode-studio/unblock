@@ -9,6 +9,7 @@ export const Preferred = Setting.make("source-control.mergeMethod", {
   title: "Preferred merge method",
   description:
     "Picking a merge method in a pull request saves it here. Used where the repository has no default of its own.",
+  sync: true,
   schema: Schema.NullOr(PullRequestMergeMethod),
   default: null,
   ui: { page: "source-control", scopes: ["user", "space"], hidden: true },
@@ -18,6 +19,7 @@ export const RepositoryDefaults = Setting.make("source-control.projectMergeMetho
   title: "Merge method for a repository",
   description:
     'The method preselected in one repository, keyed by its identity, such as {"github.com/donnes/monodrive": "rebase"}.',
+  sync: true,
   schema: Schema.Record(Schema.String, PullRequestMergeMethod),
   default: {},
   ui: { page: "source-control", scopes: ["user", "space", "project"], hidden: true },

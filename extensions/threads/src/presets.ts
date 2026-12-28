@@ -33,6 +33,7 @@ export type ModelOrderMap = typeof ModelOrderMap.Type;
 export const ModelPresetsSetting = Setting.make("threads.modelPresets", {
   title: "Model presets",
   description: "Saved model, effort and speed presets in display order.",
+  sync: true,
   schema: ModelPresets,
   default: [],
   ui: {
@@ -45,6 +46,7 @@ export const ModelPresetsSetting = Setting.make("threads.modelPresets", {
 export const ModelOrderSetting = Setting.make("threads.modelOrder", {
   title: "Model order",
   description: "Custom display order of models in the model picker, grouped by provider id.",
+  sync: true,
   schema: ModelOrderMap,
   default: {},
   ui: {

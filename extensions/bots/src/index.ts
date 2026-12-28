@@ -404,6 +404,7 @@ export default Extension.make({
       Setting.make("bots.defaultModel", {
         title: "Default model for new bots",
         description: "New bots use the Providers default unless you choose another model.",
+        sync: true,
         schema: Schema.NullOr(ModelSelection),
         default: null,
         ui: {

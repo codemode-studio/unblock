@@ -10,6 +10,7 @@ import { AttachmentId, Cols, Item, Rows, Terminal, TerminalId, WRITE_MOST } from
 const ConfirmEnd = Setting.make("terminal.confirmEnd", {
   title: "Ask before ending a terminal session",
   description: "Confirm before stopping the shell and its running commands.",
+  sync: true,
   schema: Schema.Boolean,
   default: true,
   ui: {

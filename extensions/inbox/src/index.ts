@@ -27,6 +27,7 @@ const PollInterval = Setting.make("inbox.pollInterval", {
   title: "Read the inbox in the background every (seconds)",
   description:
     "How often Unblock reads your code hosts for the inbox while nobody has it open; while it is open, every two minutes. 0 reads only while it is open or when asked.",
+  sync: true,
   schema: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 86_400 })),
   default: 300,
   ui: {

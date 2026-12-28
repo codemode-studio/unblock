@@ -15,10 +15,12 @@ const unset = new SettingsUnavailable({ reason: "No setting is saved here." });
 const nothingSaved = Setting.Settings.of({
   list: Effect.fail(unset),
   ui: Effect.fail(unset),
+  layered: Effect.fail(unset),
   inspect: () => Effect.fail(unset),
   set: () => Effect.fail(unset),
   setEntry: () => Effect.fail(unset),
   reset: () => Effect.fail(unset),
+  replace: () => Effect.fail(unset),
   changes: () => Stream.fail(unset),
   read: () => Effect.fail(unset),
 });

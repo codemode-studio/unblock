@@ -12,6 +12,7 @@ const Rules = Setting.make("shortcuts.rules", {
   title: "Keyboard shortcut rules",
   description:
     "Rules saved over the default shortcuts, each a key, a command and an optional condition. A command with a rule here no longer answers to its defaults.",
+  sync: true,
   schema: Bindings.StoredRules,
   default: [],
   ui: { page: "shortcuts", hidden: true },
