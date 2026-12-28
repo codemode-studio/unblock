@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
 import { compileIcon, infoPlist, OLDEST_MACOS } from "../mac-app.ts";
@@ -96,12 +97,24 @@ const run = (
 const digest = (bytes: Buffer) => crypto.createHash("sha256").update(bytes).digest("hex");
 const read = (file: string) => fs.readFileSync(file, "utf8").trim();
 
+const downloaded = async (url: string, triesLeft = 4): Promise<Buffer> => {
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(300_000) });
+    if (!response.ok) throw new Error(`it answered ${response.status}`);
+    return Buffer.from(await response.arrayBuffer());
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    if (triesLeft === 0) throw new BuildError(`${url} could not be downloaded: ${reason}.`);
+    console.error(`${url} failed (${reason}), trying again.`);
+    await setTimeout((5 - triesLeft) * 5_000);
+    return downloaded(url, triesLeft - 1);
+  }
+};
+
 const fetched = async (url: string, sha256: string) => {
   const file = path.join(CACHE, "fetched", `${sha256.slice(0, 12)}-${path.basename(url)}`);
   if (fs.existsSync(file) && digest(fs.readFileSync(file)) === sha256) return file;
-  const response = await fetch(url, { signal: AbortSignal.timeout(300_000) });
-  if (!response.ok) throw new BuildError(`${url} answered ${response.status}.`);
-  const bytes = Buffer.from(await response.arrayBuffer());
+  const bytes = await downloaded(url);
   if (digest(bytes) !== sha256) throw new BuildError(`${url} isn’t the file this build expects.`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, bytes);

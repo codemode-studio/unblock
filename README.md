@@ -128,11 +128,11 @@ Your data stays in `~/.un`. `un uninstall` removes everything else.
 
 ## Install on a Mac
 
-Download the `.dmg` from [Releases](https://github.com/codemode-studio/unblock/releases),
-`arm64` for Apple silicon or `x64` for Intel, and drag Unblock to Applications. It
-needs macOS 13.5 or later and Git, which `xcode-select --install` brings. Opening it
-puts `un` and `unblock` in `~/.local/bin`, for you to add to your `PATH`, and
-`unblock://` links open in it. A copy you run from the disk image can't update.
+Download the `.dmg` from [Releases](https://github.com/codemode-studio/unblock/releases)
+and drag Unblock to Applications. It needs a Mac with Apple silicon, macOS 13.5 or
+later and Git, which `xcode-select --install` brings. Opening it puts `un` and
+`unblock` in `~/.local/bin`, for you to add to your `PATH`, and `unblock://` links
+open in it. A copy you run from the disk image can't update.
 
 - Nothing changes inside the app. The version before is in
   `~/Library/Application Support/Unblock`, and your data in `~/.un`.
