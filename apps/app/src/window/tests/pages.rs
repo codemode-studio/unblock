@@ -88,13 +88,14 @@ fn live_sidebar_exposes_only_real_surfaces_with_prefetched_bots() {
     assert!(rt.find("Inbox").is_some(), "live sidebar should show Inbox");
     assert!(rt.find("Bots").is_some(), "live sidebar should show Bots");
     let inbox = rect(&rt, "Inbox");
-    for (at, page) in ["Automations", "Machines"].into_iter().enumerate() {
-        let below = (at + 1) as f32 * (inbox[3] + 4.);
-        assert_eq!(
-            rect(&rt, page),
-            [inbox[0], inbox[1] + below, inbox[2], inbox[3]]
-        );
-    }
+    assert_eq!(
+        rect(&rt, "Automations"),
+        [inbox[0], inbox[1] + inbox[3] + 4., inbox[2], inbox[3]]
+    );
+    assert!(
+        rt.find("Machines").is_none(),
+        "Machines lives in the spaces menu, not as a standalone sidebar row"
+    );
     assert!(
         rt.find("Pull requests").is_none(),
         "Pull requests live in Inbox, not as a standalone sidebar row"
@@ -118,13 +119,10 @@ fn live_sidebar_exposes_only_real_surfaces_with_prefetched_bots() {
     press(&mut rt, rune::Key::Escape);
     rt.frame(0.2);
 
-    rt.click("Machines");
+    workspace_action(&mut rt, "open-machines");
     rt.frame(0.2);
     assert!(rt.find("page-machines").is_some());
     next_page_rpc(&rx, "machines.status");
-    rt.click("Machines");
-    rt.frame(0.2);
-    assert!(rt.find("header-t").is_some());
 
     let mut demo = desktop_runtime();
     assert!(demo.find("Inbox").is_some());

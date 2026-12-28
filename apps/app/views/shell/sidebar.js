@@ -634,12 +634,13 @@ function spacesMenu({ spaces, selected }, layout, setLayout, live) {
       },
     });
   const pages = live?.pages;
-  const entry = (page, title, symbol) =>
+  const entry = (page, title, symbol, waiting) =>
     menuItem({
       key: "open-" + page,
       title,
       symbol,
       lead: 18,
+      trailing: waiting ? [row({ key: page + "-count" }, [badge(waiting)])] : [],
       disabled: !live.connected,
       onPress: () => {
         closeFooter();
@@ -683,7 +684,8 @@ function spacesMenu({ spaces, selected }, layout, setLayout, live) {
           entry("spaces", "Manage spaces", "grid"),
           menuDivider(),
           entry("extensions", "Extensions", "extensions"),
-          pages.enabled("machines") && entry("machines", "Machines", "machines"),
+          pages.enabled("machines") &&
+            entry("machines", "Machines", "machines", pages.syncChoices?.()),
           menuDivider(),
         ]
       : []),
@@ -753,7 +755,9 @@ function footer(workspace, layout, setLayout, live, devtools) {
     },
     [
       selected
-        ? spaceTile(selected, sidebarLayout.lead, { needsYou: selected.needsYou })
+        ? spaceTile(selected, sidebarLayout.lead, {
+            needsYou: selected.needsYou || live?.pages?.syncChoices?.() > 0,
+          })
         : lead(icon("grid", "icon-base", 18)),
       row({ w: 12, h: 12, center: true }, [icon("up", "icon-weak", 12)]),
     ],
@@ -1303,7 +1307,7 @@ function adjacentRow(snapshot, id, direction) {
   return order[index + direction]?.target ?? null;
 }
 
-const navigationPages = ["Inbox", "Automations", "Machines"];
+const navigationPages = ["Inbox", "Automations"];
 
 const threadJumps = Array.from({ length: 9 }, (_, index) => "thread.jump." + (index + 1));
 
@@ -1797,7 +1801,6 @@ function render(
   const counts = {
     inbox: live ? live.pages?.inboxUnread?.() : 3,
     automations: live?.pages?.workflowsWaiting?.(),
-    machines: live?.pages?.syncChoices?.(),
   };
   const pageRows = pageNames.map((name) => {
     const id = name.toLowerCase();

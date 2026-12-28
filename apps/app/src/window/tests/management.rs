@@ -373,7 +373,7 @@ fn management_machines_with(status_result: Value) -> (Runtime<Window>, Receiver<
 fn management_machines_mask_both_layouts_and_confirm_before_unlinking() {
     let (mut rt, rx, _) = management_machines();
     assert_eq!(rect(&rt, "page-machines-header")[3], 48.);
-    assert_eq!(rect(&rt, "machine-local")[2..], [318., 94.]);
+    assert_eq!(rect(&rt, "machine-local")[2..], [318., 102.]);
     assert_eq!(
         rect(&rt, "machine-link-0")[0] - rect(&rt, "machine-local")[0],
         330.
@@ -426,7 +426,13 @@ fn management_machines_mask_both_layouts_and_confirm_before_unlinking() {
         &check,
         json!({"links":[{"machine":"private-sample-remote","name":"private-sample-link","level":"read-only","status":"reachable"}]}),
     );
-    assert!(shows(&rt, "Reachable"));
+    assert!(!shows(&rt, "Reachable"), "the dot already says so");
+    let [x, y, w, h] = rect(&rt, "machine-link-0-status");
+    rt.pointer_move(x + w * 0.5, y + h * 0.5);
+    rt.frame(0.);
+    rt.frame(0.4);
+    assert_eq!(rt.help_tooltip().unwrap().0, "Reachable");
+    assert_eq!(rect(&rt, "machine-local")[3], rect(&rt, "machine-link-0")[3]);
 }
 
 #[test]
@@ -449,7 +455,15 @@ fn management_machines_draw_a_machine_linked_both_ways_once_and_unlink_it_both_w
     );
     rt.frame(0.2);
     assert!(shows(&rt, "Studio Mac") && !shows(&rt, "old-name.local"));
-    assert!(shows(&rt, "Reachable"), "its own connection here says so");
+    let [x, y, w, h] = rect(&rt, "machine-link-0-status");
+    rt.pointer_move(x + w * 0.5, y + h * 0.5);
+    rt.frame(0.);
+    rt.frame(0.4);
+    assert_eq!(
+        rt.help_tooltip().unwrap().0,
+        "Reachable",
+        "its own connection here says so"
+    );
     assert!(shows(&rt, "Phone"));
     rt.click("machine-link-0-options");
     rt.frame(0.2);
@@ -479,6 +493,46 @@ fn management_machines_draw_a_machine_linked_both_ways_once_and_unlink_it_both_w
     reply(&mut rt, &unlink, json!({"there":"left"}));
     let forget = next_page_rpc(&rx, "machines.forget");
     assert_eq!(forget["params"]["input"], json!({"device":id}));
+}
+
+#[test]
+fn management_machines_turn_the_check_icon_until_the_answer_and_finish_the_turn() {
+    let (mut rt, rx, _) = management_machines();
+    let icon = |rt: &Runtime<Window>| {
+        let [x, y, w, h] = rect(rt, "machines-refresh");
+        rt.elements()
+            .into_iter()
+            .find(|e| {
+                e.role == "icon"
+                    && (e.rect[0] + e.rect[2] / 2. - x - w / 2.).abs() < 1.
+                    && (e.rect[1] + e.rect[3] / 2. - y - h / 2.).abs() < 1.
+            })
+            .expect("the check icon")
+            .rect[2]
+    };
+    rt.frame(1.);
+    rt.frame(1.);
+    let upright = icon(&rt);
+    rt.click("machines-refresh");
+    let check = next_page_rpc(&rx, "machines.links");
+    rt.frame(0.016);
+    rt.frame(0.1);
+    assert!(icon(&rt) > upright + 1., "it turns while the check runs");
+    rt.click("machines-refresh");
+    assert!(rx.try_recv().is_err(), "one check at a time");
+    for _ in 0..4 {
+        rt.frame(0.25);
+    }
+    reply(
+        &mut rt,
+        &check,
+        json!({"links":[{"machine":"private-sample-remote","name":"private-sample-link","level":"read-only","status":"reachable"}]}),
+    );
+    rt.frame(0.05);
+    assert!(icon(&rt) > upright + 1., "it finishes the turn it is in");
+    rt.frame(1.);
+    rt.frame(1.);
+    assert_eq!(icon(&rt), upright);
 }
 
 #[test]
@@ -862,7 +916,11 @@ fn management_machines_settle_a_choice_against_every_value_that_was_shown() {
     ]})));
     rt.set_viewport((820., 700.), 1.);
     rt.frame(0.4);
-    assert!(rt.find("machines-count").is_some());
+    rt.click("spaces");
+    rt.frame(0.2);
+    assert!(inside(&rt, "machines-count", "open-machines"));
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.2);
     let lines: Vec<_> = rt
         .elements()
         .iter()
@@ -885,7 +943,10 @@ fn management_machines_settle_a_choice_against_every_value_that_was_shown() {
     assert!(shows(&rt, "The choices changed. Look at them again."));
     deliver(&mut rt, &stream, sync_status(json!({})));
     rt.frame(0.3);
-    assert!(rt.find("sync-conflict-settings/user/shortcuts.rules").is_none() && rt.find("machines-count").is_none());
+    assert!(rt.find("sync-conflict-settings/user/shortcuts.rules").is_none());
+    rt.click("spaces");
+    rt.frame(0.2);
+    assert!(rt.find("open-machines").is_some() && rt.find("machines-count").is_none());
 }
 
 #[test]
@@ -1286,7 +1347,11 @@ fn management_navigation_follows_extension_availability_without_a_restart() {
         json!({"_tag":"Snapshot","extensions":[{"id":"terminal","state":"disabled"},{"id":"bots","state":"active"},{"id":"inbox","state":"disabled"}]}),
     );
     assert!(rt.find("Inbox").is_none() && rt.find("Bots").is_some());
-    assert!(rt.find("Machines").is_some());
+    rt.click("spaces");
+    rt.frame(0.2);
+    assert!(rt.find("open-machines").is_some());
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.2);
     rt.click("right-panel");
     rt.frame(0.45);
     assert!(rt.find("surface-terminal").is_none() && rt.find("surface-folder").is_some());
@@ -1322,8 +1387,10 @@ fn management_navigation_follows_extension_availability_without_a_restart() {
         &mut rt,
         json!({"_tag":"Updated","status":{"id":"machines","state":"disabled"}}),
     );
-    assert!(rt.find("Machines").is_none());
-    workspace_action(&mut rt, "open-setup");
+    rt.click("spaces");
+    rt.frame(0.2);
+    assert!(rt.find("open-machines").is_none());
+    rt.click("open-setup");
     rt.frame(0.2);
     assert!(rt.find("page-setup").is_some());
     assert!(rt.find("setup-link-machine").is_none());

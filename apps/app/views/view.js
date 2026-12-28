@@ -644,6 +644,7 @@ function iconButton({
   size = toolbarLayout.size,
   iconSize = size < 28 ? 14 : 16,
   rotate,
+  spinning,
   corner = radius.lg,
   fill,
   hover = "surface-hover",
@@ -656,6 +657,7 @@ function iconButton({
 }) {
   const iconActive =
     typeof active === "boolean" ? active : typeof pressed === "boolean" ? pressed : undefined;
+  const glyph = icon(symbol, color, iconSize, "grid", undefined, iconActive);
   const node = ui.row(
     {
       key,
@@ -674,7 +676,7 @@ function iconButton({
       border,
       borderWidth,
     },
-    [icon(symbol, color, iconSize, "grid", undefined, iconActive)],
+    [spinning === undefined ? glyph : ui.spin({ id: key, active: spinning }, [glyph])],
   );
   const tipText = tip === false ? null : (tip ?? title);
   return withTooltip(node, tipText, { side: tooltipSide, keys: tooltipKeys });

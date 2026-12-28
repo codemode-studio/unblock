@@ -1344,24 +1344,24 @@ fn active_icons_crossfade_smoothly_inside_instant_window() {
     let _stream = connect(&mut rt, &rx);
     rt.frame(0.5);
 
-    // Clicking Machines inside the instant_changes() shell must animate its icon from regular to solid.
-    tap(&mut rt, "Machines");
+    // Clicking Automations inside the instant_changes() shell must animate its icon from regular to solid.
+    tap(&mut rt, "Automations");
     rt.frame(0.05);
-    let machines_layers: Vec<_> = rt
+    let automations_layers: Vec<_> = rt
         .elements()
         .into_iter()
-        .filter(|e| e.path.contains("Machines") && matches!(e.role, "icon" | "presentation"))
+        .filter(|e| e.path.contains("Automations") && matches!(e.role, "icon" | "presentation"))
         .collect();
-    assert_eq!(machines_layers.len(), 2, "expected regular + solid layers");
+    assert_eq!(automations_layers.len(), 2, "expected regular + solid layers");
     assert!(
-        machines_layers[0].opacity > 0. && machines_layers[0].opacity < 1.,
-        "Machines regular icon snapped instead of fading out: {}",
-        machines_layers[0].opacity
+        automations_layers[0].opacity > 0. && automations_layers[0].opacity < 1.,
+        "Automations regular icon snapped instead of fading out: {}",
+        automations_layers[0].opacity
     );
     assert!(
-        machines_layers[1].opacity > 0. && machines_layers[1].opacity < 1.,
-        "Machines solid icon snapped instead of fading in: {}",
-        machines_layers[1].opacity
+        automations_layers[1].opacity > 0. && automations_layers[1].opacity < 1.,
+        "Automations solid icon snapped instead of fading in: {}",
+        automations_layers[1].opacity
     );
 
     // Toggling the sidebar must also crossfade its icon button smoothly.

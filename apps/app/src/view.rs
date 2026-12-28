@@ -98,6 +98,7 @@ pub(crate) struct Motion {
     epoch: std::cell::OnceCell<f64>,
     timers: RefCell<Vec<Elapsed>>,
     sweeps: RefCell<Vec<rune::RetainedRegion>>,
+    spins: RefCell<HashMap<String, Spin>>,
     entrance: RefCell<Option<Entrance>>,
     tick: Rc<Cell<u64>>,
     reduced: Cell<bool>,
@@ -218,6 +219,54 @@ fn progress_ring() -> HostNode {
         Ok(ring_canvas(fraction as f32, track, arc))
     })
     .props(|p| p == "fraction")
+}
+
+const SPIN_SECONDS: f64 = 0.9;
+
+struct Spin {
+    angle: rune::Live<f32>,
+    active: bool,
+    start: Option<f64>,
+    turns: f64,
+    mounted: Weak<()>,
+}
+
+/// Turns its child while `active`, then finishes the turn it is in, so a short wait never twitches.
+fn spin(motion: Rc<Motion>) -> HostNode {
+    HostNode::new("spin", move |args| {
+        let child = args.children.pop().ok_or("Expected a child")?;
+        let id = args.string("id").ok_or("Missing spin id")?.to_owned();
+        let active = args.flag("active");
+        let mut spins = motion.spins.borrow_mut();
+        let known = spins
+            .remove(&id)
+            .and_then(|spin| Some((spin.mounted.upgrade()?, spin)));
+        let (mounted, mut spin) = known.unwrap_or_else(|| {
+            let mounted = Arc::new(());
+            let spin = Spin {
+                angle: rune::Live::new(0.),
+                active: false,
+                start: None,
+                turns: 0.,
+                mounted: Arc::downgrade(&mounted),
+            };
+            (mounted, spin)
+        });
+        spin.active = active;
+        let node = child.live_rotation(&spin.angle).data(mounted);
+        spins.insert(id, spin);
+        let starter = active.then(|| {
+            rune::el()
+                .size(0., 0.)
+                .key("spin-start")
+                .on_mount(|_: &mut Window, tx| {
+                    tx.wake_after(Duration::from_secs_f64(1. / MOTION_FPS));
+                    tx.live_only();
+                })
+        });
+        Ok(rune::row().child(node).children(starter))
+    })
+    .props(|p| matches!(p, "id" | "active"))
 }
 
 const SHIMMER_RADIUS: f32 = 24.;
@@ -533,6 +582,29 @@ impl Motion {
                 tx.invalidate_region(region.token());
             }
             mounted
+        });
+        self.spins.borrow_mut().retain(|_, spin| {
+            if spin.mounted.strong_count() == 0 {
+                return false;
+            }
+            if self.reduced.get() || !(spin.active || spin.start.is_some()) {
+                spin.start = None;
+                spin.angle.set(0.);
+                return true;
+            }
+            let start = *spin.start.get_or_insert(now);
+            let turns = (now - start) / SPIN_SECONDS;
+            if spin.active {
+                spin.turns = turns.floor() + 1.;
+            } else if turns >= spin.turns {
+                spin.start = None;
+                spin.angle.set(0.);
+                return true;
+            }
+            spin.angle
+                .set((turns.fract() * std::f64::consts::TAU) as f32);
+            animating = true;
+            true
         });
         if animating && !self.reduced.get() {
             tx.wake_at((tick + 1) as f64 / MOTION_FPS);
@@ -3826,6 +3898,7 @@ impl View {
             .node(connector())
             .node(elapsed(animations.clone()))
             .node(sweep(animations.clone()))
+            .node(spin(animations.clone()))
             .node(redacted())
             .node(backdrop(animations.clone()))
             .node(virtual_rows(animations.clone()))

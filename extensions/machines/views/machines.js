@@ -34,6 +34,7 @@ const {
   segments,
   windowDrag,
   control,
+  tooltip,
 } = require("./view");
 const rpc = require("./rpc");
 const { ago } = require("./time");
@@ -199,16 +200,22 @@ function addressRows(addresses) {
   );
 }
 
-function identity(item, inMap = false) {
+function identity(item, text) {
   return col({ grow: 1, minW: 0, gap: 2 }, [
-    row({ w: "full", h: 18, shrink: false, gap: 6, align: "center" }, [
+    row({ w: "full", h: 18, shrink: false, align: "center" }, [
       identityText(item.key, item.data),
-      box({ w: 6, h: 6, radius: 3, shrink: false, fill: item.color }),
+      tooltip({ text: item.status ?? item.subtitle }, [
+        row({ key: item.key + "-status", w: 18, h: 18, shrink: false, center: true }, [
+          box({ w: 6, h: 6, radius: 3, fill: item.color }),
+        ]),
+      ]),
     ]),
-    label(inMap ? [item.activity, item.last].filter(Boolean).join(" · ") : item.subtitle, "meta", {
-      truncate: true,
-      color: item.expired && inMap ? "status-warning" : "text-weaker",
-    }),
+    item.expired || text
+      ? label(item.expired ? item.activity : text, "meta", {
+          truncate: true,
+          color: item.expired ? "status-warning" : "text-weaker",
+        })
+      : null,
   ]);
 }
 
@@ -310,6 +317,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   const requests = new Map();
   let statusKey = null;
   let linksKey = null;
+  let checkKey = null;
   let linkedKey = null;
   let linksStale = false;
   let checksLinks = false;
@@ -535,7 +543,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       }
       if (linksStale) linksKey = invoke("machines.links", {});
       else if (checksLinks && links.length)
-        linksKey = ownCheck = invoke("machines.links", { refresh: true });
+        linksKey = checkKey = ownCheck = invoke("machines.links", { refresh: true });
       if (!linksStale) checksLinks = false;
       linksStale = false;
       return true;
@@ -1835,26 +1843,19 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       col({ w: "full", pt: 12, px: 14, gap: 10 }, [
         row({ w: "full", align: "center", gap: 8 }, [
           tile(item.icon),
-          identity(item),
-          item.route && width >= 280 ? chip({ text: item.route, tone: "subtle" }) : null,
+          identity(item, item.subtitle),
+          item.route ? chip({ text: item.route, tone: "subtle" }) : null,
           ...(item.type === "synced" ? [] : [optionsButton(item), optionsMenu(item)]),
         ]),
         col({ w: "full" }, [
-          item.activity ? rule() : null,
-          item.activity
-            ? row({ w: "full", h: 35, gap: 10, align: "center" }, [
-                label(item.activity, "meta", {
-                  color: item.expired ? "status-warning" : "text-strong",
-                  grow: 1,
-                  truncate: true,
-                }),
-                width < 280
-                  ? chip({ text: item.route, tone: "subtle" })
-                  : item.last
-                    ? label(item.last, "meta", { truncate: true })
-                    : null,
-              ])
-            : null,
+          ...(item.type === "local"
+            ? [
+                rule(),
+                row({ w: "full", h: 43, align: "center" }, [
+                  label(item.activity, "control", { color: "text-strong", truncate: true }),
+                ]),
+              ]
+            : []),
           ...sync.section(item, width - 28),
         ]),
       ]),
@@ -1925,7 +1926,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
                       key: items[0].key + "-row",
                       w: "full",
                       gap: 12,
-                      align: "start",
+                      align: "stretch",
                       shrink: false,
                     },
                     items.map((item) => machineCard(item, wide ? available : cardWidth)),
@@ -1970,7 +1971,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         borderWidth: selected ? 1 : 0,
         onPress: () => select(key, item),
       },
-      [icon(item.icon), identity(item, true)],
+      [icon(item.icon), identity(item, item.type === "local" ? item.activity : item.route)],
     );
   }
 
@@ -2188,11 +2189,13 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
               : machine.addresses?.length
                 ? "Routes available"
                 : "No active routes",
+          status: "Online",
           activity: count(ctx.threads.size, "thread") + " · " + count(links.length, "link"),
         }
       : null;
     const paired = Array.from(devices.values()).map((data, index) => {
       const expired = data.status === "expired";
+      const activity = expired ? "Expired" : data.connections ? "Active now" : ago(data.lastUsedAt);
       return {
         key: "machine-device-" + index,
         type: "device",
@@ -2201,7 +2204,8 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         route: routeName(data.lastRoute),
         expired,
         color: expired ? "status-warning" : data.connections ? "status-success" : "icon-weaker",
-        activity: expired ? "Expired" : data.connections ? "Active now" : ago(data.lastUsedAt),
+        activity,
+        status: activity,
       };
     });
     const remote = links.map((link, index) => {
@@ -2210,6 +2214,13 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       const reachable = !expired && (link.status === "reachable" || !!back?.data.connections);
       const offline = !expired && !reachable && link.status === "unreachable";
       const name = link.label || link.name;
+      const activity = expired
+        ? "Link expired"
+        : offline
+          ? "Unreachable"
+          : reachable
+            ? "Reachable"
+            : "Linked machine";
       return {
         key: "machine-link-" + index,
         type: "link",
@@ -2225,14 +2236,10 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         color: expired ? "status-warning" : reachable ? "status-success" : "icon-weaker",
         route: pairingMethod(link.addresses?.[0]),
         subtitle: levels[link.level],
-        activity: expired
-          ? "Link expired"
-          : offline
-            ? "Unreachable"
-            : reachable
-              ? "Reachable"
-              : "Linked machine",
-        last: link.lastReachedAt ? ago(link.lastReachedAt) : null,
+        activity,
+        status: [activity, link.lastReachedAt && ago(link.lastReachedAt)]
+          .filter(Boolean)
+          .join(" · "),
       };
     });
     const clients = paired.filter((client) => !remote.some(({ back }) => back === client));
@@ -2280,12 +2287,15 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
                     title: "Check linked machines",
                     symbol: "reload",
                     size: control.h,
-                    disabled: !!linksKey || !!pending || !ctx.connected,
-                    onPress: () => {
-                      dismiss();
-                      error = null;
-                      linksKey = invoke("machines.links", { refresh: true });
-                    },
+                    spinning: !!checkKey && linksKey === checkKey,
+                    onPress: ctx.connected
+                      ? () => {
+                          if (linksKey || pending) return;
+                          dismiss();
+                          error = null;
+                          linksKey = checkKey = invoke("machines.links", { refresh: true });
+                        }
+                      : undefined,
                   })
                 : null,
               iconTextButton({

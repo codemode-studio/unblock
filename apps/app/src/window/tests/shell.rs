@@ -1764,7 +1764,7 @@ fn sidebar_bot_avatar_does_not_jump_when_navigating_between_pages() {
 
     let rest_x = avatar_x(&rt);
 
-    for target in ["b1", "Inbox", "b1", "Machines", "b1", "Inbox"] {
+    for target in ["b1", "Inbox", "b1", "Automations", "b1", "Inbox"] {
         rt.click(target);
         for step in 0..18 {
             rt.frame(1. / 60.);
@@ -1958,7 +1958,7 @@ fn sidebar_hover_brightens_text_and_icons_and_shows_navigation_shortcuts_only() 
     assert_eq!(child_color(&rt, "Inbox", "icon"), Some(icon_base));
     assert!(element(&rt, "inbox-count").opacity > 0.99);
     assert!(element(&rt, "nav-shortcut-inbox").opacity < 0.01);
-    assert!(element(&rt, "nav-shortcut-machines").opacity < 0.01);
+    assert!(element(&rt, "nav-shortcut-automations").opacity < 0.01);
 
     // Hovering Inbox brightens icon + text, hides unread count, and shows its shortcut.
     let [ix, iy, iw, ih] = rect(&rt, "Inbox");
@@ -1969,13 +1969,13 @@ fn sidebar_hover_brightens_text_and_icons_and_shows_navigation_shortcuts_only() 
     assert!(element(&rt, "inbox-count").opacity < 0.01);
     assert!(element(&rt, "nav-shortcut-inbox").opacity > 0.99);
 
-    // Hovering Machines brightens icon + text and reveals its shortcut; Inbox resets.
-    let [mx, my, mw, mh] = rect(&rt, "Machines");
+    // Hovering Automations brightens icon + text and reveals its shortcut; Inbox resets.
+    let [mx, my, mw, mh] = rect(&rt, "Automations");
     rt.pointer_move(mx + mw * 0.5, my + mh * 0.5);
     rt.frame(0.2);
-    assert_eq!(child_color(&rt, "Machines", "text"), Some(strong));
-    assert_eq!(child_color(&rt, "Machines", "icon"), Some(strong));
-    assert!(element(&rt, "nav-shortcut-machines").opacity > 0.99);
+    assert_eq!(child_color(&rt, "Automations", "text"), Some(strong));
+    assert_eq!(child_color(&rt, "Automations", "icon"), Some(strong));
+    assert!(element(&rt, "nav-shortcut-automations").opacity > 0.99);
     assert!(element(&rt, "inbox-count").opacity > 0.99);
     assert!(element(&rt, "nav-shortcut-inbox").opacity < 0.01);
 

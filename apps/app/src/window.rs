@@ -6975,7 +6975,7 @@ mod tests {
         rt.click("Inbox");
         let hit = |x, y| rt.element_at_with(x, y, rune::Pick::default().interactive(true));
         for (first, last) in [
-            ("Inbox", "Machines"),
+            ("Inbox", "Automations"),
             ("active", "active-group-release"),
             ("working", "settled"),
         ] {

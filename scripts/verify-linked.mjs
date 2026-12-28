@@ -113,12 +113,15 @@ await there.verify(async () => {
             await call("clock", { mode: "wall" });
             return tree.elements.filter((e) => !e.exiting);
           };
-          const openProjects = async () => {
+          const openFromSpaces = async (key) => {
             await tap("spaces");
-            await wait({ key: "open-settings" });
+            await wait({ key });
             await settledFrame(call, (e) => e.moving);
             await call("clock", { mode: "wall" });
-            await tap("open-settings");
+            await tap(key);
+          };
+          const openProjects = async () => {
+            await openFromSpaces("open-settings");
             await tap("settings-nav-projects");
           };
           await wait({ text: "Speed up thread reads" });
@@ -221,13 +224,12 @@ await there.verify(async () => {
           const latest = async () => "sync-change-" + (await here.run("sync.status")).changes[0].id;
           await set(here, order, "activity");
           await set(there, order, "name");
-          await tap("Machines");
+          await openFromSpaces("open-machines");
           await tap("machine-link-0-sync-switch");
           await wait({ key: "sync-prefer-here" });
           await shot("5-sync-offer");
           await tap("sync-enable");
           await wait({ key: "sync-conflict-" + key });
-          await wait({ key: "machines-count" });
           await bothHave(order, "activity");
           await shot("6-sync-choice");
           const [{ choices }] = (await here.run("sync.status")).choices;
@@ -273,7 +275,10 @@ await there.verify(async () => {
           await there.run("extensions.setEnabled", { id, enabled: true });
           const approval = "sync-approval-extensions/" + id;
           await timed("code from there waits here", () => wait({ key: approval }));
+          await tap("spaces");
           await wait({ key: "machines-count", text: "1" });
+          await shot("8-waiting");
+          await tap("open-machines");
           await tap(approval + "-code");
           await wait({ key: approval + "-diff" });
           await shot("8a-code");
@@ -302,7 +307,7 @@ await there.verify(async () => {
           await there.un("stop");
           await timed("says it is away", () => wait({ key: "machine-away" }));
           await shot("9-away");
-          await tap("Machines");
+          await openFromSpaces("open-machines");
           await wait({ key: "machine-link-0-sync-state", text: "Away" });
           await shot("10-sync-away");
           await openProjects();
