@@ -9,6 +9,7 @@ const {
   divider,
   feedback,
   icon,
+  iconButton,
   keycap,
   keymap,
   label,
@@ -28,6 +29,8 @@ const THREAD_LIMIT = 20;
 const SECONDARY_LIMIT = 3;
 const OPENERS = new Set(["commandPalette.toggle", "projectSearch.toggle"]);
 const NUMBERED = /^(thread|modelPicker)\.jump\./;
+const JUMPS = Array.from({ length: 9 }, (_, index) => "thread.jump." + (index + 1));
+const WITHOUT_PROJECT = "chat.newWithoutProject";
 const SUGGESTED = 6;
 const ACTION_ORDER = [
   "chat.new",
@@ -59,6 +62,7 @@ function place(item) {
 
 const ACTION_ICONS = {
   "chat.new": "compose",
+  [WITHOUT_PROJECT]: "compose",
   "modelPicker.toggle": "preset",
   "terminal.toggle": "terminal",
   "diff.toggle": "diff",
@@ -123,6 +127,17 @@ function trailing(item, running) {
     item.status === "working"
       ? tooltip({ text: "Working" }, [icon("working", "text-interactive", 11)])
       : null,
+    item.pin
+      ? box({ shrink: false, ...(item.pin.on ? {} : { revealOnHover: true }) }, [
+          iconButton({
+            key: item.key + "-pin",
+            title: item.pin.on ? "Unpin project" : "Pin project",
+            symbol: "pin",
+            size: 22,
+            onPress: item.pin.toggle,
+          }),
+        ])
+      : null,
     item.age ? label(item.age, "meta", { tabular: true }) : null,
     item.shortcut ? label(item.shortcut, "reference") : null,
     item.submenu ? icon("right", "text-weaker", 12) : null,
@@ -152,7 +167,7 @@ function footer(inSubmenu) {
     [
       hint(["↑", "↓"], "Navigate"),
       hint(["Enter"], "Select"),
-      hint(["Esc"], inSubmenu ? "Back" : "Close"),
+      inSubmenu ? hint(["Backspace", "Esc"], "Back") : hint(["Esc"], "Close"),
     ],
   );
 }
@@ -163,6 +178,7 @@ module.exports = function createPalette({
   request,
   close,
   selectThread,
+  startThread,
   openProject,
   pageActions,
   contextActions,
@@ -222,6 +238,65 @@ module.exports = function createPalette({
     state.highlighted = null;
     state.error = null;
     state.revision++;
+  }
+
+  function picksProject() {
+    return ctx.projectsReady && ctx.projects.size > 1;
+  }
+
+  function newThread() {
+    if (!picksProject()) return startThread();
+    ctx.rereadProjects();
+    const order = projectOrder();
+    openSubmenu({
+      title: "Projects",
+      placeholder: "Search projects",
+      empty: "No matching projects.",
+      picksProject: true,
+      get items() {
+        return projectItems(order);
+      },
+    });
+  }
+
+  function projectOrder() {
+    const projects = [...ctx.projects.values()];
+    const current = ctx.currentProject;
+    const order = projects
+      .map(({ id }) => id)
+      .toSorted((left, right) => Number(right === current) - Number(left === current));
+    const pinned = projects.filter(({ pinnedAt }) => pinnedAt).length;
+    order.splice(current === null ? 0 : pinned + 1, 0, noProject.id);
+    return order;
+  }
+
+  function projectItems(order) {
+    const projects = new Map([[noProject.id, noProject], ...ctx.projects]);
+    return [...new Set([...order, ...projects.keys()])]
+      .filter((id) => projects.has(id))
+      .map((id) => {
+        const project = projects.get(id);
+        return {
+          key: "palette-new-thread-" + (id ?? "none"),
+          title: project.title,
+          detail:
+            [id === ctx.currentProject ? "Current" : null, project.workspaceRoot]
+              .filter(Boolean)
+              .join(" · ") || undefined,
+          project,
+          shortcut: project.noProject ? keymap.label(WITHOUT_PROJECT) : undefined,
+          pin: project.noProject
+            ? undefined
+            : {
+                on: !!project.pinnedAt,
+                toggle() {
+                  ctx.pinProject(project, !project.pinnedAt);
+                  state.revision++;
+                },
+              },
+          run: () => startThread(project),
+        };
+      });
   }
 
   function confirm({ id, title, detail }, onConfirm) {
@@ -354,7 +429,9 @@ module.exports = function createPalette({
         id,
         title,
         symbol: ACTION_ICONS[id],
-        run: () => keymap.run(id),
+        ...(id === "chat.new"
+          ? { submenu: picksProject(), run: newThread }
+          : { run: () => keymap.run(id) }),
       }));
     const contextual = (contextActions?.(invokeKernel, openSubmenu, confirm) ?? [])
       .filter((item) => searching || !item.searchOnly)
@@ -560,6 +637,15 @@ module.exports = function createPalette({
     const list = shown.flatMap((group) => group.items);
     const active = list.find((item) => item.key === state.highlighted) ?? list[0] ?? null;
     const waiting = waitingForSearch();
+    const jumps = new Map();
+    if (state.submenu?.picksProject) {
+      const numbered = list.filter((item) => !item.project.noProject);
+      for (const [index, item] of numbered.slice(0, JUMPS.length).entries()) {
+        item.shortcut = keymap.label(JUMPS[index]);
+        jumps.set(JUMPS[index], item);
+      }
+      jumps.set(WITHOUT_PROJECT, { run: () => startThread(noProject) });
+    }
 
     function move(step) {
       if (!list.length) return;
@@ -626,9 +712,10 @@ module.exports = function createPalette({
           ? []
           : [
               label(
-                state.query.startsWith(">")
-                  ? "No matching actions."
-                  : "No matching commands, projects, or threads.",
+                state.submenu?.empty ??
+                  (state.query.startsWith(">")
+                    ? "No matching actions."
+                    : "No matching commands, projects, or threads."),
                 "meta",
                 { key: "palette-empty", px: 6, py: 8 },
               ),
@@ -636,6 +723,12 @@ module.exports = function createPalette({
     );
 
     const message = state.error ?? state.searchError;
+    const keys = {
+      key: "palette-keys",
+      commands: [...OPENERS, ...jumps.keys()],
+      onPress: ({ command }) => (jumps.has(command) ? run(jumps.get(command)) : close()),
+      w: "full",
+    };
     return dialog(
       {
         key: "page-palette",
@@ -647,7 +740,7 @@ module.exports = function createPalette({
         flush: true,
       },
       [
-        shortcuts({ key: "palette-keys", commands: [...OPENERS], onPress: close, w: "full" }, [
+        shortcuts(keys, [
           col({ w: "full", radius: radius.panel, clip: true }, [
             row(
               {
@@ -684,6 +777,11 @@ module.exports = function createPalette({
                     onSubmit: submit,
                     onSubmitBlank: submit,
                     onEscape: state.submenu ? exitSubmenu : close,
+                    onBackspace: state.submenu
+                      ? ({ text }) => {
+                          if (!text) exitSubmenu();
+                        }
+                      : undefined,
                   },
                   state.query
                     ? () => {
@@ -724,5 +822,5 @@ module.exports = function createPalette({
     );
   }
 
-  return { open, closed, receive, disconnect, render };
+  return { open, picksProject, newThread, closed, receive, disconnect, render };
 };

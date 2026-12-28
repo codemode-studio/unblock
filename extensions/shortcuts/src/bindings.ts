@@ -49,6 +49,7 @@ export const catalog: ReadonlyArray<Entry> = [
   entry("automations.toggle", "navigation"),
   entry("machines.toggle", "navigation"),
   entry("chat.new", "threads"),
+  entry("chat.newWithoutProject", "threads"),
   entry("chat.find", "threads"),
   entry("thread.previous", "threads"),
   entry("thread.next", "threads"),

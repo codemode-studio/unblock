@@ -469,7 +469,7 @@ fn settings_record_clear_and_reset_a_shortcut_and_warn_about_a_shared_key() {
         .filter(|e| {
             !e.exiting
                 && e.key.as_deref().is_some_and(|key| {
-                    key.starts_with("shortcut-chat.new") && key.ends_with("-keys")
+                    key.starts_with("shortcut-chat.new-") && key.ends_with("-keys")
                 })
         })
         .map(|e| e.label.unwrap_or_default())

@@ -563,6 +563,11 @@ function refreshProjects(invalidate = false) {
   projectsList = invoke("projects.list", {});
 }
 
+/** Lists the projects again while the ones known stay in use, for those an agent added. */
+function rereadProjects() {
+  if (connected && !projectsList) projectsRefresh = invoke("projects.list", {});
+}
+
 function setLayout(next, fromMenu = true) {
   if (layout === next) return;
   sidebar.closeGroup();
@@ -961,8 +966,7 @@ module.exports = {
       restoringProject = null;
       draftTarget = projects?.get(patches.new.draftProject) ?? noProject;
     }
-    if (patches.new?.projectsOpened && connected && !projectsList)
-      projectsRefresh = invoke("projects.list", {});
+    if (patches.new?.projectsOpened) rereadProjects();
     if (patches.new?.addProject) addProjectToDraft("draft-project");
     const opened = patches[selection]?.opened;
     if (opened && !snapshot.threads.has(selection)) {
@@ -1233,6 +1237,7 @@ module.exports = {
       testKernel: chrome.testKernel,
       projects,
       projectsReady,
+      currentProject: known ? (known.noProject ? null : known.projectId) : draftProject()?.id,
       openPanel: known ? (panelTarget) => panels.open(known.threadId, panelTarget) : undefined,
       hasPullRequest,
       hasLinkedItems,
@@ -1262,6 +1267,7 @@ module.exports = {
         picker.open(trigger);
       },
       projectsChanged: () => refreshProjects(true),
+      rereadProjects,
       revealProject: target,
       connection,
       error,

@@ -12,6 +12,7 @@
   "command.machines.toggle": "Open machines",
   "command.rightPanel.toggle": "Toggle right panel",
   "command.chat.new": "New thread",
+  "command.chat.newWithoutProject": "New thread without a project",
   "command.chat.find": "Find",
   "command.thread.previous": "Previous thread",
   "command.thread.next": "Next thread",

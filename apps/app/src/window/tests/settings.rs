@@ -1232,8 +1232,7 @@ fn saved_preferences_apply_before_settings_opens_and_updates_keep_the_draft() {
         assert!(rt.find(key).is_none(), "{key} stayed visible");
     }
     assert!(rect(&rt, "pin")[1] < rect(&rt, "q")[1] && rect(&rt, "q")[1] < rect(&rt, "p")[1]);
-    rt.click("new-thread");
-    rt.frame(0.25);
+    new_thread_in(&mut rt, "p");
     for read in rx.try_iter() {
         if read["params"]["id"] == "projects.list" {
             reply(&mut rt, &read, projects.clone());

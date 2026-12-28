@@ -734,3 +734,121 @@ fn add_project_stays_in_view_below_a_long_project_menu() {
     assert!(top >= 0. && add_top + add_height <= top + height);
     assert!(rect(&rt, "draft-project-p59")[1] >= add_top, "the projects scroll above it");
 }
+
+#[test]
+fn new_thread_asks_which_project_once_there_is_a_choice() {
+    let (mut rt, rx) = live_header();
+    let list = |pinned: bool| {
+        let pinned_at = pinned.then_some("2026-12-15T10:30:00Z");
+        json!({"projects": [
+            {"id": "a", "title": "monodrive", "workspaceRoot": "/work/monodrive", "pinnedAt": "2026-12-15T10:30:00Z"},
+            {"id": "p", "title": "unblock", "workspaceRoot": "/work/unblock"},
+            {"id": "b", "title": "configs", "workspaceRoot": "/work/configs", "pinnedAt": pinned_at},
+        ]})
+    };
+    let changed = |rt: &mut Runtime<Window>, pinned: bool| {
+        sidebar_change(
+            rt,
+            json!({"kind": "project.updated", "project": {"id": "p", "title": "unblock", "workspaceRoot": "/work/unblock"}}),
+        );
+        let asked = rx
+            .try_iter()
+            .filter(|call| call["params"]["id"] == "projects.list")
+            .last()
+            .expect("projects.list");
+        reply(rt, &asked, list(pinned));
+        rt.frame(0.3);
+    };
+    let rows = |rt: &Runtime<Window>| {
+        let mut rows = rt
+            .elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.role == "menuitem")
+            .filter_map(|e| {
+                let key = e.key?;
+                let id = key.strip_prefix("palette-new-thread-")?.to_owned();
+                Some((e.rect[1], id))
+            })
+            .collect::<Vec<_>>();
+        rows.sort_by(|left, right| left.0.total_cmp(&right.0));
+        rows.into_iter().map(|(_, id)| id).collect::<Vec<_>>()
+    };
+    let drafted = |rt: &Runtime<Window>| element(rt, "draft-project").label;
+    changed(&mut rt, false);
+
+    rt.click("new-thread");
+    rt.frame(0.3);
+    assert_eq!(rows(&rt), ["p", "a", "none", "b"], "the open project leads");
+    assert!(shows(&rt, "Current · /work/unblock") && rt.find("draft-toolbar").is_none());
+    assert_eq!(focused(&rt).as_deref(), Some("palette-query"));
+
+    rt.click("palette-new-thread-b-pin");
+    rt.frame(0.1);
+    let pin = rx
+        .try_iter()
+        .find(|call| call["params"]["id"] == "projects.update")
+        .expect("projects.update");
+    assert_eq!(
+        pin["params"]["input"],
+        json!({"projectId": "b", "pinned": true})
+    );
+    reply(&mut rt, &pin, json!({"project": {"id": "b"}}));
+    changed(&mut rt, true);
+    assert_eq!(
+        rows(&rt),
+        ["p", "a", "none", "b"],
+        "a pin keeps the rows and their numbers in place"
+    );
+
+    rt.paste("config");
+    rt.frame(0.2);
+    assert_eq!(rows(&rt), ["b"]);
+    chord(&mut rt, '1', rune::Mods::default());
+    assert!(rt.find("page-palette").is_none());
+    assert_eq!(
+        drafted(&rt).as_deref(),
+        Some("configs"),
+        "1 is the first match shown"
+    );
+    rt.click("composer-new");
+    rt.paste("Keep my draft");
+
+    chord(&mut rt, 'n', rune::Mods::default());
+    assert_eq!(
+        rows(&rt),
+        ["b", "a", "p", "none"],
+        "the draft's project is the open one"
+    );
+    let reread = rx
+        .try_iter()
+        .filter(|call| call["params"]["id"] == "projects.list")
+        .last()
+        .expect("projects.list");
+    let mut found = list(true);
+    found["projects"].as_array_mut().unwrap().push(json!({
+        "id": "agent", "title": "notes", "workspaceRoot": "/work/notes"
+    }));
+    reply(&mut rt, &reread, found);
+    assert_eq!(
+        rows(&rt),
+        ["b", "a", "p", "none", "agent"],
+        "a project an agent added joins the open list"
+    );
+    press(&mut rt, rune::Key::Backspace);
+    rt.frame(0.2);
+    assert!(rows(&rt).is_empty() && rt.find("palette-chat.new").is_some());
+    rt.click("palette-chat.new");
+    rt.frame(0.3);
+    rt.click("palette-new-thread-a");
+    rt.frame(0.3);
+    assert_eq!(drafted(&rt).as_deref(), Some("monodrive"));
+    assert!(shows(&rt, "Keep my draft"));
+
+    let alt = rune::Mods {
+        alt: true,
+        ..Default::default()
+    };
+    chord(&mut rt, 'n', alt);
+    assert_eq!(drafted(&rt).as_deref(), Some("No project"));
+    assert!(rt.find("page-palette").is_none());
+}

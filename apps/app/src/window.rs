@@ -2968,6 +2968,13 @@ mod tests {
         asked
     }
 
+    fn new_thread_in(rt: &mut Runtime<Window>, project: &str) {
+        rt.click("new-thread");
+        rt.frame(0.3);
+        rt.click(format!("palette-new-thread-{project}").as_str());
+        rt.frame(0.3);
+    }
+
     fn receive(rt: &mut Runtime<Window>, frame: Data) {
         rt.update(|s, _| s.thread_frame(frame).unwrap());
         rt.frame(0.2);
@@ -4558,8 +4565,7 @@ mod tests {
             rt.find("attachment-error").is_none(),
             "draft file error leaked into thread"
         );
-        rt.click("new-thread");
-        rt.frame(0.2);
+        new_thread_in(&mut rt, "p");
         let list = rx
             .try_iter()
             .find(|v| v["params"]["id"] == "projects.list")
@@ -4652,18 +4658,15 @@ mod tests {
             Data::from_json(&json!({"id":separate["id"],"error":{"message":"Send refused"}})),
         );
         assert!(rt.find("send-warning").is_some() && shows(&rt, "Separate draft"));
-        rt.click("new-thread");
-        rt.frame(0.3);
+        new_thread_in(&mut rt, "p");
         assert!(rt.find("send-warning").is_none());
-        let list = rx
-            .try_iter()
-            .find(|v| v["params"]["id"] == "projects.list")
-            .unwrap();
-        reply(
-            &mut rt,
-            &list,
-            json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}]}),
-        );
+        for list in rx.try_iter().filter(|v| v["params"]["id"] == "projects.list") {
+            reply(
+                &mut rt,
+                &list,
+                json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}]}),
+            );
+        }
         assert!(rt.find("attachment-0").is_some());
         assert!(element(&rt, "send").focusable);
         rt.click("composer-new");
@@ -5397,8 +5400,7 @@ mod tests {
                 rt.frame(0.016);
                 assert!(element(&rt, "send").focusable);
             }
-            rt.click("new-thread");
-            rt.frame(0.016);
+            new_thread_in(&mut rt, "p");
             assert!(shows(&rt, "New draft"));
         }
     }

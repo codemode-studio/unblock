@@ -414,7 +414,7 @@ fn project_settings_all_machines_shows_machine_icons_filters_by_machine_and_show
     rt.frame(0.2);
 
     // Back button returns to the project list without leaving Settings.
-    setup_click(&mut rt, "projects-back-button");
+    setup_click(&mut rt, "projects-back");
     assert!(rt.find("project-settings-0").is_some());
 
     // Filtering to Studio shows only Studio's project and omits row machine icons.
@@ -449,7 +449,7 @@ fn project_settings_all_machines_shows_machine_icons_filters_by_machine_and_show
 #[test]
 fn project_settings_back_button_space_menu_icon_file_picker_and_workspace_reset() {
     let (mut rt, rx, mut project) = project_settings(1, Value::Null);
-    assert!(rt.find("projects-back-button").is_some());
+    assert!(rt.find("projects-back").is_some());
     assert!(rt.find("project-overrides").is_none());
 
     // Picking a file inside the project sends relative faviconPath via projects.update.
@@ -491,7 +491,7 @@ fn project_settings_back_button_space_menu_icon_file_picker_and_workspace_reset(
     setup_click(&mut rt, "project-space-manage");
     assert!(rt.find("settings-nav-back").is_some());
     setup_click(&mut rt, "settings-nav-back");
-    assert!(rt.find("project-settings-0").is_some() || rt.find("projects-back-button").is_some());
+    assert!(rt.find("project-settings-0").is_some() || rt.find("projects-back").is_some());
 }
 
 #[test]
@@ -570,7 +570,7 @@ fn project_settings_back_remote_failure_local_folders_late_reply_and_space_switc
     );
 
     // Pressing Back after opening via initialProjectId must stay on the list and not reopen (A6).
-    setup_click(&mut rt, "projects-back-button");
+    setup_click(&mut rt, "projects-back");
     assert!(rt.find("project-settings-0").is_some());
     assert!(rx.try_recv().is_err(), "Back must not re-invoke projects.get from stale initialProjectId");
 
@@ -686,7 +686,7 @@ fn project_settings_back_remote_failure_local_folders_late_reply_and_space_switc
         &rename_remote,
         json!({"machine":"remote","output":{"project": renamed_remote.take()}}),
     );
-    setup_click(&mut rt2, "projects-back-button");
+    setup_click(&mut rt2, "projects-back");
     assert!(
         rt2.find("project-settings-0").is_some() && rt2.find("project-settings-1").is_none(),
         "grouped project must remain a single row when projects.update omits repositoryIdentity"
@@ -759,7 +759,7 @@ fn project_settings_back_remote_failure_local_folders_late_reply_and_space_switc
     });
     rt2.frame(0.2);
     assert!(
-        rt2.find("projects-back-button").is_none(),
+        rt2.find("projects-back").is_none(),
         "changing space must clear the previous space's project detail selection"
     );
     let work_active = next_page_rpc(&rx2, "projects.list");

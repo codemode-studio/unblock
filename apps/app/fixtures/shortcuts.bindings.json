@@ -201,6 +201,29 @@
       "conflicts": []
     },
     {
+      "key": "mod+alt+n",
+      "command": "chat.newWithoutProject",
+      "when": "!terminalFocus",
+      "shortcut": {
+        "key": "n",
+        "metaKey": false,
+        "ctrlKey": false,
+        "shiftKey": false,
+        "altKey": true,
+        "modKey": true
+      },
+      "whenAst": {
+        "type": "not",
+        "node": {
+          "type": "identifier",
+          "name": "terminalFocus"
+        }
+      },
+      "source": "default",
+      "unassigned": false,
+      "conflicts": []
+    },
+    {
       "key": "mod+f",
       "command": "chat.find",
       "when": "!terminalFocus && !previewFocus",
@@ -949,6 +972,11 @@
     {
       "id": "chat.new",
       "title": "New thread",
+      "group": "threads"
+    },
+    {
+      "id": "chat.newWithoutProject",
+      "title": "New thread without a project",
       "group": "threads"
     },
     {

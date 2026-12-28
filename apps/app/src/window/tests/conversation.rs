@@ -184,7 +184,7 @@ fn delayed_refusal_preserves_draft_across_new_thread_and_switches() {
     rt.use_clipboard(&clipboard);
 
     let answer_draft_projects = |rt: &mut Runtime<Window>| {
-        if let Some(list) = rx.try_iter().find(|f| f["params"]["id"] == "projects.list") {
+        for list in rx.try_iter().filter(|f| f["params"]["id"] == "projects.list") {
             reply(
                 rt,
                 &list,
@@ -201,8 +201,7 @@ fn delayed_refusal_preserves_draft_across_new_thread_and_switches() {
     assert_eq!(create_a["params"]["id"], "threads.create");
     rt.click("t");
     rt.frame(0.2);
-    rt.click("new-thread");
-    rt.frame(0.2);
+    new_thread_in(&mut rt, "p");
     answer_draft_projects(&mut rt);
     receive(
         &mut rt,

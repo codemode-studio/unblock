@@ -596,15 +596,6 @@ module.exports = function createProjectSettingsViews(host) {
       );
     }
     return row({ minW: 0, align: "center", gap: 8 }, [
-      iconButton({
-        key: "projects-back-button",
-        title: "Back to Projects",
-        symbol: "left",
-        size: 28,
-        iconSize: 14,
-        corner: radius.lg,
-        onPress: writeKey ? undefined : clearSelection,
-      }),
       crumb("projects-back", "Projects", clearSelection),
       label("/", "body", { color: "text-weaker" }),
       crumb("project-title", project.title, null),

@@ -644,6 +644,7 @@ const paletteView = require("./palette")({
     if (currentDialog === "palette") close();
   },
   selectThread: activateThread,
+  startThread: (project) => onSelect?.("new", project),
   openProject,
   pageActions,
   contextActions,
@@ -1943,6 +1944,15 @@ function toggle(page) {
 
 function togglePalette(available) {
   if (currentDialog === "palette") return close();
+  openPalette(available);
+}
+
+function newThread(available) {
+  if (paletteView.picksProject()) openPalette(available);
+  paletteView.newThread();
+}
+
+function openPalette(available) {
   if (currentDialog === "settings") clearSettingsScope();
   setupCheck = null;
   currentDialog = "palette";
@@ -3443,6 +3453,9 @@ function sync(snapshot, usageOpen) {
   ctx.projectById = snapshot?.projectById ?? new Map();
   ctx.projectsReady = snapshot?.live?.projectsReady !== false;
   const reconnecting = !ctx.connected && snapshot?.live?.connected;
+  ctx.currentProject = snapshot?.live?.currentProject;
+  ctx.pinProject = snapshot?.live?.pinProject;
+  ctx.rereadProjects = snapshot?.live?.rereadProjects;
   ctx.connected = !!snapshot?.live?.connected;
   if (reconnecting) {
     if (usageOpen) readUsage();
@@ -3522,6 +3535,7 @@ module.exports = {
   generation: (id) => ctx.generations.get(id),
   toggle,
   togglePalette,
+  newThread,
   showThread,
   sync,
   active,

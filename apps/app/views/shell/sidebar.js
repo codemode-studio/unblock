@@ -1316,7 +1316,8 @@ function navigation(snapshot, selection, select) {
     threads.includes(selection) && open(threads[threads.indexOf(selection) + by]);
   const pages = snapshot.live?.connected ? snapshot.live.pages : null;
   const run = {
-    "chat.new": () => select("new"),
+    "chat.new": ({ available }) => (pages ? pages.newThread(available) : select("new")),
+    ...(snapshot.live ? { "chat.newWithoutProject": () => select("new", noProject) } : {}),
     "thread.previous": () => step(-1),
     "thread.next": () => step(1),
     ...(pages
@@ -1909,7 +1910,7 @@ function render(
         key: "new-thread",
         title: "New thread",
         symbol: "compose",
-        onPress: () => select("new"),
+        onPress: live ? () => keymap.run("chat.new") : () => select("new"),
       }),
     ]),
   ]);

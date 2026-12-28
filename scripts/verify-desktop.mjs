@@ -844,6 +844,9 @@ await verify(async (socket) => {
       await wait({ key: "composer-" + threadId, text: resumed });
       const projects = await run("projects.list");
       await tap("new-thread");
+      await wait({ key: "palette-new-thread-" + empty.id });
+      await capture("new-thread-projects");
+      await tap("palette-new-thread-" + empty.id);
       const prompt = "How many labels fit on three sheets of eight?";
       await type("new", prompt);
       await tap("draft-project");
