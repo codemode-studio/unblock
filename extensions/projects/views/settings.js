@@ -399,6 +399,7 @@ module.exports = function createProjectSettingsViews(host) {
       projectGroup &&
       projectGroup.instances.length > 1
     ) {
+      writeKey.changes = sharedChanges;
       for (const inst of projectGroup.instances) {
         if (sameTarget(inst.target, originTarget)) continue;
         const extraKey = invokeFor(inst.target, "projects.update", {
@@ -407,6 +408,7 @@ module.exports = function createProjectSettingsViews(host) {
         });
         if (extraKey) {
           pendingWrites.set(extraKey, {
+            changes: sharedChanges,
             target: inst.target,
             spaceKey: originSpaceKey,
             cacheKey: machineCacheKey(inst.target, state),
@@ -479,7 +481,6 @@ module.exports = function createProjectSettingsViews(host) {
     }
     if (pendingWrites.has(id)) {
       const req = pendingWrites.get(id);
-      pendingWrites.delete(id);
       const result = host.unwrapForMachine(frame, req.target ?? null);
       if (frame.error || !result?.project) {
         error =
@@ -487,11 +488,16 @@ module.exports = function createProjectSettingsViews(host) {
           (req.target?.name ?? "remote machine") +
           ": " +
           rpc.reason(frame.error, "Unable to update project.");
-      } else if (result.project.pinnedAt !== req.pinnedAt) {
-        invalidateBucket(req.cacheKey);
       } else {
-        replaceProjectInCache(result.project, req.target, req.cacheKey, req.spaceKey);
+        for (const [key, earlier] of pendingWrites) {
+          if (key === id) break;
+          if (earlier.cacheKey === req.cacheKey && earlier.projectId === req.projectId)
+            pendingWrites.delete(key);
+        }
+        if (result.project.pinnedAt !== req.pinnedAt) invalidateBucket(req.cacheKey);
+        else replaceProjectInCache(result.project, req.target, req.cacheKey, req.spaceKey);
       }
+      pendingWrites.delete(id);
       return true;
     }
     if (providersKey && id === providersKey.id) {
@@ -1110,9 +1116,26 @@ module.exports = function createProjectSettingsViews(host) {
     );
   }
 
+  function pendingDefaults(current, target, state) {
+    if (!pendingWrites.size && !writeKey?.changes) return current;
+    const key = machineCacheKey(target, state);
+    const value = { ...current };
+    for (const request of [...pendingWrites.values(), writeKey]) {
+      if (request?.changes && request.cacheKey === key && request.projectId === value.id)
+        Object.assign(value, request.changes);
+    }
+    return value;
+  }
+
   function overview(state, disabled) {
     const instances =
-      state.allMachines && projectGroup?.instances?.length > 1 ? projectGroup.instances : null;
+      state.allMachines && projectGroup?.instances?.length > 1
+        ? projectGroup.instances.map((inst) => ({
+            ...inst,
+            project: pendingDefaults(inst.project, inst.target, state),
+          }))
+        : null;
+    const defaults = instances ? pendingDefaults(project, projectTarget, state) : project;
     const modelMixed =
       !!instances &&
       instances.some(
@@ -1150,8 +1173,8 @@ module.exports = function createProjectSettingsViews(host) {
       key: "project-model",
       placeholder: "Providers default",
       mixed: modelMixed,
-      inherited: !modelMixed && !project.defaultModelSelection,
-      value: project.defaultModelSelection ?? state.byId.get("threads.defaultModel")?.value,
+      inherited: !modelMixed && !defaults.defaultModelSelection,
+      value: defaults.defaultModelSelection ?? state.byId.get("threads.defaultModel")?.value,
       presets: state.byId.get("threads.modelPresets")?.value,
       hiddenModels: state.byId.get("threads.hiddenModels")?.value,
       modelOrder: state.byId.get("threads.modelOrder")?.value,
@@ -1166,11 +1189,11 @@ module.exports = function createProjectSettingsViews(host) {
     });
     const hasWorkspaceOverride =
       !workspaceMixed &&
-      !!project.defaultThreadEnvMode &&
-      project.defaultThreadEnvMode !== inheritedWorkspace;
+      !!defaults.defaultThreadEnvMode &&
+      defaults.defaultThreadEnvMode !== inheritedWorkspace;
     const effectiveWorkspace = workspaceMixed
       ? null
-      : (project.defaultThreadEnvMode ?? inheritedWorkspace);
+      : (defaults.defaultThreadEnvMode ?? inheritedWorkspace);
     const count = detail?.threadCount;
     return [
       heading("Identity"),
@@ -1194,7 +1217,7 @@ module.exports = function createProjectSettingsViews(host) {
       heading("New threads"),
       setting("Default model", [
         modelDiff.button,
-        project.defaultModelSelection || modelMixed
+        defaults.defaultModelSelection || modelMixed
           ? resetButton(
               "project-model-reset",
               "Reset to default model",

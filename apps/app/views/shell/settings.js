@@ -487,6 +487,13 @@ function buildPages(items, uiSnapshot, registeredViews, remote = false) {
   return pages;
 }
 
+function effectiveSetting(setting, input) {
+  if (!input || input.id !== setting.id) return setting;
+  if (Object.hasOwn(input, "value")) return { ...setting, value: input.value, layer: input.layer };
+  if (input.layer === "user") return { ...setting, value: setting.default, layer: "default" };
+  return setting;
+}
+
 function sameValue(a, b) {
   if (a === b) return true;
   if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
@@ -546,20 +553,12 @@ module.exports = function createView({
   const revealedIds = new Set();
   const inputs = new Map();
   let inputVersion = 0;
-  let pendingWrite = null;
   let navHistory = [];
   let lastValidItems = [];
 
   function clearPrivacy() {
     inputs.clear();
     revealedIds.clear();
-  }
-
-  function effectiveSetting(setting) {
-    if (pendingWrite && pendingWrite.id === setting.id && settings.writeKey) {
-      return { ...setting, value: pendingWrite.value, layer: pendingWrite.layer };
-    }
-    return setting;
   }
 
   function dismiss() {
@@ -602,7 +601,6 @@ module.exports = function createView({
     if (!keepOpen) openSelect = null;
     settings.error = null;
     settings.remoteWriteFailed = false;
-    settings.writeId = setting.id;
     const page = settings.localUi.pages.find((p) => p.id === setting.ui?.page);
     const isAppOnly = !!registeredViews.get(page?.view)?.appOnly;
     settings.writeTarget = isAppOnly ? { app: true } : settings.target;
@@ -611,16 +609,15 @@ module.exports = function createView({
     const reset =
       value === undefined ||
       (writeLayer === "user" && JSON.stringify(value) === JSON.stringify(setting.default));
-    pendingWrite = { id: setting.id, value: reset ? setting.value : value, layer: writeLayer };
     const input = { id: setting.id, layer: writeLayer };
     if (!reset) input.value = value;
     const key = invoke(reset ? "settings.reset" : "settings.set", input, settings.writeTarget);
     if (!key) {
-      settings.writeId = settings.writeTarget = settings.writeScope = null;
-      pendingWrite = null;
+      settings.writeTarget = settings.writeScope = null;
       return;
     }
     settings.writeKey = key;
+    settings.writeInput = input;
     if (!isAppOnly && settings.target === null && writeLayer === "user") {
       writeAllMachinesSetting?.(reset, input);
     }
@@ -1046,8 +1043,7 @@ module.exports = function createView({
     ]);
   }
 
-  function renderSettingRow({ setting: rawSetting, meta }) {
-    const setting = effectiveSetting(rawSetting);
+  function renderSettingRow({ setting, meta }) {
     const switchingRemote = scopeUnavailable();
     const disabled = !ctx.connected || switchingRemote;
     const editing = settings.editingId === setting.id;
@@ -1303,10 +1299,18 @@ module.exports = function createView({
   function decorateMultiMachine(rawItems) {
     if (settings.target !== null) return rawItems;
     const spaceSelected = !!selectedSpace()?.id;
-    const remoteLinks = (settings.links ?? []).filter(
-      (link) => !link.disabled && settings.remoteCache?.get(link.machine)?.items,
-    );
-    if (!remoteLinks.length) return rawItems;
+    const remotes = [];
+    for (const link of settings.links) {
+      const items = settings.remoteCache.get(link.machine)?.items;
+      if (link.disabled || !items) continue;
+      const byId = new Map(items.map((item) => [item.id, item]));
+      for (const { target, input } of settings.remoteWrites.values()) {
+        if (target.machine === link.machine && byId.has(input.id))
+          byId.set(input.id, effectiveSetting(byId.get(input.id), input));
+      }
+      remotes.push({ link, byId });
+    }
+    if (!remotes.length) return rawItems;
     const localName = ctx.localMachine?.name ?? "This machine";
     const localId = ctx.localMachine?.machine ?? "local";
     return rawItems.map((entry) => {
@@ -1316,10 +1320,8 @@ module.exports = function createView({
         { machine: localId, name: localName, value: entry.value, layer: entry.layer, local: true },
       ];
       const remoteEntries = [];
-      for (const link of remoteLinks) {
-        const remoteItem = settings.remoteCache
-          .get(link.machine)
-          ?.items?.find((candidate) => candidate.id === entry.id);
+      for (const { link, byId } of remotes) {
+        const remoteItem = byId.get(entry.id);
         if (remoteItem) {
           remoteEntries.push(remoteItem);
           machineValues.push({
@@ -1625,12 +1627,21 @@ module.exports = function createView({
     const rawItems =
       scope?.items ?? settings.remote ?? (awaitingSpace ? lastValidItems : settings.local);
     if (rawItems.length || !awaitingSpace) lastValidItems = rawItems;
-    const items = decorateMultiMachine(rawItems);
+    const pending = settings.writeInput;
+    const items = decorateMultiMachine(
+      pending && settings.writeTarget === settings.target && settings.writeScope === settings.scope
+        ? rawItems.map((entry) => effectiveSetting(entry, pending))
+        : rawItems,
+    );
     const uiSnapshot = scope?.ui ?? (remote ? settings.remoteUi : settings.localUi);
     const byId = new Map(items.map((entry) => [entry.id, entry]));
     let pages = buildPages(items, uiSnapshot, registeredViews, remote);
     if (remote || scope) {
-      const localPages = buildPages(settings.local, settings.localUi, registeredViews).filter(
+      const localItems =
+        pending && settings.writeTarget?.app
+          ? settings.local.map((entry) => effectiveSetting(entry, pending))
+          : settings.local;
+      const localPages = buildPages(localItems, settings.localUi, registeredViews).filter(
         (page) => registeredViews.get(page.view)?.appOnly,
       );
       pages = pages
@@ -2093,11 +2104,11 @@ module.exports = function createView({
 
   return {
     render: renderSettings,
+    effectiveSetting,
     projectAdded(id) {
       shownView?.projectsChanged?.(id);
     },
     saved(id) {
-      if (pendingWrite?.id === id) pendingWrite = null;
       const input = inputs.get(id);
       if (input?.submitted !== undefined && input.text !== input.submitted) return;
       inputs.delete(id);
@@ -2118,7 +2129,6 @@ module.exports = function createView({
       pendingInvokeTargets.clear();
       openSelect = null;
       structured = null;
-      pendingWrite = null;
       clearPrivacy();
       shownView = null;
       for (const view of registeredViews.values()) {
@@ -2129,7 +2139,6 @@ module.exports = function createView({
       sessionEpoch++;
       openSelect = null;
       structured = null;
-      pendingWrite = null;
       clearPrivacy();
       for (const view of registeredViews.values()) {
         view.onScopeChange?.();
@@ -2139,7 +2148,6 @@ module.exports = function createView({
       sessionEpoch++;
       openSelect = null;
       structured = null;
-      pendingWrite = null;
       navHistory = [];
       clearPrivacy();
       shownView = null;
@@ -2151,7 +2159,6 @@ module.exports = function createView({
       sessionEpoch++;
       openSelect = null;
       structured = null;
-      pendingWrite = null;
       navHistory = [];
       clearPrivacy();
       shownView = null;

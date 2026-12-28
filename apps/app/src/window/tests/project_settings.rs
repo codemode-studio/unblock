@@ -546,6 +546,26 @@ fn project_settings_all_machines_shows_machine_icons_filters_by_machine_and_show
         rt.find("project-workspace-mixed").is_some(),
         "switching single machine -> All machines must rebuild the grouped project instances"
     );
+
+    let mut other = remote_project;
+    other["defaultThreadEnvMode"] = json!("worktree");
+    setup_click(&mut rt, "project-workspace-worktree");
+    let local = next_page_rpc(&rx, "projects.update");
+    let remote = next_page_rpc(&rx, "machines.call");
+    reply(&mut rt, &local, json!({"project":local_project}));
+    answer_projects(&mut rt, &rx);
+    reply(&mut rt, &remote, json!({"machine":"remote","output":{"project":other}}));
+    assert!(rt.find("project-workspace-mixed").is_none());
+
+    setup_click(&mut rt, "project-workspace-reset");
+    let local = next_page_rpc(&rx, "projects.update");
+    let remote = next_page_rpc(&rx, "machines.call");
+    other["defaultThreadEnvMode"] = Value::Null;
+    reply(&mut rt, &remote, json!({"machine":"remote","output":{"project":other}}));
+    assert!(rt.find("project-workspace-mixed").is_none(), "project reset flashed Mixed");
+    fail_page_rpc(&mut rt, &local, "Update refused");
+    assert!(rt.find("project-workspace-mixed").is_some());
+    assert!(shows(&rt, "Update refused"));
 }
 
 #[test]

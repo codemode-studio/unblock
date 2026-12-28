@@ -2535,12 +2535,32 @@ fn settings_all_machines_shows_mixed_and_machine_diff_popover_and_isolates_page_
     });
     let mut remote_stream = local_stream.clone();
     remote_stream["value"] = json!("turn");
-    reply(&mut rt, &list, json!([local_stream]));
+    let workspace = json!({
+        "id":"threads.defaultWorkspace","extensionId":"threads","title":"Workspace",
+        "schema":{"type":"string","enum":["local","worktree"]},
+        "default":"worktree","value":"worktree","layer":"default",
+        "ui":{"page":"threads","section":"New threads","control":"segmented","scopes":["user","space"],
+              "hint":"A new worktree keeps changes separate. Projects can override this.",
+              "options":[{"value":"local","label":"Current checkout"},{"value":"worktree","label":"New worktree"}]}
+    });
+    let mut checkout = workspace.clone();
+    checkout["value"] = json!("local");
+    checkout["layer"] = json!("user");
+    let mut masked = checkout.clone();
+    masked["layer"] = json!("space");
+    reply(&mut rt, &list, json!([local_stream, checkout]));
     let remote_read = next_page_rpc(&rx, "machines.call");
-    reply(&mut rt, &remote_read, json!({"machine":"remote","output":[remote_stream]}));
-
     setup_click(&mut rt, "settings-nav-threads");
     assert!(shows(&rt, "All machines") && shows(&rt, "All spaces"));
+    setup_click(&mut rt, "setting-reset-threads.defaultWorkspace");
+    let local = next_page_rpc(&rx, "settings.reset");
+    let remote = next_page_rpc(&rx, "machines.call");
+    reply(&mut rt, &local, workspace.clone());
+    reply(&mut rt, &remote, json!({"machine":"remote","output":masked}));
+    reply(&mut rt, &remote_read, json!({"machine":"remote","output":[remote_stream, checkout]}));
+    assert!(rt.find("setting-mixed-threads.defaultWorkspace").is_none(), "stale initial read flashed Mixed");
+    let refresh = next_page_rpc(&rx, "machines.call");
+    reply(&mut rt, &refresh, json!({"machine":"remote","output":[remote_stream, workspace]}));
     assert!(shows(&rt, "Mixed"), "differing machine values show Mixed");
     assert!(rt.find("setting-mixed-threads.responseStreaming").is_some());
     setup_click(&mut rt, "setting-mixed-threads.responseStreaming");
@@ -2549,6 +2569,53 @@ fn settings_all_machines_shows_mixed_and_machine_diff_popover_and_isolates_page_
     assert!(shows(&rt, "MacBook Pro") && shows(&rt, "Whole turn"));
     press(&mut rt, rune::Key::Escape);
     rt.frame(0.2);
+
+    let row = "setting-row-threads.defaultWorkspace";
+    let marker = "selection-setting-choice-threads.defaultWorkspace";
+    let bounds = rect(&rt, row);
+    let worktree_x = rect(&rt, marker)[0];
+    setup_click(&mut rt, "setting-choice-threads.defaultWorkspace-local");
+    let local = next_page_rpc(&rx, "settings.set");
+    let remote = next_page_rpc(&rx, "machines.call");
+    reply(&mut rt, &local, checkout.clone());
+    assert!(rt.find("setting-mixed-threads.defaultWorkspace").is_none(), "local reply flashed Mixed");
+    assert_eq!(rect(&rt, row), bounds);
+    assert!(rect(&rt, marker)[0] < worktree_x);
+    assert!(rt.find("setting-mixed-threads.responseStreaming").is_some());
+    reply(&mut rt, &remote, json!({"machine":"remote","output":checkout}));
+
+    setup_click(&mut rt, "setting-choice-threads.defaultWorkspace-worktree");
+    let local = next_page_rpc(&rx, "settings.reset");
+    let remote = next_page_rpc(&rx, "machines.call");
+    reply(&mut rt, &remote, json!({"machine":"remote","output":workspace}));
+    assert!(rt.find("setting-mixed-threads.defaultWorkspace").is_none(), "remote reply flashed Mixed");
+    assert_eq!(rect(&rt, row), bounds);
+    assert_eq!(rect(&rt, marker)[0], worktree_x);
+    reply(&mut rt, &local, workspace.clone());
+    assert!(rt.find("setting-reset-threads.defaultWorkspace").is_none());
+
+    setup_click(&mut rt, "setting-choice-threads.defaultWorkspace-local");
+    let local = next_page_rpc(&rx, "settings.set");
+    let earlier = next_page_rpc(&rx, "machines.call");
+    reply(&mut rt, &local, checkout.clone());
+    setup_click(&mut rt, "setting-reset-threads.defaultWorkspace");
+    let reset = next_page_rpc(&rx, "settings.reset");
+    let latest = next_page_rpc(&rx, "machines.call");
+    reply(&mut rt, &reset, workspace.clone());
+    reply(&mut rt, &latest, json!({"machine":"remote","output":workspace}));
+    reply(&mut rt, &earlier, json!({"machine":"remote","output":checkout}));
+    assert!(rt.find("setting-mixed-threads.defaultWorkspace").is_none(), "late reply revived an older choice");
+
+    setup_click(&mut rt, "setting-choice-threads.defaultWorkspace-local");
+    let local = next_page_rpc(&rx, "settings.set");
+    let remote = next_page_rpc(&rx, "machines.call");
+    reply(&mut rt, &local, checkout.clone());
+    let mut masked = workspace.clone();
+    masked["layer"] = json!("space");
+    reply(&mut rt, &remote, json!({"machine":"remote","output":masked}));
+    let refresh = next_page_rpc(&rx, "machines.call");
+    assert!(rt.find("setting-mixed-threads.defaultWorkspace").is_none(), "space override flashed Mixed during refresh");
+    reply(&mut rt, &refresh, json!({"machine":"remote","output":[remote_stream, checkout]}));
 
     // Changing scope on Threads to Studio does not affect General.
     setup_click(&mut rt, "settings-machine");
