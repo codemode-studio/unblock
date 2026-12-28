@@ -3512,9 +3512,10 @@ function toolbarButton(key, title, leading, onPress) {
   ]);
 }
 
-const machineTitle = (name) => (name === "auto" ? "Auto" : name === "here" ? "This machine" : name);
+const machineTitle = (name, labels) =>
+  name === "auto" ? "Auto" : name === "here" ? "This machine" : (labels[name] ?? name);
 
-function machineMenu({ names, found }, marked, carriesFiles, choose) {
+function machineMenu({ names, labels, found }, marked, carriesFiles, choose) {
   const reasons = new Map(found?.candidates?.map((each) => [each.machine, each]));
   const option = (name) => {
     const candidate = reasons.get(name);
@@ -3522,7 +3523,7 @@ function machineMenu({ names, found }, marked, carriesFiles, choose) {
     return menuItem({
       key: "draft-machine-" + name,
       symbol: "machines",
-      title: machineTitle(name),
+      title: machineTitle(name, labels),
       detail:
         carriesFiles && name !== "here" ? "Attached files stay here" : (candidate?.reason ?? " "),
       marked: name === marked,
@@ -3542,7 +3543,7 @@ function machineMenu({ names, found }, marked, carriesFiles, choose) {
           ? "No machine can take it"
           : auto === undefined
             ? " "
-            : machineTitle(auto),
+            : machineTitle(auto, labels),
       marked: marked === "auto",
       disabled: carriesFiles || auto === null,
       onPress: choose("auto"),
@@ -3696,7 +3697,7 @@ function draft(view, input, providers, actions) {
             places
               ? toolbarButton(
                   "draft-machine",
-                  machineTitle(machine),
+                  machineTitle(machine, places.labels),
                   icon("machines", "text-weaker", 13),
                   () => {
                     if (drafting.open === "draft-machine") return dismiss();

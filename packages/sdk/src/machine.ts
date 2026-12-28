@@ -243,6 +243,17 @@ export class Links extends Context.Service<
       ReadonlyArray<LinkState>,
       MachineNotAllowed | LinksUnavailable | LinkNeedsPerson
     >;
+    /** What linked machines are told this one is called, each time it connects, until the scope closes. */
+    readonly introduce?: (
+      name: Effect.Effect<DeviceName>,
+    ) => Effect.Effect<void, MachineNotAllowed, Scope.Scope>;
+    /**
+     * Connects once to every linked machine, or only to `machine`, so each side learns what the
+     * other is called now. One that is away learns it when it next connects.
+     */
+    readonly greet?: (
+      machine?: string,
+    ) => Effect.Effect<void, MachineNotAllowed | LinksUnavailable>;
     /** Redeems a link code at the first of `candidates` that answers, in their order. */
     readonly link: (options: {
       readonly candidates: ReadonlyArray<{ readonly url: string; readonly route: string }>;

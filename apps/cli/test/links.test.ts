@@ -1109,6 +1109,35 @@ describe("links between kernels", () => {
   );
 });
 
+const nameMachine = (kernel: Kernel, value: string) =>
+  kernel.run(invoke("settings.set", { id: "machines.name", value }));
+/** Resolves once `kernel` calls a machine it links to `label`. */
+const showsLabel = (kernel: Kernel, label: string) =>
+  kernel.run(
+    Effect.gen(function* () {
+      const client = yield* KernelClient.KernelClient;
+      yield* client["stream.subscribe"]({ id: "machines.linked", input: {} }).pipe(
+        Stream.filter(({ item }) =>
+          (item as { links: ReadonlyArray<{ label: string }> }).links.some(
+            (each) => each.label === label,
+          ),
+        ),
+        Stream.runHead,
+      );
+    }),
+  );
+const namesOn = async (kernel: Kernel) => {
+  const { links } = await kernel.run(
+    invoke<{ links: ReadonlyArray<{ name: string; label: string }> }>("machines.links"),
+  );
+  const { devices } = await kernel.run(
+    invoke<{ devices: ReadonlyArray<{ name: string }> }>("machines.devices"),
+  );
+  return {
+    links: links.map(({ name, label }) => [name, label]),
+    devices: devices.map(({ name }) => name),
+  };
+};
 describe("a link's life", () => {
   let a: Kernel;
   let b: Kernel;
@@ -1183,6 +1212,27 @@ describe("a link's life", () => {
       });
     },
   );
+
+  it("calls each linked machine what its settings call it now, on both sides", SLOW, async () => {
+    await ensureLink(a, b, "full-access");
+    await ensureLink(b, a, "full-access");
+
+    const there = showsLabel(a, "Studio Mac");
+    await nameMachine(b, "Studio Mac");
+    await there;
+    const here = showsLabel(b, "Gaming PC");
+    await nameMachine(a, "Gaming PC");
+    await here;
+
+    expect(await namesOn(a)).toEqual({
+      links: [["bot-box", "Studio Mac"]],
+      devices: ["Studio Mac"],
+    });
+    expect(await namesOn(b)).toEqual({ links: [["fsearch", "Gaming PC"]], devices: ["Gaming PC"] });
+    await nameMachine(a, "fsearch");
+    await nameMachine(b, "bot-box");
+    await un(b.home, ["unlink", "fsearch"]);
+  });
 
   it("unlinks on both machines", SLOW, async () => {
     await ensureLink(a, b, "auto-accept-edits");

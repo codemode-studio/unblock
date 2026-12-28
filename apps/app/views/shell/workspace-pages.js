@@ -2530,6 +2530,15 @@ function receive(frame) {
           settings.userLocal = updateSetting(settings.userLocal, result);
         }
       }
+      if (id === "machines.name" && target?.remote) {
+        const named = (each) =>
+          each.machine === target.machine ? Object.assign({}, each, { name: result.value }) : each;
+        settings.links = settings.links.map(named);
+        if (settings.target) settings.target = named(settings.target);
+        for (const [page, scope] of settings.pageScopes)
+          if (scope.machine)
+            settings.pageScopes.set(page, { ...scope, machine: named(scope.machine) });
+      }
       if (id === "machines.name" && !target?.remote) {
         if (settings.target && !settings.target.remote) {
           settings.target = { ...settings.target, name: result.value };

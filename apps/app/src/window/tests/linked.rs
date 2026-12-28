@@ -244,7 +244,7 @@ fn a_new_thread_starts_on_the_machine_picked_under_the_composer() {
     rt.frame(0.3);
     assert_eq!(
         element(&rt, "draft-machine").label.as_deref(),
-        Some("studio")
+        Some("Studio")
     );
 
     rt.click("composer-new");

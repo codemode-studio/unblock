@@ -2450,6 +2450,8 @@ module.exports = {
   menuItems,
   menuDivider,
   dotGrid: ui.dotGrid,
+  panZoom: ui.panZoom,
+  canvasAction: ui.canvasAction,
   connector: ui.connector,
   progressRing: ui.progressRing,
   elapsed,

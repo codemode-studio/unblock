@@ -3707,6 +3707,7 @@ impl View {
         let released = Released::default();
         let keys = Shortcuts::default();
         let modals = Mounted::default();
+        let canvases = crate::canvas::Canvases::default();
         let picker = crate::files::Picker::default();
         let reader = picker.clone();
         let only_page = Rc::new(Cell::new(false));
@@ -3844,6 +3845,8 @@ impl View {
             .node(image())
             .node(scroll_to_bottom(animations.clone()))
             .node(selection_toolbar())
+            .node(crate::canvas::node(canvases.clone()))
+            .node(crate::canvas::action(canvases))
             .node(slide_width(animations.clone()))
             .node(swap(animations.clone()))
             .node(hide_on_hover())

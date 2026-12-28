@@ -405,12 +405,16 @@ export default Extension.make({
       machine,
       Setting.get(Listen).pipe(Effect.provideContext(context)),
     );
-    yield* machine.provideName(
-      Setting.get(Name).pipe(
-        Effect.provideContext(context),
-        Effect.orElseSucceed(() => Name.default),
-      ),
+    const ownName = Setting.get(Name).pipe(
+      Effect.provideContext(context),
+      Effect.orElseSucceed(() => Name.default),
     );
+    yield* machine.provideName(ownName);
+    if (links.introduce !== undefined) yield* links.introduce(ownName);
+    const greet = (id?: string) =>
+      (links.greet?.(id) ?? Effect.void).pipe(
+        Effect.catch((error) => Effect.logWarning(error.message)),
+      );
     const prober = yield* Probe.make;
     const network = yield* LocalNetwork.make;
     const moved = yield* SubscriptionRef.make(0);
@@ -552,6 +556,28 @@ export default Extension.make({
           SubscriptionRef.update(moved, (times) => times + 1),
         ),
       ),
+      Effect.forkScoped,
+    );
+    yield* EffectStream.unwrap(Setting.changes()).pipe(
+      EffectStream.filter(({ item }) => item._tag === "Changed" && item.setting.id === Name.id),
+      EffectStream.runForEach(() => greet()),
+      Effect.forkScoped,
+    );
+    /** A linked machine that says it has a new name is asked for it over this one's own link. */
+    const called = new Map<string, string>();
+    yield* machine.access.pipe(
+      EffectStream.runForEach((event) => {
+        if (event._tag === "Snapshot") {
+          for (const { id, name } of event.devices) called.set(id, name);
+          return Effect.void;
+        }
+        if (event._tag !== "DeviceChanged") return Effect.void;
+        const { id, name, kind } = event.device;
+        const before = called.get(id);
+        called.set(id, name);
+        return kind === "link" && before !== undefined && before !== name ? greet(id) : Effect.void;
+      }),
+      Effect.catch((error) => Effect.logWarning(error.message)),
       Effect.forkScoped,
     );
     /** Lets this computer be found while a short code is open and it listens on a network. */

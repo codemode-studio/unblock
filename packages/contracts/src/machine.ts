@@ -342,7 +342,8 @@ export const CHANNEL_SUBPROTOCOL = "unblock.1";
 
 /** The client's opening line, sent inside TLS before any RPC. */
 export const Open = Schema.Union([
-  Schema.TaggedStruct("Connect", {}),
+  /** `name` is what the peer is called now, in place of the name it was paired with. */
+  Schema.TaggedStruct("Connect", { name: Schema.optional(DeviceName) }),
   Schema.TaggedStruct("Redeem", {
     code: Schema.Union([PairingCode, LinkCode, InviteCode]),
     name: DeviceName,

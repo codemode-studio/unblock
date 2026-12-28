@@ -1,4 +1,5 @@
 mod audio;
+mod canvas;
 mod extension_views;
 mod files;
 mod frame_log;

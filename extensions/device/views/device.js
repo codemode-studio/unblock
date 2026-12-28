@@ -8,15 +8,17 @@ const keyOf = (device) => (device.machine ?? "") + "/" + device.deviceId;
 const FAMILY = { ios: "iOS Simulators", android: "Android Emulators" };
 
 /** What would add devices, one line for each: what is missing here, and machines that keep theirs. */
-function howToAdd({ here, missing, problems, away, limited }) {
+function howToAdd({ called, here, missing, problems, away, limited }) {
   return [
     ...missing.map(
       ({ platform, needs }) =>
         FAMILY[platform] + " need " + needs + (needs === "a Mac" ? "." : " on " + here + "."),
     ),
     ...problems,
-    ...limited.map((machine) => "Link " + machine + " with full access to use its devices."),
-    ...away.filter(Boolean).map((machine) => "Can’t reach " + machine + "."),
+    ...limited.map(
+      (machine) => "Link " + called(machine) + " with full access to use its devices.",
+    ),
+    ...away.filter(Boolean).map((machine) => "Can’t reach " + called(machine) + "."),
   ];
 }
 
@@ -89,7 +91,7 @@ function chooser(input) {
       ...machines.map((machine) =>
         col({ key: "device-machine-" + (machine ?? "here"), w: "full", maxW: 360, gap: 4 }, [
           row({ px: 12, h: 24, align: "center" }, [
-            label(machine ?? listed.here, "control", {
+            label(machine ? listed.called(machine) : listed.here, "control", {
               grow: 1,
               minW: 0,
               truncate: true,
@@ -113,7 +115,11 @@ function picker(input, device) {
   const all = session.listed?.devices ?? [];
   const clashes = (each) => all.filter(({ name }) => name === each.name).length > 1;
   const full = (each) => {
-    const machine = each.machine ?? (clashes(each) ? session.listed.here : null);
+    const machine = each.machine
+      ? session.listed.called(each.machine)
+      : clashes(each)
+        ? session.listed.here
+        : null;
     return machine ? each.name + " · " + machine : each.name;
   };
   return ui.select({
@@ -257,7 +263,9 @@ function screen(input, device) {
       );
     if (!away) return null;
     return card(
-      unreachable && device.machine ? "Can’t reach " + device.machine : "Lost the picture",
+      unreachable && device.machine
+        ? "Can’t reach " + session.listed.called(device.machine)
+        : "Lost the picture",
       session.error,
     );
   };

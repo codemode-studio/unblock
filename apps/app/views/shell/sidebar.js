@@ -1778,7 +1778,11 @@ function render(
           project.machine
             ? row({ minW: 0, gap: 6, align: "center" }, [
                 name,
-                label(project.machine, "meta", { color: "text-weaker", truncate: true, minW: 0 }),
+                label(project.machineLabel ?? project.machine, "meta", {
+                  color: "text-weaker",
+                  truncate: true,
+                  minW: 0,
+                }),
               ])
             : name,
           members.length ? open : undefined,

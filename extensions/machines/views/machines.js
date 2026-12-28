@@ -12,7 +12,8 @@ const {
   dialog,
   dialogActions,
   divider,
-  dotGrid,
+  panZoom,
+  canvasAction,
   connector,
   feedback,
   fieldError,
@@ -107,24 +108,38 @@ function routeName(route) {
   return route ? route[0].toUpperCase() + route.slice(1) : null;
 }
 
-function pairingMethod(address) {
-  if (!address) return "Linked";
-  const { route, url } = address;
-  if (route === "ssh") return "SSH";
-  const match = /^(wss?):\/\/(\[[^\]]+\]|[^/:]+)/i.exec(url);
-  if (!match) return route === "given" ? "Pairing link" : routeName(route);
-  const protocol = match[1].toLowerCase() === "wss" ? "HTTPS" : "HTTP";
-  const host = match[2].toLowerCase();
-  if (
+const isIp = (host) => /^[\d.]+$|^\[/.test(host);
+
+function isTailscale({ route, url }) {
+  const host = hostOf(url).toLowerCase();
+  return (
     route === "tailscale" ||
     (route === "given" &&
       (host.endsWith(".ts.net") ||
         /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+$/.test(host) ||
         host.startsWith("[fd7a:115c:a1e0:")))
-  )
-    return "Tailscale " + protocol;
-  return route === "given" || route === "direct" ? protocol : routeName(route);
+  );
 }
+
+/** How a machine is reached, in a word. */
+function pairingMethod(address) {
+  if (!address || (address.route === "given" && !isTailscale(address))) return "Linked";
+  if (isTailscale(address)) return "Tailscale";
+  return address.route === "direct" ? "Local network" : routeName(address.route);
+}
+
+const tailscaleTitle = (url) => (/^wss:/i.test(url) ? "Tailscale HTTPS" : "Tailscale HTTP");
+
+function addressTitle(address) {
+  const host = hostOf(address.url);
+  if (isTailscale(address)) return isIp(host) ? "Tailscale IP" : tailscaleTitle(address.url);
+  if (/^(?:127\.|localhost$|\[::1\]$)/.test(host)) return "This computer";
+  if (address.route === "direct") return "Local network";
+  return address.route === "given" ? "Pairing link" : routeName(address.route);
+}
+
+/** The address as a person knows it: the socket it opens is plain HTTP or HTTPS underneath. */
+const shownAddress = (url) => url.replace(/^ws/i, "http").replace(/\/ws$/, "");
 
 const line = (left, top, w, tint, arrow, dashed = false) =>
   connector({ pin: { left, top }, w, h: 1, tint, arrow, dashed });
@@ -152,11 +167,11 @@ function rule() {
   return divider();
 }
 
-function fact(name, value, minH = 32) {
+function fact(name, value, minH = 30) {
   return col({ w: "full", shrink: false }, [
     rule(),
     row({ w: "full", minH, gap: 12, align: "center" }, [
-      row({ w: 52, shrink: false }, [label(name, "meta")]),
+      row({ w: 76, shrink: false }, [label(name, "meta")]),
       ...value,
     ]),
   ]);
@@ -171,45 +186,29 @@ function identityText(key, data, style = "card") {
 }
 
 function addressRows(addresses) {
-  return (addresses ?? []).map(({ url }, index) =>
-    label(url, "reference", { key: "machine-address-" + index, wrap: true, w: "full" }),
+  return (addresses ?? []).map((address, index) =>
+    col({ w: "full", gap: 2, shrink: false }, [
+      label(addressTitle(address), "meta"),
+      label(shownAddress(address.url), "reference", {
+        key: "machine-address-" + index,
+        color: "text-strong",
+        wrap: true,
+        w: "full",
+      }),
+    ]),
   );
 }
 
 function identity(item, inMap = false) {
-  const accessMeta = inMap ? null : accessLevels[item.data.level];
-  const subColor = item.expired
-    ? "status-warning"
-    : accessMeta?.warning
-      ? "status-warning"
-      : "text-weaker";
   return col({ grow: 1, minW: 0, gap: 2 }, [
     row({ w: "full", h: 18, shrink: false, gap: 6, align: "center" }, [
       identityText(item.key, item.data),
       box({ w: 6, h: 6, radius: 3, shrink: false, fill: item.color }),
     ]),
-    accessMeta
-      ? row({ w: "full", align: "center", gap: 5 }, [
-          icon(accessMeta.symbol, accessMeta.warning ? "status-warning" : "icon-weak", 12),
-          label(item.subtitle, "meta", { truncate: true, color: subColor }),
-        ])
-      : label(
-          inMap
-            ? [
-                item.type === "link" && !item.data.status && !item.expired
-                  ? item.route
-                  : item.activity,
-                item.last,
-              ]
-                .filter(Boolean)
-                .join(" · ")
-            : item.subtitle,
-          "meta",
-          {
-            truncate: true,
-            color: item.expired ? "status-warning" : "text-weaker",
-          },
-        ),
+    label(inMap ? [item.activity, item.last].filter(Boolean).join(" · ") : item.subtitle, "meta", {
+      truncate: true,
+      color: item.expired && inMap ? "status-warning" : "text-weaker",
+    }),
   ]);
 }
 
@@ -311,6 +310,10 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   const requests = new Map();
   let statusKey = null;
   let linksKey = null;
+  let linkedKey = null;
+  let linksStale = false;
+  let checksLinks = false;
+  let ownCheck = null;
   let accessKey = null;
   let routesKey = null;
   let hostsKey = null;
@@ -319,7 +322,6 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   let shared = null;
   let error = null;
   let tab = "machines-list";
-  let zoom = null;
   let panel = null;
   let options = null;
   let removing = null;
@@ -335,11 +337,16 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     invoke,
     ctx,
     tile,
-    thisComputer: () => machine?.name ?? "",
+    thisComputer: () => ownName() ?? "",
     fail: (message) => {
       error = { message };
     },
   });
+
+  /** What Settings calls this computer, once its settings are read. */
+  function ownName() {
+    return machine && (ctx.localSetting?.("machines.name")?.value ?? machine.name);
+  }
 
   /** A closed Share stops being found and stops taking its code; the link someone copied lives on. */
   function closeCode() {
@@ -375,7 +382,9 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     if (!ctx.connected) return;
     statusKey = invoke("machines.status", {});
     linksKey = invoke("machines.links", {});
+    checksLinks = true;
     if (!accessKey) accessKey = subscribe("machines.access", {});
+    if (!linkedKey) linkedKey = subscribe("machines.linked", {});
   }
 
   let arrived = null;
@@ -409,7 +418,8 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     sync.disconnect();
     read.links = read.devices = false;
     arrived = null;
-    statusKey = linksKey = accessKey = routesKey = hostsKey = pending = null;
+    statusKey = linksKey = linkedKey = accessKey = routesKey = hostsKey = pending = null;
+    linksStale = checksLinks = false;
     codeKey = nearbyKey = shortCode = nearby = null;
     clearTimeout(searching);
     hosts.clear();
@@ -507,12 +517,33 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     }
     if (frame.id === linksKey) {
       linksKey = null;
-      if (frame.error) error = { message: "Couldn’t list linked machines.", retry: true };
-      else {
-        links = frame.result.links;
+      const isOwnCheck = frame.id === ownCheck;
+      ownCheck = null;
+      if (frame.error && !isOwnCheck)
+        error = { message: "Couldn’t list linked machines.", retry: true };
+      if (!frame.error) {
+        const known = new Map(
+          links.flatMap(({ machine: id, status }) => (status === "expired" ? [] : [[id, status]])),
+        );
+        links = frame.result.links.map((link) =>
+          Object.assign({ status: known.get(link.machine) }, link),
+        );
         read.links = true;
-        if (panel?.item?.type === "link") dismiss();
+        const { item } = panel ?? {};
+        if (item?.type === "link" && !links.some((link) => link.machine === item.machine))
+          dismiss();
       }
+      if (linksStale) linksKey = invoke("machines.links", {});
+      else if (checksLinks && links.length)
+        linksKey = ownCheck = invoke("machines.links", { refresh: true });
+      if (!linksStale) checksLinks = false;
+      linksStale = false;
+      return true;
+    }
+    if (frame.id === linkedKey) {
+      if (!frame.chunk) linkedKey = null;
+      else if (!read.links || linksKey) linksStale = read.links;
+      else linksKey = invoke("machines.links", {});
       return true;
     }
     if (frame.id === hostsKey) {
@@ -556,7 +587,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       return true;
     }
     if (frame.id !== pending?.id) return false;
-    const { action, input, panel: target } = pending;
+    const { action, input, panel: target, forget } = pending;
     pending = null;
     if (action === "configure") {
       if (frame.error) {
@@ -629,6 +660,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           };
       }
       if (panel === target) dismiss();
+      if (forget) run("forget", { device: forget });
     }
     return true;
   }
@@ -785,7 +817,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       ["host", "This computer", "Only on this device", "machines"],
       ["lan", "Local network", "Same Wi-Fi or Ethernet", "globe"],
       ["tail", "Tailscale IP", "Private network", "link"],
-      ["dns", "Tailscale name", "MagicDNS", "code"],
+      ["dns", "Tailscale HTTP", "MagicDNS", "code"],
     ];
     const routes = definitions.map(([id, title, hint, symbol]) => ({ id, title, hint, symbol }));
     for (const entry of addresses) {
@@ -793,7 +825,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       if (!host) continue;
       const id =
         entry.route === "tailscale"
-          ? /^[\d.]+$|^\[/.test(host)
+          ? isIp(host)
             ? "tail"
             : "dns"
           : /^(?:127\.|localhost$|\[::1\]$)/.test(host)
@@ -808,6 +840,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       }
       choice.address = entry;
       choice.hint = host;
+      if (id === "dns") choice.title = tailscaleTitle(entry.url);
     }
     return routes;
   }
@@ -871,7 +904,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   }
 
   function shareDialog(chrome) {
-    const title = "Share " + machine.name;
+    const title = "Share " + ownName();
     const busy = !!pending || !!panel.enabling || !ctx.connected;
     const close = () => {
       if (!pending) dismiss();
@@ -1446,9 +1479,11 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     return confirmDialog({
       key: "machine-removal",
       title: (link ? "Unlink " : "Forget ") + item.data.name + "?",
-      message: link
-        ? "This ends calls in progress and removes the link."
-        : "This ends the device’s connections. Pair it again to restore access.",
+      message: item.back
+        ? "This ends calls in progress and removes the link in both directions."
+        : link
+          ? "This ends calls in progress and removes the link."
+          : "This ends the device’s connections. Pair it again to restore access.",
       confirmKey: "machine-confirm",
       confirmTitle: removalOf(item),
       confirmSymbol: null,
@@ -1460,8 +1495,10 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       },
       onConfirm: () => {
         removing = null;
-        if (link) run("unlink", { name: item.data.name });
-        else run("forget", { device: item.data.id });
+        if (link) {
+          run("unlink", { name: item.link });
+          if (item.back && pending) pending.forget = item.back.data.id;
+        } else run("forget", { device: item.data.id });
       },
     });
   }
@@ -1488,20 +1525,29 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         }),
       ]),
       col({ w: "full", shrink: false }, [
-        link && data.label && data.label !== data.name
-          ? fact("Name", [label(data.label, "meta", { key: "machine-label", truncate: true })])
-          : null,
         item.route ? fact("Route", [label(item.route, "meta", { color: "text-strong" })]) : null,
         data.level
-          ? fact("Access", [label(levels[data.level], "meta", { color: "text-strong" })])
+          ? fact("Access", [
+              label(
+                levels[data.level] + (item.back?.data.level === data.level ? ", both ways" : ""),
+                "meta",
+                { color: "text-strong" },
+              ),
+            ])
+          : null,
+        item.back && item.back.data.level !== data.level
+          ? fact("Access here", [
+              label(levels[item.back.data.level], "meta", { color: "text-strong" }),
+            ])
           : null,
         data.pairedAt || data.linkedAt
           ? fact("Paired", [
               label(ago(data.pairedAt ?? data.linkedAt), "meta", { color: "text-strong" }),
             ])
           : null,
-        data.addresses?.length
-          ? col({ w: "full", gap: 6, shrink: false }, [rule(), ...addressRows(data.addresses)])
+        rule(),
+        !link && data.addresses?.length
+          ? col({ w: "full", pt: 10, gap: 10, shrink: false }, addressRows(data.addresses))
           : null,
       ]),
       device && data.level !== "read-only" && data.status === "active"
@@ -1534,10 +1580,14 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     ].flat();
   }
 
-  function popover(chrome) {
+  function popover(chrome, machines) {
     const height = chrome.height;
     if (!panel) return null;
-    const { anchor, item } = panel;
+    const { anchor } = panel;
+    const item =
+      panel.item?.type === "link"
+        ? (machines.find((each) => each.machine === panel.item.machine) ?? panel.item)
+        : panel.item;
     if (!item) return anchor === "machines-add" ? setupDialog(chrome) : shareDialog(chrome);
     const request = item.type === "request";
     const routes = tab === "machines-list" && !request && item.type !== "device";
@@ -1556,7 +1606,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         anchor,
         side: tab === "machines-map" ? "right" : "bottom",
         align: tab === "machines-map" ? "start" : "end",
-        width: tab === "machines-map" && item.type !== "device" ? 302 : 372,
+        width: tab === "machines-map" && item.type !== "device" ? 302 : routes ? 420 : 372,
         maxH: height - 96,
         scrollY: true,
         label: title,
@@ -1702,8 +1752,8 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     const local = item.type === "local";
     const link = item.type === "link";
     const routes = !item.expired && !!item.data.addresses?.length;
-    const canReduce =
-      item.type === "device" && item.data.status === "active" && item.data.level !== "read-only";
+    const device = item.type === "device" ? item : item.back;
+    const canReduce = device?.data.status === "active" && device.data.level !== "read-only";
     return anchored(
       {
         anchor: key,
@@ -1746,7 +1796,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
                 height: 28,
                 disabled: !!pending || !ctx.connected,
                 onPress: () => {
-                  select("machines-add", undefined, item.data.name);
+                  select("machines-add", undefined, item.link);
                 },
               })
             : null,
@@ -1756,10 +1806,10 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
                 title: "Reduce access",
                 symbol: "lock",
                 height: 28,
-                onPress: () => select(key, item),
+                onPress: () => select(key, device),
               })
             : null,
-          ...(link && !item.expired ? placementItems(item.data.name) : []),
+          ...(link && !item.expired ? placementItems(item.link) : []),
           remove && (routes || canReduce) ? menuDivider() : null,
           remove
             ? menuItem({
@@ -1871,7 +1921,13 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
                 { key: "machine-rows", w: "full", gap: 12, shrink: false },
                 rows.map(({ wide, items }) =>
                   row(
-                    { key: items[0].key + "-row", w: "full", gap: 12, shrink: false },
+                    {
+                      key: items[0].key + "-row",
+                      w: "full",
+                      gap: 12,
+                      align: "start",
+                      shrink: false,
+                    },
                     items.map((item) => machineCard(item, wide ? available : cardWidth)),
                   ),
                 ),
@@ -1918,14 +1974,18 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     );
   }
 
-  function map(local, peers, width, height) {
+  const zoomer = (action, symbol, title) =>
+    canvasAction({ canvas: "machines", action }, [
+      iconButton({ key: "machines-zoom-" + action, symbol, title, onPress: () => dismiss() }),
+    ]);
+
+  function map(local, peers, width, windowHeight) {
+    const height = windowHeight - 65;
     const gap = peers.length ? Math.min(294, Math.max(160, width - 880)) : 294;
     const localX = 150 + gap;
     const peerX = localX + 220 + 226;
     const graphW = (peers.length ? peerX : localX) + 220;
     const graphH = Math.max(1, peers.length) * 100;
-    const fit = Math.min(1, (width - 48) / graphW, (height - 160) / graphH);
-    const scale = Math.max(0.55, zoom ?? fit);
     const mid = graphH / 2;
     const surface = {
       h: 36,
@@ -1953,7 +2013,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           rising: y < mid,
           dashed: peer.offline,
           tint: color,
-          arrow: outgoing ? undefined : "left",
+          arrow: outgoing && !peer.back ? undefined : "left",
         }),
         line(
           originX + bend,
@@ -2000,9 +2060,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
             key: "machines-graph",
             w: graphW,
             h: graphH,
-            scale,
             shrink: false,
-            pin: { left: ((scale - 1) * graphW) / 2, top: ((scale - 1) * graphH) / 2 },
           },
           [
             line(150, mid, gap, "status-success"),
@@ -2043,10 +2101,6 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         connector({ w: 18, h: 1, tint, arrow, dashed }),
         label(title, "meta", { color: "text-weak" }),
       ]);
-    function resize(next) {
-      dismiss();
-      zoom = next;
-    }
     return col(
       {
         key: "machines-network",
@@ -2058,17 +2112,20 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         exit: "none",
       },
       [
-        dotGrid({ pin: { left: 0, right: 0, top: 0, bottom: 0 }, spacing: 24 }),
-        row({ w: "full", grow: 1, minH: 0, scrollX: true, scrollY: true, px: 16, py: 16 }, [
-          box({ grow: 1 }),
-          col({ w: graphW * scale, minH: Math.max(0, height - 150), shrink: false }, [
-            box({ grow: 1 }),
-            box({ w: graphW * scale, h: graphH * scale, shrink: false }, [graph]),
-            box({ grow: 1 }),
-          ]),
-          box({ grow: 1 }),
-        ]),
-        row({ w: "full", shrink: false, px: 16, pb: 16, align: "center" }, [
+        graph
+          ? panZoom(
+              {
+                id: "machines",
+                width,
+                height,
+                contentWidth: graphW,
+                contentHeight: graphH + 112,
+                padding: 24,
+              },
+              [row({ w: graphW, h: graphH + 112, align: "center" }, [graph])],
+            )
+          : null,
+        row({ pin: { left: 16, right: 16, bottom: 16 }, align: "center" }, [
           width >= 680
             ? row({ ...surface, px: 12, gap: 16 }, [
                 legend("In use", "status-success"),
@@ -2079,24 +2136,9 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
             : null,
           box({ grow: 1 }),
           row({ ...surface, px: 5, gap: 4 }, [
-            iconButton({
-              key: "machines-zoom-out",
-              symbol: "minus",
-              title: "Zoom out",
-              onPress: scale > 0.55 ? () => resize(Math.max(0.55, scale - 0.15)) : undefined,
-            }),
-            iconButton({
-              key: "machines-zoom-in",
-              symbol: "plus",
-              title: "Zoom in",
-              onPress: scale < 1.6 ? () => resize(Math.min(1.6, scale + 0.15)) : undefined,
-            }),
-            iconButton({
-              key: "machines-zoom-fit",
-              symbol: "expand",
-              title: "Fit to window",
-              onPress: () => resize(null),
-            }),
+            zoomer("out", "minus", "Zoom out"),
+            zoomer("in", "plus", "Zoom in"),
+            zoomer("fit", "expand", "Fit to window"),
           ]),
         ]),
       ],
@@ -2136,7 +2178,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       ? {
           type: "local",
           key: "machine-local",
-          data: machine,
+          data: { ...machine, name: ownName() },
           icon: "machines",
           color: "status-success",
           route: "This computer",
@@ -2149,37 +2191,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           activity: count(ctx.threads.size, "thread") + " · " + count(links.length, "link"),
         }
       : null;
-    const remote = links.map((link, index) => {
-      const expired = link.status === "expired" || !!link.ended;
-      const route = pairingMethod(link.addresses?.[0]);
-      return {
-        key: "machine-link-" + index,
-        type: "link",
-        machine: link.machine,
-        name: link.name,
-        linked: link.level === "full-access" && !expired,
-        data: link,
-        icon: "machines",
-        expired,
-        offline: link.status === "unreachable",
-        color: expired
-          ? "status-warning"
-          : link.status === "reachable"
-            ? "status-success"
-            : "icon-weaker",
-        route,
-        subtitle: levels[link.level],
-        activity: expired
-          ? "Link expired"
-          : link.status === "unreachable"
-            ? "Unreachable"
-            : link.status === "reachable"
-              ? "Reachable"
-              : "Linked machine",
-        last: link.lastReachedAt ? ago(link.lastReachedAt) : null,
-      };
-    });
-    const clients = Array.from(devices.values()).map((data, index) => {
+    const paired = Array.from(devices.values()).map((data, index) => {
       const expired = data.status === "expired";
       return {
         key: "machine-device-" + index,
@@ -2192,6 +2204,38 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         activity: expired ? "Expired" : data.connections ? "Active now" : ago(data.lastUsedAt),
       };
     });
+    const remote = links.map((link, index) => {
+      const expired = link.status === "expired" || !!link.ended;
+      const back = paired.find(({ data }) => data.kind === "link" && data.id === link.machine);
+      const reachable = !expired && (link.status === "reachable" || !!back?.data.connections);
+      const offline = !expired && !reachable && link.status === "unreachable";
+      const name = link.label || link.name;
+      return {
+        key: "machine-link-" + index,
+        type: "link",
+        machine: link.machine,
+        name,
+        link: link.name,
+        back,
+        linked: link.level === "full-access" && !expired,
+        data: Object.assign({}, link, { name }),
+        icon: "machines",
+        expired,
+        offline,
+        color: expired ? "status-warning" : reachable ? "status-success" : "icon-weaker",
+        route: pairingMethod(link.addresses?.[0]),
+        subtitle: levels[link.level],
+        activity: expired
+          ? "Link expired"
+          : offline
+            ? "Unreachable"
+            : reachable
+              ? "Reachable"
+              : "Linked machine",
+        last: link.lastReachedAt ? ago(link.lastReachedAt) : null,
+      };
+    });
+    const clients = paired.filter((client) => !remote.some(({ back }) => back === client));
     const reached = reachedUs(clients);
     const compact = width - chrome.headerInset < 460;
     return col(
@@ -2287,7 +2331,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
               width,
             )
           : map(local, [...remote, ...clients], width, chrome.height),
-        popover(chrome),
+        popover(chrome, remote),
         removal(),
         sync.render(chrome),
       ],

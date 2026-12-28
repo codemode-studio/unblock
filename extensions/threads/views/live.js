@@ -2268,11 +2268,12 @@ function draftComposer(view, input) {
 }
 
 /** Where a new thread can run, or nothing when no machine is linked. */
-function placements({ machines, placement = {} }) {
+function placements({ machines, machineLabels = {}, placement = {} }) {
   if (!machines?.length) return undefined;
   const uses = (name) => (placement[name] ?? "chosen") !== "chosen";
   return {
     names: machines,
+    labels: machineLabels,
     preferred: machines.some(uses) ? "auto" : "here",
     found: placing,
     look(input) {

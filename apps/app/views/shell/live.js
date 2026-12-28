@@ -246,22 +246,43 @@ function linksChanged(frame) {
     linkedWatch = null;
     return true;
   }
-  const names = new Set(
-    frame.result.at(-1).item.links.flatMap((link) => (link.ended ? [] : [link.name])),
+  const labels = new Map(
+    frame.result
+      .at(-1)
+      .item.links.flatMap(({ ended, name, label: called }) =>
+        ended ? [] : [[name, called || name]],
+      ),
   );
-  for (const name of machines.keys()) if (!names.has(name)) unfollow(name);
-  for (const name of names) if (!machines.get(name)?.key) follow(name);
+  for (const name of machines.keys()) if (!labels.has(name)) unfollow(name);
+  for (const [name, machineLabel] of labels) {
+    if (!machines.get(name)?.key) follow(name);
+    const machine = machines.get(name);
+    if (machine.label === machineLabel) continue;
+    machine.label = machineLabel;
+    for (const kind of ["rows", "projects"])
+      machine[kind] = machine[kind].map((each) => Object.assign({}, each, { machineLabel }));
+  }
   reindex();
   return true;
 }
 
 /** A row or project of the machine `name`, told apart from this machine's own. */
 function fromMachine(name, { projectId, ...thread }) {
-  return { ...thread, projectId: name + "/" + projectId, machine: name };
+  return {
+    ...thread,
+    projectId: name + "/" + projectId,
+    machine: name,
+    machineLabel: machines.get(name)?.label,
+  };
 }
 
 function projectFrom(name, project) {
-  return { ...project, id: name + "/" + project.id, machine: name };
+  return {
+    ...project,
+    id: name + "/" + project.id,
+    machine: name,
+    machineLabel: machines.get(name)?.label,
+  };
 }
 
 function linkedSidebar(name, machine, frame) {
@@ -1163,6 +1184,9 @@ module.exports = {
           group: draftMember?.group,
           projects: projects ? [...projects.values()] : null,
           machines: [...machines.keys()],
+          machineLabels: Object.fromEntries(
+            [...machines].map(([name, each]) => [name, each.label]),
+          ),
           placement: preferences["threads.placement"],
           projectReady: connected && !projectsList && !listError && !!projects,
           projectError: listError,

@@ -367,19 +367,50 @@ const make = Effect.gen(function* () {
       );
     });
 
+  let naming: Effect.Effect<DeviceName> | undefined;
+  const introduce = (name: Effect.Effect<DeviceName>) =>
+    Effect.asVoid(
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          naming = name;
+        }),
+        () =>
+          Effect.sync(() => {
+            if (naming === name) naming = undefined;
+          }),
+      ),
+    );
+
+  /** Keeps what the machine `dialed` reached is called now. */
+  const learn = (met: Link, dialed: Dialed) =>
+    dialed.name.pipe(
+      Effect.timeoutOption(NAME_DEADLINE),
+      Effect.flatMap((said) => {
+        const label = Option.getOrUndefined(said);
+        const saved = records.find((each) => each.machine === met.machine)?.label;
+        return !isDeviceName(label) || label === saved
+          ? Effect.void
+          : update(met.machine, (current) =>
+              current.linkedAt === met.linkedAt ? { ...current, label } : current,
+            );
+      }),
+    );
+
   const connect = (current: Link, options: { readonly lineLimit?: number } = {}) =>
     Effect.gen(function* () {
+      const name = naming === undefined ? undefined : yield* naming;
       const dialed = yield* dialer
         .dial({
           ...options,
           urls: current.addresses.map((address) => address.url),
           pin: { _tag: "Key", id: current.machine },
-          open: { _tag: "Connect" },
+          open: { _tag: "Connect", ...(name === undefined ? {} : { name }) },
         })
         .pipe(Effect.catch((failure) => notDialed(current.name, failure, current)));
       if (dialed.accepted.kind !== "link")
         return yield* new CallNotSent({ machine: current.name, reason: "old-kernel", detail: "" });
       yield* reached(current, dialed.accepted);
+      yield* Effect.forkScoped(learn(current, dialed));
       return dialed;
     });
 
@@ -840,18 +871,18 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  const refresh = (by: Caller) =>
+  /** Connects once to each of the links `which` picks, and says which answered. */
+  const meet = (which: (link: LinkState) => boolean) =>
     Effect.gen(function* () {
-      if (!localPerson(by) || by.thread !== undefined)
-        return yield* new LinkNeedsPerson({ action: "refresh" });
       const checked = new Map<MachineId, { linkedAt: number; reachable: boolean }>();
       yield* Effect.forEach(
-        yield* list,
+        (yield* list).filter(which),
         (saved) =>
           Effect.gen(function* () {
             if (saved.status === "expired") return;
             const { link: current, removed } = yield* register(saved.name, saved.machine);
             const reachable = yield* connect(current).pipe(
+              Effect.tap((dialed) => learn(current, dialed)),
               Effect.as(true),
               Effect.catch(() => Effect.succeed(false)),
               Effect.raceFirst(Effect.as(Deferred.await(removed), false)),
@@ -860,6 +891,17 @@ const make = Effect.gen(function* () {
           }).pipe(Effect.scoped, Effect.ignore),
         { concurrency: 4, discard: true },
       );
+      return checked;
+    });
+
+  const greet = (machine?: string) =>
+    Effect.asVoid(meet((each) => machine === undefined || each.machine === machine));
+
+  const refresh = (by: Caller) =>
+    Effect.gen(function* () {
+      if (!localPerson(by) || by.thread !== undefined)
+        return yield* new LinkNeedsPerson({ action: "refresh" });
+      const checked = yield* meet(() => true);
       const results: LinkState[] = [];
       for (const saved of yield* list) {
         const result = checked.get(saved.machine);
@@ -872,7 +914,17 @@ const make = Effect.gen(function* () {
       return results;
     });
 
-  const service: Machine.Links["Service"] = { list, changes, refresh, link, call, watch, unlink };
+  const service: Machine.Links["Service"] = {
+    list,
+    changes,
+    refresh,
+    introduce,
+    greet,
+    link,
+    call,
+    watch,
+    unlink,
+  };
 
   return Links.of({
     forExtension: (extension) => (allows(extension) ? service : forbidden(extension)),

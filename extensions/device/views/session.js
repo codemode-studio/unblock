@@ -63,14 +63,16 @@ module.exports = function session({ threadId, tab, machine: runsOn }, call, inte
   newMachine("", false);
   let linked = call("stream.subscribe", "machines.linked", {});
 
+  const called = (machine) => links?.find(({ name }) => name === machine)?.label || machine;
   const listed = () => {
     const here = machines.get("").item;
     if (!here) return null;
     return {
+      called,
       here: here.here,
       missing: here.missing,
       problems: [...machines].flatMap(([machine, { item }]) =>
-        (item?.problems ?? []).map((problem) => (machine ? machine + ", " : "") + problem),
+        (item?.problems ?? []).map((problem) => (machine ? called(machine) + ", " : "") + problem),
       ),
       devices: [...machines].flatMap(([machine, { item }]) =>
         (item?.devices ?? []).map((each) => ({ ...each, ...(machine ? { machine } : {}) })),

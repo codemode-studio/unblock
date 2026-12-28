@@ -350,6 +350,7 @@ fn management_machines_with(status_result: Value) -> (Runtime<Window>, Receiver<
     let status = next_page_rpc(&rx, "machines.status");
     let links = next_page_rpc(&rx, "machines.links");
     let stream = management_stream(&rx, "machines.access");
+    management_stream(&rx, "machines.linked");
     no_loading_text(&rt, "opening machines");
     reply(&mut rt, &status, status_result);
     reply(
@@ -357,6 +358,9 @@ fn management_machines_with(status_result: Value) -> (Runtime<Window>, Receiver<
         &links,
         json!({"links":[{"machine":"private-sample-remote","name":"private-sample-link","label":"private-sample-label","level":"read-only","status":"expired","addresses":[{"route":"tailscale","url":"wss://private-sample-endpoint:443/ws"},{"route":"direct","url":"ws://192.168.1.2:7300/ws"}]}]}),
     );
+    let check = next_page_rpc(&rx, "machines.links");
+    assert_eq!(check["params"]["input"], json!({"refresh":true}));
+    fail_page_rpc(&mut rt, &check, "Not now.");
     deliver(
         &mut rt,
         &stream,
@@ -375,14 +379,14 @@ fn management_machines_mask_both_layouts_and_confirm_before_unlinking() {
         330.
     );
     assert!(shows(&rt, "private-sample-local") && shows(&rt, "private-sample-phone"));
-    assert!(shows(&rt, "Tailscale HTTPS"));
+    assert!(shows(&rt, "Tailscale") && shows(&rt, "private-sample-label"));
     rt.click("machine-link-0-options");
     rt.frame(0.2);
     assert_eq!(rect(&rt, "machine-menu")[2], 172.);
     rt.click("machine-menu-remove");
     rt.frame(0.2);
     assert!(rx.try_recv().is_err());
-    assert!(shows(&rt, "Unlink private-sample-link?"));
+    assert!(shows(&rt, "Unlink private-sample-label?"));
     rt.click("machine-cancel");
     rt.frame(0.2);
     rt.click("machines-map");
@@ -394,9 +398,7 @@ fn management_machines_mask_both_layouts_and_confirm_before_unlinking() {
     );
     rt.click("machine-link-0-edge");
     rt.frame(0.2);
-    assert!(
-        shows(&rt, "private-sample-link") && shows(&rt, "wss://private-sample-endpoint:443/ws")
-    );
+    assert!(rt.find("machine-details-name").is_some() && shows(&rt, "Access"));
     rt.click("machine-remove");
     rt.frame(0.2);
     assert!(rx.try_recv().is_err());
@@ -425,6 +427,105 @@ fn management_machines_mask_both_layouts_and_confirm_before_unlinking() {
         json!({"links":[{"machine":"private-sample-remote","name":"private-sample-link","level":"read-only","status":"reachable"}]}),
     );
     assert!(shows(&rt, "Reachable"));
+}
+
+#[test]
+fn management_machines_draw_a_machine_linked_both_ways_once_and_unlink_it_both_ways() {
+    let (mut rt, rx, stream) = management_machines();
+    let id = "private-sample-remote";
+    let linked = json!({"links":[{"machine":id,"name":"mac-local","label":"Studio Mac","level":"full-access","addresses":[
+        {"route":"tailscale","url":"wss://studio.example.ts.net:443/ws"},
+        {"route":"tailscale","url":"ws://100.78.0.1:7300/ws"}
+    ]}]});
+    rt.click("machines-refresh");
+    reply(&mut rt, &next_page_rpc(&rx, "machines.links"), linked);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"_tag":"Snapshot","devices":[
+            {"name":"old-name.local","id":id,"kind":"link","level":"full-access","pairedBy":"code","connections":1,"status":"active"},
+            {"name":"Phone","id":"phone","kind":"client","level":"read-only","pairedBy":"code","connections":0,"lastUsedAt":0,"status":"active"}
+        ],"requests":[]}),
+    );
+    rt.frame(0.2);
+    assert!(shows(&rt, "Studio Mac") && !shows(&rt, "old-name.local"));
+    assert!(shows(&rt, "Reachable"), "its own connection here says so");
+    assert!(shows(&rt, "Phone"));
+    rt.click("machine-link-0-options");
+    rt.frame(0.2);
+    rt.click("machine-menu-routes");
+    rt.frame(0.2);
+    assert!(shows(&rt, "Tailscale HTTPS") && shows(&rt, "https://studio.example.ts.net:443"));
+    assert!(shows(&rt, "Tailscale IP") && shows(&rt, "http://100.78.0.1:7300"));
+    rt.click("machine-close");
+    rt.frame(0.2);
+    rt.click("machines-map");
+    rt.frame(0.2);
+    assert!(rt.find("machine-link-0-node").is_some());
+    let nodes = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|key| key.ends_with("-node")))
+        .count();
+    assert_eq!(nodes, 3, "this computer, the Mac and the phone");
+    rt.click("machine-link-0-node");
+    rt.frame(0.2);
+    assert!(shows(&rt, "Full access, both ways"));
+    rt.click("machine-remove");
+    rt.frame(0.2);
+    rt.click("machine-confirm");
+    let unlink = next_page_rpc(&rx, "machines.unlink");
+    assert_eq!(unlink["params"]["input"], json!({"name":"mac-local"}));
+    reply(&mut rt, &unlink, json!({"there":"left"}));
+    let forget = next_page_rpc(&rx, "machines.forget");
+    assert_eq!(forget["params"]["input"], json!({"device":id}));
+}
+
+#[test]
+fn management_machines_map_moves_with_the_pointer_and_zooms_around_it() {
+    let (mut rt, _rx, _) = management_machines();
+    rt.click("machines-map");
+    rt.frame(0.3);
+    let node = |rt: &Runtime<Window>| rect(rt, "machine-local-node");
+    let start = node(&rt);
+    let [x, y, w, h] = rect(&rt, "machines-network");
+    let (x, y) = (x + w / 2., y + h * 0.9 - 60.);
+
+    rt.pointer_down(x, y);
+    rt.frame(0.016);
+    for step in 1..=5 {
+        rt.pointer_move(x - step as f32 * 10., y - step as f32 * 6.);
+        rt.frame(0.016);
+    }
+    rt.pointer_up(x - 50., y - 30.);
+    rt.frame(0.3);
+    let dragged = node(&rt);
+    assert_eq!([dragged[0] - start[0], dragged[1] - start[1]], [-50., -30.]);
+    assert_eq!(dragged[2], start[2]);
+
+    rt.wheel_event(rune::WheelEvent::new(20., 12.).at(x, y).precise(true));
+    rt.frame(0.3);
+    let scrolled = node(&rt);
+    assert_eq!([scrolled[0], scrolled[1]], [dragged[0] + 20., dragged[1] + 12.]);
+
+    let at = [scrolled[0] + 40., scrolled[1] + 20.];
+    let pinch = |delta: f32| rune::MagnifyEvent::new(delta).at(at[0], at[1]);
+    rt.magnify_event(pinch(0.).phase(rune::GesturePhase::Began));
+    rt.magnify_event(pinch(0.25));
+    rt.magnify_event(pinch(0.).phase(rune::GesturePhase::Ended));
+    rt.frame(0.3);
+    let pinched = node(&rt);
+    assert_eq!(pinched[2], scrolled[2] * 1.25);
+    let under = |node: [f32; 4]| [0, 1].map(|axis| (at[axis] - node[axis]) / node[axis + 2]);
+    let [before, after] = [under(scrolled), under(pinched)];
+    assert!((0..2).all(|axis| (before[axis] - after[axis]).abs() < 0.01));
+
+    rt.wheel_event(rune::WheelEvent::new(0., -30.).at(x, y));
+    rt.frame(0.3);
+    assert!(node(&rt)[2] < pinched[2], "a mouse wheel zooms");
+    rt.click("machines-zoom-fit");
+    rt.frame(0.3);
+    assert_eq!(node(&rt), start);
 }
 
 #[test]
@@ -653,6 +754,18 @@ fn management_synced_named(
                 json!({"_tag":"Snapshot","devices":[],"requests":[]}),
             ),
             _ => {}
+        }
+    }
+    for call in rx.try_iter().collect::<Vec<_>>() {
+        if call["params"]["input"] == json!({"refresh":true}) {
+            reply(
+                &mut rt,
+                &call,
+                json!({"links":[
+                    {"machine":"mac-id","name":"mac","level":"full-access","status":"reachable"},
+                    {"machine":"mini-id","name":"mini","level":"full-access","status":"reachable"}
+                ]}),
+            );
         }
     }
     if status.is_null() {

@@ -402,6 +402,23 @@ const make = Effect.gen(function* () {
       });
     }).pipe(Effect.catch((error) => Effect.logWarning(error.message)));
 
+  /** Calls a paired device what it says it is called now. */
+  const rename = (device: Device, name: Device["name"]) =>
+    device.name === name
+      ? Effect.void
+      : save((next) => {
+          const current = next.get(device.id);
+          if (current !== undefined) next.set(device.id, { ...current, name });
+        }).pipe(
+          Effect.andThen(
+            Effect.suspend(() => {
+              const current = records.get(device.id);
+              return current === undefined ? Effect.void : changed(current);
+            }),
+          ),
+          Effect.catch((error) => Effect.logWarning(error.message)),
+        );
+
   const atCapacity = (id: DeviceId) => {
     if ((slots.get(id) ?? 0) >= PER_DEVICE) {
       return refused(
@@ -724,6 +741,7 @@ const make = Effect.gen(function* () {
         if (stateOf(device, now).status === "expired") {
           return yield* Effect.fail(refused("expired"));
         }
+        if (open.name !== undefined) yield* rename(device, open.name);
       }
       if (open._tag === "Request") yield* request(peer, open.name, waiting);
       else yield* reserve(peer.key);
