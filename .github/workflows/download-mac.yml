@@ -20,10 +20,21 @@ on:
   pull_request:
     paths: *paths
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "Namespace's Macs are paid by the minute, GitHub's are free"
+        default: macos-26
+        type: choice
+        options:
+          - macos-26
+          - namespace-profile-mac
   workflow_call:
     inputs:
       tag:
         required: true
+        type: string
+      runner:
+        required: false
         type: string
     outputs:
       arm64:
@@ -45,7 +56,7 @@ jobs:
         include:
           - arch: arm64
             runner: macos-26
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ inputs.runner || matrix.runner }}
     timeout-minutes: 100
     outputs:
       arm64: ${{ steps.built.outputs.arm64 }}
@@ -122,7 +133,7 @@ jobs:
   use:
     name: ${{ matrix.arch }} on ${{ matrix.runner }}
     needs: build
-    if: ${{ !cancelled() && inputs.tag == '' }}
+    if: ${{ !cancelled() && inputs.tag == '' && inputs.runner != 'namespace-profile-mac' }}
     strategy:
       fail-fast: false
       matrix:

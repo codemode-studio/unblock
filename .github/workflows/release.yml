@@ -72,13 +72,23 @@ jobs:
     with:
       tag: ${{ needs.tag.outputs.tag }}
 
+  # GitHub cancels a job it finds no free Mac for in 15 minutes. Namespace has one, at a price.
+  build-mac-paid:
+    name: Build for macOS on Namespace
+    needs: [tag, build-mac]
+    if: ${{ !cancelled() && needs.build-mac.result == 'cancelled' }}
+    uses: ./.github/workflows/download-mac.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
+      runner: namespace-profile-mac
+
   # Only this job and its second try see the signing keys. They run macOS's own tools and
   # package-mac.sh, never anything the build made, and take no cache. The app must have lived through
   # its install first.
   sign-mac:
     name: Sign for macOS
-    needs: [tag, build-mac]
-    if: vars.PUBLISH_DOWNLOADS == 'true' && github.ref == 'refs/heads/main'
+    needs: [tag, build-mac, build-mac-paid]
+    if: ${{ !cancelled() && vars.PUBLISH_DOWNLOADS == 'true' && github.ref == 'refs/heads/main' && (needs.build-mac.result == 'success' || needs.build-mac-paid.result == 'success') }}
     # GitHub often has no arm64 Mac free, and an Intel one signs for it as well.
     runs-on: macos-26-intel
     timeout-minutes: 45
@@ -115,7 +125,7 @@ jobs:
       - name: Refuse anything the build didn't make
         if: steps.keys.outputs.found
         env:
-          ARM64: ${{ needs.build-mac.outputs.arm64 }}
+          ARM64: ${{ needs.build-mac.outputs.arm64 || needs.build-mac-paid.outputs.arm64 }}
         run: |
           printf '%s\n' "$ARM64" | (cd unsigned && shasum -a 256 --check --strict)
           test "$(find unsigned -type f | wc -l)" -eq 1
@@ -141,7 +151,7 @@ jobs:
   # GitHub's Macs sometimes stop answering halfway, and a release can't get its app later.
   sign-mac-again:
     name: Sign for macOS again
-    needs: [tag, build-mac, sign-mac]
+    needs: [tag, build-mac, build-mac-paid, sign-mac]
     if: ${{ !cancelled() && vars.PUBLISH_DOWNLOADS == 'true' && github.ref == 'refs/heads/main' && contains(fromJSON('["failure", "cancelled"]'), needs.sign-mac.result) }}
     runs-on: macos-26
     timeout-minutes: 45
