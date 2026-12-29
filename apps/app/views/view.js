@@ -2647,6 +2647,7 @@ module.exports = {
   audioKeys: ui.audioKeys,
   openUrl: ui.openUrl,
   shortcuts: ui.shortcuts,
+  onLeave: ui.onLeave,
   recordShortcut: ui.recordShortcut,
   keymap: shortcuts,
   dragHandle: ui.dragHandle,

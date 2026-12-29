@@ -367,6 +367,44 @@ describe("a thread's queue", () => {
     },
   );
 
+  it("runs a message sent to another agent during a run once that run ends", SLOW, async () => {
+    const other = { instanceId: "scripted-other", model: "other-model" };
+    const result = await run(
+      Effect.gen(function* () {
+        const threadId = yield* createThread;
+        yield* invoke("scripted.offer-other", {});
+        yield* send(threadId, "Start");
+        const first = yield* nextTurn(threadId);
+        const refused = yield* why(invoke("threads.setModel", { threadId, modelSelection: other }));
+        const queued = yield* invoke<{ delivery: string; runId: string }>("threads.send", {
+          threadId,
+          text: "Take over",
+          mode: "queue",
+          modelSelection: other,
+        });
+        yield* complete(first.turn);
+        const turn = yield* invoke<{ runId: string; instanceId: string; model: string }>(
+          "scripted.next-turn",
+          { threadId },
+        );
+        return {
+          refused: refused.includes("active turn"),
+          delivery: queued.delivery,
+          ran: {
+            same: turn.runId === queued.runId,
+            instanceId: turn.instanceId,
+            model: turn.model,
+          },
+        };
+      }),
+    );
+    expect(result).toEqual({
+      refused: true,
+      delivery: "queued",
+      ran: { same: true, ...other },
+    });
+  });
+
   it("refuses to change the queue of a settled thread", SLOW, async () => {
     const result = await run(
       Effect.gen(function* () {

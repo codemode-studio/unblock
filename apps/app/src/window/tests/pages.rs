@@ -1669,10 +1669,10 @@ fn bot_mentions_pair_chat_and_event_topic_routine_work_end_to_end() {
             "triggers": [{"id": "tr-ev", "kind": "events.topic", "topic": "ci.failed", "match": {"repo": "donnes/monodrive"}}]
         }]),
     );
-    if let Some(sub_id) = thread_sub {
+    if let Some(sub_id) = &thread_sub {
         deliver(
             &mut rt,
-            &sub_id,
+            sub_id,
             json!({
                 "kind": "snapshot",
                 "projection": {
@@ -1748,6 +1748,32 @@ fn bot_mentions_pair_chat_and_event_topic_routine_work_end_to_end() {
         &mut rt,
         &sent,
         json!({"botId": "bot-chief", "threadId": "t-chief", "runId": "r2", "sequence": 2, "depth": 0}),
+    );
+
+    let stream = thread_sub.expect("the bot's thread is open");
+    let running = json!({"id": "r2", "status": "running", "providerInstanceId": "before"});
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind": "event", "event": {"type": "run.updated", "payload": running}}),
+    );
+    rt.frame(0.2);
+    rt.click("composer-bot-chief-1");
+    rt.paste("Then tidy up");
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.2);
+    let waiting = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "bots.send")
+        .expect("a message for the bot's new agent");
+    assert_eq!(
+        waiting["params"]["input"]["mode"], "queue",
+        "it must not restart the run of the agent before"
+    );
+    reply(
+        &mut rt,
+        &waiting,
+        json!({"botId": "bot-chief", "threadId": "t-chief", "runId": "r3", "sequence": 3, "depth": 0}),
     );
 
     // 3. Click 'Message from Shipwright' -> opens Bot ↔ Bot pair chat view!

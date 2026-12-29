@@ -2739,7 +2739,7 @@ fn a_new_thread_starts_on_the_model_last_picked_until_its_default_changes() {
 }
 
 #[test]
-fn a_running_threads_picker_leaves_no_room_for_presets_it_cannot_offer() {
+fn a_running_threads_picker_offers_every_agents_presets_and_leaves_no_room_for_missing_ones() {
     let (mut rt, rx) = live_runtime();
     let stream = connect_thread(&mut rt, &rx);
     let calls = rx.try_iter().collect::<Vec<_>>();
@@ -2749,9 +2749,12 @@ fn a_running_threads_picker_leaves_no_room_for_presets_it_cannot_offer() {
         .and_then(|call| call["id"].as_str())
         .unwrap()
         .to_owned();
-    let mut presets = vec![json!({"id":"mine","instanceId":"claudeAgent","model":"new"})];
+    let mut presets = vec![
+        json!({"id":"mine","instanceId":"claudeAgent","model":"new"}),
+        json!({"id":"other","instanceId":"codex","model":"astra"}),
+    ];
     presets.extend(
-        (0..5).map(|n| json!({"id":format!("other-{n}"),"instanceId":"codex","model":"astra"})),
+        (0..5).map(|n| json!({"id":format!("gone-{n}"),"instanceId":"gone","model":"astra"})),
     );
     deliver(
         &mut rt,
@@ -2784,7 +2787,8 @@ fn a_running_threads_picker_leaves_no_room_for_presets_it_cannot_offer() {
     setup_click(&mut rt, "model");
     answer_catalogs(&mut rt, &rx, &project);
     setup_click(&mut rt, "rail-presets");
-    assert!(rt.find("mine").is_some() && rt.find("other-0").is_none());
+    assert!(rt.find("mine").is_some() && rt.find("other").is_some());
+    assert!(rt.find("gone-0").is_none());
     let list = rect(&rt, "model-list-presets");
     let last = rect(&rt, "presets-edit");
     let gap = list[1] + list[3] - last[1] - last[3];

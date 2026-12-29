@@ -4698,7 +4698,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
     key: "attach",
     title: "Attach files",
     symbol: "attach",
-    color: actions?.uploading ? "icon-weaker" : "text-weak",
+    color: actions && !actions.pick ? "icon-weaker" : "text-weak",
   });
   const hasFiles = !!actions?.attachments.length;
   const recovery = actions?.recovery;

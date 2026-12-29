@@ -22,6 +22,7 @@ const {
   menuDivider,
   menuItem,
   menuRow,
+  onLeave,
   motion,
   popover: sharedPopover,
   radius,
@@ -1455,17 +1456,12 @@ function controls(thread, providers, actions) {
   const pick = pickOf(thread, providers, actions);
   const allCatalog = actions?.allProviders ?? providers;
   const provider = allCatalog.find((p) => p.id === pick.provider);
+  const runner = allCatalog.find((p) => p.id === actions?.running?.providerInstanceId) ?? provider;
   const available = actions
-    ? providers.filter(
-        (p) =>
-          p.available !== false && p.models.length && (!actions.running || p.id === pick.provider),
-      )
+    ? providers.filter((p) => p.available !== false && p.models.length)
     : providers;
   const presetProviders = actions?.allProviders
-    ? actions.allProviders.filter(
-        (p) =>
-          p.available !== false && p.models.length && (!actions.running || p.id === pick.provider),
-      )
+    ? actions.allProviders.filter((p) => p.available !== false && p.models.length)
     : available;
   const presetStore = makePresetStore(actions, presetProviders);
   const most = access.findIndex((a) => a.mode === actions?.mostAccess);
@@ -1482,7 +1478,7 @@ function controls(thread, providers, actions) {
     !locked &&
     !(
       actions?.running &&
-      provider?.capabilities?.sessions?.supportsRuntimeModeSwitchInSession === false
+      runner?.capabilities?.sessions?.supportsRuntimeModeSwitchInSession === false
     );
   if (
     ((open === "model" || open === "presets") && !canPick) ||
@@ -1508,6 +1504,73 @@ function controls(thread, providers, actions) {
     }
     toggle("model");
   }
+  const modelButton = shortcuts(
+    {
+      commands: [
+        ...(picking ? presetJumps(presetStore.list) : []),
+        ...(canPick ? ["modelPicker.toggle"] : []),
+      ],
+      context: picking ? { modelPickerOpen: true } : {},
+      onPress: ({ command, index }) => {
+        if (command === "modelPicker.toggle") return togglePicker();
+        if (!canPick) return;
+        const chosen = presetStore.list[index];
+        if (!chosen || !entryOf(presetProviders, chosen.provider, chosen.slug)) return;
+        apply(pick, chosen, presetProviders);
+        change?.();
+      },
+    },
+    [
+      tooltip({ text: "Model: " + (summary ? name + ", " + summary : name) }, [
+        row(
+          {
+            key: "model",
+            role: "button",
+            label: "Model: " + (summary ? name + ", " + summary : name),
+            focusable: canPick,
+            onPress: canPick ? togglePicker : undefined,
+            minW: 0,
+            h: 28,
+            px: 8,
+            gap: 6,
+            radius: radius.lg,
+            align: "center",
+            fill: picking ? "surface-press" : undefined,
+            hover: canPick ? "surface-hover" : undefined,
+          },
+          [
+            agentIcon(
+              provider?.driver === "acpRegistry"
+                ? pick.provider
+                : (provider?.driver ?? pick.provider),
+              16,
+              null,
+              provider?.accentColor,
+            ),
+            label(name, "control", { truncate: true, minW: 0 }),
+            effort
+              ? label(effort, "control", {
+                  key: "model-effort",
+                  color: "text-weaker",
+                  shrink: false,
+                })
+              : null,
+            ...symbols.map((symbol) =>
+              box(
+                {
+                  key: "model-mode-" + (symbol === "mode" ? "standard" : symbol),
+                  shrink: false,
+                  center: true,
+                },
+                [icon(symbol, "icon-base", 14)],
+              ),
+            ),
+          ],
+        ),
+      ]),
+    ],
+  );
+
   return {
     access: tooltip({ text: "Access: " + level.title }, [
       row(
@@ -1527,72 +1590,7 @@ function controls(thread, providers, actions) {
         [icon(level.symbol, level.warning ? "status-warning" : "text-weak", 16)],
       ),
     ]),
-    model: shortcuts(
-      {
-        commands: [
-          ...(picking ? presetJumps(presetStore.list) : []),
-          ...(canPick ? ["modelPicker.toggle"] : []),
-        ],
-        context: picking ? { modelPickerOpen: true } : {},
-        onPress: ({ command, index }) => {
-          if (command === "modelPicker.toggle") return togglePicker();
-          if (!canPick) return;
-          const chosen = presetStore.list[index];
-          if (!chosen || !entryOf(presetProviders, chosen.provider, chosen.slug)) return;
-          apply(pick, chosen, presetProviders);
-          change?.();
-        },
-      },
-      [
-        tooltip({ text: "Model: " + (summary ? name + ", " + summary : name) }, [
-          row(
-            {
-              key: "model",
-              role: "button",
-              label: "Model: " + (summary ? name + ", " + summary : name),
-              focusable: canPick,
-              onPress: canPick ? togglePicker : undefined,
-              minW: 0,
-              h: 28,
-              px: 8,
-              gap: 6,
-              radius: radius.lg,
-              align: "center",
-              fill: picking ? "surface-press" : undefined,
-              hover: canPick ? "surface-hover" : undefined,
-            },
-            [
-              agentIcon(
-                provider?.driver === "acpRegistry"
-                  ? pick.provider
-                  : (provider?.driver ?? pick.provider),
-                16,
-                null,
-                provider?.accentColor,
-              ),
-              label(name, "control", { truncate: true, minW: 0 }),
-              effort
-                ? label(effort, "control", {
-                    key: "model-effort",
-                    color: "text-weaker",
-                    shrink: false,
-                  })
-                : null,
-              ...symbols.map((symbol) =>
-                box(
-                  {
-                    key: "model-mode-" + (symbol === "mode" ? "standard" : symbol),
-                    shrink: false,
-                    center: true,
-                  },
-                  [icon(symbol, "icon-base", 14)],
-                ),
-              ),
-            ],
-          ),
-        ]),
-      ],
-    ),
+    model: open ? onLeave({ onLeave: close }, [modelButton]) : modelButton,
     overlay:
       open === "model"
         ? popover(

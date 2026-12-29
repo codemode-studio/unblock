@@ -8,6 +8,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
+    time::{Duration, SystemTime},
 };
 
 pub fn open_folder() -> HostNode {
@@ -121,6 +122,22 @@ pub fn open_url() -> HostNode {
     .props(|p| matches!(p, "key" | "url" | "autoOpen"))
 }
 
+/// Rune reports a dialog the desktop failed to open as one the person cancelled. Nobody cancels
+/// one this soon after asking for it.
+const CANCEL_MIN: Duration = Duration::from_millis(250);
+
+const NOT_OPENED: &str = if cfg!(target_os = "linux") {
+    "The desktop’s file dialog didn’t open. Restart xdg-desktop-portal, then try again."
+} else {
+    "The system’s file dialog didn’t open. Try again."
+};
+
+fn never_opened(asked: SystemTime, tx: &rune::Tx) -> bool {
+    tx.wall_time()
+        .duration_since(asked)
+        .is_ok_and(|open| open < CANCEL_MIN)
+}
+
 pub fn pick_file() -> HostNode {
     HostNode::new("pickFile", |args| {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
@@ -158,6 +175,7 @@ pub fn pick_file() -> HostNode {
         Ok(child.disabled(false).focusable(true).on_press(
             move |_: &mut Window, tx: &mut rune::Tx| {
                 let on_pick = on_pick.clone();
+                let asked = tx.wall_time();
                 tx.open_file(
                     FileDialogOptions {
                         title: title.clone(),
@@ -168,6 +186,7 @@ pub fn pick_file() -> HostNode {
                     },
                     move |window: &mut Window, answer, tx| {
                         let (name, value) = match answer {
+                            Ok(None) if never_opened(asked, tx) => ("error", NOT_OPENED.into()),
                             Ok(None) => return,
                             Ok(Some(path)) => match path.to_str() {
                                 Some(file) if path.is_absolute() => ("file", file.to_owned()),
@@ -200,6 +219,7 @@ pub fn pick_folder() -> HostNode {
         Ok(child.disabled(false).focusable(true).on_press(
             move |_: &mut Window, tx: &mut rune::Tx| {
                 let on_pick = on_pick.clone();
+                let asked = tx.wall_time();
                 tx.open_folder(
                     FileDialogOptions {
                         title: "Choose folder".into(),
@@ -208,6 +228,7 @@ pub fn pick_folder() -> HostNode {
                     },
                     move |window: &mut Window, answer, tx| {
                         let (name, value) = match answer {
+                            Ok(None) if never_opened(asked, tx) => ("error", NOT_OPENED.into()),
                             Ok(None) => return,
                             Ok(Some(path)) => match path.to_str() {
                                 Some(folder) if path.is_absolute() => ("folder", folder.to_owned()),
@@ -301,6 +322,7 @@ impl Picker {
                 move |_: &mut Window, tx: &mut rune::Tx| {
                     let on_pick = on_pick.clone();
                     let picker = picker.clone();
+                    let asked = tx.wall_time();
                     tx.open_files(
                         FileDialogOptions {
                             title: "Attach files".into(),
@@ -309,6 +331,9 @@ impl Picker {
                         },
                         move |window: &mut Window, answer, tx| {
                             let field = match answer {
+                                Ok(None) if never_opened(asked, tx) => {
+                                    ("error", Data::String(NOT_OPENED.into()))
+                                }
                                 Ok(None) => return,
                                 Ok(Some(paths)) => picker.stage_paths(paths),
                                 Err(_) => (

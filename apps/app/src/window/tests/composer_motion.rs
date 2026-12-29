@@ -258,3 +258,116 @@ fn a_tall_question_stays_inside_a_short_window() {
     }
     assert_eq!(rect(&rt, "island")[3], natural);
 }
+
+fn offered(rx: &Receiver<Value>, rt: &mut Runtime<Window>) {
+    let asked = rx
+        .try_iter()
+        .find(|frame| frame["params"]["id"] == "threads.providers")
+        .expect("the picker reads the agents again");
+    let model = |slug: &str, name: &str| json!([{"slug":slug,"name":name,"capabilities":{"optionDescriptors":[]}}]);
+    reply(
+        rt,
+        &asked,
+        json!([
+            {"id":"agent","name":"Demo","driver":"codex","available":true,"models":model("demo", "Demo model")},
+            {"id":"other","name":"Other","driver":"claudeAgent","available":true,"models":model("other-model", "Other model")}
+        ]),
+    );
+    rt.frame(0.3);
+}
+
+fn open_picker(rt: &mut Runtime<Window>, rx: &Receiver<Value>) {
+    rx.try_iter().count();
+    rt.click("model");
+    rt.frame(0.3);
+    offered(rx, rt);
+    assert!(rt.find("model-menu").is_some());
+}
+
+#[test]
+fn the_model_picker_stays_closed_once_its_composer_has_left_the_screen() {
+    let (mut rt, rx, stream) = active_thread();
+    open_picker(&mut rt, &rx);
+    event(&mut rt, &stream, "turn-item.updated", question("waiting"));
+    rt.frame(0.5);
+    event(&mut rt, &stream, "turn-item.updated", question("completed"));
+    rt.frame(0.5);
+    assert!(rt.find("composer-t").is_some());
+    assert!(rt.find("model-menu").is_none(), "after a question");
+
+    open_picker(&mut rt, &rx);
+    for shown in [false, true] {
+        rt.update(|window, tx| assert!(window.run_command("inbox.toggle", Reach::Screen, tx)));
+        rt.frame(0.5);
+        assert_eq!(rt.find("composer-t").is_some(), shown);
+    }
+    assert!(rt.find("model-menu").is_none(), "after the inbox");
+}
+
+#[test]
+fn another_agent_picked_during_a_run_takes_the_next_message() {
+    let (mut rt, rx, _stream) = active_thread();
+    open_picker(&mut rt, &rx);
+    rt.click("rail-other");
+    rt.frame(0.3);
+    rt.click("model-other-model");
+    rt.frame(0.3);
+    assert!(
+        !rx.try_iter()
+            .any(|frame| frame["params"]["id"] == "threads.setModel"),
+        "the kernel refuses to change the agent of a run in progress"
+    );
+    assert_eq!(
+        element(&rt, "model").label.as_deref(),
+        Some("Model: Other model")
+    );
+    rt.click("composer-t");
+    rt.paste("Take over");
+    press(&mut rt, rune::Key::Enter);
+    let send = rx
+        .try_iter()
+        .find(|frame| frame["params"]["id"] == "threads.send")
+        .expect("the message goes out");
+    let input = &send["params"]["input"];
+    assert_eq!(input["mode"], "queue");
+    assert_eq!(
+        input["modelSelection"],
+        json!({"instanceId":"other","model":"other-model"})
+    );
+}
+
+#[test]
+fn a_file_dialog_that_never_opened_says_so_and_a_cancelled_one_does_not() {
+    use std::time::{Duration, UNIX_EPOCH};
+    let (mut rt, _rx, _stream) = active_thread();
+    let clicked = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+    for (after, failed) in [(3000, false), (20, true)] {
+        rt.set_wall_time(clicked);
+        rt.click("attach");
+        rt.frame(0.1);
+        rt.set_wall_time(clicked + Duration::from_millis(after));
+        rt.resolve_file_dialog_files(None).unwrap();
+        rt.frame(0.2);
+        assert_eq!(
+            rt.find("attachment-error").is_some(),
+            failed,
+            "closed after {after} ms"
+        );
+    }
+}
+
+#[test]
+fn files_can_be_attached_while_a_message_is_on_its_way() {
+    let (mut rt, rx, _stream) = active_thread();
+    rx.try_iter().count();
+    rt.click("composer-t");
+    rt.paste("First");
+    press(&mut rt, rune::Key::Enter);
+    assert!(
+        rx.try_iter()
+            .any(|frame| frame["params"]["id"] == "threads.send")
+    );
+    rt.click("attach");
+    rt.frame(0.1);
+    assert!(rt.file_dialog().is_some());
+}

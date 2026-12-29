@@ -141,7 +141,7 @@ module.exports = {
   },
   dismissMissing: (threadId) => missingFiles.delete(threadId),
   dismiss: (threadId) => errors.delete(threadId),
-  controls(threadId, call, busy) {
+  controls(threadId, call, busy, unavailable = busy) {
     const source = connection;
     const list = files.get(threadId) ?? [];
     const uploading = batch?.threadId === threadId;
@@ -168,7 +168,7 @@ module.exports = {
         missingFiles.delete(threadId);
       },
       pick:
-        locked || batch
+        unavailable || batch
           ? undefined
           : (result) => {
               if (source !== connection || batch) return;
@@ -198,7 +198,7 @@ module.exports = {
     return list;
   },
   restore({ threadId, attachments }) {
-    if (attachments?.length) files.set(threadId, [...attachments]);
+    if (attachments?.length) files.set(threadId, [...attachments, ...(files.get(threadId) ?? [])]);
   },
   offline() {
     connection++;

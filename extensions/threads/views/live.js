@@ -114,6 +114,7 @@ let draftFallbackDismissed = false;
 let draftFallbackVersion;
 let draftFallbackKey;
 let modelChoice;
+const nextModels = new Map();
 let created;
 const submissions = new Map();
 let activeDraft;
@@ -201,6 +202,7 @@ function sameModel(a, b) {
 }
 
 function chooseModel(modelSelection) {
+  nextModels.delete(active);
   modelChoice = modelSelection;
   command("threads.setModel", { threadId: active, modelSelection });
 }
@@ -856,6 +858,7 @@ function sendSubmitted(submission, queued) {
     messageId: submission.clientId,
     text,
     ...(queued ? { mode: "queue" } : {}),
+    ...(submission.nextModel ? { modelSelection: submission.nextModel } : {}),
     ...(files?.length ? { attachments: files.map((file) => file.id) } : {}),
   };
   command("threads.send", submission.input, text);
@@ -902,16 +905,21 @@ function begin(threadId, text, queued) {
   return submission;
 }
 
-function submitToBot(bot, threadId, text, mentions, queued) {
+function submitToBot(bot, threadId, text, mentions, waitsForRun, queued) {
   if (pendings.has(bot.id)) return;
   const named = mentions?.length ? { mentions } : {};
   const shown = named.mentions
     ? "<bot-mentions>" + JSON.stringify(mentions) + "</bot-mentions>\n\n" + text
     : text;
-  const submission = begin(threadId, shown, queued);
+  const submission = begin(threadId, shown, waitsForRun || queued);
   submission.bot = bot.id;
   submission.modelSelection = bot.modelSelection;
-  command("bots.send", { bot: bot.id, text, ...named, messageId: crypto.randomUUID() }, text);
+  const mode = waitsForRun ? { mode: "queue" } : {};
+  command(
+    "bots.send",
+    { bot: bot.id, text, ...named, ...mode, messageId: crypto.randomUUID() },
+    text,
+  );
   refresh();
 }
 
@@ -936,8 +944,10 @@ function submit(threadId, text, primary, reply) {
   if (!recoveries.get(key)?.edited) overtake(key);
   if (rollbackNotice?.threadId === threadId) rollbackNotice = null;
   find = null;
-  const queued = !!primary && !!activeRun();
+  const nextModel = nextModels.get(threadId);
+  const queued = (!!primary || !!nextModel) && !!activeRun();
   const submission = begin(threadId, text, queued);
+  submission.nextModel = nextModel;
   submission.reply = reply;
   submission.attachments = attachments.take(key);
   if (threadId === "new") {
@@ -2488,10 +2498,18 @@ function content(view, input, drawing) {
     (pending?.id === "threads.setModel" || pending?.id === "bots.update") && !!modelChoice;
   const activeSelection = bot?.modelSelection ?? current.modelSelection;
   if (!savingModel && modelChoice && sameModel(modelChoice, activeSelection)) modelChoice = null;
-  const modelSelection = modelChoice ?? activeSelection ?? running?.modelSelection;
+  if (sameModel(nextModels.get(threadId), activeSelection)) nextModels.delete(threadId);
+  const nextModel = nextModels.get(threadId);
+  const modelSelection = nextModel ?? modelChoice ?? activeSelection ?? running?.modelSelection;
+  const pickModel = (selection) => {
+    if (running && selection.instanceId !== activeSelection?.instanceId)
+      nextModels.set(threadId, selection);
+    else chooseModel(selection);
+  };
   const agents = agentsOf(threadId);
-  const provider = agents.find((p) => p.id === modelSelection?.instanceId);
-  const steering = steeringCapability(provider);
+  const runsOn = running?.providerInstanceId ?? activeSelection?.instanceId;
+  const waitsForRun = !!running && modelSelection?.instanceId !== runsOn;
+  const steering = steeringCapability(agents.find((p) => p.id === runsOn));
   const recovery = recoveries.get(threadId);
   const holdingSnapshot = !!recovery?.preview && !recovery.canonical;
   const hasPendingRequest =
@@ -2614,7 +2632,7 @@ function content(view, input, drawing) {
       (bot || input.sideChatOf ? (editError(threadId) ?? historyError(threadId)) : null),
     fallbackNotice: bot
       ? null
-      : liveFallback(threadId, modelSelection, input.defaultModel, input.fallbackModel),
+      : liveFallback(threadId, modelSelection, input.defaultModel, input.fallbackModel, pickModel),
     background: (opened) =>
       backgroundWork.state(
         threadId,
@@ -2655,18 +2673,19 @@ function content(view, input, drawing) {
       draft ? draftId : threadId,
       callFor(threadId),
       !!pending || !!awaitingRun || unavailable,
+      unavailable,
     ),
     previewFile,
     show: jumpTo,
     running,
     older: older?.cursor && !holdingSnapshot ? older : null,
-    steering,
+    steering: waitsForRun ? false : steering,
     queue: queueRows,
     hasQueue: queueState.entries.length > 0 || queueRows.errors.length > 0,
     canCenterEmpty: !thread || canCenterEmpty,
     send: bot
       ? (text, _primary, mentions) =>
-          submitToBot(bot, threadId, text, mentions, !!running && steering === false)
+          submitToBot(bot, threadId, text, mentions, waitsForRun, !!running && steering === false)
       : (text, primary, _mentions, reply) => submit(threadId, text, primary, reply),
     stop: pending ? undefined : () => command("threads.interrupt", { threadId, runId: running.id }),
     drawChange: changeCards.draw,
@@ -2704,7 +2723,7 @@ function content(view, input, drawing) {
           modelChoice = selection;
           command("bots.update", { bot: bot.id, modelSelection: selection });
         }
-      : chooseModel,
+      : pickModel,
     access: (accessMode) => command("threads.setAccessMode", { threadId, accessMode }),
     answer(request) {
       if (pending) return null;
@@ -2789,7 +2808,7 @@ function headerFeedback(threadId) {
   });
 }
 
-function liveFallback(threadId, modelSelection, defaultModel, fallbackModel) {
+function liveFallback(threadId, modelSelection, defaultModel, fallbackModel, pickModel) {
   if (fallbackDismissed.has(threadId) || !fallbackModel || !modelSelection) return null;
   if (
     modelSelection.instanceId !== fallbackModel.instanceId ||
@@ -2807,7 +2826,7 @@ function liveFallback(threadId, modelSelection, defaultModel, fallbackModel) {
     ...fallback,
     onUseDefault: () => {
       fallbackDismissed.add(threadId);
-      chooseModel(fallback.defaultSelection);
+      pickModel(fallback.defaultSelection);
     },
     onDismiss: () => {
       fallbackDismissed.add(threadId);

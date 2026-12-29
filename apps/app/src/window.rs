@@ -3537,6 +3537,8 @@ mod tests {
         let choose = |rt: &mut Runtime<Window>, folder: Option<&str>| {
             rt.click("add-project");
             choose_project_in_files(rt, &rx);
+            let later = rt.wall_time() + std::time::Duration::from_secs(3);
+            rt.set_wall_time(later);
             rt.resolve_file_dialog(folder.map(Into::into)).unwrap();
             rt.frame(0.2);
             if folder.is_none() {

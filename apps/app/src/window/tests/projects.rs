@@ -306,6 +306,8 @@ fn add_project_local_folder_preserves_duplicates_selection_and_open_in_files() {
         rt.file_dialog(),
         Some((rune::FileDialogKind::Folder, _))
     ));
+    let later = rt.wall_time() + std::time::Duration::from_secs(3);
+    rt.set_wall_time(later);
     rt.resolve_file_dialog(None).unwrap();
     rt.frame(0.1);
     assert!(

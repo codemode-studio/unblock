@@ -2450,6 +2450,19 @@ fn local_keys(child: El, target: String, keys: &Data, press: Option<Press>) -> R
         }))
 }
 
+fn on_leave() -> HostNode {
+    HostNode::new("onLeave", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let leave = args.press_later("onLeave").ok_or("Missing onLeave")?;
+        Ok(child.on_unmount(move |window: &mut Window, tx| {
+            leave.run(window, tx, vec![]);
+        }))
+    })
+    .props(|p| p == "onLeave")
+}
+
 fn shortcuts(registry: Shortcuts) -> HostNode {
     HostNode::new("shortcuts", move |args| {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
@@ -4609,6 +4622,7 @@ impl View {
             .node(field_action(fields.clone()))
             .node(submit_field(fields.clone()))
             .node(shortcuts(keys.clone()))
+            .node(on_leave())
             .node(record_shortcut())
             .node(drag_handle())
             .node(wrap_anywhere())
