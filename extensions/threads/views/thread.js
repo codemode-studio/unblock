@@ -1244,12 +1244,27 @@ function noteText(item) {
 
 const briefKinds = new Set(["read", "search", "plan"]);
 
+/** A command appears as soon as its agent starts writing it, before there is anything to name or run. */
+function isUnwritten(item) {
+  return (
+    item.type === "command_execution" && item.status === "running" && !item.title && !item.input
+  );
+}
+
 /** The call a live row names. A read or search still marked running beside another call is queued behind it. */
 function latestRunning(items) {
   const running = items.filter(
     (item) => workKind(item) && (item.tracking || item.status === "running"),
   );
   return running.findLast((item) => !briefKinds.has(workKind(item))) ?? running.at(-1);
+}
+
+function namedCall(verb, item) {
+  const name = item.title || (typeof item.input === "string" ? item.input : item.toolName);
+  return {
+    symbol: workWords[workKind(item)].symbol,
+    text: typeof name === "string" ? verb + " · " + name.split("\n", 1)[0] : verb,
+  };
 }
 
 function countedKind(item) {
@@ -1277,14 +1292,7 @@ function summarizeWork(all) {
     return all.every((item) => item.type === "reasoning")
       ? { symbol: "thought", text: "Thought" }
       : { symbol: "info", text: noteText(all.at(-1)) };
-  if (running) {
-    const name =
-      running.title || (typeof running.input === "string" ? running.input : running.toolName);
-    return {
-      symbol: workWords[workKind(running)].symbol,
-      text: typeof name === "string" ? "Running · " + name.split("\n", 1)[0] : "Running",
-    };
-  }
+  if (running) return namedCall("Running", running);
   const parts = Array.from(counts, ([kind, count]) => {
     const { title, verb, noun } = workWords[kind];
     return title ?? verb + " " + count + " " + noun + (count === 1 ? "" : "s");
@@ -1295,6 +1303,12 @@ function summarizeWork(all) {
     symbol: counts.size === 1 ? workWords[counts.keys().next().value].symbol : "hammer",
     text: text[0].toUpperCase() + text.slice(1),
   };
+}
+
+function summarizeLatest(item) {
+  return item.status !== "running" && countedKind(item) === "command"
+    ? namedCall("Ran", item)
+    : summarizeWork([item]);
 }
 
 function summaryOf(entry) {
@@ -1933,7 +1947,7 @@ function timeline(detail, messages, request, bot, changes, settled) {
   let current = null;
   for (const item of items) {
     const { type, runId } = item;
-    if (hidden.has(type)) continue;
+    if (hidden.has(type) || isUnwritten(item)) continue;
     if (type === "error" && !(item.retry && item.status === "running")) continue;
     const asks = type === "user_message";
     if (!asks && current && current.runId === runId) {
@@ -2507,7 +2521,11 @@ function drawRow(entry, first, last, threadId, links) {
             latest ? undefined : open,
           )
         : null,
-      latest || !thought ? toolsLine(latest ? [latest] : entry.fold, open) : null,
+      latest
+        ? toolsLine([latest], open, undefined, summarizeLatest(latest))
+        : thought
+          ? null
+          : toolsLine(entry.fold, open),
     ];
     const current = col({ w: "full", gap: 4 }, lines);
     const key = "working-indicator";
@@ -4412,7 +4430,11 @@ function planStep(detail, runId) {
 
 function workingState(threadId, detail, working) {
   const latest = detail.items?.findLast(
-    (item) => item.runId === working.id && item.status === "running" && workKind(item),
+    (item) =>
+      item.runId === working.id &&
+      item.status === "running" &&
+      workKind(item) &&
+      !isUnwritten(item),
   );
   const { agent } = working;
   return {

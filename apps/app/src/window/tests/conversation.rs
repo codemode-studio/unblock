@@ -4768,6 +4768,39 @@ fn live_work_leaves_each_finished_batch_between_the_messages_around_it() {
 }
 
 #[test]
+fn the_live_row_keeps_naming_a_command_until_the_next_one_is_written() {
+    let (mut rt, _rx, stream) = active_thread();
+    let command = |id: &str, input: &str, status: &str| json!({"id":id,"type":"command_execution","runId":"r","input":input,"status":status,"startedAt":"2026-01-01T00:00:00Z"});
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[{"id":"r","status":"running","startedAt":"2026-01-01T00:00:00Z"}],"visibleTurnItems":[
+            {"item":{"id":"u","type":"user_message","runId":"r","text":"Fix the drop"}},
+            {"item":command("one", "vp test", "running")}
+        ]}}),
+    );
+    rt.frame(0.3);
+    assert!(shows(&rt, "Running · vp test"));
+    let live_row = |rt: &Runtime<Window>| {
+        let row = rect(rt, "working-indicator");
+        rt.elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.rect[1] >= row[1] && e.rect[1] < row[1] + row[3])
+            .find_map(|e| e.text.filter(|text| text.contains('·')))
+    };
+    for (item, text) in [
+        (command("one", "vp test", "completed"), "Ran · vp test"),
+        (command("two", "", "running"), "Ran · vp test"),
+        (command("two", "vp check", "running"), "Running · vp check"),
+    ] {
+        let event = json!({"type":"turn-item.updated","payload":item});
+        deliver(&mut rt, &stream, json!({"kind":"event","event":event}));
+        rt.frame(0.2);
+        assert_eq!(live_row(&rt).as_deref(), Some(text));
+    }
+}
+
+#[test]
 fn work_summaries_count_each_file_once_and_name_the_call_that_runs() {
     let (mut rt, _rx, stream) = active_thread();
     let edit = |id: &str, file: &str, status: &str| json!({"item":{"id":id,"type":"file_change","runId":"r","fileName":file,"status":status}});
