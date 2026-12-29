@@ -648,26 +648,24 @@ function projectTiles({ projects }) {
 let state = "Working";
 function identities({ spaces, bots }) {
   return [
-    intro(
-      "Spaces & bots",
-      "Spaces use square tiles. Bots use round avatars with a working ring or an attention dot.",
-    ),
+    intro("Spaces & bots", "Spaces use square tiles. Bot characters move with their activity."),
     panel([
       strip([
-        ui.avatar("Chief", "green", 22, {
-          working: state === "Working",
-          needsYou: state === "Attention",
-        }),
+        ui.botPortrait(
+          "Chief",
+          { color: "green", face: { style: "dither", character: "sprout" } },
+          22,
+          { state: state === "Attention" ? "needsYou" : state.toLowerCase() },
+        ),
+        ui.botPortrait(
+          "Chief",
+          { color: "green", face: { style: "soft-matte", character: "sprout" } },
+          22,
+          { state: state === "Attention" ? "needsYou" : state.toLowerCase() },
+        ),
         label("Chief of Staff", "body", { grow: 1 }),
         choices("bot", ["Idle", "Working", "Attention"], state, (v) => (state = v)),
       ]),
-      code(
-        'ui.avatar("Chief", "green", 22, { working: ' +
-          (state === "Working") +
-          ", needsYou: " +
-          (state === "Attention") +
-          " })",
-      ),
     ]),
     section(
       "Space switcher",
@@ -683,7 +681,8 @@ function identities({ spaces, bots }) {
       "Bot list",
       bots.map((b) =>
         variant(b.name, b.state.kind, [
-          ui.avatar(b.name, b.avatar.color, 22, {
+          ui.botPortrait(b.name, b.avatar, 22, {
+            state: b.state.kind,
             working: b.state.kind === "working",
             needsYou: b.state.kind === "needsYou",
           }),

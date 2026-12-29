@@ -497,7 +497,7 @@ function receive(answer) {
 }
 
 function subscribe(id = "1", limit = settledLimit) {
-  const input = {};
+  const input = { activityFor: "bots" };
   if (limit) {
     input.olderSettledLimit = limit;
     for (const { settledAt } of snapshot.bySection.get("settled") ?? []) {
@@ -1051,6 +1051,7 @@ module.exports = {
         case "snapshot": {
           visibleChange = true;
           data = item;
+          pages.botActivity(item.activity);
           checkSelection = true;
           error = null;
           const present = new Set(data.rows.map((t) => t.threadId));
@@ -1069,6 +1070,10 @@ module.exports = {
           }
           break;
         }
+        case "activity":
+          pages.botActivity(item.activity);
+          visibleChange = true;
+          break;
         case "row.updated": {
           const prev = data.rows.find((entry) => entry.threadId === item.row.threadId);
           if (

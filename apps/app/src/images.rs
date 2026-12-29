@@ -120,6 +120,10 @@ pub fn serve_fixture_file(path: impl Into<PathBuf>, src: String) {
 }
 
 pub fn resolve_image(src: &str, cwd: Option<&str>) -> Option<Image> {
+    resolve_image_at(src, cwd, None)
+}
+
+pub fn resolve_image_at(src: &str, cwd: Option<&str>, size: Option<f32>) -> Option<Image> {
     if src.contains('\0') {
         return None;
     }
@@ -164,8 +168,14 @@ pub fn resolve_image(src: &str, cwd: Option<&str>) -> Option<Image> {
             return once(format!("builtin:{trimmed}"), &|| Some(cache.load(bytes)));
         }
         if trimmed.starts_with("data:") {
-            let key = format!("data:{}", sha256_hex(trimmed.as_bytes()));
-            return once(key, &|| decode_data_url(cache, trimmed));
+            let raster =
+                if trimmed.starts_with("data:image/svg+xml") && size.is_some_and(|s| s <= 96.) {
+                    96.
+                } else {
+                    744.
+                };
+            let key = format!("data:{raster}:{}", sha256_hex(trimmed.as_bytes()));
+            return once(key, &|| decode_data_url(cache, trimmed, raster));
         }
         once(
             format!("file:{}\0{trimmed}", cwd.unwrap_or_default()),
@@ -224,7 +234,7 @@ pub fn resolve_local_path(src: &str, cwd: Option<&str>) -> Option<PathBuf> {
     Some(Path::new(base).join(path))
 }
 
-fn decode_data_url(cache: &ImageCache, url: &str) -> Option<Image> {
+fn decode_data_url(cache: &ImageCache, url: &str, raster: f32) -> Option<Image> {
     let rest = url.strip_prefix("data:")?;
     let (meta, payload) = rest.split_once(',')?;
     let mime = meta.split(';').next().unwrap_or("").trim();
@@ -240,7 +250,7 @@ fn decode_data_url(cache: &ImageCache, url: &str) -> Option<Image> {
     if bytes.is_empty() {
         return None;
     }
-    Some(cache.load_mime(bytes, mime, 744.0, 2.0))
+    Some(cache.load_mime(bytes, mime, raster, 2.0))
 }
 
 fn percent_decode(input: &str) -> String {

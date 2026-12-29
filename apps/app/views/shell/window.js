@@ -93,7 +93,9 @@ module.exports = {
       : null;
     const bot = snapshot.bots.find((candidate) => candidate.id === selection);
     const glyph = (size) =>
-      bot ? ui.avatar(bot.name, bot.avatar.color, size) : icon(selection.toLowerCase());
+      bot
+        ? ui.botPortrait(bot.name, bot.avatar, size, { state: bot.state.kind })
+        : icon(selection.toLowerCase());
     const title = bot ? bot.name : selection;
     const project = current && snapshot.projectById.get(current.projectId);
     const review = current ? source?.reviews?.[current.threadId] : null;

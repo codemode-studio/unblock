@@ -1285,6 +1285,10 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
             extension_view!("workflows/views/templates.js"),
         )
         .with("spaces.js", extension_view!("spaces/views/spaces.js"))
+        .with(
+            "avatar-picker.js",
+            extension_view!("bots/views/avatar-picker.js"),
+        )
         .with("new-bot.js", extension_view!("bots/views/new-bot.js"))
         .with(
             "bot-inspector.js",
@@ -3310,7 +3314,7 @@ mod tests {
         assert_eq!(first["method"], "stream.subscribe");
         assert_eq!(
             first["params"],
-            json!({"id":"threads.sidebar","input":{"olderSettledLimit":25}})
+            json!({"id":"threads.sidebar","input":{"activityFor":"bots","olderSettledLimit":25}})
         );
         let id = first["id"].as_str().unwrap();
         assert_ne!(id, "1");
@@ -3343,7 +3347,7 @@ mod tests {
         let next = rx.try_recv().unwrap();
         assert_eq!(
             next["params"]["input"],
-            json!({"olderSettledLimit":50,"settledSince":since})
+            json!({"activityFor":"bots","olderSettledLimit":50,"settledSince":since})
         );
         receive(
             &mut rt,

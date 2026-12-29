@@ -23,6 +23,7 @@ import * as Struct from "effect/Struct";
 import { Row, rows } from "./sidebar-rows.ts";
 
 export const Input = Schema.Struct({
+  activityFor: Schema.optionalKey(Schema.NonEmptyString),
   olderSettledLimit: Schema.optionalKey(NonNegativeInt),
   settledSince: Schema.optionalKey(Schema.DateTimeUtcFromString),
 });
@@ -39,10 +40,13 @@ const OlderSettled = Schema.Array(OrchestrationV2OlderSettledCount).annotate({
 });
 type OlderSettled = typeof OlderSettled.Type;
 
+const Activity = Schema.Record(Schema.String, Schema.Literals(["working", "needsYou"]));
 export const Item = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("activity"), activity: Activity }),
   Schema.Struct({
     kind: Schema.Literal("snapshot"),
     rows: Schema.Array(Row),
+    activity: Schema.optionalKey(Activity),
     projects: Schema.Array(Project),
     olderSettled: OlderSettled,
   }),
@@ -73,6 +77,7 @@ interface Cut {
 }
 
 interface State {
+  readonly activity: typeof Activity.Type;
   readonly rows: ReadonlyMap<string, Row>;
   readonly projects: ReadonlyMap<string, Project>;
   readonly olderSettled: OlderSettled;
@@ -114,6 +119,7 @@ export type ShellItem = OrchestrationV2ShellStreamItem | typeof CAUGHT_UP;
 
 export interface Sources<E> {
   readonly environmentId: EnvironmentId;
+  readonly activityFor?: string | undefined;
   /** The input the shell's snapshot is cut by: a resume goes on only from a state of the same one. */
   readonly window: string;
   /** The settled threads older than `before`, counted per project. */
@@ -121,7 +127,7 @@ export interface Sources<E> {
   readonly journal: Journal;
 }
 
-type View = Pick<State, "rows" | "projects">;
+type View = Pick<State, "rows" | "projects" | "activity">;
 
 type Source = { readonly kind: "shell"; readonly item: ShellItem } | { readonly kind: "wake" };
 
@@ -153,6 +159,7 @@ const projectOf = (project: OrchestrationProjectShell): Project => ({
 /** The items that turn `from` into `to`, and `to` keeping `from`'s rows where they are the same. */
 const diff = (from: State, to: State) => {
   const items: Array<Item> = [];
+  if (!same(from.activity, to.activity)) items.push({ kind: "activity", activity: to.activity });
   const keptRows = new Map<string, Row>();
   const keptProjects = new Map<string, Project>();
   for (const [id, project] of to.projects) {
@@ -180,7 +187,12 @@ const diff = (from: State, to: State) => {
   }
   return {
     items,
-    state: { rows: keptRows, projects: keptProjects, olderSettled: to.olderSettled },
+    state: {
+      activity: to.activity,
+      rows: keptRows,
+      projects: keptProjects,
+      olderSettled: to.olderSettled,
+    },
   };
 };
 
@@ -236,6 +248,7 @@ export const fromShell = <E, R, CountE>(
           sources.environmentId,
           [...shells.values()].filter((shell) => !isOlder(shell, nowMs)),
           nowMs,
+          sources.activityFor,
         );
         yield* listed.nextWakeAt === null
           ? FiberHandle.clear(timer)
@@ -251,6 +264,7 @@ export const fromShell = <E, R, CountE>(
           ...counts.flatMap((count) => (count.count > 0 ? [count.projectId] : [])),
         ]);
         return {
+          activity: listed.activity,
           rows: new Map(listed.rows.map((row) => [row.threadId, row] as const)),
           projects: new Map(
             [...projects.values()]
@@ -285,6 +299,7 @@ export const fromShell = <E, R, CountE>(
           const snapshot: Item = {
             kind: "snapshot",
             rows: [...next.rows.values()],
+            ...(sources.activityFor ? { activity: next.activity } : {}),
             projects: [...next.projects.values()],
             olderSettled: next.olderSettled,
           };

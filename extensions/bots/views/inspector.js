@@ -10,7 +10,7 @@ const { isRunning, schedulesHere } = require("./automation-runs");
 const {
   accessLevels,
   anchored,
-  avatar,
+  botPortrait,
   box,
   button,
   col,
@@ -30,10 +30,9 @@ const {
   dialogActions,
   settingsSwitch,
   textarea,
-  tooltip,
 } = require("./view");
 
-const AVATAR_COLORS = ["orange", "yellow", "cyan", "green", "red", "pink", "blue", "purple"];
+const { picker } = require("./avatar-picker");
 
 const WIDTH = { initial: 320, min: 280, max: 560 };
 const MIN_CHAT_WIDTH = 400;
@@ -59,6 +58,7 @@ module.exports = function createBotInspector({
   unsubscribe,
   ctx,
   onBotUpdated,
+  onIdentitySaved,
   onRefreshBot,
   onRoutineChanged,
   onAddRoutine,
@@ -69,7 +69,7 @@ module.exports = function createBotInspector({
 
   let identityOpen = false;
   let identityName = "";
-  let identityColor = "blue";
+  let identityAvatar;
   let identityVersion = 0;
   let identityKey = null;
 
@@ -162,7 +162,7 @@ module.exports = function createBotInspector({
       } else {
         identityOpen = false;
         error = null;
-        if (frame.result?.bot) onBotUpdated?.(frame.result.bot);
+        if (frame.result?.bot) onIdentitySaved(frame.result.bot);
       }
       return true;
     }
@@ -208,7 +208,7 @@ module.exports = function createBotInspector({
     return false;
   }
 
-  function render({ bot, detail, machine, connected, chrome, sidebar }) {
+  function render({ bot, detail, machine, connected, chrome, sidebar, state }) {
     syncBot(bot);
     const room = chrome.width - sidebar - 2 * GUTTER - MIN_CHAT_WIDTH;
     const clamp = (value) => Math.max(WIDTH.min, Math.min(WIDTH.max, room, value));
@@ -223,6 +223,12 @@ module.exports = function createBotInspector({
     };
     const notesCount = detail?.notes?.length ?? 0;
 
+    function saveIdentity() {
+      const name = identityName.trim();
+      if (!name || !connected || identityKey) return;
+      error = null;
+      identityKey = invoke("bots.update", { bot: bot.id, name, avatar: identityAvatar });
+    }
     const identity = row(
       {
         key: "bot-inspector-identity",
@@ -236,7 +242,11 @@ module.exports = function createBotInspector({
         hover: "surface-hover",
         onPress: () => {
           identityName = bot.name;
-          identityColor = bot.avatar?.color ?? "blue";
+          identityAvatar = {
+            color: "blue",
+            ...bot.avatar,
+            face: bot.avatar?.face ?? { style: "dither", character: "rover" },
+          };
           identityVersion++;
           identityOpen = !identityOpen;
           permissionsOpen = false;
@@ -245,7 +255,7 @@ module.exports = function createBotInspector({
       },
       [
         col({ align: "center", gap: 10 }, [
-          avatar(bot.name, bot.avatar?.color, 60, { circle: true }),
+          botPortrait(bot.name, bot.avatar, 60, { state }),
           label(bot.name, "title", { color: "text-strong", weight: 600 }),
         ]),
       ],
@@ -527,33 +537,9 @@ module.exports = function createBotInspector({
           },
           [
             label("Edit identity", "meta", { color: "text-weak", weight: 500 }),
-            row(
-              { w: "full", justify: "center", align: "center", gap: 6 },
-              AVATAR_COLORS.map((color) => {
-                const selected = identityColor === color;
-                const tip = color[0].toUpperCase() + color.slice(1);
-                return tooltip({ text: tip }, [
-                  row(
-                    {
-                      key: "bot-identity-color-" + color,
-                      role: "button",
-                      label: color,
-                      focusable: true,
-                      w: 22,
-                      h: 22,
-                      center: true,
-                      radius: 11,
-                      border: selected ? "border-focus" : undefined,
-                      borderWidth: selected ? 1.5 : 0,
-                      onPress: () => {
-                        identityColor = color;
-                      },
-                    },
-                    [box({ w: 14, h: 14, radius: 7, fill: "avatar-" + color })],
-                  ),
-                ]);
-              }),
-            ),
+            picker("bot-identity", identityAvatar, !!identityKey, (next) => {
+              identityAvatar = next;
+            }),
             input({
               id: "bot-identity-name-" + identityVersion,
               initial: identityName,
@@ -563,15 +549,7 @@ module.exports = function createBotInspector({
               onChange: ({ text }) => {
                 identityName = text;
               },
-              onSubmit: () => {
-                const trimmed = identityName.trim();
-                if (!trimmed || !connected || identityKey) return;
-                identityKey = invoke("bots.update", {
-                  bot: bot.id,
-                  name: trimmed,
-                  avatar: { color: identityColor },
-                });
-              },
+              onSubmit: saveIdentity,
               onEscape: () => {
                 identityOpen = false;
               },
@@ -592,16 +570,7 @@ module.exports = function createBotInspector({
                 primary: true,
                 compact: true,
                 disabled: !connected || !!identityKey || !identityName.trim(),
-                onPress: () => {
-                  const trimmed = identityName.trim();
-                  if (!trimmed || !connected || identityKey) return;
-                  error = null;
-                  identityKey = invoke("bots.update", {
-                    bot: bot.id,
-                    name: trimmed,
-                    avatar: { color: identityColor },
-                  });
-                },
+                onPress: saveIdentity,
               }),
             ]),
           ],

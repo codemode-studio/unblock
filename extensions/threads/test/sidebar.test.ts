@@ -485,6 +485,7 @@ const sidebarOver = (options: {
   readonly journal?: Sidebar.Journal;
   readonly after?: number;
   readonly window?: string;
+  readonly activityFor?: string;
 }) =>
   Effect.gen(function* () {
     const shellItems = yield* Queue.unbounded<Sidebar.ShellItem>();
@@ -499,6 +500,7 @@ const sidebarOver = (options: {
       {
         environmentId,
         window: options.window ?? "recent",
+        activityFor: options.activityFor,
         countOlderSettled: () => Effect.sync(() => options.counts?.() ?? []),
         journal: options.journal ?? (yield* Sidebar.makeJournal),
       },
@@ -527,6 +529,43 @@ const updated = (
 });
 
 describe("the sidebar's changes", () => {
+  it.effect("reports first runs and requests by owner without listing hidden threads", () =>
+    Effect.gen(function* () {
+      const sidebar = yield* sidebarOver({ activityFor: "bots" });
+      const thread = shell("chat", {
+        workflowRun: { environmentId, workflow: "bots", step: "review", runId: "review" },
+        lineage: { ...shell("chat").lineage, workflowStep: true },
+        status: "running",
+        latestRunId: RunId.make("run"),
+        activeRunId: RunId.make("run"),
+      });
+      yield* sidebar.offer(snapshotOf([thread], []));
+      assert.deepStrictEqual(yield* sidebar.take, {
+        kind: "snapshot",
+        rows: [],
+        projects: [],
+        olderSettled: [],
+        activity: { review: "working" },
+      });
+      yield* sidebar.offer(
+        updated(2, {
+          ...thread,
+          status: "waiting",
+          pendingRuntimeRequest: {
+            kind: "user_input",
+            id: RuntimeRequestId.make("ask"),
+            createdAt: at(NOW),
+          },
+        }),
+      );
+      assert.deepStrictEqual(yield* sidebar.take, {
+        kind: "activity",
+        activity: { review: "needsYou" },
+      });
+      yield* sidebar.offer(updated(3, { ...thread, status: "idle", activeRunId: null }));
+      assert.deepStrictEqual(yield* sidebar.take, { kind: "activity", activity: {} });
+    }),
+  );
   it.effect("moves a pinned thread as one change and removes a project with its last row", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(nowMs);

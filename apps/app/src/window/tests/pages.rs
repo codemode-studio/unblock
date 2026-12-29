@@ -1073,6 +1073,10 @@ fn new_bot_modal_creates_bot_without_leaving_the_current_view() {
     );
     let providers = next_page_rpc(&rx, "threads.providers");
     reply(&mut rt, &providers, setup_catalog());
+    rt.click("bot-create-character-sprout");
+    rt.frame(0.2);
+    rt.click("bot-create-style-soft-matte");
+    rt.frame(0.2);
     rt.click("bot-create-color-green");
     rt.frame(0.2);
     rt.click("bot-create-name");
@@ -1109,7 +1113,10 @@ fn new_bot_modal_creates_bot_without_leaving_the_current_view() {
     let create = next_page_rpc(&rx, "bots.create");
     let input = &create["params"]["input"];
     assert_eq!(input["name"], "Reviewer");
-    assert_eq!(input["avatar"]["color"], "green");
+    assert_eq!(
+        input["avatar"],
+        json!({"color":"green","face":{"style":"soft-matte","character":"sprout"}})
+    );
     assert_eq!(input["instructions"], "Review open PRs daily.");
     assert_eq!(input["accessMode"], "auto");
     assert_eq!(input["dailyMemory"], true);
@@ -1128,7 +1135,7 @@ fn new_bot_modal_creates_bot_without_leaving_the_current_view() {
         json!({"bot": {
             "id": "bot-reviewer",
             "name": "Reviewer",
-            "avatar": {"color": "green"},
+            "avatar": input["avatar"],
             "instructions": "Review open PRs daily.",
             "modelSelection": input["modelSelection"],
             "accessMode": "auto",
@@ -1154,6 +1161,28 @@ fn new_bot_modal_creates_bot_without_leaving_the_current_view() {
         .find(|f| f["params"]["id"] == "bots.get")
         .expect("expected bots.get after creation");
     assert_eq!(get["params"]["input"], json!({"bot": "bot-reviewer"}));
+
+    rt.click("bot-new");
+    rt.frame(0.2);
+    rt.click("bot-create-style-dither");
+    rt.frame(0.2);
+    rt.click("bot-create-cancel");
+    rt.frame(0.3);
+    rt.click("bot-new");
+    rt.frame(0.2);
+    rt.click("bot-create-name");
+    rt.paste("Scout");
+    rt.frame(0.2);
+    rt.click("bot-create-submit");
+    rt.frame(0.2);
+    let next = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "bots.create")
+        .expect("expected a second bots.create after cancelling");
+    assert_eq!(
+        next["params"]["input"]["avatar"]["face"]["style"],
+        "soft-matte"
+    );
 }
 
 #[test]
@@ -1420,13 +1449,20 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
     rt.click("bot-inspector-identity");
     rt.frame(0.2);
     assert!(rt.find("bot-identity-popover").is_some());
+    rt.click("bot-identity-style-soft-matte");
+    rt.frame(0.2);
+    rt.click("bot-identity-character-bun");
+    rt.frame(0.2);
     rt.click("bot-identity-color-purple");
     rt.frame(0.2);
     rt.click("bot-identity-save");
     rt.frame(0.2);
     let save_id = next_page_rpc(&rx, "bots.update");
     assert_eq!(save_id["params"]["input"]["bot"], "bot-chief");
-    assert_eq!(save_id["params"]["input"]["avatar"]["color"], "purple");
+    assert_eq!(
+        save_id["params"]["input"]["avatar"],
+        json!({"color":"purple","face":{"style":"soft-matte","character":"bun"}})
+    );
     reply(&mut rt, &save_id, json!({"bot": bot}));
     assert!(rt.find("bot-identity-popover").is_none());
 

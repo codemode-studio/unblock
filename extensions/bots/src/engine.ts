@@ -1183,6 +1183,7 @@ export const make = Effect.fnUntraced(function* (options: {
                 id: resolved.id,
                 name: resolved.name,
                 color: resolved.avatar.color,
+                ...(resolved.avatar.face && { face: resolved.avatar.face }),
               });
               if (!seenBotIds.has(resolved.id)) {
                 seenBotIds.add(resolved.id);

@@ -2237,6 +2237,12 @@ function spaceTile(space, size, options) {
   return options ? withStatus(content, size, tileRadius(size), options) : content;
 }
 
+function botPortrait(name, appearance, size, options = {}) {
+  if (!appearance?.face) return avatar(name, appearance?.color ?? "blue", size, options);
+  const content = require("./bot-avatar").portrait(appearance, size, options.state);
+  return options.needsYou ? withStatus(content, size, 0, { needsYou: true }) : content;
+}
+
 function avatar(name, color, size, options) {
   const content = ui.row(
     { w: size, h: size, center: true, radius: size / 2, ...avatarFill(color) },
@@ -2385,6 +2391,7 @@ module.exports = {
   noProject,
   spaceTile,
   avatar,
+  botPortrait,
   lead,
   providerIcon,
   agentIcon,

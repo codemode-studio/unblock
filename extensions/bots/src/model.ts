@@ -37,7 +37,13 @@ export const colorForName = (name: string): AvatarColor => {
   return AVATAR_COLORS[hash % AVATAR_COLORS.length] ?? "blue";
 };
 
+const Face = Schema.Struct({
+  style: Schema.Literals(["dither", "soft-matte"]),
+  character: Schema.Literals(["rover", "wisp", "nova", "sprout", "bun"]),
+});
+
 export const Avatar = Schema.Struct({
+  face: Schema.optionalKey(Face),
   color: AvatarColor,
   glyph: Schema.optional(
     Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1), Schema.isMaxLength(4)),
@@ -113,6 +119,7 @@ export const Mention = Schema.Union([
     id: Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1), Schema.isMaxLength(80)),
     name: Schema.optional(Schema.String.check(Schema.isMaxLength(120))),
     color: Schema.optional(AvatarColor),
+    face: Schema.optionalKey(Face),
   }),
   Schema.Struct({
     kind: Schema.Literal("thread"),

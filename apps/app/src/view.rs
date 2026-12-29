@@ -118,6 +118,7 @@ pub(crate) struct Motion {
     epoch: std::cell::OnceCell<f64>,
     timers: RefCell<Vec<Elapsed>>,
     sweeps: RefCell<Vec<rune::RetainedRegion>>,
+    cycles: RefCell<Vec<Oscillation>>,
     spins: RefCell<HashMap<String, Spin>>,
     entrance: RefCell<Option<Entrance>>,
     tick: Rc<Cell<u64>>,
@@ -242,6 +243,51 @@ fn progress_ring() -> HostNode {
 }
 
 const SPIN_SECONDS: f64 = 0.9;
+
+struct Oscillation {
+    mounted: Weak<()>,
+    offset: rune::Live<[f32; 2]>,
+    height: rune::Live<f32>,
+    travel: [f32; 2],
+    scale_y: f32,
+    period: f64,
+    duration: f64,
+    steps: f32,
+}
+
+fn oscillate(motion: Rc<Motion>) -> HostNode {
+    HostNode::new("oscillate", move |args| {
+        let child = args.children.pop().ok_or("Expected a child")?;
+        if args.reduced_motion() {
+            return Ok(child);
+        }
+        let mounted = Arc::new(());
+        let period = args.number("period").unwrap_or(1.).max(0.1);
+        let cycle = Oscillation {
+            mounted: Arc::downgrade(&mounted),
+            offset: rune::Live::new([0., 0.]),
+            height: rune::Live::new(1.),
+            travel: ["x", "y"].map(|key| args.number(key).unwrap_or(0.) as f32),
+            scale_y: args.number("scaleY").unwrap_or(1.) as f32,
+            period,
+            duration: args
+                .number("duration")
+                .unwrap_or(period)
+                .clamp(0.05, period),
+            steps: args.number("steps").unwrap_or(0.) as f32,
+        };
+        let child = child
+            .live_offset(&cycle.offset)
+            .live_h_frac(&cycle.height)
+            .data(mounted);
+        motion.cycles.borrow_mut().push(cycle);
+        Ok(child.on_mount(|_: &mut Window, tx| {
+            tx.wake_after(Duration::from_secs_f64(1. / MOTION_FPS));
+            tx.live_only();
+        }))
+    })
+    .props(|p| matches!(p, "period" | "duration" | "x" | "y" | "scaleY" | "steps"))
+}
 
 struct Spin {
     angle: rune::Live<f32>,
@@ -602,6 +648,32 @@ impl Motion {
                 tx.invalidate_region(region.token());
             }
             mounted
+        });
+        self.cycles.borrow_mut().retain(|cycle| {
+            if cycle.mounted.strong_count() == 0 {
+                return false;
+            }
+            let phase = now.rem_euclid(cycle.period);
+            let mut wave = 0.;
+            if !self.reduced.get() {
+                if phase < cycle.duration {
+                    let angle = std::f64::consts::TAU * phase / cycle.duration;
+                    wave = if cycle.duration < cycle.period {
+                        (1. - angle.cos()) * 0.5
+                    } else {
+                        angle.sin()
+                    } as f32;
+                    if cycle.steps > 0. {
+                        wave = (wave * cycle.steps).round() / cycle.steps;
+                    }
+                    animating = true;
+                } else {
+                    tx.wake_at(now + cycle.period - phase);
+                }
+            }
+            cycle.offset.set(cycle.travel.map(|n| n * wave));
+            cycle.height.set(1. + (cycle.scale_y - 1.) * wave);
+            true
         });
         self.spins.borrow_mut().retain(|_, spin| {
             if spin.mounted.strong_count() == 0 {
@@ -1720,7 +1792,7 @@ fn image() -> HostNode {
         {
             return Ok(el().size(size, size).radius(radius).pixels(pixels));
         }
-        let Some(img) = images::resolve_image(src, cwd) else {
+        let Some(img) = images::resolve_image_at(src, cwd, size) else {
             return fallback.ok_or_else(|| format!("No image at {src}"));
         };
         if !img.is_ready() || img.error().is_some() {
@@ -4126,6 +4198,7 @@ impl View {
             .node(connector())
             .node(elapsed(animations.clone()))
             .node(sweep(animations.clone()))
+            .node(oscillate(animations.clone()))
             .node(spin(animations.clone()))
             .node(redacted())
             .node(backdrop(animations.clone()))
@@ -4193,6 +4266,7 @@ impl View {
             .into()
             .or_with("ui.js", "module.exports = require('@rune/ui');")
             .with("view.js", app_view!("view.js"))
+            .with("bot-avatar.js", app_view!("bot-avatar.js"))
             .with("time.js", app_view!("time.js"))
             .load(name);
         let sources = sources

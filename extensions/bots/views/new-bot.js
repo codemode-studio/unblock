@@ -2,7 +2,6 @@ const rpc = require("./rpc");
 const { settingsModelPicker } = require("./pickers");
 const {
   accessLevels,
-  avatar,
   box,
   button,
   card,
@@ -23,7 +22,7 @@ const {
   tooltip,
 } = require("./view");
 
-const BOT_COLORS = ["orange", "yellow", "cyan", "green", "red", "pink", "blue", "purple"];
+const { colorForName, picker } = require("./avatar-picker");
 
 const BOT_ACCESS_ORDER = ["approval-required", "auto-accept-edits", "auto", "full-access"];
 
@@ -34,16 +33,6 @@ const NAV_ITEMS = [
 ];
 
 const TIME_RE = /^([01]?\d|2[0-3]):([0-5]\d)$/;
-
-function colorForName(name) {
-  const trimmed = name.trim();
-  if (!trimmed) return "blue";
-  let hash = 0;
-  for (let i = 0; i < trimmed.length; i++) {
-    hash = (hash * 31 + trimmed.charCodeAt(i)) >>> 0;
-  }
-  return BOT_COLORS[hash % BOT_COLORS.length] ?? "blue";
-}
 
 function firstReadyModel(providers) {
   if (!Array.isArray(providers)) return null;
@@ -65,7 +54,7 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
   let open = false;
   let tab = "general";
   let name = "";
-  let color = "blue";
+  let avatar;
   let colorPicked = false;
   let instructions = "";
   let modelSelection = null;
@@ -86,11 +75,11 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
     providersKey = invoke("threads.providers", {});
   }
 
-  function show(initialModel, cachedProviders) {
+  function show(initialModel, cachedProviders, style) {
     open = true;
     tab = "general";
     name = "";
-    color = "blue";
+    avatar = { color: "blue", face: { style, character: "rover" } };
     colorPicked = false;
     instructions = "";
     modelSelection = initialModel ?? firstReadyModel(cachedProviders ?? providers);
@@ -176,7 +165,7 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
     const trimmedInstructions = instructions.trim();
     const input = {
       name: trimmedName,
-      avatar: { color },
+      avatar,
       ...(trimmedInstructions ? { instructions: trimmedInstructions } : {}),
       modelSelection,
       accessMode,
@@ -218,41 +207,12 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
     const accessInfo = accessLevels[accessMode] ?? accessLevels["auto-accept-edits"];
     const accessOpen = openMenu === "access";
     const accessDisabled = !connected || !!createKey;
-    return col({ key: "new-bot-body-general", w: "full", gap: 20, shrink: false }, [
-      col({ w: "full", align: "center", gap: 12, shrink: false }, [
-        avatar(name.trim() || "Bot", color, 64),
-        row(
-          { align: "center", gap: 6, shrink: false },
-          BOT_COLORS.map((swatch) => {
-            const chosen = color === swatch;
-            const tip = swatch[0].toUpperCase() + swatch.slice(1);
-            return tooltip({ text: tip }, [
-              row(
-                {
-                  key: "bot-create-color-" + swatch,
-                  role: "radio",
-                  label: "Avatar color " + swatch,
-                  selected: chosen,
-                  focusable: !createKey,
-                  disabled: !!createKey,
-                  onPress: createKey
-                    ? undefined
-                    : () => {
-                        color = swatch;
-                        colorPicked = true;
-                      },
-                  w: 20,
-                  h: 20,
-                  radius: 10,
-                  center: true,
-                  border: chosen ? "border-focus" : undefined,
-                  borderWidth: chosen ? 1.5 : 0,
-                },
-                [box({ w: 12, h: 12, radius: 6, fill: "avatar-" + swatch })],
-              ),
-            ]);
-          }),
-        ),
+    return col({ key: "new-bot-body-general", w: "full", gap: 14, shrink: false }, [
+      col({ w: "full", align: "center", gap: 10, shrink: false }, [
+        picker("bot-create", avatar, !!createKey, (next, field) => {
+          if (field === "color") colorPicked = true;
+          avatar = next;
+        }),
         textInput({
           id: "bot-create-name",
           name: "Bot name",
@@ -266,7 +226,7 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
           onChange: ({ text }) => {
             name = text;
             error = null;
-            if (!colorPicked) color = colorForName(text);
+            if (!colorPicked) avatar = { ...avatar, color: colorForName(text) };
           },
           onSubmit: () => submit(connected),
         }),

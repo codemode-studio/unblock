@@ -317,9 +317,18 @@ export async function checkGitHubTriggers({
     await tap("automations-parent");
 
     await tap("bot-new");
+    await tap("bot-create-character-sprout");
+    await tap("bot-create-color-green");
     await tap("bot-create-name");
     await type("Radar");
+    await capture("bot-create");
     await tap("bot-create-submit");
+    await tap("bot-inspector-identity");
+    await tap("bot-identity-style-soft-matte");
+    await capture("bot-edit");
+    await tap("bot-identity-save");
+    await wait({ key: "bot-inspector-identity" });
+    await capture("bot-saved");
     await tap("bot-routine-add");
     await tap("routine-add-trigger", "GitHub");
     await tap("routine-add-from-github", "GitHub");
@@ -331,6 +340,10 @@ export async function checkGitHubTriggers({
     await capture("routine-github-check");
     await tap("routine-close");
     const [bot] = (await run("bots.list")).bots;
+    assert.deepEqual(bot.avatar, {
+      color: "green",
+      face: { character: "sprout", style: "soft-matte" },
+    });
     await run("bots.remove", { bot: bot.id });
     passed("A bot’s routine offers the same GitHub triggers");
     await tap("Automations");

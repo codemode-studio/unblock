@@ -2,7 +2,7 @@ const {
   afterFrame,
   agentIcon,
   anchored,
-  avatar,
+  botPortrait,
   backdrop,
   box,
   button,
@@ -2025,7 +2025,7 @@ function renderInlineMentions(mentions, threadId) {
             onPress: () => patch(threadId, { openBot: m.id }),
           },
           [
-            avatar(name, m.color || "blue", 15),
+            botPortrait(name, m, 15),
             label(name, "body", { color: "text-interactive", weight: 500 }),
           ],
         );
@@ -2110,7 +2110,7 @@ function renderActivityRow(activity, threadId, showTime = true) {
         [
           label(prefix, "control", { color: "text-weak" }),
           isPeer
-            ? avatar(targetName, activity.peerAvatar?.color || "blue", 16)
+            ? botPortrait(targetName, activity.peerAvatar, 16)
             : icon("clock", "text-interactive", 13),
           label(targetName, "control", { color: "text-strong", weight: 500 }),
         ],
@@ -3017,7 +3017,7 @@ function botStatus(bot, launch, isCentered, working) {
             },
             [
               row({ h: "full", pl: 4, pr: 12, gap: 10, align: "center", minW: 0 }, [
-                avatar(bot.name, bot.avatar?.color ?? "blue", 28),
+                botPortrait(bot.name, bot.avatar, 28, { state: "working" }),
                 shimmer({ minW: 0, shrink: true }, [
                   label(text, "body", { key: "bot-working-label", truncate: true, minW: 0 }),
                 ]),
@@ -3891,7 +3891,7 @@ function buildMentionCandidates(targets, query, existing) {
   const chosen = new Set((existing || []).map(mentionKey));
   const out = [];
   for (const b of targets.bots ?? []) {
-    const item = { kind: "bot", id: b.id, name: b.name, color: b.color || "blue" };
+    const item = { kind: "bot", id: b.id, name: b.name, color: b.color || "blue", face: b.face };
     if (chosen.has(mentionKey(item))) continue;
     if (!q || b.name.toLowerCase().includes(q) || "bot".includes(q)) {
       out.push({ mention: item, title: b.name, detail: "", tag: "Bot", color: item.color });
@@ -3957,7 +3957,7 @@ function composerMentions(state) {
         },
         [
           m.kind === "bot"
-            ? avatar(labelText, m.color || "blue", 16)
+            ? botPortrait(labelText, m, 16)
             : icon(m.kind === "routine" ? "clock" : "comment", "text-interactive", 12),
           label(labelText, "control", {
             color: m.kind === "bot" ? "text-strong" : "text-interactive",
@@ -4505,7 +4505,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
                   [
                     row({ w: 18, center: true, shrink: false }, [
                       item.mention.kind === "bot"
-                        ? avatar(item.title, item.color || "blue", 18)
+                        ? botPortrait(item.title, item.mention, 18)
                         : icon(
                             item.symbol || "comment",
                             item.mention.kind === "routine" ? "text-interactive" : "text-weak",

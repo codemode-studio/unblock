@@ -60,7 +60,9 @@ function fieldsText(value) {
 const PARTS = {
   bots: {
     ...agentFields,
-    avatar: ({ avatar }) => avatar && [avatar.glyph, avatar.color].filter(Boolean),
+    avatar: ({ avatar }) =>
+      avatar &&
+      [avatar.glyph, avatar.face?.character, avatar.face?.style, avatar.color].filter(Boolean),
     instructions: ({ instructions }) => instructions,
   },
   automations: {

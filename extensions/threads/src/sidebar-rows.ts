@@ -459,7 +459,8 @@ export const rows = (
   environmentId: EnvironmentId,
   shells: Iterable<OrchestrationV2ThreadShell>,
   nowMs: number,
-): { readonly rows: ReadonlyArray<Row>; readonly nextWakeAt: number | null } => {
+  activityFor?: string,
+) => {
   const now = new Date(nowMs).toISOString();
   const all = Array.from(shells);
   const requests = subagentRequests(all);
@@ -467,9 +468,19 @@ export const rows = (
     all.flatMap((shell) => (shell.tags?.length ? [[shell.id, shell.tags] as const] : [])),
   );
   const sideChats = sideChatsByThread(environmentId, all, requests);
-  const threads = visible(
-    all.map((shell) => presentThreadShell(environmentId, shell, requests.get(shell.id) ?? null)),
+  const presented = all.map((shell) =>
+    presentThreadShell(environmentId, shell, requests.get(shell.id) ?? null),
   );
+  const activity: Record<string, "working" | "needsYou"> = {};
+  if (activityFor) {
+    for (const [index, shell] of all.entries()) {
+      if (shell.workflowRun?.workflow !== activityFor || shell.archivedAt !== null) continue;
+      const status = resolveThreadListRowStatus(presented[index]!);
+      if (needsYou(status)) activity[shell.workflowRun.runId] = "needsYou";
+      else if (WORKING.has(status)) activity[shell.workflowRun.runId] = "working";
+    }
+  }
+  const threads = visible(presented);
   const placed = withPinnedGroups(
     threads.map((thread) => ({ thread, section: sectionOf(thread, now) })),
   );
@@ -488,6 +499,7 @@ export const rows = (
   );
   const groupKeys = groupOrderKeys(keyed);
   return {
+    activity,
     rows: keyed.map(({ thread, section, orderKey }) =>
       rowOf(
         thread,

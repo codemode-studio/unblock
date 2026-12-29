@@ -1,3 +1,4 @@
+const { isRunning } = require("./automation-runs");
 const remote = require("./remote");
 const rpc = require("./rpc");
 const onlyPage = require("@unblock/onlyPage");
@@ -18,7 +19,7 @@ const {
   agentIcon,
   anchored,
   menuLayout,
-  avatar,
+  botPortrait,
   box,
   button,
   col,
@@ -147,6 +148,7 @@ const inbox = {
 };
 
 const bots = {
+  activity: {},
   items: [],
   selectedId: null,
   loaded: false,
@@ -613,7 +615,7 @@ function hidePage(page) {
       inbox.allStream = null;
       inbox.allStreamSynced = false;
     }
-  } else if (page === "bots") botInspectorView.hide();
+  } else if (page === "bots") followBotRoutines();
   else pages.get(page)?.hide?.();
 }
 
@@ -2285,6 +2287,7 @@ function receive(frame) {
       bots.error = null;
       bots.loaded = true;
       bots.items = frame.result?.bots ?? [];
+      followBotRoutines();
       if (!bots.items.some((entry) => entry.id === bots.selectedId)) {
         bots.selectedId = bots.items[0]?.id ?? null;
       }
@@ -2762,9 +2765,16 @@ const inboxController = inboxView({
   close,
 });
 
+function followBotRoutines() {
+  if (enabled("automations") && bots.items.some((bot) => bot.avatar?.face && bot.routines?.length))
+    botInspectorView.followRoutines();
+  else botInspectorView.hide();
+}
+
 function removeBotLocal(botId) {
   bots.items = bots.items.filter((entry) => entry.id !== botId);
   bots.details.delete(botId);
+  followBotRoutines();
   if (bots.selectedId === botId) {
     bots.selectedId = bots.items[0]?.id ?? null;
     if (currentPage === "bots" && bots.selectedId) fetchBotDetail(bots.selectedId);
@@ -2777,9 +2787,11 @@ function updateBotLocal(bot) {
   if (detail) bots.details.set(bot.id, { ...detail, bot });
 }
 
+let lastBotStyle = "dither";
 const newBotModal = require("./new-bot")({
   invoke,
   onCreated(bot) {
+    lastBotStyle = bot.avatar?.face?.style ?? lastBotStyle;
     bots.error = null;
     bots.items = [...bots.items, bot];
     chooseBot(bot.id);
@@ -2813,6 +2825,10 @@ const botInspectorView = require("./bot-inspector")({
   ctx,
   onRoutineChanged: (automation) => botRoutineModal.sync(automation),
   onBotUpdated: updateBotLocal,
+  onIdentitySaved(bot) {
+    lastBotStyle = bot.avatar?.face?.style ?? lastBotStyle;
+    updateBotLocal(bot);
+  },
   onRefreshBot: fetchBotDetail,
   onAddRoutine(bot) {
     bots.menu = false;
@@ -2845,22 +2861,35 @@ function chooseBot(id) {
 function newBot() {
   bots.confirmDelete = null;
   bots.menu = false;
-  newBotModal.show(ctx.preferences["bots.defaultModel"] ?? pickModel(null), providers);
+  newBotModal.show(
+    ctx.preferences["bots.defaultModel"] ?? pickModel(null),
+    providers,
+    lastBotStyle,
+  );
 }
 
 function selectedBot() {
   return currentPage === "bots" ? bots.items.find((b) => b.id === bots.selectedId) : null;
 }
 
+function botState(bot) {
+  const status = bots.activity[bot.id];
+  const routines = (bot.routines ?? []).map(botInspectorView.findRoutine).filter((r) => r?.enabled);
+  if (status === "needsYou" || routines.some((r) => r.lastRun?.status === "waiting"))
+    return "needsYou";
+  if (status === "working" || routines.some(isRunning)) return "working";
+  if (routines.some((r) => r.triggers.some((t) => t.kind !== "schedule"))) return "watching";
+  return routines.length ? "scheduled" : "idle";
+}
+
 function botInspector(chrome, sidebar) {
   const selected = selectedBot();
   if (!selected) return null;
-  const current = ctx.threads.get(selected.threadId);
   return botInspectorView.render({
     bot: selected,
     detail: bots.details.get(selected.id),
     machine: ctx.localMachine,
-    working: !!current?.working,
+    state: botState(selected),
     connected: ctx.connected,
     automationsEnabled: enabled("automations"),
     chrome,
@@ -2918,6 +2947,7 @@ function buildMentionTargets(selected) {
       id: b.id,
       name: b.name,
       color: b.avatar?.color ?? "blue",
+      face: b.avatar?.face,
     }));
   const routines = botInspectorView.routinesOf(selected);
   const threads = [];
@@ -2964,7 +2994,7 @@ function renderPairChat(chrome, pair) {
     const threadMentions = (msg.mentions ?? []).filter((m) => m.kind === "thread");
     rows.push(
       row({ key: "pair-msg-" + msg.id, w: "full", align: "end", gap: 10 }, [
-        avatar(msg.fromBotName, senderColor, 24),
+        botPortrait(msg.fromBotName, msg.fromAvatar, 24),
         col({ maxW: 540, minW: 0, gap: 4 }, [
           label(msg.fromBotName, "meta", { color: botNameColor(senderColor), weight: 500 }),
           col(
@@ -3040,10 +3070,10 @@ function renderPairChat(chrome, pair) {
               borderWidth: 1,
             },
             [
-              avatar(botA.name, botA.avatar?.color ?? "green", 18),
+              botPortrait(botA.name, botA.avatar, 18),
               label(botA.name, "control", { color: "text-strong", weight: 500 }),
               label("⇄", "meta", { color: "text-weaker" }),
-              avatar(botB.name, botB.avatar?.color ?? "blue", 18),
+              botPortrait(botB.name, botB.avatar, 18),
               label(botB.name, "control", { color: "text-strong", weight: 500 }),
             ],
           ),
@@ -3097,7 +3127,9 @@ function renderBots(chrome) {
           pr: 12,
         },
         [
-          selected ? avatar(selected.name, selected.avatar?.color ?? "blue", 20) : null,
+          selected
+            ? botPortrait(selected.name, selected.avatar, 20, { state: botState(selected) })
+            : null,
           label(selected?.name ?? "Bots", "card", { truncate: true, minW: 0 }),
           current?.working
             ? label("1 thread running", "meta", { color: "text-interactive" })
@@ -3546,6 +3578,7 @@ module.exports = {
   dialog,
   session: () => ({
     ...botInspectorView.session(),
+    lastBotStyle,
     page: currentPage,
     bot: currentPage === "bots" ? bots.selectedId : null,
     inbox: { source: inbox.source, views: inbox.views, listWidth: inbox.listWidth },
@@ -3553,6 +3586,7 @@ module.exports = {
   restore(saved) {
     ctx.canStartSpaces = saved?.canStartSpaces === true;
     botInspectorView.restore(saved);
+    lastBotStyle = saved?.lastBotStyle === "soft-matte" ? "soft-matte" : "dither";
     const kept = saved?.inbox;
     if (typeof kept?.source === "string") inbox.source = kept.source;
     if (kept?.views && typeof kept.views === "object") inbox.views = kept.views;
@@ -3592,7 +3626,11 @@ module.exports = {
   preferences: () => settings.local,
   localSetting,
   botRoster: () => bots.items,
+  botState,
   selectedBot,
+  botActivity(activity) {
+    bots.activity = activity ?? {};
+  },
   botThread(id, threadId) {
     const bot = bots.items.find((entry) => entry.id === id);
     if (bot) bot.threadId = threadId;

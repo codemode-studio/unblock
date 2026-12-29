@@ -17,7 +17,7 @@ const {
   tile,
   noProject,
   spaceTile,
-  avatar,
+  botPortrait,
   item,
   menu,
   menuDivider,
@@ -146,8 +146,10 @@ function botStatus(state) {
         ]),
       );
     case "watching":
+      if (!state.subject) return trail(icon("eye", "icon-weak", 14));
       return quietStatus(icon("eye", "icon-weak", 14, "grid", "text-strong"), state.subject, true);
     case "scheduled":
+      if (!state.nextRun) return trail(icon("clock", "icon-weak", 14));
       return quietStatus(icon("clock", "icon-weak", 13, "grid", "text-strong"), state.nextRun);
     default:
       return null;
@@ -155,19 +157,20 @@ function botStatus(state) {
 }
 
 const botSize = sidebarLayout.lead;
-const botStep = 18;
+const botStep = 22;
 
 function botAvatar(bot, index, selected, onPress) {
   const stacked = index !== undefined;
   const node = motion(
     { matched: "bot-avatar-" + bot.id, foldPace: true, pad: 2, m: stacked ? 0 : -2 },
     [
-      avatar(bot.name, bot.avatar.color, botSize, {
+      botPortrait(bot.name, bot.avatar, botSize, {
+        state: bot.state.kind,
         halo: stacked ? 2 : 0,
         working: bot.state.kind === "working",
         needsYou: stacked && bot.state.kind === "needsYou",
       }),
-      stacked && selected
+      stacked && selected && !bot.avatar.face
         ? box({
             pin: { left: 1, top: 1, right: 1, bottom: 1 },
             radius: botSize / 2 + 1,
@@ -1060,15 +1063,14 @@ function heightOf(entry) {
   return rows * 32 + (rows - 1) * rowGap + cards * 2 * cardPad;
 }
 
+function botVersion(bot) {
+  return JSON.stringify([bot.id, bot.name, bot.avatar, bot.state]);
+}
+
 function versionOf(entry) {
   if (entry.spacer) return String(entry.spacer);
   if (entry.section) return (entry.open ? "1" : "0") + ":" + entry.gap;
-  if (entry.botsBlock)
-    return (
-      (entry.open ? "1" : "0") +
-      ":" +
-      entry.bots.map((bot) => bot.id + ":" + bot.state.kind).join(",")
-    );
+  if (entry.botsBlock) return (entry.open ? "1" : "0") + ":" + entry.bots.map(botVersion).join(",");
   if (!entry.children) return "0";
   return (
     (entry.open ? "1" : "0") +
@@ -1408,12 +1410,10 @@ function render(
   const botRows = roster.map((bot) =>
     Object.assign({}, bot, {
       avatar: bot.avatar ?? { color: "blue" },
-      state: { kind: snapshot.threads.get(bot.threadId)?.working ? "working" : "idle" },
+      state: { kind: live.pages.botState(bot) },
     }),
   );
-  const liveBotsKey = liveBotsEnabled
-    ? "1:" + botRows.map((bot) => bot.id + ":" + bot.name + ":" + bot.state.kind).join(",")
-    : "0";
+  const liveBotsKey = liveBotsEnabled ? "1:" + botRows.map(botVersion).join(",") : "0";
   const height = Math.floor(
     sidebarHeight - 48 - 12 - footerGap - toolbarLayout.size - footerPad - navigationHeight,
   );

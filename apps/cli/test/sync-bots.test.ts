@@ -102,7 +102,11 @@ it(
     expect(snapshot).not.toContain("Only the PC");
     await write(mac, "Only the Mac remembers this");
     const local = await send(mac);
-    const update = { instructions: "Review all local changes.", accessMode: "auto" };
+    const update = {
+      instructions: "Review all local changes.",
+      accessMode: "auto",
+      avatar: { color: "green", face: { style: "soft-matte", character: "sprout" } },
+    };
     await pc.run(invoke("bots.update", { bot: bot.id, ...update }));
     await applied(mac, key, update);
     const after = await read();

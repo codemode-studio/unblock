@@ -285,6 +285,7 @@ export const sidebar = (
         {
           environmentId,
           window: JSON.stringify(input),
+          activityFor: input.activityFor,
           countOlderSettled: (before) =>
             countOlderSettled(before).pipe(
               Effect.provideContext(services),
