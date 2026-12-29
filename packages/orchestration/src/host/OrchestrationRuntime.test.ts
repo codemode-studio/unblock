@@ -33,6 +33,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import * as Tracer from "effect/Tracer";
@@ -338,6 +339,34 @@ it.effect(
         yield* awaitRunEnd(thread, second.input.runId, "completed");
       }),
     ),
+);
+
+it.effect("stopping a selected run succeeds if the provider finishes it during dispatch", () =>
+  withRuntime((provider, thread) =>
+    Effect.gen(function* () {
+      const turn = yield* startFirstRun(provider, thread);
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const commandId = CommandId.make("command:stop-selected");
+      const runId = turn.input.runId;
+      const finish = yield* Effect.cached(
+        turn.complete.pipe(Effect.andThen(awaitRunEnd(thread, runId, "completed")), Effect.orDie),
+      );
+      yield* orchestrator
+        .interruptRunFollowingRestart({ type: "run.interrupt", commandId, threadId, runId })
+        .pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) =>
+            statement.compile()[1].includes(commandId)
+              ? Effect.as(finish, statement)
+              : Effect.succeed(statement),
+          ),
+        );
+      const { runs } = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepStrictEqual(
+        runs.map((run) => run.status),
+        ["completed"],
+      );
+    }),
+  ),
 );
 
 it.effect("an interrupt stops the run and the thread settles", () =>

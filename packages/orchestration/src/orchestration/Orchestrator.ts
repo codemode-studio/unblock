@@ -19938,7 +19938,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ) {
               return { run };
             }
-            const dispatch = yield* dispatchWithReceiptEffect(target);
+            const dispatch = yield* dispatchWithReceiptEffect({ ...target, allowAlreadySettled: true });
             return { run, dispatch };
           }
           const continuation = yield* getRestartContinuation(run).pipe(mapDispatchError(command));
