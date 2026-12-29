@@ -4242,19 +4242,14 @@ fn persistent_drafts_stay_separate_and_require_reattaching_expired_files() {
         "1",
         json!({"kind":"snapshot","projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}],"rows":[],"olderSettled":[]}),
     );
-    let list = rx
-        .try_iter()
-        .find(|f| f["params"]["id"] == "projects.list")
-        .unwrap();
+    let asked: Vec<_> = rx.try_iter().collect();
+    let request = |id: &str| asked.iter().find(|f| f["params"]["id"] == id).unwrap();
     reply(
         &mut rt,
-        &list,
+        request("projects.list"),
         json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}]}),
     );
-    let validate = rx
-        .try_iter()
-        .find(|f| f["params"]["id"] == "threads.attachmentFinish")
-        .unwrap();
+    let validate = request("threads.attachmentFinish");
     receive(
         &mut rt,
         Data::from_json(&json!({"id":validate["id"],"error":{"message":"expired"}})),

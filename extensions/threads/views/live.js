@@ -2294,7 +2294,7 @@ function keepLastPick(id, key, configured) {
 }
 
 function draftComposer(view, input) {
-  const { source, projectReady } = input;
+  const { source, connected, projectReady } = input;
   const base = draftInput(input);
   if (draftFallbackVersion !== input.draftVersion) {
     draftFallbackVersion = input.draftVersion;
@@ -2309,6 +2309,8 @@ function draftComposer(view, input) {
   const currentPresets = resolvePresets(input);
   let activeFallback = null;
   let activeConfigured;
+  const locked = !connected || pendings.has("new");
+  const files = attachments.controls(draftId, call, locked);
   return timeline.draft(view, base, shownProviders, {
     loadError: input.projectError,
     refreshModels,
@@ -2326,7 +2328,9 @@ function draftComposer(view, input) {
         recoveries.delete(draftId);
     },
     draftId,
-    ...attachments.controls(draftId, call, pendings.has("new") || !projectReady),
+    ...files,
+    busy: files.busy || !projectReady,
+    choicesLocked: locked || !base.project,
     previewFile,
     template(selected) {
       const key = draftChoiceKey(selected.id, base.group?.id);

@@ -1475,10 +1475,11 @@ function controls(thread, providers, actions) {
       ? allowed.filter((a) => provider.supportedRuntimeModes.includes(a.mode))
       : allowed;
   const change = actions ? () => actions.model(selectionOf(pick).modelSelection) : undefined;
-  const canPick = !actions?.busy || actions.savingModel;
+  const locked = actions?.choicesLocked ?? actions?.busy;
+  const canPick = !locked || actions.savingModel;
   const canSetAccess =
     levels.length > 0 &&
-    !actions?.busy &&
+    !locked &&
     !(
       actions?.running &&
       provider?.capabilities?.sessions?.supportsRuntimeModeSwitchInSession === false
