@@ -155,16 +155,22 @@ function duration(elements, runId) {
 function inspector(call) {
   const wait = (params) => call("wait", { timeout: 10, ...params });
   const input = (...events) => call("input", { events });
-  const gone = async (key, deadline = Date.now() + 10_000) => {
+  const until = async (settled, problem, deadline = Date.now() + 10_000) => {
     const { frame } = await wait({ frame: 1 });
     const { tree } = await call("tree");
-    if (!tree.elements.some((e) => e.key === key && !e.exiting)) return;
-    assert.ok(Date.now() < deadline, key + " is still in the window after 10 seconds");
+    if (settled(tree.elements.filter((e) => !e.exiting))) return;
+    assert.ok(Date.now() < deadline, problem + " after 10 seconds");
     await wait({ frame: frame + 1 });
-    await gone(key, deadline);
+    await until(settled, problem, deadline);
   };
+  const gone = (key) =>
+    until((shown) => !shown.some((e) => e.key === key), key + " is still in the window");
   const tap = async (key, text) => {
     await wait({ key, text });
+    await until(
+      (shown) => !shown.some((e) => e.key === key && e.disabled),
+      key + " is still disabled",
+    );
     await input({ type: "tap", key });
     steps.push({ action: "Tap", result: key });
   };
@@ -934,8 +940,11 @@ await verify(async (socket) => {
       passed(
         "Add extension listed each source and opened GitHub repository over the Extensions page",
       );
-      await input({ type: "move", key: "page-extensions" });
-      await input({ type: "wheel", key: "page-extensions", dy: -4000, precise: true });
+      const scrollToAdded = async () => {
+        await input({ type: "move", key: "page-extensions" });
+        await input({ type: "wheel", key: "page-extensions", dy: -4000, precise: true });
+      };
+      await scrollToAdded();
       await wait({ text: "Cost on rows" });
       const installed = await capture("extensions-added");
       once(installed, "What each thread has spent");
@@ -983,7 +992,9 @@ await verify(async (socket) => {
       gitUser.signInAs("ana", "scratch-token");
       await addGreeting();
       await wait({ text: "Greeting" });
+      await gone("extension-source-dialog");
       await wait({ idle: true });
+      await scrollToAdded();
       const greetingCard = (await capture("extensions-private"))
         .find((e) => e.text === "Greeting")
         .key.replace(/-name$/, "");

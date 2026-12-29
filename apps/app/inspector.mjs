@@ -30,7 +30,8 @@ export async function withApp(args, out, drive, env = process.env, profile = "de
       signal: AbortSignal.timeout(15000),
     })) {
       // On Linux the socket appears at bind. Rune sets its permissions after listen.
-      if (process.platform !== "linux" || (event === "change" && file === "i")) return;
+      if (process.platform === "linux" ? event === "change" && file === "i" : existsSync(path))
+        return;
     }
   })();
   const root = resolve(cwd, "../..");
