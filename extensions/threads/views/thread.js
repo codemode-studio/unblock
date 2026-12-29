@@ -44,6 +44,7 @@ const {
   toolbarLayout,
   tooltip,
   virtualRows,
+  rowWithCalls,
   webSurface,
   wrapAnywhere,
   videoStill,
@@ -623,6 +624,14 @@ function inlineSurfaceForTool(item) {
   return null;
 }
 
+/** Where to load the image at `path` from: as the kernel says, or from the thread's folder without one. */
+function imageAt(path, links) {
+  const images = links?.detail?.images;
+  if (!images) return { src: path, cwd: links?.cwd };
+  const written = path.startsWith("file:") ? path : path.replace(/[%?#]/g, encodeURIComponent);
+  return images.find(links.threadId, written) ?? { src: path };
+}
+
 const mediaCards = {
   video: { symbol: "play", title: "Video" },
   audio: { symbol: "audio", title: "Audio" },
@@ -908,8 +917,7 @@ function toolDetail(item, links) {
           col({ w: "full", gap: 6 }, [
             image(
               {
-                src: item.viewedImagePath,
-                cwd,
+                ...imageAt(item.viewedImagePath, links),
                 maxW: 360,
                 maxH: 240,
                 radius: radius.lg,
@@ -1719,6 +1727,7 @@ function renderMarkdown(
     id,
     text,
     cwd: links?.cwd,
+    images: links?.detail?.images?.within(links.threadId, text),
     streaming: !!streaming,
     selectable: true,
     onSelect,
@@ -2609,9 +2618,10 @@ function drawRow(entry, first, last, threadId, links) {
     const fileAttachments = [];
     for (const a of userAttachments) {
       const stored = links.detail?.files?.get(a.id);
-      const imgSrc = a.dataUrl ?? a.url ?? a.path ?? a.filePath ?? stored?.src ?? null;
+      const file = stored && !links.here ? links.detail.images.find(threadId, stored.src) : stored;
+      const imgSrc = a.dataUrl ?? a.url ?? a.path ?? a.filePath ?? file?.src ?? null;
       const isImg = a.type === "image" || isImagePath(imgSrc ?? a.name, a.mimeType ?? a.type);
-      if (isImg && imgSrc) imageAttachments.push({ ...a, imgSrc, cwd: stored?.cwd });
+      if (isImg && imgSrc) imageAttachments.push({ ...a, imgSrc, cwd: file?.cwd });
       else fileAttachments.push({ ...a, isImg });
     }
     const imageGrid = imageAttachments.length
@@ -3229,6 +3239,8 @@ function botStatus(bot, launch, isCentered, working) {
   );
 }
 
+const imagesIn = (text, detail) => (text?.includes("![") ? detail?.images?.version : undefined);
+
 function rowDrawn(entry, index, count, detail) {
   const first = index === 0;
   const last = index === count - 1;
@@ -3251,6 +3263,7 @@ function rowDrawn(entry, index, count, detail) {
       record?.createdAt,
       copiedTimers.has("copy-msg-" + message.id),
       previewedHtml.get(message.id)?.index ?? null,
+      imagesIn(message.text, detail),
     ];
   }
   if (entry.user) {
@@ -3271,6 +3284,9 @@ function rowDrawn(entry, index, count, detail) {
       (user.attachments?.length ? user.attachments : (record?.attachments ?? []))
         .map(({ id }) => detail?.files?.get(id)?.src ?? "")
         .join("\0"),
+      user.attachments?.length || record?.attachments?.length
+        ? detail?.images?.version
+        : imagesIn(user.text, detail),
       copiedTimers.has("copy-user-" + msgKey),
       copiedTimers.has("copy-link-user-" + msgKey),
       openedTools.has("instructions-" + msgKey),
@@ -3299,6 +3315,7 @@ function rowDrawn(entry, index, count, detail) {
       entry.plan.streaming,
       entry.plan.title,
       collapsedPlans.has(entry.plan.id),
+      imagesIn(entry.plan.markdown, detail),
       first,
       last,
     ];
@@ -3332,7 +3349,15 @@ function rowDrawn(entry, index, count, detail) {
   }
   if (entry.thought) {
     const { thought } = entry;
-    return ["thought", thought, thought.text.length, openedTools.has(thought.id), first, last];
+    return [
+      "thought",
+      thought,
+      thought.text.length,
+      openedTools.has(thought.id),
+      imagesIn(thought.text, detail),
+      first,
+      last,
+    ];
   }
   if (!entry.notice && !entry.activity) {
     return ["worked", entry.worked, entry.answered, first, last];
@@ -5033,6 +5058,7 @@ module.exports = {
     conversationMessages,
     checkpointsData,
     files,
+    images,
   ) {
     const state = stateOf(threadId);
     if (submitted?.sentAt) state.launched = submitted;
@@ -5059,6 +5085,7 @@ module.exports = {
         messages: conversationMessages ?? null,
         checkpoints: checkpointsData ?? null,
         files,
+        images,
       },
     };
     state.version++;
@@ -5213,7 +5240,9 @@ module.exports = {
             rowVersions,
             rowKey: (index) => "row-" + rows[index].key,
             renderRow(index) {
-              const child = drawRow(
+              const images = transcripts[threadId]?.images;
+              const asked = images?.asked;
+              const drawn = drawRow(
                 rows[index],
                 index === 0 && !older,
                 index === rows.length - 1,
@@ -5237,6 +5266,7 @@ module.exports = {
                   detail: transcripts[threadId],
                 },
               );
+              const child = images?.asked === asked ? drawn : rowWithCalls({}, [drawn]);
               return index === selected && rows[index].fold && opened.has(rows[index].key)
                 ? reveal({ target: "thread-match" }, [child])
                 : child;

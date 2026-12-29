@@ -174,6 +174,54 @@ fn threads_of_a_linked_machine_are_listed_and_everything_they_ask_goes_there() {
 }
 
 #[test]
+fn an_image_in_a_reply_from_elsewhere_is_never_read_from_the_same_path_here() {
+    let (mut rt, rx, _) = linked();
+    let stream = open_far(&mut rt, &rx);
+    let _ = rx.try_iter().count();
+    let here = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/fixtures/project-icons/monodrive.png"
+    );
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"item":{"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[{"item":{
+            "id":"a","type":"assistant_message","text":format!("![Chart]({here})"),"messageId":"m"
+        }}]}}}),
+    );
+    rt.frame(0.3);
+    let asked = rx
+        .try_iter()
+        .find(|call| call["params"]["id"] == "threads.image")
+        .expect("this machine brings the image over");
+    assert_eq!(
+        asked["params"]["input"],
+        json!({"threadId":"far","path":here,"machine":"studio"})
+    );
+    assert!(shows(&rt, "Chart"));
+
+    let folder = crate::scratch_path("linked-image");
+    std::fs::create_dir_all(&folder).unwrap();
+    let copy = folder.join("copy.png");
+    std::fs::copy(here, &copy).unwrap();
+    reply(
+        &mut rt,
+        &asked,
+        json!({"path":copy,"sizeBytes":9,"modifiedAt":1}),
+    );
+    rt.frame(0.1);
+    let image = crate::images::resolve_image(&format!("{}?1", copy.display()), folder.to_str())
+        .expect("an image source");
+    while !image.is_ready() {
+        std::thread::yield_now();
+    }
+    rt.frame(0.1);
+    rt.frame(0.1);
+    assert!(!shows(&rt, "Chart"));
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
 fn a_file_attached_to_a_thread_elsewhere_is_uploaded_there() {
     let (mut rt, rx, _) = linked();
     open_far(&mut rt, &rx);

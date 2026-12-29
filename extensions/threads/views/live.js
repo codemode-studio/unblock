@@ -301,6 +301,8 @@ const changeCards = require("./change-card")({
   open: (change) => timeline.patch(active, { openChange: change.id }),
 });
 
+const images = require("./images")({ call, machineOf: (threadId) => placed.get(threadId) });
+
 const backgroundWork = require("./background")({
   call,
   interrupt,
@@ -312,6 +314,7 @@ function subscribe(threadId) {
   if (stream) interrupt(stream);
   resetThread(threadId);
   if (!threadId) return;
+  images.again(threadId);
   const after = restoreThread(threadId);
   reopenedAt = after == null ? 0 : Date.now();
   stream = call(
@@ -494,6 +497,7 @@ function apply(item) {
     meter = context(item.projection, runs);
     selectedThread = item.projection.thread;
     announceThread();
+    images.again(active);
     loaded = true;
     if (active) {
       const hasContent =
@@ -510,7 +514,11 @@ function apply(item) {
   if (item.kind === "event") {
     const { type, payload } = item.event;
     const runChanged = type === "run.created" || type === "run.updated";
-    if (runChanged) runs.set(payload.id, payload);
+    if (runChanged) {
+      runs.set(payload.id, payload);
+      if (payload.status !== "queued" && !ACTIVE_RUN_STATUSES.has(payload.status))
+        images.again(active);
+    }
     meter?.update(type, payload);
     if (
       (type === "thread.auto-settle-set" ||
@@ -813,6 +821,7 @@ function refresh() {
     messages,
     rewindPoints(),
     media?.files,
+    images,
   );
   if (received) {
     markOccupied(current);
@@ -1621,6 +1630,7 @@ function receive(answer) {
     if (!frame.result.length) return;
   }
   if (changeCards.receive(frame) || backgroundWork.receive(frame)) return;
+  if (images.receive(frame)) return loaded ? refresh() : undefined;
   for (const known of catalogs.values()) {
     if (!known.key || known.key !== frame.id) continue;
     known.key = null;
@@ -2031,6 +2041,7 @@ function retryLater(pending) {
 
 function offline() {
   changeCards.disconnect();
+  images.disconnect();
   for (const start of sideStarts.values()) start.key = null;
   remote.clear();
   away.clear();

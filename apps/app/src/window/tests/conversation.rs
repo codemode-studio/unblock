@@ -5506,6 +5506,76 @@ fn a_reply_shows_its_videos_as_cards_from_the_first_word_to_the_last() {
     assert!(rt.find("file-preview").is_some());
 }
 
+fn image_calls(rx: &Receiver<Value>) -> Vec<Value> {
+    rx.try_iter()
+        .filter(|call| call["params"]["id"] == "threads.image")
+        .collect()
+}
+
+#[test]
+fn a_reply_shows_an_image_from_outside_the_threads_folder_once_its_file_is_there() {
+    let folder = crate::scratch_path("reply-image");
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("shot.png");
+    std::fs::copy(UPLOADED, &path).unwrap();
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let run = |status: &str| json!({"id":"r","threadId":"t","ordinal":1,"status":status,"requestedAt":"2026-12-29T10:00:00.000Z"});
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[run("running")],"visibleTurnItems":[
+            {"item":{"id":"a","type":"assistant_message","messageId":"m","runId":"r","text":format!(
+                "Here:\n\n![The shot]({})\n\n![Far](https://example.com/far.png)", path.display())}}]}}),
+    );
+    rt.frame(0.3);
+    let asked = image_calls(&rx);
+    assert_eq!(
+        asked.len(),
+        1,
+        "only the file is the kernel's to find: {asked:?}"
+    );
+    assert_eq!(
+        asked[0]["params"]["input"],
+        json!({"threadId":"t","path":path})
+    );
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":asked[0]["id"],"error":{"message":"There is no image"}})),
+    );
+    rt.frame(0.3);
+    assert!(shows(&rt, "The shot"));
+    assert!(image_calls(&rx).is_empty());
+
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"event","event":{"type":"run.updated","payload":run("completed")}}),
+    );
+    rt.frame(0.3);
+    let again = image_calls(&rx);
+    assert_eq!(again.len(), 1, "a finished run can have written it");
+    reply(
+        &mut rt,
+        &again[0],
+        json!({"path":path,"sizeBytes":9,"modifiedAt":1}),
+    );
+    rt.frame(0.1);
+    let image = crate::images::resolve_image(&format!("{}?1", path.display()), folder.to_str())
+        .expect("an image source");
+    while !image.is_ready() {
+        std::thread::yield_now();
+    }
+    rt.frame(0.1);
+    rt.frame(0.1);
+    assert!(
+        !shows(&rt, "The shot"),
+        "its picture stands in for its name"
+    );
+    assert!(shows(&rt, "Far"));
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
 const UPLOADED: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/fixtures/project-icons/monodrive.png"

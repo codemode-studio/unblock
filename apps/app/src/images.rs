@@ -69,16 +69,16 @@ thread_local! {
 
 #[derive(Default)]
 struct HandleRing {
-    map: HashMap<String, Option<Image>>,
+    map: HashMap<String, Image>,
     order: VecDeque<String>,
 }
 
 impl HandleRing {
-    fn get(&self, key: &str) -> Option<&Option<Image>> {
+    fn get(&self, key: &str) -> Option<&Image> {
         self.map.get(key)
     }
 
-    fn insert(&mut self, key: String, value: Option<Image>) {
+    fn insert(&mut self, key: String, value: Image) {
         if let Some(slot) = self.map.get_mut(&key) {
             *slot = value;
             return;
@@ -134,12 +134,12 @@ pub fn resolve_image_at(src: &str, cwd: Option<&str>, size: Option<f32>) -> Opti
         return LOADED.with(|loaded| {
             let key = format!("qr:{}", sha256_hex(payload.as_bytes()));
             if let Some(entry) = loaded.handles.borrow().get(&key) {
-                return entry.clone();
+                return Some(entry.clone());
             }
-            let img =
-                render_qr_rgba(payload).map(|(side, rgba)| loaded.cache.rgba(side, side, rgba));
+            let (side, rgba) = render_qr_rgba(payload)?;
+            let img = loaded.cache.rgba(side, side, rgba);
             loaded.handles.borrow_mut().insert(key, img.clone());
-            img
+            Some(img)
         });
     }
     let trimmed = src.trim();
@@ -155,11 +155,11 @@ pub fn resolve_image_at(src: &str, cwd: Option<&str>, size: Option<f32>) -> Opti
         let cache = &loaded.cache;
         let once = |key: String, load: &dyn Fn() -> Option<Image>| {
             if let Some(entry) = loaded.handles.borrow().get(&key) {
-                return entry.clone();
+                return Some(entry.clone());
             }
-            let img = load();
+            let img = load()?;
             loaded.handles.borrow_mut().insert(key, img.clone());
-            img
+            Some(img)
         };
         if let Some(bytes) = PROJECT_ICONS
             .iter()
@@ -346,7 +346,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn images_load_only_from_inside_the_folder_the_view_names() {
+    fn images_load_once_they_are_there_and_only_from_inside_the_folder_the_view_names() {
         let base = crate::scratch_path("images");
         let (thread, outside) = (base.join("thread"), base.join("outside"));
         std::fs::create_dir_all(&thread).unwrap();
@@ -367,7 +367,10 @@ mod tests {
         let escaped = absolute(outside.join("out.png"));
         #[cfg(unix)]
         std::os::unix::fs::symlink(&escaped, thread.join("link.png")).unwrap();
+        assert!(!shown("late.png", Some(&folder)));
+        std::fs::write(thread.join("late.png"), png).unwrap();
         let results = [
+            shown("late.png", Some(&folder)),
             shown("in.png", Some(&folder)),
             shown(&inside, Some(&folder)),
             shown(&escaped, Some(&folder)),
@@ -376,7 +379,7 @@ mod tests {
             shown(&inside, None),
         ];
         std::fs::remove_dir_all(&base).unwrap();
-        assert_eq!(results, [true, true, false, false, false, false]);
+        assert_eq!(results, [true, true, true, false, false, false, false]);
     }
 
     #[test]

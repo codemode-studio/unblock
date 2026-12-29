@@ -154,7 +154,8 @@ const named = (path: string | null, how: How): ReadonlyArray<Shown> => {
   return path === null || kind === null ? [] : [{ path, name: NodePath.basename(path), kind, how }];
 };
 
-const pathIn = (target: string, folder: string) => {
+/** The file a Markdown destination names, from `folder` when it is relative. */
+export const pathIn = (target: string, folder: string) => {
   const found = resolveMarkdownFileLink(target, folder, folder, NodeOS.homedir());
   return found === null ? null : NodePath.resolve(folder, found.position.path);
 };

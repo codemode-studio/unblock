@@ -303,3 +303,52 @@ it(
     });
   },
 );
+
+interface Image {
+  readonly path: string;
+  readonly sizeBytes: number;
+  readonly data?: string;
+}
+
+it(
+  "finds an image wherever it is for the person, only in the folders work happens in below full access, and no other file",
+  SLOW,
+  async () => {
+    const folder = repository(NodePath.join(kernel.home, "shown"));
+    const outside = NodePath.join(kernel.home, "scratchpad", "shot 1.png");
+    NodeFS.mkdirSync(NodePath.dirname(outside));
+    NodeFS.writeFileSync(outside, "outside");
+    NodeFS.writeFileSync(NodePath.join(folder, "own.png"), "own");
+    NodeFS.writeFileSync(NodePath.join(kernel.home, "scratchpad", "keys.txt"), "secret");
+    NodeFS.symlinkSync(
+      NodePath.join(kernel.home, "scratchpad", "keys.txt"),
+      NodePath.join(folder, "keys.png"),
+    );
+    const seen = await kernel.run(
+      Effect.gen(function* () {
+        const { threadId } = yield* create(folder, "folder");
+        const limited = { who: "person", level: "read-only" } as const;
+        const image = (path: string) => invoke<Image>("threads.image", { threadId, path });
+        const late = NodePath.join(folder, "late.png");
+        const missing = yield* why(image(late));
+        NodeFS.writeFileSync(late, "late");
+        return {
+          outside: yield* image(outside.replace(" ", "%20")),
+          own: yield* image("own.png"),
+          missing,
+          late: yield* image(late),
+          text: yield* why(image("keys.png")),
+          held: yield* why(invokeAs<Image>(limited, "threads.image", { threadId, path: outside })),
+          heldOwn: yield* invokeAs<Image>(limited, "threads.image", { threadId, path: "own.png" }),
+        };
+      }),
+    );
+    expect(seen.outside).toMatchObject({ path: outside, sizeBytes: "outside".length });
+    expect(seen.own.path).toBe(NodePath.join(folder, "own.png"));
+    expect(seen.missing).toContain("There is no image you may read at");
+    expect(seen.late.sizeBytes).toBe("late".length);
+    expect(seen.text).toContain("There is no image you may read at");
+    expect(seen.held).toContain("There is no image you may read at");
+    expect(seen.heldOwn.path).toBe(seen.own.path);
+  },
+);

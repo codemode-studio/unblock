@@ -1162,6 +1162,20 @@ fn measured_row(motion: Rc<Motion>) -> HostNode {
     .props(|p| matches!(p, "list" | "row"))
 }
 
+/// A row whose drawing made calls, which a list draws after the window has sent the others.
+fn row_with_calls() -> HostNode {
+    HostNode::new("rowWithCalls", |args| {
+        let row = args.children.pop().ok_or("Expected a row")?;
+        let sent = Cell::new(false);
+        Ok(row.chain_on_layout_tx(move |window: &mut Window, _, tx| {
+            if !sent.replace(true) {
+                window.dispatch_all();
+            }
+            tx.live_only();
+        }))
+    })
+}
+
 fn fold(motion: Rc<Motion>) -> HostNode {
     HostNode::new("fold", move |args| {
         let mut children = std::mem::take(&mut args.children);
@@ -4519,6 +4533,7 @@ impl View {
             .node(backdrop(animations.clone()))
             .node(virtual_rows(animations.clone()))
             .node(measured_row(animations.clone()))
+            .node(row_with_calls())
             .node(fold(animations.clone()))
             .node(scroll_origin())
             .node(scroll_strip())

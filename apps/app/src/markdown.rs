@@ -558,6 +558,10 @@ fn top_level_block_starts(src: &str) -> Vec<usize> {
     starts
 }
 
+fn shown_image(source: &Data) -> Option<rune::Image> {
+    images::resolve_image(source.get("src").as_str()?, source.get("cwd").as_str())
+}
+
 pub fn node(
     palette_map: theme::Colors,
     motion: Rc<Motion>,
@@ -572,6 +576,14 @@ pub fn node(
         }
         let doc_id = args.string("id").unwrap_or("md").to_owned();
         let cwd = args.string("cwd").map(str::to_owned);
+        let sources = match args.data("images") {
+            Some(Data::Map(sources)) => sources,
+            _ => Default::default(),
+        };
+        let images_coming = sources.values().any(|source| match source {
+            Data::Map(source) if source.is_empty() => true,
+            source => shown_image(source).is_some_and(|image| !image.is_ready()),
+        });
         let streaming = args.flag("streaming");
         let web_only = args.flag("webOnly");
         let selectable = args
@@ -631,7 +643,11 @@ pub fn node(
             .scroll_wide(true)
             .wrap_anywhere(true)
             .windowed(true)
-            .missing_image(MissingImage::Glyph);
+            .missing_image(if images_coming {
+                MissingImage::AltText
+            } else {
+                MissingImage::Glyph
+            });
         if !highlights.is_empty() {
             md = md.highlights(highlights);
         }
@@ -726,16 +742,29 @@ pub fn node(
 
         // Inline & block images via ImageCache + click-to-zoom lightbox
         let image_cwd = cwd.clone();
+        let sources = Rc::new(sources);
+        let shown = sources.clone();
         md = md
             .images(move |img_src| {
                 if web_only {
                     return None;
                 }
-                images::resolve_image(img_src, image_cwd.as_deref())
+                match shown.get(img_src) {
+                    Some(source) => shown_image(source),
+                    None => images::resolve_image(img_src, image_cwd.as_deref()),
+                }
             })
             .image_frame(move |img_el, frame| {
-                let src_owned = frame.src.to_owned();
-                let alt_owned = frame.alt.to_owned();
+                let src_owned = sources
+                    .get(frame.src)
+                    .and_then(|source| source.get("src").as_str())
+                    .unwrap_or(frame.src)
+                    .to_owned();
+                let alt_owned = if frame.alt.is_empty() {
+                    frame.src.rsplit('/').next().unwrap_or_default().to_owned()
+                } else {
+                    frame.alt.to_owned()
+                };
                 let img_owned = frame.image.clone();
                 img_el
                     .radius(palette.radius.lg)
@@ -1055,6 +1084,7 @@ pub fn node(
                 | "highlightQuery"
                 | "highlightOccurrence"
                 | "highlightKey"
+                | "images"
                 | "onLink"
                 | "onMedia"
                 | "onPreviewHtml"

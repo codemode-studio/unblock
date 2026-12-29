@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { headlessDisplay, settledFrame, withApp } from "../apps/app/inspector.mjs";
@@ -17,6 +17,13 @@ const origin = (repo, env) =>
     ["-C", repo, "remote", "add", "origin", "https://github.com/example/monodrive.git"],
     { env },
   );
+const picture = (kernel, name, icon) => {
+  const folder = join(kernel.home, "..", "shots");
+  mkdirSync(folder, { recursive: true });
+  copyFileSync(join("apps/app/fixtures/project-icons", icon + ".png"), join(folder, name + ".png"));
+};
+const pictured = (kernel, name) =>
+  `![The ${name} header](${join(kernel.home, "..", "shots", name + ".png")})`;
 const set = (kernel, id, value) => kernel.run("settings.set", { id, value });
 const costs = (folder, total) =>
   writeFileSync(
@@ -85,7 +92,7 @@ await there.verify(async () => {
       await here.run("settings.set", { id: "machines.name", value: "macbook" });
       origin(here.repo, here.env);
       await here.run("projects.add", { folder: here.repo, title: "Monodrive" });
-      await here.run("threads.create", {
+      const nearby = await here.run("threads.create", {
         folder: here.repo,
         title: "Speed up thread reads",
         modelSelection: model,
@@ -159,6 +166,37 @@ await there.verify(async () => {
             await tap("settings-nav-projects");
           };
           await wait({ text: "Speed up thread reads" });
+          const alone = (text) => async () => (await elements()).some((e) => e.text === text);
+          const settles = async (shown, wanted, what) => {
+            for (let tries = 0; tries < 60; tries++) {
+              if ((await shown()) === wanted) return;
+              await sleep(100);
+            }
+            await call("snap", { path: join(out, "failure.png") });
+            throw new Error(what);
+          };
+          const showsPictures = async (kernel, threadId, label) => {
+            await tap("composer-" + threadId);
+            await input({ type: "type", text: "Show me the header", every: 0 });
+            await tap("send");
+            const { turn } = await kernel.nextTurn(threadId);
+            picture(kernel, "closed", "monodrive");
+            await kernel.run("scripted.text", {
+              turn,
+              itemId: "shots",
+              text: `Closed, then open:\n\n${pictured(kernel, "closed")}\n\n${pictured(kernel, "open")}`,
+              completed: true,
+            });
+            await settles(alone("The open header"), true, "a missing picture shows its name");
+            await settles(alone("The closed header"), false, "the picture is not drawn");
+            await shot(label + "-missing");
+            picture(kernel, "open", "vorea");
+            await kernel.run("scripted.complete", { turn });
+            await settles(alone("The open header"), false, "the picture never came");
+            await shot(label + "-there");
+          };
+          await tap(nearby.threadId);
+          await showsPictures(here, nearby.threadId, "0-pictures-here");
           const { link } = await there.run("machines.pair", { kind: "link", level: "full-access" });
           await here.run("machines.link", { link, name: "studio" });
           await timed("listed after linking", () => wait({ text: "Benchmark startup on Linux" }));
@@ -182,6 +220,9 @@ await there.verify(async () => {
           await timed("answer shows here", () => wait({ text: "Mostly in the first read." }));
           await there.run("scripted.complete", { turn: turn.turn });
           await shot("2-remote-thread");
+          await timed("pictures from there", () =>
+            showsPictures(there, old.threadId, "2-pictures-there"),
+          );
 
           await tap("composer-" + old.threadId);
           await input(
@@ -499,6 +540,9 @@ await there.verify(async () => {
           await wait({ key: "project-settings-search-search" });
           await shot("11-projects-away");
           console.log("timing", timing);
+          here.passed(
+            "Pictures outside the thread's folder show here and from the other machine, late ones too",
+          );
           here.passed("Linked threads list, open, answer, start and go away in a real window");
           here.passed(
             "Code from the other machine waits for approval, runs, asks again and is undone on both",

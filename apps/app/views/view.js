@@ -2562,6 +2562,7 @@ module.exports = {
   motion: ui.motion,
   hold: ui.hold,
   virtualRows,
+  rowWithCalls: ui.rowWithCalls,
   fold: ui.fold,
   scrollOrigin: ui.scrollOrigin,
   scrollStrip: ui.scrollStrip,

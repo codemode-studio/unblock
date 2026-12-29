@@ -650,6 +650,7 @@ fn thread_sources(entry: Source) -> ViewSources {
         .with("preview.js", extension_view!("threads/views/preview.js"))
         .with("header.js", extension_view!("threads/views/header.js"))
         .with("gallery.js", extension_view!("threads/views/gallery.js"))
+        .with("images.js", extension_view!("threads/views/images.js"))
         .with("line.js", extension_view!("threads/views/line.js"))
         .with("request.js", extension_view!("threads/views/request.js"))
         .with(
@@ -1420,6 +1421,14 @@ impl Window {
         }
         kernel.dispatch_at.set(versions);
         kernel.dispatch_drawn.set(drawn);
+    }
+
+    /// Sends the calls the views made, even those that drew nothing since the last ones.
+    pub(crate) fn dispatch_all(&self) {
+        if let Some(kernel) = &self.kernel {
+            kernel.dispatch_drawn.set([u64::MAX; 3]);
+        }
+        self.dispatch();
     }
 
     pub(crate) fn draft_changed(&self, id: &str) {
