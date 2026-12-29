@@ -63,6 +63,13 @@ impl Video {
         either!(self, it => it.state(), it => it.state())
     }
 
+    /// Whether it can't be shown. GStreamer plays the sound of a video whose picture it can't decode,
+    /// and has the picture's size by the time it has read the file.
+    fn has_failed(&self) -> bool {
+        matches!(self.state(), PlayerState::Failed(_))
+            || cfg!(target_os = "linux") && self.has_sound().is_some() && self.size().is_none()
+    }
+
     fn is_playing(&self) -> bool {
         either!(self, it => it.is_playing(), it => it.is_playing())
     }
@@ -173,20 +180,30 @@ fn load(path: PathBuf) -> Media {
 }
 
 fn load_video(path: &Path) -> Media {
-    if !path.is_file() {
-        return Media::Failed;
-    }
-    let video = Player::file(path);
-    video.set_muted(false);
-    video.preload();
-    Media::Video(Video::System(video))
+    open_video(path, false).map_or(Media::Failed, Media::Video)
 }
 
 fn load_still(path: &Path) -> Media {
-    match load_video(path) {
-        Media::Video(video) => Media::Still(video),
-        media => media,
+    open_video(path, true).map_or(Media::Failed, Media::Still)
+}
+
+fn open_video(path: &Path, still: bool) -> Option<Video> {
+    if !path.is_file() {
+        return None;
     }
+    // GStreamer loses a WebM's length and place when it seeks.
+    #[cfg(target_os = "linux")]
+    if path
+        .extension()
+        .is_some_and(|kind| kind.eq_ignore_ascii_case("webm"))
+    {
+        return Some(Video::Own(Film::open(path, still)));
+    }
+    let _ = still;
+    let video = Player::file(path);
+    video.set_muted(false);
+    video.preload();
+    Some(Video::System(video))
 }
 
 fn ready((clip, waveform): Decoded) -> Media {
@@ -350,16 +367,15 @@ fn poll_one(open: &mut Recording, tx: &mut Tx) {
     let mut changing = open.is_playing();
     let still = matches!(open.media, Media::Still(_));
     if let Media::Video(video) | Media::Still(video) = &open.media {
-        match video.state() {
-            PlayerState::Failed(_) => {
-                open.media = match video.instead(&open.path, still) {
-                    Some(video) if still => Media::Still(video),
-                    Some(video) => Media::Video(video),
-                    None => Media::Failed,
-                };
-                changing = true;
-            }
-            state => changing |= state == PlayerState::Loading || video.is_seeking(),
+        if video.has_failed() {
+            open.media = match video.instead(&open.path, still) {
+                Some(video) if still => Media::Still(video),
+                Some(video) => Media::Video(video),
+                None => Media::Failed,
+            };
+            changing = true;
+        } else {
+            changing |= video.state() == PlayerState::Loading || video.is_seeking();
         }
     }
     if changing || open.playing {

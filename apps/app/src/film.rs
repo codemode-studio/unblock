@@ -1,11 +1,14 @@
-//! Plays the H.264 in an MP4 with Cisco's decoder, on a Linux machine whose own player can't.
+//! Plays a video with the decoders Unblock brings, on a Linux machine whose own player can't.
+
+mod decoder;
+mod track;
 
 use crate::{
     kernel::{Event, HANDSHAKE_TIMEOUT, session_with_timeout},
-    video_decoder::{Picture, Pixels, cisco::Reel},
+    video_decoder::{Picture, Pixels},
     video_surface,
 };
-use re_mp4::{Mp4, StsdBoxContent, TrackKind};
+use decoder::{Decoder, Timed};
 use rune::{
     AudioClip, AudioClipPlayer, AudioOutputSpec, NativeSurface, PlayerState, SampleFormat,
     native_surface::{ByteFrame, ColorInfo, Format, Orient},
@@ -13,18 +16,16 @@ use rune::{
 use rune_psychoscript::Data;
 use serde_json::json;
 use std::{
-    cmp::Reverse,
-    collections::{BinaryHeap, VecDeque},
-    fs::File,
-    io::{self, BufReader},
-    os::unix::{fs::FileExt, net::UnixStream},
+    collections::VecDeque,
+    io,
+    os::unix::net::UnixStream,
     path::Path,
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     thread,
     time::{Duration, Instant},
 };
+use track::{Codec, Track};
 
-const START: [u8; 4] = [0, 0, 0, 1];
 /// The longest wait before looking at the clock again, which the sound can move.
 const LOOK: Duration = Duration::from_millis(50);
 /// Pictures arriving later than this are still shown, so a slow machine sees some of them.
@@ -32,206 +33,51 @@ const LATE_MOST: Duration = Duration::from_millis(100);
 const SOUND_FILE_MOST: u64 = 256 * 1024 * 1024;
 const UNREADABLE: &str = "This video can’t be read.";
 
-struct Sample {
-    key: bool,
-    at: u64,
-    len: usize,
-    shown: i64,
-}
-
-/// How much of the start of `track` its edit list leaves out. The samples' times are counted from
-/// the first one shown, and the list's from the first one decoded.
-fn trimmed(mp4: &Mp4, track: &re_mp4::Track) -> i64 {
-    const NOTHING: [u64; 2] = [u32::MAX as u64, u64::MAX];
-    let edits = track.trak(mp4).edts.as_ref();
-    let starts_at = edits
-        .and_then(|edits| edits.elst.as_ref())
-        .and_then(|list| {
-            let mut starts = list.entries.iter().map(|entry| entry.media_time);
-            starts.find(|start| !NOTHING.contains(start))
-        });
-    let first = track.samples.first().map(|sample| sample.decode_timestamp);
-    match (starts_at, first) {
-        (Some(starts_at), Some(first)) => (starts_at as i64 + first).max(0),
-        _ => 0,
-    }
-}
-
-/// The H.264 track of an MP4.
-struct Track {
-    file: File,
-    /// The headers every whole picture starts with.
-    headers: Vec<u8>,
-    /// How many bytes say how long each unit is.
-    prefix: usize,
-    samples: Vec<Sample>,
-    scale: f64,
-    length: f64,
-    turn: Orient,
-    size: (u32, u32),
-    has_sound: bool,
-}
-
-impl Track {
-    fn open(path: &Path) -> Result<Self, String> {
-        let unreadable = |_| UNREADABLE.to_owned();
-        let file = File::open(path).map_err(unreadable)?;
-        let len = file.metadata().map_err(unreadable)?.len();
-        let mp4 = Mp4::read(BufReader::new(&file), len).map_err(|_| UNREADABLE)?;
-        let seconds = |track: &re_mp4::Track| {
-            let end = track
-                .samples
-                .iter()
-                .map(|sample| sample.composition_timestamp + sample.duration as i64)
-                .max();
-            let shown = end.unwrap_or_default() - trimmed(&mp4, track);
-            shown as f64 / track.timescale.max(1) as f64
-        };
-        let tracks = mp4.tracks().values();
-        let length = tracks.clone().map(seconds).fold(0., f64::max);
-        let has_sound = tracks
-            .clone()
-            .any(|track| track.kind == Some(TrackKind::Audio));
-        let (track, h264) = tracks
-            .into_iter()
-            .find_map(
-                |track| match &track.trak(&mp4).mdia.minf.stbl.stsd.contents {
-                    StsdBoxContent::Avc1(h264) => Some((track, h264)),
-                    _ => None,
-                },
-            )
-            .ok_or("This video isn’t H.264.")?;
-        let config = &h264.avcc.contents;
-        let headers = config
-            .sequence_parameter_sets
-            .iter()
-            .chain(&config.picture_parameter_sets)
-            .flat_map(|unit| START.iter().chain(&unit.bytes))
-            .copied()
-            .collect();
-        let matrix = &track.trak(&mp4).tkhd.matrix;
-        let degrees = f64::from(matrix.b).atan2(f64::from(matrix.a)).to_degrees();
-        let quarters = (degrees / 90.).round() as i32;
-        let turn = [
-            Orient::UP,
-            Orient::ROTATE_90_CW,
-            Orient::ROTATE_180,
-            Orient::ROTATE_270_CW,
-        ][quarters.rem_euclid(4) as usize];
-        let trimmed = trimmed(&mp4, track);
-        let size = (u32::from(h264.width), u32::from(h264.height));
-        Ok(Self {
-            headers,
-            prefix: usize::from(config.length_size_minus_one & 3) + 1,
-            samples: track
-                .samples
-                .iter()
-                .map(|sample| Sample {
-                    key: sample.is_sync,
-                    at: sample.offset,
-                    len: sample.size as usize,
-                    shown: sample.composition_timestamp - trimmed,
-                })
-                .collect(),
-            scale: track.timescale.max(1) as f64,
-            length,
-            turn,
-            size: if quarters % 2 != 0 {
-                (size.1, size.0)
-            } else {
-                size
-            },
-            has_sound,
-            file,
-        })
-    }
-
-    /// The bytes of `sample` as the decoder takes them, with start codes in place of lengths.
-    fn read(&self, sample: &Sample) -> io::Result<Vec<u8>> {
-        let mut stored = vec![0; sample.len];
-        self.file.read_exact_at(&mut stored, sample.at)?;
-        let mut bytes = if sample.key {
-            self.headers.clone()
-        } else {
-            Vec::new()
-        };
-        let mut rest = &stored[..];
-        while let Some((length, after)) = rest.split_at_checked(self.prefix) {
-            let length = length
-                .iter()
-                .fold(0, |length, byte| length << 8 | usize::from(*byte));
-            let (unit, after) = after
-                .split_at_checked(length)
-                .ok_or(io::ErrorKind::InvalidData)?;
-            bytes.extend(START);
-            bytes.extend(unit);
-            rest = after;
-        }
-        Ok(bytes)
-    }
-
-    /// The whole picture to start from to show what is on screen at `seconds`.
-    fn key_before(&self, seconds: f64) -> usize {
-        let at = (seconds * self.scale) as i64;
-        self.samples
-            .iter()
-            .rposition(|sample| sample.key && sample.shown <= at)
-            .unwrap_or_default()
-    }
-}
-
 /// Reads a track's pictures in the order they are shown.
 struct Reader<'a> {
-    track: &'a Track,
-    reel: Reel,
+    track: Track,
+    home: &'a Path,
+    decoder: Decoder,
     next: usize,
-    /// When the pictures inside the decoder are shown. It hands the earliest over first.
-    waiting: BinaryHeap<Reverse<i64>>,
-    last: VecDeque<(f64, Picture)>,
+    last: VecDeque<Timed>,
     finished: bool,
 }
 
 impl<'a> Reader<'a> {
-    fn open(track: &'a Track, home: &Path, from: usize) -> Result<Self, String> {
+    fn open(track: Track, home: &'a Path) -> Result<Self, String> {
         Ok(Self {
+            decoder: Decoder::open(&track.codec, home)?,
             track,
-            reel: Reel::open(home)?,
-            next: from,
-            waiting: BinaryHeap::new(),
+            home,
+            next: 0,
             last: VecDeque::new(),
             finished: false,
         })
     }
 
-    fn timed(&mut self, picture: Picture) -> Option<(f64, Picture)> {
-        let Reverse(at) = self.waiting.pop()?;
-        Some((at as f64 / self.track.scale, picture))
+    fn start_at(&mut self, sample: usize) -> Result<(), String> {
+        self.decoder = Decoder::open(&self.track.codec, self.home)?;
+        self.next = sample;
+        self.last.clear();
+        self.finished = false;
+        Ok(())
     }
 
     fn next(&mut self) -> Option<(f64, Picture)> {
-        while let Some(sample) = self.track.samples.get(self.next) {
+        let scale = self.track.scale;
+        while let Some((sample, bytes)) = self.track.read(self.next) {
             self.next += 1;
-            let Ok(bytes) = self.track.read(sample) else {
-                continue;
-            };
-            self.waiting.push(Reverse(sample.shown));
-            match self.reel.decode(&bytes) {
-                Ok(Some(picture)) => match self.timed(picture) {
-                    Some((at, _)) if at < 0. => {}
-                    timed => return timed,
-                },
-                Ok(None) => {}
-                Err(_) => self.waiting.retain(|waiting| waiting.0 != sample.shown),
+            match self.decoder.decode(sample, &bytes) {
+                Some((at, picture)) if at >= 0 => return Some((at as f64 / scale, picture)),
+                _ => {}
             }
         }
         if !self.finished {
             self.finished = true;
-            for picture in self.reel.finish() {
-                let timed = self.timed(picture);
-                self.last.extend(timed);
-            }
+            self.last.extend(self.decoder.finish());
         }
-        self.last.pop_front()
+        let (at, picture) = self.last.pop_front()?;
+        Some((at as f64 / scale, picture))
     }
 }
 
@@ -325,8 +171,9 @@ impl Shared {
 
     /// Shows each picture when its time comes. Returns once the film is closed, or for a still once
     /// its first picture is on screen.
-    fn run(&self, track: &Track, home: &Path, still: bool) -> Result<(), String> {
-        let mut reader = Reader::open(track, home, 0)?;
+    fn run(&self, track: Track, home: &Path, still: bool) -> Result<(), String> {
+        let (length, turn) = (track.length, track.turn);
+        let mut reader = Reader::open(track, home)?;
         let mut upcoming = None;
         let mut due: Option<(f64, Picture)> = None;
         let mut shown = None;
@@ -345,11 +192,17 @@ impl Shared {
             if inner.seeks != seeks {
                 seeks = inner.seeks;
                 drop(inner);
-                let key = track.key_before(now);
+                let key = reader.track.key_before(now);
                 if shown.is_none_or(|shown| now < shown) || key > reader.next {
-                    reader = Reader::open(track, home, key)?;
+                    reader.start_at(key)?;
                     (upcoming, due, shown) = (None, None, None);
                 }
+                continue;
+            }
+            if inner.playing && now >= length {
+                inner.at = length;
+                inner.playing = false;
+                inner.start_sound();
                 continue;
             }
             let first = shown.is_none() && due.is_none();
@@ -360,6 +213,11 @@ impl Shared {
                 if !late {
                     continue;
                 }
+                let key = reader.track.key_before(now);
+                if key > reader.next {
+                    reader.start_at(key)?;
+                    upcoming = None;
+                }
             }
             if let Some((at, picture)) = due.take() {
                 inner.reached = Some(seeks);
@@ -368,7 +226,7 @@ impl Shared {
                 }
                 drop(inner);
                 serial += 1;
-                self.show(picture, track.turn, serial);
+                self.show(picture, turn, serial);
                 shown = Some(at);
                 pushed = Instant::now();
                 if still {
@@ -380,13 +238,7 @@ impl Shared {
                 return Err(UNREADABLE.into());
             }
             inner.reached = Some(seeks);
-            if inner.playing && now >= track.length {
-                inner.at = track.length;
-                inner.playing = false;
-                inner.start_sound();
-                continue;
-            }
-            let wait = upcoming.as_ref().map_or(track.length, |(at, _)| *at) - now;
+            let wait = upcoming.as_ref().map_or(length, |(at, _)| *at) - now;
             if inner.playing {
                 let wait = Duration::from_secs_f64(wait.max(0.001)).min(LOOK);
                 drop(self.changed.wait_timeout(inner, wait));
@@ -410,7 +262,9 @@ impl Shared {
             inner.length = Some(track.length);
             inner.has_sound = Some(track.has_sound);
         }
-        get_decoder(socket)?;
+        if matches!(track.codec, Codec::H264(_)) {
+            get_decoder(socket)?;
+        }
         if track.has_sound && !still {
             let (shared, path) = (self.clone(), path.to_owned());
             thread::spawn(move || {
@@ -428,7 +282,7 @@ impl Shared {
                 }
             });
         }
-        self.run(&track, home, still)
+        self.run(track, home, still)
     }
 }
 
@@ -595,13 +449,56 @@ impl Drop for Film {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rune::native_surface::Orient;
+
+    fn open(name: &str) -> Track {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/film");
+        Track::open(&folder.join(name)).unwrap()
+    }
+
+    fn close(sample: u8, to: i32) -> bool {
+        (i32::from(sample) - to).abs() <= 3
+    }
+
+    /// Each has eight gray-red pictures a tenth of a second apart, every one 20 brighter than the
+    /// one before, and a whole one every four.
+    #[test]
+    fn the_built_in_decoders_show_each_picture_in_its_colors_and_time() {
+        for name in [
+            "vp8.webm",
+            "vp9-444-10bit.webm",
+            "av1.mp4",
+            "av1-10bit.webm",
+        ] {
+            let mut reader = Reader::open(open(name), Path::new("")).unwrap();
+            assert!((reader.track.length - 0.8).abs() < 0.01, "{name}");
+            for start in [0, 4] {
+                if start > 0 {
+                    let key = reader.track.key_before(0.55);
+                    assert_eq!(key, start, "{name}");
+                    reader.start_at(key).unwrap();
+                }
+                for index in start..8 {
+                    let (at, picture) = reader.next().unwrap();
+                    assert!((at - index as f64 / 10.).abs() < 0.002, "{name} {at}");
+                    assert_eq!((picture.width, picture.height), (64, 48), "{name}");
+                    let Pixels::Planes([luma, chroma]) = picture.pixels;
+                    let bright = 60 + 20 * index as i32;
+                    assert!(luma.iter().all(|y| close(*y, bright)), "{name} {index}");
+                    let (colors, _) = chroma.as_chunks::<2>();
+                    let right = |[u, v]: &[u8; 2]| close(*u, 90) && close(*v, 170);
+                    assert!(colors.iter().all(right), "{name} {index}");
+                }
+                assert!(reader.next().is_none(), "{name}");
+            }
+        }
+    }
 
     /// Twelve pictures shown out of the order they are stored in, turned a quarter, with the first
     /// three trimmed off.
     #[test]
     fn a_turned_and_trimmed_video_is_read_as_it_is_shown() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/film/turned.mp4");
-        let track = Track::open(&path).unwrap();
+        let mut track = open("turned.mp4");
         let mut shown: Vec<_> = track.samples.iter().map(|sample| sample.shown).collect();
         assert_eq!(shown[..3], [-3072, 0, -2048]);
         shown.sort_unstable();
@@ -610,13 +507,5 @@ mod tests {
         assert_eq!((track.size, track.turn), ((48, 64), Orient::ROTATE_90_CW));
         assert_eq!(track.key_before(0.), 0);
         assert_eq!(track.key_before(0.35), 6);
-
-        let whole = track.read(&track.samples[6]).unwrap();
-        let kinds: Vec<_> = whole
-            .windows(5)
-            .filter(|five| five.starts_with(&START))
-            .map(|five| five[4] & 31)
-            .collect();
-        assert_eq!(kinds, [7, 8, 5]);
     }
 }
