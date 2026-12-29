@@ -1702,7 +1702,16 @@ function citedCard(key, { threadId, messageId, prefix, text, suffix }, links) {
       onPress: () =>
         here ? links.show?.(messageId) : patch(links.threadId, { openThread: threadId }),
     },
-    [citedPassage({ before: prefix, text, after: suffix, size: 13, lineHeight: 20 })],
+    [
+      citedPassage({
+        before: prefix,
+        text,
+        after: suffix,
+        size: 13,
+        lineHeight: 20,
+        corner: radius.sm,
+      }),
+    ],
   );
 }
 

@@ -288,6 +288,7 @@ pub fn node() -> HostNode {
         let line = args
             .number("lineHeight")
             .ok_or("Missing passage line height")? as f32;
+        let corner = args.number("corner").ok_or("Missing passage corner")? as f32;
         let lead = if before.is_empty() { "" } else { "…" };
         let tail = if after.is_empty() { "" } else { "…" };
         let start = lead.len() + before.len();
@@ -305,11 +306,16 @@ pub fn node() -> HostNode {
             .color(weak)
             .max_lines(2);
         if marked {
-            passage = passage.text_highlight(TextHighlight::new(cited, mark).radius(3.));
+            passage = passage.text_highlight(TextHighlight::new(cited, mark).radius(corner));
         }
         Ok(passage)
     })
-    .props(|p| matches!(p, "before" | "text" | "after" | "size" | "lineHeight"))
+    .props(|p| {
+        matches!(
+            p,
+            "before" | "text" | "after" | "size" | "lineHeight" | "corner"
+        )
+    })
 }
 
 fn flat_keeping_ends(text: &str) -> String {
