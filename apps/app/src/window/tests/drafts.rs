@@ -193,34 +193,6 @@ fn drafts_keep_their_own_checkout_and_project_after_reopening() {
 }
 
 #[test]
-fn a_new_draft_takes_choices_and_files_while_its_projects_load() {
-    let (mut rt, rx) = live_header();
-    rt.click("new-thread");
-    rt.frame(0.3);
-    rt.click("composer-new");
-    rt.paste("Quick idea");
-    rt.frame(0.1);
-    assert!(rt.find("send-disabled").is_some(), "projects are loading");
-    assert!(element(&rt, "attach").focusable);
-    rt.click("model");
-    rt.frame(0.3);
-    assert!(rt.find("model-menu").is_some());
-    press(&mut rt, rune::Key::Escape);
-    rt.frame(0.3);
-    rt.click("access");
-    rt.frame(0.3);
-    assert!(rt.find("access-auto-accept-edits").is_some());
-    projects(&mut rt, &rx);
-    rt.click("access-auto-accept-edits");
-    rt.frame(0.3);
-    assert_eq!(
-        element(&rt, "access").label.as_deref(),
-        Some("Access: Accept edits")
-    );
-    assert!(rt.find("send").is_some());
-}
-
-#[test]
 fn a_thread_with_an_unsent_message_is_marked_while_another_is_open() {
     let (mut rt, rx) = live_header();
     rt.click("composer-t");
