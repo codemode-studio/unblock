@@ -1899,7 +1899,7 @@ fn selection_toolbar() -> HostNode {
 /// which holds it, so a shadow never tints it. Then come a `cap` line, a `body` over it and, while `list` is scrolled up,
 /// the way back to the end, which is shown alone. A new
 /// `cap` or `body` fades in as the one it replaces leaves. Any other change of size, such as a second
-/// passing, lands at once. Scrolling up keeps the room it had, so the text being read stays put. The body stays `room` shorter than the window and must scroll.
+/// passing, lands at once and leaves a side that keeps its size moving. Scrolling up keeps the room it had, so the text being read stays put. The body stays `room` shorter than the window and must scroll.
 fn island(motion: Rc<Motion>) -> HostNode {
     HostNode::new("island", move |args| {
         let mut children = std::mem::take(&mut args.children).into_iter();
@@ -2019,12 +2019,17 @@ fn island(motion: Rc<Motion>) -> HostNode {
                         }
                         shown.set(1.);
                     } else {
-                        width.snap(w);
-                        height.snap(h);
+                        let land = |live: &rune::Live<f32>, to| {
+                            if live.get() != to {
+                                live.snap(to);
+                            }
+                        };
+                        land(&width, w);
+                        land(&height, h);
                         if !scrolled_up {
-                            room.snap(h + gap);
+                            land(&room, h + gap);
                         }
-                        shown.snap(1.);
+                        land(&shown, 1.);
                     }
                     cap_fade.set(1.);
                     body_fade.set(1.);

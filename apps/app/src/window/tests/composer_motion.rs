@@ -31,6 +31,10 @@ fn queued(status: &str) -> Value {
 }
 
 fn working_thread(reduced: bool) -> (Runtime<Window>, String) {
+    working_since(|| START.to_owned(), reduced)
+}
+
+fn working_since(started: impl FnOnce() -> String, reduced: bool) -> (Runtime<Window>, String) {
     let (mut rt, rx) = live_runtime();
     rt.set_system_reduced_motion(reduced);
     let stream = connect(&mut rt, &rx);
@@ -38,7 +42,7 @@ fn working_thread(reduced: bool) -> (Runtime<Window>, String) {
         &mut rt,
         &stream,
         json!({"kind":"snapshot","projection":{
-            "runs":[{"id":"run","ordinal":1,"status":"running","startedAt":START}],
+            "runs":[{"id":"run","ordinal":1,"status":"running","startedAt":started()}],
             "messages":[{"id":"mq","role":"user","text":"Then write the tests"}],
             "visibleTurnItems":[{"item":{"id":"reply","type":"assistant_message","runId":"run",
                 "text":"Scrolling transcript text. ".repeat(400)}}]
@@ -168,6 +172,26 @@ fn every_composer_state_changes_with_the_same_transition() {
         });
         change(&mut rt, "queue emptied", None, reduced, |rt| {
             event(rt, &stream, "run.updated", queued("cancelled"))
+        });
+    }
+}
+
+#[test]
+fn a_timer_gaining_a_digit_lets_the_island_finish_moving() {
+    for shown in [8.2, 8.25, 8.3] {
+        let started = || {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs_f64();
+            format!("2026-01-01T00:00:{:06.3}Z", (now - shown) % 60.)
+        };
+        let (mut rt, stream) = working_since(started, false);
+        change(&mut rt, "asking", Some("island-body"), false, |rt| {
+            event(rt, &stream, "turn-item.updated", approval("waiting"))
+        });
+        change(&mut rt, "approved", Some("working-pill"), false, |rt| {
+            event(rt, &stream, "turn-item.updated", approval("completed"))
         });
     }
 }
