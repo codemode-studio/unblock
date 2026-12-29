@@ -1038,6 +1038,44 @@ function mediaViewer({ id, path, kind, name, revision = 0, width, height }) {
   ]);
 }
 
+/** A video's first picture, `height` tall, that `onPress` plays. `path` is absolute and here. */
+function videoStill(
+  { key, id, path, name, width, minWidth, height, end, badgeSize = 36, onPress },
+  or,
+) {
+  return ui.videoStill({ id: "still-" + id, path, width, minWidth, height, end }, [
+    ui.row(
+      {
+        key,
+        role: "button",
+        label: "Play " + name,
+        focusable: true,
+        onPress,
+        center: true,
+        shrink: false,
+        radius: radius.lg,
+        fill: "surface-1",
+        border: "border-base",
+        borderWidth: 0.5,
+        clip: true,
+      },
+      [
+        ui.row(
+          {
+            w: badgeSize,
+            h: badgeSize,
+            center: true,
+            radius: badgeSize / 2,
+            fill: "surface-floating",
+          },
+          [icon("play", "icon-strong", badgeSize / 2 - 2)],
+        ),
+      ],
+    ),
+    or,
+  ]);
+}
+
 function sectionHeading({ key, title, detail, action: trailing, variant = "default" }) {
   const settings = variant === "settings";
   return ui.row(
@@ -2542,6 +2580,7 @@ module.exports = {
   citedPassage: ui.citedPassage,
   webSurface: ui.webSurface,
   videoSurface: ui.videoSurface,
+  videoStill,
   image: ui.image,
   textField: ui.textField,
   toolbar,

@@ -35,6 +35,8 @@ enum Media {
         player: Option<AudioClipPlayer>,
     },
     Video(Player),
+    /// A video that is only looked at.
+    Still(Player),
     Failed(String),
 }
 
@@ -83,6 +85,13 @@ fn load_video(path: &Path) -> Media {
     video.set_muted(false);
     video.preload();
     Media::Video(video)
+}
+
+fn load_still(path: &Path) -> Media {
+    match load_video(path) {
+        Media::Video(video) => Media::Still(video),
+        media => media,
+    }
 }
 
 fn ready((clip, waveform): Decoded) -> Media {
@@ -247,7 +256,7 @@ fn poll_one(open: &mut Recording, tx: &mut Tx) {
         tx.invalidate_region(open.region.token());
     }
     let mut changing = open.is_playing();
-    if let Media::Video(video) = &open.media {
+    if let Media::Video(video) | Media::Still(video) = &open.media {
         match video.state() {
             PlayerState::Failed(reason) => {
                 open.media = Media::Failed(reason);
@@ -613,6 +622,45 @@ pub fn video() -> HostNode {
     })
 }
 
+/// The first picture of the video at `path`, `height` tall and as wide as its shape asks, between
+/// `minWidth` and `width`. The children are what is drawn over it, which takes the press, and what to show
+/// when it can't be read here.
+pub fn still() -> HostNode {
+    HostNode::new("videoStill", |args| {
+        let [face, fallback]: [El; 2] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected a face and a fallback")?;
+        let width = args.number("width").ok_or("Missing width")? as f32;
+        let height = args.number("height").ok_or("Missing height")? as f32;
+        let min_width = args.number("minWidth").ok_or("Missing minWidth")? as f32;
+        let end = args.flag("end");
+        let draw = move |open: Option<&Recording>, _: &str| {
+            let video = match open.map(|open| &open.media) {
+                Some(Media::Still(video)) => Some(video),
+                _ => None,
+            };
+            let shown = if matches!(open.map(|open| &open.media), Some(Media::Failed(_))) {
+                fallback.clone()
+            } else {
+                let (w, h) = video.and_then(Player::natural_size).unwrap_or((16, 9));
+                let shape = w.max(1) as f32 / h.max(1) as f32;
+                let face = face
+                    .clone()
+                    .w((height * shape).round().clamp(min_width, width))
+                    .h(height);
+                match video {
+                    Some(video) => face.video(video, SurfaceFit::Fill),
+                    None => face,
+                }
+            };
+            let row = rune::row().w_full().child(shown);
+            if end { row.justify_end() } else { row }
+        };
+        Ok(Shown::new(args)?.open(load_still, draw))
+    })
+    .props(|p| matches!(p, "id" | "path" | "revision" | "width" | "minWidth" | "height" | "end"))
+}
+
 /// Lets Space play and pause the last recording opened while its child has the focus.
 pub fn keys() -> HostNode {
     HostNode::new("audioKeys", |args| {
@@ -623,7 +671,11 @@ pub fn keys() -> HostNode {
             if !is_space(event) || !tx.key_on_focused() || tx.key_repeat() {
                 return false;
             }
-            let Some(key) = OPEN.with_borrow(|open| open.last().map(|open| open.key.clone()))
+            let Some(key) = OPEN.with_borrow(|open| {
+                open.iter()
+                    .rfind(|open| !matches!(open.media, Media::Still(_)))
+                    .map(|open| open.key.clone())
+            })
             else {
                 return false;
             };

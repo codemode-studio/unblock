@@ -46,6 +46,7 @@ const {
   virtualRows,
   webSurface,
   wrapAnywhere,
+  videoStill,
 } = require("./view");
 const { approval, pending, question } = require("./request");
 const { controls } = require("./pickers");
@@ -2676,7 +2677,7 @@ function drawRow(entry, first, last, threadId, links) {
             const stored = links.detail?.files?.get(a.id)?.entry;
             const opens = stored && links.previewFile && opensHere(stored, links.here);
             const key = "user-att-file-" + msgKey + "-" + idx;
-            return row(
+            const chip = row(
               {
                 key,
                 ...(opens
@@ -2708,6 +2709,21 @@ function drawRow(entry, first, last, threadId, links) {
                   ? label(sizeLabel, "meta", { color: "text-weaker", shrink: false })
                   : null,
               ],
+            );
+            if (!opens || mediaKind(a.name) !== "video") return chip;
+            return videoStill(
+              {
+                key: key + "-play",
+                id: msgKey + "-" + idx,
+                path: stored.path,
+                name: a.name,
+                width: 320,
+                minWidth: 100,
+                height: 180,
+                end: !fromBot,
+                onPress: () => links.previewFile(stored, key + "-play"),
+              },
+              chip,
             );
           }),
         )
@@ -4081,7 +4097,7 @@ function attachmentTile(file, index, { remove, here, previewFile }) {
     label(name, "meta", { w: "full", truncate: true, textAlign: "center" }),
   ]);
   const key = "attachment-preview-" + index;
-  const face = row(
+  const plain = row(
     {
       key,
       ...(opens
@@ -4118,6 +4134,23 @@ function attachmentTile(file, index, { remove, here, previewFile }) {
         : named,
     ],
   );
+  const face =
+    opens && mediaKind(name) === "video"
+      ? videoStill(
+          {
+            key: key + "-play",
+            id: file.id,
+            path,
+            name,
+            width: thumbnail,
+            minWidth: thumbnail,
+            height: thumbnail,
+            badgeSize: 24,
+            onPress: () => previewFile(entry, key + "-play"),
+          },
+          plain,
+        )
+      : plain;
   return box({ key: "attachment-" + index, w: thumbnail, h: thumbnail, shrink: false }, [
     tooltip({ text: name }, [face]),
     box({ pin: { top: 4, right: 4 } }, [
