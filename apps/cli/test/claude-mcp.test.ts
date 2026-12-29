@@ -36,6 +36,22 @@ beforeAll(async () => {
     PATH: `${NodePath.join(FIXTURES, "fake-claude-mcp")}${NodePath.delimiter}${process.env.PATH ?? ""}`,
     CLAUDE_CONFIG_DIR: folder,
   });
+  await kernel.run(
+    Effect.gen(function* () {
+      const client = yield* KernelClient.KernelClient;
+      yield* client["extension.watch"]().pipe(
+        Stream.filter((event) =>
+          event._tag === "Snapshot"
+            ? event.extensions.some(({ id, state }) => id === "agent-claude" && state === "active")
+            : event._tag !== "Removed" &&
+              event.status.id === "agent-claude" &&
+              event.status.state === "active",
+        ),
+        Stream.runHead,
+      );
+      yield* invoke("agent-claude.refresh", {});
+    }),
+  );
 });
 
 afterAll(async () => {
@@ -78,20 +94,6 @@ it(
   async () => {
     const seen = await kernel.run(
       Effect.gen(function* () {
-        const client = yield* KernelClient.KernelClient;
-        yield* client["extension.watch"]().pipe(
-          Stream.filter((event) =>
-            event._tag === "Snapshot"
-              ? event.extensions.some(
-                  ({ id, state }) => id === "agent-claude" && state === "active",
-                )
-              : event._tag !== "Removed" &&
-                event.status.id === "agent-claude" &&
-                event.status.state === "active",
-          ),
-          Stream.runHead,
-        );
-        yield* invoke("agent-claude.refresh", {});
         const first = yield* reply(yield* create, "What can you do?");
         const learned = started();
         const later = yield* create;
