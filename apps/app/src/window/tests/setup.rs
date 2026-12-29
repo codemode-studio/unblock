@@ -280,7 +280,7 @@ fn setup_only_advances_after_saves_and_only_offers_optional_extensions() {
     reply(&mut rt, &complete, json!({"completed":true}));
     workspace_action(&mut rt, "open-setup");
     rt.frame(0.2);
-    setup_click(&mut rt, "setup-back");
+    setup_click(&mut rt, "setup-cancel");
     assert!(rt.find("page-setup").is_none());
     assert!(
         rx.try_iter()

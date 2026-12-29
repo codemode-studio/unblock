@@ -818,35 +818,37 @@ module.exports = function createSetup({
         railDivider: false,
         title: STEP_META[stepId].title,
         titleStyle: "title",
-        hideClose: true,
         flush: true,
-        footerLeft: check
-          ? button({
-              key: "setup-skip",
-              title: "Skip for now",
-              quiet: true,
-              compact: true,
-              disabled: busy(),
-              onPress: () => go("extensions"),
-            })
-          : null,
-        footer: [
-          button({
-            key: "setup-back",
-            title: stepId === "space" ? "Cancel" : "Back",
-            compact: true,
-            disabled: stepId !== "space" && busy(),
-            onPress: back,
-          }),
-          button({
-            key: "setup-continue",
-            title: actionTitle(),
-            compact: true,
-            primary: true,
-            disabled: busy() || !!(stepId === "space" && space && !validName()) || check,
-            onPress: advance,
-          }),
-        ],
+        pending: !!(spaceKey || renameKey || importRunKey || importSyncKey || toggleKey),
+        cancelKey: "setup-cancel",
+        footerLeft:
+          stepId === "space"
+            ? null
+            : [
+                button({
+                  key: "setup-back",
+                  title: "Back",
+                  compact: true,
+                  disabled: busy(),
+                  onPress: back,
+                }),
+                check
+                  ? button({
+                      key: "setup-skip",
+                      title: "Skip for now",
+                      quiet: true,
+                      compact: true,
+                      disabled: busy(),
+                      onPress: () => go("extensions"),
+                    })
+                  : null,
+              ],
+        submit: {
+          key: "setup-continue",
+          title: actionTitle(),
+          disabled: busy() || !!(stepId === "space" && space && !validName()) || check,
+          onPress: advance,
+        },
       },
       [
         col({ grow: 1, minW: 0, px: 14, pb: 18 }, [

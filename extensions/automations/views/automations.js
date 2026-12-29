@@ -1602,7 +1602,9 @@ module.exports = function createPage({
                 ]),
               ])
             : null,
-          opened ? col({ w: "full", gap: 12 }, rows) : afterOpening(),
+          opened
+            ? col({ key: "automation-template-grid", w: "full", gap: 12 }, rows)
+            : afterOpening(),
         ]),
       ],
     );
@@ -1671,17 +1673,18 @@ module.exports = function createPage({
       return screen === "form" && created ? createForm(width) : newPage(width);
     }
     const onePane = width < MIN_LIST_WIDTH + 1 + MIN_DETAIL_WIDTH;
+    const panes = { key: "automations-panes", w: "full", grow: 1, minH: 0 };
     const automation = automations.get(selectedId);
     if (onePane) {
       shownId = selectedId;
       return reading && automation
         ? detail(chrome, automation, true)
-        : row({ w: "full", grow: 1, minH: 0 }, [list(chrome, width), afterOpening()]);
+        : row(panes, [list(chrome, width), afterOpening()]);
     }
     const shown = automations.get(shownId);
     if (shownId === selectedId) detailVersion++;
     const listWidth = Math.max(MIN_LIST_WIDTH, Math.min(LIST_WIDTH, width - 1 - MIN_DETAIL_WIDTH));
-    return row({ w: "full", grow: 1, minH: 0 }, [
+    return row(panes, [
       list(chrome, listWidth),
       divider({ vertical: true }),
       shown
@@ -1766,7 +1769,8 @@ module.exports = function createPage({
               message: removing.error ?? "Its run history goes too. The threads it started stay.",
               cancelKey: "automation-delete-cancel",
               confirmKey: "automation-delete-confirm",
-              disabled: !ctx.connected || !!removing.key,
+              disabled: !!removing.key,
+              confirmDisabled: !ctx.connected,
               focusReturn: "automation-options",
               onCancel: () => {
                 removing = null;

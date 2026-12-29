@@ -15,6 +15,8 @@ const {
   button,
   col,
   confirmDialog,
+  dialog,
+  dialogActions,
   divider,
   dragHandle,
   feedback,
@@ -24,10 +26,8 @@ const {
   label,
   menu,
   menuItem,
-  popover,
   radius,
   row,
-  dialogActions,
   settingsSwitch,
   textarea,
 } = require("./view");
@@ -201,6 +201,7 @@ module.exports = function createBotInspector({
       if (frame.error) {
         error = rpc.reason(frame.error, "Could not update routine.");
       } else {
+        confirmDeleteRoutine = null;
         if (frame.result?.removed) onRefreshBot?.(activeBotId);
       }
       return true;
@@ -241,6 +242,7 @@ module.exports = function createBotInspector({
         radius: radius.lg,
         hover: "surface-hover",
         onPress: () => {
+          error = null;
           identityName = bot.name;
           identityAvatar = {
             color: "blue",
@@ -523,20 +525,26 @@ module.exports = function createBotInspector({
       : null;
 
     const overlay = identityOpen
-      ? popover(
+      ? dialog(
           {
-            key: "bot-identity-popover",
-            anchor: "bot-inspector-identity",
-            side: "bottom",
-            align: "end",
-            width: 284,
-            label: "Edit identity",
+            key: "bot-identity-dialog",
+            focusReturn: "bot-inspector-identity",
+            width: Math.min(400, chrome.width - 40),
+            title: "Edit bot",
+            pending: !!identityKey,
             onDismiss: () => {
               identityOpen = false;
+              error = null;
+            },
+            cancelKey: "bot-identity-cancel",
+            submit: {
+              key: "bot-identity-save",
+              title: "Save",
+              disabled: !connected || !identityName.trim(),
+              onPress: saveIdentity,
             },
           },
           [
-            label("Edit identity", "meta", { color: "text-weak", weight: 500 }),
             picker("bot-identity", identityAvatar, !!identityKey, (next) => {
               identityAvatar = next;
             }),
@@ -550,29 +558,8 @@ module.exports = function createBotInspector({
                 identityName = text;
               },
               onSubmit: saveIdentity,
-              onEscape: () => {
-                identityOpen = false;
-              },
+              error,
             }),
-            dialogActions([
-              button({
-                key: "bot-identity-cancel",
-                title: "Cancel",
-                compact: true,
-                disabled: !!identityKey,
-                onPress: () => {
-                  identityOpen = false;
-                },
-              }),
-              button({
-                key: "bot-identity-save",
-                title: "Save",
-                primary: true,
-                compact: true,
-                disabled: !connected || !!identityKey || !identityName.trim(),
-                onPress: saveIdentity,
-              }),
-            ]),
           ],
         )
       : permissionsOpen
@@ -712,7 +699,7 @@ module.exports = function createBotInspector({
           },
           [
             identity,
-            feedback("bot-inspector-error", error, {
+            feedback("bot-inspector-error", identityOpen || confirmDeleteRoutine ? null : error, {
               dismiss: () => {
                 error = null;
               },
@@ -726,18 +713,19 @@ module.exports = function createBotInspector({
               ? confirmDialog({
                   key: "bot-inspector-routine-delete-dialog",
                   title: "Delete “" + (confirmDeleteRoutine.name || "routine") + "”?",
-                  message: "Its run history goes too.",
+                  message: error ?? "This also deletes its run history.",
                   cancelKey: "bot-inspector-routine-delete-cancel",
                   confirmKey: "bot-inspector-routine-delete-confirm",
                   confirmTitle: "Delete",
                   confirmSymbol: "delete",
-                  disabled: !connected || !!routineActionKey,
+                  disabled: !!routineActionKey,
+                  confirmDisabled: !connected,
                   onCancel: () => {
                     confirmDeleteRoutine = null;
+                    error = null;
                   },
                   onConfirm: () => {
                     const id = confirmDeleteRoutine.id;
-                    confirmDeleteRoutine = null;
                     error = null;
                     routineActionKey = invoke("bots.removeRoutine", {
                       bot: bot.id,

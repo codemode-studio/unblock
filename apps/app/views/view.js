@@ -559,11 +559,12 @@ function button({
   onPress,
 }) {
   const ghost = quiet || danger;
+  const emphasized = primary && !disabled && !ghost;
   const ink = disabled
     ? "text-weaker"
     : danger
       ? "status-danger"
-      : primary
+      : emphasized
         ? "text-on-inverse"
         : quiet
           ? "text-weak"
@@ -580,9 +581,9 @@ function button({
       ...control,
       ...(minW ? { minW } : {}),
       ...(symbol && !showTitle ? { w: size, px: 0 } : { px: compact ? 10 : control.px }),
-      shadow: ghost ? undefined : primary ? "primary" : control.shadow,
+      shadow: ghost ? undefined : emphasized ? "primary" : control.shadow,
       h: size,
-      fill: ghost ? undefined : primary ? "surface-inverse" : "surface-hover",
+      fill: ghost ? undefined : emphasized ? "surface-inverse" : "surface-hover",
       hover: disabled
         ? undefined
         : ghost
@@ -590,7 +591,7 @@ function button({
           : primary
             ? "surface-inverse-hover"
             : "surface-2",
-      press: primary ? "surface-inverse-hover" : "surface-press",
+      press: emphasized ? "surface-inverse-hover" : "surface-press",
     },
     [
       symbol ? icon(symbol, ink) : null,
@@ -1366,6 +1367,7 @@ function dialog(
     title,
     titleStyle = "card",
     subtitle,
+    subtitleKey,
     label: ariaLabel,
     width = 460,
     height,
@@ -1375,6 +1377,12 @@ function dialog(
     focusReturn,
     onDismiss,
     onPrimarySubmit,
+    pending = false,
+    submit,
+    cancelKey = key + "-cancel",
+    cancelTitle = "Cancel",
+    cancelDisabled = false,
+    onCancel = onDismiss,
     closeKey,
     closeDisabled = false,
     hideClose = false,
@@ -1393,7 +1401,30 @@ function dialog(
   children = [],
 ) {
   const items = Array.isArray(children) ? children : children ? [children] : [];
-  const footerItems = Array.isArray(footer) ? footer : footer ? [footer] : [];
+  const primary = submit ? (submit.disabled ? undefined : submit.onPress) : onPrimarySubmit;
+  const footerItems = submit
+    ? [
+        button({
+          key: cancelKey,
+          title: cancelTitle,
+          compact: true,
+          disabled: pending || cancelDisabled,
+          onPress: onCancel,
+        }),
+        button({
+          key: submit.key ?? key + "-submit",
+          title: submit.title,
+          compact: true,
+          primary: true,
+          disabled: pending || !primary,
+          onPress: primary,
+        }),
+      ]
+    : Array.isArray(footer)
+      ? footer
+      : footer
+        ? [footer]
+        : [];
   const hasFooter = footerItems.length > 0 || !!footerLeft;
   const overlays = Array.isArray(overlay) ? overlay : overlay ? [overlay] : [];
 
@@ -1405,7 +1436,7 @@ function dialog(
           title: "Close",
           symbol: "close",
           color: "icon-weak",
-          onPress: closeDisabled ? undefined : onDismiss,
+          onPress: pending || closeDisabled ? undefined : onDismiss,
         })
       : null;
 
@@ -1440,7 +1471,7 @@ function dialog(
                   title
                     ? label(title, titleStyle, { truncate: !subtitle, wrap: !!subtitle })
                     : null,
-                  subtitle ? label(subtitle, "control", { color: "text-weak", wrap: true }) : null,
+                  subtitle ? label(subtitle, "prose", { key: subtitleKey, wrap: true }) : null,
                 ])
               : ui.box({ grow: 1 }),
             trailingHeader || closeControl
@@ -1495,6 +1526,7 @@ function dialog(
       ? [
           ui.col(
             {
+              key: "dialog-body",
               w: "full",
               ...(height ? { grow: 1 } : {}),
               minH: 0,
@@ -1545,68 +1577,72 @@ function dialog(
     {
       ...(modalKey ? { key: modalKey } : {}),
       focusReturn,
-      onDismiss,
-      onPrimarySubmit,
+      onDismiss: pending ? undefined : onDismiss,
+      onPrimarySubmit: pending || submit?.keyboard === false ? undefined : primary,
     },
     [content],
   );
 }
 
-function confirmDialog({
-  key,
-  title,
-  message,
-  confirmKey,
-  confirmTitle = "Delete",
-  confirmSymbol = "delete",
-  cancelKey,
-  cancelTitle = "Cancel",
-  danger = true,
-  disabled = false,
-  confirmDisabled = false,
-  focusReturn,
-  onCancel,
-  onConfirm,
-}) {
+function confirmDialog(
+  {
+    key,
+    width = 400,
+    footerLeft,
+    title,
+    message,
+    messageKey,
+    confirmKey = key + "-confirm",
+    confirmTitle = "Delete",
+    danger = true,
+    confirmSymbol = danger ? "delete" : null,
+    cancelKey = key + "-cancel",
+    cancelTitle = "Cancel",
+    disabled = false,
+    confirmDisabled = false,
+    focusReturn,
+    onCancel,
+    onConfirm,
+  },
+  children,
+) {
+  const cancel = button({
+    key: cancelKey,
+    title: cancelTitle,
+    compact: true,
+    disabled,
+    onPress: onCancel,
+  });
   return dialog(
     {
       key,
       modalKey: "confirm-" + key,
       title,
       subtitle: message,
-      width: 400,
+      subtitleKey: messageKey,
+      width,
+      footerLeft,
       hideClose: true,
       focusReturn,
-      onDismiss: disabled ? undefined : onCancel,
+      pending: disabled,
+      onDismiss: onCancel,
       footer: [
-        button({
-          key: cancelKey ?? key + "-cancel",
-          title: cancelTitle,
-          compact: true,
-          disabled,
-          onPress: onCancel,
-        }),
-        confirmSymbol
+        ui.menuRow({ id: cancelKey, autoFocus: true }, [cancel]),
+        onConfirm
           ? iconTextButton({
-              key: confirmKey ?? key + "-confirm",
+              key: confirmKey,
               title: confirmTitle,
               symbol: confirmSymbol,
               danger,
+              primary: !danger,
               compact: true,
               disabled: disabled || confirmDisabled,
               onPress: onConfirm,
             })
-          : button({
-              key: confirmKey ?? key + "-confirm",
-              title: confirmTitle,
-              danger,
-              compact: true,
-              disabled: disabled || confirmDisabled,
-              onPress: onConfirm,
-            }),
+          : null,
       ],
     },
-    [],
+    children,
   );
 }
 

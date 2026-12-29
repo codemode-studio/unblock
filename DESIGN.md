@@ -156,7 +156,7 @@ Measure horizontally from one click target to the next. Ignore rings, shadows an
 
 Use `toolbarActions` for each compact group and `toolbarLayout.groupGap` between groups. Native Markdown and preview headers use `view::toolbar_actions` for the same 4px gap. Keep the title 8px from the actions.
 
-Use `settingsControls` for adjacent controls in a settings row. Keep the row’s leading icon and text outside that group. Pass dialog actions to the shared footer, even inside Settings.
+Use `settingsControls` for adjacent controls in a settings row. Keep the row’s leading icon and text outside that group. Use the shared dialog actions even inside Settings.
 
 Keep the gap when space runs out. Move actions to a second row before they clip. A button’s icon and label, a segmented track and the sidebar’s leading slot each have their own internal spacing.
 
@@ -184,9 +184,11 @@ Keep the gap when space runs out. Move actions to a second row before they clip.
 
 ### Dialogs
 
-- Use `dialog` for confirmations and forms alike. Center it over a scrim on `surface-floating` with one 14/18 medium title (19/25 in Setup), a close button and 20px side padding. Group header actions with Close and line up the close glyph with the right edge of the content.
-- Pass actions through `footerLeft` and `footer`, even with a custom header or a full-width body. Keep the 52px footer below a rule while the body scrolls. Leave space above the rule so the last field’s ring stays visible. The taller header and footer on Components › Pages › Settings dialogs are stale.
-- Align a separate destructive action with the left edge of the fields. Put Cancel and the confirming action on the right, 4px apart. A delete confirmation ends in Cancel and Delete. If two actions have the same outcome, keep one.
+- Center `dialog` over a scrim on `surface-floating`. Use a 14/18 medium title (19/25 in Setup), 13/19 explanations and 20px side padding. Forms have a close button aligned with the content. Group header controls beside it. A large editor can add a navigation rail and a divider below the header.
+- Pass the form’s main action as `submit`. The shared 52px footer keeps Cancel and one primary button on the right, 4px apart, below a rule. Only the body scrolls. Leave room for the last field’s ring. Put Back or a separate destructive action in `footerLeft`. Reserve `footer` for exceptional actions such as closing a finished operation. A source picker that acts on selection needs no footer.
+- Name the action and object when creating or connecting. Use Save for edits, Done or Close for dismissal, and Delete for permanent loss. Distinguish stopping work from closing the window. For a pending write, keep labels and positions stable and disable conflicting actions and dismissal. A disabled primary loses its inverse fill.
+- Use `confirmDialog` for decisions, including those opened from a menu or the command palette. State the consequence, focus Cancel and omit the redundant close icon. Use a red ghost action for destructive decisions and a primary action for positive ones. Never bind implicit submission to a confirmation. Keep inline editing controls compact when the surrounding content is needed to review a change.
+- Cmd/Ctrl+Enter submits an enabled form. Keep plain Enter local to the field and preserve newlines in editors. Require a deliberate click for pairing links opened from outside the app.
 
 ### Settings
 

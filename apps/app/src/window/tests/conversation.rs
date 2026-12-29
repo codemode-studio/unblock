@@ -4505,9 +4505,12 @@ fn a_turn_shows_its_changes_and_edit_from_here_confirms_before_rewinding() {
         "opening the dialog must not roll back"
     );
     assert!(element(&rt, "rollback-files").focusable);
+    assert_eq!(focused(&rt).as_deref(), Some("rollback-cancel"));
+    let [left, _, width, _] = rect(&rt, "rollback-files");
+    assert!(left + width < rect(&rt, "rollback-cancel")[0]);
     assert!(shows(
         &rt,
-        "Rewinds the conversation to before this message, removing 1 turn. Your prompt returns to the composer. Revert files too also undoes every file change made since."
+        "Rewinds the conversation to before this message, removing 1 turn. Your prompt returns to the composer. Rewinding files also undoes all file changes since that message."
     ));
 
     rt.click("rollback-keep-files");
@@ -5445,6 +5448,10 @@ fn an_extension_change_stays_under_the_run_that_made_it_until_the_user_decides()
     }
 
     rt.click("change-aaa-undo");
+    rt.frame(0.2);
+    assert!(rx.try_recv().is_err(), "Undo must wait for confirmation");
+    assert_eq!(focused(&rt).as_deref(), Some("extension-undo-cancel"));
+    rt.click("extension-undo-confirm");
     let undo = rx.try_recv().unwrap();
     assert_eq!(
         undo["params"],
@@ -5460,7 +5467,8 @@ fn an_extension_change_stays_under_the_run_that_made_it_until_the_user_decides()
     );
     rt.frame(0.3);
     assert!(shows(&rt, "A later change edits the same lines."));
-
+    rt.click("extension-undo-cancel");
+    rt.frame(0.2);
     rt.click("change-aaa-keep");
     let keep = rx.try_recv().unwrap();
     assert_eq!(keep["params"]["id"], "extensions.keep");

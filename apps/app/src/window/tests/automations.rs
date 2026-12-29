@@ -86,6 +86,18 @@ fn open_with(
     automations: Value,
     kinds: Value,
 ) -> String {
+    let (stream, triggers) = enter(rt, rx);
+    reply(rt, &triggers, kinds);
+    deliver(
+        rt,
+        &stream,
+        json!({"_tag": "Snapshot", "documents": automations}),
+    );
+    settle(rt);
+    stream
+}
+
+fn enter(rt: &mut Runtime<Window>, rx: &Receiver<Value>) -> (String, Value) {
     click(rt, "Automations");
     let calls: Vec<_> = rx.try_iter().collect();
     let asked = |id: &str| {
@@ -95,16 +107,9 @@ fn open_with(
             .unwrap_or_else(|| panic!("expected {id}"))
             .clone()
     };
-    reply(rt, &asked("automations.triggers"), kinds);
     reply(rt, &asked("bots.list"), json!({"bots": []}));
     let stream = asked("automations.all")["id"].as_str().unwrap().to_owned();
-    deliver(
-        rt,
-        &stream,
-        json!({"_tag": "Snapshot", "documents": automations}),
-    );
-    settle(rt);
-    stream
+    (stream, asked("automations.triggers"))
 }
 
 /// Answers the models the page asks for once it has opened.
@@ -174,7 +179,19 @@ fn saving_leaves_triggers_nobody_edited_exactly_as_they_were() {
 #[test]
 fn a_tab_with_no_tasks_is_where_the_first_is_made() {
     let (mut rt, rx) = live_header();
-    let stream = open(&mut rt, &rx, json!([]));
+    let (stream, triggers) = enter(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"_tag": "Snapshot", "documents": []}),
+    );
+    settle(&mut rt);
+    let card = element(&rt, "automation-scratch").path;
+    assert!(rt.find("automation-categories").is_none());
+    reply(&mut rt, &triggers, kinds());
+    settle(&mut rt);
+    assert!(rt.find("automation-categories").is_some());
+    assert_eq!(element(&rt, "automation-scratch").path, card);
     let scratch = rect(&rt, "automation-scratch");
     answer_providers(&mut rt, &rx);
     assert!(rt.find("automation-describe-create").is_some());
@@ -328,6 +345,7 @@ fn scheduling_checks_online_destinations_and_tracks_the_owner_separately_from_th
     reply(&mut rt, asked("automations.runs"), json!({"runs":[failed]}));
     assert!(shows(&rt, "Scheduled here"));
     assert!(shows(&rt, "Failed · Notebook"));
+    let run_row = element(&rt, "automation-run-r").path;
     click(&mut rt, "automation-move");
     let check = call(&rx, "automations.scheduling");
     assert_eq!(
@@ -352,6 +370,7 @@ fn scheduling_checks_online_destinations_and_tracks_the_owner_separately_from_th
     task["machine"] = "laptop".into();
     deliver(&mut rt, &stream, json!({"_tag":"Put","document":task}));
     reply(&mut rt, &moved, json!({"automation":task}));
+    assert_eq!(element(&rt, "automation-run-r").path, run_row);
     let refresh = call(&rx, "automations.scheduling");
     reply(
         &mut rt,
@@ -418,12 +437,14 @@ fn an_unsaved_change_outlives_a_lost_connection_and_a_refused_switch_goes_back()
         &rx,
         json!([automation("automation-a", "Watch", json!({}))]),
     );
+    let task = element(&rt, "automation-thread").path;
     click(&mut rt, "automation-switch-automation-a");
     assert!(shows(&rt, "Off"));
     let toggled = call(&rx, "automations.setEnabled");
     refuse(&mut rt, &toggled, "Turning off Watch needs that level.");
     assert!(!shows(&rt, "Off"));
     assert!(shows(&rt, "Turning off Watch needs that level."));
+    assert_eq!(element(&rt, "automation-thread").path, task);
 
     click(&mut rt, "automation-thread");
     click(&mut rt, "automation-thread-menu-continue");

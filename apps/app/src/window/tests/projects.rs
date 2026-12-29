@@ -544,7 +544,7 @@ fn add_project_ignores_stale_browse_replies_and_handles_new_project_and_git_url(
     );
     rt.frame(0.1);
     let _wait_clone = rx.try_recv().expect("wait threads.clone");
-    rt.click("add-project-cancel");
+    rt.click("add-project-stop");
     rt.frame(0.1);
     let cancel_rpc = rx.try_recv().expect("threads.cloneCancel RPC");
     assert_eq!(
@@ -558,6 +558,23 @@ fn add_project_ignores_stale_browse_replies_and_handles_new_project_and_git_url(
     );
     rt.frame(0.1);
     assert!(rt.find("add-project-dialog").is_some());
+
+    rt.click("add-project-submit");
+    rt.frame(0.1);
+    let cloning = rx.try_recv().expect("threads.clone after stopping");
+    assert_eq!(cloning["params"]["id"], "threads.clone");
+    rt.click("add-project-dismiss");
+    rt.frame(0.1);
+    assert!(rt.find("add-project-dialog").is_none());
+    reply(
+        &mut rt,
+        &cloning,
+        json!({"clone": {"path":"/home/donnes/monodrive", "state":"done"}}),
+    );
+    assert!(
+        rx.try_recv().is_err(),
+        "closing while cloning must neither stop the clone nor add the project on a late reply"
+    );
 }
 
 #[test]
@@ -598,8 +615,8 @@ fn add_project_disconnect_discards_inflight_answers_and_fits_small_viewport() {
     assert!(dialog[0] >= 0. && dialog[0] + dialog[2] <= 820.);
     assert!(dialog[1] >= 0. && dialog[1] + dialog[3] <= 480.);
     assert!(
-        submit[1] + submit[3] <= dialog[1] + 48.,
-        "Add should sit next to the path"
+        submit[1] >= dialog[1] + dialog[3] - 52. && submit[1] + submit[3] <= dialog[1] + dialog[3],
+        "Add should stay in the footer as folders scroll"
     );
     assert!(rt.find("add-project-open-files").is_some());
 

@@ -354,33 +354,23 @@ function dialogs() {
       ]),
     ]),
     code(
-      'ui.dialog({ key: "link-item", title: "Link item", onDismiss, footer: [cancel, submit] }, [body])',
+      'ui.dialog({ key: "link-item", title: "Link item", onDismiss, submit: { title: "Link item", onPress: link } }, [body])',
     ),
     dialogKind === "form"
       ? ui.dialog(
           {
             key: "example-form-dialog",
             title: "Link item",
-            subtitle: "Paste a URL or reference from any connected tracker.",
             width: 440,
             focusReturn: "open-form-dialog",
             onDismiss: close,
-            footer: [
-              ui.button({
-                key: "example-dialog-cancel",
-                title: "Cancel",
-                compact: true,
-                onPress: close,
-              }),
-              ui.button({
-                key: "example-dialog-submit",
-                title: "Link",
-                compact: true,
-                primary: true,
-                disabled: !dialogDraft.trim(),
-                onPress: close,
-              }),
-            ],
+            cancelKey: "example-dialog-cancel",
+            submit: {
+              key: "example-dialog-submit",
+              title: "Link item",
+              disabled: !dialogDraft.trim(),
+              onPress: close,
+            },
           },
           [
             ui.input({

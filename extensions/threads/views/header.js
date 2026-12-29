@@ -11,7 +11,7 @@ const {
   label,
   menu,
   menuLayout,
-  menuRow,
+  confirmDialog,
   menuDivider,
   menuItem,
   menuItems,
@@ -639,66 +639,35 @@ function confirmDelete(thread, invoke, deletion, busy, dismiss, ctrl) {
     thread.move?.state === "departed"
       ? "Delete the local copy of “" + thread.title + "”?"
       : "Delete “" + thread.title + "”?";
-  return sharedPopover(
-    {
-      key: "delete-confirm",
-      role: "alertdialog",
-      label: title,
-      width: 300,
-    },
-    [
-      col({ w: "full", gap: 6 }, [
-        label(title, "control", {
-          color: "text-strong",
-          weight: 500,
-          wrap: true,
-        }),
-        label(
-          warning ??
-            "This permanently deletes the thread, " +
-              (deletion?.sideChats === 1
-                ? "its side chat, "
-                : deletion?.sideChats
-                  ? "its " + deletion.sideChats + " side chats, "
-                  : "") +
-              "its subagents and unshared Unblock worktrees.",
-          "meta",
-          {
-            key: warning ? "delete-warning" : "delete-description",
-            wrap: true,
-            enter: "none",
-            exit: "none",
-          },
-        ),
-      ]),
-      dialogActions([
-        menuRow({ id: "delete-cancel", autoFocus: true }, [
-          button({
-            key: "delete-cancel",
-            title: blocked ? "Close" : "Cancel",
-            compact: true,
-            disabled: busy,
-            onPress: dismiss,
-          }),
-        ]),
-        blocked
-          ? null
-          : button({
-              key: discardWorktree ? "delete-anyway" : "delete-confirmed",
-              title: discardWorktree ? "Delete anyway" : "Delete",
-              compact: true,
-              danger: true,
-              disabled: busy || checking || (!!invoke && !deletion?.allowed && !discardWorktree),
-              onPress: () => {
-                if (ctrl.open !== "delete") return;
-                if (invoke) return invoke("threads.delete", { discardWorktree });
-                patch(thread.threadId, { deleted: true });
-                ctrl.close();
-              },
-            }),
-      ]),
-    ],
-  );
+  return confirmDialog({
+    key: "delete-confirm",
+    title,
+    messageKey: warning ? "delete-warning" : "delete-description",
+    message:
+      warning ??
+      "This permanently deletes the thread, " +
+        (deletion?.sideChats === 1
+          ? "its side chat, "
+          : deletion?.sideChats
+            ? "its " + deletion.sideChats + " side chats, "
+            : "") +
+        "its subagents and unshared Unblock worktrees.",
+    focusReturn: ctrl.focusReturn ?? "thread-options",
+    cancelKey: "delete-cancel",
+    cancelTitle: blocked || busy ? "Close" : "Cancel",
+    confirmKey: discardWorktree ? "delete-anyway" : "delete-confirmed",
+    confirmTitle: discardWorktree ? "Delete anyway" : "Delete",
+    confirmDisabled: busy || checking || (!!invoke && !deletion?.allowed && !discardWorktree),
+    onCancel: dismiss,
+    onConfirm: blocked
+      ? undefined
+      : () => {
+          if (ctrl.open !== "delete") return;
+          if (invoke) return invoke("threads.delete", { discardWorktree });
+          patch(thread.threadId, { deleted: true });
+          ctrl.close();
+        },
+  });
 }
 
 function handoff(thread, project, machines, ctrl) {
@@ -754,7 +723,8 @@ function handoff(thread, project, machines, ctrl) {
         button({
           key: "handoff-move",
           compact: true,
-          title: chosen ? "Move to " + chosen.name : "Move thread",
+          title: "Move thread",
+          disabled: !chosen,
           primary: true,
           onPress: chosen
             ? actWith(ctrl.close, () =>
@@ -1006,12 +976,7 @@ module.exports = function header(
           [submenu(thread, projects, now, invoke, autoSettle, ctrl)],
         )
       : null,
-    open === "delete"
-      ? optionsPopover(
-          confirmDelete(thread, invoke, deletion, busy, dismissDelete, ctrl),
-          dismissDelete,
-        )
-      : null,
+    open === "delete" ? confirmDelete(thread, invoke, deletion, busy, dismissDelete, ctrl) : null,
     open === "handoff" ? optionsPopover(handoff(thread, project, machines, ctrl)) : null,
     open === "details" && (machine || details)
       ? anchored(
@@ -1130,6 +1095,7 @@ module.exports.contextMenu = function contextMenu(
       if (kind === "handoff") target = null;
     },
     close: closeCtx,
+    focusReturn: threadId,
     onRename() {
       patch(threadId, { renameThread: true });
     },
@@ -1170,7 +1136,7 @@ module.exports.contextMenu = function contextMenu(
         )
       : null,
     ctx.open === "delete"
-      ? popover(confirmDelete(thread, invoke, deletion, busy, dismissDelete, ctrl), dismissDelete)
+      ? confirmDelete(thread, invoke, deletion, busy, dismissDelete, ctrl)
       : null,
     ctx.open === "handoff" ? popover(handoff(thread, project, machines, ctrl)) : null,
   ]);

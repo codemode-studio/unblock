@@ -681,6 +681,10 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       return true;
     }
     if (frame.error) {
+      if (removing && (action === "unlink" || action === "forget")) {
+        removing.error = errors[action];
+        return true;
+      }
       if (action === "placement") {
         error = { message: "Couldn’t change where Auto starts threads." };
         return true;
@@ -1156,11 +1160,12 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         focusReturn: form.anchor,
         closeKey: "machine-close",
         onDismiss: close,
-        trailingHeader:
+        pending: !!pending,
+        footerLeft:
           valid && invitation.invitationId
             ? button({
                 key: "machines-revoke",
-                title: "Revoke",
+                title: "Revoke link",
                 compact: true,
                 danger: true,
                 disabled: busy,
@@ -1603,16 +1608,15 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         {
           ...base,
           title,
-          footer: [
-            button({
-              key: ssh ? "machines-ssh-start" : "machines-connect",
-              title: ssh ? "Set up" : "Connect",
-              primary: true,
-              compact: true,
-              disabled: busy || !ready,
-              onPress: submit,
-            }),
-          ],
+          pending: running,
+          cancelKey: "machines-setup-cancel",
+          submit: {
+            key: ssh ? "machines-ssh-start" : "machines-connect",
+            title: ssh ? "Set up SSH" : "Connect machine",
+            keyboard: !form.linkFromOutside,
+            disabled: busy || !ready,
+            onPress: submit,
+          },
         },
         [
           form.name
@@ -1696,42 +1700,36 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         ...base,
         title,
         leadingHeader: form.done ? icon("passed", "status-success", 14) : undefined,
-        footer: [
-          form.done
+        cancelKey: "machines-ssh-cancel",
+        submit:
+          !provider && !running && !form.done && !final
+            ? {
+                key: "machines-ssh-start",
+                title: "Try again",
+                disabled: busy,
+                onPress: submit,
+              }
+            : undefined,
+        footer:
+          provider && !running && !form.done
             ? button({
-                key: "machines-ssh-done",
-                title: "Done",
-                primary: true,
+                key: "machines-cloud-back",
+                title: "Back to " + provider.title,
                 compact: true,
-                onPress: dismiss,
+                onPress: () => {
+                  form.startedAt = null;
+                  form.connecting = null;
+                  refreshResources(form);
+                },
               })
-            : provider && !running
+            : running || final || form.done
               ? button({
-                  key: "machines-cloud-back",
-                  title: "Back to " + provider.title,
+                  key: form.done ? "machines-ssh-done" : "machines-ssh-close",
+                  title: form.done ? "Done" : "Close",
                   compact: true,
-                  onPress: () => {
-                    form.startedAt = null;
-                    form.connecting = null;
-                    refreshResources(form);
-                  },
+                  onPress: dismiss,
                 })
-              : running || final
-                ? button({
-                    key: "machines-ssh-close",
-                    title: "Close",
-                    compact: true,
-                    onPress: dismiss,
-                  })
-                : button({
-                    key: "machines-ssh-start",
-                    title: "Try again",
-                    primary: true,
-                    compact: true,
-                    disabled: busy,
-                    onPress: submit,
-                  }),
-        ],
+              : undefined,
       },
       [steps],
     );
@@ -1777,22 +1775,25 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     return confirmDialog({
       key: "machine-removal",
       title: (link ? "Unlink " : "Forget ") + item.data.name + "?",
-      message: item.back
-        ? "This ends calls in progress and removes the link in both directions."
-        : link
-          ? "This ends calls in progress and removes the link."
-          : "This ends the device’s connections. Pair it again to restore access.",
+      message:
+        removing.error ??
+        (item.back
+          ? "This ends calls in progress and removes the link in both directions."
+          : link
+            ? "This ends calls in progress and removes the link."
+            : "This ends the device’s connections. Pair it again to restore access."),
       confirmKey: "machine-confirm",
       confirmTitle: removalOf(item),
       confirmSymbol: null,
       cancelKey: "machine-cancel",
-      disabled: !!pending || !ctx.connected,
+      disabled: !!pending,
+      confirmDisabled: !ctx.connected,
       focusReturn: anchor,
       onCancel: () => {
         removing = null;
       },
       onConfirm: () => {
-        removing = null;
+        removing.error = null;
         if (link) {
           run("unlink", { name: item.link });
           if (item.back && pending) pending.forget = item.back.data.id;
@@ -1867,6 +1868,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
             button({
               key: "machine-narrow",
               title: "Reduce access",
+              compact: true,
               disabled: busy,
               onPress: () => run("narrow", { device: data.id, level: panel.level }),
             }),
@@ -1877,6 +1879,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
             button({
               key: "machine-remove",
               title: remove,
+              compact: true,
               danger: true,
               disabled: busy,
               onPress: () => askToRemove(item, panel.anchor),

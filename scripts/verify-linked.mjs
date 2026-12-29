@@ -406,6 +406,7 @@ await there.verify(async () => {
           await tap("add-project");
           await tap(offer);
           await tap("add-project-offer-forget");
+          await tap("add-project-forget-confirm");
           await gone(offer);
           await shot("8h-forgotten");
           await input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });

@@ -2935,30 +2935,32 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
           addModal = null;
         },
         scrollY: true,
-        footer:
+        pending: !!saving,
+        cancelKey: "add-identity-cancel",
+        footerLeft:
           addModal.step === "identity"
-            ? [
-                button({
-                  key: "add-identity-cancel",
-                  title: "Back",
-                  compact: true,
-                  onPress: () => {
-                    addModal = { step: "pick" };
-                  },
-                }),
-                button({
-                  key: "add-identity-save",
-                  title: "Add provider",
-                  compact: true,
-                  primary: true,
-                  disabled: offline() || !!saving,
-                  onPress: () =>
-                    saveIdentityDraft(addModal.draft, () => {
-                      addModal = null;
-                    }),
-                }),
-              ]
-            : undefined,
+            ? button({
+                key: "add-identity-back",
+                title: "Back",
+                compact: true,
+                disabled: !!saving,
+                onPress: () => {
+                  addModal = { step: "pick" };
+                },
+              })
+            : null,
+        submit:
+          addModal.step === "identity"
+            ? {
+                key: "add-identity-save",
+                title: "Add provider",
+                disabled: offline(),
+                onPress: () =>
+                  saveIdentityDraft(addModal.draft, () => {
+                    addModal = null;
+                  }),
+              }
+            : null,
       },
       [
         addModal.step === "identity"
@@ -3390,7 +3392,8 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
             confirmKey: "provider-logout-confirm",
             confirmTitle: "Sign out",
             confirmSymbol: null,
-            disabled: offline() || !!activeAuthCall(p.id),
+            disabled: !!activeAuthCall(p.id),
+            confirmDisabled: offline(),
             focusReturn: "provider-sign-out",
             onCancel: () => {
               confirmLogoutFor = null;

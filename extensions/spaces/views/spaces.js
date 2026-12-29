@@ -3,6 +3,7 @@ const {
   col,
   confirmDialog,
   copyText,
+  dialog,
   feedback,
   icon,
   iconButton,
@@ -94,9 +95,12 @@ module.exports = function spaces({ ctx, invoke, open }) {
     write = null;
     if (removing) {
       const { id } = removing.space;
-      removing = null;
-      if (frame.result?.removed) entries = entries.filter((s) => s.id !== id);
-      else error = rpc.reason(frame.error, "Couldn’t remove the space. Refresh to check it.");
+      if (frame.result?.removed) {
+        removing = null;
+        entries = entries.filter((s) => s.id !== id);
+      } else {
+        error = rpc.reason(frame.error, "Couldn’t delete the space. Refresh to check it.");
+      }
       refresh();
       return true;
     }
@@ -156,14 +160,16 @@ module.exports = function spaces({ ctx, invoke, open }) {
     const { space, anchor } = removing;
     return confirmDialog({
       key: "space-removal",
-      title: "Remove " + space.name + "?",
+      title: "Delete “" + space.name + "”?",
       message:
+        error ??
         "This permanently deletes the space’s folder on this machine, including its threads, settings, secrets and extensions. This can’t be undone.",
-      confirmTitle: "Remove space",
-      disabled: !!write || !ctx.connected,
+      confirmTitle: "Delete space",
+      disabled: !!write,
+      confirmDisabled: !ctx.connected || !!error,
       focusReturn: anchor,
       onCancel: () => {
-        removing = null;
+        removing = error = null;
       },
       onConfirm: remove,
     });
@@ -171,6 +177,45 @@ module.exports = function spaces({ ctx, invoke, open }) {
 
   function form() {
     const target = editor;
+    const cancel = () => {
+      editor = error = null;
+    };
+    const field = input({
+      id: "space-name",
+      name: "Space name",
+      placeholder: "Space name",
+      w: target.space ? 240 : "full",
+      minW: 0,
+      shrink: true,
+      value: target.name,
+      valueVersion: version,
+      keepText: true,
+      transient: true,
+      autoFocus: true,
+      onChange: ({ text }) => {
+        target.name = text;
+      },
+      onSubmit: save,
+    });
+    if (!target.space) {
+      return dialog(
+        {
+          key: "space-editor",
+          title: "New space",
+          focusReturn: "space-create",
+          pending: !!write,
+          onDismiss: cancel,
+          cancelKey: "space-cancel",
+          submit: {
+            key: "space-save",
+            title: "Create space",
+            disabled: !valid(),
+            onPress: save,
+          },
+        },
+        [field, error ? feedback("space-error", error) : null],
+      );
+    }
     return row(
       {
         key: "space-editor",
@@ -182,36 +227,18 @@ module.exports = function spaces({ ctx, invoke, open }) {
         shrink: false,
       },
       [
-        target.space ? spaceTile(target.space, 20) : null,
-        input({
-          id: "space-name",
-          name: "Space name",
-          placeholder: "Space name",
-          w: 240,
-          minW: 0,
-          shrink: true,
-          value: target.name,
-          valueVersion: version,
-          keepText: true,
-          transient: true,
-          autoFocus: true,
-          onChange: ({ text }) => {
-            target.name = text;
-          },
-          onSubmit: save,
-        }),
+        spaceTile(target.space, 20),
+        field,
         toolbarActions([
           button({
             key: "space-cancel",
             title: "Cancel",
             disabled: !!write,
-            onPress: () => {
-              editor = error = null;
-            },
+            onPress: cancel,
           }),
           button({
             key: "space-save",
-            title: target.space ? "Save" : "Create space",
+            title: "Save",
             primary: true,
             disabled: !valid(),
             onPress: save,
@@ -242,6 +269,7 @@ module.exports = function spaces({ ctx, invoke, open }) {
   }
 
   function body() {
+    const creating = editor && !editor.space;
     const projects = [...ctx.projects.values()].filter((p) => p.workspaceRoot);
     return [
       row({ h: 42, w: "full", align: "center", shrink: false }, [
@@ -259,14 +287,14 @@ module.exports = function spaces({ ctx, invoke, open }) {
               : undefined,
         }),
       ]),
-      error
+      error && !creating && !removing
         ? feedback("space-error", error, {
             dismiss: () => {
               error = null;
             },
           })
         : null,
-      editor && !editor.space ? form() : null,
+      creating ? form() : null,
       ...switcher().spaces.map((s, i) =>
         editor?.space && editor.space.id === s.id
           ? form()
@@ -315,8 +343,9 @@ module.exports = function spaces({ ctx, invoke, open }) {
                 s.id !== "default" && !s.current && !s.running
                   ? iconButton({
                       key: "space-remove-" + s.id,
-                      title: "Remove space",
+                      title: "Delete space",
                       symbol: "delete",
+                      color: "status-danger",
                       onPress:
                         ctx.connected && !editor && !write
                           ? () => {

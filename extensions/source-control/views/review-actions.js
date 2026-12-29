@@ -1,5 +1,6 @@
 const {
   anchored,
+  confirmDialog,
   copyText,
   iconButton,
   keymap,
@@ -126,6 +127,22 @@ module.exports = (input, state, issue) => {
       );
   const merged = !issue && request.state === "merged";
   const canRevert = merged && typeof input.review.revert === "function";
+  if (state.reverting && canRevert) {
+    return {
+      trigger,
+      overlay: confirmDialog({
+        key: "pr-revert-dialog",
+        title: "Revert #" + request.number + "?",
+        message: "Creates a pull request that reverses the merged changes.",
+        confirmKey: "pr-revert-confirm",
+        confirmTitle: "Create revert PR",
+        danger: false,
+        focusReturn: anchor,
+        onCancel: dismiss,
+        onConfirm: openRevert,
+      }),
+    };
+  }
   const overlay = anchored(
     {
       anchor,
@@ -208,11 +225,9 @@ module.exports = (input, state, issue) => {
             : menuItem({
                 key: "pr-revert",
                 symbol: "revert",
-                title: state.reverting ? "Confirm revert" : "Revert changes",
-                danger: state.reverting,
+                title: "Revert changes",
                 onPress: () => {
-                  if (state.reverting) openRevert();
-                  else state.reverting = true;
+                  state.reverting = true;
                 },
               }),
       ]),

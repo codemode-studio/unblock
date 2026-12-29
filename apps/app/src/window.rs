@@ -1251,6 +1251,10 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
             "extensions.js",
             extension_view!("extensions/views/extensions.js"),
         )
+        .with(
+            "change-card.js",
+            extension_view!("extensions/views/change-card.js"),
+        )
         .with("code.js", extension_view!("extensions/views/code.js"))
         .with("machines.js", extension_view!("machines/views/machines.js"))
         .with("sync.js", extension_view!("sync/views/sync.js"))
@@ -9781,7 +9785,7 @@ diff --git a/unresolved "b/\377"
             x - cancel - cancel_width
         );
         assert!(
-            (left + width - x - w - 12.).abs() < 0.1,
+            (left + width - x - w - 20.).abs() < 0.1,
             "action not right aligned"
         );
     }
@@ -9826,7 +9830,7 @@ diff --git a/unresolved "b/\377"
         assert!(description.text.unwrap().contains("permanently") && !description.text_cut);
         assert_eq!(
             description.text_color,
-            rune::color::hex(&Theme::fixture().colors["text-weaker"])
+            rune::color::hex(&Theme::fixture().colors["text-weak"])
         );
         assert!(rt.find("delete-checking").is_none());
         compact_delete_actions(&rt, "delete-confirmed");
@@ -9856,7 +9860,7 @@ diff --git a/unresolved "b/\377"
             assert_eq!(warning.text.as_deref(), Some(message));
             assert_eq!(
                 warning.text_color,
-                rune::color::hex(&Theme::fixture().colors["text-weaker"])
+                rune::color::hex(&Theme::fixture().colors["text-weak"])
             );
             assert!(
                 rt.find("delete-description").is_none()
@@ -9934,7 +9938,7 @@ diff --git a/unresolved "b/\377"
             assert!(!warning.text_cut);
             assert_eq!(
                 warning.text_color,
-                rune::color::hex(&Theme::fixture().colors["text-weaker"])
+                rune::color::hex(&Theme::fixture().colors["text-weak"])
             );
             let action = element(rt, "delete-anyway");
             assert_eq!(action.label.as_deref(), Some("Delete anyway"));
@@ -10073,9 +10077,9 @@ diff --git a/unresolved "b/\377"
         header_action(&mut rt, "options-delete");
         let cancelled = delete_check(&mut rt, &rx);
         assert!(!element(&rt, "delete-anyway").focusable);
-        rt.click("composer-t");
+        rt.click("t");
         rt.frame(0.2);
-        assert!(rt.find("thread-options-menu").is_none());
+        assert!(rt.find("thread-options-menu").is_none() && rt.find("delete-confirm").is_none());
         header_action(&mut rt, "options-delete");
         let stale = delete_check(&mut rt, &rx);
         reply(&mut rt, &cancelled, dirty_checkout());

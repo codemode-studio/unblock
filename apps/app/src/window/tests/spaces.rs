@@ -36,6 +36,7 @@ fn spaces_preserve_edits_and_keep_the_current_window_on_the_original_thread() {
     assert!(rt.find("space-start-1").is_some());
     rt.click("space-create");
     rt.frame(0.2);
+    assert_eq!(element(&rt, "space-editor").role, "dialog");
     assert!(rt.find("space-id").is_none());
     assert!(rt.find("space-description").is_none());
     assert!(!mentions(&rt, "ID"));
@@ -183,7 +184,8 @@ fn spaces_rename_by_name_only_and_remove_only_stopped_secondary_spaces_after_con
     assert_eq!(refused["params"]["input"], json!({"id":"lab"}));
     fail_page_rpc(&mut rt, &refused, "Space \"lab\" has a running kernel.");
     rt.frame(0.2);
-    assert!(rt.find("space-removal").is_none());
+    assert!(rt.find("space-removal").is_some());
+    assert!(!element(&rt, "space-removal-confirm").focusable);
     assert!(shows(&rt, "Space \"lab\" has a running kernel."));
     let recheck = next_page_rpc(&rx, "spaces.list");
     reply(
@@ -197,6 +199,8 @@ fn spaces_rename_by_name_only_and_remove_only_stopped_secondary_spaces_after_con
         ]}),
     );
     assert!(shows(&rt, "Space \"lab\" has a running kernel."));
+    rt.click("space-removal-cancel");
+    rt.frame(0.2);
     assert!(shows(&rt, "Lab two"));
 
     rt.click("space-remove-old");

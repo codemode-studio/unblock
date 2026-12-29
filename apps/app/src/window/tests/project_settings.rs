@@ -222,7 +222,7 @@ fn removing_a_project_with_threads_names_what_is_lost_before_deleting_them() {
     let check = next_page_rpc(&rx, "projects.checkRemove");
     assert_eq!(check["params"]["input"], json!({"projectId":"p"}));
     reply(&mut rt, &check, json!({"losses":[]}));
-    assert_eq!(element(&rt, confirm).label.as_deref(), Some("Delete project and threads"));
+    assert_eq!(element(&rt, confirm).label.as_deref(), Some("Delete project"));
     setup_click(&mut rt, confirm);
     let remove = next_page_rpc(&rx, "projects.remove");
     assert_eq!(remove["params"]["input"], json!({"projectId":"p","deleteThreads":true}));
@@ -289,6 +289,11 @@ fn project_settings_preserve_script_options_and_hide_commands_outside_the_editor
     project_saved(&mut rt, &rx, update, &mut project);
     setup_click(&mut rt, "project-script-edit-0");
     setup_click(&mut rt, "project-script-delete");
+    assert!(rx.try_recv().is_err(), "deleting a script waits for confirmation");
+    setup_click(&mut rt, "project-script-removal-cancel");
+    assert!(rt.find("project-script-dialog").is_some());
+    setup_click(&mut rt, "project-script-delete");
+    setup_click(&mut rt, "project-script-removal-confirm");
     assert_eq!(
         next_page_rpc(&rx, "projects.update")["params"]["input"],
         json!({"projectId":"p","scripts":[]})

@@ -3179,6 +3179,7 @@ function renderBots(chrome) {
                       disabled: !ctx.connected || !!bots.deleteKey,
                       onPress: () => {
                         bots.menu = false;
+                        bots.error = null;
                         bots.confirmDelete = selected.id;
                       },
                     }),
@@ -3191,18 +3192,20 @@ function renderBots(chrome) {
                 key: "bot-delete-dialog",
                 title: "Delete “" + selected.name + "”?",
                 message:
+                  bots.error ??
                   "This permanently deletes the bot, its chat history, routines, and memory notes.",
                 cancelKey: "bot-delete-cancel",
                 confirmKey: "bot-delete-confirm",
                 confirmTitle: "Delete",
                 confirmSymbol: "delete",
-                disabled: !ctx.connected || !!bots.deleteKey,
+                disabled: !!bots.deleteKey,
+                confirmDisabled: !ctx.connected,
                 focusReturn: "bot-options",
                 onCancel: dismissMenu,
                 onConfirm: () => {
                   bots.deleteBotId = selected.id;
+                  bots.error = null;
                   bots.deleteKey = invoke("bots.remove", { bot: selected.id });
-                  dismissMenu();
                 },
               })
             : null,
@@ -3210,7 +3213,7 @@ function renderBots(chrome) {
       ),
     ]),
     divider(),
-    bots.error
+    bots.error && !bots.confirmDelete
       ? feedback("bot-error", bots.error, {
           dismiss: () => {
             bots.error = null;
@@ -3392,10 +3395,10 @@ function renderHandoff(chrome, thread) {
   );
 
   const footer = row({ key: "handoff-footer", w: "full", align: "center", gap: 4, shrink: false }, [
-    activeMove
+    activeMove && !handoff.allowForceCancel
       ? button({
           key: "handoff-cancel-move",
-          title: "Cancel move",
+          title: "Stop transfer",
           compact: true,
           danger: true,
           disabled: !ctx.connected || !!handoff.cancelKey,
@@ -3408,7 +3411,7 @@ function renderHandoff(chrome, thread) {
     activeMove && handoff.allowForceCancel
       ? button({
           key: "handoff-force-cancel",
-          title: "Force keep here",
+          title: "Keep thread here",
           compact: true,
           danger: true,
           disabled: !ctx.connected || !!handoff.cancelKey,
@@ -3424,15 +3427,15 @@ function renderHandoff(chrome, thread) {
     box({ key: "handoff-footer-spacer", grow: 1 }),
     button({
       key: "handoff-cancel",
-      title: departed ? "Close" : "Cancel",
+      title: departed || activeMove ? "Close" : "Cancel",
       compact: true,
       onPress: close,
     }),
-    departed
+    departed || activeMove
       ? null
       : button({
           key: "handoff-move",
-          title: chosen ? "Move to " + (chosen.label || chosen.machine) : "Move thread",
+          title: "Move thread",
           compact: true,
           primary: true,
           disabled: !canMove,
@@ -3542,8 +3545,8 @@ module.exports = {
   render,
   overlay: (chrome) =>
     externalLink() ??
-    botRoutineModal.render(ctx.connected) ??
-    botMemoryModal.render(ctx.connected) ??
+    botRoutineModal.render(ctx.connected, chrome) ??
+    botMemoryModal.render(ctx.connected, chrome) ??
     newBotModal.render(
       chrome,
       ctx.connected,

@@ -3,7 +3,6 @@ const { settingsModelPicker } = require("./pickers");
 const {
   accessLevels,
   box,
-  button,
   card,
   col,
   dialog,
@@ -97,6 +96,7 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
   }
 
   function close() {
+    if (createKey) return;
     open = false;
     openMenu = null;
     error = null;
@@ -234,20 +234,14 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
       card({}, [
         col({ w: "full", radius: radius.panel, clip: true }, [
           row({ w: "full", px: 14, py: 12, gap: 12, align: "center", shrink: false }, [
-            col({ grow: 1, minW: 0, gap: 2 }, [
-              label("Model", "card"),
-              label("What it thinks and replies with.", "meta", { color: "text-weaker" }),
-            ]),
+            col({ grow: 1, minW: 0, gap: 2 }, [label("Model", "card")]),
             model.trigger,
             model.overlay,
             model.options,
           ]),
           divider(),
           row({ w: "full", px: 14, py: 12, gap: 12, align: "center", shrink: false }, [
-            col({ grow: 1, minW: 0, gap: 2 }, [
-              label("Permissions", "card"),
-              label("What it may do without asking.", "meta", { color: "text-weaker" }),
-            ]),
+            col({ grow: 1, minW: 0, gap: 2 }, [label("Permissions", "card")]),
             select({
               key: "bot-create-access",
               menuKey: "bot-create-access-menu",
@@ -392,7 +386,6 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
     const width = Math.min(800, chrome.width - 32);
     const height = Math.min(540, chrome.height - 48);
     const compact = width < 640;
-    const activeItem = NAV_ITEMS.find((item) => item.id === tab) ?? NAV_ITEMS[0];
     const canSubmit = connected && !createKey && !!name.trim() && !!modelSelection?.model;
 
     const rail = col(
@@ -401,16 +394,11 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
         w: compact ? 52 : 204,
         h: "full",
         px: compact ? 8 : 12,
-        pb: 16,
+        py: 16,
         shrink: false,
         fill: "bg-base",
       },
       [
-        row({ w: "full", h: 56, px: 9, align: "center", shrink: false }, [
-          compact
-            ? tooltip({ text: "New bot", side: "right" }, [icon("settings")])
-            : label("New bot", "control", { weight: 500 }),
-        ]),
         col(
           { w: "full", gap: 2 },
           NAV_ITEMS.map((item) => {
@@ -464,8 +452,8 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
     return dialog(
       {
         key: "modal-new-bot",
-        label: "New bot",
-        title: activeItem.title,
+        title: "New bot",
+        headerDivider: true,
         width,
         height,
         focusReturn: "bot-new",
@@ -474,26 +462,18 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
         rail,
         railDivider: false,
         flush: true,
-        footer: [
-          button({
-            key: "bot-create-cancel",
-            title: "Cancel",
-            compact: true,
-            onPress: close,
-          }),
-          button({
-            key: "bot-create-submit",
-            title: "Create bot",
-            compact: true,
-            primary: true,
-            disabled: !canSubmit,
-            onPress: () => submit(connected),
-          }),
-        ],
+        pending: !!createKey,
+        cancelKey: "bot-create-cancel",
+        submit: {
+          key: "bot-create-submit",
+          title: "Create bot",
+          disabled: !canSubmit,
+          onPress: () => submit(connected),
+        },
       },
       [
         error
-          ? box({ key: "bot-create-error-wrap", w: "full", px: 20, pb: 8, shrink: false }, [
+          ? box({ key: "bot-create-error-wrap", w: "full", px: 20, pt: 16, shrink: false }, [
               feedback("bot-create-error", error, {
                 dismiss: () => {
                   error = null;
@@ -507,7 +487,7 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
             grow: 1,
             minH: 0,
             px: 20,
-            pt: 4,
+            pt: 16,
             pb: 20,
             scrollY: true,
             enter: "none",

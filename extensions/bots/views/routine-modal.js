@@ -24,11 +24,9 @@ const {
   dialog,
   feedback,
   icon,
-  iconButton,
   iconTextButton,
   input,
   label,
-  radius,
   row,
   segments,
   settingsSwitch,
@@ -51,7 +49,6 @@ module.exports = function createRoutineModal({
   let version = 0;
 
   let name = "";
-  let naming = false;
   let enabled = true;
   let prompt = "";
   let grace = 360;
@@ -98,7 +95,6 @@ module.exports = function createRoutineModal({
     tab = "settings";
     version++;
     name = existing?.name ?? "";
-    naming = !existing;
     enabled = existing?.enabled !== false;
     prompt = existing?.action?.input?.text ?? existing?.prompt ?? "";
     grace = existing?.missedGraceMinutes ?? 360;
@@ -198,7 +194,6 @@ module.exports = function createRoutineModal({
     }
     if (deleteKey && frame.id === deleteKey) {
       deleteKey = null;
-      confirming = false;
       if (frame.error) error = rpc.reason(frame.error, "Couldn’t delete the routine.");
       else {
         const { id } = bot;
@@ -210,70 +205,56 @@ module.exports = function createRoutineModal({
     return false;
   }
 
-  function title(busy) {
-    if (naming) {
-      return input({
-        id: "routine-name-" + version,
-        name: "Routine name",
-        initial: name,
-        transient: true,
-        autoFocus: true,
-        selectAll: !!automation,
-        placeholder: "Routine name",
-        w: automation ? 220 : 280,
-        onChange: ({ text }) => {
-          name = text;
-          clearError();
+  function headerActions(busy) {
+    if (!automation) return null;
+    return [
+      segments(
+        [
+          { key: "settings", title: "Settings" },
+          { key: "runs", title: "Runs", alert: automation.lastRun?.status === "failed" },
+        ],
+        tab,
+        (next) => {
+          triggers.closeMenus();
+          tab = next;
         },
-        onEscape: hide,
-      });
-    }
-    return row(
-      {
-        key: "routine-rename",
-        role: "button",
-        label: "Rename " + name,
-        ...(busy
-          ? { disabled: true }
-          : {
-              focusable: true,
-              hover: "surface-hover",
-              onPress: () => {
-                naming = true;
-              },
-            }),
-        h: 32,
-        px: 8,
-        mx: -8,
-        minW: 0,
-        align: "center",
-        radius: radius.lg,
-      },
-      [label(name, "card", { truncate: true, minW: 0, maxW: 280 })],
-    );
+        "routine-tab",
+        true,
+      ),
+      iconTextButton({
+        key: "routine-run-now",
+        title: "Run now",
+        symbol: "play",
+        compact: true,
+        tooltip: scheduling.hint(),
+        disabled: busy || !scheduling.local(automation) || !!runKey || isRunning(automation),
+        onPress: () => {
+          clearError();
+          tab = "runs";
+          runKey = invoke("automations.run", { automationId: automation.id });
+        },
+      }),
+    ];
   }
 
-  function header(busy) {
-    return row({ h: 60, pl: 24, pr: 18, gap: 12, align: "center", shrink: false }, [
-      row({ grow: 1, minW: 0, gap: 12, align: "center" }, [
-        title(busy),
-        automation
-          ? segments(
-              [
-                { key: "settings", title: "Settings" },
-                { key: "runs", title: "Runs", alert: automation.lastRun?.status === "failed" },
-              ],
-              tab,
-              (next) => {
-                triggers.closeMenus();
-                tab = next;
-              },
-              "routine-tab",
-              true,
-            )
-          : null,
-      ]),
-      row({ gap: 8, align: "center", shrink: false }, [
+  function settingsBody(busy) {
+    return [
+      row({ key: "routine-basics", w: "full", gap: 8, align: "center", shrink: false }, [
+        input({
+          id: "routine-name-" + version,
+          name: "Routine name",
+          initial: name,
+          transient: true,
+          autoFocus: !automation,
+          placeholder: "Routine name",
+          w: 0,
+          grow: 1,
+          onChange: ({ text }) => {
+            name = text;
+            clearError();
+          },
+          onEscape: hide,
+        }),
         settingsSwitch({
           key: "routine-enabled",
           title: "Enabled",
@@ -284,29 +265,8 @@ module.exports = function createRoutineModal({
             enabled = !enabled;
           },
         }),
-        label("Enabled", "meta", { color: "text-weak" }),
-        automation
-          ? iconTextButton({
-              key: "routine-run-now",
-              title: "Run now",
-              symbol: "play",
-              compact: true,
-              tooltip: scheduling.hint(),
-              disabled: busy || !scheduling.local(automation) || !!runKey || isRunning(automation),
-              onPress: () => {
-                clearError();
-                tab = "runs";
-                runKey = invoke("automations.run", { automationId: automation.id });
-              },
-            })
-          : null,
-        iconButton({ key: "routine-close", title: "Close", symbol: "close", onPress: hide }),
+        label("Enabled", "control"),
       ]),
-    ]);
-  }
-
-  function settingsBody(busy) {
-    return [
       group(
         "When",
         triggers.rows({
@@ -315,18 +275,23 @@ module.exports = function createRoutineModal({
           nextRuns: automation?.enabled ? automation.nextRuns : undefined,
           kindsShown: true,
         }),
+        { key: "routine-when" },
       ),
       consolidates()
-        ? group("Then", [
-            row({ w: "full", h: 40, px: 12, gap: 10, align: "center" }, [
-              icon("book", "icon-base", 14),
-              label("Review recent messages and update " + bot.name + "’s memory", "control", {
-                color: "text-strong",
-                truncate: true,
-              }),
-            ]),
-          ])
-        : col({ w: "full", gap: 8, shrink: false }, [
+        ? group(
+            "Then",
+            [
+              row({ w: "full", h: 40, px: 12, gap: 10, align: "center" }, [
+                icon("book", "icon-base", 14),
+                label("Review recent messages and update " + bot.name + "’s memory", "control", {
+                  color: "text-strong",
+                  truncate: true,
+                }),
+              ]),
+            ],
+            { key: "routine-memory" },
+          )
+        : col({ key: "routine-message", w: "full", gap: 8, shrink: false }, [
             label("Then message " + bot.name, "section", { truncate: true }),
             textarea({
               id: "routine-prompt-" + version,
@@ -343,47 +308,53 @@ module.exports = function createRoutineModal({
               onEscape: hide,
             }),
           ]),
-      group("Each run", [
-        choiceRow({
-          key: "routine-grace",
-          symbol: "revert",
-          title: "Missed while off",
-          value: graceTitle(grace),
-          disabled: busy,
-          onPress: () => {
-            graceOpen = !graceOpen;
-          },
-        }),
-        triggers.followEvents()
-          ? choiceRow({
-              key: "routine-limit",
-              symbol: "usage",
-              title: "Limit for events",
-              value: limitTitle(limit),
-              disabled: busy,
-              onPress: () => {
-                limitOpen = !limitOpen;
-              },
-            })
-          : null,
-      ]),
+      group(
+        "Each run",
+        [
+          choiceRow({
+            key: "routine-grace",
+            symbol: "revert",
+            title: "Missed while off",
+            value: graceTitle(grace),
+            disabled: busy,
+            onPress: () => {
+              graceOpen = !graceOpen;
+            },
+          }),
+          triggers.followEvents()
+            ? choiceRow({
+                key: "routine-limit",
+                symbol: "usage",
+                title: "Limit for events",
+                value: limitTitle(limit),
+                disabled: busy,
+                onPress: () => {
+                  limitOpen = !limitOpen;
+                },
+              })
+            : null,
+        ],
+        { key: "routine-each-run" },
+      ),
     ];
   }
 
-  function render(connected) {
+  function render(connected, chrome) {
     if (!bot) return null;
-    const busy = !connected || !!saveKey || !!deleteKey;
+    const pending = !!saveKey || !!deleteKey;
+    const busy = !connected || pending;
     return dialog(
       {
         key: "modal-bot-routine",
-        label: automation ? "Routine settings" : "New routine",
-        width: 740,
-        height: 640,
-        maxW: 740,
-        maxH: 640,
+        title: automation ? automation.name : "Add routine",
+        width: Math.min(740, chrome.width - 40),
+        height: Math.min(640, chrome.height - 40),
         focusReturn: "bot-routine-add",
         onDismiss: hide,
-        header: header(busy),
+        pending,
+        closeKey: "routine-close",
+        headerDivider: true,
+        trailingHeader: headerActions(busy),
         flush: true,
         footerLeft: automation
           ? iconTextButton({
@@ -394,30 +365,31 @@ module.exports = function createRoutineModal({
               compact: true,
               disabled: busy,
               onPress: () => {
+                clearError();
                 confirming = true;
               },
             })
           : null,
+        cancelKey: "routine-cancel",
+        submit:
+          tab === "settings"
+            ? {
+                key: "routine-submit",
+                title: automation ? "Save" : "Add routine",
+                disabled: busy || !name.trim() || (!consolidates() && !prompt.trim()),
+                onPress: submit,
+              }
+            : undefined,
         footer:
           tab === "runs"
-            ? [button({ key: "routine-done", title: "Done", compact: true, onPress: hide })]
-            : [
-                button({
-                  key: "routine-cancel",
-                  title: "Cancel",
-                  compact: true,
-                  disabled: !!saveKey || !!deleteKey,
-                  onPress: hide,
-                }),
-                button({
-                  key: "routine-submit",
-                  title: automation ? "Save routine" : "Add routine",
-                  primary: true,
-                  compact: true,
-                  disabled: busy || !name.trim() || (!consolidates() && !prompt.trim()),
-                  onPress: submit,
-                }),
-              ],
+            ? button({
+                key: "routine-done",
+                title: "Done",
+                compact: true,
+                disabled: pending,
+                onPress: hide,
+              })
+            : undefined,
         overlay: [
           scheduling.menu(),
           ...triggers.overlay(),
@@ -453,13 +425,15 @@ module.exports = function createRoutineModal({
             ? confirmDialog({
                 key: "routine-delete-dialog",
                 title: "Delete “" + automation.name + "”?",
-                message: "Its run history goes too.",
+                message: error ?? "This also deletes its run history.",
                 cancelKey: "routine-delete-cancel",
                 confirmKey: "routine-delete-confirm",
-                disabled: busy,
+                disabled: pending,
+                confirmDisabled: !connected,
                 focusReturn: "routine-delete",
                 onCancel: () => {
                   confirming = false;
+                  clearError();
                 },
                 onConfirm: () => {
                   clearError();
@@ -479,12 +453,13 @@ module.exports = function createRoutineModal({
             grow: 1,
             minH: 0,
             scrollY: true,
-            px: 24,
-            py: 20,
+            px: 20,
+            pt: 16,
+            pb: 18,
             gap: 20,
           },
           [
-            feedback("routine-error", error ?? history.error(), {
+            feedback("routine-error", confirming ? null : (error ?? history.error()), {
               dismiss: () => {
                 clearError();
                 history.dismiss();

@@ -641,29 +641,18 @@ function liveSession({ threadId, cwd: initialCwd }, call, open) {
         modalKey: "linked-modal",
         key: "linked-form-" + formRevision,
         title: "Link item",
-        subtitle: "Paste a URL or reference from any connected tracker.",
         width: 440,
         focusReturn: "linked-add",
         closeKey: "linked-close",
-        closeDisabled: !!linkKey,
-        onDismiss: linkKey ? undefined : cancelLink,
-        footer: [
-          button({
-            key: "linked-cancel",
-            title: "Cancel",
-            compact: true,
-            disabled: !!linkKey,
-            onPress: cancelLink,
-          }),
-          button({
-            key: "linked-submit",
-            title: "Link",
-            compact: true,
-            primary: true,
-            disabled: !!linkKey || !linkDraft.trim(),
-            onPress: () => submitLink(linkDraft),
-          }),
-        ],
+        pending: !!linkKey,
+        onDismiss: cancelLink,
+        cancelKey: "linked-cancel",
+        submit: {
+          key: "linked-submit",
+          title: "Link item",
+          disabled: !linkDraft.trim(),
+          onPress: () => submitLink(linkDraft),
+        },
       },
       [
         textInput({

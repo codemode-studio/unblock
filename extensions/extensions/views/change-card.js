@@ -1,4 +1,15 @@
-const { button, col, divider, feedback, icon, iconButton, label, radius, row } = require("./view");
+const {
+  button,
+  col,
+  confirmDialog,
+  divider,
+  feedback,
+  icon,
+  iconButton,
+  label,
+  radius,
+  row,
+} = require("./view");
 const rpc = require("./rpc");
 
 const errors = {
@@ -25,6 +36,7 @@ module.exports = function createChangeCards({ subscribe, watch, invoke, changed,
   const statuses = new Map();
   const pending = new Map();
   const failures = new Map();
+  let confirming = null;
 
   function follow() {
     stream ??= subscribe("extensions.changes", { byThreads: true });
@@ -36,6 +48,7 @@ module.exports = function createChangeCards({ subscribe, watch, invoke, changed,
     statuses.clear();
     pending.clear();
     failures.clear();
+    confirming = null;
   }
 
   function list() {
@@ -61,6 +74,8 @@ module.exports = function createChangeCards({ subscribe, watch, invoke, changed,
         } else if (item._tag === "Deleted" && changes.delete(item.key)) touched = true;
       }
       if (changes.size && !extensions) extensions = watch();
+      if (confirming && (!changes.has(confirming) || changes.get(confirming).reviewed))
+        confirming = null;
       if (touched) changed(list());
       return true;
     }
@@ -83,8 +98,10 @@ module.exports = function createChangeCards({ subscribe, watch, invoke, changed,
       if (key !== frame.id) continue;
       pending.delete(id);
       if (frame.error) failures.set(id, rpc.reason(frame.error, errors[action]));
-      else if (action === "undo") changes.delete(id);
-      else changes.set(id, frame.result);
+      else if (action === "undo") {
+        changes.delete(id);
+        confirming = null;
+      } else changes.set(id, frame.result);
       changed(list());
       return true;
     }
@@ -140,23 +157,31 @@ module.exports = function createChangeCards({ subscribe, watch, invoke, changed,
             onPress: () => open(change),
           }),
         ]),
-        failure ? row({ w: "full", px: 14, pb: 10 }, [feedback(key + "-error", failure)]) : null,
+        failure && confirming !== id
+          ? row({ w: "full", px: 14, pb: 10 }, [feedback(key + "-error", failure)])
+          : null,
         change.reviewed || !status
           ? null
           : col({ w: "full", shrink: false }, [
               divider(),
-              row({ w: "full", px: 12, py: 10, gap: 6, justify: "end", shrink: false }, [
+              row({ w: "full", px: 12, py: 10, gap: 4, justify: "end", shrink: false }, [
                 button({
                   key: key + "-undo",
                   title: "Undo",
                   symbol: "revert",
                   showTitle: true,
                   disabled: busy,
-                  onPress: () => act(change, "undo"),
+                  compact: true,
+                  onPress: () => {
+                    failures.delete(id);
+                    confirming = id;
+                    changed(list());
+                  },
                 }),
                 button({
                   key: key + "-keep",
                   title: "Keep",
+                  compact: true,
                   symbol: "check",
                   showTitle: true,
                   primary: true,
@@ -164,6 +189,20 @@ module.exports = function createChangeCards({ subscribe, watch, invoke, changed,
                   onPress: () => act(change, "keep"),
                 }),
               ]),
+              confirming === id
+                ? confirmUndo({
+                    change,
+                    error: failure,
+                    focusReturn: key + "-undo",
+                    disabled: busy,
+                    onCancel: () => {
+                      confirming = null;
+                      failures.delete(id);
+                      changed(list());
+                    },
+                    onConfirm: () => act(change, "undo"),
+                  })
+                : null,
             ]),
       ],
     );
@@ -171,3 +210,18 @@ module.exports = function createChangeCards({ subscribe, watch, invoke, changed,
 
   return { follow, disconnect, receive, draw };
 };
+
+function confirmUndo({ change, error, ...options }) {
+  return confirmDialog({
+    key: "extension-undo-dialog",
+    title: "Undo “" + change.title + "”?",
+    message: error ?? "This reverses the recorded edits and may remove the extension.",
+    confirmTitle: "Undo change",
+    confirmSymbol: "revert",
+    confirmKey: "extension-undo-confirm",
+    cancelKey: "extension-undo-cancel",
+    ...options,
+  });
+}
+
+module.exports.confirmUndo = confirmUndo;

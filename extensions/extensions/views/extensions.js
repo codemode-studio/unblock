@@ -33,6 +33,7 @@ const {
   wrapAnywhere,
 } = require("./view");
 const changedCode = require("./code");
+const { confirmUndo } = require("./change-card");
 const rpc = require("./rpc");
 const { ago } = require("./time");
 
@@ -258,6 +259,9 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
     const { action, done, fail } = pending;
     pending = null;
     if (!frame.error) done(frame.result);
+    else if (action === "remove" && removing)
+      removing.error = rpc.reason(frame.error, errors.remove);
+    else if (action === "undo" && review) review.error = rpc.reason(frame.error, errors.undo);
     else if (fail) fail(frame.error);
     else error = { message: errors[action] };
     return true;
@@ -341,26 +345,15 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
         title: source.title,
         width: 460,
         focusReturn: "extensions-add",
-        closeDisabled: !!pending,
-        onDismiss: pending ? undefined : cancel,
-        onPrimarySubmit: submit,
-        footer: [
-          button({
-            key: "extension-source-cancel",
-            title: "Cancel",
-            compact: true,
-            disabled: !!pending,
-            onPress: cancel,
-          }),
-          button({
-            key: "extension-source-submit",
-            title: pending?.action === "import" ? "Adding…" : "Add extension",
-            primary: true,
-            compact: true,
-            disabled: !form.text.trim() || busy,
-            onPress: submit,
-          }),
-        ],
+        pending: !!pending,
+        onDismiss: cancel,
+        cancelKey: "extension-source-cancel",
+        submit: {
+          key: "extension-source-submit",
+          title: "Add extension",
+          disabled: !form.text.trim() || busy,
+          onPress: submit,
+        },
       },
       [
         row({ w: "full", gap: 8, align: "center" }, [
@@ -694,11 +687,13 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
       key: "extension-removal",
       title: "Remove " + name + "?",
       message:
+        removing.error ??
         "This deletes the folder extensions/" +
-        id +
-        " in this space. Its stored data stays. You can undo the removal in Changes.",
+          id +
+          " in this space. Its stored data stays. You can undo the removal in Changes.",
       confirmTitle: "Remove extension",
-      disabled: !!pending || !ctx.connected,
+      disabled: !!pending,
+      confirmDisabled: !ctx.connected,
       focusReturn: anchor,
       onCancel: () => {
         removing = null;
@@ -870,55 +865,50 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
           })
         : null,
       selected && change && review.diff !== undefined
-        ? dialogActions(
-            review.confirm
-              ? [
-                  label("Undo may remove the extension.", "meta", { grow: 1, wrap: true }),
-                  button({
-                    key: "extension-undo-cancel",
-                    title: "Cancel",
-                    quiet: true,
-                    onPress: () => {
-                      review.confirm = false;
-                    },
-                  }),
-                  button({
-                    key: "extension-undo-confirm",
-                    title: "Undo change",
-                    danger: true,
-                    disabled: busy,
-                    onPress: () =>
-                      run("undo", { change: change.id }, () => {
-                        changes.delete(change.id);
-                        review = null;
-                        refresh();
-                      }),
-                  }),
-                ]
-              : [
-                  button({
-                    key: "extension-undo",
-                    title: "Undo",
-                    disabled: busy,
-                    onPress: () => {
-                      review.confirm = true;
-                    },
-                  }),
-                  !change.reviewed
-                    ? button({
-                        key: "extension-keep",
-                        title: "Keep",
-                        primary: true,
-                        disabled: busy,
-                        onPress: () =>
-                          run("keep", { change: change.id }, (kept) => {
-                            changes.set(kept.id, kept);
-                            review = null;
-                          }),
-                      })
-                    : null,
-                ],
-          )
+        ? dialogActions([
+            button({
+              key: "extension-undo",
+              compact: true,
+              title: "Undo",
+              disabled: busy,
+              onPress: () => {
+                review.error = null;
+                review.confirm = true;
+              },
+            }),
+            !change.reviewed
+              ? button({
+                  key: "extension-keep",
+                  compact: true,
+                  title: "Keep",
+                  primary: true,
+                  disabled: busy,
+                  onPress: () =>
+                    run("keep", { change: change.id }, (kept) => {
+                      changes.set(kept.id, kept);
+                      review = null;
+                    }),
+                })
+              : null,
+          ])
+        : null,
+      selected && change && review.confirm
+        ? confirmUndo({
+            change,
+            error: review.error,
+            focusReturn: "extension-undo",
+            disabled: !!pending,
+            confirmDisabled: !ctx.connected,
+            onCancel: () => {
+              review.confirm = false;
+            },
+            onConfirm: () =>
+              run("undo", { change: change.id }, () => {
+                changes.delete(change.id);
+                review = null;
+                refresh();
+              }),
+          })
         : null,
     ]);
   }

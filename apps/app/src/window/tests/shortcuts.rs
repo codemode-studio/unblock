@@ -203,7 +203,7 @@ fn palette_binds_active_thread_context_confirms_destructive_commands_and_opens_s
         json!([
             entry("threads.adopt", "Adopt moved thread", "write", json!(["threadId"]), json!({"threadId": {"type": "string"}})),
             entry("threads.startQueued", "Send a queued message now", "write", json!([]), json!({"threadId": {"type": "string"}})),
-            entry("threads.cleanup", "Clean up storage", "destructive", json!(["threadId"]), json!({"threadId": {"type": "string"}})),
+            entry("threads.cleanup", "Clean up storage", "admin", json!(["threadId"]), json!({"threadId": {"type": "string"}})),
             entry("threads.send", "Send a message", "write", json!(["threadId", "text"]), json!({"threadId": {"type": "string"}, "text": {"type": "string"}})),
         ]),
     );
@@ -228,7 +228,6 @@ fn palette_binds_active_thread_context_confirms_destructive_commands_and_opens_s
     reply(&mut rt, &adopt, json!({}));
     assert!(rt.find("page-palette").is_none());
 
-    // Destructive commands open an inline confirmation step first; Cancel returns to root.
     chord(&mut rt, 'k', rune::Mods::default());
     let _ = rx.try_recv();
     rt.paste(">clean");
@@ -240,8 +239,10 @@ fn palette_binds_active_thread_context_confirms_destructive_commands_and_opens_s
         "destructive command must not invoke before confirmation"
     );
     assert!(rt.find("palette-confirm-threads.cleanup").is_some());
-    rt.click("palette-cancel-threads.cleanup");
+    assert_eq!(focused(&rt).as_deref(), Some("palette-cancel-threads.cleanup"));
+    press(&mut rt, rune::Key::Enter);
     rt.frame(0.2);
+    assert!(rx.try_recv().is_err(), "Enter must not confirm destructive cleanup");
     assert!(rt.find("page-palette").is_some());
     assert!(rt.find("palette-confirm-threads.cleanup").is_none());
 

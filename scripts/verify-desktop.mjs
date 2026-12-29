@@ -972,8 +972,12 @@ await verify(async (socket) => {
       await wait({ key: "extension-undo" });
       await capture("extensions-changes");
       await tap("extension-undo");
+      await wait({ key: "extension-undo-dialog" });
+      await capture("extension-undo-confirmation");
       await tap("extension-undo-confirm");
+      await gone("extension-undo-dialog");
       await tap("extensions-installed");
+      await scrollToAdded();
       await wait({ key: card + "-name", text: "Cost on rows" });
       assert.ok(existsSync(join(added, "extension.json")));
       assert.equal(await run("cost-on-rows.total"), "0");
@@ -1044,6 +1048,9 @@ await verify(async (socket) => {
       once(code, "Show costs on thread rows");
       await tap(loose.threadId);
       await tap(changeKey + "-undo");
+      await wait({ key: "extension-undo-dialog" });
+      assert.ok(existsSync(costsFolder));
+      await tap("extension-undo-confirm");
       await gone(changeKey);
       assert.ok(!existsSync(costsFolder));
       await capture("extension-change-undone");

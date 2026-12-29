@@ -410,6 +410,9 @@ fn management_machines_mask_both_layouts_and_confirm_before_unlinking() {
     );
     fail_page_rpc(&mut rt, &unlink, "private-sample-error");
     rt.frame(0.2);
+    assert!(rt.find("machine-removal").is_some());
+    rt.click("machine-cancel");
+    rt.frame(0.2);
     rt.click("machines-list");
     rt.click("toggle");
     rt.set_viewport((820., 600.), 1.);
@@ -2129,6 +2132,9 @@ fn add_project_offers_what_other_machines_share_with_its_address_a_folder_and_fo
     assert!(shows(&rt, "This machine needs Git access to github.com."));
 
     rt.click("add-project-offer-forget");
+    rt.frame(0.2);
+    assert!(rx.try_recv().is_err(), "forgetting a shared project waits for confirmation");
+    rt.click("add-project-forget-confirm");
     let forget = sent("sync.forget");
     assert_eq!(
         forget["params"]["input"],

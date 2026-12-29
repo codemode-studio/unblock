@@ -230,7 +230,10 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail, di
       else if (asked.preview.differing.length) offer.error = reason;
       else reread(reason);
     } else if (action === "enable") offer = null;
-    else if (frame.result.there === "unreachable") fail(t("off.unreachable", { name }));
+    else if (action === "disable") {
+      if (review === shown) close();
+      if (frame.result.there === "unreachable") fail(t("off.unreachable", { name }));
+    }
     return true;
   }
 
@@ -586,23 +589,15 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail, di
         scrollY: true,
         focusReturn: anchor,
         onDismiss: cancel,
-        onPrimarySubmit: giveValues,
-        footer: [
-          button({
-            key: "sync-values-cancel",
-            title: t("offer.cancel"),
-            compact: true,
-            onPress: cancel,
-          }),
-          button({
-            key: "sync-values-save",
-            title: t("values.save"),
-            primary: true,
-            compact: true,
-            disabled: !!id || !ctx.connected || !Object.keys(values).length,
-            onPress: giveValues,
-          }),
-        ],
+        pending: !!id,
+        cancelKey: "sync-values-cancel",
+        cancelTitle: t("offer.cancel"),
+        submit: {
+          key: "sync-values-save",
+          title: t("values.save"),
+          disabled: !ctx.connected || !Object.keys(values).length,
+          onPress: giveValues,
+        },
       },
       [
         label(breakable(entry.needs.sends ?? entry.needs.runs.join("\n")), "reference", {
@@ -836,17 +831,15 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail, di
       return confirmDialog({
         key: "sync-stop",
         title: t("review.stop", { name: peer.name }),
-        message: t("review.stays"),
+        message: error ?? t("review.stays"),
         focusReturn: anchor,
         confirmTitle: t("review.turnOff"),
         confirmSymbol: null,
         danger: false,
-        confirmDisabled: !!pending || !ctx.connected,
+        disabled: !!pending,
+        confirmDisabled: !ctx.connected,
         onCancel: close,
-        onConfirm: () => {
-          close();
-          run("disable", { machine }, peer.name);
-        },
+        onConfirm: () => run("disable", { machine }, peer.name),
       });
     const width = Math.min(680, chrome.width - 40);
     const listed = entries(machine, width - 40);
@@ -912,26 +905,22 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail, di
         scrollY: true,
         focusReturn: anchor,
         onDismiss: close,
-        footer: [
-          button({ key: "sync-cancel", title: t("offer.cancel"), compact: true, onPress: close }),
-          error
-            ? button({
-                key: "sync-retry",
-                title: t("offer.retry"),
-                primary: true,
-                compact: true,
-                disabled: busy,
-                onPress: () => compare(machine, name, anchor),
-              })
-            : button({
-                key: "sync-enable",
-                title: t("offer.sync"),
-                primary: true,
-                compact: true,
-                disabled: busy || !preview,
-                onPress: () => run("enable", { machine, ...(differs ? { prefer } : {}) }),
-              }),
-        ],
+        pending: !!pending,
+        cancelKey: "sync-cancel",
+        cancelTitle: t("offer.cancel"),
+        submit: error
+          ? {
+              key: "sync-retry",
+              title: t("offer.retry"),
+              disabled: busy,
+              onPress: () => compare(machine, name, anchor),
+            }
+          : {
+              key: "sync-enable",
+              title: t("offer.sync"),
+              disabled: busy || !preview,
+              onPress: () => run("enable", { machine, ...(differs ? { prefer } : {}) }),
+            },
       },
       error
         ? [fieldError("sync-offer-error", error)]
@@ -952,7 +941,7 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail, di
                       ],
                       prefer,
                       (side) => {
-                        offer.prefer = side;
+                        if (!pending) offer.prefer = side;
                       },
                       "sync-prefer",
                     ),

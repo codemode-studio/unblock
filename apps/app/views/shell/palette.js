@@ -6,6 +6,7 @@ const {
   button,
   col,
   dialog,
+  confirmDialog,
   divider,
   feedback,
   icon,
@@ -299,29 +300,8 @@ module.exports = function createPalette({
       });
   }
 
-  function confirm({ id, title, detail }, onConfirm) {
-    openSubmenu({
-      title: "Confirm: " + title,
-      placeholder: "Type to filter or press Enter to confirm",
-      confirm: true,
-      items: [
-        {
-          key: "palette-confirm-" + id,
-          title,
-          detail: detail ?? "This action cannot be undone.",
-          symbol: "attention",
-          danger: true,
-          run: onConfirm,
-        },
-        {
-          key: "palette-cancel-" + id,
-          title: "Cancel",
-          symbol: "close",
-          stayOpen: true,
-          run: exitSubmenu,
-        },
-      ],
-    });
+  function confirm({ id, title, detail, danger = false, action = title }, onConfirm) {
+    openSubmenu({ confirmation: { id, title, detail, danger, action, onConfirm } });
   }
 
   /** Runs a command, on the machine of the open thread when it is about that thread or its folder. */
@@ -466,7 +446,26 @@ module.exports = function createPalette({
           symbol: extensionIcon(extensionId) ?? "extensions",
           run() {
             const invokeIt = () => invokeKernel(id, input);
-            if (dangerous) confirm({ id, title, detail: description }, invokeIt);
+            if (dangerous)
+              confirm(
+                id === "threads.cleanup"
+                  ? {
+                      id,
+                      title: "Clean up thread storage",
+                      detail:
+                        "This permanently removes deleted threads and unused attachments. It also prunes event history if enabled.",
+                      danger: true,
+                      action: "Clean up",
+                    }
+                  : {
+                      id,
+                      title,
+                      detail: description,
+                      danger: access === "destructive",
+                      action: "Run command",
+                    },
+                invokeIt,
+              );
             else invokeIt();
           },
         };
@@ -633,6 +632,26 @@ module.exports = function createPalette({
   }
 
   function render(chrome) {
+    const prompt = state.submenu?.confirmation;
+    if (prompt) {
+      return confirmDialog({
+        key: "palette-confirmation",
+        title: prompt.title + "?",
+        message:
+          state.error ??
+          prompt.detail ??
+          (prompt.danger ? "This action cannot be undone." : undefined),
+        danger: prompt.danger,
+        confirmSymbol: null,
+        confirmTitle: prompt.action,
+        cancelKey: "palette-cancel-" + prompt.id,
+        confirmKey: "palette-confirm-" + prompt.id,
+        disabled: !!state.runKey,
+        confirmDisabled: !ctx.connected,
+        onCancel: exitSubmenu,
+        onConfirm: prompt.onConfirm,
+      });
+    }
     const shown = groups().filter((group) => group.items.length);
     const list = shown.flatMap((group) => group.items);
     const active = list.find((item) => item.key === state.highlighted) ?? list[0] ?? null;

@@ -10,6 +10,7 @@ const {
   iconButton,
   feedback,
   dialog,
+  confirmDialog,
   input: textInput,
   menuItem,
   pickFolder,
@@ -98,6 +99,7 @@ function offerTile(each) {
 }
 let offer = null;
 let forgetRequest = null;
+let confirmingForget = false;
 
 function invoke(id, input) {
   const key = "project-picker:" + ++serial;
@@ -178,6 +180,7 @@ function resetTransient() {
   cloneProgress = null;
   cloneError = null;
   offer = null;
+  confirmingForget = false;
   forgetRequest = null;
 }
 
@@ -227,6 +230,7 @@ function goSources() {
   if (busy()) return;
   step = "sources";
   offer = null;
+  confirmingForget = false;
   browseRequest = null;
   browseError = null;
   createError = null;
@@ -382,7 +386,7 @@ function submitNew() {
 }
 
 function submitClone() {
-  if (!onAddProject || busy()) return;
+  if (!onAddProject || busy() || confirmingForget) return;
   const url = inputText.trim();
   if (!url) {
     cloneError = "Enter a Git repository URL.";
@@ -395,13 +399,10 @@ function submitClone() {
   cloneRequest = invoke("threads.clone", { url });
 }
 
-function cancelAction() {
-  if (step === "git-url" && cloneActivePath && !cloneCancelRequest) {
-    cloneRequest = null;
-    cloneCancelRequest = invoke("threads.cloneCancel", { folder: cloneActivePath });
-    return;
-  }
-  close();
+function stopClone() {
+  if (!cloneActivePath || cloneCancelRequest) return;
+  cloneRequest = null;
+  cloneCancelRequest = invoke("threads.cloneCancel", { folder: cloneActivePath });
 }
 
 function submitPrimary() {
@@ -625,7 +626,7 @@ function renderInput(placeholder, options = {}) {
     onBackspace: backspace ? ({ text }) => handleBackspace(text) : undefined,
     onSubmit: ({ primary }) => handleEnter(Boolean(primary)),
     onSubmitBlank: ({ primary }) => handleEnter(Boolean(primary)),
-    onEscape: close,
+    onEscape: createRequest || confirmingForget || cloneCancelRequest ? undefined : close,
   });
 }
 
@@ -675,7 +676,7 @@ function renderSourcesBody() {
   ]);
 }
 
-function renderLocalBody() {
+function renderLocalBody(openedSession, canSubmit) {
   const entries = visibleBrowseEntries();
   const active = Math.max(0, Math.min(entries.length - 1, highlight));
   const { filter } = parseBrowseInput(inputText);
@@ -715,8 +716,20 @@ function renderLocalBody() {
         : null,
     ],
   );
+  const current = browsePath?.startsWith("/") && !browseError && !browseRequest;
+  const openFiles = button({
+    key: "add-project-open-files",
+    title: platform.mac ? "Open in Finder" : "Open in Files",
+    quiet: true,
+    compact: true,
+    disabled: !current,
+  });
   return col({ w: "full", grow: 1, minH: 0, gap: 8 }, [
-    label("Directories", "meta", { px: menuLayout.rowPad }),
+    localPath(openedSession, canSubmit),
+    row({ w: "full", align: "center" }, [
+      label("Directories", "meta", { px: menuLayout.rowPad, grow: 1 }),
+      current ? openFolder({ folder: browsePath }, [openFiles]) : openFiles,
+    ]),
     browseError ? feedback("add-project-error", browseError) : null,
     entries.length > 0 ? reveal({ target: "add-project-entry-" + active }, [listNode]) : listNode,
   ]);
@@ -762,7 +775,7 @@ function renderNewBody(openedSession) {
   ]);
 }
 
-function renderGitUrlBody() {
+function renderGitUrlBody(openedSession, canSubmit) {
   const percent = cloneProgress?.percent;
   return col({ w: "full", grow: 1, minH: 0, gap: 10 }, [
     renderInput("https://github.com/owner/repo.git", {
@@ -770,6 +783,7 @@ function renderGitUrlBody() {
       backspace: true,
       leading: "link",
     }),
+    offer && !cloneRequest && !cloneCancelRequest ? offerFolder(openedSession, canSubmit) : null,
     cloneActivePath
       ? row({ w: "full", align: "center", gap: 8, px: 2, shrink: false }, [
           typeof percent === "number"
@@ -784,54 +798,42 @@ function renderGitUrlBody() {
           }),
         ])
       : null,
-    cloneError ? feedback("add-project-error", cloneError) : null,
+    cloneError && !confirmingForget ? feedback("add-project-error", cloneError) : null,
   ]);
 }
 
-function localHeader(openedSession, canSubmit) {
+function localPath(openedSession, canSubmit) {
   const browse = iconButton({
     key: "add-project-choose-folder",
     title: "Choose folder",
     symbol: "folder",
   });
-  return row(
-    { key: "add-project-header", w: "full", h: 48, px: 10, align: "center", gap: 4, shrink: false },
-    [
-      iconButton({ key: "add-project-back", title: "Back", symbol: "left", onPress: goSources }),
-      col({ grow: 1, minW: 0 }, [
-        renderInput("Enter a folder path", {
-          mono: true,
-          backspace: true,
-          backspaceBoundary: true,
-          leading: null,
-        }),
-      ]),
-      canSubmit
-        ? pickFolder(
-            {
-              onPick(answer) {
-                if (openedSession !== session) return;
-                const callback = onAddProject;
-                close();
-                callback?.(answer);
-              },
-            },
-            [browse],
-          )
-        : browse,
-      label(platform.mac ? "⌘↵" : "Ctrl+Enter", "reference", { px: 4 }),
-      button({
-        key: "add-project-submit",
-        title: "Add",
-        compact: true,
-        disabled: !canSubmit || !resolvedLocalFolder(),
-        onPress: submitLocal,
+  return row({ w: "full", align: "center", gap: 4, shrink: false }, [
+    col({ grow: 1, minW: 0 }, [
+      renderInput("Enter a folder path", {
+        mono: true,
+        backspace: true,
+        backspaceBoundary: true,
+        leading: null,
       }),
-    ],
-  );
+    ]),
+    canSubmit
+      ? pickFolder(
+          {
+            onPick(answer) {
+              if (openedSession !== session) return;
+              const callback = onAddProject;
+              close();
+              callback?.(answer);
+            },
+          },
+          [browse],
+        )
+      : browse,
+  ]);
 }
 
-function offerFooter(openedSession, canSubmit) {
+function offerFolder(openedSession, canSubmit) {
   const isIdle = canSubmit && !busy();
   const choose = button({
     key: "add-project-offer-folder",
@@ -840,19 +842,9 @@ function offerFooter(openedSession, canSubmit) {
     disabled: !isIdle,
   });
   const repository = repositoryOf(offer);
-  return {
-    footerLeft: [
-      button({
-        key: "add-project-offer-forget",
-        title: "Forget everywhere",
-        quiet: true,
-        danger: true,
-        compact: true,
-        disabled: !isIdle,
-        onPress: forget,
-      }),
-    ],
-    choose: isIdle
+  return row({ w: "full", align: "center", gap: 8 }, [
+    label("Existing checkout", "control", { grow: 1 }),
+    isIdle
       ? pickFolder(
           {
             onPick(answer) {
@@ -865,74 +857,83 @@ function offerFooter(openedSession, canSubmit) {
           [choose],
         )
       : choose,
-  };
+  ]);
 }
 
-function renderFooter(canSubmit, openedSession) {
-  if (step === "sources") {
+function actions(canSubmit) {
+  if (step === "sources") return { onPrimarySubmit: activateHighlighted };
+  if (cloneRequest || cloneCancelRequest) {
     return {
-      footer: [
-        button({ key: "add-project-cancel", title: "Cancel", compact: true, onPress: close }),
-      ],
-    };
-  }
-  if (step === "local") {
-    const current = browsePath?.startsWith("/") && !browseError && !browseRequest;
-    const openFiles = button({
-      key: "add-project-open-files",
-      title: platform.mac ? "Open in Finder" : "Open in Files",
-      quiet: true,
-      compact: true,
-      disabled: !current,
-    });
-    return {
-      footerLeft: [
-        row({ align: "center", gap: 8 }, [
-          label("↑ ↓  Navigate", "meta"),
-          label("Enter  Select", "meta"),
-          label("Backspace  Back", "meta"),
-          label("Esc  Close", "meta"),
-        ]),
-      ],
-      footer: [current ? openFolder({ folder: browsePath }, [openFiles]) : openFiles],
-    };
-  }
-  if (step === "new") {
-    return {
-      footer: [
-        button({ key: "add-project-cancel", title: "Cancel", compact: true, onPress: close }),
-        button({
-          key: "add-project-submit",
-          title: "Create",
-          primary: true,
-          compact: true,
-          disabled: !canSubmit || Boolean(createRequest) || !resolvedNewFolder(),
-          onPress: submitNew,
-        }),
-      ],
-    };
-  }
-  const offered = offer && !cloneRequest ? offerFooter(openedSession, canSubmit) : null;
-  return {
-    footerLeft: offered?.footerLeft,
-    footer: [
-      offered?.choose ??
-        button({
-          key: "add-project-cancel",
-          title: "Cancel",
-          compact: true,
-          disabled: Boolean(cloneCancelRequest),
-          onPress: cancelAction,
-        }),
-      button({
-        key: "add-project-submit",
-        title: "Clone",
-        primary: true,
+      footerLeft: button({
+        key: "add-project-stop",
+        title: "Stop cloning",
+        danger: true,
         compact: true,
-        disabled: !canSubmit || busy() || !inputText.trim(),
-        onPress: submitClone,
+        disabled: !cloneActivePath || !!cloneCancelRequest,
+        onPress: stopClone,
       }),
+      footer: button({
+        key: "add-project-dismiss",
+        title: "Close",
+        compact: true,
+        disabled: !!cloneCancelRequest,
+        onPress: close,
+      }),
+    };
+  }
+  const local = step === "local";
+  const creating = step === "new";
+  return {
+    footerLeft: [
+      button({
+        key: "add-project-back",
+        title: "Back",
+        compact: true,
+        disabled: busy(),
+        onPress: goSources,
+      }),
+      offer
+        ? button({
+            key: "add-project-offer-forget",
+            title: "Forget everywhere",
+            danger: true,
+            compact: true,
+            disabled: !canSubmit || busy(),
+            onPress: () => {
+              cloneError = null;
+              confirmingForget = true;
+            },
+          })
+        : null,
     ],
+    cancelKey: "add-project-cancel",
+    submit: {
+      key: "add-project-submit",
+      title: local ? "Add project" : creating ? "Create project" : "Clone repository",
+      disabled:
+        !canSubmit ||
+        confirmingForget ||
+        !(local ? resolvedLocalFolder() : creating ? resolvedNewFolder() : inputText.trim()),
+      onPress: submitPrimary,
+    },
+    overlay: confirmingForget
+      ? confirmDialog({
+          key: "add-project-forget",
+          title: "Forget “" + nameOf(offer) + "” everywhere?",
+          message:
+            cloneError ??
+            "This removes the project offer from all machines. Existing checkouts stay.",
+          confirmTitle: "Forget everywhere",
+          confirmSymbol: null,
+          focusReturn: "add-project-offer-forget",
+          disabled: !!forgetRequest,
+          onCancel: () => {
+            confirmingForget = false;
+            cloneError = null;
+          },
+          onConfirm: forget,
+        })
+      : null,
   };
 }
 
@@ -951,14 +952,16 @@ function render(chrome, addProject, offered) {
         ? offer
           ? nameOf(offer)
           : "Git URL"
-        : "Add project";
+        : step === "local"
+          ? "Local folder"
+          : "Add project";
   const body =
     step === "local"
-      ? renderLocalBody()
+      ? renderLocalBody(openedSession, canSubmit)
       : step === "new"
         ? renderNewBody(openedSession)
         : step === "git-url"
-          ? renderGitUrlBody()
+          ? renderGitUrlBody(openedSession, canSubmit)
           : renderSourcesBody();
 
   return dialog(
@@ -971,20 +974,10 @@ function render(chrome, addProject, offered) {
       ...(step === "local" ? { height: Math.min(420, maxHeight) } : {}),
       focusReturn,
       onDismiss: close,
-      onPrimarySubmit: submitPrimary,
+      pending: !!(createRequest || forgetRequest || cloneCancelRequest),
       closeKey: "add-project-close",
-      header: step === "local" ? localHeader(openedSession, canSubmit) : undefined,
-      headerDivider: true,
-      leadingHeader:
-        step !== "sources"
-          ? iconButton({
-              key: "add-project-back",
-              title: "Back",
-              symbol: "left",
-              onPress: busy() ? undefined : goSources,
-            })
-          : null,
-      ...renderFooter(canSubmit, openedSession),
+      hideClose: !!(cloneRequest || cloneCancelRequest),
+      ...actions(canSubmit),
     },
     [body],
   );

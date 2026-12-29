@@ -1380,6 +1380,7 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
     let triggers_2 = next_page_rpc(&rx, "automations.triggers");
     reply(&mut rt, &triggers_2, json!({"kinds": []}));
     let scheduling = next_page_rpc(&rx, "automations.scheduling");
+    let enabled = element(&rt, "routine-enabled").path;
     reply(
         &mut rt,
         &scheduling,
@@ -1389,6 +1390,7 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
     assert!(rt.find("modal-bot-routine").is_some());
     assert!(rt.find("routine-delete").is_some());
     assert!(shows(&rt, "Scheduled by Studio"));
+    assert_eq!(element(&rt, "routine-enabled").path, enabled);
     assert!(!element(&rt, "routine-run-now").focusable);
     assert!(rt.find("routine-move").is_some());
     let runs_req = next_page_rpc(&rx, "automations.runs");
@@ -1445,10 +1447,9 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
     );
     reply(&mut rt, &upd, json!({"bot": bot}));
 
-    // Inline identity popover (no duplicate Edit Bot modal)
     rt.click("bot-inspector-identity");
     rt.frame(0.2);
-    assert!(rt.find("bot-identity-popover").is_some());
+    assert!(rt.find("bot-identity-dialog").is_some());
     rt.click("bot-identity-style-soft-matte");
     rt.frame(0.2);
     rt.click("bot-identity-character-bun");
@@ -1464,7 +1465,7 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
         json!({"color":"purple","face":{"style":"soft-matte","character":"bun"}})
     );
     reply(&mut rt, &save_id, json!({"bot": bot}));
-    assert!(rt.find("bot-identity-popover").is_none());
+    assert!(rt.find("bot-identity-dialog").is_none());
 
     // Inline Computer permissions popover
     rt.click("bot-inspector-permissions");

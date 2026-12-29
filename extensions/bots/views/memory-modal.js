@@ -15,7 +15,7 @@ const {
   radius,
   recoveryToasts,
   row,
-  textField,
+  input,
   textarea,
 } = require("./view");
 
@@ -79,8 +79,6 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
 
   function loadNote(path) {
     if (!bot || !path) return;
-    creating = false;
-    selectedPath = path;
     confirmingDelete = false;
     copiedPath = null;
     error = null;
@@ -89,6 +87,7 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
 
   function startNewNote() {
     creating = true;
+    readKey = null;
     selectedPath = null;
     newPathDraft = "";
     loadedContent = "";
@@ -109,13 +108,14 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
     copiedPath = null;
     error = null;
     const first = notes[0] ?? "index.md";
-    selectedPath = first;
     if (first === "index.md" && typeof initialIndex === "string") {
+      selectedPath = first;
       loadedContent = initialIndex;
       editorDraft = initialIndex;
       editorVersion++;
       readKey = null;
     } else {
+      selectedPath = null;
       loadedContent = "";
       editorDraft = "";
       editorVersion++;
@@ -143,11 +143,11 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
         error = rpc.reason(frame.error, "Could not read note.");
       } else {
         if (Array.isArray(frame.result?.notes)) notes = sortNotes(frame.result.notes);
-        if (frame.result?.path === selectedPath) {
-          loadedContent = frame.result?.content ?? "";
-          editorDraft = loadedContent;
-          editorVersion++;
-        }
+        creating = false;
+        selectedPath = frame.result.path;
+        loadedContent = frame.result.content ?? "";
+        editorDraft = loadedContent;
+        editorVersion++;
       }
       return true;
     }
@@ -169,13 +169,14 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
     }
     if (key === deleteKey) {
       deleteKey = null;
-      confirmingDelete = false;
       if (frame.error) {
         error = rpc.reason(frame.error, "Could not delete note.");
       } else {
         if (Array.isArray(frame.result?.notes)) notes = sortNotes(frame.result.notes);
-        const fallback = notes[0] ?? "index.md";
-        loadNote(fallback);
+        selectedPath = null;
+        editorDraft = loadedContent = "";
+        editorVersion++;
+        loadNote(notes[0] ?? "index.md");
         onRefreshBot?.(bot?.id);
       }
       return true;
@@ -221,15 +222,18 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
     });
   }
 
-  function render(connected) {
+  function render(connected, chrome) {
     if (!open || !bot) return null;
-    const busy = !connected || !!saveKey || !!deleteKey;
+    const pending = !!saveKey || !!deleteKey;
+    const busy = !connected || pending;
+    const width = Math.min(820, chrome.width - 40);
     const isIndex = !creating && selectedPath === "index.md";
     const canDelete = !creating && !!selectedPath && !isIndex;
     const dirty = creating
       ? !!newPathDraft.trim() || !!editorDraft.trim()
       : editorDraft !== loadedContent;
-    const canSave = !busy && (creating ? !!normalizePath(newPathDraft) : dirty);
+    const canSave =
+      !busy && !readKey && (creating ? !!normalizePath(newPathDraft) : !!selectedPath && dirty);
     const displayPath = creating
       ? normalizePath(newPathDraft) || "notes.md"
       : selectedPath || "index.md";
@@ -261,21 +265,20 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
 
     const rail = col(
       {
-        w: 232,
+        w: Math.min(232, Math.floor(width / 3)),
         h: "full",
         shrink: false,
         fill: "bg-base",
       },
       [
-        row({ h: 56, px: 14, align: "center", shrink: false }, [
-          label("Memory", "control", { grow: 1, color: "text-strong", weight: 500 }),
+        row({ h: 52, pl: 20, pr: 14, align: "center", shrink: false }, [
+          label("Memory", "card", { grow: 1, minW: 0, truncate: true }),
           iconButton({
             key: "bot-memory-new",
             title: "New note",
             symbol: "plus",
             size: 28,
-            disabled: busy,
-            onPress: startNewNote,
+            onPress: busy ? undefined : startNewNote,
           }),
         ]),
         col(
@@ -288,7 +291,7 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
                 key: "bot-memory-note-" + index,
                 role: "button",
                 label: path,
-                focusable: true,
+                focusable: !busy,
                 w: "full",
                 h: 32,
                 px: 10,
@@ -297,7 +300,7 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
                 radius: radius.lg,
                 fill: active ? "surface-2" : undefined,
                 hover: active ? undefined : "surface-hover",
-                onPress: () => loadNote(path),
+                onPress: busy ? undefined : () => loadNote(path),
               },
               [
                 icon(indexFile ? "preset" : "file", active ? "text-strong" : "text-weaker", 13),
@@ -314,10 +317,10 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
           }),
         ),
         divider(),
-        col({ h: 56, px: 12, justify: "center", shrink: false }, [
+        col({ h: 52, px: 12, justify: "center", shrink: false }, [
           button({
             key: "bot-memory-consolidate",
-            title: "Consolidate memory",
+            title: width < 620 ? "Consolidate" : "Consolidate memory",
             compact: true,
             disabled: busy || !!consolidateKey,
             onPress: () => {
@@ -330,54 +333,25 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
       ],
     );
 
-    const editorHeader = row(
-      {
-        h: 56,
-        px: 24,
-        gap: 12,
-        align: "center",
-        shrink: false,
-      },
-      [
-        creating
-          ? col({ grow: 1, minW: 0, gap: 2 }, [
-              textField({
-                id: "bot-memory-new-path-" + editorVersion,
-                initial: newPathDraft,
-                transient: true,
-                autoFocus: true,
-                placeholder: "notes.md",
-                maxLines: 1,
-                mono: true,
-                onChange: ({ text }) => {
-                  newPathDraft = text;
-                  error = null;
-                },
-                onEscape: hide,
-              }),
-              pathLine,
-            ])
-          : col({ grow: 1, minW: 0, gap: 2 }, [
-              label(selectedPath ?? "index.md", "control", {
-                mono: true,
-                color: "text-strong",
-                weight: 500,
-                truncate: true,
-              }),
-              pathLine,
-            ]),
-        iconButton({
-          key: "bot-memory-close",
-          title: "Close",
-          symbol: "close",
-          size: 28,
-          onPress: hide,
-        }),
-      ],
-    );
-
-    const editorBody = col({ grow: 1, minH: 0, px: 24, py: 20, gap: 10 }, [
-      feedback("bot-memory-error", error, {
+    const editorBody = col({ grow: 1, minH: 0, px: 20, pt: 16, pb: 18, gap: 10 }, [
+      creating
+        ? input({
+            id: "bot-memory-new-path-" + editorVersion,
+            name: "File name",
+            initial: newPathDraft,
+            transient: true,
+            autoFocus: true,
+            placeholder: "notes.md",
+            mono: true,
+            onChange: ({ text }) => {
+              newPathDraft = text;
+              error = null;
+            },
+            onEscape: hide,
+          })
+        : null,
+      pathLine,
+      feedback("bot-memory-error", confirmingDelete ? null : error, {
         dismiss: () => {
           error = null;
         },
@@ -409,8 +383,9 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
           symbol: "delete",
           danger: true,
           compact: true,
-          disabled: busy,
+          disabled: busy || !!readKey,
           onPress: () => {
+            error = null;
             confirmingDelete = true;
           },
         });
@@ -420,52 +395,30 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
         ? confirmDialog({
             key: "bot-memory-delete-dialog",
             title: "Delete “" + selectedPath + "”?",
-            message: "This permanently deletes this note from the bot’s memory.",
+            message: error ?? "This permanently deletes this note from the bot’s memory.",
             cancelKey: "bot-memory-delete-cancel",
             confirmKey: "bot-memory-delete-confirm",
             confirmTitle: "Delete",
             confirmSymbol: "delete",
-            disabled: busy,
+            disabled: pending,
+            confirmDisabled: !connected,
             focusReturn: "bot-memory-delete",
             onCancel: () => {
               confirmingDelete = false;
+              error = null;
             },
             onConfirm: deleteCurrent,
           })
         : null;
 
-    const footerButtons = [
-      !creating
-        ? button({
-            key: "bot-memory-revert",
-            title: "Revert",
-            compact: true,
-            disabled: busy || !dirty,
-            onPress: () => {
-              editorDraft = loadedContent;
-              editorVersion++;
-              error = null;
-            },
-          })
-        : button({
-            key: "bot-memory-cancel",
-            title: "Cancel",
-            compact: true,
-            disabled: busy,
-            onPress: () => {
-              creating = false;
-              loadNote(notes[0] ?? "index.md");
-            },
-          }),
-      button({
-        key: "bot-memory-save",
-        title: "Save",
-        primary: true,
-        compact: true,
-        disabled: !canSave,
-        onPress: saveCurrent,
-      }),
-    ];
+    function cancelEdit() {
+      if (creating) loadNote(notes[0] ?? "index.md");
+      else {
+        editorDraft = loadedContent;
+        editorVersion++;
+        error = null;
+      }
+    }
 
     const toast = recoveryToasts(
       [
@@ -482,18 +435,27 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
     return dialog(
       {
         key: "modal-bot-memory",
-        label: "Bot memory",
-        width: 820,
-        height: 580,
-        maxW: 820,
-        maxH: 580,
+        title: creating ? "New note" : displayPath,
+        width,
+        height: Math.min(580, chrome.height - 40),
         focusReturn: "bot-memory",
         onDismiss: hide,
+        pending,
         rail,
-        header: editorHeader,
+        headerDivider: true,
+        closeKey: "bot-memory-close",
         flush: true,
         footerLeft: deleteControl,
-        footer: footerButtons,
+        cancelKey: creating ? "bot-memory-cancel" : "bot-memory-revert",
+        cancelTitle: creating ? "Cancel" : "Revert changes",
+        cancelDisabled: !!readKey || (!creating && !dirty),
+        onCancel: cancelEdit,
+        submit: {
+          key: "bot-memory-save",
+          title: creating ? "Create note" : "Save",
+          disabled: !canSave,
+          onPress: saveCurrent,
+        },
         overlay: [deleteConfirmModal, toast ? windowOverlay({}, [toast]) : null],
       },
       [editorBody],

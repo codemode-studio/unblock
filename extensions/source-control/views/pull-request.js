@@ -2257,7 +2257,6 @@ function merge(input, state) {
               compact: true,
               key: "merge-cancel",
               title: "Cancel",
-              quiet: true,
               disabled: !!busy,
               onPress: () => {
                 state.confirm = false;

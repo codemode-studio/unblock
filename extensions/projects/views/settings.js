@@ -195,6 +195,7 @@ module.exports = function createProjectSettingsViews(host) {
   let tab = "overview";
   let error = null;
   let script = null;
+  let deletingScript = false;
   let removing = false;
   let removalKey = null;
   let losses = null;
@@ -237,6 +238,7 @@ module.exports = function createProjectSettingsViews(host) {
     removalKey = null;
     losses = null;
     script = null;
+    deletingScript = false;
     error = null;
     revision++;
   }
@@ -1277,7 +1279,7 @@ module.exports = function createProjectSettingsViews(host) {
         [
           button({
             key: "project-remove",
-            title: "Remove project",
+            title: count ? "Delete project" : "Remove project",
             danger: true,
             disabled,
             onPress: () => {
@@ -1300,7 +1302,7 @@ module.exports = function createProjectSettingsViews(host) {
             confirmTitle: losses?.length
               ? "Delete anyway"
               : count
-                ? "Delete project and threads"
+                ? "Delete project"
                 : "Remove project",
             disabled: !!writeKey,
             confirmDisabled: disabled || (!!count && !losses),
@@ -1460,6 +1462,7 @@ module.exports = function createProjectSettingsViews(host) {
     if (!script) return null;
     const draft = script;
     const editing = !!draft.id;
+    const index = editing ? project.scripts.findIndex((s) => s.id === draft.id) : -1;
     const dialogTitle = editing ? "Edit script" : "Add script";
     const valid = !!(draft.name.trim() && draft.command.trim());
     function save() {
@@ -1491,7 +1494,7 @@ module.exports = function createProjectSettingsViews(host) {
         keepText: true,
         transient: true,
         autoFocus: key === "name",
-        onEscape: disabled ? undefined : closeDialog,
+        onEscape: writeKey || deletingScript ? undefined : closeDialog,
         onChange: ({ text }) => {
           draft[key] = text;
         },
@@ -1504,46 +1507,52 @@ module.exports = function createProjectSettingsViews(host) {
         title: dialogTitle,
         width: 536,
         maxH: state.height,
-        focusReturn: editing
-          ? "project-script-edit-" + project.scripts.findIndex((s) => s.id === draft.id)
-          : "project-script-add",
+        focusReturn: editing ? "project-script-edit-" + index : "project-script-add",
         closeKey: "project-script-close",
-        closeDisabled: disabled,
-        onDismiss: disabled ? undefined : closeDialog,
-        onPrimarySubmit: save,
+        onDismiss: closeDialog,
+        pending: !!writeKey,
         scrollY: true,
-        footerLeft: editing
-          ? iconTextButton({
-              key: "project-script-delete",
-              title: "Delete script",
-              symbol: "delete",
-              compact: true,
-              danger: true,
-              disabled,
-              onPress: () =>
+        footerLeft:
+          index >= 0
+            ? iconTextButton({
+                key: "project-script-delete",
+                title: "Delete script",
+                symbol: "delete",
+                compact: true,
+                danger: true,
+                disabled,
+                onPress: () => {
+                  error = null;
+                  deletingScript = true;
+                },
+              })
+            : null,
+        cancelKey: "project-script-cancel",
+        submit: {
+          key: "project-script-save",
+          title: editing ? "Save" : "Add script",
+          disabled: !valid || disabled || deletingScript,
+          onPress: save,
+        },
+        overlay: deletingScript
+          ? confirmDialog({
+              key: "project-script-removal",
+              title: "Delete “" + (project.scripts[index]?.name ?? draft.name) + "”?",
+              message: error ?? "This removes the script from the project’s settings.",
+              focusReturn: "project-script-delete",
+              disabled: !!writeKey,
+              confirmDisabled: disabled,
+              onCancel: () => {
+                deletingScript = false;
+                error = null;
+              },
+              onConfirm: () =>
                 update({ scripts: project.scripts.filter((s) => s.id !== draft.id) }, state),
             })
           : null,
-        footer: [
-          button({
-            key: "project-script-cancel",
-            title: "Cancel",
-            compact: true,
-            disabled,
-            onPress: closeDialog,
-          }),
-          button({
-            key: "project-script-save",
-            title: editing ? "Save changes" : "Add script",
-            compact: true,
-            primary: true,
-            disabled: !valid || disabled,
-            onPress: save,
-          }),
-        ],
       },
       [
-        error ? feedback("project-script-error", error) : null,
+        error && !deletingScript ? feedback("project-script-error", error) : null,
         formRow(
           "Name",
           button({

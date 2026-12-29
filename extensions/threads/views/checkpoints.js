@@ -1,7 +1,7 @@
 const {
   box,
   button,
-  dialog: modalDialog,
+  confirmDialog,
   fieldError,
   icon,
   label,
@@ -168,7 +168,7 @@ function turnChanges({ checkpoint, onOpenDiff }) {
 function dialogMessage(dialog) {
   const turns = dialog.removedTurns === 1 ? "1 turn" : dialog.removedTurns + " turns";
   const files = dialog.canRestoreFiles
-    ? " Revert files too also undoes every file change made since."
+    ? " Rewinding files also undoes all file changes since that message."
     : dialog.hasWorktree
       ? " Files stay as they are because this point has no file snapshot."
       : " Files stay as they are because this thread works in its project folder.";
@@ -183,40 +183,28 @@ function dialogMessage(dialog) {
 function confirmRewind({ dialog: state, onCancel, onConfirm }) {
   if (!state) return null;
   const busy = !!state.pending;
-  return modalDialog(
+  return confirmDialog(
     {
-      modalKey: "rollback-confirm-modal",
       key: "rollback-confirm",
-      title: "Edit from here?",
-      subtitle: dialogMessage(state),
-      width: 420,
-      hideClose: true,
+      title: "Rewind conversation?",
+      message: dialogMessage(state),
+      width: 496,
       focusReturn: state.focusReturn,
-      onDismiss: busy ? undefined : onCancel,
-      footer: [
-        button({
-          key: "rollback-cancel",
-          title: "Cancel",
-          compact: true,
-          disabled: busy,
-          onPress: onCancel,
-        }),
-        button({
-          key: "rollback-files",
-          title: "Revert files too",
-          compact: true,
-          danger: true,
-          disabled: busy || !state.canRestoreFiles,
-          onPress: () => onConfirm(true),
-        }),
-        button({
-          key: "rollback-keep-files",
-          title: "Revert and keep changes",
-          compact: true,
-          disabled: busy,
-          onPress: () => onConfirm(false),
-        }),
-      ],
+      disabled: busy,
+      cancelKey: "rollback-cancel",
+      onCancel,
+      danger: false,
+      confirmKey: "rollback-keep-files",
+      confirmTitle: "Rewind conversation",
+      onConfirm: () => onConfirm(false),
+      footerLeft: button({
+        key: "rollback-files",
+        title: "Rewind and revert files",
+        compact: true,
+        danger: true,
+        disabled: busy || !state.canRestoreFiles,
+        onPress: () => onConfirm(true),
+      }),
     },
     state.error
       ? [fieldError("rollback-error-row", state.error, { textKey: "rollback-error" })]

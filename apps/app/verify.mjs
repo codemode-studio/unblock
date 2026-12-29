@@ -108,6 +108,7 @@ await withApp(
     const parent = await capture("returned");
     assert(!find(parent, "snooze-1h"));
     assert(find(parent, "options-snooze")?.focused);
+    await input({ type: "move", key: "options-find" });
     await call("clock", { mode: "wall" });
     await call("input", { events: [{ type: "move", key: "options-snooze" }] });
     await call("wait", { key: "snooze-tomorrow" });
@@ -400,6 +401,7 @@ await withApp(
     await tap("check-0");
     await tap("reply-0");
     await input({ type: "type", text: "The first request counts.", every: 0 });
+    await input({ type: "wheel", key: "request-view", dy: -180, precise: true });
     await tap("send-reply");
     await tap("resolve-0");
     const resolved = await capture("reply-resolved");
@@ -523,8 +525,8 @@ await withApp(
     await tap("pr-actions");
     await capture("merged-actions");
     await tap("pr-revert");
-    assert.equal(find(await screen(), "pr-revert").label, "Confirm revert");
-    await tap("pr-revert");
+    assert(find(await capture("confirm-revert"), "pr-revert-confirm"));
+    await tap("pr-revert-confirm");
     const revert = await capture("revert");
     assert(shows(revert, "request-heading", "revert-41"));
     assert(revert.some((e) => e.path.includes("/request-description/") && e.text?.includes("#41")));

@@ -321,7 +321,14 @@ function createRunHistory({ prefix, invoke, openThread, working }) {
     const more = Math.min(PAGE, runs.length - shown.length);
     const memo = state.memo ?? ((_key, _versions, draw) => draw());
     const runsCard = box(
-      { w: "full", radius: radius.panel, fill: "surface-1", shadow: "raised", shrink: false },
+      {
+        key: prefix + "-runs-card",
+        w: "full",
+        radius: radius.panel,
+        fill: "surface-1",
+        shadow: "raised",
+        shrink: false,
+      },
       [
         col({ w: "full", radius: radius.panel, clip: true }, [
           ...shown.map((run, index) =>
