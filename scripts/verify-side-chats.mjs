@@ -28,6 +28,7 @@ export async function checkSideChats(tools) {
     "The slowest query reads every message.\n\nAn index on the thread and its position would let it stop early.",
   );
   await run("threads.wait", { threadId, timeoutSeconds: 15 });
+  await capture("side-chat-thread");
   await tap(threadId);
   await wait({ text: "An index on the thread and its position would let it stop early." });
   await run("threads.send", { threadId, text: "Add that index" });

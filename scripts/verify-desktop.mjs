@@ -13,6 +13,24 @@ import { checkPairing } from "./verify-pairing.mjs";
 import { checkSideChats } from "./verify-side-chats.mjs";
 import { checkWorkflows } from "./verify-workflows.mjs";
 
+const JOURNEYS = [
+  "threads",
+  "extensions",
+  "machines",
+  "pairing",
+  "citations",
+  "side-chats",
+  "automations",
+  "github-triggers",
+  "workflows",
+];
+const named = process.argv.slice(2);
+if (named.some((journey) => !JOURNEYS.includes(journey))) {
+  console.error(`Usage: vp run verify:desktop [journey...]\nJourneys: ${JOURNEYS.join(", ")}`);
+  process.exit(64);
+}
+const chosen = JOURNEYS.filter((journey) => named.length === 0 || named.includes(journey));
+
 const { verify, name, home, repo, env, status, run, un, nextTurn, steps, passed } =
   verification("desktop");
 const out = join(SCRATCH, "proof", name);
@@ -255,7 +273,7 @@ function once(elements, text) {
   assert.equal(matches.length, 1, "Expected one visible copy of " + JSON.stringify(text));
 }
 
-await verify(async (socket) => {
+const check = async (socket) => {
   const firstPid = await status();
   await run("settings.set", { id: "machines.name", value: "Studio" });
   await run("settings.set", {
@@ -293,6 +311,7 @@ await verify(async (socket) => {
 
   const drive = async (call) => {
     const { wait, gone, tap, type, input, send, capture, decide } = inspector(call);
+    const escape = () => input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
     const inspectConnection = async () => {
       await tap("developer");
       await wait({ key: "kernel-status", text: "Connected" });
@@ -301,7 +320,11 @@ await verify(async (socket) => {
       await tap("thread-options", "Thread options");
       await tap("options-" + action);
     };
-    try {
+    const scrollToAdded = async () => {
+      await input({ type: "move", key: "page-extensions" });
+      await input({ type: "wheel", key: "page-extensions", dy: -4000, precise: true });
+    };
+    const threads = async () => {
       await wait({ key: threadId, text: projectTitle });
       await tap(threadId);
       await wait({ text: history });
@@ -415,7 +438,10 @@ await verify(async (socket) => {
       await wait({ key: "send" });
       assert.deepEqual(primary(await capture("steer"), "Steer"), slot);
       await tap("send");
-      assert.deepEqual(await run("scripted.next-steer"), { runId: interrupted.runId, text: steer });
+      assert.deepEqual(await run("scripted.next-steer"), {
+        runId: interrupted.runId,
+        text: steer,
+      });
       await wait({ key: "interrupt" });
       const queued = "List the changed folders.";
       await type(threadId, queued);
@@ -481,7 +507,6 @@ await verify(async (socket) => {
       const offline = await capture("offline");
       once(offline, folders);
       assert.ok(offline.some((e) => e.key === "composer-" + threadId));
-      Object.assign(env, gitEnvWith(gitUser.settings));
       await un("serve", "--detach");
       assert.notEqual(await status(), firstPid);
       const afterRestart = await checkHistory(threadId, project.id, messages, runs, approved);
@@ -540,7 +565,10 @@ await verify(async (socket) => {
       passed("Find scrolled to the first matching message and advanced to the latest one");
 
       const other = join(repo, "..", "unblock");
-      const { project: empty } = await run("projects.create", { folder: other, title: "Unblock" });
+      const { project: empty } = await run("projects.create", {
+        folder: other,
+        title: "Unblock",
+      });
       const defaultModelSelection = { instanceId: "scripted", model: "sync-model" };
       await run("projects.update", { projectId: empty.id, defaultModelSelection });
       await tap("new-thread");
@@ -934,7 +962,19 @@ await verify(async (socket) => {
       await tap(older);
       await wait({ key: "composer-new", text: unsent });
       passed("Unsent drafts stayed in the sidebar, opened again and came back after Discard draft");
+    };
 
+    const extensions = async () => {
+      await un("stop");
+      Object.assign(env, gitEnvWith(gitUser.settings));
+      await un("serve", "--detach");
+      await status();
+      const own = await run("threads.create", {
+        folder: repo,
+        title: "Try extensions",
+        modelSelection,
+        accessMode: "full-access",
+      });
       const added = join(home, "spaces", "default", "extensions", "cost-on-rows");
       mkdirSync(join(added, "src"), { recursive: true });
       writeFileSync(join(added, "src", "index.ts"), handMadeExtension);
@@ -946,8 +986,6 @@ await verify(async (socket) => {
           description: "What each thread has spent",
         }),
       );
-      const escape = () =>
-        input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
       await tap("spaces");
       await tap("open-extensions");
       await wait({ key: "page-extensions", text: "Always on" });
@@ -981,10 +1019,6 @@ await verify(async (socket) => {
       passed(
         "Add extension listed each source and opened GitHub repository over the Extensions page",
       );
-      const scrollToAdded = async () => {
-        await input({ type: "move", key: "page-extensions" });
-        await input({ type: "wheel", key: "page-extensions", dy: -4000, precise: true });
-      };
       await scrollToAdded();
       await wait({ text: "Cost on rows" });
       const installed = await capture("extensions-added");
@@ -1062,13 +1096,13 @@ await verify(async (socket) => {
       await escape();
       passed("Added a private HTTPS extension and updated it after approving a new capability");
 
-      await tap(loose.threadId);
-      await wait({ key: "composer-" + loose.threadId });
+      await tap(own.threadId);
+      await wait({ key: "composer-" + own.threadId });
       await run("threads.send", {
-        threadId: loose.threadId,
+        threadId: own.threadId,
         text: "Show what a thread cost on its row.",
       });
-      const builder = await nextTurn(loose.threadId);
+      const builder = await nextTurn(own.threadId);
       const costs = { id: "thread-costs", name: "Thread costs" };
       const { path: costsFolder } = await builder.run("extensions.create", costs);
       const change = await builder.run("extensions.commit", {
@@ -1087,7 +1121,7 @@ await verify(async (socket) => {
       await wait({ key: "extension-undo" });
       const code = await capture("extension-change-code");
       once(code, "Show costs on thread rows");
-      await tap(loose.threadId);
+      await tap(own.threadId);
       await tap(changeKey + "-undo");
       await wait({ key: "extension-undo-dialog" });
       assert.ok(existsSync(costsFolder));
@@ -1132,7 +1166,7 @@ await verify(async (socket) => {
       await tap("standup-add");
       await wait({ text: "2 notes" });
       await capture("extension-page");
-      await tap(loose.threadId);
+      await tap(own.threadId);
       await tap("right-panel");
       await wait({ key: "panel-tabs" });
       await tap("panel-new");
@@ -1144,7 +1178,7 @@ await verify(async (socket) => {
       declareBoard("0.1.1");
       await wait({ key: "extension-view-failed" });
       assert.ok(
-        (await call("tree")).tree.elements.some((e) => e.key === "composer-" + loose.threadId),
+        (await call("tree")).tree.elements.some((e) => e.key === "composer-" + own.threadId),
       );
       const broken = await run("extensions.check", { id: "standup" });
       assert.ok(
@@ -1167,7 +1201,9 @@ await verify(async (socket) => {
       passed(
         "An extension's page and panel drew its stream, told a broken view to extensions.check and left with it",
       );
+    };
 
+    const machines = async () => {
       await tap("spaces");
       await tap("open-machines");
       await wait({ key: "machine-local-name", text: "Studio" });
@@ -1214,14 +1250,41 @@ await verify(async (socket) => {
       await capture("machines-pair-edits");
       passed("Chose Accept edits in the sharing controls");
       await tap("machine-close");
-      await checkPairing({ call, run, passed, wait, gone, tap, input, capture, out });
+    };
 
-      const page = { run, nextTurn, finish, passed, modelSelection, wait, tap, input, capture };
-      await checkCitations({ ...page, repo, gone, type });
-      await checkSideChats({ ...page, repo, gone, type });
-      await checkAutomations({ ...page, repo, project });
-      await checkGitHubTriggers({ ...page, home, env, repo });
-      await checkWorkflows({ ...page, home, repo, project });
+    const pairing = async () => {
+      await tap("spaces");
+      await tap("open-machines");
+      await checkPairing({ call, run, passed, wait, gone, tap, input, capture, out });
+    };
+
+    const openAutomations = async () => {
+      const { tree } = await call("tree");
+      if (tree.elements.some((e) => e.key === "automations-area-workflows")) return;
+      await tap("Automations");
+    };
+
+    const page = { run, nextTurn, finish, passed, modelSelection, wait, tap, input, capture };
+    const journeys = {
+      threads,
+      extensions,
+      machines,
+      pairing,
+      citations: () => checkCitations({ ...page, repo, gone, type }),
+      "side-chats": () => checkSideChats({ ...page, repo, gone, type }),
+      automations: () => checkAutomations({ ...page, repo, project }),
+      "github-triggers": async () => {
+        await openAutomations();
+        await checkGitHubTriggers({ ...page, home, env, repo });
+      },
+      workflows: async () => {
+        await openAutomations();
+        await checkWorkflows({ ...page, home, repo, project });
+      },
+    };
+    try {
+      await wait({ key: "composer-" + threadId, text: history });
+      for (const journey of chosen) await journeys[journey]();
     } catch (error) {
       await capture("failure").catch(() => {});
       throw error;
@@ -1229,4 +1292,6 @@ await verify(async (socket) => {
   };
   await using display = await headlessDisplay();
   await withApp(["--kernel-socket", socket], out, drive, display.env);
-});
+};
+
+await verify(check, () => ({ journeys: chosen }));

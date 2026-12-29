@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SUITES=2
+PLACES=2
 FREE_MB=8000
 
 usage() {
   cat >&2 <<'USAGE'
 Usage: scripts/heavy <kind> <command> [arguments]...
   suite   whole test suites, and window checks once the desktop app is built, two at a time
-  rust    anything that compiles the desktop app, one at a time
+  rust    anything that compiles the desktop app, two at a time
   alone   benchmarks and frame times, with nothing else running
 Waits for its turn, runs the command here and exits with its status. Every checkout on this machine shares the queue.
 USAGE
@@ -19,19 +19,19 @@ waiting() { echo "Waiting for $1." >&2; }
 
 lock() { flock -n "$1" || { waiting "$2" && flock "$1"; }; }
 
-take_suite() {
-  local slot told=
-  exec 5>"$locks/suites"
-  lock 5 "the suites queued before this one"
+take() {
+  local kind=$1 place told=
+  exec 5>"$locks/$kind"
+  lock 5 "the $kind jobs queued before this one"
   while :; do
-    for ((slot = 1; slot <= SUITES; slot++)); do
-      exec 6>"$locks/suite-$slot"
+    for ((place = 1; place <= PLACES; place++)); do
+      exec 6>"$locks/$kind-$place"
       if flock -n 6; then
         exec 5>&-
         return
       fi
     done
-    [ -n "$told" ] || waiting "one of $SUITES suites to finish"
+    [ -n "$told" ] || waiting "one of $PLACES $kind jobs to finish"
     told=1
     sleep 1
   done
@@ -58,11 +58,7 @@ main() {
   # Whoever holds the gate starts next, so a job that runs alone is not overtaken while others finish.
   exec 8>"$locks/gate" 9>"$locks/running"
   case $kind in
-    suite) take_suite ;;
-    rust)
-      exec 6>"$locks/rust"
-      lock 6 "another Rust build"
-      ;;
+    suite | rust) take "$kind" ;;
     alone) ;;
     *) usage ;;
   esac

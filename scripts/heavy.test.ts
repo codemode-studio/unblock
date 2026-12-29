@@ -73,13 +73,17 @@ describe.skipIf(process.platform !== "linux")("the queue for heavy jobs", () => 
     fs.rmSync(folder, { recursive: true, force: true });
   });
 
-  it("runs two suites beside a Rust build, and a third suite once one ends", async () => {
-    const [first, second, rust] = [start("suite"), start("suite"), start("rust")];
-    await Promise.all([first.running, second.running, rust.running]);
-    const third = start("suite");
-    await third.waits();
-    await first.finish();
-    await third.running;
+  it("runs two suites beside two Rust builds, and a third of either once one ends", async () => {
+    const [suite, rust] = [start("suite"), start("rust")];
+    const others = [start("suite"), start("rust")];
+    await Promise.all([suite, rust, ...others].map(({ running }) => running));
+    const [nextSuite, nextRust] = [start("suite"), start("rust")];
+    await Promise.all([nextSuite.waits(), nextRust.waits()]);
+    await rust.finish();
+    await nextRust.running;
+    await nextSuite.waits();
+    await suite.finish();
+    await nextSuite.running;
   });
 
   it("lets a job that runs alone go before the suites that came after it", async () => {
