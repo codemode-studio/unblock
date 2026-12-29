@@ -162,7 +162,7 @@ cat "$file" >"$tmp/before"
 awk -v key="${key}" '$1 != "ssh-ed25519" || $2 != key' "$tmp/before" >"$tmp/after"
 cmp -s "$tmp/before" "$file" || exit 1
 cmp -s "$tmp/before" "$tmp/after" || mv "$tmp/after" "$file"`;
-    yield* Ssh.run(connection, "sh -s", Buffer.from(script));
+    yield* Ssh.run(connection, "sh", Buffer.from(script));
   }).pipe(Effect.timeout("5 seconds"), Effect.ignore);
 
 export const removeKeys = (directory: string, host: string) =>
