@@ -1,0 +1,66 @@
+--- a/crates/terminal/src/pty_worker.rs
++++ b/crates/terminal/src/pty_worker.rs
+@@ -11,10 +11,14 @@ use rune_core::Waker;
+ use rune_core::time::Instant;
+ 
+ use crate::pty::{
++    InputSink,
+     COALESCE_BUDGET, COALESCE_MAX_BYTES, MAX_PERSIST_SCROLLBACK, PersistedTerminal, RestoreState, Screen,
+     SessionStatus, SharedState, TerminalConfig, WorkerCmd, build_core,
+ };
+ 
++/// A blinking bar until the program or a checkpoint picks its own.
++const DEFAULT_CURSOR: &[u8] = b"\x1b[5 q";
++
+ /// Kind of screen change accumulated during one worker turn.
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+ pub(crate) enum DirtyKind {
+@@ -105,6 +109,15 @@ pub(crate) fn apply_worker_cmd(
+         WorkerCmd::Resize { cols, rows, cell_w_px, cell_h_px } => {
+             screen.core.resize(cols, rows, cell_w_px, cell_h_px);
+         }
++        WorkerCmd::Restore { cols, rows, checkpoint } => {
++            let cell = screen.core.cb().size;
++            screen.core.resize(cols, rows, cell.cell_width, cell.cell_height);
++            screen.core.feed(b"\x1bc");
++            screen.core.feed(DEFAULT_CURSOR);
++            screen.core.feed(&checkpoint);
++            drop(screen.core.take_pty_writes());
++            *shared.selected_text.lock() = None;
++        }
+         WorkerCmd::Select(op) => {
+             screen.core.select(op);
+             *shared.selected_text.lock() = screen.core.selected_text();
+@@ -112,12 +125,12 @@ pub(crate) fn apply_worker_cmd(
+         }
+         WorkerCmd::SetTheme(theme) => {
+             screen.core.set_theme(theme);
+-            out_bytes.extend_from_slice(&screen.core.take_pty_writes());
++            drop(screen.core.take_pty_writes());
+         }
+         WorkerCmd::Output(chunk) => {
+             shared.cursor.fetch_add(chunk.len() as i64, Ordering::AcqRel);
+             screen.core.feed(&chunk);
+-            out_bytes.extend_from_slice(&screen.core.take_pty_writes());
++            drop(screen.core.take_pty_writes());
+             dirty.mark_output();
+             return true;
+         }
+@@ -136,6 +149,7 @@ pub(crate) fn run_stream_worker(
+     rx: Receiver<WorkerCmd>,
+     shared: Arc<SharedState>,
+     waker: Waker,
++    on_input: InputSink,
+ ) {
+     let Ok(core) = build_core(&config, restore.as_ref()) else { return };
+     let mut screen = Screen::new(core, true);
+@@ -219,6 +233,9 @@ pub(crate) fn run_stream_worker(
+                 }
+             };
+         }
++        if !sink.is_empty() {
++            on_input(std::mem::take(&mut sink));
++        }
+         match dirty {
+             DirtyKind::Immediate => screen.changed(&shared, &waker),
+             DirtyKind::Output => screen.changed_output(&shared, &waker),

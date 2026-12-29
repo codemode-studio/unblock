@@ -61,7 +61,7 @@ const List = Command.make("terminal.list", {
   input: ThreadInput,
   output: Schema.Struct({ terminals: Schema.Array(Terminal) }),
   access: "read",
-  expose: ["palette", "cli"],
+  expose: ["palette", "cli", "link"],
 });
 
 const Open = Command.make("terminal.open", {
@@ -75,7 +75,7 @@ const Open = Command.make("terminal.open", {
   }),
   output: Terminal,
   access: "destructive",
-  expose: ["cli"],
+  expose: ["cli", "link"],
 });
 
 const Write = Command.make("terminal.write", {
@@ -89,7 +89,7 @@ const Write = Command.make("terminal.write", {
   }),
   output: Schema.Struct({}),
   access: "destructive",
-  expose: ["cli"],
+  expose: ["cli", "link"],
 });
 
 const Resize = Command.make("terminal.resize", {
@@ -103,7 +103,7 @@ const Resize = Command.make("terminal.resize", {
   }),
   output: Schema.Struct({}),
   access: "destructive",
-  expose: ["cli"],
+  expose: ["cli", "link"],
 });
 
 const Control = Command.make("terminal.control", {
@@ -118,7 +118,7 @@ const Control = Command.make("terminal.control", {
   }),
   output: Schema.Struct({}),
   access: "destructive",
-  expose: ["cli"],
+  expose: ["cli", "link"],
 });
 
 const Close = Command.make("terminal.close", {
@@ -127,7 +127,7 @@ const Close = Command.make("terminal.close", {
   input: TerminalInput,
   output: Schema.Struct({}),
   access: "destructive",
-  expose: ["palette", "cli"],
+  expose: ["palette", "cli", "link"],
 });
 
 const Read = Command.make("terminal.read", {
@@ -198,7 +198,7 @@ const RunScript = Command.make("terminal.runScript", {
 const Output = Stream.make("terminal.output", {
   title: "A terminal's output",
   description:
-    "A snapshot with this watcher's attachmentId, then base64 output at byte offsets. Resume with that ID and offset for replay or a fresh snapshot. A local person can set claimIfFree on a new watch to take input only when free. Check the snapshot's role before typing.",
+    "A snapshot with this watcher's attachmentId, then base64 output at byte offsets. Resume with that ID and offset for replay or a fresh snapshot. A person here or on a machine linked at full access can set claimIfFree on a new watch to take input only when free. Check the snapshot's role before typing.",
   input: Schema.Struct({
     ...TerminalInput.fields,
     attachmentId: Schema.optional(AttachmentId),

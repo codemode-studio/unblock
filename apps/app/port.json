@@ -1,0 +1,176 @@
+{
+  "upstream": {
+    "name": "OpenCode Rune",
+    "url": "https://github.com/anomalyco/opencode-rune",
+    "notice": "Copyright (c) 2026 Anomaly. MIT License",
+    "license": "crates/terminal/LICENSE",
+    "clone": "refs/src/opencode-rune"
+  },
+  "specifiers": {},
+  "files": [
+    {
+      "upstream": "crates/terminal/build.rs",
+      "local": "crates/terminal/build.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/terminal/build_support.rs",
+      "local": "crates/terminal/build_support.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/terminal/build_support/cache.rs",
+      "local": "crates/terminal/build_support/cache.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/terminal/build_support/command.rs",
+      "local": "crates/terminal/build_support/command.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/terminal/src/compress.rs",
+      "local": "crates/terminal/src/compress.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/terminal/src/core.rs",
+      "local": "crates/terminal/src/core.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/terminal/src/ffi.rs",
+      "local": "crates/terminal/src/ffi.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/terminal/src/ffi/input.rs",
+      "local": "crates/terminal/src/ffi/input.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/terminal/src/ffi/render.rs",
+      "local": "crates/terminal/src/ffi/render.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/terminal/src/ffi_fns.rs",
+      "local": "crates/terminal/src/ffi_fns.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/terminal/src/find.rs",
+      "local": "crates/terminal/src/find.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/terminal/src/ghostty/callbacks.rs",
+      "local": "crates/terminal/src/ghostty/callbacks.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/terminal/src/ghostty/encode.rs",
+      "local": "crates/terminal/src/ghostty/encode.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/terminal/src/ghostty/mod.rs",
+      "local": "crates/terminal/src/ghostty/mod.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/terminal/src/ghostty/refs.rs",
+      "local": "crates/terminal/src/ghostty/refs.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/terminal/src/ghostty/render.rs",
+      "local": "crates/terminal/src/ghostty/render.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/terminal/src/ghostty/search.rs",
+      "local": "crates/terminal/src/ghostty/search.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/terminal/src/grapheme.rs",
+      "local": "crates/terminal/src/grapheme.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/terminal/src/input.rs",
+      "local": "crates/terminal/src/input.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/terminal/src/lib.rs",
+      "local": "crates/terminal/src/lib.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "Leave out the attachment to an OpenCode server, export the sink for what is typed, and allow the parts of the emulator Unblock doesn't call yet."
+    },
+    {
+      "upstream": "crates/terminal/src/marks.rs",
+      "local": "crates/terminal/src/marks.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/terminal/src/pty.rs",
+      "local": "crates/terminal/src/pty.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "Leave out the attachment to an OpenCode server; hand encoded input to a sink; and start the screen again from a checkpoint, since the kernel's daemon owns the size."
+    },
+    {
+      "upstream": "crates/terminal/src/pty_worker.rs",
+      "local": "crates/terminal/src/pty_worker.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "Give encoded input to the sink, restore a checkpoint, and drop the emulator's own answers, which the kernel's daemon gives."
+    },
+    {
+      "upstream": "crates/terminal/src/publish.rs",
+      "local": "crates/terminal/src/publish.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/terminal/src/render_extract.rs",
+      "local": "crates/terminal/src/render_extract.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/terminal/src/selection.rs",
+      "local": "crates/terminal/src/selection.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/terminal/src/theme.rs",
+      "local": "crates/terminal/src/theme.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/terminal/src/types.rs",
+      "local": "crates/terminal/src/types.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "features/terminal-surface/src/grid/cell.rs",
+      "local": "src/terminal_surface/cell.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "features/terminal-surface/src/draw.rs",
+      "local": "src/terminal_surface/draw.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "features/terminal-surface/src/grid/edge.rs",
+      "local": "src/terminal_surface/edge.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "features/terminal-surface/src/links.rs",
+      "local": "src/terminal_surface/links.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "Keep what finds a link and leave following it to the surface; read the shell's folder from its own machine without comparing host names."
+    }
+  ]
+}

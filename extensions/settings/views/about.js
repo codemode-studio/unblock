@@ -5,6 +5,7 @@ const appInfo = require("@unblock/appInfo");
 const notices = [
   { key: "t3", title: "T3 Code" },
   { key: "opencode", title: "OpenCode" },
+  { key: "ghostty", title: "Ghostty" },
   { key: "effect", title: "Effect" },
   { key: "geist", title: "Geist" },
   { key: "openh264", title: "OpenH264", os: "linux" },

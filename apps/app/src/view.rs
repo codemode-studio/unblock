@@ -4525,6 +4525,7 @@ impl View {
                             "t3": include_str!("../../../packages/orchestration/LICENSE-T3CODE"),
                             "opencode": include_str!("../../../extensions/themes/LICENSE.opencode"),
                             "effect": include_str!("../../cli/LICENSE-EFFECT"),
+                            "ghostty": include_str!("../crates/terminal/LICENSE-GHOSTTY"),
                             "geist": include_str!("../fonts/Geist-LICENSE.txt"),
                             "openh264": include_str!("../LICENSE-OPENH264"),
                         }
@@ -4533,6 +4534,7 @@ impl View {
                 });
                 host.register_module("@unblock/appInfo", app_info);
                 asked.register(host);
+                crate::terminal_surface::register(host);
                 reader.register(host)?;
                 Ok(())
             })
@@ -4654,6 +4656,7 @@ impl View {
             ))
             .node(web_surface::node(current.clone()))
             .node(crate::video_surface::node())
+            .node(crate::terminal_surface::node(current.clone(), sizes.clone()))
             .node(crate::extension_views::node(extension_views.clone()))
             .node(icons::node())
             .node(citation::node());

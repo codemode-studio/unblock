@@ -39,6 +39,7 @@ rune-psychoscript = { git = "https://github.com/anomalyco/rune", rev = "f4b57769
   "serde",
 ] }
 rune-notify = { git = "https://github.com/anomalyco/rune", rev = "f4b57769e33ae019f507fc18e286bfff37be8b25" }
+terminal = { path = "crates/terminal" }
 png = "0.18"
 pulldown-cmark = { version = "0.13", default-features = false }
 serde = { version = "1", features = ["derive"] }

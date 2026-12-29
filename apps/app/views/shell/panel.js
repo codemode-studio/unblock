@@ -537,7 +537,7 @@ function layout(
           ...(active.kind === "terminal"
             ? {
                 startIfEmpty,
-                expanded: full,
+                browser,
                 confirmEnd,
                 terminalIds: panel.tabs.flatMap((t) =>
                   t.terminalId == null ? [] : [t.terminalId],
@@ -856,6 +856,7 @@ module.exports = {
         if (tab.url) saved.url = tab.url;
         if (tab.browserTabId != null) saved.browserTabId = tab.browserTabId;
         if (tab.terminalId != null) saved.terminalId = tab.terminalId;
+        if (tab.named) saved.named = true;
         if (tab.link) saved.link = tab.link;
         if (tab.side) saved.side = tab.side;
         savedTabs.push(saved);
@@ -921,6 +922,7 @@ module.exports = {
             ...(typeof raw.url === "string" ? { url: raw.url } : {}),
             ...(typeof raw.browserTabId === "string" ? { browserTabId: raw.browserTabId } : {}),
             ...(Number.isInteger(raw.terminalId) ? { terminalId: raw.terminalId } : {}),
+            ...(raw.named === true ? { named: true } : {}),
             ...(raw.link && typeof raw.link === "object" ? { link: raw.link } : {}),
             ...(raw.kind === "side-chat" ? { side: raw.side } : {}),
           });

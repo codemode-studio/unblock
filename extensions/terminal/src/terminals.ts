@@ -3,7 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { type Caller, localPerson, rank } from "@unblock/contracts/caller";
+import { type Caller, linkConnection, localPerson, rank } from "@unblock/contracts/caller";
 import {
   THREAD_CREDENTIAL_ENV,
   THREAD_HOME_ENV,
@@ -857,8 +857,10 @@ export const make = (options: {
         Effect.gen(function* () {
           yield* reach(caller, input.threadId);
           if (input.claimIfFree) {
-            if (!localPerson(caller))
-              return yield* fail("Only a local person can claim terminal input on open.");
+            if (!localPerson(caller) && !linkConnection(caller))
+              return yield* fail(
+                "Only a person with full access can claim terminal input on open.",
+              );
             if (input.attachmentId !== undefined || after !== undefined)
               return yield* fail(
                 "Use claimIfFree on a new watch without an attachmentId or offset.",

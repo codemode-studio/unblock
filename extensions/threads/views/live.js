@@ -1358,10 +1358,16 @@ function panel(view, input) {
     if (
       terminal?.threadId !== threadId ||
       terminal.cwd !== folder ||
-      terminal.tabId !== input.tab.id
+      terminal.tabId !== input.tab.id ||
+      terminal.machine !== placed.get(threadId)
     ) {
       terminal?.detach();
-      terminal = session(input, callFor(threadId), interrupt, open);
+      terminal = session(
+        { ...input, machine: placed.get(threadId) },
+        callFor(threadId),
+        open,
+        (title) => timeline.patch(threadId, { panelTitle: { tabId: input.tab.id, title } }),
+      );
     }
     return terminal.render(input);
   }

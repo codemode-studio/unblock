@@ -978,8 +978,7 @@ function contextActions(runCommand, openSubmenu, confirm) {
         });
       }
     }
-    const scripts =
-      enabled("terminal") && ctx.openPanel && !thread.machine ? (project?.scripts ?? []) : [];
+    const scripts = enabled("terminal") && ctx.openPanel ? (project?.scripts ?? []) : [];
     if (scripts.length) {
       const runScript = (script) => {
         close();
@@ -987,7 +986,7 @@ function contextActions(runCommand, openSubmenu, confirm) {
           kind: "terminal",
           title: script.name,
           scriptId: script.id,
-          ...(enabled("browser") && script.autoOpenPreview && script.previewUrl
+          ...(enabled("browser") && !thread.machine && script.autoOpenPreview && script.previewUrl
             ? { previewUrl: script.previewUrl }
             : {}),
         });

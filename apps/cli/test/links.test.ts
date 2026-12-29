@@ -1649,9 +1649,6 @@ describe("a machine that stops and comes back", () => {
           for (const title of renames)
             yield* call("bot-box", "threads.rename", { threadId: thread.threadId, title });
           const missed = JSON.stringify(yield* reopen(left.sequence));
-          const terminal = yield* why(
-            call("bot-box", "terminal.list", { threadId: thread.threadId }),
-          );
           const typed = (yield* Effect.promise(() => b.run(nextTurn(thread.threadId)))).text;
 
           yield* Effect.promise(() => un(b.home, ["stop"]));
@@ -1670,7 +1667,6 @@ describe("a machine that stops and comes back", () => {
             typed,
             caughtUpAtOnce: renames.every((title) => missed.includes(`"${title}"`)),
             read: read.projection.thread.title,
-            terminal,
             awayAgain,
             missing,
             unlinked: [yield* Fiber.join(sidebar.watch), yield* Fiber.join(timeline.watch)],
@@ -1683,8 +1679,6 @@ describe("a machine that stops and comes back", () => {
         typed: "Typed here",
         caughtUpAtOnce: true,
         read: "Followed",
-        terminal:
-          "machines.call failed: bot-box refused terminal.list: terminal.list is not available to agents.",
         awayAgain: 0,
         missing:
           "machines.watch failed: threads.nothing on bot-box stopped: No stream named threads.nothing.",
@@ -1692,6 +1686,68 @@ describe("a machine that stops and comes back", () => {
           "machines.watch failed: threads.sidebar on bot-box stopped: it was unlinked.",
           "machines.watch failed: threads.thread on bot-box stopped: it was unlinked.",
         ],
+      });
+    },
+  );
+
+  it(
+    "runs a shell on the linked machine for the person here, and only over full access",
+    SLOW,
+    async () => {
+      const [a, b, limited] = await Promise.all([
+        startKernel("fsearch"),
+        startKernel("bot-box"),
+        startKernel("monodrive"),
+      ]);
+      await link(a, b, "full-access");
+      await link(a, limited, "auto-accept-edits");
+      const seen = await a.run(
+        Effect.gen(function* () {
+          const client = yield* KernelClient.KernelClient;
+          const { threadId } = yield* call<{ threadId: string }>("bot-box", "threads.create", {
+            folder: b.folder,
+            modelSelection: scripted,
+            accessMode: "auto-accept-edits",
+          });
+          const opened = yield* call<{ terminalId: number; cwd: string }>(
+            "bot-box",
+            "terminal.open",
+            { threadId },
+          );
+          const key = { threadId, terminalId: opened.terminalId };
+          const items = yield* client["stream.subscribe"]({
+            id: "machines.watch",
+            input: {
+              machine: "bot-box",
+              stream: "terminal.output",
+              input: { ...key, claimIfFree: true },
+            },
+          }).pipe(Stream.toQueue({ capacity: "unbounded" }));
+          const next = Effect.map(
+            Queue.take(items),
+            ({ item }) =>
+              (item as { item: Record<"type" | "role" | "attachmentId" | "data", string> }).item,
+          );
+          const { role, attachmentId } = yield* next;
+          yield* call("bot-box", "terminal.write", {
+            ...key,
+            attachmentId,
+            data: "printf '%s-%s\\n' over there\n",
+          });
+          let text = "";
+          while (!text.includes("over-there")) {
+            const { type, data } = yield* next;
+            if (type === "output") text += Buffer.from(data, "base64").toString();
+          }
+          yield* call("bot-box", "terminal.close", key);
+          const refused = yield* why(call("monodrive", "terminal.list", { threadId }));
+          return { cwd: opened.cwd, role, refused };
+        }),
+      );
+      expect(seen).toEqual({
+        cwd: NodeFS.realpathSync(b.folder),
+        role: "controller",
+        refused: expect.stringContaining("through a link below full access"),
       });
     },
   );

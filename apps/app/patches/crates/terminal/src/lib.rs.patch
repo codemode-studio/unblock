@@ -1,0 +1,34 @@
+--- a/crates/terminal/src/lib.rs
++++ b/crates/terminal/src/lib.rs
+@@ -1,13 +1,12 @@
+ //! Native Ghostty terminal core (`libghostty-vt` `v1.4.0`) and off-main-thread PTY session
+ //! worker for OpenCode (Rune).
+ 
+-// Unsafe FFI is confined to `ffi_fns`, `ghostty`, and the single native `polling::Poller::add`
+-// call in `inbox`; every other module declares `#![forbid(unsafe_code)]`.
++// Unsafe FFI is confined to `ffi_fns` and `ghostty`; every other module declares `#![forbid(unsafe_code)]`.
++#![allow(dead_code)]
+ #![deny(unsafe_code)]
+ #![deny(clippy::undocumented_unsafe_blocks)]
+ 
+ mod compress;
+-mod connection;
+ pub mod core;
+ pub mod ffi;
+ mod ffi_fns;
+@@ -17,7 +16,6 @@ mod grapheme;
+ mod inbox;
+ mod input;
+ mod marks;
+-pub mod persistent_pty;
+ mod publish;
+ pub mod pty;
+ mod pty_worker;
+@@ -31,6 +29,7 @@ pub use ffi::GhosttyKey;
+ pub use grapheme::Grapheme;
+ pub use marks::CommandMark;
+ pub use pty::{
++    InputSink,
+     DEFAULT_SCROLLBACK_LINES, MAX_PERSIST_SCROLLBACK, PersistedTerminal, RestoreState,
+     SessionPersistHandle, SessionStatus, StreamHandle, TerminalConfig, TerminalSession,
+ };

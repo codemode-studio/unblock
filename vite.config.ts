@@ -117,7 +117,7 @@ export default defineConfig({
     path.basename(process.cwd()),
   ),
   fmt: {
-    ignorePatterns: [...IGNORED, ...PORTED, "packages/*/port.json"],
+    ignorePatterns: [...IGNORED, ...PORTED, "packages/*/port.json", "apps/app/port.json"],
     sortPackageJson: {},
   },
   lint: {

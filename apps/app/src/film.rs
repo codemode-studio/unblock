@@ -6,7 +6,7 @@ mod track;
 use crate::{
     kernel::{Event, HANDSHAKE_TIMEOUT, session_with_timeout},
     video_decoder::{Picture, Pixels},
-    video_surface,
+    surface_link,
 };
 use decoder::{Decoder, Timed};
 use rune::{
@@ -303,7 +303,7 @@ fn get_decoder(socket: &Path) -> Result<(), String> {
             Event::Message(frame) if frame.get("id").as_str() == Some("decoder") => {
                 answer = Some(match frame.get("error") {
                     Data::Nil => Ok(()),
-                    error => Err(video_surface::reason(error)
+                    error => Err(surface_link::reason(error)
                         .unwrap_or_else(|| "The video decoder couldn’t be installed.".into())),
                 });
                 Err(io::ErrorKind::Interrupted.into())
@@ -342,7 +342,7 @@ impl Film {
             }),
             changed: Condvar::new(),
         });
-        let (socket, home) = video_surface::source();
+        let surface_link::Source { socket, home } = surface_link::source();
         let (opened, path) = (shared.clone(), path.to_owned());
         thread::spawn(move || {
             if let Err(reason) = opened.play(&path, &socket, &home, still) {

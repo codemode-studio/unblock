@@ -54,9 +54,16 @@ fn a_condition_keeps_find_out_of_a_focused_terminal() {
         rt.find("terminal-view").is_some(),
         "the terminal key opens the terminal"
     );
-    assert!(focused(&rt).is_some_and(|key| key.starts_with("prompt-")));
+    rt.frame(0.1);
+    assert!(focused(&rt).is_some_and(|key| key.starts_with("terminal-screen-")));
     chord(&mut rt, 'f', rune::Mods::default());
-    assert!(!finding(&rt), "Find stays out of a focused terminal");
+    rt.frame(0.1);
+    let own = cfg!(target_os = "macos");
+    assert_eq!(finding(&rt), own, "Ctrl+F is the shell's, ⌘F finds in it");
+    if own {
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
+    }
 
     rt.update(|_, tx| tx.focus("composer-thread-003", false));
     rt.frame(0.016);

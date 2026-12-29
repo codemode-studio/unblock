@@ -43,7 +43,8 @@ Requires Git, Node 22.20 or newer and [Vite+](https://viteplus.dev) (`vp`), whic
 runs every task here and drives pnpm underneath. The desktop app needs Rust
 through rustup, which installs the toolchain `apps/app` pins, and a C compiler to
 link it: `build-essential` on Ubuntu, `base-devel` on Arch or Xcode's command line
-tools on macOS.
+tools on macOS. The first build downloads Zig into `~/.cache` to compile the
+terminal's Ghostty core.
 
 ```sh
 git clone https://github.com/codemode-studio/unblock.git && cd unblock

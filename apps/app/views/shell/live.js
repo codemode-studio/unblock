@@ -1334,7 +1334,7 @@ module.exports = {
     const panel = panels.layout(inline ? null : known, project, chrome, {
       drawView: pages.drawViewPanel,
       connected,
-      terminal: pages.enabled("terminal") && !known?.machine,
+      terminal: pages.enabled("terminal"),
       browser: pages.enabled("browser") && !known?.machine,
       device: pages.enabled("device"),
       confirmEnd: preferences["terminal.confirmEnd"] !== false,
@@ -1528,7 +1528,7 @@ module.exports = {
                           selected: selection,
                           panel: panel.active,
                           project,
-                          terminal: pages.enabled("terminal") && !known?.machine,
+                          terminal: pages.enabled("terminal"),
                           browser: pages.enabled("browser") && !known?.machine,
                           device: pages.enabled("device"),
                           ...draftInput,

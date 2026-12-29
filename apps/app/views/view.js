@@ -1854,7 +1854,7 @@ function findBar(key, find, lines, dismiss) {
       {
         id: "find-" + key,
         focusRequest: find.revision,
-        placeholder: floating ? "Find in thread" : "Find",
+        placeholder: find.placeholder ?? (floating ? "Find in thread" : "Find"),
         autoFocus: true,
         initial: find.query,
         onChange: ({ text }) => {
@@ -2601,6 +2601,7 @@ module.exports = {
   citedPassage: ui.citedPassage,
   webSurface: ui.webSurface,
   videoSurface: ui.videoSurface,
+  terminalSurface: ui.terminalSurface,
   videoStill,
   image: ui.image,
   textField: ui.textField,

@@ -10,7 +10,7 @@ const surfaces = {
   linked: require("./linked"),
   issue: require("./issue"),
   browser: require("./browser"),
-  terminal: require("./terminal"),
+  terminal: (input) => terminal(snapshots.terminals, input),
   files: require("./files"),
   gallery: require("./gallery"),
   code: require("./code"),
@@ -54,7 +54,6 @@ module.exports = {
     const git = threadView.git(threadId);
     return surfaces[tab.kind]({
       ...context,
-      terminal: () => terminal(snapshots.terminals, context),
       page: (target) => page(target, snapshots.reviews),
       git,
       comments: threadView.comments(threadId),

@@ -89,7 +89,7 @@ jobs:
           path: |
             .scratch/download/cargo
             .scratch/download/target
-          key: download-${{ matrix.arch }}-${{ hashFiles('apps/app/Cargo.lock', 'apps/app/rust-toolchain.toml', 'scripts/download/Containerfile') }}
+          key: download-${{ matrix.arch }}-${{ hashFiles('apps/app/Cargo.lock', 'apps/app/rust-toolchain.toml', 'apps/app/crates/terminal/build_support.rs', 'scripts/download/Containerfile') }}
       - name: Build
         env:
           TAG: ${{ inputs.tag }}

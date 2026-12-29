@@ -113,254 +113,6 @@ fn find_files_enter_during_load_preserves_query() {
 }
 
 #[test]
-fn terminal_multiline_cancel_preserves_draft() {
-    let mut rt = desktop_runtime();
-    rt.click("thread-003");
-    rt.click("right-panel");
-    rt.frame(0.45);
-    rt.click("surface-terminal");
-    rt.frame(0.3);
-    rt.paste("echo one\necho two");
-    press(&mut rt, rune::Key::Enter);
-    rt.frame(0.2);
-    assert!(rt.find("terminal-cancel").is_some());
-    rt.click("terminal-cancel");
-    rt.frame(0.2);
-    assert!(rt.find("terminal-prompt").is_some());
-    let field = focused(&rt).expect("prompt focused after cancel");
-    assert!(field.starts_with("prompt-"));
-    let mut draft = None;
-    rt.update(|w, _| {
-        draft = w.text_fields.get(&field).map(|e| e.text.clone());
-    });
-    assert_eq!(
-        draft.as_deref(),
-        Some("echo one\necho two"),
-        "fixture multiline Cancel lost the draft"
-    );
-
-    let (mut rt, rx, ..) = started_terminal();
-    rt.paste("echo alpha\necho beta");
-    press(&mut rt, rune::Key::Enter);
-    rt.frame(0.2);
-    assert!(rt.find("terminal-cancel").is_some());
-    let extra: Vec<_> = rx.try_iter().collect();
-    assert!(
-        extra.iter().all(|f| f["params"]["id"] != "terminal.write"),
-        "ownership-loss write error still allowed terminal.write: {extra:?}"
-    );
-    rt.click("terminal-cancel");
-    rt.frame(0.2);
-    assert!(rt.find("terminal-prompt").is_some());
-    let live_field = focused(&rt).expect("live prompt focused after cancel");
-    assert!(live_field.starts_with("prompt-"));
-    let mut live_draft = None;
-    rt.update(|w, _| {
-        live_draft = w.text_fields.get(&live_field).map(|e| e.text.clone());
-    });
-    assert_eq!(
-        live_draft.as_deref(),
-        Some("echo alpha\necho beta"),
-        "live multiline Cancel lost the draft"
-    );
-    press(&mut rt, rune::Key::Enter);
-    rt.frame(0.2);
-    assert!(rt.find("terminal-run").is_some());
-    rt.click("terminal-run");
-    rt.frame(0.2);
-    let write = rx.try_recv().unwrap();
-    assert_eq!(write["params"]["input"]["data"], "echo alpha\recho beta\r");
-}
-
-#[test]
-fn terminal_errors_preserve_controller_when_safe_and_drop_when_lost() {
-    let (mut rt, rx, watcher, session) = started_terminal();
-    rt.paste("keep draft");
-    rt.frame(0.1);
-
-    deliver(&mut rt, &watcher, json!({"type":"output","data":"YQ=="}));
-    let read = rx.try_recv().unwrap();
-    assert_eq!(read["params"]["id"], "terminal.read");
-    receive(
-        &mut rt,
-        Data::from_json(&json!({"id":read["id"],"error":{"message":"Daemon busy"}})),
-    );
-    assert!(shows(&rt, "Daemon busy"));
-    assert!(
-        rt.find("terminal-prompt").is_some(),
-        "terminal.read failure dropped controller"
-    );
-    assert!(rt.find("terminal-use").is_none());
-    assert!(
-        shows(&rt, "keep draft"),
-        "terminal.read failure wiped draft"
-    );
-
-    deliver(&mut rt, &watcher, json!({"type":"output","data":"Yg=="}));
-    let read2 = rx.try_recv().unwrap();
-    reply(
-        &mut rt,
-        &read2,
-        json!({"terminal":session,"text":"shell ready\nab\n","cursor":{"x":0,"y":2}}),
-    );
-    assert!(rt.find("terminal-error").is_none());
-    assert!(rt.find("terminal-prompt").is_some());
-    assert!(shows(&rt, "keep draft"));
-
-    rt.click("terminal-end");
-    rt.frame(0.2);
-    rt.click("terminal-end-confirm");
-    rt.frame(0.2);
-    let close = rx.try_recv().unwrap();
-    assert_eq!(close["params"]["id"], "terminal.close");
-    receive(
-        &mut rt,
-        Data::from_json(&json!({"id":close["id"],"error":{"message":"Close refused"}})),
-    );
-    assert!(shows(&rt, "Close refused"));
-    assert!(
-        rt.find("terminal-prompt").is_some(),
-        "terminal.close failure dropped controller"
-    );
-    assert!(rt.find("terminal-use").is_none());
-
-    press(&mut rt, rune::Key::Enter);
-    rt.frame(0.1);
-    let write = rx.try_recv().unwrap();
-    assert_eq!(write["params"]["id"], "terminal.write");
-    receive(
-        &mut rt,
-        Data::from_json(&json!({
-            "id": write["id"],
-            "error": {"data": [{"_tag": "Fail", "error": {"_tag": "ConnectionBusy"}}]}
-        })),
-    );
-    assert!(shows(&rt, "The kernel is busy. Try again shortly."));
-    assert!(
-        rt.find("terminal-prompt").is_some(),
-        "transient write failure dropped controller"
-    );
-    assert!(rt.find("terminal-use").is_none());
-
-    rt.paste("echo lost");
-    press(&mut rt, rune::Key::Enter);
-    rt.frame(0.1);
-    let lost = rx.try_recv().unwrap();
-    assert_eq!(lost["params"]["id"], "terminal.write");
-    receive(
-        &mut rt,
-        Data::from_json(&json!({
-            "id": lost["id"],
-            "error": {"message": "local does not control terminal 17. Take control with terminal.control first."}
-        })),
-    );
-    assert!(
-        rt.find("terminal-prompt").is_none(),
-        "ownership-loss write error kept unsafe prompt open"
-    );
-    assert!(
-        rt.find("terminal-control").is_some(),
-        "ownership-loss write error should offer Take control"
-    );
-    rt.paste("should not send");
-    press(&mut rt, rune::Key::Enter);
-    rt.frame(0.1);
-    let extra: Vec<_> = rx.try_iter().collect();
-    assert!(
-        extra.iter().all(|f| f["params"]["id"] != "terminal.write"),
-        "ownership-loss write error still allowed terminal.write: {extra:?}"
-    );
-}
-
-#[test]
-fn terminal_expand_preserves_prompt_identity_selection_and_focus() {
-    let (mut rt, _rx, ..) = started_terminal();
-    rt.paste("echo hello");
-    rt.frame(0.1);
-    let field = focused(&rt).expect("prompt focused");
-    assert!(field.starts_with("prompt-"));
-    rt.update(|w, _| {
-        w.text_fields.get_mut(&field).unwrap().set_selection(5, 10);
-    });
-
-    rt.click("panel-expand");
-    rt.frame(0.5);
-    assert_eq!(
-        focused(&rt).as_deref(),
-        Some(field.as_str()),
-        "expanding panel replaced or blurred the prompt text field"
-    );
-    let mut text = String::new();
-    rt.update(|w, _| {
-        text = w
-            .text_fields
-            .get(&field)
-            .expect("prompt field kept")
-            .text
-            .clone();
-    });
-    assert_eq!(text, "echo hello");
-    rt.paste("world");
-    rt.frame(0.1);
-    rt.update(|w, _| {
-        text = w.text_fields.get(&field).unwrap().text.clone();
-    });
-    assert_eq!(
-        text, "echo world",
-        "expanding panel lost prompt selection (paste did not replace selected range)"
-    );
-
-    rt.update(|w, _| {
-        w.text_fields.get_mut(&field).unwrap().set_selection(5, 10);
-    });
-    rt.click("panel-expand");
-    rt.frame(0.5);
-    assert_eq!(focused(&rt).as_deref(), Some(field.as_str()));
-    rt.paste("again");
-    rt.frame(0.1);
-    rt.update(|w, _| {
-        text = w.text_fields.get(&field).unwrap().text.clone();
-    });
-    assert_eq!(text, "echo again", "restoring panel lost prompt selection");
-
-    rt.click("terminal-find");
-    rt.frame(0.2);
-    let find_field = focused(&rt).expect("find focused");
-    assert!(find_field.starts_with("find-"));
-    rt.click("panel-expand");
-    rt.frame(0.5);
-    assert_ne!(
-        focused(&rt).as_deref(),
-        Some(field.as_str()),
-        "expanding while Find is open stole focus to prompt"
-    );
-}
-
-#[test]
-fn terminal_output_burst_batches_reads() {
-    let (mut rt, rx, watcher, session) = started_terminal();
-    let items: Vec<Value> = (1..=20)
-        .map(|seq| json!({"sequence": seq, "item": {"type": "output", "data": "bGluZQo="}}))
-        .collect();
-    receive(
-        &mut rt,
-        Data::from_json(&json!({"id": watcher, "chunk": true, "result": items})),
-    );
-    let read = rx.try_recv().expect("expected one terminal.read");
-    assert_eq!(read["params"]["id"], "terminal.read");
-    assert!(rx.try_recv().is_err(), "parallel terminal.read sent");
-    reply(
-        &mut rt,
-        &read,
-        json!({"terminal":session,"text":"shell ready\nline\n","cursor":{"x":0,"y":2}}),
-    );
-    assert!(
-        rx.try_recv().is_err(),
-        "single multi-item output chunk triggered redundant second terminal.read"
-    );
-}
-
-#[test]
 fn diff_fold_focus_and_inline_comment_draft_survive_virtualization() {
     let mut rt = desktop_runtime();
     rt.click("thread-003");
@@ -483,79 +235,10 @@ fn files_virtual_reveal_and_controls_preserve_identity_and_selection() {
 }
 
 #[test]
-fn terminal_new_tab_restores_each_shell_and_close_requires_focus() {
-    let (mut rt, rx, _, first) = started_terminal();
-    rt.click("terminal-new");
-    rt.frame(0.3);
-    let open = rx.try_recv().unwrap();
-    assert_eq!(open["params"]["id"], "terminal.open");
-    let mut second = first.clone();
-    second["terminalId"] = json!(23);
-    reply(&mut rt, &open, second.clone());
-    assert!(rt.find("panel-tab-terminal-2").is_some());
-    assert!(rt.find("panel-tab-terminal-1").is_some());
-    let activate = |rt: &mut Runtime<Window>, terminal_id| {
-        let list = rx
-            .try_iter()
-            .find(|f| f["params"]["id"] == "terminal.list")
-            .expect("refresh terminal list on tab change");
-        reply(rt, &list, json!({"terminals":[first,second]}));
-        let watcher = rx.try_recv().unwrap();
-        assert_eq!(watcher["params"]["input"]["terminalId"], terminal_id);
-        watcher
-    };
-    activate(&mut rt, 23);
-    rt.click("panel-tab-terminal-1");
-    rt.frame(0.3);
-    let watcher = activate(&mut rt, 17);
-    deliver(
-        &mut rt,
-        watcher["id"].as_str().unwrap(),
-        json!({"type":"snapshot","terminal":first,"attachmentId":"back","role":"controller","screen":""}),
-    );
-    reply(
-        &mut rt,
-        &rx.try_recv().unwrap(),
-        json!({"terminal":first,"text":"shell ready\n"}),
-    );
-    let shortcut = rune::KeyEvent {
-        key: rune::Key::Command('w'),
-        mods: rune::Mods {
-            cmd: true,
-            ..Default::default()
-        },
-    };
-    rt.click("composer-t");
-    rt.frame(0.2);
-    rt.key(shortcut.clone());
-    rt.key_up(shortcut.clone());
-    rt.frame(0.2);
-    assert!(rt.find("terminal-end-dialog").is_none());
-    rt.click("terminal-focus");
-    rt.frame(0.2);
-    rt.key(shortcut.clone());
-    rt.key_up(shortcut);
-    rt.frame(0.2);
-    assert!(rt.find("terminal-end-dialog").is_some());
-    assert!(rx.try_recv().is_err());
-    rt.click("terminal-end-confirm");
-    rt.frame(0.2);
-    let close = rx.try_recv().unwrap();
-    assert_eq!(
-        close["params"],
-        json!({"id":"terminal.close","input":{"threadId":"t","terminalId":17}})
-    );
-    reply(&mut rt, &close, json!({}));
-    rt.frame(0.3);
-    assert!(rt.find("panel-tab-terminal-1").is_none());
-    assert!(rt.find("panel-tab-terminal-2").is_some());
-    activate(&mut rt, 23);
-}
-
-#[test]
 fn live_project_script_runs_in_a_new_terminal_tab_and_claims_control_when_done() {
     web_surface::fake::install();
-    let (mut rt, rx) = live_runtime();
+    let shell = super::terminal::Shell::new();
+    let (mut rt, rx) = shell.runtime();
     let stream = connect_thread(&mut rt, &rx);
     let first = rx.try_recv().expect("project list");
     let projects = if first["params"]["id"] == "bots.list" {
@@ -620,19 +303,13 @@ fn live_project_script_runs_in_a_new_terminal_tab_and_claims_control_when_done()
     });
     reply(&mut rt, &open, started.clone());
 
-    let mut watch = None;
-    let mut run_script = None;
-    for msg in rx.try_iter() {
-        if msg["method"] == "stream.subscribe" && msg["params"]["id"] == "terminal.output" {
-            watch = Some(msg);
-        } else if msg["params"]["id"] == "terminal.runScript" {
-            run_script = Some(msg);
-        }
-    }
-    let watch = watch.expect("subscribe to terminal.output immediately");
-    assert_eq!(watch["params"]["input"]["terminalId"], 41);
-    assert!(
-        watch["params"]["input"].get("claimIfFree").is_none(),
+    let run_script = rx
+        .try_iter()
+        .find(|msg| msg["params"]["id"] == "terminal.runScript");
+    let watch = shell.next(&mut rt, "terminal.output");
+    assert_eq!(
+        watch["params"]["input"],
+        json!({"threadId":"t","terminalId":41}),
         "script terminal must not preempt runScript control while starting"
     );
     let run_script = run_script.expect("invoke terminal.runScript with scriptId");
@@ -644,22 +321,8 @@ fn live_project_script_runs_in_a_new_terminal_tab_and_claims_control_when_done()
         "live views must pass scriptId, never a raw command"
     );
 
-    deliver(
-        &mut rt,
-        watch["id"].as_str().unwrap(),
-        json!({"type":"snapshot","terminal":started,"attachmentId":"obs-1","role":"observer","screen":""}),
-    );
-    let read = rx
-        .try_iter()
-        .find(|m| m["params"]["id"] == "terminal.read")
-        .expect("read live script output");
-    reply(
-        &mut rt,
-        &read,
-        json!({"terminal":started,"text":"listening on 5173\n"}),
-    );
-    assert!(shows(&rt, "listening on 5173"));
-
+    shell.says(json!({"type":"snapshot","terminal":started,"attachmentId":"obs-1","screen":""}));
+    shell.says(json!({"type":"controller","attachmentId":"run-1"}));
     reply(
         &mut rt,
         &run_script,
@@ -668,11 +331,8 @@ fn live_project_script_runs_in_a_new_terminal_tab_and_claims_control_when_done()
             "exitCode":0,"output":"listening on 5173\n","truncated":false,"timedOut":false,"controlTaken":false
         }),
     );
-    let claim = rx
-        .try_iter()
-        .find(|m| m["method"] == "stream.subscribe" && m["params"]["id"] == "terminal.output")
-        .expect("re-claim control after script completes");
-    assert_eq!(claim["params"]["input"]["claimIfFree"], true);
+    let claim = shell.next(&mut rt, "terminal.control");
+    assert_eq!(claim["params"]["input"]["attachmentId"], "obs-1");
 
     // Switching to another tab and back must reattach to terminal 41 without re-running the script.
     rt.click("thread-details");

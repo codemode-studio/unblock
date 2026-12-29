@@ -11,10 +11,12 @@ import { checkAutomations, checkGitHubTriggers } from "./verify-automations.mjs"
 import { checkCitations } from "./verify-citations.mjs";
 import { checkPairing } from "./verify-pairing.mjs";
 import { checkSideChats } from "./verify-side-chats.mjs";
+import { checkTerminal } from "./verify-terminal.mjs";
 import { checkWorkflows } from "./verify-workflows.mjs";
 
 const JOURNEYS = [
   "threads",
+  "terminal",
   "extensions",
   "machines",
   "pairing",
@@ -1267,6 +1269,7 @@ const check = async (socket) => {
     const page = { run, nextTurn, finish, passed, modelSelection, wait, tap, input, capture };
     const journeys = {
       threads,
+      terminal: () => checkTerminal({ ...page, repo }),
       extensions,
       machines,
       pairing,

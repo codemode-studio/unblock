@@ -1,3 +1,5 @@
+const terminal = require("./terminal");
+
 function reply(command, input, responses) {
   const { branch, workspace, cwd, project } = input;
   if (command === "pwd") return cwd;
@@ -30,58 +32,103 @@ function reply(command, input, responses) {
     : "\u001b[33mNo recorded output for this command.\u001b[0m";
 }
 
+/** Each recorded terminal that was opened, by thread and tab. */
+const opened = new Map();
+
+const PROMPT = "\u001b[32m$\u001b[0m ";
+const colored = (history) => history.replace(/^\$ /gm, PROMPT);
+
+function start({ sessions }, { threadId, tab }) {
+  const recorded = sessions[threadId];
+  return {
+    terminalId: tab.id,
+    title: tab.title,
+    status: "running",
+    history: !tab.command && recorded?.terminalId === tab.id ? recorded.history : "",
+    draft: "",
+    commands: [],
+    at: 0,
+  };
+}
+
+function run(state, line, input, responses) {
+  const command = line.trim();
+  state.history += "$ " + line + "\n";
+  state.draft = "";
+  if (!command) return;
+  state.commands.push(line);
+  state.at = state.commands.length;
+  if (command === "clear") state.history = "";
+  else if (command === "exit") state.status = "exited";
+  else {
+    const response = reply(command, input, responses);
+    if (response) state.history += response.trimEnd() + "\n";
+  }
+}
+
+/** Edits the line as a shell would for the few keys a recording needs. */
+function type(state, data, input, responses) {
+  const recall = (step) => {
+    state.at = Math.min(state.commands.length, Math.max(0, state.at + step));
+    state.draft = state.commands[state.at] ?? "";
+  };
+  if (data === "\u001b[A" || data === "\u001bOA") return recall(-1);
+  if (data === "\u001b[B" || data === "\u001bOB") return recall(1);
+  for (const typed of data) {
+    if (typed === "\r") run(state, state.draft, input, responses);
+    else if (typed === "\u007f") state.draft = state.draft.slice(0, -1);
+    else if (typed === "\u0003") {
+      state.history += "$ " + state.draft + "^C\n";
+      state.draft = "";
+    } else if (typed === "\f") state.history = "";
+    else if (typed >= " ") state.draft += typed;
+  }
+}
+
 module.exports = ({ sessions, responses }, input) => {
   const { threadId, tab, cwd } = input;
-  const initial = sessions[threadId];
-  const session =
-    !tab.command && initial?.terminalId === tab.id
-      ? { ...initial }
-      : {
-          threadId,
-          terminalId: tab.id,
-          cwd,
-          worktreePath: cwd,
-          status: "running",
-          label: tab.title,
-          history: "",
-          pid: null,
-          exitCode: null,
-          exitSignal: null,
-          updatedAt: input.now,
-        };
-  const terminal = {
-    session,
-    clear() {
-      session.history = "";
-    },
-    end() {
-      session.status = "exited";
-      session.exitCode = 0;
-    },
-    restart() {
-      this.clear();
-      session.status = "running";
-      session.exitCode = null;
-    },
-    submit(text) {
-      for (const line of text.split(/\r?\n/)) {
-        const command = line.trim();
-        if (command === "clear") {
-          this.clear();
-          continue;
-        }
-        session.history += "$ " + line + "\n";
-        if (command === "exit") {
-          this.end();
-          break;
-        }
-        if (command) {
-          const response = reply(command, input, responses);
-          if (response) session.history += response.trimEnd() + "\n";
-        }
-      }
-    },
+  if (!opened.has(threadId)) opened.set(threadId, new Map());
+  const terminals = opened.get(threadId);
+  if (!terminals.has(tab.id)) {
+    const state = start({ sessions }, input);
+    terminals.set(tab.id, state);
+    if (tab.command) run(state, tab.command, input, responses);
+  }
+  const state = terminals.get(tab.id);
+  const running = state.status === "running";
+  const id = threadId + "-" + tab.id;
+  const end = () => {
+    terminals.delete(tab.id);
+    terminal.forget(id);
+    input.open({ close: tab.id });
   };
-  if (tab.command) terminal.submit(tab.command);
-  return terminal;
+  return terminal.view({
+    ...input,
+    id,
+    source: {
+      text: colored(state.history) + (running ? PROMPT + state.draft : ""),
+      onInput: ({ data }) => type(state, data, input, responses),
+    },
+    name: state.title,
+    sessions: [...terminals.values()],
+    current: tab.id,
+    select: ({ terminalId, title }) => input.open({ kind: "terminal", id: terminalId, title }),
+    follow: ({ url, path }) =>
+      input.open(
+        url
+          ? { kind: "browser", url }
+          : { kind: "code", path: path.startsWith(cwd + "/") ? path.slice(cwd.length + 1) : path },
+      ),
+    rename: (title) => {
+      state.title = title;
+      input.title(title);
+    },
+    create: () => input.open("terminal"),
+    restart: () => {
+      state.status = "running";
+      state.history = "";
+    },
+    close: end,
+    end,
+  });
 };

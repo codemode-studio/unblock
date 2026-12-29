@@ -220,7 +220,7 @@ const main = async () => {
         .map(({ name }) => `- ${name}`)
         .join("\n"),
     );
-  const env = { ...process.env, PORT_CLONE: path.join(ROOT, "refs/src/t3code") };
+  const env = { ...process.env, PORT_REFS: path.join(ROOT, "refs/src") };
   const early = await Promise.all(first.map((step) => run(step, root, env)));
   const passed =
     early.every(Boolean) &&

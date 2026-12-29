@@ -14,6 +14,8 @@ pub mod notifications;
 mod pdf;
 mod persistent;
 mod player;
+mod surface_link;
+mod terminal_surface;
 mod theme;
 mod video_decoder;
 mod video_surface;

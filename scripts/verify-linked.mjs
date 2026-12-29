@@ -321,7 +321,32 @@ await there.verify(async () => {
           await tap("panel-new");
           await wait({ key: "surface-folder" });
           const offered = new Set((await elements()).map((e) => e.key));
-          assert.ok(!offered.has("surface-terminal") && !offered.has("surface-globe"));
+          assert.ok(!offered.has("surface-globe"));
+          await tap("surface-terminal");
+          await wait({ key: "terminal-view" });
+          const shell = async (pattern) => {
+            const deadline = Date.now() + 8_000;
+            for (;;) {
+              const { terminals } = await there.run("terminal.list", { threadId: old.threadId });
+              const said = terminals.length
+                ? (await there.run("terminal.read", { threadId: old.threadId, rows: 40 })).text
+                : "";
+              if (pattern.test(said)) return;
+              assert.ok(
+                Date.now() < deadline,
+                `The shell on studio never said ${pattern}: ${said}`,
+              );
+              await sleep(60);
+            }
+          };
+          await shell(/\S/);
+          await settledFrame(call, (e) => e.moving);
+          await input({ type: "type", text: "ls *studio*", every: 0 });
+          await input({ type: "key", name: "Enter" }, { type: "key-up", name: "Enter" });
+          await shell(/^only-on-studio\.md\s*$/m);
+          await shot("2c-terminal");
+          const { terminals } = await here.run("terminal.list", { threadId: old.threadId });
+          assert.deepEqual(terminals, [], "the shell runs on this machine");
           await tap("right-panel");
           await here.run("settings.set", {
             id: "threads.sidebarGrouping",
@@ -629,7 +654,7 @@ await there.verify(async () => {
           const { links } = await here.run("machines.links", {});
           assert.deepEqual(
             [lastRun.threadId, lastRun.machine],
-            [placedRun.threadId, links.find((link) => link.name === "studio").machine],
+            [placedRun.threadId, links.find((each) => each.name === "studio").machine],
           );
           await tap("automation-run-" + lastRun.id);
           await wait({ key: "composer-" + placedRun.threadId });

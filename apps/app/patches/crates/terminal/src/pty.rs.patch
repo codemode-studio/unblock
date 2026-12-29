@@ -1,0 +1,109 @@
+--- a/crates/terminal/src/pty.rs
++++ b/crates/terminal/src/pty.rs
+@@ -1,5 +1,4 @@
+ //! Off-main-thread terminal session worker (`TerminalSession`) and deterministic [`StreamHandle`].
+-//! An OpenCode session terminal's worker lives in `persistent_pty.rs`.
+ //!
+ //! Every worker sleeps until it has something to do: a stream's worker on its channel, a
+ //! persistent PTY's on its socket and channel together (`inbox.rs`). Neither wakes on a timer
+@@ -14,17 +13,14 @@ use std::sync::mpsc::{self, Sender};
+ use std::time::Duration;
+ use rune_core::time::Instant;
+ 
+-use opencode_kit::client::Server;
+ use parking_lot::Mutex;
+ use rune_core::Waker;
+ 
+ use crate::compress::{self, Compress};
+ use crate::core::VtCore;
+-use crate::inbox::{Inbox, SocketWait};
+-#[cfg(not(target_arch = "wasm32"))]
+-use crate::persistent_pty::run_persistent_worker;
++use crate::inbox::Inbox;
+ use crate::publish::{self, FOREGROUND_ECHO_WINDOW, Handoff, PressureMode, Publish, Urgency};
+-pub(crate) use crate::pty_worker::{DirtyKind, apply_worker_cmd};
++
+ use crate::pty_worker::run_stream_worker;
+ use crate::theme::TerminalTheme;
+ use crate::types::{KeyInput, MouseInput, ScrollOp, SelectionOp, TerminalSnapshot, VtEvent};
+@@ -110,6 +106,7 @@ pub(crate) enum WorkerCmd {
+         cell_w_px: u32,
+         cell_h_px: u32,
+     },
++    Restore { cols: u16, rows: u16, checkpoint: Vec<u8> },
+     Select(SelectionOp),
+     SetTheme(TerminalTheme),
+     Persist(Sender<PersistedTerminal>),
+@@ -170,7 +167,10 @@ impl SharedState {
+     }
+ }
+ 
+-/// Handle returned by [`TerminalSession::spawn_stream`] to drive a headless/story terminal.
++/// Takes what the user typed, pasted or did with the mouse, encoded for the program, on the worker's thread.
++pub type InputSink = Box<dyn Fn(Vec<u8>) + Send>;
++
++/// Handle returned by [`TerminalSession::spawn_stream`] to feed it a program's output.
+ #[derive(Clone)]
+ pub struct StreamHandle {
+     inbox: Inbox,
+@@ -181,6 +181,11 @@ impl StreamHandle {
+         self.inbox.send(WorkerCmd::Output(bytes.as_ref().to_vec()));
+     }
+ 
++    /// Starts the screen again at the program's size, from what its owner says is on it.
++    pub fn restore(&self, cols: u16, rows: u16, checkpoint: Vec<u8>) {
++        self.inbox.send(WorkerCmd::Restore { cols, rows, checkpoint });
++    }
++
+     pub fn exit(&self, code: Option<u32>) {
+         self.inbox.send(WorkerCmd::Exit(code));
+     }
+@@ -215,6 +220,7 @@ impl TerminalSession {
+         config: TerminalConfig,
+         restore: Option<RestoreState>,
+         waker: Waker,
++        on_input: InputSink,
+     ) -> Result<(Self, StreamHandle), String> {
+         let (tx, rx) = mpsc::channel();
+         let inbox = Inbox::channel(tx);
+@@ -225,39 +231,12 @@ impl TerminalSession {
+         let worker_shared = shared.clone();
+         std::thread::Builder::new()
+             .name("terminal-stream".into())
+-            .spawn(move || run_stream_worker(config, restore, rx, worker_shared, waker))
++            .spawn(move || run_stream_worker(config, restore, rx, worker_shared, waker, on_input))
+             .map_err(|e| format!("failed to spawn terminal worker: {e}"))?;
+ 
+         Ok((Self { shared, inbox: inbox.clone() }, StreamHandle { inbox }))
+     }
+ 
+-    /// Attaches to an OpenCode session terminal (`persistent_pty.rs`): restores its screen from
+-    /// the server's snapshot, then streams it. An observer watches without taking control.
+-    pub fn spawn_persistent_pty(
+-        server: Server,
+-        pty_id: String,
+-        config: TerminalConfig,
+-        observer: bool,
+-        waker: Waker,
+-    ) -> Result<Self, String> {
+-        let (tx, rx) = mpsc::channel();
+-        let wait = Arc::new(SocketWait::new().map_err(|e| format!("failed to start terminal PTY worker: {e}"))?);
+-        let inbox = Inbox::socket(tx, wait.clone());
+-        // The server's checkpoint paints the screen; until it comes, an empty one at its size.
+-        let blank = Arc::new(TerminalSnapshot::blank(config.cols.max(1), config.rows.max(1), &config.theme));
+-        let shared = Arc::new(SharedState::new(blank, SessionStatus::Connecting, 0, false));
+-        let worker_shared = shared.clone();
+-        #[cfg(not(target_arch = "wasm32"))]
+-        std::thread::Builder::new()
+-            .name("terminal-persistent-pty".into())
+-            .spawn(move || run_persistent_worker(server, pty_id, config, observer, rx, wait, worker_shared, waker))
+-            .map_err(|e| format!("failed to spawn terminal PTY worker: {e}"))?;
+-        // A page has no threads: a task of its event loop (`persistent_pty_web.rs`).
+-        #[cfg(target_arch = "wasm32")]
+-        crate::persistent_pty::web::start(server, pty_id, config, observer, rx, wait, worker_shared, waker);
+-        Ok(Self { shared, inbox })
+-    }
+-
+     /// The screen to draw. Reading it lets the worker publish the next one; a terminal drawn
+     /// again after a while gets the screen as it is now.
+     pub fn snapshot(&self) -> Arc<TerminalSnapshot> {

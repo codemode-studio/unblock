@@ -43,9 +43,10 @@ const USAGE = `Usage: vp run port <command>
                                               stand-in, only record that it was reviewed against <commit>
   remove <file>...                            delete ported files or stand-ins with their entries and patches
   patch <file> --reason <text>                record the file's difference from upstream as its patch
+  fetch                                       fetch each upstream at the commits its files record, where no clone is yet
 Options: --clone <path> (or PORT_CLONE) points at the upstream clone. Without either, verify looks
 in the main checkout too and fails when there is none, unless --skip-missing-clone
-(or PORT_SKIP_MISSING_CLONE=1) says to skip.`;
+(or PORT_SKIP_MISSING_CLONE=1) says to skip. PORT_REFS names a folder that holds every clone.`;
 
 const root = process.cwd();
 const MANIFEST = "port.json";
@@ -85,6 +86,8 @@ const mainCheckout = () => {
 const cloneOf = (m: Manifest) => {
   const chosen = flags.clone ?? process.env.PORT_CLONE;
   if (chosen !== undefined) return path.resolve(root, chosen);
+  const refs = process.env.PORT_REFS;
+  if (refs !== undefined) return path.resolve(refs, path.basename(m.upstream.clone));
   const here = path.resolve(root, m.upstream.clone);
   const main = mainCheckout();
   const there = main === undefined ? undefined : path.resolve(main, m.upstream.clone);
@@ -547,6 +550,21 @@ const recordPatch = (files: string[], reason: string | undefined) => {
   console.log(`recorded ${rel(patchPath(l, e))}: ${e.patch}`);
 };
 
+const fetch = () => {
+  const loaded = loadManifests();
+  for (const [clone, using] of Map.groupBy(loaded, (l) => cloneOf(l.manifest))) {
+    if (fs.existsSync(clone)) continue;
+    const commits = using.flatMap(({ manifest }) =>
+      [...manifest.files, ...(manifest.standins ?? [])].map((e) => e.commit),
+    );
+    fs.mkdirSync(clone, { recursive: true });
+    git(clone, ["init", "-q"]);
+    git(clone, ["remote", "add", "origin", using[0]!.manifest.upstream.url]);
+    git(clone, ["fetch", "-q", "--no-tags", "--depth=1", "origin", ...new Set(commits)]);
+    console.log(`fetched ${rel(clone)}`);
+  }
+};
+
 const main = () => {
   const [command, ...args] = positionals;
   switch (command) {
@@ -554,6 +572,8 @@ const main = () => {
       return add(args);
     case "verify":
       return verify();
+    case "fetch":
+      return fetch();
     case "status":
       return status(flags.against);
     case "update":

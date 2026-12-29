@@ -1,0 +1,279 @@
+--- a/src/terminal_surface/links.rs
++++ b/src/terminal_surface/links.rs
+@@ -7,11 +7,8 @@
+ //! | `https://…`, `http://…`, `file://…` (balanced brackets kept, trailing punctuation dropped) | The address |
+ //! | `src/a.rs:12:5`, `src/a.rs:12`, `src\a.ts(12,5)`, `File "a.py", line 9`, a bare `src/a.rs` | The file in the side viewer at that line, resolved against the shell's folder |
+ 
+-use rune::Tx;
+ use terminal::{CellFlags, TerminalSnapshot};
+ 
+-use crate::TerminalSurfaceHost;
+-
+ #[derive(Clone, Debug, PartialEq, Eq)]
+ pub enum Target {
+     Url(String),
+@@ -164,29 +161,6 @@ pub fn at(snap: &TerminalSnapshot, col: u16, row: u16) -> Option<Target> {
+     file(word, &line.text[end..])
+ }
+ 
+-/// Whether (`col`, `row`) sits on an OSC 8 hyperlink or a plain web/file URL (the links
+-/// Shift+click opens without Ctrl/⌘, matching Official `terminal-key-event.ts:44-56`).
+-pub fn is_url_at(snap: &TerminalSnapshot, col: u16, row: u16) -> bool {
+-    let linked = snap
+-        .screen_rows
+-        .get(usize::from(row))
+-        .and_then(|r| r.cells.get(usize::from(col)))
+-        .is_some_and(|c| c.flags.contains(CellFlags::HYPERLINK));
+-    if linked {
+-        return true;
+-    }
+-    if cell_is_plain_stop(snap, col, row) {
+-        return false;
+-    }
+-    if let Some(text) = single_row_ascii_text(snap, col, row) {
+-        return token(text, usize::from(col))
+-            .is_some_and(|(start, end)| url_slice(&text[start..end]).is_some());
+-    }
+-    let Some(line) = line_at(snap, col, row) else { return false };
+-    let Some((start, end)) = token(&line.text, line.at) else { return false };
+-    url_slice(&line.text[start..end]).is_some()
+-}
+-
+ /// The cells of the link under (`col`, `row`), a run per row (row, first column, the column past
+ /// its last): the cell's OSC 8 run, else the address or file reference [`at`] reads there. Empty
+ /// off a link.
+@@ -341,124 +315,16 @@ fn looks_like_path(p: &str) -> bool {
+     (ext || separated) && !numeric
+ }
+ 
+-fn local_hostname() -> Option<&'static str> {
+-    static HOSTNAME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+-    HOSTNAME
+-        .get_or_init(|| {
+-            #[cfg(target_arch = "wasm32")]
+-            {
+-                None
+-            }
+-            #[cfg(windows)]
+-            {
+-                std::env::var_os("COMPUTERNAME")
+-                    .or_else(|| std::env::var_os("HOSTNAME"))
+-                    .and_then(|v| v.into_string().ok())
+-                    .map(|s| s.trim().to_owned())
+-                    .filter(|s| !s.is_empty())
+-            }
+-            #[cfg(target_os = "linux")]
+-            {
+-                std::fs::read_to_string("/proc/sys/kernel/hostname")
+-                    .or_else(|_| std::fs::read_to_string("/etc/hostname"))
+-                    .ok()
+-                    .or_else(|| std::env::var_os("HOSTNAME").and_then(|v| v.into_string().ok()))
+-                    .map(|s| s.trim().to_owned())
+-                    .filter(|s| !s.is_empty())
+-            }
+-            #[cfg(target_os = "macos")]
+-            {
+-                std::env::var_os("HOSTNAME")
+-                    .or_else(|| std::env::var_os("HOST"))
+-                    .and_then(|v| v.into_string().ok())
+-                    .or_else(|| {
+-                        let out = std::process::Command::new("/bin/hostname").output().ok()?;
+-                        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+-                    })
+-                    .map(|s| s.trim().to_owned())
+-                    .filter(|s| !s.is_empty())
+-            }
+-            #[cfg(not(any(target_arch = "wasm32", windows, target_os = "linux", target_os = "macos")))]
+-            {
+-                std::env::var_os("HOSTNAME")
+-                    .and_then(|v| v.into_string().ok())
+-                    .map(|s| s.trim().to_owned())
+-                    .filter(|s| !s.is_empty())
+-            }
+-        })
+-        .as_deref()
+-}
+-
+-fn strip_dot_local(host: &str) -> &str {
+-    host.len()
+-        .checked_sub(6)
+-        .filter(|&i| host.is_char_boundary(i) && host[i..].eq_ignore_ascii_case(".local"))
+-        .map_or(host, |i| &host[..i])
+-}
+-
+-/// Whether the `host` authority in an OSC 7 `file://<host>/<path>` URI names this machine.
+-fn is_local_osc7_host(host: &str) -> bool {
+-    let host = host.trim();
+-    if host.is_empty()
+-        || host.eq_ignore_ascii_case("localhost")
+-        || matches!(host, "127.0.0.1" | "::1" | "[::1]")
+-    {
+-        return true;
+-    }
+-    let Some(local) = local_hostname() else {
+-        return false;
++/// The shell's folder: what it said in OSC 7 (`file://host/path`) or OSC 9;9 (a plain path), else
++/// `started_in`.
++pub fn shell_folder(snap: &TerminalSnapshot, started_in: &str) -> String {
++    let said = snap.pwd.trim().trim_matches('"');
++    let path = match said.strip_prefix("file://") {
++        Some(rest) => rest.find('/').map(|slash| percent_decode(&rest[slash..])),
++        None => Some(said.to_owned()),
+     };
+-    host.eq_ignore_ascii_case(local)
+-        || strip_dot_local(host).eq_ignore_ascii_case(strip_dot_local(local))
+-}
+-
+-/// The shell's folder as a path: OSC 7's `file://host/path` (percent-decoded; `/C:/x` is `C:/x`),
+-/// or the plain path of Windows Terminal's OSC 9;9 (Nushell and PowerShell prompts send it,
+-/// sometimes quoted), else the folder the terminal started in. On local servers (`is_local`),
+-/// rejects non-local OSC 7 hosts (e.g. from an SSH session inside a local terminal); on remote
+-/// servers, accepts valid remote host authorities while still rejecting malformed hosts and UNC paths.
+-pub fn shell_folder(snap: &TerminalSnapshot, started_in: &str, is_local: bool) -> String {
+-    let rest = if snap.pwd.len() >= 7 && snap.pwd.as_bytes()[..7].eq_ignore_ascii_case(b"file://") {
+-        &snap.pwd[7..]
+-    } else {
+-        let plain = snap.pwd.trim().trim_matches('"');
+-        return if plain.is_empty() { started_in.to_owned() } else { plain.to_owned() };
+-    };
+-    let Some(slash) = rest.find('/') else {
+-        return started_in.to_owned();
+-    };
+-    let (host, path) = (&rest[..slash], &rest[slash..]);
+-    if path.starts_with("//") {
+-        return started_in.to_owned();
+-    }
+-    let decoded_host: std::borrow::Cow<'_, str> = if host.as_bytes().contains(&b'%') {
+-        std::borrow::Cow::Owned(percent_decode(host))
+-    } else {
+-        std::borrow::Cow::Borrowed(host)
+-    };
+-    if decoded_host.chars().any(|c| c.is_control() || c.is_whitespace() || c == '\\') {
+-        return started_in.to_owned();
+-    }
+-    if is_local && !is_local_osc7_host(&decoded_host) {
+-        return started_in.to_owned();
+-    }
+-    let decoded = percent_decode(path);
+-    if decoded.is_empty() || decoded.starts_with("//") || decoded.starts_with("/\\") || decoded.starts_with('\\') {
+-        return started_in.to_owned();
+-    }
+-    let b = decoded.as_bytes();
+-    if b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':' {
+-        return decoded[1..].to_owned();
+-    }
+-    // A Windows server's shells: Git Bash says `/c/x` and WSL `/mnt/c/x` for `C:/x`; a folder only
+-    // WSL has (`/home/u`) is none the server can start in, so the terminal's own is used.
+-    let windows = started_in.as_bytes().get(1) == Some(&b':');
+-    let drive = decoded.strip_prefix("/mnt").unwrap_or(&decoded);
+-    match drive.as_bytes() {
+-        [b'/', d, rest @ ..] if windows && d.is_ascii_alphabetic() && (rest.is_empty() || rest[0] == b'/') => format!("{}:{}", char::from(d.to_ascii_uppercase()), if rest.is_empty() { "/" } else { &drive[2..] }),
+-        _ if windows => started_in.to_owned(),
+-        _ => decoded,
+-    }
++    path.filter(|path| path.starts_with('/') && !path.starts_with("//"))
++        .unwrap_or_else(|| started_in.to_owned())
+ }
+ 
+ fn hex_nibble(b: u8) -> Option<u8> {
+@@ -490,100 +356,3 @@ fn percent_decode(s: &str) -> String {
+     }
+     String::from_utf8_lossy(&out).into_owned()
+ }
+-
+-/// Ctrl+click (⌘-click) or Shift+click at (`col`, `row`) of terminal `tid`: opens the cell's OSC 8
+-/// link (with confirmation when the target differs from the visible text or uses a non-web scheme),
+-/// else what [`at`] finds (plain URLs for Shift+click; URLs and file references for Ctrl/⌘-click).
+-/// Plain web URLs route through [`TerminalSurfaceHost::open_web_link`] with `shift` so Shift+click
+-/// opens in the system browser (`terminal-key-event.ts:51`) and Ctrl/⌘-click obeys browser policy.
+-pub fn follow(host: &mut dyn TerminalSurfaceHost, wk: &str, tid: &str, col: u16, row: u16, tx: &mut Tx) {
+-    let is_local = crate::ops::live_terminals(host).is_none_or(|(srv, _)| srv.is_local());
+-    let Some((osc8, osc8_visible, plain, folder)) = crate::ops::terminal_tab_mut(host, wk, tid).map(|t| {
+-        let snap = t.session.snapshot();
+-        let linked = snap
+-            .screen_rows
+-            .get(usize::from(row))
+-            .and_then(|r| r.cells.get(usize::from(col)))
+-            .is_some_and(|c| c.flags.contains(CellFlags::HYPERLINK));
+-        let osc8 = linked.then(|| t.session.hyperlink_at(col, row)).flatten();
+-        let osc8_visible = osc8.as_ref().map(|_| {
+-            let Some(row_data) = snap.screen_rows.get(usize::from(row)) else {
+-                return String::new();
+-            };
+-            let cells = row_data.cells.as_slice();
+-            let mut a = usize::from(col);
+-            while a > 0 && cells.get(a - 1).is_some_and(|c| c.flags.contains(CellFlags::HYPERLINK)) {
+-                a -= 1;
+-            }
+-            let mut b = usize::from(col) + 1;
+-            while cells.get(b).is_some_and(|c| c.flags.contains(CellFlags::HYPERLINK)) {
+-                b += 1;
+-            }
+-            let mut visible = String::new();
+-            for c in &cells[a..b] {
+-                if !c.flags.contains(CellFlags::WIDE_SPACER_TAIL) {
+-                    row_data.push_cell_text(c, &mut visible);
+-                }
+-            }
+-            visible.trim().to_owned()
+-        });
+-        let plain = if osc8.is_none() { at(&snap, col, row) } else { None };
+-        let folder = shell_folder(&snap, &t.cwd, is_local);
+-        (osc8, osc8_visible, plain, folder)
+-    }) else {
+-        return;
+-    };
+-    let sid = wk.split_once('\0').map_or("", |(_, s)| s).to_owned();
+-    let mods = tx.mods();
+-    let primary = if cfg!(target_os = "macos") { mods.cmd } else { mods.ctrl };
+-    let shift = mods.shift;
+-    let shift_only = shift && !primary;
+-    if let Some(url) = osc8 {
+-        let visible = osc8_visible.unwrap_or_default();
+-        if browser_policy::is_http_with_credentials(&url) {
+-            host.open_web_link(&sid, &url, shift, tx);
+-            return;
+-        }
+-        if browser_policy::is_raw_unc_href(&url) {
+-            host.open_link(&sid, &url, tx);
+-            return;
+-        }
+-        let is_file = url.trim().get(..5).is_some_and(|s| s.eq_ignore_ascii_case("file:"));
+-        if is_file {
+-            if browser_policy::osc8_needs_confirm(&visible, &url) {
+-                crate::osc8::ask(host, crate::osc8::Pending { sid, visible, url, shift }, tx);
+-            } else {
+-                host.open_link(&sid, &url, tx);
+-            }
+-            return;
+-        }
+-        if browser_policy::osc8_needs_confirm(&visible, &url) {
+-            crate::osc8::ask(host, crate::osc8::Pending { sid, visible, url, shift }, tx);
+-            return;
+-        }
+-        host.open_web_link(&sid, &url, shift, tx);
+-        return;
+-    }
+-    let Some(target) = plain else { return };
+-    let href = match target {
+-        Target::Url(url) if !url.get(..7).is_some_and(|s| s.eq_ignore_ascii_case("file://")) => {
+-            host.open_web_link(&sid, &url, shift, tx);
+-            return;
+-        }
+-        Target::Url(url) => url,
+-        Target::File { .. } if shift_only => return,
+-        Target::File { path, line } => {
+-            let path = path.replace('\\', "/");
+-            let abs = if opencode_kit::path::is_absolute(&path) || folder.is_empty() {
+-                path
+-            } else {
+-                [folder.replace('\\', "/").trim_end_matches('/'), "/", path.trim_start_matches("./")].concat()
+-            };
+-            match line {
+-                Some(n) => format!("{abs}:{n}"),
+-                None => abs,
+-            }
+-        }
+-    };
+-    host.open_link(&sid, &href, tx);
+-}

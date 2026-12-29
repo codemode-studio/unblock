@@ -210,6 +210,7 @@ const compileOnLinux = async (
   const script = [
     "set -e",
     "cargo build --locked --release --bin unblock",
+    "rm -rf /target/ghostty-vt/zig-*",
     `cargo metadata --locked --format-version 1 --filter-platform ${triple} >/out/metadata.json`,
     "cp /target/release/unblock /out/unblock",
     'cp -L "$(dpkg -L libatomic1 | grep "/libatomic.so.1$")" /out/libatomic.so.1',
@@ -235,6 +236,8 @@ const compileOnLinux = async (
     "CARGO_HOME=/cargo",
     "-e",
     "CARGO_TARGET_DIR=/target",
+    "-e",
+    "GHOSTTY_VT_CACHE_DIR=/target/ghostty-vt",
     "-e",
     "CARGO_PROFILE_RELEASE_STRIP=symbols",
     "-w",

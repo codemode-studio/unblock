@@ -62,23 +62,17 @@ jobs:
       - name: Upstream commits
         id: upstream
         run: |
-          commits=$(grep -h '"commit"' packages/*/port.json | grep -o '[0-9a-f]\{40\}' | sort -u | tr '\n' ' ')
-          echo "commits=$commits" >>"$GITHUB_OUTPUT"
+          commits=$(grep -h '"commit"' packages/*/port.json apps/app/port.json | grep -o '[0-9a-f]\{40\}' | sort -u | tr '\n' ' ')
           echo "key=upstream-$(printf '%s' "$commits" | sha256sum | cut -c1-16)" >>"$GITHUB_OUTPUT"
-      - name: Restore upstream clone
+      - name: Restore upstream clones
         id: clone
         uses: actions/cache@v4
         with:
-          path: refs/src/t3code
+          path: refs/src
           key: ${{ steps.upstream.outputs.key }}
-      - name: Fetch upstream clone
+      - name: Fetch upstream clones
         if: steps.clone.outputs.cache-hit != 'true'
-        env:
-          COMMITS: ${{ steps.upstream.outputs.commits }}
-        run: |
-          git init -q refs/src/t3code
-          git -C refs/src/t3code remote add origin https://github.com/pingdotgg/t3code.git
-          git -C refs/src/t3code fetch -q --no-tags --depth=1 origin $COMMITS
+        run: vp run port fetch
       - name: Format and lint
         run: vp check
       - name: Typecheck
@@ -153,8 +147,9 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
+            ~/.cache/seer/ghostty-vt/ghostty-*
             .scratch/target/app
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/app/Cargo.lock', 'apps/app/rust-toolchain.toml') }}
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/app/Cargo.lock', 'apps/app/rust-toolchain.toml', 'apps/app/crates/terminal/build_support.rs') }}
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
       # Without incremental builds, Cargo would split our crate into fewer parts to compile at once.

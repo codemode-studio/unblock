@@ -1,0 +1,21 @@
+[package]
+name = "terminal"
+version = "0.0.1"
+description = "Ghostty's terminal emulator behind a worker thread, for Rune"
+edition = "2024"
+license = "MIT AND BSD-3-Clause"
+publish = false
+build = "build.rs"
+
+[dependencies]
+memchr = "2"
+parking_lot = "0.12"
+rune-core = { git = "https://github.com/anomalyco/rune", rev = "f4b57769e33ae019f507fc18e286bfff37be8b25", default-features = false }
+
+[build-dependencies]
+sha2 = "0.10"
+ureq = { version = "3.4", default-features = false, features = ["rustls", "platform-verifier"] }
+
+[lints.clippy]
+all = "allow"
+pedantic = "allow"

@@ -1146,6 +1146,22 @@ impl Window {
         }
     }
 
+    /// The command the app has for this key, or an empty name for one a view on screen takes itself.
+    pub(crate) fn shortcut_for(&self, event: &rune::KeyEvent, tx: &rune::Tx) -> Option<String> {
+        let context = |name: &str| self.shortcut_condition(name, tx);
+        let bound = self.keymap.command(event, tx, &context).filter(|command| {
+            self.conversations(tx)
+                .chain([&self.shell])
+                .any(|view| view.shortcut(command, Reach::Screen, tx).is_some())
+        });
+        bound.map(str::to_owned).or_else(|| {
+            self.conversations(tx)
+                .chain([&self.shell])
+                .find_map(|view| view.own_key(event, Reach::Screen, tx))
+                .map(|_| String::new())
+        })
+    }
+
     /// Runs `command` in the newest view within `reach` that handles it.
     fn run_command(&mut self, command: &str, reach: Reach, tx: &mut rune::Tx) -> bool {
         let Some(action) = self
@@ -2059,6 +2075,7 @@ impl Window {
         next.edits = self.edits.take();
         web_surface::leave_space();
         crate::video_surface::leave_space();
+        crate::terminal_surface::leave_space();
         *self = next;
     }
 
@@ -2601,6 +2618,7 @@ pub fn app(launch: Launch, checkout: Option<PathBuf>) -> rune::App<Window> {
             .blur_policy(rune::BlurPolicy::Auto)
             .on_modifiers(modifiers)
             .on_quit(|_, _| web_surface::shutdown())
+            .on_ime(crate::terminal_surface::on_ime)
             .on_open_url(Window::open_link),
     );
     let checkout = checkout.map(Arc::<Path>::from);
@@ -2664,12 +2682,13 @@ pub fn spec() -> AppSpec<Window> {
         let mut moved = false;
         let mut polled = s.side.rest_unseen();
         if let Some(kernel) = &s.kernel {
-            crate::video_surface::set_source(kernel.socket_path(), kernel.home());
+            crate::surface_link::set_source(kernel.socket_path(), kernel.home());
         }
         web_surface::close_unshown(tx);
         crate::video_surface::close_unshown(tx);
         polled |= web_surface::poll(s, tx);
         polled |= crate::video_surface::poll(s, tx);
+        polled |= crate::terminal_surface::poll(s, t, tx);
         crate::player::poll(tx);
         crate::pdf::poll(tx);
         let img_rev = crate::images::revision();
@@ -2848,6 +2867,7 @@ mod tests {
     mod pull_request;
     mod reload;
     mod shell;
+    mod terminal;
     mod side_chats;
     mod workflows;
 
@@ -2901,10 +2921,12 @@ mod tests {
         rt.set_font_families(spec.families.0, spec.families.1);
         rt.poll = spec.poll;
         rt.on_key = spec.on_key;
+        rt.hooks.on_ime = Some(crate::terminal_surface::on_ime);
         rt.frame(0.);
         rt
     }
 
+    use base64::{Engine, engine::general_purpose::STANDARD};
     use serde_json::{Value, json};
     use std::sync::mpsc::{Receiver, channel};
 
@@ -2917,7 +2939,11 @@ mod tests {
     }
 
     fn connected_runtime(test_kernel: bool) -> (Runtime<Window>, Receiver<Value>) {
-        let mut window = live("unused.sock".into());
+        runtime_on("unused.sock".into(), test_kernel)
+    }
+
+    fn runtime_on(socket: PathBuf, test_kernel: bool) -> (Runtime<Window>, Receiver<Value>) {
+        let mut window = live(socket);
         let (tx, rx) = channel();
         let kernel = window.kernel.as_mut().unwrap();
         kernel.writer = Some(tx);
@@ -7825,7 +7851,12 @@ mod tests {
     }
 
     fn live_header() -> (Runtime<Window>, Receiver<Value>) {
-        let (mut rt, rx) = live_runtime();
+        header_on(live_runtime())
+    }
+
+    fn header_on(
+        (mut rt, rx): (Runtime<Window>, Receiver<Value>),
+    ) -> (Runtime<Window>, Receiver<Value>) {
         let stream = connect(&mut rt, &rx);
         deliver(
             &mut rt,
@@ -7883,261 +7914,6 @@ mod tests {
     }
 
     #[test]
-    fn live_terminal_detaches_when_another_surface_replaces_it_in_full_screen() {
-        let (mut rt, rx) = live_header();
-        open_surface(&mut rt, "surface-terminal");
-        let list = rx.try_recv().unwrap();
-        reply(
-            &mut rt,
-            &list,
-            json!({"terminals":[{"terminalId":42,"threadId":"t","cwd":"/repo","status":"running"}]}),
-        );
-        let stream = rx.try_recv().unwrap();
-        rt.click("panel-expand");
-        rt.frame(0.5);
-        assert!(rt.find("page").is_none());
-        assert!(rx.try_recv().is_err());
-        rt.click("panel-new");
-        rt.frame(0.3);
-        rt.click("surface-folder");
-        rt.frame(0.3);
-        let calls: Vec<_> = rx.try_iter().collect();
-        assert!(
-            calls.iter().any(|f| f["method"] == "@effect/rpc/Interrupt"
-                && f["params"]["requestId"] == stream["id"]),
-            "hidden terminal still subscribed"
-        );
-        deliver(
-            &mut rt,
-            stream["id"].as_str().unwrap(),
-            json!({"type":"output","data":"YQ=="}),
-        );
-        assert!(rx.try_recv().is_err());
-    }
-
-    #[test]
-    fn live_terminal_reopens_the_person_shell_with_focus_and_no_forced_takeover() {
-        let (mut rt, rx, old, session) = started_terminal();
-        rt.click("panel-new");
-        rt.frame(0.3);
-        assert_eq!(rx.try_recv().unwrap()["params"]["requestId"], old);
-        rt.click("panel-tab-terminal-1");
-        rt.frame(0.3);
-        let list = rx.try_recv().unwrap();
-        assert_eq!(list["params"]["id"], "terminal.list");
-        let agent = json!({"terminalId":47,"threadId":"t","status":"running","openedBy":"agent"});
-        reply(&mut rt, &list, json!({"terminals":[session,agent]}));
-        let stream = rx.try_recv().unwrap();
-        let id = stream["id"].as_str().unwrap();
-        assert_eq!(
-            stream["params"],
-            json!({"id":"terminal.output","input":{"threadId":"t","terminalId":17,"claimIfFree":true}})
-        );
-        deliver(
-            &mut rt,
-            id,
-            json!({"type":"snapshot","terminal":session,"attachmentId":"restored","screen":"","role":"controller"}),
-        );
-        let read = rx.try_recv().unwrap();
-        assert_eq!(read["params"]["id"], "terminal.read");
-        reply(
-            &mut rt,
-            &read,
-            json!({"terminal":session,"text":"kept history\n$","cursor":{"x":2,"y":1}}),
-        );
-        deliver(
-            &mut rt,
-            &old,
-            json!({"type":"controller","attachmentId":"old"}),
-        );
-        assert!(shows(&rt, "kept history") && rt.find("terminal-control").is_none());
-        assert!(focused(&rt).is_some_and(|key| key.starts_with("prompt-")));
-        rt.paste("pwd");
-        press(&mut rt, rune::Key::Enter);
-        assert_eq!(
-            rx.try_recv().unwrap()["params"],
-            json!({"id":"terminal.write","input":{"threadId":"t","terminalId":17,"attachmentId":"restored","data":"pwd\r"}})
-        );
-        deliver(
-            &mut rt,
-            id,
-            json!({"type":"controller","attachmentId":null}),
-        );
-        assert!(rt.find("terminal-prompt").is_none() && rt.find("terminal-control").is_none());
-        assert!(rt.find("terminal-use").is_some() && rx.try_recv().is_err());
-        rt.click("terminal-use");
-        rt.frame(0.1);
-        assert_eq!(rx.try_recv().unwrap()["params"]["requestId"], id);
-        let claim = rx.try_recv().unwrap();
-        assert_eq!(claim["params"]["input"]["claimIfFree"], true);
-        deliver(
-            &mut rt,
-            claim["id"].as_str().unwrap(),
-            json!({"type":"snapshot","terminal":session,"attachmentId":"legacy","screen":""}),
-        );
-        let read = rx.try_recv().unwrap();
-        reply(
-            &mut rt,
-            &read,
-            json!({"terminal":session,"text":"kept history"}),
-        );
-        assert!(rt.find("terminal-error").is_some() && shows(&rt, "kept history"));
-        assert!(rt.find("terminal-prompt").is_none() && rt.find("terminal-control").is_none());
-        assert!(rx.try_recv().is_err());
-    }
-
-    #[test]
-    fn live_terminal_observes_before_control_and_never_writes_as_a_stale_watcher() {
-        let (mut rt, rx) = live_header();
-        open_surface(&mut rt, "surface-terminal");
-        let list = rx.try_recv().unwrap();
-        assert_eq!(
-            list["params"],
-            json!({"id":"terminal.list","input":{"threadId":"t"}})
-        );
-        let session = json!({"terminalId":42,"threadId":"t","cwd":"/repo","title":"shell","rows":24,"cols":80,"status":"running","openedBy":"agent"});
-        let mut other = session.clone();
-        other["terminalId"] = json!(47);
-        reply(&mut rt, &list, json!({"terminals":[other,session]}));
-        let stream = rx.try_recv().unwrap();
-        assert_eq!(stream["method"], "stream.subscribe");
-        assert_eq!(
-            stream["params"],
-            json!({"id":"terminal.output","input":{"threadId":"t","terminalId":42}})
-        );
-        let id = stream["id"].as_str().unwrap();
-        deliver(
-            &mut rt,
-            id,
-            json!({"type":"snapshot","terminal":session,"attachmentId":"observing","screen":""}),
-        );
-        let read = rx.try_recv().unwrap();
-        assert_eq!(read["params"]["id"], "terminal.read");
-        assert!(rx.try_recv().is_err() && rt.find("terminal-prompt").is_none());
-        assert!(
-            rt.find("terminal-control").is_none(),
-            "Take control jumped ahead of the screen"
-        );
-        for _ in 0..3 {
-            deliver(&mut rt, id, json!({"type":"output","data":"YWJj"}));
-        }
-        assert!(rx.try_recv().is_err(), "parallel PTY reads");
-        reply(&mut rt, &read, json!({"terminal":session,"text":"first"}));
-        let latest = rx.try_recv().unwrap();
-        assert_eq!(latest["params"], read["params"]);
-        reply(
-            &mut rt,
-            &latest,
-            json!({"terminal":session,"text":"real output\nrepo>","cursor":{"x":6,"y":1}}),
-        );
-        assert!(shows(&rt, "real output") && !shows(&rt, "$"));
-        assert!(rx.try_recv().is_err());
-        assert!(rt.find("terminal-control").is_none() && rt.find("terminal-use").is_some());
-        rt.click("terminal-use");
-        rt.frame(0.1);
-        assert_eq!(rx.try_recv().unwrap()["params"]["requestId"], id);
-        let claim = rx.try_recv().unwrap();
-        assert_eq!(
-            claim["params"],
-            json!({"id":"terminal.output","input":{"threadId":"t","terminalId":42,"claimIfFree":true}})
-        );
-        let id = claim["id"].as_str().unwrap();
-        deliver(
-            &mut rt,
-            id,
-            json!({"type":"snapshot","terminal":session,"attachmentId":"ours","screen":"","role":"observer"}),
-        );
-        let read = rx.try_recv().unwrap();
-        assert_eq!(read["params"]["id"], "terminal.read");
-        reply(
-            &mut rt,
-            &read,
-            json!({"terminal":session,"text":"real output\nrepo>","cursor":{"x":6,"y":1}}),
-        );
-        assert!(rt.find("terminal-control").is_some() && rx.try_recv().is_err());
-        rt.click("terminal-control");
-        rt.frame(0.1);
-        let take = rx.try_recv().unwrap();
-        assert_eq!(
-            take["params"],
-            json!({"id":"terminal.control","input":{"threadId":"t","terminalId":42,"attachmentId":"ours","cols":80,"rows":24}})
-        );
-        reply(&mut rt, &take, json!({}));
-        assert!(rt.find("terminal-prompt").is_none());
-        deliver(
-            &mut rt,
-            id,
-            json!({"type":"controller","attachmentId":"ours"}),
-        );
-        assert!(rt.find("terminal-prompt").is_some());
-        let prompt = element(&rt, "terminal-prompt");
-        let prefix = rt
-            .elements()
-            .into_iter()
-            .find(|e| !e.exiting && e.text.as_deref() == Some("repo>"))
-            .unwrap();
-        assert_eq!(
-            prefix.rect[1], prompt.rect[1],
-            "input floated below the real prompt"
-        );
-        rt.paste("echo hello");
-        press(&mut rt, rune::Key::Enter);
-        rt.frame(0.1);
-        let write = rx.try_recv().unwrap();
-        assert_eq!(
-            write["params"],
-            json!({"id":"terminal.write","input":{"threadId":"t","terminalId":42,"attachmentId":"ours","data":"echo hello\r"}})
-        );
-        assert!(!shows(&rt, "$ echo hello") && !shows(&rt, "hello"));
-        deliver(
-            &mut rt,
-            id,
-            json!({"type":"controller","attachmentId":"another"}),
-        );
-        receive(
-            &mut rt,
-            Data::from_json(&json!({"id":write["id"],"error":{"message":"No longer in control"}})),
-        );
-        assert!(rt.find("terminal-prompt").is_none());
-        assert!(rt.find("terminal-control").is_some());
-        rt.click("terminal-control");
-        rt.frame(0.1);
-        let denied = rx.try_recv().unwrap();
-        receive(
-            &mut rt,
-            Data::from_json(&json!({"id":denied["id"],"error":{"message":"Access denied"}})),
-        );
-        assert!(shows(&rt, "Access denied") && rt.find("terminal-prompt").is_none());
-        assert!(rt.find("terminal-control").is_some() && rx.try_recv().is_err());
-        rt.click("terminal-menu");
-        rt.frame(0.2);
-        assert!(rt.find("terminal-end").is_none());
-        assert_eq!(element(&rt, "attach-47").label.as_deref(), Some("shell"));
-        assert_eq!(element(&rt, "attach-42").label.as_deref(), Some("shell 2"));
-        let stale = rx.try_recv().unwrap();
-        assert_eq!(stale["params"]["id"], "terminal.list");
-        rt.click("attach-47");
-        rt.frame(0.2);
-        assert!(!shows(&rt, "real output"));
-        let detach = rx.try_recv().unwrap();
-        assert_eq!(detach["method"], "@effect/rpc/Interrupt");
-        assert_eq!(detach["params"]["requestId"], id);
-        let second = rx.try_recv().unwrap();
-        assert_eq!(second["params"]["input"]["terminalId"], 47);
-        reply(&mut rt, &stale, json!({"terminals":[session]}));
-        rt.click("terminal-menu");
-        rt.frame(0.2);
-        assert!(rt.find("attach-47").is_some());
-        assert_eq!(rx.try_recv().unwrap()["params"]["id"], "terminal.list");
-        press(&mut rt, rune::Key::Escape);
-        deliver(&mut rt, id, json!({"type":"output","data":"YQ=="}));
-        rt.click("panel-close-terminal-1");
-        rt.frame(0.4);
-        assert_eq!(rx.try_recv().unwrap()["params"]["requestId"], second["id"]);
-        assert!(rx.try_recv().is_err());
-    }
-
-    #[test]
     fn live_terminal_does_not_create_after_navigation_list_failure_or_disconnect() {
         let (mut rt, rx) = live_header();
         open_surface(&mut rt, "surface-terminal");
@@ -8177,148 +7953,6 @@ mod tests {
             .unwrap();
         reply(&mut rt, reconnected, json!({"terminals":[]}));
         assert!(rt.find("terminal-new").is_some() && rx.try_recv().is_err());
-    }
-
-    fn started_terminal() -> (Runtime<Window>, Receiver<Value>, String, Value) {
-        let (mut rt, rx) = live_header();
-        open_surface(&mut rt, "surface-terminal");
-        assert!(rt.find("terminal-loading").is_none() && rt.find("terminal-new").is_none());
-        let list = rx.try_recv().unwrap();
-        reply(&mut rt, &list, json!({"terminals":[]}));
-        let open = rx.try_recv().expect(
-            "selecting Terminal in an empty thread should start the shell without another click",
-        );
-        assert!(rx.try_recv().is_err());
-        assert_eq!(open["params"]["id"], "terminal.open");
-        assert_eq!(open["params"]["input"]["threadId"], "t");
-        let session = json!({"terminalId":17,"threadId":"t","cwd":"/repo","title":"shell","cols":70,"rows":22,"status":"running","openedBy":"person"});
-        reply(&mut rt, &open, session.clone());
-        let watcher = rx.try_recv().unwrap();
-        assert_eq!(watcher["params"]["input"]["claimIfFree"], true);
-        let id = watcher["id"].as_str().unwrap();
-        deliver(
-            &mut rt,
-            id,
-            json!({"type":"snapshot","terminal":session,"attachmentId":"local","screen":"","role":"controller"}),
-        );
-        let read = rx.try_recv().unwrap();
-        assert_eq!(read["params"]["id"], "terminal.read");
-        assert!(
-            rx.try_recv().is_err(),
-            "opening a shell must not force control"
-        );
-        assert!(
-            rt.find("terminal-prompt").is_none(),
-            "input jumped ahead of the first screen"
-        );
-        reply(
-            &mut rt,
-            &read,
-            json!({"terminal":session,"text":"shell ready\n","cursor":{"x":0,"y":1}}),
-        );
-        assert!(
-            (rect(&rt, "terminal-prompt")[1] - rect(&rt, "terminal-line-0")[1] - 21.).abs() < 1.0,
-            "a blank cursor row was printed twice"
-        );
-        (rt, rx, id.to_string(), session)
-    }
-
-    #[test]
-    fn live_terminal_menu_keeps_stream_events_ahead_of_a_slow_session_list() {
-        let (mut rt, rx, id, session) = started_terminal();
-        rt.paste("unsubmitted");
-        rt.click("terminal-menu");
-        rt.frame(0.2);
-        let failed = rx.try_recv().unwrap();
-        receive(
-            &mut rt,
-            Data::from_json(&json!({"id":failed["id"], "error":{"message":"List unavailable"}})),
-        );
-        assert!(shows(&rt, "List unavailable") && rt.find("terminal-prompt").is_some());
-        assert!(shows(&rt, "unsubmitted"));
-        assert!(rt.find("attach-17").is_some() && rx.try_recv().is_err());
-        press(&mut rt, rune::Key::Escape);
-        rt.click("terminal-menu");
-        rt.frame(0.2);
-        deliver(&mut rt, &id, json!({"type":"title","title":"build"}));
-        assert_eq!(element(&rt, "attach-17").label.as_deref(), Some("build"));
-        deliver(&mut rt, &id, json!({"type":"exited","exitCode":0}));
-        assert!(shows(&rt, "Ended") && shows(&rt, "shell ready"));
-        let list = rx.try_recv().unwrap();
-        assert_eq!(list["params"]["id"], "terminal.list");
-        assert_eq!(rx.try_recv().unwrap()["params"]["id"], "terminal.read");
-        assert!(rx.try_recv().is_err());
-        let external = json!({"terminalId":48,"title":"logs","status":"running"});
-        let failed = json!({"terminalId":49,"title":"build 2","status":"failed"});
-        reply(
-            &mut rt,
-            &list,
-            json!({"terminals":[session,external,failed]}),
-        );
-        assert!(rt.find("terminal-error").is_none());
-        assert!(shows(&rt, "Failed"));
-        assert!(shows(&rt, "build") && shows(&rt, "Ended") && shows(&rt, "logs"));
-        assert!(rt.find("terminal-end").is_some() && rt.find("terminal-prompt").is_none());
-        press(&mut rt, rune::Key::Escape);
-        rt.click("terminal-menu");
-        rt.frame(0.2);
-        assert!(rt.find("attach-48").is_some());
-        reply(&mut rt, &rx.try_recv().unwrap(), json!({"terminals":[]}));
-        assert!(rt.find("attach-48").is_none() && rt.find("attach-17").is_none());
-        assert!(shows(&rt, "shell ready") && rx.try_recv().is_err());
-        rt.click("terminal-end");
-        rt.frame(0.3);
-        assert!(rt.find("terminal-end-dialog").is_none() && rt.find("terminal-view").is_none());
-    }
-
-    #[test]
-    fn live_terminal_trash_can_cancel_or_close_the_last_tab() {
-        let (mut rt, rx, _, _) = started_terminal();
-        rt.click("terminal-end");
-        rt.frame(0.2);
-        assert!(rt.find("terminal-end-dialog").is_some() && rx.try_recv().is_err());
-        press(&mut rt, rune::Key::Escape);
-        rt.frame(0.2);
-        assert!(rt.find("terminal-end-confirm").is_none() && rx.try_recv().is_err());
-        rt.click("terminal-end");
-        rt.frame(0.2);
-        rt.click("terminal-end-confirm");
-        rt.frame(0.2);
-        let close = rx.try_recv().unwrap();
-        assert_eq!(close["params"]["id"], "terminal.close");
-        reply(&mut rt, &close, json!({}));
-        rt.frame(0.4);
-        assert!(rt.find("panel").is_none());
-        assert!(!rx.try_iter().any(|f| f["params"]["id"] == "terminal.open"));
-    }
-
-    #[test]
-    fn live_terminal_picker_starts_an_empty_shell_once_and_disconnect_drops_input() {
-        let (mut rt, rx, watcher, session) = started_terminal();
-        let id = watcher.as_str();
-        rt.paste("echo a");
-        let field = focused(&rt).unwrap();
-        deliver(&mut rt, id, json!({"type":"output","data":"JA=="}));
-        let next = rx.try_recv().unwrap();
-        reply(
-            &mut rt,
-            &next,
-            json!({"terminal":session,"text":"shell ready\n$","cursor":{"x":2,"y":1}}),
-        );
-        assert_eq!(focused(&rt).as_ref(), Some(&field));
-        assert!(shows(&rt, "echo a"), "the arriving prompt erased the draft");
-        rt.paste("\necho b");
-        press(&mut rt, rune::Key::Enter);
-        rt.frame(0.2);
-        assert!(rt.find("terminal-run").is_some() && rx.try_recv().is_err());
-        offline(&mut rt);
-        assert!(rt.find("terminal-run").is_none() && rt.find("terminal-prompt").is_none());
-        deliver(
-            &mut rt,
-            id,
-            json!({"type":"controller","attachmentId":"local"}),
-        );
-        assert!(rx.try_recv().is_err());
     }
 
     #[test]
@@ -8625,15 +8259,6 @@ mod tests {
         rt.paste("z");
         rt.frame(0.1);
         assert_eq!(element(rt, "match-count").text.as_deref(), Some("0 / 0"));
-    }
-
-    #[test]
-    fn live_terminal_find_navigates_without_replacing_the_input_or_writing_to_the_shell() {
-        let (mut rt, rx, ..) = started_terminal();
-        rt.click("terminal-find");
-        rt.frame(0.3);
-        check_panel_find(&mut rt, "ready");
-        assert!(rx.try_recv().is_err());
     }
 
     #[test]

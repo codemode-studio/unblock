@@ -483,6 +483,38 @@ const runSingle = async (
         await sleep(150);
       });
 
+      if (want.has("terminal")) {
+        const toggle = () =>
+          input([
+            { type: "key", name: "j", cmd: true },
+            { type: "key-up", name: "j", cmd: true },
+          ]);
+        await toggle();
+        await wait({ key: "terminal-grid" });
+        await sleep(400);
+        const run = (command: string) =>
+          call("input", {
+            events: [
+              { type: "type", text: command, every: 0 },
+              { type: "key", name: "Enter" },
+              { type: "key-up", name: "Enter" },
+            ],
+          });
+        const screen = "terminal-body";
+        await measure("terminal", async () => {
+          await run("seq 1 300000");
+          await sleep(900);
+          await run("for i in $(seq 200); do echo line $i of a slow build; sleep 0.01; done");
+          await sleep(1_200);
+          await inSequence(indexes(40), async (i) => {
+            await input([{ type: "wheel", key: screen, dy: i < 20 ? 160 : -160, precise: true }]);
+          });
+          await sleep(200);
+        });
+        await toggle();
+        await sleep(300);
+      }
+
       if (want.has("side-chat")) {
         await call("input", {
           events: [

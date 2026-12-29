@@ -2,7 +2,9 @@
 //! names the stream and the command, so nothing here knows what is on the screen.
 
 use crate::{
-    kernel::{Event, HANDSHAKE_TIMEOUT, session_with_timeout},
+    surface_link::{
+        self, ANSWER_MOST, Call, Follower, Heard, Next, Source, acknowledge, heard, lock, reason,
+    },
     video_decoder::{self, Decoder, Picture, Pixels},
     window::Window,
 };
@@ -19,57 +21,16 @@ use std::{
     cell::RefCell,
     collections::HashMap,
     io,
-    os::unix::net::UnixStream,
-    path::{Path, PathBuf},
     sync::{
-        Arc, Condvar, Mutex, MutexGuard, PoisonError,
+        Arc, Condvar, Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
         mpsc::Sender,
     },
     time::{Duration, Instant},
 };
 
-const RETRY: Duration = Duration::from_millis(250);
-const RETRY_MOST: Duration = Duration::from_secs(4);
-/// Input unanswered for this long means the connection is dead, whatever it says.
-const ANSWER_MOST: Duration = Duration::from_secs(5);
 const EVENTS_MOST: usize = 256;
 const SPARE_PICTURES: usize = 3;
-const SUBSCRIPTION: &str = "video";
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-#[derive(Clone, PartialEq)]
-struct Call {
-    id: String,
-    input: Value,
-}
-
-impl Call {
-    /// The input with `fields` added. A call relayed to another machine has its own one level down.
-    fn with(&self, fields: &[(&str, Value)]) -> Value {
-        let mut input = self.input.clone();
-        let target = match self.id.as_str() {
-            "machines.call" | "machines.watch" => input.get_mut("input"),
-            _ => Some(&mut input),
-        };
-        if let Some(Value::Object(target)) = target {
-            for (name, value) in fields {
-                target.insert((*name).to_owned(), value.clone());
-            }
-        }
-        input
-    }
-}
-
-/// The kernel the window is connected to: its socket, and its home when the window knows it.
-#[derive(Clone, Default, PartialEq)]
-struct Source {
-    socket: PathBuf,
-    home: PathBuf,
-}
 
 #[derive(Clone, PartialEq)]
 struct Spec {
@@ -121,17 +82,6 @@ struct Shared {
 }
 
 /// Why the kernel ended the stream, in its own words.
-#[derive(Debug)]
-struct StreamFailed(String);
-
-impl std::fmt::Display for StreamFailed {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for StreamFailed {}
-
 fn is_move(event: &Value) -> bool {
     event["type"] == "touch" && event["phase"] == "move"
 }
@@ -223,13 +173,11 @@ impl Shared {
             return;
         }
         let events = Value::Array(std::mem::take(&mut link.pending));
-        let input = send.with(&[("watcher", json!(self.watcher)), ("events", events)]);
         link.serial += 1;
-        let call = json!({
-            "id": format!("input:{}", link.serial),
-            "method": "command.invoke",
-            "params": {"id": send.id, "input": input},
-        });
+        let call = send.invoke(
+            format!("input:{}", link.serial),
+            &[("watcher", json!(self.watcher)), ("events", events)],
+        );
         link.sent = writer.send(call).is_ok().then(Instant::now);
     }
 
@@ -240,129 +188,6 @@ impl Shared {
         link.writer = None;
         drop(link);
         self.closing.notify_all();
-    }
-
-    fn follow(&self) {
-        let mut wait = RETRY;
-        loop {
-            let began = Instant::now();
-            let mut decoder = None;
-            let mut over = false;
-            let outcome = UnixStream::connect(&self.spec.source.socket).and_then(|socket| {
-                session_with_timeout(socket, HANDSHAKE_TIMEOUT, |event| {
-                    match event {
-                        Event::Connected(writer, _) => self.connected(writer),
-                        Event::Message(frame) => over = self.receive(&frame, &mut decoder)?,
-                        _ => {}
-                    }
-                    match over || lock(&self.link).writer.is_none() {
-                        true => Err(io::ErrorKind::Interrupted.into()),
-                        false => Ok(()),
-                    }
-                })
-            });
-            let mut link = lock(&self.link);
-            link.writer = None;
-            link.touching = None;
-            if link.closed || over {
-                return;
-            }
-            drop(link);
-            let error = match outcome {
-                Ok(said) => said,
-                Err(failed) => failed
-                    .downcast::<StreamFailed>()
-                    .ok()
-                    .map(|failed| failed.0),
-            };
-            self.report(|report| {
-                report.status = "away";
-                report.error = error;
-            });
-            if began.elapsed() > 2 * RETRY_MOST {
-                wait = RETRY;
-            }
-            let link = lock(&self.link);
-            let (link, _) = self
-                .closing
-                .wait_timeout_while(link, wait, |link| !link.closed)
-                .unwrap_or_else(PoisonError::into_inner);
-            if link.closed {
-                return;
-            }
-            wait = (2 * wait).min(RETRY_MOST);
-        }
-    }
-
-    fn connected(&self, writer: Sender<Value>) {
-        let stream = &self.spec.stream;
-        let input = stream.with(&[("watcher", json!(self.watcher))]);
-        let _ = writer.send(json!({
-            "id": SUBSCRIPTION,
-            "method": "stream.subscribe",
-            "params": {"id": stream.id, "input": input},
-        }));
-        let mut link = lock(&self.link);
-        link.pending.clear();
-        link.sent = None;
-        link.writer = (!link.closed).then_some(writer);
-    }
-
-    /// Whether following again would only fail the same way. An error is worth another try.
-    fn receive(&self, frame: &Data, decoder: &mut Option<Box<dyn Decoder>>) -> io::Result<bool> {
-        if frame.get("id").as_str() != Some(SUBSCRIPTION) {
-            let refused = reason(frame.get("error"));
-            let mut link = lock(&self.link);
-            link.sent = None;
-            self.flush(&mut link);
-            drop(link);
-            self.report(|report| report.error = refused);
-            return Ok(false);
-        }
-        if !matches!(frame.get("chunk"), Data::Bool(true)) {
-            let error = frame.get("error");
-            if !refused(error) {
-                return Err(match reason(error) {
-                    Some(reason) => io::Error::other(StreamFailed(reason)),
-                    None => io::ErrorKind::ConnectionReset.into(),
-                });
-            }
-            self.fail(reason(error));
-            return Ok(true);
-        }
-        if let Data::List(items) = frame.get("result") {
-            for sequenced in items {
-                let item = sequenced.get("item");
-                // Following anew dials the other machine at once, where its stream waits ever longer.
-                if item.get("away").as_str().is_some() {
-                    return Err(io::ErrorKind::HostUnreachable.into());
-                }
-                let item = match item.get("item") {
-                    linked @ Data::Map(_) => linked,
-                    _ => item,
-                };
-                let key = matches!(item.get("key"), Data::Bool(true));
-                if decoder.is_none() && key {
-                    match video_decoder::open(&self.spec.source.home) {
-                        Ok(opened) => *decoder = Some(opened),
-                        Err(error) => {
-                            self.fail(Some(error));
-                            return Ok(true);
-                        }
-                    }
-                }
-                let (Some(decoder), Some(data)) = (decoder.as_mut(), item.get("data").as_str())
-                else {
-                    continue;
-                };
-                self.show(decoder.as_mut(), data)?;
-            }
-        }
-        if let Some(writer) = &lock(&self.link).writer {
-            let _ = writer
-                .send(json!({"method": "@effect/rpc/Ack", "params": {"requestId": SUBSCRIPTION}}));
-        }
-        Ok(false)
     }
 
     fn fail(&self, error: Option<String>) {
@@ -419,29 +244,86 @@ impl Shared {
     }
 }
 
-fn causes(error: &Data) -> impl Iterator<Item = &Data> {
-    let all = match error.get("data") {
-        Data::List(causes) => causes.as_slice(),
-        _ => &[],
-    };
-    all.iter().map(|cause| cause.get("error"))
-}
+impl Follower for Shared {
+    type Connection = Option<Box<dyn Decoder>>;
 
-/// Whether the kernel said no, as opposed to the stream ending on its own.
-fn refused(error: &Data) -> bool {
-    causes(error).any(|error| {
-        matches!(
-            error.get("_tag").as_str(),
-            Some("StreamNotAllowed" | "StreamInputInvalid")
-        )
-    })
-}
+    fn source(&self) -> &Source {
+        &self.spec.source
+    }
 
-/// The plain words of a kernel failure.
-pub fn reason(error: &Data) -> Option<String> {
-    causes(error)
-        .flat_map(|error| [error.get("reason"), error.get("message")])
-        .find_map(|text| text.as_str().map(str::to_owned))
+    fn connected(&self, writer: Sender<Value>) {
+        let _ = writer.send(self.spec.stream.subscribe(&[("watcher", json!(self.watcher))]));
+        let mut link = lock(&self.link);
+        link.pending.clear();
+        link.sent = None;
+        link.writer = (!link.closed).then_some(writer);
+    }
+
+    fn connection_wanted(&self) -> bool {
+        lock(&self.link).writer.is_some()
+    }
+
+    fn receive(&self, frame: &Data, decoder: &mut Self::Connection) -> io::Result<bool> {
+        if frame.get("id").as_str() != Some(surface_link::SUBSCRIPTION) {
+            let refused = reason(frame.get("error"));
+            let mut link = lock(&self.link);
+            link.sent = None;
+            self.flush(&mut link);
+            drop(link);
+            self.report(|report| report.error = refused);
+            return Ok(false);
+        }
+        let items = match heard(frame)? {
+            Heard::Items(items) => items,
+            Heard::Refused(why) => {
+                self.fail(why);
+                return Ok(true);
+            }
+        };
+        for item in items {
+            let key = matches!(item.get("key"), Data::Bool(true));
+            if decoder.is_none() && key {
+                match video_decoder::open(&self.spec.source.home) {
+                    Ok(opened) => *decoder = Some(opened),
+                    Err(error) => {
+                        self.fail(Some(error));
+                        return Ok(true);
+                    }
+                }
+            }
+            let (Some(decoder), Some(data)) = (decoder.as_mut(), item.get("data").as_str()) else {
+                continue;
+            };
+            self.show(decoder.as_mut(), data)?;
+        }
+        if let Some(writer) = &lock(&self.link).writer {
+            acknowledge(writer);
+        }
+        Ok(false)
+    }
+
+    fn disconnected(&self, over: bool, error: Option<String>) -> Next {
+        let mut link = lock(&self.link);
+        link.writer = None;
+        link.touching = None;
+        if link.closed || over {
+            return Next::Stop;
+        }
+        drop(link);
+        self.report(|report| {
+            report.status = "away";
+            report.error = error;
+        });
+        Next::Retry
+    }
+
+    fn rest(&self, wait: Duration) -> Next {
+        let (link, _) = self
+            .closing
+            .wait_timeout_while(lock(&self.link), wait, |link| !link.closed)
+            .unwrap_or_else(PoisonError::into_inner);
+        if link.closed { Next::Stop } else { Next::Retry }
+    }
 }
 
 /// Where `x`, `y` in a `w` by `h` box falls on a picture fitted inside it, from 0 to 1, or `None`
@@ -473,32 +355,10 @@ impl Drop for Shown {
 }
 
 thread_local! {
-    static SOURCE: RefCell<Source> = RefCell::default();
     static SHOWN: RefCell<HashMap<String, Shown>> = RefCell::default();
 }
 
-/// That kernel's socket and home.
-#[cfg(target_os = "linux")]
-pub fn source() -> (PathBuf, PathBuf) {
-    SOURCE.with_borrow(|source| (source.socket.clone(), source.home.clone()))
-}
-
 const SWEEP: rune::WakeKey = rune::WakeKey::new(0x7673_7770);
-
-/// The kernel whose streams the surfaces follow.
-pub fn set_source(socket: &Path, home: Option<&Path>) {
-    SOURCE.with_borrow_mut(|source| {
-        if source.socket != socket {
-            *source = Source {
-                socket: socket.to_owned(),
-                home: home
-                    .map(Path::to_owned)
-                    .or_else(|| std::env::var_os("UNBLOCK_HOME").map(PathBuf::from))
-                    .unwrap_or_default(),
-            };
-        }
-    });
-}
 
 pub fn leave_space() {
     SHOWN.take();
@@ -568,7 +428,7 @@ fn mount(id: &str, spec: Spec, on_state: Option<Press>) -> Arc<Shared> {
             let following = shared.clone();
             std::thread::Builder::new()
                 .name("unblock-video".into())
-                .spawn(move || following.follow())
+                .spawn(move || surface_link::follow(&*following))
                 .expect("spawn video surface");
             Shown {
                 card: format!("video-{id}"),
@@ -604,15 +464,8 @@ pub fn node() -> HostNode {
             .filter(|id| !id.is_empty())
             .ok_or("Missing videoSurface id")?
             .to_owned();
-        let call = |name: &str| {
-            let call = args.data(name)?.to_json();
-            Some(Call {
-                id: call["id"].as_str()?.to_owned(),
-                input: call["input"].clone(),
-            })
-        };
-        let stream = call("stream").ok_or("Missing videoSurface stream")?;
-        let send = call("send");
+        let stream = Call::from_args(args, "stream").ok_or("Missing videoSurface stream")?;
+        let send = Call::from_args(args, "send");
         let side = |name: &str| {
             args.number(name)
                 .filter(|side| side.is_finite() && *side >= 1.)
@@ -623,7 +476,7 @@ pub fn node() -> HostNode {
         let label = args.string("label").unwrap_or("Screen").to_owned();
         let on_state = args.press_later("onState");
         let interactive = send.is_some();
-        let source = SOURCE.with_borrow(Clone::clone);
+        let source = surface_link::source();
         let spec = Spec {
             source,
             stream,
@@ -693,9 +546,11 @@ pub fn node() -> HostNode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::surface_link::{RETRY, SUBSCRIPTION};
     use std::{
         io::{BufRead, BufReader, Write},
         os::unix::net::UnixListener,
+        path::PathBuf,
         sync::mpsc,
     };
 
@@ -808,7 +663,7 @@ mod tests {
         let (socket, requests, go) = kernel(vec![vec![failure], vec![away], vec![]]);
         let shared = Arc::new(surface(socket.clone()));
         let following = shared.clone();
-        let thread = std::thread::spawn(move || following.follow());
+        let thread = std::thread::spawn(move || surface_link::follow(&*following));
         let mut said = Vec::new();
         for _ in 0..3 {
             requests.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -890,7 +745,7 @@ mod tests {
         ]);
         let shared = Arc::new(surface(socket.clone()));
         let following = shared.clone();
-        let thread = std::thread::spawn(move || following.follow());
+        let thread = std::thread::spawn(move || surface_link::follow(&*following));
         for _ in 0..2 {
             let request = requests.recv_timeout(Duration::from_secs(5)).unwrap();
             assert_eq!(request["params"]["id"], "lab.screen");
@@ -916,7 +771,7 @@ mod tests {
         let (socket, _requests, _) = kernel(vec![vec![away], vec![shown]]);
         let shared = Arc::new(surface(socket.clone()));
         let following = shared.clone();
-        let thread = std::thread::spawn(move || following.follow());
+        let thread = std::thread::spawn(move || surface_link::follow(&*following));
         while lock(&shared.link).report.size != Some((4, 8)) {
             assert!(!thread.is_finished());
             std::thread::yield_now();
@@ -933,7 +788,7 @@ mod tests {
         ]}});
         let (socket, _requests, _) = kernel(vec![vec![refusal]]);
         let shared = surface(socket.clone());
-        shared.follow();
+        surface_link::follow(&shared);
         let report = lock(&shared.link).report.clone();
         assert_eq!(report.status, "failed");
         assert_eq!(report.error.as_deref(), Some("Not for you."));

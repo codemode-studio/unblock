@@ -435,7 +435,7 @@ describe("a thread's terminal", () => {
         readOnly: refused,
         agent: refused,
         control: refused,
-        claim: expect.stringContaining("local person"),
+        claim: expect.stringContaining("Only a person with full access"),
       });
     },
   );

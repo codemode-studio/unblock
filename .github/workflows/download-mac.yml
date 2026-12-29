@@ -67,8 +67,9 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
+            ~/.cache/seer/ghostty-vt/ghostty-*
             .scratch/download/target
-          key: download-mac-arm64-${{ hashFiles('apps/app/Cargo.lock', 'apps/app/rust-toolchain.toml') }}
+          key: download-mac-arm64-${{ hashFiles('apps/app/Cargo.lock', 'apps/app/rust-toolchain.toml', 'apps/app/crates/terminal/build_support.rs') }}
       - name: Build
         env:
           TAG: ${{ inputs.tag }}
