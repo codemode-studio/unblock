@@ -19,7 +19,7 @@ const characters = {
   nova: '<path d="M40 14Q50 -1 60 14L70 29L88 34Q104 39 91 53L78 67L79 85Q78 99 64 91L50 83L36 91Q22 99 21 85L22 67L9 53Q-4 39 12 34L30 29Z"/>',
   sprout:
     '<path d="M48 35Q19 29 21 8Q43 6 50 24Q56 4 82 4Q82 25 53 32V41H48Z"/><ellipse cx="50" cy="62" rx="38" ry="33"/>',
-  bun: '<g transform="rotate(-14 32 32)"><ellipse cx="32" cy="32" rx="12" ry="29"/><ellipse cx="32" cy="28" rx="5" ry="16" fill="#121630" opacity=".32"/></g><g transform="rotate(14 68 32)"><ellipse cx="68" cy="32" rx="12" ry="29"/><ellipse cx="68" cy="28" rx="5" ry="16" fill="#121630" opacity=".32"/></g><rect x="11" y="29" width="78" height="65" rx="31"/>',
+  bun: '<path d="M22 36C17 18 19 5 26 4S40 14 44 29Q50 28 56 29C60 14 67 3 74 4S83 18 78 36C85 42 89 50 89 61C89 81 75 94 56 94H44C25 94 11 81 11 61C11 50 15 42 22 36Z"/><path fill="#121630" opacity=".28" d="M28 30C25 21 24 12 28 11S36 20 37 27Q37 30 33 31T28 30ZM72 30C75 21 76 12 72 11S64 20 63 27Q63 30 67 31T72 30Z"/>',
 };
 
 function svg(content, size) {
