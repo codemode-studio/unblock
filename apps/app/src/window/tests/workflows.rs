@@ -433,6 +433,42 @@ fn an_answer_lost_with_the_connection_is_asked_for_again() {
 }
 
 #[test]
+fn a_running_workflow_step_visibly_advances_while_waiting() {
+    let run = a_run("0.3.9", "ship", "running", json!({}));
+    let mut page = Page::open(
+        json!([definition("ship", "Ship a release", json!({}))]),
+        json!([run]),
+        json!([]),
+        json!([]),
+    );
+    page.click("workflow-tab-runs");
+    page.click("workflow-run-0.3.9");
+    let read = page.call("workflows.get");
+    page.answer(
+        &read,
+        json!({"run": run, "stepsLeftOut": 0, "startedBy": null, "questions": [], "steps": [
+            a_step("ci", "wait", "running", "Waiting for CI", json!({}))
+        ]}),
+    );
+    page.settle();
+    let pixels = |rt: &mut Runtime<Window>| {
+        rt.capture_subtree_pixels("workflow-step-ci")
+            .unwrap()
+            .to_rgba()
+            .unwrap()
+            .2
+    };
+    let before = pixels(&mut page.rt);
+    assert!(
+        (0..12).any(|_| {
+            page.rt.frame(0.1);
+            pixels(&mut page.rt) != before
+        }),
+        "the running step kept requesting frames without changing its pixels"
+    );
+}
+
+#[test]
 fn a_failed_step_says_why_and_offers_to_try_again_or_stop() {
     let run = a_run(
         "0.3.9",

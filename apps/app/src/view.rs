@@ -466,6 +466,11 @@ fn sweep(motion: Rc<Motion>) -> HostNode {
         let Some((base, peak)) = colors.filter(|_| !args.reduced_motion()) else {
             return Ok(label);
         };
+        let label = if label.key_ref().is_some() {
+            label
+        } else {
+            label.key("shimmer-label")
+        };
         let tick = motion.tick.clone();
         let region = rune::RetainedRegion::new();
         let node = rune::row().retained(&region, move |_: &Window, cx| {
