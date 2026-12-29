@@ -1184,7 +1184,7 @@ fn inbox_falls_back_offline_and_resumes_live_detail_on_reconnect() {
 }
 
 #[test]
-fn inbox_skeleton_cached_revisit_search_pagination_bulk_undo_and_unread() {
+fn inbox_skeleton_cached_revisit_search_pagination_undo_and_unread() {
     let (mut rt, rx) = live_header();
     let pr_url = "https://github.com/donnes/unblock/pull/48";
     let issue_url = "https://github.com/donnes/unblock/issues/53";
@@ -1310,35 +1310,22 @@ fn inbox_skeleton_cached_revisit_search_pagination_bulk_undo_and_unread() {
     );
     assert!(shows(&rt, "Third paged item"));
 
-    // Bulk select and mark done shows Undo banner that calls inbox.reopen.
-    rt.click("inbox-select-gh:donnes/unblock:pr:48");
-    rt.frame(0.1);
-    rt.click("inbox-select-source-control:github.com/donnes:issue:donnes/unblock#53");
-    rt.frame(0.1);
-    assert!(rt.find("inbox-bulk-bar").is_some());
-    rt.click("inbox-bulk-done");
+    // Mark done shows Undo banner that calls inbox.reopen.
+    rt.click("inbox-mark-done");
     rt.frame(0.2);
-    let bulk_done = next_page_rpc(&rx, "inbox.markDone");
-    assert_eq!(
-        bulk_done["params"]["input"]["ids"],
-        json!([pr_item["id"], issue_item["id"]])
-    );
+    let done = next_page_rpc(&rx, "inbox.markDone");
+    assert_eq!(done["params"]["input"]["ids"], json!([pr_item["id"]]));
     let mut done_pr = pr_item.clone();
     done_pr["doneAt"] = json!("2026-12-15T10:05:00Z");
-    let mut done_issue = issue_item.clone();
-    done_issue["doneAt"] = json!("2026-12-15T10:05:00Z");
-    reply(&mut rt, &bulk_done, json!({"items": [done_pr, done_issue], "missing": []}));
+    reply(&mut rt, &done, json!({"items": [done_pr], "missing": []}));
     next_interrupt(&rx, resub["id"].as_str().unwrap());
-    let _third_read = next_page_rpc(&rx, "source-control.issue");
+    next_page_rpc(&rx, "source-control.issue");
     assert!(rt.find("inbox-undo-banner").is_some());
     rt.click("inbox-undo-action");
     rt.frame(0.2);
     let undo = next_page_rpc(&rx, "inbox.reopen");
-    assert_eq!(
-        undo["params"]["input"]["ids"],
-        json!([pr_item["id"], issue_item["id"]])
-    );
-    reply(&mut rt, &undo, json!({"items": [pr_item.clone(), issue_item.clone()], "missing": []}));
+    assert_eq!(undo["params"]["input"]["ids"], json!([pr_item["id"]]));
+    reply(&mut rt, &undo, json!({"items": [pr_item.clone()], "missing": []}));
     let relist = next_page_rpc(&rx, "inbox.list");
     reply(
         &mut rt,

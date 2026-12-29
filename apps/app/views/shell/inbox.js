@@ -322,7 +322,7 @@ function createView({
       const same =
         last?.entry === entry ||
         (last?.drawn && JSON.stringify(last.entry) === JSON.stringify(entry));
-      versions.set(entry.id, same ? last : { entry, drawn: false, version: ++rowVersionSeq * 4 });
+      versions.set(entry.id, same ? last : { entry, drawn: false, version: ++rowVersionSeq * 2 });
     }
     versioned = { items, versions };
     return versions;
@@ -824,7 +824,6 @@ function createView({
     const age = formatAge(item.updatedAt);
     const state = item.state && item.state !== "open" ? stateInfo(item) : null;
     const wake = wakeOf(item);
-    const checked = inbox.selectedIds?.has(item.id) ?? false;
 
     return row(
       {
@@ -839,9 +838,9 @@ function createView({
         align: "start",
         shrink: false,
         radius: radius.lg,
-        fill: checked ? "surface-2" : selected ? "surface-1" : undefined,
+        fill: selected ? "surface-1" : undefined,
         shadow: selected ? "raised" : undefined,
-        hover: selected || checked ? undefined : "surface-hover",
+        hover: selected ? undefined : "surface-hover",
         press: "surface-press",
         hoverTransition: 0.075,
         onPress: () => {
@@ -858,32 +857,6 @@ function createView({
         },
       },
       [
-        tooltip({ text: checked ? "Deselect" : "Select for bulk actions" }, [
-          row(
-            {
-              key: "inbox-select-" + item.id,
-              role: "checkbox",
-              label: (checked ? "Deselect " : "Select ") + item.ref,
-              selected: checked,
-              focusable: true,
-              w: 18,
-              h: 18,
-              mt: 1,
-              center: true,
-              shrink: false,
-              radius: radius.sm,
-              border: checked ? "text-interactive" : "border-base",
-              borderWidth: 1,
-              fill: checked ? "text-interactive" : undefined,
-              hover: checked ? undefined : "surface-hover",
-              onPress: () => {
-                if (checked) inbox.selectedIds.delete(item.id);
-                else inbox.selectedIds.add(item.id);
-              },
-            },
-            [checked ? icon("check", "text-on-inverse", 11) : null],
-          ),
-        ]),
         tooltip({ text: sourceTitle(item) }, [
           box({ pt: 1, shrink: false }, [icon(sourceGlyph(item), "icon-strong", 16)]),
         ]),
@@ -1792,11 +1765,7 @@ function createView({
     const filterCount = Object.keys(chosenFilters(inbox)).length;
     const hasQuery = !!inbox.query?.trim();
     const versions = versionsFor(visibleItems);
-    const itemVersion = (id) =>
-      versions.get(id).version +
-      (id === selected?.id ? 2 : 0) +
-      (inbox.selectedIds.has(id) ? 1 : 0);
-    const selectedBulkIds = [...(inbox.selectedIds ?? [])];
+    const itemVersion = (id) => versions.get(id).version + (id === selected?.id ? 1 : 0);
     const registered = inbox.choices?.sources;
     let empty =
       !inbox.loaded || visibleItems.length || filterCount > 0 || hasQuery
@@ -2043,7 +2012,7 @@ function createView({
                                 : null,
                             }),
                           ]),
-                          inbox.matchingUnread > 1 && selectedBulkIds.length === 0
+                          inbox.matchingUnread > 1
                             ? button({
                                 key: "inbox-mark-all-read",
                                 title: "Mark all read",
@@ -2054,59 +2023,6 @@ function createView({
                             : null,
                         ],
                       ),
-                      selectedBulkIds.length > 0
-                        ? row(
-                            {
-                              key: "inbox-bulk-bar",
-                              w: "full",
-                              px: 10,
-                              py: 6,
-                              gap: 6,
-                              align: "center",
-                              fill: "surface-1",
-                              shrink: false,
-                            },
-                            [
-                              label(selectedBulkIds.length + " selected", "meta", {
-                                grow: 1,
-                                minW: 0,
-                                truncate: true,
-                              }),
-                              button({
-                                key: "inbox-bulk-read",
-                                title: "Read",
-                                compact: true,
-                                quiet: true,
-                                disabled: !ctx.connected || busy,
-                                onPress: () => act("inbox.markSeen", { ids: selectedBulkIds }),
-                              }),
-                              button({
-                                key: "inbox-bulk-done",
-                                title: "Done",
-                                compact: true,
-                                disabled: !ctx.connected || busy,
-                                onPress: () =>
-                                  act(
-                                    "inbox.markDone",
-                                    { ids: selectedBulkIds },
-                                    {
-                                      undoLabel:
-                                        "Marked " +
-                                        selectedBulkIds.length +
-                                        (selectedBulkIds.length === 1 ? " item" : " items") +
-                                        " done",
-                                    },
-                                  ),
-                              }),
-                              iconButton({
-                                key: "inbox-bulk-clear",
-                                symbol: "close",
-                                title: "Clear selection",
-                                onPress: () => inbox.selectedIds.clear(),
-                              }),
-                            ],
-                          )
-                        : null,
                       visibleItems.length
                         ? virtualRows(
                             {

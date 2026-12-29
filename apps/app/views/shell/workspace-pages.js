@@ -118,7 +118,6 @@ const inbox = {
   items: [],
   query: "",
   queryVersion: 0,
-  selectedIds: new Set(),
   unread: 0,
   unreadStream: null,
   allStream: null,
@@ -2097,10 +2096,6 @@ function receive(frame) {
         inbox.allCount = inbox.counts[inboxView.inboxStatus(inbox)] ?? inbox.items.length;
       }
       inbox.sources = frame.result?.sources ?? [];
-      const visibleIds = new Set(inbox.items.map((entry) => entry.id));
-      for (const id of inbox.selectedIds) {
-        if (!visibleIds.has(id)) inbox.selectedIds.delete(id);
-      }
       if (!inbox.items.some((entry) => entry.id === inbox.selectedId)) {
         inbox.selectedId = inbox.items[0]?.id ?? null;
       }
@@ -2158,7 +2153,6 @@ function receive(frame) {
       for (const entry of inbox.items) {
         const replaced = updated.get(entry.id);
         if (replaced) {
-          inbox.selectedIds.delete(entry.id);
           const beforeStatus = inboxItemStatus(entry);
           const afterStatus = inboxItemStatus(replaced);
           if (beforeStatus !== afterStatus) {
