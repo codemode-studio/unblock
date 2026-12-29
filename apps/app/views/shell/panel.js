@@ -379,7 +379,7 @@ function tabButton(panel, tab, maxW, onClose) {
         title: "Close " + title,
         symbol: "close",
         size: ui.tabSize - 2 * closeInset,
-        corner: Math.max(0, ui.tabRadius() - closeInset),
+        corner: radius.sm,
         onPress: () => close(panel, tab, onClose),
       }),
     ],

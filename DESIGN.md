@@ -131,7 +131,7 @@ Use Geist for interface text and Geist Mono for references, branches, paths, com
   - `lg` 8: a button or icon button at any size, a select, an input, a tab track, a standalone row.
   - `md` 6: a table in a reply, a tooltip, a tile above 16.
   - `sm` 4: a tile at 16 and smaller, a keycap, a badge or chip, inline code in the composer.
-- **Concentric corners** have an even inset. Derive the inner radius with `max(0, outer radius − inset)`. In the default theme a menu row uses 12 − 4 = 8 and a tab uses 8 − 3 = 5. A sidebar card’s row uses 10 − 2 = 8. Inside a nested group it uses 8 − 2 = 6.
+- **Concentric corners** have an even inset. Derive the inner radius with `max(0, outer radius − inset)`. In the default theme a menu row uses 12 − 4 = 8 and a tab uses 8 − 3 = 5. A sidebar card’s row uses 10 − 2 = 8. Inside a nested group it uses 8 − 2 = 6. The close button inside a tab uses `sm`, because 5 − 4 = 1 would look square.
 - **Elevation** uses a 0.5px edge at 10% opacity in light mode and 13% in dark mode. Controls (`button`, `primary`, `track`, `input`) draw it inside their box, so a control fills its exact height with or without a ring. Other surfaces draw it outside. Dark surfaces also have a top highlight of 0.5px. Keep clipping on inner content so the outer shadow can paint.
 
   | Shadow                        | Use                                       | Offset / blur | Light | Dark |
