@@ -74,8 +74,9 @@ describe("Boat sandboxes", () => {
             ],
             pageInfo: { hasMore: false, nextCursor: null },
           },
+          { user: { zeroDataRetention: false } },
         );
-        expect(yield* boat.list()).toEqual([
+        expect(yield* boat.list()).toMatchObject([
           { id, name: "Unblock (bx_23456789)", state: "running" },
           { id: "bx_2345678a", name: "Unblock (bx_2345678a)", state: "stopped" },
           { id: "bx_2345678b", name: "Unblock (bx_2345678b)", state: "stopping" },
@@ -83,10 +84,29 @@ describe("Boat sandboxes", () => {
           { id: "bx_2345678d", name: "Unblock (bx_2345678d)", state: "unavailable" },
         ]);
         expect(calls.map(([url, init]) => [init.method, url])).toEqual([
-          ["GET", "https://boat.dev/api/v1/sandboxes?limit=200"],
-          ["GET", "https://boat.dev/api/v1/sandboxes?limit=200&cursor=a%2Bb%3D"],
+          ["GET", "https://boat.dev/api/v1/sandboxes?limit=200&include=awakeSince"],
+          ["GET", "https://boat.dev/api/v1/sandboxes?limit=200&include=awakeSince&cursor=a%2Bb%3D"],
+          ["GET", "https://boat.dev/api/v1/me"],
         ]);
       }),
+  );
+
+  it.effect("only offers Stop for the owner's recoverable disks", () =>
+    Effect.gen(function* () {
+      const sandboxes = [
+        sandbox,
+        { ...sandbox, id: "bx_2345678a", access: "use" },
+        { ...sandbox, id: "bx_2345678b", snapshots: false },
+      ];
+      server(
+        { sandboxes },
+        { user: { zeroDataRetention: false } },
+        { sandboxes },
+        { user: { zeroDataRetention: true } },
+      );
+      expect((yield* boat.list()).map((row) => row.canStop)).toEqual([true, false, false]);
+      expect((yield* boat.list()).map((row) => row.canStop)).toEqual([false, false, false]);
+    }),
   );
 
   it.effect("does not wake a stopped sandbox or authorize a mismatched or private sandbox", () =>

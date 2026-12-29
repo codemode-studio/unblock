@@ -1,4 +1,3 @@
-import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
@@ -126,8 +125,6 @@ const HostsStream = Stream.make("ssh.hosts", {
 
 const ROOT = NodePath.resolve(import.meta.dirname, "../../..");
 
-const cameAsDownload = NodeFS.existsSync(NodePath.join(ROOT, "release.json"));
-
 const nameFor = (host: string) => {
   const slug = host
     .replace(/^.*@/, "")
@@ -165,7 +162,10 @@ export default Extension.make({
       Effect.provideContext(yield* Effect.context<Extension.Services>()),
     );
     const busy = new Set<string>();
-    const forwards = new Map<string, { scope: Scope.Closeable; provider: string | undefined }>();
+    const forwards = new Map<
+      string,
+      { scope: Scope.Closeable; provider: string | undefined; instance: string | undefined }
+    >();
     const changing = new Map<string, string>();
     const signingOut = new Set<string>();
 
@@ -230,7 +230,11 @@ export default Extension.make({
           });
           return;
         }
-        forwards.set(record.host, { scope, provider: record.provider });
+        forwards.set(record.host, {
+          scope,
+          provider: record.provider,
+          instance: typeof target === "string" ? undefined : target.endpoint.instance,
+        });
         if (
           record.provider &&
           !(yield* providers).some((source) => source.extensionId === record.provider)
@@ -269,12 +273,6 @@ export default Extension.make({
     ) =>
       Effect.gen(function* () {
         yield* personOnly(caller, "set up another machine");
-        if (cameAsDownload) {
-          return yield* new Command.Failure({
-            reason:
-              "Unblock came to this machine as a download, which can’t set up another one over SSH yet. Install Unblock there, then link the two with a pairing link from Share.",
-          });
-        }
         const before = Option.getOrUndefined(yield* Effect.orDie(hosts.get(host)));
         if (busy.has(host) || (!cloud && changing.has(host))) {
           return yield* new Command.Failure({ reason: `${host} is already being set up.` });
@@ -475,7 +473,8 @@ export default Extension.make({
     yield* Command.handle(Cloud.Account, ({ provider, action, flow }, caller) =>
       Effect.gen(function* () {
         yield* personOnly(caller, "manage a cloud account");
-        const { account } = yield* providerFor(provider);
+        const api = yield* providerFor(provider);
+        const { account } = api;
         if (!account)
           return yield* new Command.Failure({ reason: "This provider doesn't support sign-in." });
         if (signingOut.has(provider))
@@ -489,7 +488,16 @@ export default Extension.make({
           signingOut.add(provider);
           yield* Effect.gen(function* () {
             yield* disconnectProvider(provider);
+            const rows = yield* api.list().pipe(Effect.catch(() => Effect.succeed([])));
+            const records = yield* Effect.orDie(hosts.query());
+            const keys = records.filter((row) => row.provider === provider).map((row) => row.host);
+            const cleaned = yield* Cloud.forget(directory, provider, keys, rows);
             yield* account.signOut;
+            if (!cleaned)
+              return yield* new Command.Failure({
+                reason:
+                  "Signed out, but couldn't remove all local SSH keys. Check the data folder.",
+              });
           }).pipe(
             Effect.ensuring(Effect.sync(() => signingOut.delete(provider))),
             Effect.uninterruptible,
@@ -515,6 +523,7 @@ export default Extension.make({
           const { error, ...status } = account;
           return { account: status, resources: [], ...(error ? { error } : {}) };
         }
+        const atRequest = new Map(forwards);
         const listed = yield* Effect.match(api.list(), {
           onFailure: (failure) => ({ failure }),
           onSuccess: (rows) => ({ rows }),
@@ -526,14 +535,21 @@ export default Extension.make({
         const { rows } = listed;
         for (const row of rows) {
           const host = Cloud.alias({ provider, resource: row.id });
-          if ((row.state === "stopped" || row.state === "stopping") && !changing.has(host))
+          const current = forwards.get(host);
+          if (
+            current &&
+            current === atRequest.get(host) &&
+            !changing.has(host) &&
+            (row.state !== "running" || current.instance !== row.instance)
+          ) {
             yield* stopForward(host);
+          }
         }
         return {
           ...(account ? { account } : {}),
-          resources: rows.map(({ id, name, state }) => {
+          resources: rows.map(({ id, name, state, canStop }) => {
             const host = Cloud.alias({ provider, resource: id });
-            return { id, name, state, host, connected: forwards.has(host) };
+            return { id, name, state, canStop, host, connected: forwards.has(host) };
           }),
         };
       }),
@@ -556,13 +572,11 @@ export default Extension.make({
               reason: "This host is already in use by another setup.",
             });
           if (action === "connect") {
-            if (cameAsDownload)
-              return yield* new Command.Failure({
-                reason: "To set up a cloud machine, run Unblock from a Git checkout.",
-              });
             yield* stopForward(host);
             const target = yield* Cloud.target(directory, host, (key) =>
               api.authorize(resource, key),
+            ).pipe(
+              Effect.onError(() => (record ? Effect.void : Cloud.removeKeys(directory, host))),
             );
             yield* provision(
               { host, name: record?.name ?? nameFor(provider + "-" + resource) },

@@ -1,3 +1,6 @@
+import * as fs from "node:fs";
+import * as pathFor from "node:path";
+
 const original = globalThis.fetch;
 let state = "idle";
 let ip = "203.0.113.10";
@@ -30,7 +33,20 @@ globalThis.fetch = async (input, init) => {
     });
   if (new Headers(init?.headers).get("authorization") !== "Bearer boat_test_access")
     return new Response(null, { status: 401 });
-  const sandbox = { id, name: "Test", access: "owner", snapshots: true, state };
+  const hosts = process.env.FAKE_SSH_HOMES;
+  const awakeSince =
+    hosts && fs.existsSync(pathFor.join(hosts, "restarted"))
+      ? "2026-12-29T13:00:00Z"
+      : "2026-12-29T10:00:00Z";
+  const sandbox = {
+    id,
+    sshEndpoint: ip + ":22001",
+    ...(url.searchParams.get("include") === "awakeSince" ? { awakeSince } : {}),
+    name: "Test",
+    access: "owner",
+    snapshots: true,
+    state,
+  };
   switch (url.pathname) {
     case path:
       return Response.json({ ok: true, sandboxes: [sandbox] });
@@ -45,6 +61,11 @@ globalThis.fetch = async (input, init) => {
       )
         return new Response(null, { status: 403 });
       identity = key;
+      if (hosts) {
+        const dir = pathFor.join(hosts, ip, ".ssh");
+        fs.mkdirSync(dir, { recursive: true });
+        fs.appendFileSync(pathFor.join(dir, "authorized_keys"), key + "\n");
+      }
       return Response.json({
         ok: true,
         success: true,

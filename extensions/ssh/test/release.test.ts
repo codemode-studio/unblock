@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -33,4 +34,28 @@ it("sends the checkout it runs from, never the one around a copy that has none o
 
   const refused = await Effect.runPromise(Effect.flip(Release.of(copy)));
   expect(refused.message).toContain(`Unblock at ${copy} must be a Git checkout to send it`);
+});
+
+it("sends only a download's verified server archive even inside an unrelated checkout", async () => {
+  const app = NodeFS.mkdtempSync(NodePath.join(checkout, "app-"));
+  const commit = "a".repeat(40);
+  const archive = NodeZlib.gzipSync("the packaged server");
+  const serverSha256 = createHash("sha256").update(archive).digest("hex");
+  NodeFS.writeFileSync(
+    NodePath.join(app, "release.json"),
+    JSON.stringify({ commit, serverSha256 }),
+  );
+  const file = NodePath.join(app, "server.tar.gz");
+  NodeFS.writeFileSync(file, archive);
+  const sent = await Effect.runPromise(Release.of(app));
+  expect(sent.commit).toBe(commit);
+  expect(Buffer.from(sent.archive)).toEqual(archive);
+  NodeFS.writeFileSync(file, "damaged");
+  expect((await Effect.runPromise(Effect.flip(Release.of(app)))).message).toContain(
+    "server archive",
+  );
+  NodeFS.unlinkSync(file);
+  expect((await Effect.runPromise(Effect.flip(Release.of(app)))).message).toContain(
+    "server archive",
+  );
 });

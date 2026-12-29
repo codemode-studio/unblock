@@ -1427,7 +1427,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
             label(name, "control", { wrap: true }),
             label(status + (connected ? " · SSH connected" : " · Disconnected"), "meta"),
           ]),
-          active && provider.canStop && (!account || account.canStop)
+          active && provider.canStop && resource.canStop !== false && (!account || account.canStop)
             ? actionButton("stop", "Stop")
             : null,
           connected

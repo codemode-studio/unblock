@@ -5,15 +5,23 @@ import * as Schema from "effect/Schema";
 export const Resource = Schema.Struct({
   id: Schema.NonEmptyString,
   name: Schema.String,
+  canStop: Schema.optional(Schema.Boolean),
   state: Schema.Literals(["running", "stopped", "starting", "stopping", "unavailable"]),
 });
-export type Resource = typeof Resource.Type;
+export type Resource = typeof Resource.Type & {
+  readonly instance?: string | undefined;
+  readonly ssh?: Address | undefined;
+};
 
-export interface Endpoint {
+export interface Address {
   readonly host: string;
   readonly port: number;
   readonly user: string;
+}
+
+export interface Endpoint extends Address {
   readonly hostKey: string;
+  readonly instance?: string;
 }
 
 export const Account = Schema.Struct({

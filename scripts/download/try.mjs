@@ -1,6 +1,7 @@
 // Uses an installed Unblock on a system without developer tools, on the Node it brought. try.sh runs
 // it on Linux and try-mac.ts on macOS.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -54,6 +55,26 @@ const passed = (what) => console.log("PASS", what);
 for (const tool of ["node", "npm", "cargo", ...(mac ? [] : ["cc"])]) {
   assert.notEqual(spawnSync("sh", ["-c", `command -v ${tool}`]).status, 0, `${tool} is here`);
 }
+
+const server = path.join(tree, "server.tar.gz");
+const release = JSON.parse(fs.readFileSync(path.join(tree, "release.json"), "utf8"));
+assert.equal(
+  createHash("sha256").update(fs.readFileSync(server)).digest("hex"),
+  release.serverSha256,
+);
+const files = spawnSync("tar", ["-tzf", server], { encoding: "utf8" });
+assert.equal(files.status, 0, files.stderr);
+const entries = files.stdout.split("\n");
+for (const file of [
+  "apps/cli/src/main.ts",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "extensions/ssh/remote/provision.sh",
+]) {
+  assert.ok(entries.includes(file), file);
+}
+assert.doesNotMatch(files.stdout, /^(bin\/|release\.json|.*\bnode_modules\/)/m);
+passed("The server archive matches the release and contains portable sources and lockfiles");
 
 const began = Date.now();
 call(["serve", "--detach"], { npm_config_registry: "http://127.0.0.1:9" });

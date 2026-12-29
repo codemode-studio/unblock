@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import * as Provider from "./provider.ts";
+import * as Ssh from "./ssh.ts";
 
 export const Source = Schema.Struct({
   provider: Schema.NonEmptyString,
@@ -92,10 +93,17 @@ export const alias = ({ provider, resource }: Source) =>
 
 export interface Target {
   readonly alias: string;
-  readonly endpoint: Provider.Endpoint;
+  readonly endpoint: Provider.Address & { readonly instance?: string };
   readonly identity: string;
   readonly knownHosts: string;
 }
+
+const validAddress = ({ host, user, port }: Provider.Address) =>
+  (isIP(host) || /^[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(host)) &&
+  /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(user) &&
+  Number.isInteger(port) &&
+  port >= 1 &&
+  port <= 65535;
 
 const keygen = promisify(execFile);
 const keyPair = async (dir: string) => {
@@ -123,11 +131,7 @@ export const target = (
     });
     const endpoint = yield* authorize(publicKey);
     if (
-      !(isIP(endpoint.host) || /^[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(endpoint.host)) ||
-      !/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(endpoint.user) ||
-      !Number.isInteger(endpoint.port) ||
-      endpoint.port < 1 ||
-      endpoint.port > 65535 ||
+      !validAddress(endpoint) ||
       !/^(?:ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521)) [a-zA-Z0-9+/]+={0,2}$/.test(
         endpoint.hostKey,
       )
@@ -142,3 +146,62 @@ export const target = (
     });
     return { alias: host, endpoint, identity, knownHosts };
   });
+
+const deauthorize = (connection: Target) =>
+  Effect.gen(function* () {
+    const line = yield* Effect.tryPromise(() => fs.readFile(connection.identity + ".pub", "utf8"));
+    const key = /^ssh-ed25519 ([a-zA-Z0-9+/]+={0,2}) /.exec(line)?.[1];
+    if (!key) return;
+    const script = `set -eu
+file="$HOME/.ssh/authorized_keys"
+[ -f "$file" ] && [ ! -L "$file" ] || exit 0
+tmp=$(mktemp -d "$HOME/.ssh/unblock.XXXXXX")
+trap 'rm -f "$tmp/before" "$tmp/after"; rmdir "$tmp"' EXIT
+umask 077
+cat "$file" >"$tmp/before"
+awk -v key="${key}" '$1 != "ssh-ed25519" || $2 != key' "$tmp/before" >"$tmp/after"
+cmp -s "$tmp/before" "$file" || exit 1
+cmp -s "$tmp/before" "$tmp/after" || mv "$tmp/after" "$file"`;
+    yield* Ssh.run(connection, "sh -s", Buffer.from(script));
+  }).pipe(Effect.timeout("5 seconds"), Effect.ignore);
+
+export const removeKeys = (directory: string, host: string) =>
+  Effect.tryPromise(async () => {
+    await Promise.all(
+      ["id_ed25519", "id_ed25519.pub", "known_hosts"].map((file) =>
+        fs.rm(path.join(directory, host, file), { force: true }),
+      ),
+    );
+  }).pipe(Effect.isSuccess);
+
+export const forget = Effect.fnUntraced(function* (
+  directory: string,
+  provider: string,
+  hosts: readonly string[],
+  resources: readonly Provider.Resource[],
+) {
+  const listed = new Map(resources.map((row) => [alias({ provider, resource: row.id }), row]));
+  const keys = new Set([...hosts, ...listed.keys()]);
+  const removed = yield* Effect.forEach(
+    keys,
+    (host) =>
+      Effect.gen(function* () {
+        const dir = path.join(directory, host);
+        const identity = path.join(dir, "id_ed25519");
+        const knownHosts = path.join(dir, "known_hosts");
+        if (!existsSync(dir)) return true;
+        const row = listed.get(host);
+        if (
+          row?.state === "running" &&
+          row.ssh &&
+          validAddress(row.ssh) &&
+          existsSync(knownHosts)
+        ) {
+          yield* deauthorize({ alias: host, endpoint: row.ssh, identity, knownHosts });
+        }
+        return yield* removeKeys(directory, host);
+      }),
+    { concurrency: 4 },
+  );
+  return removed.every(Boolean);
+});

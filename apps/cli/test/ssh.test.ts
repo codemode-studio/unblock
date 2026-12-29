@@ -241,6 +241,10 @@ describe("setting up a machine over SSH", () => {
         if (options === undefined) delete process.env.NODE_OPTIONS;
         else process.env.NODE_OPTIONS = options;
       });
+      const keys = NodePath.join(sandbox.home, ".ssh", "authorized_keys");
+      NodeFS.mkdirSync(NodePath.dirname(keys));
+      const other = "ssh-ed25519 AAAA unblock\n";
+      NodeFS.writeFileSync(keys, other);
       const provider = "boat";
       const resource = "bx_23456789";
       const list = invoke("ssh.resources", { provider });
@@ -321,7 +325,15 @@ describe("setting up a machine over SSH", () => {
         resources: [{ state: "running", connected: false }],
       });
       await control("connect");
+      expect(NodeFS.readFileSync(keys, "utf8")).not.toBe(other);
+      NodeFS.writeFileSync(NodePath.join(hosts, "restarted"), "");
+      expect
+        .soft(await here.run(list))
+        .toMatchObject({ resources: [{ state: "running", connected: false }] });
+      await control("connect");
       await account("signOut");
+      expect.soft(NodeFS.readFileSync(keys, "utf8")).toBe(other);
+      expect(NodeFS.globSync("**/id_ed25519", { cwd: here.home })).toEqual([]);
       expect(NodeFS.existsSync(secret)).toBe(false);
       expect(await here.run(list)).toMatchObject({ account: { signedIn: false }, resources: [] });
       expect(await here.run(why(remote))).toBeTruthy();

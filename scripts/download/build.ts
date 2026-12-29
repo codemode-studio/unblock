@@ -133,13 +133,16 @@ const versionBetween = (commit: string) => {
   return `${last ? format(last.version) : "0.0.0"}+${commit.slice(0, 8)}`;
 };
 
-const exportTree = (commit: string, folder: string, paths: ReadonlyArray<string> = []) => {
+const exportTree = (
+  commit: string,
+  folder: string,
+  archive: string,
+  paths: ReadonlyArray<string> = [],
+) => {
   fs.rmSync(folder, { recursive: true, force: true });
   fs.mkdirSync(folder, { recursive: true });
-  const archive = path.join(CACHE, "tree.tar");
-  run("git", ["archive", "--format=tar", "-o", archive, commit, "--", ...paths]);
+  run("git", ["archive", "-o", archive, commit, "--", ...paths]);
   run("tar", ["-xf", archive, "-C", folder]);
-  fs.rmSync(archive);
 };
 
 const executable = (from: string, to: string) => {
@@ -287,14 +290,6 @@ const prune = (tree: string) => {
   for (const file of fs.globSync("**/*.map", { cwd: store })) {
     fs.rmSync(path.join(store, file), { force: true });
   }
-  for (const name of ["test", "tests", "**/*.test.ts"]) {
-    for (const file of fs.globSync(`{apps,packages,extensions}/*/{,src/**/}${name}`, {
-      cwd: tree,
-      exclude: (each) => String(each).includes("node_modules"),
-    })) {
-      fs.rmSync(path.join(tree, file), { recursive: true, force: true });
-    }
-  }
 };
 
 /** Brings the library Node needs and some systems lack, and answers the notice that goes with it. */
@@ -348,7 +343,9 @@ const build = async (commit: string, version: string, out: string) => {
   if (!isTarget(system)) throw new BuildError("This builds on Linux or macOS, x64 or arm64.");
   const target = TARGETS[system];
   const source = path.join(CACHE, "source");
-  exportTree(commit, source);
+  const full = path.join(CACHE, "tree.tar");
+  exportTree(commit, source, full);
+  fs.rmSync(full);
   if (parse(`v${version}`) && !fs.existsSync(path.join(source, "LICENSE"))) {
     throw new BuildError(
       "Unblock has no LICENSE, so nobody may use a release of it. Add one at the root first.",
@@ -363,11 +360,13 @@ const build = async (commit: string, version: string, out: string) => {
   const stage = path.join(CACHE, "stage");
   const tree = path.join(stage, name);
   fs.rmSync(stage, { recursive: true, force: true });
-  exportTree(
-    commit,
-    tree,
-    [...SHIPPED, ...FOR_INSTALL].filter((each) => fs.existsSync(path.join(source, each))),
-  );
+  const server = path.join(tree, "server.tar.gz");
+  exportTree(commit, tree, server, [
+    ...[...SHIPPED, ...FOR_INSTALL].filter((each) => fs.existsSync(path.join(source, each))),
+    ":(exclude)**/test/**",
+    ":(exclude)**/tests/**",
+    ":(exclude)**/*.test.ts",
+  ]);
 
   const nodeName = `node-v${NODE}-${system}`;
   const unpacked = path.join(CACHE, "node");
@@ -465,9 +464,10 @@ const build = async (commit: string, version: string, out: string) => {
     api: REPOSITORY.replace("https://github.com/", "https://api.github.com/repos/"),
     files: `${REPOSITORY}/releases/download`,
   };
+  const serverSha256 = digest(fs.readFileSync(server));
   fs.writeFileSync(
     path.join(tree, "release.json"),
-    `${JSON.stringify({ version, commit, updates })}\n`,
+    `${JSON.stringify({ version, commit, updates, serverSha256 })}\n`,
   );
 
   fs.mkdirSync(out, { recursive: true });

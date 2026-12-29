@@ -789,11 +789,14 @@ fn management_machines_cloud_waits_for_selection_confirmation_and_a_running_mach
     let list = next_page_rpc(&rx, "ssh.resources");
     let resources = |state: &str| json!({"resources":[
         {"id":"a","name":"bot-box","host":"boat-a","state":"starting","connected":false},
+        {"id":"shared","name":"Shared","host":"boat-shared","state":"running","connected":false,"canStop":false},
         {"id":"b","name":"monodrive-release-candidate-ubuntu-linux-build-runner-us-east","host":"boat-b","state":state,"connected":false}
     ]});
     reply(&mut rt, &list, resources("stopped"));
     reply(&mut rt, &stale, resources("running"));
     rt.frame(0.2);
+    assert!(rt.find("machines-cloud-connect-shared").is_some());
+    assert!(rt.find("machines-cloud-stop-shared").is_none());
     assert!(rt.find("machines-cloud-connect-a").is_none());
     assert!(rt.find("machines-cloud-connect-b").is_none());
     setup_click(&mut rt, "machines-cloud-resume-b");

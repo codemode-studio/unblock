@@ -15,6 +15,9 @@ const Sandbox = Schema.Struct({
   state: Schema.String,
   access: Schema.optional(Schema.Literals(["owner", "use", "view"])),
   snapshots: Schema.optional(Schema.Boolean),
+  ip: Schema.optional(Schema.NullOr(Schema.String)),
+  sshEndpoint: Schema.optional(Schema.NullOr(Schema.String)),
+  awakeSince: Schema.optional(Schema.NullOr(Schema.String)),
   dataExpiredAt: Schema.optional(Schema.NullOr(Schema.String)),
 });
 const ok = Schema.Literal(true);
@@ -111,9 +114,23 @@ const stateOf = (sandbox: typeof Sandbox.Type): Provider.Resource["state"] => {
   }
 };
 
-const list = Effect.fnUntraced(function* (token: Redacted.Redacted<string>) {
+const address = (ip?: string | null, endpoint?: string | null) => {
+  const [host, portText] = endpoint?.split(":") ?? [ip, "22"];
+  const port = Number(portText);
+  return host && isIP(host) && Number.isInteger(port) && port > 0 && port <= 65535
+    ? { host, port, user: "user" }
+    : undefined;
+};
+
+const recoverable = (sandbox: typeof Sandbox.Type) =>
+  sandbox.access === "owner" && sandbox.snapshots === true;
+
+const list = Effect.fnUntraced(function* (
+  token: Redacted.Redacted<string>,
+  retention: Effect.Effect<boolean>,
+) {
   const visible: (typeof Sandbox.Type)[] = [];
-  const query = new URLSearchParams({ limit: "200" });
+  const query = new URLSearchParams({ limit: "200", include: "awakeSince" });
   const seen = new Set<string>();
   while (true) {
     const { sandboxes, pageInfo } = yield* request(token, `/sandboxes?${query}`, Page);
@@ -128,7 +145,12 @@ const list = Effect.fnUntraced(function* (token: Redacted.Redacted<string>) {
     seen.add(cursor);
   }
   const byName = Map.groupBy(visible, (row) => row.name);
+  const keepsDisk =
+    visible.some((row) => stateOf(row) === "running" && recoverable(row)) && (yield* retention);
   return visible.map((row) => ({
+    ssh: address(row.ip, row.sshEndpoint),
+    instance: row.awakeSince ?? undefined,
+    canStop: keepsDisk && recoverable(row) && stateOf(row) === "running",
     id: row.id,
     name: byName.get(row.name)?.length === 1 ? row.name : `${row.name} (${row.id})`,
     state: stateOf(row),
@@ -137,7 +159,7 @@ const list = Effect.fnUntraced(function* (token: Redacted.Redacted<string>) {
 
 const inspect = Effect.fnUntraced(function* (token: Redacted.Redacted<string>, id: string) {
   if (!Schema.is(SandboxId)(id)) return yield* failure("Choose a valid Boat sandbox.");
-  const { sandbox } = yield* request(token, `/sandboxes/${id}`, Details);
+  const { sandbox } = yield* request(token, `/sandboxes/${id}?include=awakeSince`, Details);
   if (sandbox.id !== id || sandbox.access === "view") {
     return yield* failure("Check your access to this Boat sandbox and refresh the list.");
   }
@@ -149,7 +171,8 @@ const authorize = Effect.fnUntraced(function* (
   id: string,
   key: string,
 ) {
-  if (stateOf(yield* inspect(token, id)) !== "running") {
+  const sandbox = yield* inspect(token, id);
+  if (stateOf(sandbox) !== "running") {
     return yield* failure("The Boat sandbox must be running before you can connect.");
   }
   const { machineIp, sshEndpoint, sshUser, hostKey } = yield* request(
@@ -158,14 +181,18 @@ const authorize = Effect.fnUntraced(function* (
     Access,
     { key },
   );
-  const [host, portText] = sshEndpoint?.split(":") ?? [machineIp, "22"];
-  const port = Number(portText);
-  if (!host || !isIP(host) || !Number.isInteger(port) || port < 1 || port > 65535) {
+  const ssh = address(machineIp, sshEndpoint);
+  if (!ssh) {
     return yield* failure(
       "Boat did not return a usable SSH address. Check the sandbox network settings.",
     );
   }
-  return { host, port, user: sshUser, hostKey };
+  return {
+    ...ssh,
+    user: sshUser,
+    hostKey,
+    ...(sandbox.awakeSince && { instance: sandbox.awakeSince }),
+  };
 });
 
 const change = Effect.fnUntraced(function* (
@@ -178,7 +205,7 @@ const change = Effect.fnUntraced(function* (
   if (action === "stop") {
     if (state === "stopped" || state === "stopping") return;
     if (state !== "running") return yield* failure("Choose a running Boat sandbox to stop.");
-    if (sandbox.access !== "owner" || sandbox.snapshots !== true) {
+    if (!recoverable(sandbox)) {
       return yield* failure(
         "Unblock can only stop your own Boat sandboxes with snapshots enabled. Otherwise the disk may be erased.",
       );
@@ -213,7 +240,17 @@ export const make = (
     );
 
   return {
-    list: () => run("canList", list),
+    list: () =>
+      run("canList", (token) =>
+        list(
+          token,
+          access("canStop").pipe(
+            Effect.flatMap((granted) => request(granted, "/me", Account)),
+            Effect.map(({ user }) => !user.zeroDataRetention),
+            Effect.catch(() => Effect.succeed(false)),
+          ),
+        ),
+      ),
     authorize: (id: string, key: string) => run("canConnect", (token) => authorize(token, id, key)),
     stop: (id: string) => run("canStop", (token) => change(token, id, "stop")),
     resume: (id: string) => run("canResume", (token) => change(token, id, "resume")),
