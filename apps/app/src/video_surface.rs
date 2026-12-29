@@ -438,7 +438,7 @@ fn refused(error: &Data) -> bool {
 }
 
 /// The plain words of a kernel failure.
-fn reason(error: &Data) -> Option<String> {
+pub fn reason(error: &Data) -> Option<String> {
     causes(error)
         .flat_map(|error| [error.get("reason"), error.get("message")])
         .find_map(|text| text.as_str().map(str::to_owned))
@@ -475,6 +475,12 @@ impl Drop for Shown {
 thread_local! {
     static SOURCE: RefCell<Source> = RefCell::default();
     static SHOWN: RefCell<HashMap<String, Shown>> = RefCell::default();
+}
+
+/// That kernel's socket and home.
+#[cfg(target_os = "linux")]
+pub fn source() -> (PathBuf, PathBuf) {
+    SOURCE.with_borrow(|source| (source.socket.clone(), source.home.clone()))
 }
 
 const SWEEP: rune::WakeKey = rune::WakeKey::new(0x7673_7770);

@@ -290,9 +290,9 @@ const Opened = Stream.make("device.opened", {
 
 /** Cisco's terms ask for this switch, with its credit line beside it. */
 const OpenH264 = Setting.make("device.openh264", {
-  title: "Show live device screens",
+  title: "Show device screens and H.264 videos",
   description:
-    "Decodes the screens of simulators, emulators and phones with Cisco's OpenH264, downloaded from Cisco on first use.",
+    "Decodes the screens of simulators, emulators and phones, and videos this computer can't play itself, with Cisco's OpenH264, downloaded from Cisco on first use.",
   schema: Schema.Boolean,
   default: true,
   ui: {
@@ -310,7 +310,7 @@ const OpenH264 = Setting.make("device.openh264", {
 const GetDecoder = Command.make("device.getDecoder", {
   title: "Get the video decoder",
   description:
-    "Downloads Cisco's H.264 decoder, which a Linux window needs to show a device's screen, unless it is there.",
+    "Downloads Cisco's H.264 decoder, which a Linux window needs to show a device's screen or play an H.264 video without the system's help, unless it is there.",
   access: "write",
   expose: ["cli"],
   input: Schema.Struct({}),
@@ -517,7 +517,7 @@ export default Extension.make({
         Effect.gen(function* () {
           yield* byPerson(caller);
           if (!(yield* shows)) {
-            return yield* fail("Live device screens are turned off in Settings, under General.");
+            return yield* fail("The video decoder is turned off in Settings, under General.");
           }
           getting = true;
           changed();

@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+use crate::film::Film;
 use crate::window::Window;
 use rune::{
     AudioClip, AudioClipPlayer, AudioOutputSpec, Color, El, Key, KeyEvent, Phase, Player,
@@ -21,8 +23,6 @@ const VIDEO_TRACK: f32 = 28.;
 const VIDEO_KNOB: f32 = 10.;
 const VIDEO_CONTROLS: f32 = 44.;
 const KEY_STEP: f64 = 5.;
-/// The plugin Rune names when GStreamer can't decode a video.
-const MISSING_PLUGIN: &str = "gst-libav";
 
 type Decoded = (AudioClip, WaveformMipmap);
 
@@ -34,10 +34,105 @@ enum Media {
         peak: f32,
         player: Option<AudioClipPlayer>,
     },
-    Video(Player),
+    Video(Video),
     /// A video that is only looked at.
-    Still(Player),
-    Failed(String),
+    Still(Video),
+    Failed,
+}
+
+/// A video the system plays, or one it can't that Unblock plays itself.
+enum Video {
+    System(Player),
+    #[cfg(target_os = "linux")]
+    Own(Film),
+}
+
+/// `$system` for the system's player and `$own` for ours.
+macro_rules! either {
+    ($video:expr, $system:ident => $first:expr, $own:ident => $second:expr) => {
+        match $video {
+            Video::System($system) => $first,
+            #[cfg(target_os = "linux")]
+            Video::Own($own) => $second,
+        }
+    };
+}
+
+impl Video {
+    fn state(&self) -> PlayerState {
+        either!(self, it => it.state(), it => it.state())
+    }
+
+    fn is_playing(&self) -> bool {
+        either!(self, it => it.is_playing(), it => it.is_playing())
+    }
+
+    fn is_seeking(&self) -> bool {
+        either!(self, it => it.is_seeking(), it => it.is_seeking())
+    }
+
+    fn length(&self) -> Option<f64> {
+        either!(self, it => it.duration(), it => it.length())
+    }
+
+    fn time(&self) -> f64 {
+        either!(self, it => it.time(), it => it.time())
+    }
+
+    fn size(&self) -> Option<(u32, u32)> {
+        either!(self, it => it.natural_size(), it => it.size())
+    }
+
+    fn has_sound(&self) -> Option<bool> {
+        either!(self, it => it.has_sound(), it => it.has_sound())
+    }
+
+    fn muted(&self) -> bool {
+        either!(self, it => it.muted(), it => it.muted())
+    }
+
+    fn set_muted(&self, muted: bool) {
+        either!(self, it => it.set_muted(muted), it => it.set_muted(muted));
+    }
+
+    fn seek(&self, seconds: f64) {
+        either!(self, it => it.seek(seconds), it => it.seek(seconds));
+    }
+
+    fn drag(&self, seconds: f64) {
+        either!(self, it => it.seek_fast(seconds), it => it.seek(seconds));
+    }
+
+    fn pause(&self) {
+        either!(self, it => it.pause(), it => it.pause());
+    }
+
+    fn play(&self) {
+        either!(
+            self,
+            it => {
+                if it.state() == PlayerState::Ended {
+                    it.seek(0.);
+                }
+                it.play();
+            },
+            it => it.play()
+        );
+    }
+
+    fn draw(&self, on: El, fit: SurfaceFit) -> El {
+        either!(self, it => on.video(it, fit), it => on.native_surface(it.surface(), fit))
+    }
+
+    /// What plays the video at `path` in place of this one, which can't.
+    fn instead(&self, path: &Path, still: bool) -> Option<Self> {
+        #[cfg(target_os = "linux")]
+        if matches!(self, Self::System(_)) {
+            return Some(Self::Own(Film::open(path, still)));
+        }
+        let _ = (path, still);
+        None
+    }
 }
 
 /// A recording on screen. Dropping it stops its sound.
@@ -79,12 +174,12 @@ fn load(path: PathBuf) -> Media {
 
 fn load_video(path: &Path) -> Media {
     if !path.is_file() {
-        return Media::Failed(String::new());
+        return Media::Failed;
     }
     let video = Player::file(path);
     video.set_muted(false);
     video.preload();
-    Media::Video(video)
+    Media::Video(Video::System(video))
 }
 
 fn load_still(path: &Path) -> Media {
@@ -137,7 +232,7 @@ impl Recording {
             };
             match open(clip.clone(), spec) {
                 Ok(opened) => *player = Some(opened),
-                Err(_) => self.media = Media::Failed(String::new()),
+                Err(_) => self.media = Media::Failed,
             }
         }
         match &self.media {
@@ -149,7 +244,7 @@ impl Recording {
     fn length(&self) -> f64 {
         match &self.media {
             Media::Audio { clip, .. } => clip.duration().as_secs_f64(),
-            Media::Video(video) => video.duration().unwrap_or_default(),
+            Media::Video(video) => video.length().unwrap_or_default(),
             _ => 0.,
         }
     }
@@ -179,7 +274,7 @@ impl Recording {
         if let Media::Video(video) = &self.media
             && !video.is_seeking()
         {
-            video.seek_fast(to);
+            video.drag(to);
         }
     }
 
@@ -196,9 +291,6 @@ impl Recording {
 
     fn play(&mut self) {
         if let Media::Video(video) = &self.media {
-            if video.state() == PlayerState::Ended {
-                video.seek(0.);
-            }
             video.play();
         } else if let Some(sound) = self.sound() {
             sound.play();
@@ -251,16 +343,21 @@ fn poll_one(open: &mut Recording, tx: &mut Tx) {
         open.media = match loaded {
             Err(TryRecvError::Empty) => return tx.wake_after(REDRAW),
             Ok(Some(decoded)) => ready(decoded),
-            Ok(None) | Err(TryRecvError::Disconnected) => Media::Failed(String::new()),
+            Ok(None) | Err(TryRecvError::Disconnected) => Media::Failed,
         };
         tx.invalidate_region(open.region.token());
     }
     let mut changing = open.is_playing();
+    let still = matches!(open.media, Media::Still(_));
     if let Media::Video(video) | Media::Still(video) = &open.media {
         match video.state() {
-            PlayerState::Failed(reason) => {
-                open.media = Media::Failed(reason);
-                tx.invalidate_region(open.region.token());
+            PlayerState::Failed(_) => {
+                open.media = match video.instead(&open.path, still) {
+                    Some(video) if still => Media::Still(video),
+                    Some(video) => Media::Video(video),
+                    None => Media::Failed,
+                };
+                changing = true;
             }
             state => changing |= state == PlayerState::Loading || video.is_seeking(),
         }
@@ -477,7 +574,7 @@ pub fn audio() -> HostNode {
         let (done, left) = (shown.done, shown.left);
         let draw = move |open: Option<&Recording>, key: &str| {
             let waveform = match open.map(|open| &open.media) {
-                Some(Media::Failed(_)) => return fallback.clone(),
+                Some(Media::Failed) => return fallback.clone(),
                 Some(Media::Audio { waveform, peak, .. }) => Some((waveform.clone(), *peak)),
                 _ => None,
             };
@@ -524,21 +621,13 @@ fn fitted(natural: (u32, u32), width: f32, height: f32) -> (f32, f32) {
 
 /// The video at `path` fitted in `width` by `height`, over its controls. The children are the
 /// play, pause, mute and unmute buttons, the labels for the time played and the length, and what
-/// to show when it can't be played here, the last one when the system lacks its decoder.
+/// to show when it can't be played here.
 pub fn video() -> HostNode {
     HostNode::new("videoPlayer", |args| {
-        let [
-            play,
-            pause,
-            mute,
-            unmute,
-            elapsed,
-            length,
-            fallback,
-            needs_plugin,
-        ]: [El; 8] = std::mem::take(&mut args.children)
-            .try_into()
-            .map_err(|_| "Expected four buttons, two labels and two fallbacks")?;
+        let [play, pause, mute, unmute, elapsed, length, fallback]: [El; 7] =
+            std::mem::take(&mut args.children)
+                .try_into()
+                .map_err(|_| "Expected four buttons, two labels and a fallback")?;
         let width = args.number("width").ok_or("Missing width")? as f32;
         let height = args.number("height").ok_or("Missing height")? as f32;
         let radius = args.number("radius").unwrap_or_default() as f32;
@@ -547,10 +636,7 @@ pub fn video() -> HostNode {
         let (done, left) = (shown.done, shown.left);
         let draw = move |open: Option<&Recording>, key: &str| {
             let video = match open.map(|open| &open.media) {
-                Some(Media::Failed(reason)) if reason.contains(MISSING_PLUGIN) => {
-                    return needs_plugin.clone();
-                }
-                Some(Media::Failed(_)) => return fallback.clone(),
+                Some(Media::Failed) => return fallback.clone(),
                 Some(Media::Video(video)) => Some(video),
                 _ => None,
             };
@@ -564,13 +650,13 @@ pub fn video() -> HostNode {
             } else {
                 String::new()
             });
-            let natural = video.and_then(Player::natural_size).unwrap_or((16, 9));
+            let natural = video.and_then(Video::size).unwrap_or((16, 9));
             let (w, h) = fitted(natural, width, height);
             let mut picture = rune::el().w(w).h(h).radius(radius);
             if let Some(video) = video {
                 let pressed = key.to_owned();
-                picture = picture
-                    .video(video, SurfaceFit::Fit)
+                picture = video
+                    .draw(picture, SurfaceFit::Fit)
                     .on_press(move |_: &mut Window, tx: &mut Tx| toggle(&pressed, tx))
                     .focusable(false);
             }
@@ -639,17 +725,17 @@ pub fn still() -> HostNode {
                 Some(Media::Still(video)) => Some(video),
                 _ => None,
             };
-            let shown = if matches!(open.map(|open| &open.media), Some(Media::Failed(_))) {
+            let shown = if matches!(open.map(|open| &open.media), Some(Media::Failed)) {
                 fallback.clone()
             } else {
-                let (w, h) = video.and_then(Player::natural_size).unwrap_or((16, 9));
+                let (w, h) = video.and_then(Video::size).unwrap_or((16, 9));
                 let shape = w.max(1) as f32 / h.max(1) as f32;
                 let face = face
                     .clone()
                     .w((height * shape).round().clamp(min_width, width))
                     .h(height);
                 match video {
-                    Some(video) => face.video(video, SurfaceFit::Fill),
+                    Some(video) => video.draw(face, SurfaceFit::Fill),
                     None => face,
                 }
             };
@@ -658,7 +744,12 @@ pub fn still() -> HostNode {
         };
         Ok(Shown::new(args)?.open(load_still, draw))
     })
-    .props(|p| matches!(p, "id" | "path" | "revision" | "width" | "minWidth" | "height" | "end"))
+    .props(|p| {
+        matches!(
+            p,
+            "id" | "path" | "revision" | "width" | "minWidth" | "height" | "end"
+        )
+    })
 }
 
 /// Lets Space play and pause the last recording opened while its child has the focus.
@@ -675,8 +766,7 @@ pub fn keys() -> HostNode {
                 open.iter()
                     .rfind(|open| !matches!(open.media, Media::Still(_)))
                     .map(|open| open.key.clone())
-            })
-            else {
+            }) else {
                 return false;
             };
             toggle(&key, tx);

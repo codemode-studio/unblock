@@ -5,7 +5,7 @@
 pub mod apple;
 #[cfg(target_os = "linux")]
 #[cfg_attr(test, allow(dead_code))]
-mod cisco;
+pub mod cisco;
 
 pub enum Pixels {
     /// Brightness, then the two color planes interleaved.

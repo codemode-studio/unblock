@@ -1038,7 +1038,6 @@ function mediaViewer({ id, path, kind, name, revision = 0, width, height }) {
         playerButton("player-mute", "Unmute", "mute"),
         ...times,
         fallback(),
-        fallback("Install GStreamer’s libav plugin to play this video here."),
       ],
     ),
   ]);

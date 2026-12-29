@@ -3,7 +3,7 @@
 use super::{Damaged, Decoder, Picture, Pixels, units};
 use openh264::{
     OpenH264API,
-    decoder::{DecodeOptions, Decoder as Library, DecoderConfig, Flush},
+    decoder::{DecodeOptions, DecodedYUV, Decoder as Library, DecoderConfig, Flush},
     formats::YUVSource,
 };
 use std::path::Path;
@@ -12,66 +12,98 @@ const FILE: &str = "cache/libopenh264.so";
 
 struct Cisco(Library);
 
-pub fn open(home: &Path) -> Result<Box<dyn Decoder>, String> {
+fn library(home: &Path) -> Result<Library, String> {
     let file = home.join(FILE);
     if !file.is_absolute() || !file.exists() {
         return Err("The video decoder isn’t installed.".into());
     }
     let api = OpenH264API::from_blob_path(&file)
         .map_err(|_| "The video decoder isn’t one Unblock can use.")?;
-    let library = Library::with_api_config(api, DecoderConfig::new())
-        .map_err(|_| "The video decoder didn’t start.")?;
-    Ok(Box::new(Cisco(library)))
+    Library::with_api_config(api, DecoderConfig::new())
+        .map_err(|_| "The video decoder didn’t start.".into())
+}
+
+pub fn open(home: &Path) -> Result<Box<dyn Decoder>, String> {
+    Ok(Box::new(Cisco(library(home)?)))
+}
+
+fn read(
+    library: &mut Library,
+    bytes: &[u8],
+    spare: [Vec<u8>; 2],
+) -> Result<Option<Picture>, Damaged> {
+    let options = DecodeOptions::new().flush_after_decode(Flush::NoFlush);
+    library
+        .decode_with_options(bytes, options)
+        .map_err(|_| Damaged)?
+        .map(|picture| copied(&picture, spare))
+        .transpose()
+}
+
+fn copied(
+    picture: &DecodedYUV<'_>,
+    [mut luma, mut chroma]: [Vec<u8>; 2],
+) -> Result<Picture, Damaged> {
+    let (width, height) = picture.dimensions();
+    let (stride, stride_u, stride_v) = picture.strides();
+    let (half_width, half_height) = (width / 2, height / 2);
+    if half_width == 0
+        || half_height == 0
+        || stride < width
+        || stride_u < half_width
+        || stride_v < half_width
+    {
+        return Err(Damaged);
+    }
+    luma.clear();
+    chroma.clear();
+    for line in picture.y().chunks(stride).take(height) {
+        luma.extend_from_slice(line.get(..width).ok_or(Damaged)?);
+    }
+    let lines = picture
+        .u()
+        .chunks(stride_u)
+        .zip(picture.v().chunks(stride_v));
+    for (u, v) in lines.take(half_height) {
+        let (u, v) = (
+            u.get(..half_width).ok_or(Damaged)?,
+            v.get(..half_width).ok_or(Damaged)?,
+        );
+        chroma.extend(u.iter().zip(v).flat_map(|(u, v)| [*u, *v]));
+    }
+    Ok(Picture {
+        width: width as u32,
+        height: height as u32,
+        pixels: Pixels::Planes([luma, chroma]),
+    })
 }
 
 impl Decoder for Cisco {
-    fn decode(
-        &mut self,
-        bytes: &[u8],
-        [mut luma, mut chroma]: [Vec<u8>; 2],
-    ) -> Result<Option<Picture>, Damaged> {
+    fn decode(&mut self, bytes: &[u8], spare: [Vec<u8>; 2]) -> Result<Option<Picture>, Damaged> {
         let relabelled = with_baseline(bytes);
-        let bytes = relabelled.as_deref().unwrap_or(bytes);
-        let options = DecodeOptions::new().flush_after_decode(Flush::NoFlush);
-        let Some(picture) = self
-            .0
-            .decode_with_options(bytes, options)
-            .map_err(|_| Damaged)?
-        else {
-            return Ok(None);
-        };
-        let (width, height) = picture.dimensions();
-        let (stride, stride_u, stride_v) = picture.strides();
-        let (half_width, half_height) = (width / 2, height / 2);
-        if half_width == 0
-            || half_height == 0
-            || stride < width
-            || stride_u < half_width
-            || stride_v < half_width
-        {
-            return Err(Damaged);
-        }
-        luma.clear();
-        chroma.clear();
-        for line in picture.y().chunks(stride).take(height) {
-            luma.extend_from_slice(line.get(..width).ok_or(Damaged)?);
-        }
-        let lines = picture
-            .u()
-            .chunks(stride_u)
-            .zip(picture.v().chunks(stride_v));
-        for (u, v) in lines.take(half_height) {
-            let (u, v) = (
-                u.get(..half_width).ok_or(Damaged)?,
-                v.get(..half_width).ok_or(Damaged)?,
-            );
-            chroma.extend(u.iter().zip(v).flat_map(|(u, v)| [*u, *v]));
-        }
-        Ok(Some(Picture {
-            width: width as u32,
-            height: height as u32,
-            pixels: Pixels::Planes([luma, chroma]),
-        }))
+        read(&mut self.0, relabelled.as_deref().unwrap_or(bytes), spare)
+    }
+}
+
+/// Decodes the pictures of a file, which come out in the order they are shown.
+pub struct Reel(Library);
+
+impl Reel {
+    pub fn open(home: &Path) -> Result<Self, String> {
+        library(home).map(Self)
+    }
+
+    /// `None` while the library waits for the pictures that go before this one.
+    pub fn decode(&mut self, bytes: &[u8]) -> Result<Option<Picture>, Damaged> {
+        read(&mut self.0, bytes, <[Vec<u8>; 2]>::default())
+    }
+
+    /// The pictures still held back once the last one is in.
+    pub fn finish(&mut self) -> Vec<Picture> {
+        let left = self.0.flush_remaining().unwrap_or_default();
+        left.iter()
+            .filter_map(|picture| copied(picture, <[Vec<u8>; 2]>::default()).ok())
+            .collect()
     }
 }
 

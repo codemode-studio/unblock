@@ -247,7 +247,7 @@ function screen(input, device) {
     if (starting) return null;
     if (decoder === "off")
       return card(
-        "Live device screens are off",
+        "The video decoder is off",
         null,
         ui.button({
           key: "device-settings",

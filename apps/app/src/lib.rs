@@ -2,6 +2,8 @@ mod canvas;
 mod citation;
 mod extension_views;
 mod files;
+#[cfg(target_os = "linux")]
+mod film;
 mod frame_log;
 mod icons;
 mod images;
