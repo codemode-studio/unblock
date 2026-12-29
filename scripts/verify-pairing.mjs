@@ -30,7 +30,7 @@ export async function checkPairing({ call, run, passed, wait, gone, tap, input, 
     assert.ok(reached, "This check needs a private network address");
 
     await tap("machines-add");
-    await wait({ key: "machine-invite" });
+    await wait({ key: "machines-method-link" });
     await wait({ key: "machines-found-none" });
     await capture("machines-setup-none-found");
     const { shortCode } = await mac.run("machines.pair", { level: accessLevel });
@@ -54,7 +54,13 @@ export async function checkPairing({ call, run, passed, wait, gone, tap, input, 
 
     await tap("machines-refresh");
     await tap("machines-pair");
+    await tap("machines-share-network");
+    await wait({ key: "machines-route-lan" });
+    await capture("machines-share-network");
+    await tap("machines-share-back");
+    await tap("machines-share-access");
     await tap("machines-level-" + accessLevel);
+    await tap("machines-share-apply");
     const shown = async () => {
       await wait({ key: "machines-code-text" });
       const { tree } = await call("tree");

@@ -605,7 +605,15 @@ fn management_sharing_starts_read_only_and_approval_requires_a_revealed_phrase()
     );
     assert!(!shows(&rt, "secret-pairing-code"));
     assert!(rt.find("machines-copy-link").is_some());
-    rt.click("machines-level-full-access");
+    assert!(rt.find("machines-level-full-access").is_none());
+    setup_click(&mut rt, "machines-share-access");
+    setup_click(&mut rt, "machines-level-full-access");
+    setup_click(&mut rt, "machines-share-back");
+    assert!(rt.find("machines-copy-link").is_some());
+    assert!(rx.try_recv().is_err(), "Back must keep the original invitation");
+    setup_click(&mut rt, "machines-share-access");
+    setup_click(&mut rt, "machines-level-full-access");
+    rt.click("machines-share-apply");
     rt.frame(0.2);
     assert!(rt.find("machines-copy-link").is_none());
     let replaced = next_page_rpc(&rx, "machines.revokeInvitation");
@@ -702,7 +710,9 @@ fn management_machines_share_offers_every_address_another_machine_can_dial() {
     );
     rt.frame(0.2);
     let copied = |rt: &mut Runtime<Window>, route: &str| {
-        rt.click(&format!("machines-route-{route}"));
+        setup_click(rt, "machines-share-network");
+        setup_click(rt, &format!("machines-route-{route}"));
+        rt.click("machines-share-apply");
         rt.frame(0.2);
         rt.click("machines-copy-link");
         rt.frame(0.2);
@@ -730,20 +740,24 @@ fn management_machines_setup_keeps_the_invitation_out_of_ssh() {
     setup_click(&mut rt, "machines-add");
     next_page_rpc(&rx, "machines.nearby");
     next_page_rpc(&rx, "ssh.providers");
+    setup_click(&mut rt, "machines-method-link");
     rt.click("machine-invite");
     rt.paste("unblock://pair?url=ws%3A%2F%2Fstudio%3A7300%2Fws#private-sample-invite");
     rt.frame(0.2);
+    setup_click(&mut rt, "machines-setup-back");
     setup_click(&mut rt, "machines-method-ssh");
     assert_eq!(rt.state.text_fields["machines-ssh-host"].text, "");
     rt.click("machines-ssh-host");
     rt.paste("studio");
     rt.frame(0.2);
+    setup_click(&mut rt, "machines-setup-back");
     setup_click(&mut rt, "machines-method-link");
     assert!(
         rt.state.text_fields["machine-invite"]
             .text
             .ends_with("#private-sample-invite")
     );
+    setup_click(&mut rt, "machines-setup-back");
     setup_click(&mut rt, "machines-method-ssh");
     setup_click(&mut rt, "machines-ssh-user");
     rt.paste("alex");
@@ -777,14 +791,15 @@ fn management_machines_cloud_waits_for_selection_confirmation_and_a_running_mach
     let link = rect(&rt, "machines-method-link");
     let ssh = rect(&rt, "machines-method-ssh");
     let boat = rect(&rt, "machines-method-provider-boat");
-    assert_eq!(link[1], ssh[1]);
-    assert!(ssh[0] >= link[0] + link[2]);
-    assert!(boat[1] >= link[1] + link[3]);
-    assert_eq!((boat[0], boat[2]), (link[0], link[2]));
+    assert!(link[1] + link[3] <= ssh[1]);
+    assert_eq!(boat[1], ssh[1]);
+    assert!(boat[0] >= ssh[0] + ssh[2]);
+    assert_eq!(boat[2], ssh[2]);
     setup_click(&mut rt, "machines-method-provider-boat");
+    assert!(rt.find("machines-method-ssh").is_none());
     let stale = next_page_rpc(&rx, "ssh.resources");
     assert_eq!(stale["params"]["input"], json!({"provider":"boat"}));
-    setup_click(&mut rt, "machines-method-ssh");
+    setup_click(&mut rt, "machines-setup-back");
     setup_click(&mut rt, "machines-method-provider-boat");
     let list = next_page_rpc(&rx, "ssh.resources");
     let resources = |state: &str| json!({"resources":[
@@ -909,7 +924,7 @@ fn management_machines_cloud_cancels_sign_in_even_if_the_browser_link_arrives_la
     open_signed_out_provider(&mut rt, &rx);
     setup_click(&mut rt, "machines-cloud-sign-in");
     let link = next_page_rpc(&rx, "ssh.account");
-    setup_click(&mut rt, "machines-method-ssh");
+    setup_click(&mut rt, "machines-setup-back");
     reply(&mut rt, &link, json!({"flow":"old","url":"https://example.test/old"}));
     let cancel = next_page_rpc(&rx, "ssh.account");
     assert_eq!(cancel["params"]["input"], json!({"provider":"boat","action":"cancel","flow":"old"}));
@@ -1572,6 +1587,7 @@ fn a_pairing_link_opened_before_the_kernel_answers_waits_filled_in_for_connect()
     rt.update(|window, tx| window.open_link(&newer, tx));
     rt.frame(0.2);
     assert_eq!(rt.state.text_fields["machine-invite"].text, newer);
+    assert!(rt.find("machines-method-ssh").is_none());
     while rx.try_recv().is_ok() {}
     press(&mut rt, rune::Key::Enter);
     rt.frame(0.2);
@@ -1645,6 +1661,7 @@ fn management_machines_add_sends_the_pasted_link_and_shows_why_it_was_refused() 
     rt.frame(0.2);
     next_page_rpc(&rx, "machines.nearby");
     next_page_rpc(&rx, "ssh.providers");
+    setup_click(&mut rt, "machines-method-link");
     rt.click("machine-invite");
     rt.paste("ws://studio:7300/ws");
     rt.frame(0.2);
@@ -1924,6 +1941,8 @@ fn share_shows_its_short_code_with_each_wrong_try_and_replaces_a_cancelled_one_o
     rt.click("machines-code-new");
     let revoke = next_page_rpc(&rx, "machines.revokeInvitation");
     assert_eq!(revoke["params"]["input"], json!({"invitationId":"one"}));
+    rt.frame(0.2);
+    assert!(rt.find("machines-copy-link").is_none(), "the link being replaced cannot be copied");
     reply(&mut rt, &revoke, json!({"revoked":true}));
     let pair = next_page_rpc(&rx, "machines.pair");
     reply(&mut rt, &pair, invitation("two", "ABC234"));
@@ -2014,7 +2033,7 @@ fn set_up_machine_picks_a_found_computer_and_connects_once_its_code_is_typed() {
     rt.frame(0.2);
     let search = next_page_rpc(&rx, "machines.nearby");
     next_page_rpc(&rx, "ssh.providers");
-    assert!(rt.find("machine-invite").is_some());
+    assert!(rt.find("machines-method-link").is_some());
     let long = "aleksandra-wisniewska-kowalczyk-macbook-pro-16-northwind-industries";
     let found = |route: &str, name: &str, host: &str, answers: &str| {
         json!({"route":route,"name":name,"addresses":[format!("ws://{host}:7300/ws")],"answers":answers})
@@ -2073,6 +2092,7 @@ fn set_up_machine_says_when_it_finds_no_computer_and_keeps_what_was_typed() {
     rt.frame(0.2);
     let search = next_page_rpc(&rx, "machines.nearby");
     next_page_rpc(&rx, "ssh.providers");
+    setup_click(&mut rt, "machines-method-link");
     rt.click("machine-invite");
     rt.paste("unblock://pair");
     rt.frame(0.2);
@@ -2091,7 +2111,7 @@ fn set_up_machine_says_when_it_finds_no_computer_and_keeps_what_was_typed() {
     next_page_rpc(&rx, "ssh.providers");
     reply(&mut rt, &search, json!({"routes":[],"machines":[]}));
     rt.frame(0.2);
-    assert!(rt.find("machines-found-none").is_some() && rt.find("machine-invite").is_some());
+    assert!(rt.find("machines-found-none").is_some() && rt.find("machines-method-link").is_some());
     rt.click("machine-close");
     rt.frame(0.2);
     rt.click("machines-add");

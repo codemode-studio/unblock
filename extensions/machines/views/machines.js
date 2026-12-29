@@ -32,7 +32,6 @@ const {
   radius,
   row,
   toolbarActions,
-  toolbarLayout,
   segments,
   windowDrag,
   control,
@@ -412,6 +411,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     if (!arrived || pending) return;
     dismiss();
     select("machines-add");
+    panel.method = "link";
     panel.invitation = arrived;
     panel.linkFromOutside = true;
     panel.version = ++arrivals;
@@ -751,7 +751,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
             item,
             level: "read-only",
             visible: new Set(),
-            ...(relink ? { name: relink, relink: true } : {}),
+            ...(relink ? { name: relink, relink: true, method: "link" } : {}),
           };
     if (panel && anchor === "machines-add") {
       nearby = null;
@@ -763,7 +763,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
 
   function search() {
     if (panel?.anchor !== "machines-add" || nearbyKey || !ctx.connected) return;
-    if (panel.relink || panel.startedAt || panel.ssh || panel.provider) return;
+    if (panel.startedAt || panel.method) return;
     nearbyKey = invoke("machines.nearby", {});
   }
 
@@ -795,7 +795,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   function offerFound() {
     const found = computers().filter(({ silent }) => !silent);
     const wanted = panel.wanted && found.find(({ name }) => name === panel.wanted);
-    if (panel.chosen || panel.invitation || panel.relink) return;
+    if (panel.chosen || panel.method) return;
     panel.computer = (wanted ?? found[0])?.key;
   }
 
@@ -804,8 +804,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     run("revokeInvitation", { invitationId: panel.pairing.invitationId });
   }
 
-  function shareRoute() {
-    const entries = routeOptions();
+  function shareRoute(entries = routeOptions()) {
     return (
       entries.find((r) => r.id === panel.route) ??
       entries.find((r) => r.address && r.id !== "host") ??
@@ -814,9 +813,16 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     );
   }
 
-  function renewAfter({ expiresAt }) {
+  function renewAfter(invitation) {
     clearTimeout(renewal);
-    renewal = setTimeout(shareLink, Math.max(0, expiresAt - Date.now()));
+    const remaining = invitation.expiresAt - Date.now();
+    if (remaining <= 0) return shareLink();
+    renewal = setTimeout(
+      () => {
+        if (panel?.pairing === invitation) renewAfter(invitation);
+      },
+      Math.min(1000, remaining),
+    );
   }
 
   function shareLink() {
@@ -866,12 +872,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         choices,
         panel.level,
         (level) => {
-          if (panel.anchor === "machines-pair") {
-            panel.level = level;
-            panel.error = null;
-            panel.stopped = false;
-            shareLink();
-          } else if (!pending) panel.level = level;
+          if (!pending) panel.level = level;
         },
         "machines-level",
         true,
@@ -913,75 +914,10 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     return routes;
   }
 
-  function codeCard(invitation, busy) {
-    const state = shortCode?.invitationId === invitation?.invitationId ? shortCode : null;
-    const ended = state && state.status !== "open";
-    const left = state ? state.maxTries - state.wrongTries : 0;
-    const message = !invitation
-      ? null
-      : !invitation.shortCode
-        ? "Too many wrong codes. Use the link."
-        : state?.status === "cancelled"
-          ? "Code cancelled after " + count(state.wrongTries, "wrong try", "wrong tries")
-          : ended
-            ? "This code no longer works"
-            : null;
-    return col({ key: "machines-code", w: "full", gap: 6, shrink: false }, [
-      row(
-        {
-          w: "full",
-          h: 80,
-          px: 16,
-          gap: 12,
-          center: true,
-          fill: "bg-base",
-          radius: radius.panel,
-        },
-        [
-          message
-            ? label(message, "control", {
-                key: "machines-code-ended",
-                color: "status-warning",
-                wrap: true,
-                minW: 0,
-              })
-            : invitation
-              ? label(shortCodeText(invitation.shortCode), "shortCode", {
-                  key: "machines-code-text",
-                })
-              : null,
-          ended
-            ? button({
-                key: "machines-code-new",
-                title: "New code",
-                compact: true,
-                disabled: busy,
-                onPress: replaceInvitation,
-              })
-            : null,
-        ],
-      ),
-      state?.status === "open" && state.wrongTries
-        ? label(
-            count(state.wrongTries, "wrong try", "wrong tries") + " · " + left + " left",
-            "meta",
-            { key: "machines-code-tries", color: "status-warning" },
-          )
-        : null,
-    ]);
-  }
-
-  function shareDialog(chrome) {
-    const title = "Share " + ownName();
-    const busy = !!pending || !!panel.enabling || !ctx.connected;
-    const width = Math.min(520, chrome.width - 40);
-    const form = panel;
-    const invitation = panel.pairing;
-    const valid = invitation && invitation.expiresAt > Date.now();
-    const changed = valid && invitation.level !== panel.level;
-    const entries = routeOptions();
-    const current = shareRoute();
-    const endpoint = current.address?.url;
+  function shareOptions(form, route, entries, busy, base) {
+    const editingAccess = form.edit === "access";
+    const current = entries.find((entry) => entry.id === form.selection) ?? route;
+    const selected = editingAccess ? form.selection : current.id;
     const tail = current.id === "tail" || current.id === "dns";
     const settingId = tail ? "tailscale.expose" : "machines.listen";
     const config = ctx.localSetting(settingId)?.value;
@@ -1006,65 +942,240 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         panel: form,
       };
     }
+    const choices = editingAccess
+      ? Object.entries(accessLevels)
+          .filter(([id]) => id !== "auto")
+          .map(([id, { title, symbol, warning }]) => ({ id, title, symbol, warning }))
+      : entries;
+    const ready = editingAccess || current.address;
+    const back = () => {
+      form.edit = null;
+      form.selection = null;
+      form.error = null;
+    };
+    function showInvitation() {
+      if (!ready) {
+        if (!canEnable) {
+          dismiss();
+          openSettings("machines", machine);
+          return;
+        }
+        back();
+        enable();
+        return;
+      }
+      if (editingAccess) form.level = selected;
+      else form.route = current.id;
+      back();
+      form.copied = null;
+      if (editingAccess && form.stopped) form.stopped = false;
+      shareLink();
+    }
+    const explanation = editingAccess
+      ? selected === "full-access" && "Full access allows commands to run without approval."
+      : !ready &&
+        (canEnable && current.id === "lan"
+          ? "Listen on all network interfaces."
+          : tail && routeStatus?._tag === "Unavailable"
+            ? routeStatus.message
+            : tail && routesKey && routeStatus?._tag === "Off"
+              ? "Starting Tailscale…"
+              : canEnable
+                ? "Sharing is off."
+                : "No address available.");
+    return dialog(
+      {
+        ...base,
+        title: editingAccess ? "Access" : "Network",
+        leadingHeader: route.address
+          ? iconButton({
+              key: "machines-share-back",
+              title: "Back to invitation",
+              symbol: "left",
+              onPress: busy ? undefined : back,
+            })
+          : null,
+        footer: button({
+          key: ready ? "machines-share-apply" : "machines-network-settings",
+          primary: true,
+          compact: true,
+          disabled: busy,
+          title: ready ? "Show invitation" : canEnable ? enableTitle : "Network settings",
+          onPress: showInvitation,
+        }),
+      },
+      [
+        col(
+          {
+            key: editingAccess ? "machines-levels" : "machines-routes",
+            w: "full",
+            gap: 6,
+            role: "radiogroup",
+            shrink: false,
+          },
+          choices.map(({ id, title, symbol, hint, address, warning }) => {
+            const active = id === selected;
+            return row(
+              {
+                key: (editingAccess ? "machines-level-" : "machines-route-") + id,
+                role: "radio",
+                label: title,
+                selected: active,
+                focusable: !busy,
+                w: "full",
+                minH: 44,
+                px: 12,
+                py: 9,
+                align: "center",
+                gap: 10,
+                radius: radius.lg,
+                border: active ? "border-focus" : "border-base",
+                borderWidth: 1,
+                fill: active ? "surface-2" : undefined,
+                hover: "surface-hover",
+                shrink: false,
+                onPress: busy
+                  ? undefined
+                  : () => {
+                      form.selection = id;
+                      form.error = null;
+                    },
+              },
+              [
+                icon(symbol, warning ? "status-warning" : "icon-base", 16),
+                col({ grow: 1, minW: 0, gap: 2 }, [
+                  label(title, "control", { wrap: true }),
+                  hint
+                    ? label(hint, "meta", {
+                        wrap: true,
+                        color: address ? "text-weak" : "text-weaker",
+                      })
+                    : null,
+                ]),
+                active ? icon("check", "text-interactive", 16) : null,
+              ],
+            );
+          }),
+        ),
+        explanation
+          ? label(explanation, "hint", { key: "machines-share-warning", wrap: true })
+          : null,
+        fieldError("machines-share-error", form.error),
+      ],
+    );
+  }
+
+  function shareDialog(chrome) {
+    const form = panel;
+    const busy = !!pending || !!form.enabling || !ctx.connected;
+    const width = Math.min(426, chrome.width - 40);
+    const base = {
+      modalKey: "machines-share",
+      key: "machine-popover",
+      width,
+      maxH: chrome.height - 40,
+      focusReturn: form.anchor,
+      closeKey: "machine-close",
+      onDismiss: dismiss,
+      scrollY: true,
+    };
+    const entries = routeOptions();
+    const current = shareRoute(entries);
+    const endpoint = current.address?.url;
+    if (form.edit || !endpoint) return shareOptions(form, current, entries, busy, base);
+    const invitation = form.pairing;
+    const valid =
+      invitation &&
+      invitation.expiresAt > Date.now() &&
+      invitation.level === form.level &&
+      pending?.action !== "revokeInvitation";
     const others =
       current.id === "host"
         ? []
         : entries.filter((r) => r.address && r.id !== "host" && r.id !== current.id);
     const urls = [endpoint, ...others.map((r) => r.address.url)].slice(0, SHARED_ADDRESSES);
-    const link = valid && !changed && endpoint ? pairingLink(urls, invitation.code) : null;
-    const waiting = endpoint && !link && !form.error && !form.stopped;
-    const copy = (id, name, text, look) =>
-      copyText({ text }, [
-        button({
-          key: "machines-copy-" + id,
-          title: form.copied === id ? "Copied" : name,
-          compact: true,
-          showTitle: true,
-          ...look,
-          ...(form.copied === id ? { symbol: "check" } : {}),
-          onPress: () => {
-            form.copied = id;
-          },
-        }),
-      ]);
-    const routes = col({ w: "full", gap: 5, shrink: false }, [
-      ...entries.map(({ id, title: name, symbol, hint, address }) =>
-        row(
-          {
-            key: "machines-route-" + id,
-            role: "radio",
-            label: name,
-            selected: current.id === id,
-            focusable: !busy,
-            onPress: !busy
-              ? () => {
-                  form.route = id;
-                  form.error = null;
-                  form.copied = null;
-                }
-              : undefined,
-            w: "full",
-            h: 32,
-            align: "center",
-            px: 10,
-            gap: 7,
-            radius: radius.md,
-            border: current.id === id ? "icon-base" : "border-weak",
-            borderWidth: 1,
-            hover: "surface-hover",
-          },
-          [
-            icon(symbol, address ? "icon-base" : "icon-weak", 14),
-            label(name, "meta", { color: address ? "text-strong" : "text-weaker", shrink: false }),
-            label(hint, "meta", { grow: 1, minW: 0, truncate: true }),
-            current.id === id ? icon("check", "icon-strong", 13) : null,
-          ],
-        ),
-      ),
-      box({ h: 2 }),
-      link || waiting
+    const link = valid ? pairingLink(urls, invitation.code) : null;
+    const state = valid && shortCode?.invitationId === invitation.invitationId ? shortCode : null;
+    const showCode = current.id !== "host" && !form.stopped;
+    const message = !valid
+      ? null
+      : !invitation.shortCode
+        ? "Too many wrong codes. Use the link."
+        : state?.status === "cancelled"
+          ? "Code cancelled after " + count(state.wrongTries, "wrong try", "wrong tries")
+          : state && state.status !== "open"
+            ? "This code no longer works"
+            : null;
+    const remaining = valid
+      ? Math.max(0, Math.ceil((invitation.expiresAt - Date.now()) / 1000))
+      : 0;
+    const time = Math.floor(remaining / 60) + ":" + String(remaining % 60).padStart(2, "0");
+    const edit = (which, choice, option) =>
+      iconTextButton({
+        key: "machines-share-" + which,
+        title: option.title,
+        symbol: option.symbol,
+        trailingSymbol: "down",
+        tooltip: which === "access" ? "Change access" : "Change network",
+        compact: true,
+        disabled: busy,
+        onPress: () => {
+          form.edit = which;
+          form.selection = choice;
+          form.error = null;
+        },
+      });
+    const again = button({
+      key: form.stopped ? "machines-generate" : "machines-code-new",
+      title: showCode || form.stopped ? "New code" : "New link",
+      symbol: "reload",
+      compact: true,
+      quiet: true,
+      disabled: busy,
+      onPress: () => {
+        if (valid) replaceInvitation();
+        else {
+          form.stopped = false;
+          form.error = null;
+          shareLink();
+        }
+      },
+    });
+    return dialog({ ...base, title: "Share " + ownName() }, [
+      showCode
+        ? col({ key: "machines-code", w: "full", minH: 48, center: true, gap: 8, shrink: false }, [
+            message
+              ? label(message, "control", {
+                  key: "machines-code-ended",
+                  color: "status-warning",
+                  wrap: true,
+                })
+              : label(valid ? shortCodeText(invitation.shortCode) : "", "shortCode", {
+                  key: valid ? "machines-code-text" : "machines-code-wait",
+                  lineHeight: 48,
+                }),
+            state?.status === "open" && state.wrongTries
+              ? label(
+                  count(state.wrongTries, "wrong try", "wrong tries") +
+                    " · " +
+                    (state.maxTries - state.wrongTries) +
+                    " left",
+                  "meta",
+                  { key: "machines-code-tries", color: "status-warning" },
+                )
+              : null,
+          ])
+        : null,
+      !form.stopped
+        ? row({ key: "machines-share-time", w: "full", center: true, gap: 5, shrink: false }, [
+            icon("clock", "icon-weak", 14),
+            label(valid ? "One use · " + time : "One use · 5 minutes", "meta"),
+          ])
+        : null,
+      !form.stopped
         ? row(
             {
+              key: "machines-share-link",
               w: "full",
               h: 36,
               fill: "bg-base",
@@ -1072,85 +1183,53 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
               pl: 10,
               pr: 4,
               align: "center",
-              gap: toolbarLayout.groupGap,
+              gap: 8,
+              shrink: false,
             },
             [
+              icon("link", "icon-weak", 14),
               label("unblock://pair?url=" + endpoint + "#…", "reference", {
                 grow: 1,
                 minW: 0,
                 truncate: true,
               }),
-              link ? copy("link", "Copy link", link, { symbol: "copy" }) : null,
+              row({ key: "machines-link-actions", align: "center", gap: 4, shrink: false }, [
+                (valid && invitation.invitationId) || form.error ? again : null,
+                link
+                  ? copyText({ text: link }, [
+                      button({
+                        key: "machines-copy-link",
+                        title: form.copied ? "Copied" : "Copy link",
+                        symbol: form.copied ? "check" : "copy",
+                        compact: true,
+                        primary: true,
+                        onPress: () => {
+                          form.copied = true;
+                        },
+                      }),
+                    ])
+                  : null,
+              ]),
             ],
           )
-        : row({ w: "full", align: "center", gap: toolbarLayout.groupGap }, [
-            label(
-              !endpoint
-                ? canEnable
-                  ? current.id === "lan"
-                    ? "Listen on all network interfaces."
-                    : "Sharing is off."
-                  : tail && routeStatus?._tag === "Unavailable"
-                    ? routeStatus.message
-                    : tail && routeStatus?._tag === "Off" && routesKey
-                      ? "Starting Tailscale…"
-                      : "No address available."
-                : "One use · 5 minutes",
-              "meta",
-              { grow: 1, minW: 0, wrap: true },
-            ),
-            toolbarActions([
-              endpoint
-                ? button({
-                    key: "machines-generate",
-                    title: "Create link",
-                    symbol: "link",
-                    showTitle: true,
-                    primary: true,
-                    compact: true,
-                    disabled: busy,
-                    onPress: () => {
-                      form.error = null;
-                      form.stopped = false;
-                      shareLink();
-                    },
-                  })
-                : button({
-                    key: "machines-network-settings",
-                    title: canEnable ? enableTitle : "Network settings",
-                    disabled: busy,
-                    compact: true,
-                    onPress: canEnable
-                      ? enable
-                      : () => {
-                          dismiss();
-                          openSettings("machines", machine);
-                        },
-                  }),
-            ]),
+        : row({ key: "machines-code-cancelled", w: "full", center: true, gap: 6, shrink: false }, [
+            label("Code cancelled", "meta", { color: "status-warning" }),
+            again,
           ]),
+      (width < 388 ? col : row)(
+        { key: "machines-share-options", w: "full", center: true, gap: 6, shrink: false },
+        [
+          edit("access", form.level, accessLevels[form.level]),
+          edit("network", current.id, current),
+        ],
+      ),
+      !form.stopped
+        ? row({ key: "machines-share-footer", w: "full", center: true, shrink: false }, [
+            label("Closing ends this invitation.", "meta", { minW: 0, wrap: true }),
+          ])
+        : null,
+      fieldError("machines-share-error", form.error),
     ]);
-    return dialog(
-      {
-        modalKey: "machines-share",
-        key: "machine-popover",
-        title,
-        width,
-        maxH: chrome.height - 40,
-        focusReturn: form.anchor,
-        closeKey: "machine-close",
-        onDismiss: dismiss,
-        scrollY: true,
-      },
-      [
-        accessFact(undefined, true),
-        entries.some(({ id, address }) => address && id !== "host") && !form.stopped
-          ? codeCard(valid && !changed ? invitation : null, busy)
-          : null,
-        routes,
-        fieldError("machines-share-error", form.error),
-      ],
-    );
   }
 
   const SETUP_STEPS = [
@@ -1178,12 +1257,12 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
 
   function setupDialog(chrome) {
     const form = panel;
-    const ssh = !!form.ssh;
+    const ssh = form.method === "ssh";
     const provider = form.provider;
     const account = form.account;
     const running = pending?.panel === form;
     const busy = !!pending || !ctx.connected;
-    const width = Math.min(560, chrome.width - 40);
+    const width = Math.min(form.startedAt ? 560 : 426, chrome.width - 40);
     const address = (form.host ?? "").trim();
     const username = (form.user ?? "").trim();
     const port = (form.port ?? "").trim();
@@ -1192,9 +1271,9 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       (username ? username + "@" : "") + address + (port ? ":" + port : "");
     const link = (form.invitation ?? "").trim();
     const found = form.name ? [] : computers();
-    const computer = ssh ? undefined : found.find(({ key }) => key === form.computer);
+    const computer = form.method ? undefined : found.find(({ key }) => key === form.computer);
     const typedCode = () => (form.code ?? "").replace(" ", "");
-    const ready = ssh ? address : computer ? typedCode().length === CODE_CHARS : link;
+    const ready = ssh ? address : link;
     function close() {
       if (!running || ssh || provider) dismiss();
     }
@@ -1205,7 +1284,6 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       run("link", { candidates: computer.addresses.map((url) => ({ url, route })), code });
     }
     function submit() {
-      if (computer) return sendCode();
       if (busy || !ready) return;
       if (!ssh) {
         if (!invitationHosts(link)) {
@@ -1270,19 +1348,19 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           : null,
       ]);
     }
-    function choose(change) {
+    function choose(method, source) {
       cancelSignIn(form);
-      form.ssh = false;
-      form.provider = undefined;
+      form.method = method;
+      form.provider = source;
       form.resourcesKey = null;
       form.resources = undefined;
       form.account = undefined;
-      form.computer = undefined;
-      form.chosen = true;
       form.error = null;
-      Object.assign(form, change);
-      if (form.provider) refreshResources(form);
-      else search();
+      if (source) refreshResources(form);
+      if (!method) {
+        offerFound();
+        search();
+      }
     }
     function codeField() {
       return col({ key: "machines-code-group", w: "full", gap: 6, shrink: false }, [
@@ -1291,6 +1369,9 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           id: "machines-code-input",
           name: "Code from Share",
           placeholder: "K7M 4QX",
+          fieldHeight: 60,
+          fieldWidth: 118,
+          large: true,
           mono: true,
           transient: true,
           value: form.code ?? "",
@@ -1300,7 +1381,10 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           onChange: ({ text }) => {
             form.chosen = true;
             if (text.includes("unblock://")) {
-              choose({ invitation: text.trim(), version: (form.version ?? 0) + 1, code: "" });
+              setCode(form, "");
+              form.invitation = text.trim();
+              form.version = (form.version ?? 0) + 1;
+              choose("link");
               return;
             }
             const before = form.code;
@@ -1318,75 +1402,90 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     function computerRow(each, index) {
       const selected = each === computer;
       const route = each.local ? hostOf(each.addresses[0]) : routeName(each.route);
-      const disabled = busy || each.silent;
+      const selectable = found.length > 1;
+      const disabled = busy || each.silent || !selectable;
+      const name = each.name;
       return row(
         {
           key: "machines-found-" + index,
-          role: "radio",
-          label: each.name + ", " + route,
-          selected,
+          role: selectable ? "radio" : undefined,
+          label: name + ", " + route,
+          selected: selectable && selected,
           focusable: !disabled,
           w: "full",
-          h: 40,
-          px: 10,
+          minH: 42,
+          px: selectable ? 8 : 0,
+          py: selectable ? 6 : 0,
           gap: 10,
           align: "center",
-          shrink: false,
           radius: radius.lg,
-          border: selected ? "border-focus" : "border-base",
-          borderWidth: 1,
-          fill: selected ? "surface-2" : undefined,
-          hover: "surface-hover",
-          onPress: disabled ? undefined : () => choose({ computer: each.key }),
+          fill: selectable && selected ? "surface-2" : undefined,
+          hover: disabled ? undefined : "surface-hover",
+          onPress: disabled
+            ? undefined
+            : () => {
+                if (!selected) setCode(form, "");
+                form.computer = each.key;
+                form.chosen = true;
+                form.error = null;
+              },
         },
         [
-          icon("machines", "icon-strong", 14),
-          label(each.name, "control", {
-            grow: 1,
-            minW: 0,
-            truncate: true,
-            color: each.silent ? "text-weaker" : "text-strong",
-          }),
-          label(each.silent ? route + " · Not answering" : route, "meta", { shrink: false }),
-          selected ? icon("check", "text-interactive", 14) : null,
+          tile("machines", 32),
+          col({ grow: 1, minW: 0, gap: 2 }, [
+            row({ w: "full", align: "center", gap: 6 }, [
+              label(name, "control", {
+                minW: 0,
+                truncate: true,
+                color: each.silent ? "text-weaker" : "text-strong",
+              }),
+              !each.silent
+                ? box({ w: 6, h: 6, radius: 3, fill: "status-success", shrink: false })
+                : null,
+            ]),
+            label(
+              each.silent
+                ? route + " · Not answering"
+                : each.local
+                  ? "Local network · " + route
+                  : route,
+              "meta",
+              { truncate: true },
+            ),
+          ]),
+          selectable && selected ? icon("check", "text-interactive", 14) : null,
         ],
       );
     }
     const methodCell = { grow: 1, w: 0, px: 12 };
-    function method(id, title, symbol, source) {
-      const selected = !computer && source === provider && (id === "ssh") === ssh;
+    function methodButton(id, title, symbol, source) {
       return row(
         {
           key: "machines-method-" + id,
-          role: "radio",
+          role: "button",
           label: title,
-          selected,
           focusable: !busy,
           ...methodCell,
-          h: 56,
+          h: 52,
           align: "center",
           gap: 10,
           radius: radius.lg,
-          border: selected ? "border-focus" : "border-base",
+          border: "border-base",
           borderWidth: 1,
-          fill: selected ? "surface-2" : undefined,
           hover: "surface-hover",
-          onPress:
-            busy || selected ? undefined : () => choose({ ssh: id === "ssh", provider: source }),
+          onPress: busy ? undefined : () => choose(id, source),
         },
         [
-          tile(symbol),
+          icon(symbol, "icon-strong", 18),
           label(title, "control", { grow: 1, minW: 0, truncate: true }),
-          selected ? icon("check", "text-interactive", 14) : null,
         ],
       );
     }
     function methodGrid() {
       const choices = [
-        method("link", "Pairing link", "link"),
-        method("ssh", "SSH", "terminal"),
+        methodButton("ssh", "SSH", "terminal"),
         ...(form.providers ?? []).map((source) =>
-          method("provider-" + source.id, source.title, source.icon ?? "servers", source),
+          methodButton("provider-" + source.id, source.title, source.icon ?? "servers", source),
         ),
       ];
       const rows = [];
@@ -1398,10 +1497,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           ]),
         );
       }
-      return col(
-        { key: "machines-methods", role: "radiogroup", w: "full", gap: 10, shrink: false },
-        rows,
-      );
+      return col({ key: "machines-methods", w: "full", gap: 10, shrink: false }, rows);
     }
     function resourceRow(resource) {
       const { id, name, state, connected } = resource;
@@ -1473,7 +1569,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           );
           signIn.autoOpen = false;
         }
-        return actions;
+        return toolbarActions(actions);
       }
       return button({
         key: account.signedIn ? "machines-cloud-sign-out" : "machines-cloud-sign-in",
@@ -1550,81 +1646,158 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       scrollY: true,
     };
     if (!form.startedAt) {
-      const methods = form.name ? null : methodGrid();
-      const title = form.name ? "Link " + form.name : "Set up machine";
+      const back =
+        form.method && !form.relink
+          ? iconButton({
+              key: "machines-setup-back",
+              title: "Back to setup methods",
+              symbol: "left",
+              onPress: busy ? undefined : () => choose(),
+            })
+          : null;
       if (provider) {
+        return dialog({ ...base, title: "Set up machine", leadingHeader: back }, [
+          row(
+            { key: "machines-cloud-header", w: "full", align: "center", gap: 10, shrink: false },
+            [
+              tile(provider.icon ?? "servers", 32),
+              label(provider.title, "control", { grow: 1, minW: 0, truncate: true }),
+              iconButton({
+                key: "machines-cloud-refresh",
+                title: "Refresh " + provider.title + " machines",
+                symbol: "reload",
+                spinning: !!form.resourcesKey,
+                onPress:
+                  busy || form.resourcesKey || form.signIn
+                    ? undefined
+                    : () => refreshResources(form),
+              }),
+              account?.signedIn ? accountActions() : null,
+            ],
+          ),
+          fieldError("machines-setup-error", form.error),
+          account && !account.signedIn
+            ? row(
+                {
+                  key: "machines-cloud-auth",
+                  w: "full",
+                  center: true,
+                  gap: 6,
+                  py: 12,
+                  shrink: false,
+                },
+                [accountActions()],
+              )
+            : null,
+          resourceList(),
+        ]);
+      }
+      if (!form.method) {
+        const searchAgain = iconButton({
+          key: "machines-search",
+          title: "Search again",
+          symbol: "reload",
+          spinning: !!nearbyKey,
+          onPress: busy || nearbyKey ? undefined : search,
+        });
         return dialog(
           {
             ...base,
-            title,
-            trailingHeader: iconButton({
-              key: "machines-cloud-refresh",
-              title: "Refresh " + provider.title + " machines",
-              symbol: "reload",
-              onPress:
-                busy || form.resourcesKey || form.signIn ? undefined : () => refreshResources(form),
-            }),
-            footer: accountActions(),
+            title: "Set up machine",
+            pending: running,
+            trailingHeader: found.length > 1 ? searchAgain : null,
           },
-          [methods, fieldError("machines-setup-error", form.error), resourceList()],
-        );
-      }
-      return dialog(
-        {
-          ...base,
-          title,
-          pending: running,
-          cancelKey: "machines-setup-cancel",
-          submit: {
-            key: ssh ? "machines-ssh-start" : "machines-connect",
-            title: ssh ? "Set up SSH" : "Connect machine",
-            keyboard: !form.linkFromOutside,
-            disabled: busy || !ready,
-            onPress: submit,
-          },
-        },
-        [
-          form.name
-            ? null
-            : found.length
+          [
+            found.length > 1
               ? col(
                   {
                     key: "machines-found",
                     role: "radiogroup",
                     w: "full",
                     maxH: 178,
-                    gap: 6,
+                    gap: 4,
                     scrollY: true,
                     shrink: false,
                   },
                   found.map(computerRow),
                 )
-              : nearby
-                ? label(
-                    blocked ?? "No computers found. Open Share on the other one, or use its link.",
-                    "hint",
-                    { key: "machines-found-none", wrap: true },
-                  )
-                : null,
-          computer ? codeField() : null,
-          methods,
-          ssh
-            ? label("New SSH links give this computer full access to the remote machine.", "hint", {
-                wrap: true,
-              })
-            : null,
+              : row(
+                  {
+                    key: "machines-discovery",
+                    w: "full",
+                    minH: 42,
+                    align: "center",
+                    gap: 8,
+                    shrink: false,
+                  },
+                  [
+                    col({ grow: 1, minW: 0 }, [
+                      found.length
+                        ? computerRow(found[0], 0)
+                        : label(
+                            blocked ??
+                              (nearby
+                                ? "No computers found. Open Share on the other one."
+                                : "Searching for computers…"),
+                            "hint",
+                            {
+                              key: nearby ? "machines-found-none" : "machines-searching",
+                              wrap: true,
+                            },
+                          ),
+                    ]),
+                    searchAgain,
+                  ],
+                ),
+            computer ? codeField() : fieldError("machines-setup-error", form.error),
+            row({ key: "machines-link-option", w: "full", center: true, shrink: false }, [
+              iconTextButton({
+                key: "machines-method-link",
+                title: "Use pairing link",
+                symbol: "link",
+                compact: true,
+                quiet: true,
+                disabled: busy,
+                onPress: () => choose("link"),
+              }),
+            ]),
+            divider({ key: "machines-method-divider" }),
+            methodGrid(),
+          ],
+        );
+      }
+      return dialog(
+        {
+          ...base,
+          title: form.name ? "Link " + form.name : ssh ? "SSH" : "Pairing link",
+          leadingHeader: back,
+          pending: running,
+          cancelKey: "machines-setup-cancel",
+          submit: {
+            key: ssh ? "machines-ssh-start" : "machines-connect",
+            title: "Connect machine",
+            keyboard: !form.linkFromOutside,
+            disabled: busy || !ready,
+            onPress: submit,
+          },
+        },
+        [
           ssh
             ? field("host", "machines-ssh-host", "SSH host or alias", "studio.example.com")
-            : null,
+            : pairingFields(),
           ssh
             ? row({ key: "machines-ssh-login", w: "full", gap: 12, shrink: false }, [
                 field("user", "machines-ssh-user", "Username", "alex", { w: 0, grow: 1 }),
-                field("port", "machines-ssh-port", "Port", "22", { w: 104 }),
+                field("port", "machines-ssh-port", "Port", "22", { w: 82 }),
               ])
-            : computer
-              ? null
-              : pairingFields(),
-          computer ? null : fieldError("machines-setup-error", form.error),
+            : null,
+          ssh
+            ? label("New SSH links give this computer full access to the remote machine.", "hint", {
+                key: "machines-ssh-warning",
+                wrap: true,
+              })
+            : null,
+          fieldError("machines-setup-error", form.error),
         ],
       );
     }

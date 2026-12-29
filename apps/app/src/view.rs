@@ -3804,11 +3804,16 @@ fn text_field(
             return Err("Missing text colors".into());
         };
         let (sans, mono) = sizes.get();
-        let style = if args.flag("mono") {
-            rune::TextStyle::new(mono, 400.).mono().lh(21.)
+        let monospace = args.flag("mono");
+        let (size, height) = if args.flag("large") {
+            (26., 32.)
+        } else if monospace {
+            (mono, 21.)
         } else {
-            rune::TextStyle::new(sans, 400.).lh(22.)
+            (sans, 22.)
         };
+        let style = rune::TextStyle::new(size, 400.).lh(height);
+        let style = if monospace { style.mono() } else { style };
         let built = rune::runtime_commit_generation();
         let mut registry = fields.borrow_mut();
         registry.retain(|key, field| {

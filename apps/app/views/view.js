@@ -1091,6 +1091,8 @@ function input({
   invalid = false,
   highlighted = false,
   compact = false,
+  fieldWidth,
+  fieldHeight,
   w = "full",
   grow,
   minW,
@@ -1114,7 +1116,8 @@ function input({
       ...(grow != null ? { grow } : {}),
       ...(minW != null ? { minW } : {}),
       shrink,
-      h: compact ? toolbarLayout.size : control.h,
+      h: fieldHeight ?? (compact ? toolbarLayout.size : control.h),
+      justify: fieldWidth ? "center" : undefined,
       pl: 10,
       pr: trailingNodes.length ? 6 : 10,
       gap: 8,
@@ -1131,7 +1134,9 @@ function input({
     },
     [
       leadNode,
-      ui.col({ grow: 1, minW: 0 }, [ui.textField({ maxLines: 1, ...fieldProps })]),
+      ui.col(fieldWidth ? { w: fieldWidth, minW: 0 } : { grow: 1, minW: 0 }, [
+        ui.textField({ maxLines: 1, ...fieldProps }),
+      ]),
       ...trailingNodes,
     ],
   );
