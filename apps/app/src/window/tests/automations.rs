@@ -395,6 +395,83 @@ fn scheduling_checks_online_destinations_and_tracks_the_owner_separately_from_th
 }
 
 #[test]
+fn a_full_access_automation_picks_where_it_runs_as_a_new_thread_does() {
+    let (mut rt, rx) = live_header();
+    let task = automation("task", "Sweep", json!({}));
+    let stream = open(&mut rt, &rx, json!([task]));
+    let asked: Vec<_> = rx.try_iter().collect();
+    let first = |id: &str| asked.iter().find(|r| r["params"]["id"] == id).unwrap();
+    reply(
+        &mut rt,
+        first("machines.status"),
+        json!({"machine":"local","name":"Gaming PC"}),
+    );
+    reply(
+        &mut rt,
+        first("machines.links"),
+        json!({"links":[
+            {"machine":"m3","name":"macbook","label":"MacBook Pro M3","level":"full-access"},
+            {"machine":"old","name":"old","label":"Old","level":"full-access","ended":{"reason":"expired","at":1}}
+        ]}),
+    );
+    settle(&mut rt);
+    let look = call(&rx, "threads.placeOptions");
+    assert_eq!(look["params"]["input"]["accessMode"], "auto");
+    let picked = |rt: &Runtime<Window>| element(rt, "automation-machine").label.clone();
+    assert_eq!(picked(&rt).as_deref(), Some("Runs on: Auto"));
+    let options = json!({"auto":"macbook","candidates":[
+        {"machine":"here","label":"PC","weight":"normal","eligible":true,"reason":"0 of 24 busy"},
+        {"machine":"macbook","label":"MacBook Pro M3","weight":"normal","eligible":true,"reason":"0 of 11 busy"}
+    ]});
+    reply(&mut rt, &look, options.clone());
+    click(&mut rt, "automation-machine");
+    assert!(shows(&rt, "0 of 24 busy") && shows(&rt, "Needs full access"));
+    assert!(!element(&rt, "automation-machine-macbook").focusable);
+    assert!(rt.find("automation-machine-old").is_none());
+    click(&mut rt, "automation-machine");
+
+    let mut full = task.clone();
+    full["accessMode"] = "full-access".into();
+    full["runsOn"] = Value::Null;
+    deliver(&mut rt, &stream, json!({"_tag":"Put","document":full}));
+    settle(&mut rt);
+    reply(&mut rt, &call(&rx, "threads.placeOptions"), options);
+    assert_eq!(picked(&rt).as_deref(), Some("Runs on: Auto"));
+    click(&mut rt, "automation-machine");
+    assert!(shows(&rt, "0 of 11 busy"));
+    click(&mut rt, "automation-machine-macbook");
+    assert_eq!(picked(&rt).as_deref(), Some("Runs on: MacBook Pro M3"));
+    click(&mut rt, "automation-save");
+    let saved = call(&rx, "automations.update");
+    assert_eq!(
+        saved["params"]["input"],
+        json!({"automationId":"task","runsOn":"m3"})
+    );
+    full["runsOn"] = "m3".into();
+    full["updatedAt"] = 2.into();
+    reply(&mut rt, &saved, json!({"automation": full}));
+    settle(&mut rt);
+    assert!(rt.find("automation-save").is_none());
+    click(&mut rt, "automation-machine");
+    click(&mut rt, "automation-machine-auto");
+    click(&mut rt, "automation-save");
+    let saved = call(&rx, "automations.update");
+    assert_eq!(
+        saved["params"]["input"],
+        json!({"automationId":"task","runsOn":"auto"})
+    );
+    full["runsOn"] = Value::Null;
+    full["updatedAt"] = 3.into();
+    reply(&mut rt, &saved, json!({"automation": full}));
+    settle(&mut rt);
+    click(&mut rt, "automation-machine");
+    click(&mut rt, "automation-machine-macbook");
+    click(&mut rt, "automation-machine");
+    click(&mut rt, "automation-machine-auto");
+    assert!(rt.find("automation-save").is_none());
+}
+
+#[test]
 fn a_failed_run_says_why_and_runs_again_as_itself() {
     let (mut rt, rx) = live_header();
     let failed = run(

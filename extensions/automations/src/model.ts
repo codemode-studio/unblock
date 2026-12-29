@@ -226,6 +226,10 @@ export const Automation = Schema.Struct({
   workspace: Workspace,
   threadMode: ThreadMode,
   threadId: Schema.NullOr(Schema.String),
+  /** The linked machine `threadId` is on; absent for a thread here. */
+  threadMachine: Schema.optional(Schema.String),
+  /** The id of the machine a thread action's threads start on; Auto picks one when absent. */
+  runsOn: Schema.optional(Schema.String),
   missedGraceMinutes: Schema.Int,
   /** Most runs events may start in any hour; EVENT_RUNS_PER_HOUR when absent. */
   eventRunsPerHour: Schema.optional(Schema.Int),

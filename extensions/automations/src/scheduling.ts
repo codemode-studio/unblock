@@ -325,6 +325,7 @@ export const register = Effect.fnUntraced(function* (
 
   const assign: Engine.Dispatch["assign"] = Effect.fnUntraced(function* (automation, run, pin) {
     if (
+      automation.action?.kind !== "command" ||
       !portableRun(automation) ||
       run.stayLocal ||
       run.fromEvent ||

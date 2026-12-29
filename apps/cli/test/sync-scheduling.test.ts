@@ -137,6 +137,9 @@ it(
   },
 );
 
+const threadsOn = async (k: ScriptedKernel) =>
+  (await k.run(invoke<{ threads: unknown[] }>("threads.list", {}))).threads.length;
+
 const events = async (k: ScriptedKernel) =>
   (await k.run(invoke<{ events: unknown[] }>("events.list", { pattern: "bot.message.sent" })))
     .events.length;
@@ -151,7 +154,7 @@ it("keeps a lower-access routine local even with a synced preferred worker", SLO
 });
 
 it(
-  "rejoins the one assigned thread after the scheduler restarts while its worker is busy",
+  "starts threads on the machine it names, rejoins one after a restart, and lets Auto choose again",
   SLOW,
   async () => {
     const { pc, mac } = await synced();
@@ -164,7 +167,6 @@ it(
           .project;
       }),
     );
-    await set(pc, "threads.placement", { mac: "prefer" });
     const { automation } = await pc.run(
       invoke<{ automation: Automation }>("automations.create", {
         name: "Review",
@@ -174,22 +176,21 @@ it(
         accessMode: "full-access",
         modelSelection: scripted,
         workspace: "folder",
+        runsOn: "mac",
       }),
     );
     const automationId = automation.id;
-    await applied(mac, `automations/${automationId}`);
-    const { targets } = await pc.run(
-      invoke<{ targets: { machine: string }[] }>("automations.scheduling", {
-        automationId,
-        inspect: true,
-      }),
-    );
-    const machine = targets[0]!.machine;
+    const machine = automation.runsOn!;
+    await applied(mac, `automations/${automationId}`, { runsOn: machine });
+    const update = (change: object) => invoke("automations.update", { automationId, ...change });
+    expect(await pc.run(why(update({ accessMode: "auto" })))).toContain("full-access");
+    expect(await pc.run(why(update({ runsOn: "nowhere" })))).toContain("nowhere");
+
     const { run } = await pc.run(
       invoke<{ run: { id: string } }>("automations.run", { automationId }),
     );
-    const started = await latest(mac, automationId, true);
-    expect(started).toMatchObject({ id: run.id, machine, status: "running" });
+    const started = await latest(pc, automationId, true);
+    expect(started).toMatchObject({ id: run.id, machine, machineName: "mac", status: "running" });
     const threadId = started!.threadId;
     const { turn } = await mac.run(invoke<{ turn: number }>("scripted.next-turn", { threadId }));
     expect(
@@ -206,8 +207,12 @@ it(
       invoke<{ recentRuns: unknown[] }>("threads.read", { threadId, limit: 4, runLimit: 10 }),
     );
     expect(recentRuns).toHaveLength(1);
-    expect((await pc.run(invoke<{ threads: unknown[] }>("threads.list", {}))).threads).toHaveLength(
-      0,
-    );
+    expect([await threadsOn(pc), await threadsOn(mac)]).toEqual([0, 1]);
+
+    await pc.run(update({ runsOn: "auto" }));
+    await pc.run(invoke("automations.run", { automationId }));
+    const local = await pc.run(invoke<{ turn: number }>("scripted.next-turn", {}));
+    await pc.run(invoke("scripted.complete", { turn: local.turn }));
+    expect([await threadsOn(pc), await threadsOn(mac)]).toEqual([1, 1]);
   },
 );

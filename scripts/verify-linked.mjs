@@ -609,6 +609,33 @@ await there.verify(async () => {
           here.passed(
             "An automation syncs automatically and changes scheduler without losing or doubling the next run",
           );
+          await tap("automation-machine");
+          const busy = async () =>
+            (await elements()).filter((e) => / of \d+ busy$/.test(e.text ?? "")).length;
+          await settles(busy, 2, "the machines never said how busy they are");
+          await shot("8l-runs-on");
+          await tap("automation-machine-studio");
+          await tap("automation-save");
+          await gone("automation-save");
+          await shot("8m-runs-on-studio");
+          await tap("automation-run");
+          const placedRun = await timed("an automation runs there", () => there.nextTurn());
+          assert.ok(placedRun.text.endsWith("Review the latest changes."), placedRun.text);
+          await there.run("scripted.complete", { turn: placedRun.turn });
+          await tap("automation-tab-runs");
+          await wait({ text: "Passed · studio · By hand" });
+          await shot("8n-ran-there");
+          const { lastRun } = (await here.run("automations.get", params)).automation;
+          const { links } = await here.run("machines.links", {});
+          assert.deepEqual(
+            [lastRun.threadId, lastRun.machine],
+            [placedRun.threadId, links.find((link) => link.name === "studio").machine],
+          );
+          await tap("automation-run-" + lastRun.id);
+          await wait({ key: "composer-" + placedRun.threadId });
+          await wait({ text: "Review the latest changes." });
+          await shot("8o-its-thread");
+          here.passed("An automation runs on the machine picked for it and its thread opens here");
           await tap(placed.threadId);
           await there.un("stop");
           await timed("says it is away", () => wait({ key: "machine-away" }));

@@ -228,7 +228,7 @@ function createRunHistory({ prefix, invoke, openThread, working }) {
           : run.fromEvent && waiting;
     const cause = everyCause || run.triggerKind !== "schedule" ? causeOf(run, kinds) : null;
     const again = over.has(run.status);
-    const open = run.threadId ? () => openThread(run.threadId) : undefined;
+    const open = run.threadId ? () => openThread(run.threadId, run.machine) : undefined;
     return col({ w: "full", shrink: false }, [
       index ? divider() : null,
       row(

@@ -66,6 +66,7 @@ export default Extension.make({
     yield* Setting.declare(WebhookPort);
     const calls = yield* Calls.Calls;
     const machine = yield* Machine.Machine;
+    const links = yield* Machine.Links;
     const secrets = yield* Secrets.Secrets;
     const { started } = yield* Extensions.Extensions;
     const context = yield* Effect.context<Extension.Services>();
@@ -142,6 +143,7 @@ export default Extension.make({
         dispatch,
         threads: Threads.make(
           calls,
+          { id: machine.id, links },
           ExtensionPoint.watch(Command.point).pipe(
             Stream.map((all) => all.some((each) => each.descriptor.id === "threads.wait")),
             Stream.provideContext(context),

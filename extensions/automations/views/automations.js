@@ -1,7 +1,7 @@
 const onlyPage = require("@unblock/onlyPage");
 const rpc = require("./rpc");
 const { ago } = require("./time");
-const { settingsModelPicker } = require("./pickers");
+const { machineMenu, machineTitle, settingsModelPicker } = require("./pickers");
 const {
   choiceMenu,
   choiceRow,
@@ -56,6 +56,7 @@ const {
   scrollStrip,
   segments,
   select,
+  selectTrigger,
   settingsSwitch,
   textarea,
   tile,
@@ -159,7 +160,7 @@ module.exports = function createPage({
   ctx,
   open: openPage,
   openSettings,
-  openThread,
+  openThread: showThread,
 }) {
   let stream = null;
   let synced = false;
@@ -172,7 +173,7 @@ module.exports = function createPage({
   const history = createRunHistory({
     prefix: "automation",
     invoke,
-    openThread,
+    openThread: (threadId, machine) => showThread(threadId, linkTo(machine)?.name),
     working: (threadId) => !!ctx.threads.get(threadId)?.working,
   });
   const nameProject = projectNames(ctx);
@@ -184,6 +185,10 @@ module.exports = function createPage({
   let providersError = null;
   let machine = null;
   let machineKey = null;
+  let links = [];
+  let linksKey = null;
+  /** What threads.placeOptions said of the machines the open automation could run on. */
+  let places = null;
 
   let area = "tasks";
   let screen = "list";
@@ -207,7 +212,7 @@ module.exports = function createPage({
   let starting = null;
   let request = "";
   let requestVersion = 0;
-  const agent = createAgentRequest({ invoke, openThread });
+  const agent = createAgentRequest({ invoke, openThread: showThread });
   let workflows = null;
   /** The names of the workflows there are, for telling an automation whose workflow is gone. */
   const listed = { names: null, key: null, stale: false };
@@ -221,7 +226,7 @@ module.exports = function createPage({
       enabled,
       ctx,
       openPage,
-      openThread,
+      openThread: showThread,
       openSettings,
       kinds,
       nameProject,
@@ -283,7 +288,9 @@ module.exports = function createPage({
   }
 
   function readMachine() {
-    if (ctx.connected && enabled("machines")) machineKey = invoke("machines.status", {});
+    if (!ctx.connected || !enabled("machines")) return;
+    machineKey = invoke("machines.status", {});
+    linksKey = invoke("machines.links", {});
   }
 
   function readBots() {
@@ -324,7 +331,7 @@ module.exports = function createPage({
 
   function disconnect() {
     scheduling.follow(null);
-    stream = botsKey = providersKey = machineKey = null;
+    stream = botsKey = providersKey = machineKey = linksKey = places = null;
     kinds.disconnect();
     history.disconnect();
     if (toggles.size || starting || removing?.key) error = lost;
@@ -517,7 +524,8 @@ module.exports = function createPage({
   const valuesOf = (entry) => ({ ...(entry.base ?? automations.get(entry.id)), ...entry.edits });
   function edit(entry, field, value) {
     const saved = entry.id ? automations.get(entry.id)[field] : undefined;
-    if (entry.id && same(saved, value)) delete entry.edits[field];
+    if (entry.id && same(field === "runsOn" ? (saved ?? "auto") : saved, value))
+      delete entry.edits[field];
     else entry.edits[field] = value;
     entry.error = null;
   }
@@ -577,6 +585,8 @@ module.exports = function createPage({
     }
     if (!values.prompt.trim()) return "Enter what each thread should do.";
     if (!entry.id && !projectOf(values.projectId)) return "Choose a project.";
+    if (elsewhere(values) && values.accessMode !== "full-access")
+      return placeTitle(values) + " needs full access.";
     return values.modelSelection ? null : "Choose a model.";
   }
 
@@ -746,6 +756,18 @@ module.exports = function createPage({
     if (machineKey && frame.id === machineKey) {
       machineKey = null;
       machine = frame.result ?? null;
+      return true;
+    }
+    if (linksKey && frame.id === linksKey) {
+      linksKey = null;
+      if (!frame.error) links = frame.result.links.filter((each) => each.machine && !each.ended);
+      return true;
+    }
+    if (places?.key && frame.id === places.key) {
+      const { wanted } = places;
+      places = frame.error
+        ? { wanted, error: rpc.reason(frame.error, "Couldn’t check the machines.") }
+        : { wanted, ...frame.result };
       return true;
     }
     for (const [id, toggle] of toggles) {
@@ -923,6 +945,91 @@ module.exports = function createPage({
         each.models?.length,
     );
 
+  const linkTo = (id) => links.find((each) => each.machine === id);
+
+  /** Where its threads start as the menu names it, or undefined for a machine not linked here. */
+  const placeName = ({ runsOn }) =>
+    (runsOn ?? "auto") === "auto"
+      ? "auto"
+      : runsOn === "here" || runsOn === machine?.machine
+        ? "here"
+        : linkTo(runsOn)?.name;
+  const elsewhere = (values) => !["auto", "here"].includes(placeName(values));
+  const machineLabels = () =>
+    Object.fromEntries(links.map(({ name, label: called }) => [name, called || name]));
+  const placeTitle = (values) => {
+    const name = placeName(values);
+    return name ? machineTitle(name, machineLabels()) : "Another machine";
+  };
+
+  /** Asks where it could run as its settings change, so the menu opens with the answers. */
+  function lookForPlaces(values) {
+    const project = projectOf(values.projectId);
+    if (!ctx.connected || !project || !values.modelSelection) return;
+    const wantedPlace = {
+      folder: project.workspaceRoot,
+      modelSelection: values.modelSelection,
+      accessMode: values.accessMode,
+    };
+    const wanted = JSON.stringify([wantedPlace, links.map((each) => each.machine)]);
+    if (places?.wanted === wanted) return;
+    places = { wanted, key: invoke("threads.placeOptions", wantedPlace) };
+  }
+
+  function placePicker(entry, values, busy) {
+    if (!machine || (!links.length && !elsewhere(values))) return undefined;
+    const key = "automation-machine";
+    const here = !entry.id || scheduling.local(automations.get(entry.id));
+    if (here) lookForPlaces(values);
+    const full = values.accessMode === "full-access";
+    const close = () => {
+      openMenu = null;
+    };
+    return row({ shrink: false }, [
+      selectTrigger({
+        key,
+        title: "Runs on",
+        symbol: "machines",
+        valueText: placeTitle(values),
+        open: openMenu === "machine",
+        disabled: busy || !here,
+        onPress: () => menuToggle("machine"),
+      }),
+      openMenu === "machine"
+        ? anchored(
+            {
+              anchor: key,
+              side: "bottom",
+              align: "start",
+              gap: 4,
+              focusReturn: key,
+              onDismiss: close,
+            },
+            [
+              machineMenu({
+                key,
+                names: links.map((each) => each.name),
+                labels: machineLabels(),
+                found: places,
+                value: placeName(values),
+                autoStays: !full,
+                linkedBlocked: !full && "Needs full access",
+                onSelect: (name) => {
+                  const chosen = links.find((each) => each.name === name);
+                  edit(
+                    entry,
+                    "runsOn",
+                    name === "here" ? machine.machine : (chosen?.machine ?? "auto"),
+                  );
+                  close();
+                },
+              }),
+            ],
+          )
+        : null,
+    ]);
+  }
+
   /** Where new work runs, as whom and what it may do: a project, a model for each agent, access. */
   function workControls({
     prefix,
@@ -934,6 +1041,7 @@ module.exports = function createPage({
     opened: menuName,
     openMenu: open,
     showMachine = true,
+    place,
   }) {
     const project = projectOf(projectId);
     const toggle = (name) => () => open(menuName === name ? null : name);
@@ -1010,12 +1118,14 @@ module.exports = function createPage({
             onSelect: access.onChange,
           })
         : null,
-      showMachine && machine?.name
-        ? row({ align: "center", gap: 6, px: 4, minW: 0 }, [
-            icon("machines", "icon-weak", 14),
-            label(machine.name, "control", { truncate: true }),
-          ])
-        : null,
+      place
+        ? place
+        : showMachine && machine?.name
+          ? row({ align: "center", gap: 6, px: 4, minW: 0 }, [
+              icon("machines", "icon-weak", 14),
+              label(machine.name, "control", { truncate: true }),
+            ])
+          : null,
     ]);
   }
 
@@ -1024,6 +1134,7 @@ module.exports = function createPage({
       prefix: "automation",
       busy,
       showMachine: !entry.id || !scheduling.shared(),
+      place: placePicker(entry, values, busy),
       projectId: values.projectId,
       onProject: (id) => {
         const before = repositoryOn(values.projectId);

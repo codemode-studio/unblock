@@ -27,7 +27,6 @@ const {
   iconButton,
   label,
   menu,
-  menuDivider,
   menuItem,
   menuLayout,
   radius,
@@ -51,7 +50,7 @@ const {
   videoStill,
 } = require("./view");
 const { approval, pending, question } = require("./request");
-const { controls } = require("./pickers");
+const { controls, machineMenu, machineTitle } = require("./pickers");
 const { formatResetTime } = require("./usage-limits");
 const checkpointsUi = require("./checkpoints");
 const { opensOver, sourceOf } = require("./gallery");
@@ -3732,48 +3731,7 @@ function toolbarButton(key, title, leading, onPress) {
   ]);
 }
 
-const machineRowHeight = 48;
-const machineTitle = (name, labels) =>
-  name === "auto" ? "Auto" : name === "here" ? "This machine" : (labels[name] ?? name);
-
-function machineMenu({ names, labels }, found, marked, carriesFiles, choose) {
-  const reasons = new Map(found?.candidates?.map((each) => [each.machine, each]));
-  const option = (name) => {
-    const candidate = reasons.get(name);
-    const blocked = (carriesFiles && name !== "here") || candidate?.eligible === false;
-    return menuItem({
-      key: "draft-machine-" + name,
-      symbol: "machines",
-      title: machineTitle(name, labels),
-      height: machineRowHeight,
-      detail: carriesFiles && name !== "here" ? "Attached files stay here" : candidate?.reason,
-      marked: name === marked,
-      disabled: blocked,
-      onPress: choose(name),
-    });
-  };
-  const auto = found?.auto;
-  return menu({ key: "draft-machine-menu", width: 240, label: "Runs on" }, [
-    menuItem({
-      key: "draft-machine-auto",
-      symbol: "machines",
-      title: "Auto",
-      height: machineRowHeight,
-      detail: carriesFiles
-        ? "Attached files stay here"
-        : auto === null
-          ? "No machine can take it"
-          : auto && machineTitle(auto, labels),
-      marked: marked === "auto",
-      disabled: carriesFiles || auto === null,
-      onPress: choose("auto"),
-    }),
-    option("here"),
-    menuDivider(),
-    ...names.map(option),
-    found?.error ? label(found.error, "meta", { color: "status-danger", wrap: true }) : null,
-  ]);
-}
+const filesStay = "Attached files stay here";
 
 function startThread(project, title, selection, { group = null, worktree = true, draft: initial }) {
   drafting.started++;
@@ -4022,12 +3980,19 @@ function draft(view, input, providers, actions) {
                 }),
               ])
             : drafting.open === "draft-machine" && places
-              ? machineMenu(places, placing, machine, carriesFiles, (name) =>
-                  choose(() => {
-                    drafting.machine = name;
-                    actions?.place({ machine: name });
-                  }),
-                )
+              ? machineMenu({
+                  key: "draft-machine",
+                  ...places,
+                  found: placing,
+                  value: machine,
+                  autoBlocked: carriesFiles && filesStay,
+                  linkedBlocked: carriesFiles && filesStay,
+                  onSelect: (name) =>
+                    choose(() => {
+                      drafting.machine = name;
+                      actions?.place({ machine: name });
+                    })(),
+                })
               : null;
   const draftKey = actions?.draftId ?? "draft";
   const dropTarget = !!actions?.pick;

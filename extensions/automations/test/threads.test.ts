@@ -1,3 +1,4 @@
+import { CallNotSent } from "@unblock/contracts/link";
 import { Calls } from "@unblock/sdk";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -125,15 +126,34 @@ const fakeThreads = (first: Thread) =>
       watch: () => Stream.die("not used"),
     };
 
+    let away = 0;
     return {
       threads: Threads.make(
         calls,
+        {
+          id: "machine:here",
+          links: {
+            list: Effect.succeed([]),
+            call: (machine, { command, input }) =>
+              Effect.suspend(() =>
+                away-- > 0
+                  ? Effect.fail(new CallNotSent({ machine, reason: "unreachable", detail: "" }))
+                  : Effect.orDie(
+                      calls.run(command, input, { who: "automation", level: "full-access" }),
+                    ),
+              ),
+          },
+        },
         Stream.unwrap(Effect.as(Queue.offer(looks, undefined), SubscriptionRef.changes(listed))),
       ),
       setListed: (now: boolean) => SubscriptionRef.set(listed, now),
       change: (next: Omit<Thread, "sequence">) =>
         SubscriptionRef.update(thread, (each) => ({ ...next, sequence: each.sequence + 1 })),
       waitingForThreads: Effect.asVoid(Queue.takeN(looks, 2)),
+      isAwayFor: (times: number) =>
+        Effect.sync(() => {
+          away = times;
+        }),
       missNextCall: Effect.sync(() => {
         missNext = true;
       }),
@@ -229,6 +249,20 @@ describe("following an automation's thread", () => {
         const fake = yield* fakeThreads({ ...continuedAndCompleted, sequence: 2 });
         yield* fake.missNextCall;
         const fiber = yield* Effect.forkChild(fake.threads.finish(automation, started));
+        return yield* settle(fiber);
+      }),
+    );
+    expect(exit).toEqual(Exit.succeed("succeeded"));
+  });
+
+  it("keeps following a thread on a linked machine that is away for a while", async () => {
+    const { exit } = await run(
+      Effect.gen(function* () {
+        const fake = yield* fakeThreads({ ...continuedAndCompleted, sequence: 2 });
+        yield* fake.isAwayFor(4);
+        const fiber = yield* Effect.forkChild(
+          fake.threads.finish(automation, { ...started, machine: "machine:mac" }),
+        );
         return yield* settle(fiber);
       }),
     );

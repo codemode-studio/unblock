@@ -598,9 +598,10 @@ function showThread() {
   currentPage = null;
 }
 
-function activateThread(threadId) {
+/** `machine` is the name of the linked machine it is on, for one the sidebar may not list. */
+function activateThread(threadId, machine) {
   if (!threadId) return;
-  onSelect?.(threadId);
+  onSelect?.(threadId, undefined, undefined, machine);
 }
 
 function openProject(project) {

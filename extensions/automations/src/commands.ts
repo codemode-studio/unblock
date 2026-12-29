@@ -1,5 +1,5 @@
 import { type Caller, localPerson, mayGrant } from "@unblock/contracts/caller";
-import { type Calls, Collection, Command, Store, Stream } from "@unblock/sdk";
+import { type Calls, Collection, Command, Machine, Store, Stream } from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -42,8 +42,12 @@ const EventRuns = Schema.Int.check(
 ).annotate({
   description: `Most runs events start in any hour. Default ${EVENT_RUNS_PER_HOUR}; only a person sets more.`,
 });
-const Machine = Schema.String.annotate({
+const Scheduler = Schema.String.annotate({
   description: "Omit to schedule here.",
+});
+const RunsOn = Schema.String.annotate({
+  description:
+    "Where a thread action's threads start: auto (default), here, or a link name from machines.links, which needs full-access.",
 });
 
 export const settingsFields = {
@@ -64,7 +68,8 @@ export const settingsFields = {
   missedGraceMinutes: Grace,
   eventRunsPerHour: EventRuns,
   enabled: Schema.Boolean,
-  machine: Machine,
+  machine: Scheduler,
+  runsOn: RunsOn,
 };
 
 const Create = Command.make("automations.create", {
@@ -82,7 +87,8 @@ const Create = Command.make("automations.create", {
     missedGraceMinutes: Schema.optional(Grace),
     eventRunsPerHour: Schema.optional(EventRuns),
     enabled: Schema.optional(Schema.Boolean),
-    machine: Schema.optional(Machine),
+    machine: Schema.optional(Scheduler),
+    runsOn: Schema.optional(RunsOn),
   }),
   output: One,
 });
@@ -103,6 +109,7 @@ const Update = Command.make("automations.update", {
     action: Schema.optionalKey(settingsFields.action),
     workspace: Schema.optionalKey(settingsFields.workspace),
     threadMode: Schema.optionalKey(settingsFields.threadMode),
+    runsOn: Schema.optionalKey(RunsOn),
     missedGraceMinutes: Schema.optionalKey(Grace),
     eventRunsPerHour: Schema.optionalKey(EventRuns),
     enabled: Schema.optionalKey(Schema.Boolean),
@@ -333,6 +340,58 @@ export const register = Effect.fnUntraced(function* (options: {
   readonly webhooks: Webhook.WebhookService;
 }) {
   const engine = Deferred.await(options.engine);
+  const links = yield* Machine.Links;
+
+  const machineNamed = (runsOn: string) =>
+    Effect.gen(function* () {
+      if (runsOn === "auto") return undefined;
+      if (runsOn === "here" || runsOn === options.machine) return options.machine;
+      const all = yield* Effect.mapError(links.list, explain);
+      const link = all.find((each) => each.name === runsOn || each.machine === runsOn);
+      return (
+        link?.machine ??
+        (yield* refuse(`No machine named ${runsOn} is linked here. machines.links lists them.`))
+      );
+    });
+
+  /**
+   * The id of the machine its threads start on, or undefined for Auto. Work of a caller that can't
+   * reach another machine stays on this one, also when a schedule starts it later.
+   */
+  const placeOf = (
+    caller: Caller,
+    runsOn: string | undefined,
+    settings: Pick<Automation, "accessMode" | "action" | "runsOn">,
+  ) =>
+    Effect.gen(function* () {
+      if (settings.action?.kind === "command") {
+        return runsOn === undefined || runsOn === "auto"
+          ? undefined
+          : yield* refuse("Only an automation that starts a thread takes runsOn.");
+      }
+      const machine = runsOn === undefined ? settings.runsOn : yield* machineNamed(runsOn);
+      if (machine === options.machine) return machine;
+      if (settings.accessMode !== "full-access") {
+        return machine === undefined
+          ? undefined
+          : yield* refuse(
+              "Only full-access work runs on another machine. Set accessMode to full-access, or runsOn to auto or here.",
+            );
+      }
+      const refusal = yield* Machine.refusalOf(caller);
+      if (refusal === undefined) return machine;
+      return machine === undefined ? options.machine : yield* refuse(refusal.message);
+    });
+
+  /** Only who can reach the other machine an automation works on starts its runs. */
+  const mayReach = (caller: Caller, { runsOn, threadMachine }: Automation) =>
+    Effect.gen(function* () {
+      const elsewhere = [runsOn, threadMachine].some(
+        (machine) => machine !== undefined && machine !== options.machine,
+      );
+      const refusal = elsewhere ? yield* Machine.refusalOf(caller) : undefined;
+      if (refusal !== undefined) return yield* refuse(refusal.message);
+    });
 
   const onThisMachine = (machine: string | undefined) =>
     machine === undefined || machine === options.machine
@@ -379,6 +438,7 @@ export const register = Effect.fnUntraced(function* (options: {
       };
       yield* checkAction(options, { ...settings, byAgent: isAgent(caller) });
       yield* projectExists(input.projectId);
+      const runsOn = yield* placeOf(caller, input.runsOn, settings);
       const automation = yield* (yield* engine)
         .create(
           {
@@ -390,6 +450,7 @@ export const register = Effect.fnUntraced(function* (options: {
             machine: options.machine,
             workspace: input.workspace ?? "worktree",
             threadMode: input.threadMode ?? "new",
+            ...(runsOn === undefined ? {} : { runsOn }),
             missedGraceMinutes: input.missedGraceMinutes ?? DEFAULT_GRACE_MINUTES,
             ...(input.eventRunsPerHour === undefined
               ? {}
@@ -414,8 +475,13 @@ export const register = Effect.fnUntraced(function* (options: {
       yield* freshContext(change.threadMode);
       yield* mayStartRuns(caller, change.eventRunsPerHour, before.eventRunsPerHour);
       yield* projectExists(change.projectId);
+      const runsOn = yield* placeOf(caller, change.runsOn, {
+        ...before,
+        ...change,
+        runsOn: before.runsOn,
+      });
       const automation = yield* (yield* engine)
-        .update(automationId, change, byOf(caller), caller.level)
+        .update(automationId, { ...change, runsOn }, byOf(caller), caller.level)
         .pipe(Effect.mapError(explain));
       return { automation };
     }),
@@ -455,7 +521,7 @@ export const register = Effect.fnUntraced(function* (options: {
 
   yield* Command.handle(RunNow, ({ automationId }, caller) =>
     Effect.gen(function* () {
-      yield* existing(caller, automationId, "Running");
+      yield* mayReach(caller, yield* existing(caller, automationId, "Running"));
       const run = yield* (yield* engine)
         .runNow(automationId, {
           level: caller.level,
@@ -469,7 +535,7 @@ export const register = Effect.fnUntraced(function* (options: {
 
   yield* Command.handle(Retry, ({ automationId, runId }, caller) =>
     Effect.gen(function* () {
-      yield* existing(caller, automationId, "Running");
+      yield* mayReach(caller, yield* existing(caller, automationId, "Running"));
       const run = yield* (yield* engine)
         .retry(automationId, runId, {
           level: caller.level,

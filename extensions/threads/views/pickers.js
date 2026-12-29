@@ -1825,6 +1825,55 @@ function settingsModelPicker({
   return { trigger, overlay, options: floating };
 }
 
+const machineTitle = (name, labels) =>
+  name === "auto" ? "Auto" : name === "here" ? "This machine" : (labels[name] ?? name);
+
+/**
+ * Where new work runs: Auto, this machine or the linked machine `names`. `found` is what
+ * threads.placeOptions answered; `autoBlocked` and `linkedBlocked` say why those can't be picked.
+ */
+function machineMenu({
+  key,
+  names,
+  labels,
+  found,
+  value,
+  autoBlocked,
+  autoStays,
+  linkedBlocked,
+  onSelect,
+}) {
+  const candidates = new Map(found?.candidates?.map((each) => [each.machine, each]));
+  const auto = autoStays ? "here" : found?.auto;
+  const option = (name, detail, disabled) =>
+    menuItem({
+      key: key + "-" + name,
+      symbol: "machines",
+      title: machineTitle(name, labels),
+      height: 48,
+      detail,
+      marked: name === value,
+      disabled,
+      onPress: () => onSelect(name),
+    });
+  const machine = (name, blocked) => {
+    const candidate = candidates.get(name);
+    return option(name, blocked || candidate?.reason, !!blocked || candidate?.eligible === false);
+  };
+  return menu({ key: key + "-menu", width: 240, label: "Runs on" }, [
+    option(
+      "auto",
+      autoBlocked ||
+        (auto === null ? "No machine can take it" : auto && machineTitle(auto, labels)),
+      !!autoBlocked || auto === null,
+    ),
+    machine("here"),
+    menuDivider(),
+    ...names.map((name) => machine(name, linkedBlocked)),
+    found?.error ? label(found.error, "meta", { color: "status-danger", wrap: true }) : null,
+  ]);
+}
+
 module.exports = {
   access,
   controls,
@@ -1833,6 +1882,8 @@ module.exports = {
   entryOf,
   fit,
   fromKernelPreset,
+  machineMenu,
+  machineTitle,
   orderProviders,
   setDefaultPresets,
   settingsModelPicker,

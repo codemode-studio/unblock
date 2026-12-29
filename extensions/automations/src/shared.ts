@@ -62,6 +62,7 @@ const Value = Schema.Struct({
   action: Schema.optionalKey(settingsFields.action),
   modelSelection: Schema.optionalKey(settingsFields.modelSelection),
   eventRunsPerHour: Schema.optionalKey(settingsFields.eventRunsPerHour),
+  runsOn: Schema.optionalKey(MachineId),
   threadMode: Schema.Literals(["new", "continue"]),
 });
 type Value = typeof Value.Type;
@@ -79,7 +80,7 @@ const isBot = (
   action?.kind === "command" &&
   (action.command === "bots.send" || action.command === "bots.consolidate");
 
-const unsafe = ({ origin: _origin, ...value }: Value) => {
+const unsafe = ({ origin: _origin, runsOn: _runsOn, ...value }: Value) => {
   const { action } = value;
   const bot = isBot(action) ? action.input.bot : undefined;
   const text =
@@ -229,6 +230,7 @@ export const make = Effect.fnUntraced(function* (calls: Calls.Calls["Service"]) 
       ...(automation.modelSelection === undefined
         ? {}
         : { modelSelection: automation.modelSelection }),
+      ...(automation.runsOn === undefined ? {} : { runsOn: automation.runsOn }),
       ...(yield* references(automation, project)),
     });
     if (value === undefined) return yield* waiting(Sync.unreadable.held);

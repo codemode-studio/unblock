@@ -67,6 +67,14 @@ export interface Started {
   readonly threadId: string;
   readonly runId: string;
   readonly sequence: number;
+  /** The linked machine the thread is on; absent for a thread here. */
+  readonly machine?: string | undefined;
+}
+
+/** A linked machine a thread was placed on. */
+export interface Placed {
+  readonly machine: string;
+  readonly name: string;
 }
 
 /** How a run reaches threads: through their commands in the extension, through a fake in tests. */
@@ -76,7 +84,7 @@ export interface Threads {
     automation: Automation,
     run: Run,
     text: string,
-    created: (threadId: string) => Effect.Effect<void>,
+    created: (threadId: string, at?: Placed) => Effect.Effect<void>,
   ) => Effect.Effect<Started, RunFailed>;
   /**
    * Sends `run`'s message to the thread it already has again, by the same
@@ -133,6 +141,7 @@ export interface Settings {
   readonly action?: Action | undefined;
   readonly workspace: typeof Workspace.Type;
   readonly threadMode: ThreadMode;
+  readonly runsOn?: string | undefined;
   readonly missedGraceMinutes: number;
   readonly eventRunsPerHour?: number | undefined;
 }
@@ -530,18 +539,22 @@ export const make = Effect.fnUntraced(function* (options: {
       return deepest;
     });
 
-  const setThread = (runId: RunId, threadId: string) =>
+  const setThread = (runId: RunId, threadId: string, at?: Placed) =>
     lock.withPermit(
       Effect.gen(function* () {
         const current = yield* Effect.orDie(runs.get(runId));
         if (current._tag === "Some") {
-          yield* record({ ...current.value, threadId });
+          yield* record({
+            ...current.value,
+            threadId,
+            ...(at === undefined ? {} : { machine: at.machine, machineName: at.name }),
+          });
           yield* keepDepth(threadId, current.value.depth);
         }
         const automation =
           current._tag === "Some" ? cache.get(current.value.automationId) : undefined;
         if (automation?.threadMode === "continue" && automation.threadId !== threadId) {
-          yield* save({ ...automation, threadId });
+          yield* save({ ...automation, threadId, threadMachine: at?.machine });
         }
       }),
     );
@@ -684,7 +697,9 @@ export const make = Effect.fnUntraced(function* (options: {
     const text = promptFor(automation, run);
     const begin =
       run.threadId === null
-        ? options.threads.start(automation, run, text, (threadId) => setThread(run.id, threadId))
+        ? options.threads.start(automation, run, text, (threadId, at) =>
+            setThread(run.id, threadId, at),
+          )
         : options.threads.resume(automation, { ...run, threadId: run.threadId }, text);
     return begin.pipe(
       Effect.tap((begun) =>
@@ -1289,6 +1304,13 @@ export const make = Effect.fnUntraced(function* (options: {
       yield* options.afterTriggersRemoved(id, before.triggers);
     }
   });
+  /** The thread `after` continues: the one `before` had, unless the change needs another one. */
+  const continued = (before: Automation, after: Automation) =>
+    after.threadMode !== before.threadMode ||
+    after.projectId !== before.projectId ||
+    (after.runsOn !== undefined && after.runsOn !== (before.threadMachine ?? options.machine))
+      ? { threadId: null, threadMachine: undefined }
+      : { threadId: before.threadId, threadMachine: before.threadMachine };
   const idle = (expected: Automation) => {
     if (cache.get(expected.id) !== expected || active.has(expected.id) || inLine(expected.id) > 0) {
       return Effect.fail(
@@ -1340,8 +1362,6 @@ export const make = Effect.fnUntraced(function* (options: {
             );
             if (prior) yield* Effect.orDie(removedSchedules.delete(id));
           } else {
-            const moved =
-              value.threadMode !== expected.threadMode || value.projectId !== expected.projectId;
             const after: Automation = {
               ...value,
               triggers: checked,
@@ -1351,7 +1371,7 @@ export const make = Effect.fnUntraced(function* (options: {
               released: expected.released,
               ticket: expected.ticket,
               previousEvents: expected.previousEvents,
-              threadId: moved ? null : expected.threadId,
+              ...continued(expected, value),
               lastRun: expected.lastRun,
               nextRuns: expected.nextRuns,
             };
@@ -1537,14 +1557,10 @@ export const make = Effect.fnUntraced(function* (options: {
             });
           }
           const triggers = checked ?? before.triggers;
-          const movedThread =
-            (change.threadMode !== undefined && change.threadMode !== before.threadMode) ||
-            (change.projectId !== undefined && change.projectId !== before.projectId);
+          const changedTo = { ...before, ...change, triggers };
           const after: Automation = {
-            ...before,
-            ...change,
-            triggers,
-            threadId: movedThread ? null : before.threadId,
+            ...changedTo,
+            ...continued(before, changedTo),
             updatedBy: by,
             actionBy:
               change.action !== undefined && !sameJson(change.action, before.action)

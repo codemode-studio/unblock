@@ -811,7 +811,8 @@ function disconnect() {
   }
 }
 
-function select(id, project, member) {
+function select(id, project, member, machine) {
+  if (machine && !snapshot.threads.has(id)) placed.set(id, machine);
   pages.showThread();
   if (windowFocused && id && id !== "new" && !id.startsWith("draft:")) {
     notificationQueue.push({ kind: "dismissGroup", threadId: id });
