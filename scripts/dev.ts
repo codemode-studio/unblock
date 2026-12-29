@@ -95,7 +95,8 @@ const asClient = (space: string) => {
 };
 
 const openDesktop = (args: ReadonlyArray<string>) => {
-  const child = spawn("cargo", ["run", "--locked", "--bin", "unblock", "--", ...args], {
+  const smooth = ["--config", "profile.dev.package.unblock-app.opt-level=2"];
+  const child = spawn("cargo", ["run", "--locked", ...smooth, "--bin", "unblock", "--", ...args], {
     cwd: path.join(REPO, "apps/app"),
     env: { ...process.env, UNBLOCK_DEV_VIEWS: REPO },
     stdio: "inherit",

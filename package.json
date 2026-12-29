@@ -4,8 +4,8 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "check": "vp check && vp run --cache typecheck && vp run test && node scripts/port-tests.ts && vp run tear && vp run port verify && vp run check:desktop",
-    "check:desktop": "cd apps/app && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked --all-targets",
+    "check": "node scripts/check.ts",
+    "check:all": "vp check && vp run --cache typecheck && vp run test && node scripts/port-tests.ts && vp run tear && vp run port verify && vp run check:desktop",
     "fmt": "vp fmt",
     "lint": "vp lint",
     "test": "vp run -r --cache --parallel --concurrency-limit 2 test",

@@ -157,13 +157,9 @@ jobs:
           key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/app/Cargo.lock', 'apps/app/rust-toolchain.toml') }}
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
-      # Optimizing our own crate takes longer than it saves in one run of its tests.
+      # Without incremental builds, Cargo would split our crate into fewer parts to compile at once.
       - name: Tests
-        run: >-
-          cargo test --locked --all-targets
-          --config profile.dev.package.unblock-app.opt-level=0
-          --config profile.dev.package.unblock-app.debug=false
-          --config profile.dev.package.unblock-app.codegen-units=256
+        run: cargo test --locked --all-targets --config profile.dev.package.unblock-app.codegen-units=256
 
   # Four of these are all that Namespace's plan runs at once, so a fifth job would wait for one to end.
   macos:

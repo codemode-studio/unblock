@@ -64,3 +64,17 @@ describe("what a change affects", () => {
     expect(cliTests(root, base, ["packages/kernel/src/new.ts"], 6)).toEqual([test("kernel")]);
   });
 });
+
+it("runs the tests of every package that has some", () => {
+  const cwd = path.join(import.meta.dirname, "..");
+  const silent = fs
+    .globSync("{apps,packages,extensions}/*/package.json", { cwd })
+    .filter((file) => {
+      const { scripts } = JSON.parse(fs.readFileSync(path.join(cwd, file), "utf8"));
+      return (
+        scripts?.test === undefined &&
+        fs.globSync(`${path.dirname(file)}/{src,test}/**/*.test.ts`, { cwd }).length > 0
+      );
+    });
+  expect(silent).toEqual([]);
+});

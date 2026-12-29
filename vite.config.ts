@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { ignoreInput, ignoreOutput } from "@voidzero-dev/vite-task-client";
 import { defineConfig } from "vite-plus";
 
-import { TEAR_FILES } from "./scripts/affected.ts";
+import { DESKTOP_FILES, TEAR_FILES } from "./scripts/affected.ts";
 import { GIT_ENV, SCRATCH, TEST_HOME_ENV, writeGitConfig } from "./scripts/git-isolation.ts";
 import { TEST_SETUP_FILES } from "./scripts/port-test-triggers.ts";
 
@@ -53,6 +53,14 @@ const PORT_ONLY = MANIFESTS.flatMap(({ dir, manifest }) =>
 );
 const PORT_TESTS = process.env.UNBLOCK_PORT_TESTS === "1";
 
+// An Unblock thread's shell names its live kernel, log and credential, which no test may reach.
+const OWN_ENV = new Set(["UNBLOCK_PORT_TESTS", "UNBLOCK_TEST_WORKERS", "UNBLOCK_CHROMIUM"]);
+if (process.env.VITEST) {
+  for (const name of Object.keys(process.env)) {
+    if (name.startsWith("UNBLOCK_") && !OWN_ENV.has(name)) delete process.env[name];
+  }
+}
+
 const positiveInt = (value: string | undefined) =>
   value !== undefined && /^[1-9]\d*$/.test(value) ? Number.parseInt(value, 10) : undefined;
 
@@ -72,7 +80,7 @@ export default defineConfig({
       },
     },
   ],
-  // It names its inputs because the runner doesn't see what Bun imports.
+  // These name their inputs, because the runner sees neither what Bun imports nor what Cargo skips.
   run: {
     tasks: {
       tear: {
@@ -85,6 +93,17 @@ export default defineConfig({
         ],
         cache: {
           input: TEAR_FILES.map((pattern) => ({ pattern, base: "workspace" as const })),
+          output: [],
+        },
+      },
+      "check:desktop": {
+        command: [
+          "cargo clippy --locked --all-targets -- -D warnings",
+          "cargo test --locked --all-targets",
+        ],
+        cwd: "apps/app",
+        cache: {
+          input: DESKTOP_FILES.map((pattern) => ({ pattern, base: "workspace" as const })),
           output: [],
         },
       },

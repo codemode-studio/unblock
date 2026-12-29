@@ -44,6 +44,8 @@ main() {
   [ $# -ge 2 ] || usage
   local kind=$1 told=
   shift
+  # A job that waited here for its own place would wait for itself.
+  [ -z "${UNBLOCK_HEAVY:-}" ] || exec "$@"
 
   command -v flock >/dev/null || {
     echo "scripts/heavy needs flock, from util-linux." >&2
@@ -80,7 +82,7 @@ main() {
 
   # The command must not inherit the locks: a kernel it leaves behind would hold them.
   local status=0
-  "$@" 6>&- 9>&- || status=$?
+  UNBLOCK_HEAVY=1 "$@" 6>&- 9>&- || status=$?
   exit "$status"
 }
 

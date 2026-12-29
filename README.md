@@ -48,7 +48,7 @@ tools on macOS.
 ```sh
 git clone https://github.com/codemode-studio/unblock.git && cd unblock
 vp i --frozen-lockfile
-vp run check    # format check, lint, typecheck, tests, then Clippy and tests for the Rust desktop app
+vp run check    # format check, lint, typecheck, then the tests your changes can break
 ```
 
 With Rust and a graphical desktop, `vp run desktop` opens the same home as

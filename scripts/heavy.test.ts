@@ -118,6 +118,12 @@ describe.skipIf(process.platform !== "linux")("the queue for heavy jobs", () => 
     process.kill(Number(fs.readFileSync(path.join(folder, "pid"), "utf8")));
   });
 
+  it("runs a job that queues again at once, in the place it already has", async () => {
+    const job = start("rust", `"${heavy}" rust echo running; read -r _`);
+    await job.running;
+    expect(await job.finish()).toBe(0);
+  });
+
   it("still exits as the command did when the script is edited during the job", async () => {
     const job = start("suite", "echo running; read -r _; exit 3");
     await job.running;
