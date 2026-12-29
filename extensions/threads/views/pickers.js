@@ -454,6 +454,7 @@ function choiceRow({ key, title, selected, onPress, leading, trailing, inline })
       radius: menuLayout.rowRadius,
       fill: selected ? "surface-hover" : undefined,
       hover: "surface-hover",
+      hoverTransition: 0.075,
     },
     [
       ...leading,
@@ -537,6 +538,7 @@ function railButton(key, child, selected, title) {
       radius: tabRadius(),
 
       hover: selected ? undefined : "surface-hover",
+      hoverTransition: 0.075,
     },
     [selection("model-rail", selected), child],
   );
@@ -735,6 +737,7 @@ function editPresetsRow() {
       align: "center",
       radius: menuLayout.rowRadius,
       hover: "surface-hover",
+      hoverTransition: 0.075,
     },
     [icon("rename", "text-weak", 14), label("Edit presets", "control")],
   );
@@ -754,6 +757,9 @@ function modelMenu(pick, providers, change, actions, dismiss = close, presetStor
   const entries = entriesOf(providers);
   const keys = modelKeys(providers);
   const presetProviders = presetStore?.providers ?? providers;
+  const offeredPresets = availablePresets.filter((chosen) =>
+    entryOf(presetProviders, chosen.provider, chosen.slug),
+  );
   const current =
     entryOf(presetProviders, pick.provider, pick.slug) ??
     entryOf(providers, pick.provider, pick.slug);
@@ -892,6 +898,7 @@ function modelMenu(pick, providers, change, actions, dismiss = close, presetStor
               align: "center",
               radius: menuLayout.rowRadius,
               hover: "surface-hover",
+              hoverTransition: 0.075,
             },
             [icon("preset", "text-weak", 14), label("Save current as preset", "control")],
           )
@@ -909,7 +916,7 @@ function modelMenu(pick, providers, change, actions, dismiss = close, presetStor
   const tallest = Math.max(
     resultsHeight,
     showPresets
-      ? availablePresets.length * rowPitch + (!editable ? 0 : presetStore?.live ? 72 : 40)
+      ? offeredPresets.length * rowPitch + (!editable ? 0 : presetStore?.live ? 72 : 40)
       : 0,
     ...providers.map((provider) => provider.models.length * rowPitch),
   );

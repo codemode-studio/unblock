@@ -2641,3 +2641,131 @@ fn provider_sign_in_resumes_per_provider_and_clears_on_space_switch() {
         "background active flow from Personal space must never leak into Work space"
     );
 }
+
+fn claude_and_codex() -> Value {
+    json!([
+        {"id":"claudeAgent","name":"Claude Code","driver":"claudeAgent","available":true,
+            "models":[{"slug":"old","name":"Old"},{"slug":"new","name":"New"}]},
+        {"id":"codex","name":"Codex","driver":"codex","available":true,
+            "models":[{"slug":"astra","name":"Astra"}]}
+    ])
+}
+
+fn answer_catalogs(rt: &mut Runtime<Window>, rx: &Receiver<Value>, project: &Value) {
+    for call in rx.try_iter().collect::<Vec<_>>() {
+        match call["params"]["id"].as_str() {
+            Some("threads.providers") => reply(rt, &call, claude_and_codex()),
+            Some("projects.list") => reply(rt, &call, json!({"projects":[project]})),
+            _ => {}
+        }
+    }
+    rt.frame(0.2);
+}
+
+#[test]
+fn a_new_thread_starts_on_the_model_last_picked_until_its_default_changes() {
+    let (mut rt, rx) = live_runtime();
+    connect_thread(&mut rt, &rx);
+    let project = |model: &str| {
+        json!({"id":"p","title":"Project","workspaceRoot":"/repo",
+            "defaultModelSelection":{"instanceId":"claudeAgent","model":model}})
+    };
+    let open = |rt: &mut Runtime<Window>, project: &Value| {
+        answer_catalogs(rt, &rx, project);
+        setup_click(rt, "t");
+        setup_click(rt, "new-thread");
+        answer_catalogs(rt, &rx, project);
+    };
+    let shown = |rt: &Runtime<Window>| element(rt, "model").label.clone();
+    let start = |rt: &mut Runtime<Window>, id: &str| {
+        rt.click("composer-new");
+        rt.paste("Go");
+        rx.try_iter().for_each(drop);
+        setup_click(rt, "send");
+        let create = rx
+            .try_iter()
+            .find(|call| call["params"]["id"] == "threads.create")
+            .expect("threads.create");
+        reply(rt, &create, json!({"threadId":id}));
+        create["params"]["input"]["modelSelection"]["model"].clone()
+    };
+
+    open(&mut rt, &project("old"));
+    assert_eq!(shown(&rt).as_deref(), Some("Model: Old"));
+    setup_click(&mut rt, "model");
+    answer_catalogs(&mut rt, &rx, &project("old"));
+    setup_click(&mut rt, "rail-claudeAgent");
+    setup_click(&mut rt, "model-new");
+    assert_eq!(start(&mut rt, "first"), "new");
+
+    open(&mut rt, &project("old"));
+    assert_eq!(
+        shown(&rt).as_deref(),
+        Some("Model: New"),
+        "the next new thread went back to the default model"
+    );
+    assert_eq!(start(&mut rt, "second"), "new");
+
+    open(&mut rt, &project("old"));
+    assert_eq!(shown(&rt).as_deref(), Some("Model: New"));
+
+    open(&mut rt, &project("astra"));
+    assert_ne!(
+        shown(&rt).as_deref(),
+        Some("Model: New"),
+        "a default chosen after the pick has to win"
+    );
+}
+
+#[test]
+fn a_running_threads_picker_leaves_no_room_for_presets_it_cannot_offer() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect_thread(&mut rt, &rx);
+    let calls = rx.try_iter().collect::<Vec<_>>();
+    let prefs = calls
+        .iter()
+        .find(|call| call["params"]["id"] == "settings.changes")
+        .and_then(|call| call["id"].as_str())
+        .unwrap()
+        .to_owned();
+    let mut presets = vec![json!({"id":"mine","instanceId":"claudeAgent","model":"new"})];
+    presets.extend(
+        (0..5).map(|n| json!({"id":format!("other-{n}"),"instanceId":"codex","model":"astra"})),
+    );
+    deliver(
+        &mut rt,
+        &prefs,
+        json!({"_tag":"Snapshot","settings":[{"id":"threads.modelPresets","value":presets}]}),
+    );
+    rt.update(|s, _| {
+        s.shell
+            .script
+            .call(
+                "sidebar",
+                [chunk(
+                    "1",
+                    json!({"kind":"row.updated","row":{
+                        "threadId":"t","projectId":"p","title":"Live","section":"active",
+                        "orderKey":"a","updatedAt":"2026-12-17T20:00:00.000Z",
+                        "providerInstanceId":"claudeAgent",
+                        "modelSelection":{"instanceId":"claudeAgent","model":"old"}
+                    }}),
+                )],
+            )
+            .unwrap()
+    });
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"runs":[{"id":"run","status":"running"}],"visibleTurnItems":[]}}),
+    );
+    let project = json!({"id":"p","title":"Project","workspaceRoot":"/repo"});
+    setup_click(&mut rt, "model");
+    answer_catalogs(&mut rt, &rx, &project);
+    setup_click(&mut rt, "rail-presets");
+    assert!(rt.find("mine").is_some() && rt.find("other-0").is_none());
+    let list = rect(&rt, "model-list-presets");
+    let last = rect(&rt, "presets-edit");
+    let gap = list[1] + list[3] - last[1] - last[3];
+    assert!(gap < 31., "{gap}px of empty rows under the last one");
+}

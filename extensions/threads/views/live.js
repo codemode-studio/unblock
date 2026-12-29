@@ -1951,7 +1951,7 @@ function receive(answer) {
       const source = submission.draftId;
       const choiceKey = submission.choiceKey;
       recoveries.delete(source);
-      if (choiceKey) draftChoices.delete(choiceKey);
+      if (choiceKey) keepLastPick(choiceKey, created.configured);
       created.threadId = threadId;
       submissions.delete(owner);
       submissions.set(threadId, submission);
@@ -2194,8 +2194,15 @@ function setDraftChoice(key, patch) {
   }
   const choice = {};
   if (modelSelection) choice.modelSelection = modelSelection;
+  if (modelSelection && typeof next.pickedOver === "string") choice.pickedOver = next.pickedOver;
   if (runtimeMode) choice.runtimeMode = runtimeMode;
   draftChoices.set(key, choice);
+}
+
+function keepLastPick(key, configured) {
+  const { modelSelection, pickedOver = configured } = draftChoices.get(key) ?? {};
+  draftChoices.delete(key);
+  setDraftChoice(key, { modelSelection, pickedOver });
 }
 
 function draftComposer(view, input) {
@@ -2213,6 +2220,7 @@ function draftComposer(view, input) {
   const shownProviders = visibleProviders(orderedProviders, input.hiddenModels);
   const currentPresets = resolvePresets(input);
   let activeFallback = null;
+  let activeConfigured;
   return timeline.draft(view, base, shownProviders, {
     loadError: input.projectError,
     refreshModels,
@@ -2241,10 +2249,13 @@ function draftComposer(view, input) {
       const saved = draftChoices.get(key);
       const inherited =
         selected.noProject || selected.id === source?.projectId ? source?.modelSelection : null;
-      const baseDefault = selected.defaultModelSelection ?? input.defaultModel ?? inherited;
+      const configured = selected.defaultModelSelection ?? input.defaultModel ?? null;
+      activeConfigured = JSON.stringify(configured);
+      const started = saved?.pickedOver !== undefined;
+      const lastPick = saved?.pickedOver === activeConfigured ? saved.modelSelection : null;
       const resolved = resolveNewThreadModelSelection({
-        defaultSelection: baseDefault,
-        explicitSelection: saved?.modelSelection ?? null,
+        defaultSelection: lastPick ?? configured ?? inherited,
+        explicitSelection: (!started && saved?.modelSelection) || null,
         fallbackSelection: input.fallbackModel ?? null,
         providers,
       });
@@ -2253,7 +2264,10 @@ function draftComposer(view, input) {
           ? {
               ...resolved.fallback,
               onUseDefault: () => {
-                setDraftChoice(key, { modelSelection: resolved.fallback.defaultSelection });
+                setDraftChoice(key, {
+                  modelSelection: resolved.fallback.defaultSelection,
+                  pickedOver: undefined,
+                });
                 draftFallbackDismissed = true;
               },
               onDismiss: () => {
@@ -2272,7 +2286,7 @@ function draftComposer(view, input) {
       setDraftChoice(activeChoiceKey, { runtimeMode: mode });
     },
     model(selection) {
-      setDraftChoice(activeChoiceKey, { modelSelection: selection });
+      setDraftChoice(activeChoiceKey, { modelSelection: selection, pickedOver: undefined });
     },
     machines: base.group ? undefined : placements(input),
     create(selected, worktree, text, { modelSelection, runtimeMode }, groupId, runsOn) {
@@ -2287,6 +2301,7 @@ function draftComposer(view, input) {
         runtimeMode,
         project: selected,
         choiceKey: draftChoiceKey(selected.id, base.group?.id),
+        configured: activeConfigured,
         input: {
           folder: selected.noProject ? null : selected.workspaceRoot,
           requestId: crypto.randomUUID(),
@@ -2807,6 +2822,7 @@ module.exports = {
     for (const [key, choice] of draftChoices) {
       const entry = { key };
       if (choice.modelSelection) entry.modelSelection = choice.modelSelection;
+      if (choice.pickedOver !== undefined) entry.pickedOver = choice.pickedOver;
       if (choice.runtimeMode) entry.runtimeMode = choice.runtimeMode;
       if (entry.modelSelection || entry.runtimeMode) choices.push(entry);
     }

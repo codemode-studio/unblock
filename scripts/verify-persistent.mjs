@@ -290,6 +290,12 @@ await verify(async (socket) => {
     assert.equal(defaultDrafts.pending.choices[0].modelSelection?.instanceId, "codex");
     assert.equal(defaultDrafts.pending.choices[0].modelSelection?.model, "gpt-6-luna");
 
+    const assertOnlyLastPick = () => {
+      const { choices } = JSON.parse(readFileSync(drafts, "utf8")).pending;
+      assert.equal(choices.length, 1);
+      assert.equal(choices[0].modelSelection.model, "gpt-6-luna");
+      assert.equal(choices[0].runtimeMode, undefined);
+    };
     await runApp(async (call) => {
       await wait(call, "composer-new", "Unsent persistent choice");
       await wait(call, "access", "Access: Accept edits");
@@ -310,13 +316,14 @@ await verify(async (socket) => {
       await tap(call, "new-thread");
       await wait(call, "composer-new");
       await wait(call, "access", "Access: Full access");
+      await wait(call, "model", "Model: GPT-6 Luna");
       await tap(call, other);
       await wait(call, "composer-" + other, "Uploads resume offline.");
     });
     assert.equal(JSON.parse(readFileSync(session, "utf8")).selection, other);
-    assert.deepEqual(JSON.parse(readFileSync(drafts, "utf8")).pending?.choices ?? [], []);
+    assertOnlyLastPick();
     passed(
-      "Persistent mode preserved explicit draft model/access across space switches and reopen, followed late No Project settings, and cleared choices on send",
+      "Persistent mode preserved explicit draft model/access across space switches and reopen, followed late No Project settings, and kept only the last model on send",
     );
 
     const direct = ["--kernel-socket", socket];
@@ -355,7 +362,7 @@ await verify(async (socket) => {
       await wait(call, "model", "Model: GPT-6 Luna");
     }, direct);
     assert.equal(JSON.parse(readFileSync(drafts, "utf8")).text["composer-" + selected], draft);
-    assert.deepEqual(JSON.parse(readFileSync(drafts, "utf8")).pending?.choices ?? [], []);
+    assertOnlyLastPick();
     passed(
       "Direct connections keep unsaved drafts and explicit choices in memory across space switches",
     );
