@@ -101,7 +101,7 @@ fn open_far(rt: &mut Runtime<Window>, rx: &Receiver<Value>) -> String {
         rt,
         &stream,
         json!({"item":{"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[{"item":{
-            "id":"a","type":"assistant_message","text":"Hello from the studio","messageId":"m"
+            "id":"a","type":"assistant_message","text":"Hello from the studio\n\n![Demo](/files/demo.mp4)","messageId":"m"
         }}]}}}),
     );
     stream
@@ -115,6 +115,10 @@ fn threads_of_a_linked_machine_are_listed_and_everything_they_ask_goes_there() {
     let stream = open_far(&mut rt, &rx);
     let stream = stream.as_str();
     assert!(shows(&rt, "Hello from the studio"));
+    assert!(
+        !element(&rt, "media-a-0").focusable,
+        "a file on studio can't be opened here"
+    );
 
     rt.click("composer-far");
     rt.paste("Go on");

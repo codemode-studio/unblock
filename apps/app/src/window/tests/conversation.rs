@@ -5445,6 +5445,34 @@ fn a_sent_file_opens_over_the_thread() {
     assert!(!element(&rt, "user-att-file-u-2").focusable);
 }
 
+#[test]
+fn a_reply_shows_its_videos_as_cards_from_the_first_word_to_the_last() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let clips = (1..=5).map(|n| format!("![Take {n}](/files/take-{n}.mp4)"));
+    let text = clips.collect::<Vec<_>>().join("\n\n");
+    for streaming in [true, false] {
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":[
+                {"item":{"id":"a","type":"assistant_message","messageId":"m","text":text,"streaming":streaming}}]}}),
+        );
+        rt.frame(0.3);
+        let broken: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.role == "image")
+            .map(|e| e.path)
+            .collect();
+        assert!(broken.is_empty(), "streaming {streaming}: {broken:?}");
+        assert!(rt.find("media-a-4").is_some());
+    }
+    rt.click("media-a-0");
+    rt.frame(0.3);
+    assert!(rt.find("file-preview").is_some());
+}
+
 const UPLOADED: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/fixtures/project-icons/monodrive.png"

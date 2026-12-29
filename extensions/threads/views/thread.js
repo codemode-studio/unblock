@@ -15,7 +15,6 @@ const {
   image,
   markdown,
   motion,
-  openFolder,
   mediaKind,
   openUrl,
   pickFiles,
@@ -441,6 +440,7 @@ function extractMarkdownPreviews(content) {
   const body = stripFencedCode(content);
   const found = [];
   const seen = new Set();
+  let surfaces = 0;
   for (const match of body.matchAll(/(!)?\[([^\]\n]*)\]\(([^()\n]+)\)/g)) {
     const isEmbed = !!match[1];
     const alt = (match[2] ?? "").trim();
@@ -449,11 +449,11 @@ function extractMarkdownPreviews(content) {
     const kind = previewKindForPath(rawDest);
     if (!kind) continue;
     if (kind === "html" && !isEmbed) continue;
-    if (mediaCards[kind] && !isEmbed) continue;
+    if (mediaCards[kind] ? !isEmbed : surfaces === 4) continue;
+    if (!mediaCards[kind]) surfaces++;
     seen.add(rawDest);
     const title = alt || rawDest.split("/").pop() || rawDest;
-    found.push({ kind, title, src: rawDest, markup: match[0] });
-    if (found.length >= 4) break;
+    found.push({ kind, title, src: rawDest, embed: isEmbed && match[0] });
   }
   return found;
 }
@@ -563,7 +563,7 @@ function renderMediaChip(preview, key, links) {
       border: "border-base",
       borderWidth: 0.5,
       radius: radius.panel,
-      hover: fullPath || isUrl ? "surface-hover" : undefined,
+      hover: shows || isUrl ? "surface-hover" : undefined,
     },
     [
       row(
@@ -584,11 +584,10 @@ function renderMediaChip(preview, key, links) {
           truncate: true,
         }),
       ]),
-      (fullPath && !shows) || isUrl ? icon("open-file", "icon-weak", 14) : null,
+      isUrl ? icon("open-file", "icon-weak", 14) : null,
     ],
   );
-  if (isUrl) return openUrl({ url: preview.src }, [card]);
-  return fullPath && !shows ? openFolder({ folder: fullPath }, [card]) : card;
+  return isUrl ? openUrl({ url: preview.src }, [card]) : card;
 }
 
 function hasToolDetail(item) {
@@ -1557,9 +1556,10 @@ function renderMarkdown(
   onSelect = undefined,
 ) {
   const activeHit = hit ?? (links?.hit?.item.id === id ? links.hit : null);
-  const embeds = streaming ? [] : extractMarkdownPreviews(content);
-  const text = embeds.reduce(
-    (rest, { kind, markup }) => (mediaCards[kind] ? rest.replace(markup, "") : rest),
+  const previews = extractMarkdownPreviews(content);
+  const embeds = streaming ? previews.filter(({ kind }) => mediaCards[kind]) : previews;
+  const text = previews.reduce(
+    (rest, { embed }) => (embed ? rest.replace(embed, "") : rest),
     content ?? "",
   );
   const mdNode = markdown({
