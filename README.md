@@ -154,16 +154,18 @@ Settings → Providers says so while it downloads, and what to do without intern
 
 ## Updates
 
-Settings → About shows the running version and the newest release on the update
-track, Stable or Nightly. Download fetches it beside the running one, and only
-unpacks it once GitHub's attestation proves this repository's release workflow
-built it on `main`. Restart to update closes the window, stops every space's
+Unblock looks for a release every hour on the update track, Stable or Nightly in
+Settings → About. It downloads one beside the running version, unless the
+connection is metered, and only unpacks it once GitHub's attestation proves this
+repository's release workflow built it on `main`. The button at the bottom of the
+sidebar then shows what changed and asks before it installs. It updates linked
+machines too, this one last. Installing closes the window, stops every space's
 kernel, copies their databases, and starts them in the new version. If one doesn't
 start, or a built-in that worked doesn't load, the version before comes back with
 its data and About says why.
 
 The same steps are `un run updater.check`, `updater.prepare` and
-`updater.restart`. An Unblock from a package manager is updated there.
+`updater.restart`, or `updater.update` for every machine. An Unblock from a package manager is updated there.
 
 To go back yourself, stop every kernel with `un stop` (add `--space <id>` for each
 other space). On a Mac, replace the app with the one in
@@ -217,10 +219,9 @@ Linux they add Unblock to the app launcher. Either way `unblock://` links, such 
 a pairing link from Share, open in it.
 Open it from the Dock, Launchpad or Spotlight instead of `vp run stable start`.
 
-The stable checkout updates as a download does, from release tags on origin:
-Download builds the release in `stable.a` or `stable.b` next to the checkout,
-which becomes a link to the one in use. `vp run stable check|prepare|switch` does
-the same from a terminal. Only a kernel started by `vp run stable start`, or by
+The stable checkout updates from release tags on origin. Download builds the
+release in `stable.a` or `stable.b` next to the checkout, which becomes a link to
+the one in use. `vp run stable check|prepare|switch` does the same from a terminal. Only a kernel started by `vp run stable start`, or by
 the stable window, can update itself. To pin a commit by hand, close the window and run
 `vp run stable stop && vp run stable pin <ref> && vp run stable start`.
 

@@ -1336,6 +1336,7 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
         .with("about.js", extension_view!("settings/views/about.js"))
         .with("settings.js", app_view!("shell/settings.js"))
         .with("palette.js", app_view!("shell/palette.js"))
+        .with("updates.js", app_view!("shell/updates.js"))
         .with("workspace-pages.js", app_view!("shell/workspace-pages.js"))
         .from_checkout(checkout.clone()),
         theme,
@@ -2903,6 +2904,35 @@ mod tests {
         follow_thread(rt, rx).0
     }
 
+    /// The keys of the updater's two streams, once the shell follows them.
+    fn follow_updates(rt: &mut Runtime<Window>, rx: &Receiver<Value>) -> (String, String) {
+        let preferences = rx
+            .try_iter()
+            .find(|v| v["params"]["id"] == "settings.changes")
+            .unwrap();
+        deliver(
+            rt,
+            preferences["id"].as_str().unwrap(),
+            json!({"_tag":"Snapshot","settings":[],"pages":[],"sections":[]}),
+        );
+        let watch = rx
+            .try_iter()
+            .find(|v| v["method"] == "extension.watch")
+            .unwrap();
+        receive(
+            rt,
+            Data::from_json(&json!({"id":watch["id"],"chunk":true,"result":[
+                {"_tag":"Snapshot","extensions":[{"id":"updater","state":"active"}]}
+            ]})),
+        );
+        let followed: Vec<Value> = rx.try_iter().collect();
+        let key = |id: &str| {
+            let call = followed.iter().find(|v| v["params"]["id"] == id).unwrap();
+            call["id"].as_str().unwrap().to_owned()
+        };
+        (key("updater.state"), key("updater.machines"))
+    }
+
     /// Selects thread `t` and answers the agents the composer follows, returning the thread's
     /// stream and the agents' stream.
     fn follow_thread(rt: &mut Runtime<Window>, rx: &Receiver<Value>) -> (String, String) {
@@ -3124,7 +3154,11 @@ mod tests {
         ] {
             assert!(rt.find(key).is_none(), "{key} leaked into the sidebar");
         }
-        connect(&mut rt, &rx);
+        connect_thread(&mut rt, &rx);
+        assert!(rt.find("update").is_none(), "nothing to update yet");
+        let update = json!({"phase":"idle","track":"stable","available":{"version":"0.2.0","tag":"v0.2.0","commit":"a24f01efa215"}});
+        let (updates, _) = follow_updates(&mut rt, &rx);
+        deliver(&mut rt, &updates, update.clone());
         for key in ["footer", "spaces", "usage", "update"] {
             assert!(rt.find(key).is_some(), "missing {key}");
         }
@@ -3140,7 +3174,9 @@ mod tests {
         assert!(rt.find("developer").is_none());
         {
             let (mut rt, rx) = test_kernel_runtime();
-            connect(&mut rt, &rx);
+            connect_thread(&mut rt, &rx);
+            let (updates, _) = follow_updates(&mut rt, &rx);
+            deliver(&mut rt, &updates, update);
             let [left, top, w, h] = rect(&rt, "update");
             assert_eq!(rect(&rt, "developer"), [left - w - 4., top, w, h]);
             assert!(!shows(&rt, "Test kernel"));

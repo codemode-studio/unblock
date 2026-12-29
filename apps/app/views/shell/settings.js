@@ -538,7 +538,6 @@ module.exports = function createView({
   subscribe,
   unsubscribe,
   updates,
-  quit,
   unwrap,
   close,
   selectMachine,
@@ -806,7 +805,6 @@ module.exports = function createView({
     projectsChanged: () => ctx.projectsChanged?.(),
     kernelStatus,
     updates,
-    quit,
     open,
     renderSections: renderPageSections,
     settingRow: (setting, options) =>

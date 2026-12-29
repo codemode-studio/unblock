@@ -749,7 +749,7 @@ function footerPopup(workspace, layout, setLayout, live, devtools) {
 }
 
 function footer(workspace, layout, setLayout, live, devtools) {
-  const { spaces, current, updateReady, updateTitle, update: runUpdate } = workspace;
+  const { spaces, current } = workspace;
   const selected = spaces.find((space) => (current == null ? space.current : space.id === current));
   const switcher = row(
     {
@@ -778,13 +778,15 @@ function footer(workspace, layout, setLayout, live, devtools) {
       row({ w: 12, h: 12, center: true }, [icon("up", "icon-weak", 12)]),
     ],
   );
-  const update = iconButton({
-    key: "update",
-    title: updateTitle ?? "Updates",
-    symbol: updateReady ? "reload" : "update",
-    color: updateReady ? "text-interactive" : undefined,
-    onPress: runUpdate,
-  });
+  const tools = devtools
+    ? developer.trigger(
+        footerMenu === "developer",
+        () => toggleFooter("developer"),
+        live?.testKernel,
+      )
+    : null;
+  const updates = live?.pages?.updates;
+  const capsule = updates?.capsule();
   return row(
     {
       key: "footer",
@@ -809,15 +811,7 @@ function footer(workspace, layout, setLayout, live, devtools) {
             }
           : undefined,
       }),
-      box({ grow: 1 }),
-      devtools
-        ? developer.trigger(
-            footerMenu === "developer",
-            () => toggleFooter("developer"),
-            live?.testKernel,
-          )
-        : null,
-      update,
+      ...(capsule ? [tools, capsule] : [box({ grow: 1 }), tools, ...(updates?.button() ?? [])]),
       footerPopup({ spaces, selected }, layout, setLayout, live, devtools),
     ],
   );

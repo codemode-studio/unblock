@@ -3,5 +3,5 @@
   "name": "Updater",
   "version": "0.1.0",
   "description": "Updates Unblock to the newest stable or nightly release.",
-  "capabilities": ["settings"]
+  "capabilities": ["settings", "links"]
 }

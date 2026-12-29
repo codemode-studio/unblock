@@ -1341,6 +1341,9 @@ importers:
 
   extensions/updater:
     dependencies:
+      '@unblock/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@unblock/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
@@ -1354,6 +1357,9 @@ importers:
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
+      vite-plus:
+        specifier: 'catalog:'
+        version: 1.9.0(@types/node@24.12.4)(@vitest/ui@5.1.2)(typescript@7.0.2)(yaml@2.9.0)
 
   extensions/workflows:
     dependencies:

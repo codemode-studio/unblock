@@ -64,21 +64,35 @@ const world = async () => {
     XDG_DATA_HOME: NodePath.join(person, "data"),
     UNBLOCK_HOME: home,
     UNBLOCK_INSTALL: root,
-    PATH: `${NodePath.join(REPO, "apps/cli/test/fixtures/fake-claude")}:${process.env.PATH}`,
+    PATH: [
+      NodePath.join(folder, "bin"),
+      NodePath.join(REPO, "apps/cli/test/fixtures/fake-claude"),
+      process.env.PATH,
+    ].join(":"),
   };
   NodeFS.mkdirSync(person, { recursive: true });
+  // On a metered connection, so a kernel here downloads nothing by itself.
+  NodeFS.mkdirSync(NodePath.join(folder, "bin"));
+  NodeFS.writeFileSync(NodePath.join(folder, "bin/busctl"), "#!/bin/sh\necho u 1\n", {
+    mode: 0o755,
+  });
   const published: Array<{
     tag_name: string;
     target_commitish: string;
     draft: boolean;
     assets: Array<{ name: string }>;
+    body?: string;
   }> = [];
-  const list = (version: string, more: { draft?: boolean; files?: ReadonlyArray<string> } = {}) =>
+  const list = (
+    version: string,
+    more: { draft?: boolean; files?: ReadonlyArray<string>; body?: string } = {},
+  ) =>
     published.push({
       tag_name: `v${version}`,
       target_commitish: "main",
       draft: more.draft ?? false,
       assets: (more.files ?? [`unblock-${version}-${TARGET}.tar.gz`]).map((name) => ({ name })),
+      ...(more.body && { body: more.body }),
     });
   const server = NodeHttp.createServer((request, response) => {
     const url = request.url ?? "";
@@ -90,9 +104,9 @@ const world = async () => {
         : response.end(JSON.stringify(answer));
     }
     const file = NodePath.join(files, url.replace(/^\/files\//, ""));
-    return NodeFS.existsSync(file)
-      ? NodeFS.createReadStream(file).pipe(response)
-      : response.writeHead(404).end();
+    if (!NodeFS.existsSync(file)) return response.writeHead(404).end();
+    response.setHeader("content-length", NodeFS.statSync(file).size);
+    return NodeFS.createReadStream(file).pipe(response);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -126,7 +140,15 @@ const world = async () => {
       );
     }
     NodeFS.mkdirSync(NodePath.join(tree, "scripts"));
-    for (const name of ["attested", "copies", "desktop", "installed", "release-tags", "switch"]) {
+    for (const name of [
+      "attested",
+      "copies",
+      "desktop",
+      "installed",
+      "release-notes",
+      "release-tags",
+      "switch",
+    ]) {
       NodeFS.copyFileSync(
         NodePath.join(REPO, "scripts", `${name}.ts`),
         NodePath.join(tree, "scripts", `${name}.ts`),
@@ -201,6 +223,7 @@ const world = async () => {
   };
 };
 
+const body = (text: string) => `**v0** · 1 change from 1 contributor\n\n- **Drafts.** ${text}`;
 const last = (out: string) => JSON.parse(out.split("\n").at(-1) ?? "") as Record<string, unknown>;
 
 describe.skipIf(process.platform !== "linux")("an installed Unblock", () => {
@@ -222,6 +245,7 @@ describe.skipIf(process.platform !== "linux")("an installed Unblock", () => {
         const prepared = await installed("prepare");
         expect(prepared.error).toBe("");
         expect(last(prepared.out)).toMatchObject({ available: { version: to }, prepared: true });
+        expect(prepared.out).toContain('{"step":"download","percent":100}');
         expect((await installed("switch")).error).toBe("");
         expect(JSON.parse(NodeFS.readFileSync(NodePath.join(root, "update.json"), "utf8"))).toEqual(
           {
@@ -330,6 +354,28 @@ describe.skipIf(process.platform !== "linux")("an installed Unblock", () => {
     list("0.3.0-nightly.4", { files: ["unblock-0.3.0-nightly.4-another-system.tar.gz"] });
     expect(await offered("stable")).toBeNull();
     expect(await offered("nightly")).toMatchObject({ version: "0.3.0-nightly.2" });
+  });
+
+  it("tells what each release after the running one changed, newest first", SLOW, async () => {
+    const { list, publish, install, installed } = await world();
+    await install(await publish("0.2.0"));
+    list("0.1.9", { body: body("Too old.") });
+    for (let nightly = 1; nightly <= 8; nightly++) {
+      list(`0.3.0-nightly.${nightly}`, nightly === 7 ? {} : { body: body(`Kept ${nightly}.`) });
+    }
+    list("0.3.0-nightly.9", { draft: true, body: body("Not out yet.") });
+    const { notes, olderReleases } = last((await installed("check", "--track", "nightly")).out) as {
+      notes: ReadonlyArray<{ version: string }>;
+      olderReleases: number;
+    };
+    expect(notes.map(({ version }) => version)).toEqual(
+      [8, 6, 5, 4, 3, 2].map((nightly) => `0.3.0-nightly.${nightly}`),
+    );
+    expect(notes[0]).toMatchObject({
+      stats: "1 change from 1 contributor",
+      items: [{ label: "Drafts", text: "Kept 8." }],
+    });
+    expect(olderReleases).toBe(1);
   });
 
   it(

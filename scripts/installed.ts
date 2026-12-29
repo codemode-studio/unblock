@@ -11,7 +11,17 @@ import type { Bundle } from "sigstore";
 import { attestedDigest, type Trust } from "./attested.ts";
 import { copiesOf } from "./copies.ts";
 import { addToLauncher, APP_ID, notify, openSwitchedWindow, registerApp } from "./desktop.ts";
-import { compare, format, newest, parse, releases, type Track } from "./release-tags.ts";
+import { type ReleaseNote, readNotes } from "./release-notes.ts";
+import {
+  compare,
+  format,
+  newest,
+  parse,
+  releases,
+  type Release as Tagged,
+  type Track,
+  type Version,
+} from "./release-tags.ts";
 import {
   type Failure,
   holding,
@@ -49,6 +59,7 @@ const COMMANDS = ["un", "unblock"].map((name) => path.join(BIN, name));
 const TARGET = `${process.platform}-${process.arch}`;
 const PROVENANCE = "provenance.sigstore.json";
 const ANSWERS_WITHIN = 30_000;
+const NOTES_MOST = 6;
 const THREAD_VARIABLES = [
   "UNBLOCK_THREAD_CREDENTIAL",
   "UNBLOCK_THREAD_SOCKET",
@@ -318,20 +329,29 @@ interface Published {
   readonly target_commitish: string;
   readonly draft: boolean;
   readonly assets: ReadonlyArray<{ readonly name: string }>;
+  readonly body?: string | null;
+  readonly published_at?: string | null;
+  readonly html_url?: string;
 }
 
 const fileOf = (version: string) => `unblock-${version}-${TARGET}${COPIES.ending}`;
+
+let everyRelease: Promise<ReadonlyArray<Published>> | undefined;
+const listed = (api: string) =>
+  (everyRelease ??= json(`${api}/releases?per_page=100`).then(
+    (answer) => (answer ?? []) as ReadonlyArray<Published>,
+  ));
 
 /**
  * The newest release on the track with a file for this system: one can go out without the macOS
  * app. Stable ones have an address of their own, past any number of nightlies.
  */
 const latest = async (track: Track, { api }: Release["updates"]) => {
-  const answer =
+  const all =
     track === "stable"
-      ? [await json(`${api}/releases/latest`)]
-      : await json(`${api}/releases?per_page=100`);
-  const published = (answer as ReadonlyArray<Published | undefined>).flatMap((release) =>
+      ? [(await json(`${api}/releases/latest`)) as Published | undefined]
+      : await listed(api);
+  const published = all.flatMap((release) =>
     release === undefined ||
     release.draft ||
     !release.assets.some(({ name }) => name === fileOf(release.tag_name.slice(1)))
@@ -339,6 +359,41 @@ const latest = async (track: Track, { api }: Release["updates"]) => {
       : [{ tag: release.tag_name, commit: release.target_commitish }],
   );
   return newest(releases(published), track);
+};
+
+/** What each release after `running` up to `target` says about itself, newest first. */
+const notesUpTo = async (
+  target: Tagged,
+  running: Version,
+  track: Track,
+  { api }: Release["updates"],
+) => {
+  const notes = (await listed(api).catch(() => []))
+    .flatMap((release) => {
+      const version = parse(release.tag_name);
+      return version === undefined ||
+        release.draft ||
+        (track === "stable" && version.nightly !== undefined) ||
+        compare(version, running) <= 0 ||
+        compare(version, target.version) > 0
+        ? []
+        : [{ ...release, version }];
+    })
+    .toSorted((a, b) => compare(b.version, a.version))
+    .map(({ version, body, published_at, html_url }): ReleaseNote => ({
+      version: format(version),
+      ...(published_at && { releasedAt: published_at }),
+      ...(html_url && { url: html_url }),
+      ...readNotes(body ?? ""),
+    }))
+    .filter(
+      ({ version, stats, items }, index) =>
+        (index === 0 && version === format(target.version)) || stats || items.length > 0,
+    );
+  return {
+    notes: notes.slice(0, NOTES_MOST),
+    olderReleases: Math.max(0, notes.length - NOTES_MOST),
+  };
 };
 
 const preparedVersion = (from: string) => {
@@ -373,12 +428,14 @@ const check = async (track: Track) => {
     track,
     current,
     available,
+    ...(target && available ? await notesUpTo(target, releaseOf(version), track, updates) : {}),
     prepared: available !== null && ready === available.version,
     ...(failed !== undefined && failed.version === available?.version ? { failed } : {}),
   };
 };
 
-const step = (name: string) => console.log(JSON.stringify({ step: name }));
+const step = (name: string, percent?: number) =>
+  console.log(JSON.stringify({ step: name, percent }));
 
 /** Saves `url` in `file` and answers its SHA-256, giving up when nothing arrives for a while. */
 const download = async (url: string, file: string) => {
@@ -391,7 +448,9 @@ const download = async (url: string, file: string) => {
       throw new Error(`${new URL(url).host} answered ${response.status}`);
     }
     const hash = crypto.createHash("sha256");
+    const size = Number(response.headers.get("content-length"));
     let bytes = 0;
+    let shown = 0;
     await pipeline(
       response.body,
       async function* (chunks: AsyncIterable<Uint8Array>) {
@@ -401,6 +460,8 @@ const download = async (url: string, file: string) => {
           bytes += chunk.length;
           if (bytes > ARCHIVE_MOST) throw new Error("it is larger than Unblock has ever been");
           hash.update(chunk);
+          const percent = size > 0 ? Math.min(100, Math.floor((bytes / size) * 100)) : 0;
+          if (percent > shown) step("download", (shown = percent));
           yield chunk;
         }
       },

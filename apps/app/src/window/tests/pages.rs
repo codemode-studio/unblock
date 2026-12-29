@@ -1002,7 +1002,14 @@ fn live_handoff_inspects_targets_moves_cancels_and_never_replays_on_disconnect()
 
 #[test]
 fn sidebar_icons_share_a_line_down_each_side() {
-    let (mut rt, _rx) = live_header();
+    let (mut rt, rx) = live_runtime();
+    connect_thread(&mut rt, &rx);
+    let (updates, _) = follow_updates(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &updates,
+        json!({"phase":"idle","track":"stable","available":{"version":"0.2.0","tag":"v0.2.0","commit":"a24f01efa215"}}),
+    );
     let center = |[x, _, w, _]: [f32; 4]| x + w / 2.;
     let row = rect(&rt, "Inbox");
     let (icon, title) = icon_and_title(&rt.elements(), &element(&rt, "Inbox"));

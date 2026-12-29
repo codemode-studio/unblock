@@ -54,6 +54,23 @@ jobs:
           decision=$(node scripts/release.ts "$TRACK" ${VERSION:+--version "$VERSION"} --push)
           echo "$decision"
           echo "tag=$(jq -r '.tag // empty' <<<"$decision")" >>"$GITHUB_OUTPUT"
+      # The app reads these for its update card. Publish has GitHub write them when this fails.
+      - name: Write the release notes
+        if: steps.tag.outputs.tag != ''
+        continue-on-error: true
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          mkdir notes
+          node scripts/generate-release-notes.ts "$TAG" >notes/notes.md
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.tag.outputs.tag != ''
+        continue-on-error: true
+        with:
+          name: release-notes
+          path: notes/notes.md
+          retention-days: 3
 
   # Nothing is public until a person sets the repository variable PUBLISH_DOWNLOADS to true.
   build:
@@ -207,6 +224,11 @@ jobs:
         id: attest
         with:
           subject-path: out/unblock-*
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        continue-on-error: true
+        with:
+          path: notes
+          name: release-notes
       # A draft until every file is on it, so nobody gets half a release.
       - name: Publish
         env:
@@ -217,7 +239,9 @@ jobs:
           case "$TAG" in *-nightly.*) nightly=true latest=false ;; *) nightly=false latest=true ;; esac
           cp "$BUNDLE" out/provenance.sigstore.json
           (cd out && sha256sum -- unblock-* >SHA256SUMS)
-          notes=
-          if ! compgen -G 'out/*.dmg' >/dev/null; then notes='This release has no macOS app.'; fi
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease="$nightly" --notes "$notes" --generate-notes out/*
+          mkdir -p notes
+          generate=()
+          if [ ! -s notes/notes.md ]; then : >notes/notes.md; generate=(--generate-notes); fi
+          if ! compgen -G 'out/*.dmg' >/dev/null; then printf '\nThis release has no macOS app.\n' >>notes/notes.md; fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease="$nightly" --notes-file notes/notes.md "${generate[@]}" out/*
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest="$latest"

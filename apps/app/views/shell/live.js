@@ -437,7 +437,8 @@ function receive(answer) {
       else if (reflow) reindex();
     }
     initialWorkspace();
-    if (pages.takeQuit()) return { ...(typeof result === "object" ? result : {}), quit: true };
+    if (pages.updates.takeQuit())
+      return { ...(typeof result === "object" ? result : {}), quit: true };
     return result;
   }
   if (groupingKey && frame.id === groupingKey) {
@@ -824,6 +825,7 @@ function toasts(draft, chrome, panel) {
   const items = [];
   const notice = pages.setupNotice();
   if (notice) items.push(notice);
+  items.push(...pages.updates.toasts());
   if (error) {
     items.push({
       key: "kernel-error",
@@ -1272,12 +1274,7 @@ module.exports = {
     const target = !projectsList && panel.sidebar && layout === "by-project" ? revealProject : null;
     if (target) revealProject = null;
     snapshot.activePanel = panel.active;
-    snapshot.spaces = {
-      ...pages.spaceManager.switcher(),
-      updateReady: pages.updateReady(),
-      updateTitle: pages.updateTitle(),
-      update: pages.update,
-    };
+    snapshot.spaces = pages.spaceManager.switcher();
     snapshot.live = {
       testKernel: chrome.testKernel,
       projects,

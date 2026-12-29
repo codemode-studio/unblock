@@ -1956,6 +1956,7 @@ fn the_update_button_downloads_and_restarts_in_place() {
     rt.frame(0.3);
     let updater_call = |rx: &Receiver<Value>| {
         rx.try_iter()
+            .filter(|v| v["method"] != "stream.subscribe")
             .find(|v| v["params"]["id"].as_str().is_some_and(|id| id.starts_with("updater.")))
             .unwrap()
     };
@@ -1975,28 +1976,115 @@ fn the_update_button_downloads_and_restarts_in_place() {
     state["step"] = json!("build");
     reply(&mut rt, &prepare, state.clone());
     deliver(&mut rt, &updates, state.clone());
-    assert_eq!(element(&rt, "update").label.as_deref(), Some("Downloading version 0.2.0-nightly.1…"));
+    assert_eq!(element(&rt, "update").label.as_deref(), Some("Downloading update"));
     rt.click("update");
     rt.frame(0.2);
     assert!(rx.try_iter().all(|v| v["params"]["id"].as_str().is_none_or(|id| !id.starts_with("updater."))));
     state["phase"] = json!("ready");
     state.as_object_mut().unwrap().remove("step");
+    state["notes"] = json!([
+        {"version":"0.2.0-nightly.1","stats":"76 changes from 24 contributors",
+         "url":"https://github.com/codemode-studio/unblock/releases/tag/v0.2.0-nightly.1",
+         "items":[{"label":"Faster threads","text":"Long threads open at once."}],
+         "footer":"Plus 67 more bug fixes and performance improvements."},
+        {"version":"0.2.0-nightly.0","items":[{"text":"Side chats keep their drafts."}]}
+    ]);
     deliver(&mut rt, &updates, state.clone());
     assert_eq!(element(&rt, "update").label.as_deref(), Some("Restart to update"));
     assert_eq!(rt.take_shell_request(), None);
+    let [x, y, w, h] = rect(&rt, "update");
+    rt.pointer_move(x + w / 2., y + h / 2.);
+    rt.frame(0.6);
+    assert!(shows(&rt, "Update ready to install"));
+    assert!(shows(&rt, "76 changes from 24 contributors"));
+    assert!(shows(&rt, "0.2.0-nightly.0"), "the card goes on to the releases before it");
     rt.click("update");
+    rt.frame(0.3);
+    assert!(rt.find("update-notes").is_none(), "the card gives way to the dialog");
+    assert!(shows(&rt, "Install update 0.2.0-nightly.1 and restart Unblock?"));
+    assert!(shows(&rt, "Plus 67 more bug fixes and performance improvements."));
+    let check = updater_call(&rx);
+    assert_eq!(check["params"]["id"], "updater.checkMachines");
+    rt.click("update-confirm");
     rt.frame(0.2);
     let restart = updater_call(&rx);
-    assert_eq!(
-        restart["params"],
-        json!({"id":"updater.restart","input":{"window":true}})
-    );
+    assert_eq!(restart["params"], json!({"id":"updater.restart","input":{}}));
     state["phase"] = json!("restarting");
-    reply(&mut rt, &restart, state);
+    deliver(&mut rt, &updates, state.clone());
+    assert_eq!(rt.take_shell_request(), None);
+    state["window"] = json!(true);
+    deliver(&mut rt, &updates, state);
     assert_eq!(
         rt.take_shell_request(),
         Some(rune::Shell::Quit),
         "the window closes for the restart, which opens the new version's"
+    );
+}
+
+fn now_ms() -> u64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    since.unwrap().as_millis() as u64
+}
+
+#[test]
+fn updating_every_machine_counts_down_in_the_footer() {
+    let (mut rt, rx) = live_runtime();
+    connect_thread(&mut rt, &rx);
+    let (updates, machines) = follow_updates(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &updates,
+        json!({
+            "phase":"ready","track":"stable","notes":[],
+            "current":{"version":"0.1.0","commit":"7d0842275e05b5e3"},
+            "available":{"version":"0.2.0","tag":"v0.2.0","commit":"a24f01efa215"}
+        }),
+    );
+    let mut every = json!({
+        "checking":true,"here":"desk-linux",
+        "machines":[
+            {"name":"studio","label":"Studio Mac","version":"0.2.0"},
+            {"name":"box","label":"Build box","skipped":"Set up over SSH."}
+        ]
+    });
+    deliver(&mut rt, &machines, every.clone());
+    assert_eq!(element(&rt, "update").label.as_deref(), Some("Update 2 machines"));
+    rt.click("update");
+    rt.frame(0.3);
+    assert!(shows(&rt, "Update 2 machines?"));
+    assert!(shows(&rt, "desk-linux") && shows(&rt, "Studio Mac") && shows(&rt, "restarts last"));
+    assert!(!shows(&rt, "Set up over SSH."));
+    rt.click("update-skipped");
+    rt.frame(0.2);
+    assert!(shows(&rt, "Set up over SSH."));
+    let _ = rx.try_iter().count();
+    rt.click("update-confirm");
+    rt.frame(0.3);
+    let update = next_page_rpc(&rx, "updater.update");
+    assert_eq!(update["params"]["input"], json!({}));
+    reply(&mut rt, &update, json!({}));
+    every["run"] = json!({"active":true,"version":"0.2.0","machines":[
+        {"name":"studio","label":"Studio Mac","status":"downloading","startedAt":now_ms(),"percent":40}
+    ]});
+    deliver(&mut rt, &machines, every.clone());
+    assert!(shows(&rt, "0 of 1 updated"));
+    rt.click("update-details");
+    rt.frame(0.3);
+    assert!(shows(&rt, "downloading 40%") && shows(&rt, "This app"));
+    every["run"]["machines"][0]["status"] = json!("done");
+    every["run"]["restartAt"] = json!(now_ms() + 60_000);
+    deliver(&mut rt, &machines, every.clone());
+    assert!(rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| t.starts_with("Restart in "))));
+    rt.click("update-action");
+    rt.frame(0.2);
+    let _ = next_page_rpc(&rx, "updater.dismiss");
+    every.as_object_mut().unwrap().remove("run");
+    every["machines"] = json!([]);
+    deliver(&mut rt, &machines, every);
+    assert_eq!(
+        element(&rt, "update").label.as_deref(),
+        Some("Restart to update"),
+        "Later keeps the update ready"
     );
 }
 
@@ -2044,7 +2132,10 @@ fn about_says_why_an_update_cannot_be_installed() {
         &updates,
         json!({"phase":"unsupported","track":"stable","reason":"This kernel didn’t start from the stable checkout."}),
     );
-    rt.click("update");
+    assert!(rt.find("update").is_none(), "nothing here can be updated");
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    rt.click("settings-nav-about");
     rt.frame(0.2);
     let reason = rt
         .elements()

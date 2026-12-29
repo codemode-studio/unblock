@@ -64,6 +64,7 @@ function updateRow(update, pending, error, run) {
     command = null;
   } else if (update.phase === "preparing") {
     detail = steps[update.step] ?? "Preparing version " + next + "…";
+    if (update.percent != null) detail += " " + update.percent + "%";
     title = "Downloading…";
     command = null;
   } else if (update.phase === "ready") {
@@ -153,10 +154,7 @@ module.exports = function about(host) {
   }
   function run(command) {
     updateError = null;
-    pending = {
-      key: host.invokeLocal(command, command === "updater.restart" ? { window: true } : {}),
-      command,
-    };
+    pending = host.invokeLocal(command, {});
   }
   return {
     "settings.about": {
@@ -170,12 +168,10 @@ module.exports = function about(host) {
         if (connected && !request && !info) request = host.kernelStatus();
       },
       receive(frame) {
-        if (pending && frame.id === pending.key) {
-          const { command } = pending;
+        if (pending && frame.id === pending) {
           pending = null;
-          if (frame.error || !frame.result) {
+          if (frame.error || !frame.result)
             updateError = rpc.reason(frame.error, "Couldn’t reach the updater. Try again.");
-          } else if (command === "updater.restart") host.quit();
           return true;
         }
         if (!request || frame.id !== request) return false;

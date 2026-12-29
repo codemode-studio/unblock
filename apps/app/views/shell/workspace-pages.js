@@ -403,7 +403,7 @@ function extensionChanges(events) {
     inbox.follow = false;
   }
   if (!hadBots && enabled("bots")) fetchBots();
-  followUpdates();
+  updates.follow();
   followInboxUnread();
   followInboxAll();
   waiting.follow();
@@ -458,32 +458,17 @@ function unsubscribe(requestId, space) {
   request("@effect/rpc/Interrupt", { requestId }, space);
 }
 
-const updates = { key: null, state: null, quit: false, pending: null };
-
-function updateStep() {
-  const { phase, available } = updates.state ?? {};
-  if (updates.pending || !phase) return null;
-  if (phase === "ready") return { command: "updater.restart", title: "Restart to update" };
-  if (phase === "idle" && available?.version)
-    return { command: "updater.prepare", title: "Download version " + available.version };
-  if (phase === "idle") return { command: "updater.check", title: "Check for updates" };
-  return null;
-}
-
-function runUpdate({ command }) {
-  updates.pending = {
-    command,
-    key: invoke(command, command === "updater.restart" ? { window: true } : {}),
-  };
-}
-
-function updateTitle() {
-  const { phase, available } = updates.state ?? {};
-  if (phase === "checking") return "Checking for updates…";
-  if (phase === "preparing") return "Downloading version " + available?.version + "…";
-  if (phase === "restarting") return "Restarting…";
-  return updateStep()?.title ?? "Updates";
-}
+const updates = require("./updates")({
+  subscribe,
+  unsubscribe,
+  invoke,
+  active: () => extensionStates.get("updater") === "active",
+  openAbout: () => openSettings("about"),
+  confirm() {
+    if (currentDialog === "settings") clearSettingsScope();
+    currentDialog = "update";
+  },
+});
 
 function openSettings(group, machine) {
   open("settings");
@@ -565,22 +550,6 @@ function followInboxAll() {
     inbox.allStream = null;
     inbox.allStreamSynced = false;
   }
-}
-
-function followUpdates() {
-  const loaded = extensionStates.get("updater") === "active";
-  if (loaded && !updates.key) updates.key = subscribe("updater.state", {});
-  if (!loaded && updates.key) {
-    unsubscribe(updates.key);
-    updates.key = updates.state = null;
-  }
-}
-
-function updatesFrame(frame) {
-  if (frame.chunk && Array.isArray(frame.result)) {
-    updates.state = frame.result.at(-1)?.item ?? updates.state;
-  } else if (frame.done || frame.error) updates.key = null;
-  return true;
 }
 
 function request(method, params, space, machine) {
@@ -705,13 +674,16 @@ function settingsAction(id, title, symbol, group, extension = "settings") {
 }
 
 function pageActions() {
-  const update = updateStep();
+  const update = updates.step();
   return [
     update && {
       id: "update",
       title: update.title,
       symbol: "update",
-      run: () => runUpdate(update),
+      run() {
+        close();
+        update.run();
+      },
     },
     ctx.connected && {
       id: "add-project",
@@ -2017,14 +1989,7 @@ function receive(frame) {
     }
     return true;
   }
-  if (updates.key && frame.id === updates.key) return updatesFrame(frame);
-  if (updates.pending && frame.id === updates.pending.key) {
-    const { command } = updates.pending;
-    updates.pending = null;
-    if (frame.error) openSettings("about");
-    else if (command === "updater.restart") updates.quit = true;
-    return true;
-  }
+  if (updates.receive(frame)) return true;
   if (paletteView.receive(frame)) return true;
   if (extensionViews.heard(frame)) return { sameStructure: true };
   if (extensionViews.receive(frame)) return pageChanged(currentPage);
@@ -2639,7 +2604,7 @@ function disconnect() {
   themeStream = followedTheme = iconsKey = viewsKey = null;
   extensionWatch = null;
   ctx.extensionStates = null;
-  updates.key = updates.state = null;
+  updates.disconnect();
   setupCheck = null;
   if (setupSave) setupFailure();
   setupSave = null;
@@ -3273,10 +3238,7 @@ const settingsView = createSettingsView({
   },
   subscribe: (id, input) => subscribe(id, input, settings.scope?.stream),
   unsubscribe: (id) => unsubscribe(id, settings.scope?.stream),
-  updates: () => updates.state,
-  quit: () => {
-    updates.quit = true;
-  },
+  updates: updates.state,
   unwrap: (frame, target) => settingResult(frame, target),
   selectMachine,
   selectSettingsSpace,
@@ -3485,6 +3447,8 @@ function render(chrome, select, thread) {
 function dialog(chrome) {
   if (pages.has(currentDialog)) return pages.get(currentDialog).render(chrome);
   if (currentDialog === "palette") return paletteView.render(chrome);
+  if (currentDialog === "update")
+    return updates.dialog(chrome, { threads: [...ctx.threads.values()], close });
   if (currentDialog === "settings") return settingsView.render(chrome);
   if (currentDialog === "handoff") return renderHandoff(chrome, activeThread);
   return null;
@@ -3614,18 +3578,7 @@ module.exports = {
       : 0,
   readUsage,
   usageMenu,
-  updateReady: () => ["ready", "restarting"].includes(updates.state?.phase),
-  updateTitle,
-  update() {
-    const step = updateStep();
-    if (step) runUpdate(step);
-    else if (updates.state?.phase === "unsupported" || !updates.state) openSettings("about");
-  },
-  takeQuit() {
-    const quit = updates.quit;
-    updates.quit = false;
-    return quit;
-  },
+  updates,
   chooseBot,
   newBot,
   botInspector,
