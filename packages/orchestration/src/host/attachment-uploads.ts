@@ -112,17 +112,20 @@ export class AttachmentUploads extends Context.Service<
       { readonly attachment: ChatAttachment; readonly path: string },
       UploadRefused
     >;
-    /**
-     * Sends to the thread with the owner's finished uploads, each claimed as the thread's own
-     * attachment; a copy the orchestrator did not take is removed again.
-     */
-    readonly send: (
+    /** The owner's uploads by id, refused unless every one has finished. */
+    readonly finished: (
       owner: string,
       attachmentIds: ReadonlyArray<string>,
+    ) => Effect.Effect<ReadonlyArray<ChatAttachment>, UploadRefused>;
+    /**
+     * Sends to the thread with finished uploads, each claimed as the thread's own attachment; a
+     * copy the orchestrator did not take is removed again.
+     */
+    readonly send: (
+      attachments: ReadonlyArray<ChatAttachment>,
       input: ThreadManagement.ThreadManagementSendInput,
     ) => Effect.Effect<
       ThreadManagement.ThreadManagementSendResult,
-      | UploadRefused
       | AttachmentClaims.AttachmentClaimError
       | Orchestrator.OrchestratorV2Error
       | ThreadManagement.ThreadManagementError
@@ -291,10 +294,10 @@ export const make = Effect.gen(function* () {
       return kept;
     });
 
-  const dropSent = (attachmentIds: ReadonlyArray<string>) =>
+  const dropSent = (attachments: ReadonlyArray<ChatAttachment>) =>
     Effect.forEach(
-      attachmentIds,
-      (attachmentId) => {
+      attachments,
+      ({ id: attachmentId }) => {
         const upload = uploads.get(attachmentId);
         forget(attachmentId);
         return upload === undefined
@@ -306,19 +309,21 @@ export const make = Effect.gen(function* () {
       { discard: true },
     );
 
-  const send: AttachmentUploads["Service"]["send"] = (owner, attachmentIds, input) =>
-    Effect.gen(function* () {
-      const attachments = yield* Effect.forEach(attachmentIds, (attachmentId) =>
-        Effect.flatMap(owned(owner, attachmentId), (upload) =>
-          upload.finished
-            ? Effect.succeed(upload.attachment)
-            : Effect.fail(
-                refused(
-                  `${upload.attachment.name} has not finished uploading. Call threads.attachmentFinish first.`,
-                ),
+  const finished: AttachmentUploads["Service"]["finished"] = (owner, attachmentIds) =>
+    Effect.forEach(attachmentIds, (attachmentId) =>
+      Effect.flatMap(owned(owner, attachmentId), (upload) =>
+        upload.finished
+          ? Effect.succeed(upload.attachment)
+          : Effect.fail(
+              refused(
+                `${upload.attachment.name} has not finished uploading. Call threads.attachmentFinish first.`,
               ),
-        ),
-      );
+            ),
+      ),
+    );
+
+  const send: AttachmentUploads["Service"]["send"] = (attachments, input) =>
+    Effect.gen(function* () {
       const claimed = yield* AttachmentClaims.claimPendingAttachments({
         threadId: input.threadId,
         attachments,
@@ -340,7 +345,7 @@ export const make = Effect.gen(function* () {
             }),
           );
           return release(claimed.claimedPaths.filter((path) => !kept.has(path))).pipe(
-            Effect.andThen(dropSent(attachmentIds)),
+            Effect.andThen(dropSent(attachments)),
           );
         }),
         Effect.tapError((error) =>
@@ -349,7 +354,7 @@ export const make = Effect.gen(function* () {
       );
     });
 
-  return AttachmentUploads.of({ begin, chunk, finish, send });
+  return AttachmentUploads.of({ begin, chunk, finish, finished, send });
 });
 
 export const layer = Layer.effect(AttachmentUploads, make);

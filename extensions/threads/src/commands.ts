@@ -73,6 +73,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { initializeGT } from "gt-i18n";
 
 import { ownerOf } from "./attachments.ts";
 import * as Fence from "./fence.ts";
@@ -812,6 +813,9 @@ export const register = Effect.fnUntraced(function* (
   const workspaces = yield* ThreadWorkspaces.ThreadWorkspaces;
   const diffs = yield* CheckpointDiffQuery.CheckpointDiffQuery;
   const uploads = yield* AttachmentUploads.AttachmentUploads;
+  const titleLabels = yield* Effect.cached(
+    Effect.promise(() => initializeGT({ defaultLocale: "en" })),
+  );
   const turnCheckpoints = (threadId: ThreadId, readyOnly = true) =>
     threads.getThreadSnapshotWindow(threadId, { rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT }).pipe(
       Effect.mapError(failure),
@@ -1347,6 +1351,12 @@ export const register = Effect.fnUntraced(function* (
           `The messageId ${input.messageId} was already used for another message in thread ${threadId}. Send this one with a new messageId.`,
         );
       }
+      const attachments = resent
+        ? []
+        : yield* uploads
+            .finished(ownerOf(caller), input.attachments ?? [])
+            .pipe(Effect.mapError(failure));
+      yield* titleLabels;
       const sending = {
         projectId: thread.projectId,
         commandId,
@@ -1355,7 +1365,7 @@ export const register = Effect.fnUntraced(function* (
         ...(caller.thread === undefined ? {} : { senderThreadId: ThreadId.make(caller.thread) }),
         text: input.text,
         attachments: [],
-        titleSeed: deriveThreadTitleSeed({ text: input.text, attachments: [] }),
+        titleSeed: deriveThreadTitleSeed({ text: input.text, attachments }),
         ...(input.instructions === undefined
           ? {}
           : { context: instructionsContext(input.instructions) }),
@@ -1365,9 +1375,9 @@ export const register = Effect.fnUntraced(function* (
         ...provenance(caller),
       };
       const sent = yield* (
-        resent || input.attachments === undefined || input.attachments.length === 0
+        attachments.length === 0
           ? threads.sendToThread(sending)
-          : uploads.send(ownerOf(caller), input.attachments, sending)
+          : uploads.send(attachments, sending)
       ).pipe(
         Effect.mapError((cause) =>
           cause instanceof ThreadManagementService.ThreadManagementThreadNotFoundError

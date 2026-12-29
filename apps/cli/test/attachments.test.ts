@@ -96,6 +96,27 @@ const createThread = (name: string) =>
     });
   });
 
+/** Sends one file with no text to a new thread, and says its title and what the agent got. */
+const sendAlone = (folder: string, name: string, mimeType: string) =>
+  Effect.gen(function* (): Effect.fn.Return<unknown, unknown, Client> {
+    const { threadId } = yield* createThread(folder);
+    const { attachment } = yield* upload(name, mimeType, Buffer.from(name));
+    yield* invoke("threads.send", { threadId, text: "", attachments: [attachment.id] });
+    const { turn, attachments } = yield* invoke<{
+      turn: number;
+      attachments: ReadonlyArray<{ name: string }>;
+    }>("scripted.next-turn", { threadId });
+    const { projection } = yield* invoke<{ projection: { thread: { title: string } } }>(
+      "threads.get",
+      { threadId },
+    );
+    yield* invoke("scripted.complete", { turn });
+    return {
+      title: projection.thread.title,
+      received: attachments.map((received) => received.name),
+    };
+  });
+
 describe("attachments on threads.send", () => {
   it(
     "uploads an image and a file in chunks, hands both to the agent, and removes them with the thread",
@@ -274,6 +295,19 @@ describe("attachments on threads.send", () => {
       ]);
     },
   );
+
+  it("starts a thread with only files and names it after them", SLOW, async () => {
+    await kernel.run(invoke("scripted.hold-titles", { held: true }));
+    expect(await kernel.run(sendAlone("image-alone", "screen.png", "image/png"))).toEqual({
+      title: "Attached image",
+      received: ["screen.png"],
+    });
+    expect(await kernel.run(sendAlone("file-alone", "recording.mp4", "video/mp4"))).toEqual({
+      title: "File: recording.mp4",
+      received: ["recording.mp4"],
+    });
+    await kernel.run(invoke("scripted.hold-titles", { held: false }));
+  });
 
   it("stops counting uploads against the sender once they are sent", SLOW, async () => {
     const result = await kernel.run(

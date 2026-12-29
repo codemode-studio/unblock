@@ -1322,6 +1322,9 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1
+      gt-i18n:
+        specifier: 'catalog:'
+        version: 12.0.0-samsara.21(typescript@7.0.2)
     devDependencies:
       '@anomaly/tear':
         specifier: 'catalog:'

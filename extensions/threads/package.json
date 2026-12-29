@@ -19,7 +19,8 @@
     "@unblock/orchestration-shared": "workspace:*",
     "@unblock/provider-core": "workspace:*",
     "@unblock/sdk": "workspace:*",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "gt-i18n": "catalog:"
   },
   "devDependencies": {
     "@anomaly/tear": "catalog:",

@@ -194,6 +194,27 @@ fn work_opens_to_its_step_and_every_queued_message() {
 }
 
 #[test]
+fn a_queued_message_with_only_files_is_listed_by_their_names() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let mut thread = queued_thread(false, 1);
+    thread["projection"]["runs"][0]["status"] = json!("running");
+    let messages = thread["projection"]["messages"].as_array_mut().unwrap();
+    let queued = messages.last_mut().unwrap();
+    queued["text"] = json!("");
+    queued["attachments"] = json!([
+        {"type":"image","id":"t-1-png","name":"screen.png","mimeType":"image/png","sizeBytes":9},
+        {"type":"file","id":"t-2-mp4","name":"recording.mp4","mimeType":"video/mp4","sizeBytes":9}
+    ]);
+    deliver(&mut rt, &stream, thread);
+    rt.frame(0.3);
+    rt.click("island-toggle");
+    rt.frame(0.3);
+    assert!(rt.find("queue-item-r2").is_some());
+    assert!(shows(&rt, "screen.png, recording.mp4"));
+}
+
+#[test]
 fn a_queued_row_over_the_conversation_shows_its_actions_wherever_the_pointer_is() {
     let (mut rt, rx) = live_runtime();
     let stream = connect(&mut rt, &rx);

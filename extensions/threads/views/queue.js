@@ -104,7 +104,8 @@ function derive({
   const entries = ordered.map(({ run, message, lane }) => {
     const automatic = lane !== "message";
     const guest = message?.context?.guest !== undefined;
-    const text = message?.context?.guest?.text ?? message?.text ?? "Queued message";
+    const text = message?.context?.guest?.text ?? message?.text ?? "";
+    const files = message?.attachments?.map(({ name }) => name).join(", ");
     const startsOwnTurn = run.freshContext === true || run.outputSchema !== undefined;
     const reorderIndex = automatic ? -1 : reorderable.findIndex((entry) => entry.run.id === run.id);
     const moveUpBeforeRunId = reorderIndex > 0 ? reorderable[reorderIndex - 1].run.id : undefined;
@@ -116,6 +117,7 @@ function derive({
       runId: run.id,
       run,
       text,
+      title: firstLine(text) || files || "Queued message",
       automatic,
       editable: !automatic && !guest,
       canSteer: canSteerAny && !automatic && !startsOwnTurn,
@@ -195,7 +197,7 @@ function render({ threadId, state, running, busy, unavailable, actions }) {
         ...visible.map((entry) =>
           dock.queued({
             key: "queue-item-" + entry.runId,
-            text: firstLine(entry.text),
+            text: entry.title,
             muted: entry.automatic,
             tag: entry.automatic ? "Auto" : null,
             actions: [
