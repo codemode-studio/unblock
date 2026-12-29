@@ -1,4 +1,15 @@
-const { col, elapsed, icon, label, radius, row, swap, wrapAnywhere } = require("./view");
+const {
+  col,
+  elapsed,
+  icon,
+  iconButton,
+  label,
+  radius,
+  row,
+  stopMark,
+  swap,
+  wrapAnywhere,
+} = require("./view");
 const dock = require("./dock");
 const rpc = require("./rpc");
 
@@ -13,6 +24,7 @@ const LIVE = new Set(["pending", "running", "waiting"]);
 const STOPPED = new Set(["interrupted", "cancelled"]);
 const STOPPING_MOST_MS = 10_000;
 const commandMost = 160;
+const stopInset = 2;
 
 const holds = (task) => !!task.awaited || (task.kind !== "command" && task.kind !== "monitor");
 
@@ -183,7 +195,7 @@ module.exports = function background({ call, interrupt, failed, openThread }) {
           w: "full",
           h: 30,
           pl: 8,
-          pr: 2,
+          pr: stopInset,
           gap: 8,
           align: "center",
           shrink: false,
@@ -198,11 +210,15 @@ module.exports = function background({ call, interrupt, failed, openThread }) {
           alone
             ? null
             : row({ shrink: false, ...(open || busy ? {} : { revealOnHover: true }) }, [
-                dock.action({
+                iconButton({
                   key: key + "-stop",
                   title: busy ? "Stopping" : "Stop",
-                  disabled: busy,
-                  onPress: () => stop(threadId, id),
+                  ...(busy
+                    ? { symbol: "spinner", spinning: true }
+                    : { drawn: stopMark("icon-base") }),
+                  size: 26,
+                  corner: Math.max(0, radius.lg - stopInset),
+                  onPress: busy ? undefined : () => stop(threadId, id),
                 }),
               ]),
         ],
@@ -277,7 +293,7 @@ module.exports = function background({ call, interrupt, failed, openThread }) {
         ],
         children: [
           col(
-            { key: "background-list", w: "full", gap: 2, mx: -6, shrink: false },
+            { key: "background-list", gap: 2, mx: -6, shrink: false },
             tasks.map((task) =>
               taskRow(threadId, task, {
                 alone,

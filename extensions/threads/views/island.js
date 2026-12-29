@@ -193,9 +193,7 @@ function island({ threadId, states, request, opened, reopens = 0, queued = 0, li
       card(
         asks ? askW : listW,
         [
-          others.length
-            ? col({ w: "full", gap: 2, mx: -4 }, others.toReversed().map(dock.item))
-            : null,
+          others.length ? col({ gap: 2, mx: -4 }, others.toReversed().map(dock.item)) : null,
           ...own,
         ].filter(Boolean),
         asks ? top.footer : null,

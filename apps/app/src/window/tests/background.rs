@@ -136,6 +136,16 @@ fn stop_ends_one_task_or_all_of_them() {
     let (mut rt, rx, stream) = left_running(three());
     rt.click("island-toggle");
     rt.frame(0.5);
+    rt.frame(0.5);
+    let (card, listed) = (rect(&rt, "island"), rect(&rt, "background-server-row"));
+    let (left, right) = (
+        listed[0] - card[0],
+        card[0] + card[2] - listed[0] - listed[2],
+    );
+    assert!(
+        (left - right).abs() < 0.5,
+        "the row sits {left} from the card's left edge and {right} from its right"
+    );
     let _ = rx.try_iter().count();
     let [x, y, _, h] = rect(&rt, "background-server-row");
     rt.pointer_move(x + 20., y + h / 2.);

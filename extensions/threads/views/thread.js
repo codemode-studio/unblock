@@ -36,6 +36,7 @@ const {
   toolbarActions,
   selectionToolbar,
   shimmer,
+  stopMark,
   keymap,
   submitField,
   swap,
@@ -3637,17 +3638,13 @@ function primaryButton(name, child, props) {
 }
 
 function stopButton(onPress) {
-  return primaryButton(
-    "Stop",
-    box({ w: 8, h: 8, radius: radius.xs, fill: onPress ? "text-on-accent" : "text-weaker" }),
-    {
-      key: "interrupt",
-      focusable: !!onPress,
-      disabled: !onPress,
-      fill: onPress ? "status-danger" : "surface-press",
-      onPress,
-    },
-  );
+  return primaryButton("Stop", stopMark(onPress ? "text-on-accent" : "text-weaker"), {
+    key: "interrupt",
+    focusable: !!onPress,
+    disabled: !onPress,
+    fill: onPress ? "status-danger" : "surface-press",
+    onPress,
+  });
 }
 
 function sendButton(field, name = "Send") {

@@ -643,10 +643,15 @@ function privateText({
   return withTooltip(node, actionLabel);
 }
 
+function stopMark(fill) {
+  return ui.box({ w: 8, h: 8, radius: radius.xs, fill, shrink: false });
+}
+
 function iconButton({
   key,
   title,
   symbol,
+  drawn,
   onPress,
   pressed,
   active,
@@ -667,7 +672,7 @@ function iconButton({
 }) {
   const iconActive =
     typeof active === "boolean" ? active : typeof pressed === "boolean" ? pressed : undefined;
-  const glyph = icon(symbol, color, iconSize, "grid", undefined, iconActive);
+  const glyph = drawn ?? icon(symbol, color, iconSize, "grid", undefined, iconActive);
   const node = ui.row(
     {
       key,
@@ -2555,6 +2560,7 @@ module.exports = {
   button,
   buttonFace,
   iconButton,
+  stopMark,
   feedback,
   recoveryToast,
   recoveryToasts,
