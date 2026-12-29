@@ -32,6 +32,8 @@
   "offer.retry": "Try again",
   "choice.both": "Changed on both",
   "choice.several": "Changed on {{count}} computers",
+  "choice.pick": "Choose version",
+  "choice.inUse": "In use",
   "approval.needed": "Needs approval",
   "code.view": "View code",
   "code.hide": "Hide code",

@@ -373,11 +373,8 @@ fn management_machines_with(status_result: Value) -> (Runtime<Window>, Receiver<
 fn management_machines_mask_both_layouts_and_confirm_before_unlinking() {
     let (mut rt, rx, _) = management_machines();
     assert_eq!(rect(&rt, "page-machines-header")[3], 48.);
-    assert_eq!(rect(&rt, "machine-local")[2..], [484., 102.]);
-    assert_eq!(
-        rect(&rt, "machine-link-0")[0] - rect(&rt, "machine-local")[0],
-        496.
-    );
+    let [local_x, _, local_w, _] = rect(&rt, "machine-local");
+    assert_eq!(rect(&rt, "machine-link-0")[0], local_x + local_w + 12.);
     assert!(shows(&rt, "private-sample-local") && shows(&rt, "private-sample-phone"));
     assert!(shows(&rt, "Tailscale") && shows(&rt, "private-sample-label"));
     rt.click("machine-link-0-options");
@@ -967,7 +964,8 @@ fn management_synced_named(
             {"id":"themes.selected","title":"Theme","value":{"dark":"themes.a","light":"themes.a"},"ui":{"page":"themes"}},
             {"id":"shortcuts.rules","title":"Rules","value":[],"ui":{"page":"shortcuts"}},
             {"id":"threads.notifyEnabled","title":"Desktop notifications","value":true,"ui":{"page":"notifications"}},
-            {"id":"threads.hiddenModels","title":"Hidden models","value":{},"ui":{"page":"providers"}}
+            {"id":"threads.hiddenModels","title":"Hidden models","value":{},"ui":{"page":"providers"}},
+            {"id":"machines.icons","title":"Machine icons","value":{"mini-id":"server"}}
         ]}),
     );
     let watch = rx
@@ -1010,6 +1008,10 @@ fn management_synced_named(
         }
     }
     for call in rx.try_iter().collect::<Vec<_>>() {
+        if call["params"]["id"] == "machines.call" {
+            assert_eq!(call["params"]["input"]["command"], "machines.status");
+            reply(&mut rt, &call, json!({"machine":"","output":{"detected":"laptop"}}));
+        }
         if call["params"]["input"] == json!({"refresh":true}) {
             reply(
                 &mut rt,
@@ -1276,6 +1278,54 @@ fn management_machines_show_the_exact_commands_and_addresses_that_wait() {
 }
 
 #[test]
+fn management_machines_lay_cards_out_in_two_to_four_columns() {
+    let (mut rt, _, _) = management_synced(sync_status(json!({"choices":[
+        {"key":"bots/c","title":"Reviewer","choices":[
+            choice("1","mac",true,json!({"name":"a"})),choice("2","mini",false,json!({"name":"b"}))
+        ]}
+    ]})));
+    for (window, columns) in [(820., 2), (1440., 3), (1920., 4)] {
+        rt.set_viewport((window, 1000.), 1.);
+        rt.frame(0.4);
+        let [left, top, width, _] = rect(&rt, "machine-local");
+        let [body_left, _, body, _] = rect(&rt, "machine-rows");
+        assert_eq!(left, body_left);
+        assert_eq!(((body + 12.) / (width + 12.)).round() as usize, columns, "at {window}");
+        let last = rect(&rt, "machine-link-1");
+        assert_eq!(last[1] > top, columns == 2, "at {window}");
+        for part in ["sync-open", "sync-switch", "options"] {
+            let part = format!("machine-link-0-{part}");
+            assert!(inside(&rt, &part, "machine-link-0"), "{part} at {window}");
+        }
+    }
+}
+
+#[test]
+fn management_machines_show_the_detected_icon_until_another_is_chosen() {
+    let (mut rt, rx, _) = management_synced(sync_status(json!({})));
+    let marked = |rt: &Runtime<Window>, shape: &str| {
+        element(rt, &format!("machine-icon-{shape}")).item_selected
+    };
+    rt.click("machine-link-0-icon");
+    rt.frame(0.2);
+    assert!(marked(&rt, "laptop") && shows(&rt, "Detected"));
+    rt.click("machine-icon-cloud");
+    let saved = next_page_rpc(&rx, "settings.set");
+    assert_eq!(
+        saved["params"]["input"],
+        json!({"id":"machines.icons","layer":"user","value":{"mini-id":"server","mac-id":"cloud"}})
+    );
+    reply(&mut rt, &saved, json!({}));
+
+    rt.click("machine-link-1-icon");
+    rt.frame(0.2);
+    assert!(marked(&rt, "server") && !marked(&rt, "laptop"));
+    rt.click("machine-icon-laptop");
+    let reset = next_page_rpc(&rx, "settings.set");
+    assert_eq!(reset["params"]["input"]["value"], json!({}));
+}
+
+#[test]
 fn management_machines_leave_sync_out_below_full_access() {
     let (rt, _, _) = management_synced(Value::Null);
     assert!(rt.find("machine-link-0").is_some());
@@ -1309,8 +1359,11 @@ fn management_machines_settle_a_choice_against_every_value_that_was_shown() {
         .filter(|text| text.contains(": alex-studio"))
         .collect();
     assert_eq!(lines.len(), 2, "only the bindings that differ: {lines:?}");
+    rt.click("sync-conflict-settings/user/shortcuts.rules-choices");
+    rt.frame(0.2);
     for at in ["1", "2", "3"].map(|id| format!("sync-choice-settings/user/shortcuts.rules-{id}")) {
-        assert!(inside(&rt, &at, "sync-activity"), "{at} leaves the dialog");
+        assert!(inside(&rt, &at, "sync-versions"), "{at} leaves the menu");
+        assert!(!element(&rt, &at).item_selected, "{at} looks chosen before anyone chose");
     }
 
     assert!(shows(&rt, "Changed on 3 computers"));

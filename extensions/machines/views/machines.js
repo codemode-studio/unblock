@@ -49,6 +49,17 @@ const DIALED_ADDRESSES = 8;
 const INVITATION_CHARS = 1_000;
 const LOCAL_NETWORK = "machines.local-network";
 const CODE_CHARS = 6;
+const CARD_WIDTH = 300;
+const CARD_GAP = 12;
+const SHAPES = [
+  ["server", "Server", "servers"],
+  ["cloud", "Cloud VM", "cloud"],
+  ["linux", "Linux/WSL", "linux"],
+  ["desktop", "Desktop", "machines"],
+  ["laptop", "Laptop", "laptop"],
+  ["mini-pc", "Mini PC", "mini-pc"],
+  ["workstation", "Workstation", "workstation"],
+];
 const SEARCH_AGAIN = 4_000;
 const errors = {
   pair: "Couldn’t generate a pairing code.",
@@ -339,6 +350,9 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   let blocked;
   let searching;
   const read = { links: false, devices: false };
+  /** What each linked machine says its hardware is, by its id, and the calls that ask. */
+  const detected = new Map();
+  const detecting = new Map();
   const sync = createSync({
     invoke,
     ctx,
@@ -353,6 +367,20 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   /** What Settings calls this computer, once its settings are read. */
   function ownName() {
     return machine && (ctx.localSetting?.("machines.name")?.value ?? machine.name);
+  }
+
+  const detectedOf = (id) => (id === machine?.machine ? machine?.detected : detected.get(id));
+
+  function iconOf(id) {
+    const shape = ctx.localSetting?.("machines.icons")?.value[id] ?? detectedOf(id);
+    return SHAPES.find(([each]) => each === shape)?.[2] ?? "machines";
+  }
+
+  function detectLinked() {
+    const asked = new Set(detecting.values());
+    for (const { machine: id, level, status } of links)
+      if (status === "reachable" && level === "full-access" && !detected.has(id) && !asked.has(id))
+        detecting.set(invoke("machines.call", { machine: id, command: "machines.status" }), id);
   }
 
   /** A closed Share stops being found and ends its code and its link. */
@@ -433,6 +461,8 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     links = [];
     requests.clear();
     devices.clear();
+    detected.clear();
+    detecting.clear();
     error = null;
   }
 
@@ -526,6 +556,11 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       }
       return true;
     }
+    if (detecting.has(frame.id)) {
+      if (!frame.error) detected.set(detecting.get(frame.id), frame.result.output.detected);
+      detecting.delete(frame.id);
+      return true;
+    }
     if (frame.id === routesKey && routesKey) {
       if (!frame.chunk) routesKey = null;
       else if (machine) {
@@ -575,6 +610,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           Object.assign({ status: known.get(link.machine) }, link),
         );
         read.links = true;
+        detectLinked();
         const { item } = panel ?? {};
         if (item?.type === "link" && !links.some((link) => link.machine === item.machine))
           dismiss();
@@ -677,6 +713,10 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     if (frame.error) {
       if (removing && (action === "unlink" || action === "forget")) {
         removing.error = errors[action];
+        return true;
+      }
+      if (action === "icon") {
+        error = { message: "Couldn’t change the icon." };
         return true;
       }
       if (action === "placement") {
@@ -1944,7 +1984,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     const { type, data } = item;
     const device = type === "device";
     const link = type === "link";
-    const controls = tab === "machines-map" ? sync.controls(item, panel.anchor) : [];
+    const controls = tab === "machines-map" ? sync.controls(item, { anchor: panel.anchor }) : [];
     const remove = removalOf(item);
     const busy = !!pending || !ctx.connected;
     return [
@@ -2277,18 +2317,98 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     );
   }
 
+  function iconPicker(item) {
+    const setting = ctx.localSetting("machines.icons");
+    if (!setting) return tile(item.icon, 36);
+    const key = item.key + "-icon";
+    const isOpen = options === key;
+    const found = detectedOf(item.id);
+    const choose = (shape) => {
+      options = null;
+      if (pending) return;
+      const { [item.id]: _chosen, ...others } = setting.value;
+      pending = {
+        id: invoke("settings.set", {
+          id: "machines.icons",
+          value: shape === found ? others : { ...others, [item.id]: shape },
+          layer: "user",
+        }),
+        action: "icon",
+      };
+    };
+    return row({ shrink: false }, [
+      tooltip({ text: "Change icon" }, [
+        row(
+          {
+            key,
+            role: "button",
+            label: "Change icon of " + item.data.name,
+            focusable: true,
+            w: 36,
+            h: 36,
+            center: true,
+            radius: radius.md,
+            fill: isOpen ? "surface-press" : "bg-weak",
+            hover: "surface-hover",
+            press: "surface-press",
+            shadow: "track",
+            onPress: () => {
+              dismiss();
+              options = isOpen ? null : key;
+            },
+          },
+          [icon(item.icon, "icon-strong", 20)],
+        ),
+      ]),
+      isOpen
+        ? anchored(
+            {
+              anchor: key,
+              side: "bottom",
+              align: "start",
+              gap: 6,
+              focusReturn: key,
+              onDismiss: () => {
+                options = null;
+              },
+            },
+            [
+              menu(
+                { key: "machine-icons", width: 190, label: "Icon" },
+                SHAPES.map(([shape, title, symbol]) =>
+                  menuItem({
+                    key: "machine-icon-" + shape,
+                    title,
+                    symbol,
+                    height: 28,
+                    marked: symbol === item.icon,
+                    disabled: !!pending || !ctx.connected,
+                    trailing: shape === found ? [label("Detected", "meta", { shrink: false })] : [],
+                    onPress: () => choose(shape),
+                  }),
+                ),
+              ),
+            ],
+          )
+        : null,
+    ]);
+  }
+
   function machineCard(item, width) {
+    const narrow = width < CARD_WIDTH;
     const local = item.type === "local";
-    const plainLink = item.route === "Linked" && !item.expired;
+    const routeInText = item.route && (narrow || item.route === "Linked") && !item.expired;
     return card({ key: item.key, w: width }, [
       col({ w: "full", pt: 12, px: 14, gap: 10 }, [
         row({ w: "full", align: "center", gap: 8 }, [
-          tile(local ? "laptop" : item.icon, 36),
+          iconPicker(item),
           identity(
             item,
-            local ? item.route : plainLink ? item.route + " · " + item.subtitle : item.subtitle,
+            local ? item.route : routeInText ? item.route + " · " + item.subtitle : item.subtitle,
           ),
-          !local && !plainLink && item.route ? chip({ text: item.route, tone: "subtle" }) : null,
+          !local && !narrow && !routeInText && item.route
+            ? chip({ text: item.route, tone: "subtle" })
+            : null,
           ...(item.type === "synced" ? [] : [optionsButton(item), optionsMenu(item)]),
         ]),
         col({ w: "full" }, [
@@ -2307,7 +2427,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
                 ]),
               ]
             : []),
-          ...sync.controls(item),
+          ...sync.controls(item, { narrow }),
         ]),
       ]),
     ]);
@@ -2340,9 +2460,10 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
 
   function list(machines, clients, width) {
     const pad = width < 640 ? 14 : 32;
-    const available = Math.min(980, width - 2 * pad);
-    const columns = Math.max(1, Math.min(3, machines.length, Math.floor((available + 12) / 312)));
-    const cardWidth = Math.floor((available - 12 * (columns - 1)) / columns);
+    const available = Math.min(1280, width - 2 * pad);
+    const fitting = Math.floor((available + CARD_GAP) / (CARD_WIDTH + CARD_GAP));
+    const columns = Math.max(2, Math.min(4, fitting));
+    const cardWidth = Math.floor((available - CARD_GAP * (columns - 1)) / columns);
     const rows = [];
     for (const item of machines) {
       if (!rows.length || rows.at(-1).length === columns) rows.push([]);
@@ -2363,17 +2484,17 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         exit: "none",
       },
       [
-        col({ w: "full", maxW: 980, shrink: false, gap: 28 }, [
+        col({ w: "full", maxW: 1280, shrink: false, gap: 28 }, [
           ...Array.from(requests.values()).map(requestRow),
           rows.length
             ? col(
-                { key: "machine-rows", w: "full", gap: 12, shrink: false },
+                { key: "machine-rows", w: "full", gap: CARD_GAP, shrink: false },
                 rows.map((cards, index) =>
                   row(
                     {
                       key: "machine-row-" + index,
                       w: "full",
-                      gap: 12,
+                      gap: CARD_GAP,
                       align: "stretch",
                       shrink: false,
                     },
@@ -2618,7 +2739,8 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
               machine: id,
               name,
               data: { name },
-              icon: "machines",
+              id,
+              icon: iconOf(id),
               color: "icon-weaker",
               subtitle: "Not linked",
             };
@@ -2632,8 +2754,9 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       ? {
           type: "local",
           key: "machine-local",
+          id: machine.machine,
           data: { ...machine, name: ownName() },
-          icon: "machines",
+          icon: iconOf(machine.machine),
           color: "status-success",
           route: "This computer",
           subtitle:
@@ -2653,7 +2776,8 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         key: "machine-device-" + index,
         type: "device",
         data,
-        icon: data.kind === "link" ? "machines" : "phone",
+        id: data.id,
+        icon: data.kind === "link" ? iconOf(data.id) : "phone",
         route: routeName(data.lastRoute),
         expired,
         color: expired ? "status-warning" : data.connections ? "status-success" : "icon-weaker",
@@ -2682,8 +2806,9 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         link: link.name,
         back,
         linked: link.level === "full-access" && !expired,
+        id: link.machine,
         data: Object.assign({}, link, { name }),
-        icon: "machines",
+        icon: iconOf(link.machine),
         expired,
         offline,
         color: expired ? "status-warning" : reachable ? "status-success" : "icon-weaker",

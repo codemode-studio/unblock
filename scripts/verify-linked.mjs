@@ -377,11 +377,26 @@ await there.verify(async () => {
           await tap(review);
           await wait({ key: "sync-conflict-" + key });
           await bothHave(order, "activity");
+          await tap("sync-conflict-" + key + "-choices");
+          await wait({ key: "sync-versions" });
           await shot("6-sync-choice");
           const [{ choices }] = (await here.run("sync.status")).choices;
           await tap("sync-choice-" + key + "-" + choices[1].id);
           await wait({ text: "Last activity → Name" });
           await bothHave(order, "name");
+
+          await closeReview();
+          await tap("machine-link-0-icon");
+          await wait({ key: "machine-icons" });
+          await shot("6-machine-icons");
+          await tap("machine-icon-server");
+          const { machine: studio } = await there.run("machines.status");
+          for (const kernel of [here, there]) {
+            const saved = async () =>
+              (await kernel.run("settings.get", { id: "machines.icons" })).value[studio];
+            await settles(saved, "server", "the icon didn't reach " + kernel.name);
+          }
+          await tap(review);
 
           await set(there, "threads.notifyEnabled", false);
           await timed("a change there shows here", () => wait({ text: "Changed to Off" }));

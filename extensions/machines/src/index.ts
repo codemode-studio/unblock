@@ -41,6 +41,7 @@ import * as Listeners from "./listeners.ts";
 import * as LocalNetwork from "./local-network.ts";
 import * as Probe from "./probe.ts";
 import * as Route from "./route.ts";
+import * as Shape from "./shape.ts";
 
 const Listen = Setting.make("machines.listen", {
   title: "Listen for devices",
@@ -101,6 +102,15 @@ const Name = Setting.make("machines.name", {
   },
 });
 
+const Icons = Setting.make("machines.icons", {
+  title: "Machine icons",
+  description:
+    "The icon chosen for a machine, by its id. One left out shows what it was detected as.",
+  schema: Schema.Record(MachineId, Shape.MachineShape),
+  default: {},
+  sync: true,
+});
+
 const Status = Command.make("machines.status", {
   title: "Show this machine",
   description: "Its id, its name and whether it listens for devices.",
@@ -114,6 +124,8 @@ const Status = Command.make("machines.status", {
     routes: Schema.Array(RouteState),
     /** Where a device can dial this machine, best first; a remote caller gets no loopback ones. */
     addresses: Schema.Array(RouteAddress),
+    /** What its hardware says it is, when it does. */
+    detected: Schema.optional(Shape.MachineShape),
   }),
 });
 
@@ -398,6 +410,7 @@ export default Extension.make({
     });
     yield* Setting.declare(Listen);
     yield* Setting.declare(Name);
+    yield* Setting.declare(Icons);
     const machine = yield* Machine.Machine;
     const links = yield* Machine.Links;
     const context = yield* Effect.context<Extension.Services>();
@@ -417,6 +430,7 @@ export default Extension.make({
       );
     const prober = yield* Probe.make;
     const network = yield* LocalNetwork.make;
+    const shape = yield* Effect.cached(Shape.detect);
     const moved = yield* SubscriptionRef.make(0);
     const follow = listeners.follow;
 
@@ -602,12 +616,14 @@ export default Extension.make({
     yield* Command.handle(Status, (_, caller) =>
       Effect.gen(function* () {
         yield* follow;
+        const detected = yield* shape;
         return {
           machine: machine.id,
           name: yield* Setting.get(Name),
           listen: yield* listeners.listenStatus,
           routes: yield* listeners.routes,
           addresses: yield* listeners.addresses(caller.device !== undefined),
+          ...(detected === undefined ? {} : { detected }),
         };
       }).pipe(Effect.mapError(failure)),
     );

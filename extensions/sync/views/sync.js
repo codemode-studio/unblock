@@ -18,6 +18,7 @@ const {
   radius,
   row,
   segments,
+  selectTrigger,
   settingsSwitch,
   shimmer,
   tooltip,
@@ -426,31 +427,44 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail, di
       entry,
       choices.map(({ value }) => value),
     );
-    const text = (at) =>
-      "value" in choices[at]
-        ? shown.texts[at]
-        : t(KINDS[kindOf(entry)]?.removed ?? "change.removed");
+    const key = "sync-conflict-" + entry.key;
+    const picking = key + "-choices";
+    const busy = !!pending || !ctx.connected;
+    const isOpen = !busy && open === picking;
+    openDrawn ||= isOpen;
+    const picker = selectTrigger({
+      key: picking,
+      title: shown.title,
+      valueText: t("choice.pick"),
+      tooltip: false,
+      compact: true,
+      open: isOpen,
+      disabled: busy,
+      onPress: () => {
+        open = isOpen ? null : picking;
+      },
+    });
+    const versions = () =>
+      choices.map(({ id, from, at: time, inForce, ...choice }, at) => {
+        const value =
+          "value" in choice
+            ? shown.texts[at]
+            : t(KINDS[kindOf(entry)]?.removed ?? "change.removed");
+        return menuItem({
+          key: "sync-choice-" + entry.key + "-" + id,
+          title: value ?? from,
+          detail: [value && from, ago(time)].filter(Boolean).join(" · "),
+          trailing: inForce ? [label(t("choice.inUse"), "meta", { shrink: false })] : [],
+          onPress: () =>
+            run("choose", {
+              key: entry.key,
+              choice: id,
+              over: choices.map((other) => other.id).filter((other) => other !== id),
+            }),
+        });
+      });
     const computers = new Set(choices.map(({ of }) => of)).size;
-    const named = new Set(choices.map(({ from }) => from)).size === choices.length;
     const narrow = width < NARROW;
-    const maxW = Math.floor((narrow ? width - 42 : width * 0.6) / choices.length) - 2;
-    const picker = segments(
-      choices.map(({ id, from, at: time }, at) => ({
-        key: id,
-        title: text(at) ?? from,
-        detail: text(at) ? from : named ? "" : ago(time),
-        maxW,
-      })),
-      choices.find(({ inForce }) => inForce)?.id,
-      (choice) =>
-        run("choose", {
-          key: entry.key,
-          choice,
-          over: choices.map(({ id }) => id).filter((id) => id !== choice),
-        }),
-      "sync-choice-" + entry.key,
-      true,
-    );
     const lines = (shown.lines ?? []).map(({ title, texts }) => {
       const sides = choices.flatMap(({ from }, at) => (texts[at] ? [from + " " + texts[at]] : []));
       return label(breakable(title + ": " + sides.join(" · ")), "meta", { wrap: true });
@@ -459,7 +473,6 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail, di
       const calls = shown.calls?.[at];
       if (calls) lines.push(label(from + ": " + calls, "meta", { wrap: true }));
     }
-    const key = "sync-conflict-" + entry.key;
     const others = choices.filter(({ inForce }) => !inForce);
     const files =
       kindOf(entry) === "extensions" && !shown.texts.length
@@ -477,14 +490,26 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail, di
         "meta",
         { color: "status-warning", truncate: true },
       ),
-      trailing: narrow
-        ? null
-        : row({ gap: 6, align: "center", shrink: false }, [files?.toggle, picker]),
-      below: [
-        ...(narrow ? [picker, files?.toggle] : []),
-        ...lines,
-        ...(files?.panels ?? []),
-      ].filter(Boolean),
+      trailing: row({ gap: 6, align: "center", shrink: false }, [
+        narrow ? null : files?.toggle,
+        picker,
+        isOpen
+          ? anchored(
+              {
+                anchor: picking,
+                side: "bottom",
+                align: "end",
+                gap: 6,
+                focusReturn: picking,
+                onDismiss: () => {
+                  open = null;
+                },
+              },
+              [menu({ key: "sync-versions", width: 280, label: shown.title }, versions())],
+            )
+          : null,
+      ]),
+      below: [narrow && files?.toggle, ...lines, ...(files?.panels ?? [])].filter(Boolean),
       separate: true,
     });
   }
@@ -754,7 +779,7 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail, di
       : null;
   }
 
-  function controls({ key, machine, name, linked }, anchor) {
+  function controls({ key, machine, name: called, linked }, { anchor, narrow } = {}) {
     const peer = peerOf(machine);
     if (!ctx.sync || (!peer && !linked)) return [];
     const count = peer ? waiting(machine).length : 0;
@@ -764,45 +789,53 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail, di
     const ink = count ? "status-warning" : "text-weak";
     const away = peer?.state === "away";
     const inPopover = anchor !== undefined;
+    const activity =
+      peer &&
+      row(
+        {
+          key: openKey,
+          role: "button",
+          label: title,
+          focusable: true,
+          ml: -8,
+          minW: 0,
+          h: 28,
+          px: 8,
+          gap: 5,
+          align: "center",
+          radius: radius.md,
+          hover: "surface-hover",
+          press: "surface-press",
+          onPress: () => {
+            dismiss();
+            review = { machine, anchor: anchor ?? openKey };
+          },
+        },
+        [
+          count
+            ? box({ w: 6, h: 6, radius: 3, fill: ink, shrink: false })
+            : glyph("clock", ink, 14),
+          label(title, "meta", { weight: 500, color: ink, truncate: true, minW: 0 }),
+          glyph("right", ink, 12),
+        ],
+      );
+    const beside = !narrow && activity;
+    const state = away
+      ? label(t("state.away"), "meta", { key: key + "-sync-state", shrink: false })
+      : null;
+    const name = label(t("sync.title"), "control", {
+      color: "text-weak",
+      shrink: false,
+      grow: beside ? 0 : 1,
+    });
     return [
       divider(),
       row(
         { key: key + "-sync", w: "full", h: inPopover ? control.h : 43, gap: 8, align: "center" },
         [
-          peer
-            ? row(
-                {
-                  key: openKey,
-                  role: "button",
-                  label: title,
-                  focusable: true,
-                  minW: 0,
-                  h: 28,
-                  gap: 5,
-                  align: "center",
-                  radius: radius.md,
-                  hover: "surface-hover",
-                  onPress: () => {
-                    dismiss();
-                    review = { machine, anchor: anchor ?? openKey };
-                  },
-                },
-                [
-                  count
-                    ? box({ w: 6, h: 6, radius: 3, fill: ink, shrink: false })
-                    : glyph("clock", ink, 14),
-                  label(title, "meta", { weight: 500, color: ink, truncate: true, minW: 0 }),
-                  glyph("right", ink, 12),
-                ],
-              )
-            : null,
-          peer ? box({ grow: 1 }) : null,
-          away ? label(t("state.away"), "meta", { key: key + "-sync-state", shrink: false }) : null,
-          label(t("sync.title"), "control", {
-            color: "text-weak",
-            shrink: false,
-            grow: peer ? 0 : 1,
-          }),
+          beside || null,
+          beside ? box({ grow: 1 }) : null,
+          ...(beside ? [state, name] : [name, state]),
           settingsSwitch({
             key: key + "-sync-switch",
             title: t("sync.title"),
@@ -812,11 +845,12 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail, di
               dismiss();
               const target = anchor ?? key + "-sync-switch";
               if (peer) review = { machine, anchor: target, stop: true };
-              else compare(machine, name, target);
+              else compare(machine, called, target);
             },
           }),
         ],
       ),
+      narrow && activity ? row({ w: "full", pb: 8 }, [activity]) : null,
       peer?.state === "stopped"
         ? row({ key: key + "-sync-reason", w: "full", pb: inPopover ? 0 : 12 }, [
             label(peer.reason, "meta", { color: "status-warning", wrap: true, grow: 1, minW: 0 }),
