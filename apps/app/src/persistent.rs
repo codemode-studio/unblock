@@ -447,7 +447,10 @@ mod tests {
 
     #[test]
     fn a_kernel_is_found_by_its_socket_only_while_it_answers_in_a_private_folder() {
-        use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+        use std::os::unix::{
+            fs::PermissionsExt,
+            net::{UnixListener, UnixStream},
+        };
         let home = crate::scratch_path("serving-home");
         let runtime = env::temp_dir().join(format!("un-serving-{}", std::process::id()));
         let folder = runtime.join(format!("un-{}", unsafe { libc::getuid() }));
@@ -464,13 +467,17 @@ mod tests {
         let found = find("lab").unwrap();
         assert_eq!(
             (found.home, found.space.as_str(), found.socket),
-            (home.clone(), "lab", socket)
+            (home.clone(), "lab", socket.clone())
         );
         assert!(find("default").is_none(), "another space's kernel");
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
         assert!(find("lab").is_none(), "others can reach the folder");
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
         drop(listener);
+        // A process another test is starting holds a copy of the listener until it execs.
+        while UnixStream::connect(&socket).is_ok() {
+            std::thread::yield_now();
+        }
         assert!(find("lab").is_none(), "a dead kernel's socket");
         let _ = fs::remove_dir_all(&runtime);
         let _ = fs::remove_dir_all(&home);

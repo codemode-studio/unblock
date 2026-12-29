@@ -10365,7 +10365,7 @@ diff --git a/unresolved "b/\377"
             let all = rune::KeyEvent {
                 key: rune::Key::Command('a'),
                 mods: rune::Mods {
-                    ctrl: true,
+                    cmd: true,
                     ..Default::default()
                 },
             };

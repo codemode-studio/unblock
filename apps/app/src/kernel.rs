@@ -798,6 +798,14 @@ fn sidebar_reloading(frame: &Value) -> bool {
         )
 }
 
+/// macOS refuses options with `EINVAL` once the peer has closed, though what it sent can still be read.
+fn set_read_timeout(socket: &UnixStream, timeout: Option<Duration>) -> io::Result<()> {
+    match socket.set_read_timeout(timeout) {
+        Err(error) if error.kind() == io::ErrorKind::InvalidInput => Ok(()),
+        result => result,
+    }
+}
+
 #[cfg(test)]
 fn session(
     write: UnixStream,
@@ -823,7 +831,7 @@ pub(crate) fn session_with_timeout(
             .checked_duration_since(Instant::now())
             .filter(|d| !d.is_zero())
             .ok_or(io::ErrorKind::TimedOut)?;
-        reader.get_ref().set_read_timeout(Some(remaining))?;
+        set_read_timeout(reader.get_ref(), Some(remaining))?;
         line.clear();
         if reader.read_line(&mut line)? == 0 {
             return Err(io::ErrorKind::UnexpectedEof.into());
@@ -851,7 +859,7 @@ pub(crate) fn session_with_timeout(
             machine_name: result["machine"]["name"].as_str().map(str::to_owned),
         };
     };
-    reader.get_ref().set_read_timeout(None)?;
+    set_read_timeout(reader.get_ref(), None)?;
     let writer = Arc::new(Mutex::new(write));
     let writer_thread = Arc::clone(&writer);
     let (tx, rx) = mpsc::channel::<Value>();
@@ -896,12 +904,14 @@ pub(crate) fn session_with_timeout(
                     continue;
                 }
                 if sidebar_reloading(&frame) {
-                    return reader.get_ref().shutdown(Shutdown::Both);
+                    let _ = reader.get_ref().shutdown(Shutdown::Both);
+                    return Ok(());
                 }
                 match frames.try_send(frame) {
                     Ok(()) => {}
                     Err(mpsc::TrySendError::Full(_)) => {
-                        return reader.get_ref().shutdown(Shutdown::Both);
+                        let _ = reader.get_ref().shutdown(Shutdown::Both);
+                        return Ok(());
                     }
                     Err(mpsc::TrySendError::Disconnected(_)) => return Ok(()),
                 }

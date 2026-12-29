@@ -521,7 +521,7 @@ fn terminal_new_tab_restores_each_shell_and_close_requires_focus() {
     let shortcut = rune::KeyEvent {
         key: rune::Key::Command('w'),
         mods: rune::Mods {
-            ctrl: true,
+            cmd: true,
             ..Default::default()
         },
     };
