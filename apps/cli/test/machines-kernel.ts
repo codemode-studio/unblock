@@ -25,7 +25,7 @@ const SCRATCH = NodePath.join(REPO, ".scratch", "tmp");
 
 const children: Array<NodeChildProcess.ChildProcess> = [];
 
-const homes: Array<string> = [];
+const cleanups: Array<() => void> = [];
 
 afterEach(async () => {
   await Promise.all(
@@ -36,14 +36,17 @@ afterEach(async () => {
       return exited;
     }),
   );
-  for (const home of homes.splice(0)) NodeFS.rmSync(home, { recursive: true, force: true });
+  for (const cleanup of cleanups.splice(0)) cleanup();
 });
 
 /** An empty home under `.scratch/tmp`, removed after the test. */
-export const newHome = (name: string) => {
+export const newHome = (name: string, beforeRemove?: () => void) => {
   NodeFS.mkdirSync(SCRATCH, { recursive: true });
   const home = NodeFS.mkdtempSync(NodePath.join(SCRATCH, `machines-${name}-`));
-  homes.push(home);
+  cleanups.push(() => {
+    beforeRemove?.();
+    NodeFS.rmSync(home, { recursive: true, force: true });
+  });
   return home;
 };
 

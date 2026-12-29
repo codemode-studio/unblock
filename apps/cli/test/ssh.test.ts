@@ -7,7 +7,7 @@ import * as KernelClient from "@unblock/client";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { connect } from "./http-mcp.ts";
 import { invoke, newHome, startKernel, status, un } from "./machines-kernel.ts";
@@ -102,12 +102,11 @@ interface Provisioned {
 
 describe("setting up a machine over SSH", () => {
   beforeEach(() => {
-    hosts = newHome("ssh-hosts");
+    hosts = newHome("ssh-hosts", () => {
+      for (const home of started.splice(0)) unThere(home, "stop");
+      delete process.env.FAKE_SSH_HOMES;
+    });
     process.env.FAKE_SSH_HOMES = hosts;
-  });
-  afterEach(() => {
-    for (const home of started.splice(0)) unThere(home, "stop");
-    delete process.env.FAKE_SSH_HOMES;
   });
 
   it(
