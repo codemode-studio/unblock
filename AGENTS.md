@@ -87,6 +87,13 @@ Use Node 22.20 or newer, Bun for Tear and Vite+ (`vp`) for all tasks. Install wi
 - Use kebab-case paths, PascalCase module namespaces, `extensionId.camelCase` for commands, settings and streams, and `extensionId/kebab-case` for points.
 - Preserve upstream paths in ports. Record edits with the patch command in `scripts/port.ts` and explain why. Keep upstream branding out of the product.
 
+## CI
+
+- Never keep a thread open for CI. Once the affected checks pass here and the push lands, report and end. Don't watch the run, wait for it or schedule a look at it.
+- A push runs only what it can break since the last commit that passed, on x86_64. The whole suite runs on every platform once a release, before it publishes. Never add a job that runs it more often.
+- Before a push, look once at the last finished run on `main` with `gh run list --workflow ci.yml --branch main --limit 5`. If an earlier change of yours broke it, put the fix in this push.
+- Batch finished work into one push. Each push cancels the run before it, and runner time costs money.
+
 ## Pull requests
 
 - Commit or open a PR only when asked. Use conventional titles such as `feat(kernel): reload an extension when its files change`.
