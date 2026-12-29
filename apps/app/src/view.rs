@@ -1,4 +1,5 @@
 use crate::{
+    citation,
     extension_views::ExtensionViews,
     icons, images,
     markdown::{self, LightboxImage, MarkdownState, PassagePlace},
@@ -1873,6 +1874,7 @@ fn selection_toolbar(state: Rc<MarkdownState>) -> HostNode {
         let cancel = args.press_later("onCancel");
         let dialog = args.press_later("onDismiss");
         let is_dialog = dialog.is_some();
+        let anchor = args.string("anchor").map(str::to_owned);
         let child = match dialog {
             Some(dismiss) => child
                 .raise()
@@ -1898,7 +1900,15 @@ fn selection_toolbar(state: Rc<MarkdownState>) -> HostNode {
             .retained(&region, move |_: &Window, cx| {
                 let mut passage = state.passage.borrow_mut();
                 let root = cx.layout(&passage.root);
-                if is_dialog {
+                if let Some(anchor) = &anchor {
+                    if let Some(rect) = cx.window_layout(anchor) {
+                        passage.place = Some(PassagePlace {
+                            first: rect,
+                            last: rect,
+                            root: None,
+                        });
+                    }
+                } else if is_dialog {
                     cx.mark_texts(passage.marks.iter().cloned());
                 } else {
                     passage.place = match cx.selection_rects()[..] {
@@ -1935,7 +1945,7 @@ fn selection_toolbar(state: Rc<MarkdownState>) -> HostNode {
                 el().absolute(0., 0.).portal(FLOATING, floating)
             }))
     })
-    .props(|p| matches!(p, "width" | "height" | "onCancel" | "onDismiss"))
+    .props(|p| matches!(p, "width" | "height" | "anchor" | "onCancel" | "onDismiss"))
 }
 
 /// A shape above the composer that springs to the size of what it shows. A lone `cap` is `line` high. Its first child is its edge,
@@ -3490,10 +3500,12 @@ struct TextField {
     on_history: Option<Press>,
     on_backspace: Option<Press>,
     on_paste_files: Option<Press>,
+    on_citation: Option<Press>,
     keep_text: bool,
     backspace_boundary: bool,
     focus_request: Option<f64>,
     submit_request: Option<f64>,
+    citation_request: Option<f64>,
     focus_id: Option<String>,
     value_version: Option<f64>,
     transient: bool,
@@ -3532,13 +3544,10 @@ fn submit(fields: &TextFields, id: &str, primary: bool, window: &mut Window, tx:
     if let Some(viewport) = follow {
         tx.scroll_to_bottom_instant(viewport);
     }
-    let text = if keep_text {
-        edit.text.clone()
-    } else {
-        let text = std::mem::take(&mut edit.text);
+    let text = citation::message(edit).into_owned();
+    if !keep_text {
         edit.clear();
-        text
-    };
+    }
     on_submit.run(
         window,
         tx,
@@ -3570,7 +3579,7 @@ fn changed(fields: &TextFields, id: &str, window: &mut Window, tx: &mut rune::Tx
     let text = window
         .text_fields
         .get(id)
-        .map(|edit| edit.text.clone())
+        .map(|edit| citation::message(edit).into_owned())
         .unwrap_or_default();
     let Some(region) = quiet else {
         return on_change.run(window, tx, vec![("text", Data::String(text))]);
@@ -3883,6 +3892,8 @@ fn text_field(
         field.on_history = args.press_later("onHistory");
         field.on_backspace = args.press_later("onBackspace");
         field.on_paste_files = args.press_later("onPasteFiles");
+        field.on_citation = args.press_later("onCitation");
+        let cites = field.on_citation.is_some();
         let paste_files = args.flag("pasteFiles");
         field.keep_text = args.flag("keepText");
         field.backspace_boundary = args.flag("backspaceBoundary");
@@ -3893,6 +3904,11 @@ fn text_field(
         let submit_request = args.number("submitRequest");
         let resubmit = field.region.is_mounted() && field.submit_request != submit_request;
         field.submit_request = submit_request;
+        let citation_request = args.number("citationRequest");
+        let recite = field.region.is_mounted() && field.citation_request != citation_request;
+        field.citation_request = citation_request;
+        let cited = args.string("citation").map(str::to_owned);
+        let cited_at = args.number("citationAt").map(|at| at as usize);
         field.focus_id = args.string("focusId").map(str::to_owned);
         let focus_id = field.focus_id.clone().unwrap_or_else(|| id.clone());
         let value_version = args.number("valueVersion");
@@ -3924,12 +3940,13 @@ fn text_field(
         let container = if focus || initial.is_some() {
             container.on_mount(move |window: &mut Window, tx: &mut rune::Tx| {
                 if let Some(initial) = &initial {
-                    let mut edit = rune::TextEdit::new(initial);
-                    if secure {
-                        edit = edit.secure();
-                    }
+                    let mut edit = if secure {
+                        rune::TextEdit::new(initial).secure()
+                    } else {
+                        citation::edit_of(initial)
+                    };
                     if select {
-                        edit.set_selection(0, initial.len());
+                        edit.set_selection(0, edit.text.len());
                     }
                     window.text_fields.insert(mounting.clone(), edit);
                     tx.invalidate_region(mount_token.clone());
@@ -3942,7 +3959,7 @@ fn text_field(
             container
         };
         Ok(
-            container.retained(&field.region, move |window: &Window, _| {
+            container.retained(&field.region, move |window: &Window, cx| {
                 let edit = window.text_fields.get(&id).unwrap_or(&blank);
                 let [editing, submitting, changing, escaping] =
                     [id.clone(), id.clone(), id.clone(), id.clone()];
@@ -3950,7 +3967,8 @@ fn text_field(
                 let down = down.clone();
                 let next_value = next_value.clone();
                 let mut cache = md_cache.borrow_mut();
-                let decorations = markdown.then(|| cache.resolve(&edit.text, &md_theme));
+                let decorations =
+                    markdown.then(|| cache.resolve(&citation::without_labels(edit), &md_theme));
                 let block = decorations.and_then(|d| d.block.as_ref());
                 let current_block = block.cloned();
                 let editor_fields = fields.clone();
@@ -4080,7 +4098,49 @@ fn text_field(
                             None => false,
                         }
                     });
-                if paste_files {
+                if edit.pills().next().is_some() {
+                    let look = rune::PillStyle::new()
+                        .bg(rune::Color::TRANSPARENT)
+                        .fg(md_theme.link)
+                        .icon(icons::named("quote"))
+                        .pad_x(0.)
+                        .margin_x(0.);
+                    input = input
+                        .pill_style(move |_| look)
+                        .pill_copy_text(|link| Some(link.to_owned()));
+                }
+                if cites {
+                    let fields = editor_fields.clone();
+                    let pressed = id.clone();
+                    let anchor = focus_id.clone();
+                    input = input
+                        .text_highlights(citation::highlights(edit, &focus_id))
+                        .on_pill_press(move |window: &mut Window, link, _, tx: &mut rune::Tx| {
+                            let handler = fields
+                                .borrow()
+                                .get(&pressed)
+                                .and_then(|f| f.on_citation.clone());
+                            let at = window
+                                .text_fields
+                                .get(&pressed)
+                                .and_then(|edit| edit.pills().position(|(_, id)| id == link));
+                            let (Some(handler), Some(at)) = (handler, at) else {
+                                return false;
+                            };
+                            handler.run(
+                                window,
+                                tx,
+                                vec![
+                                    ("at", Data::Number(at as f64)),
+                                    ("link", Data::String(link.to_owned())),
+                                    ("anchor", Data::String(citation::key(&anchor, at))),
+                                ],
+                            );
+                            true
+                        });
+                }
+                if paste_files || cites {
+                    let pasted = id.clone();
                     let paste_fields = editor_fields.clone();
                     let paste_id = id.clone();
                     let picker = picker.clone();
@@ -4088,8 +4148,14 @@ fn text_field(
                         move |window: &mut Window,
                               content: &rune::ClipboardContent,
                               tx: &mut rune::Tx| {
-                            if !crate::files::clipboard_has_attachment(content) {
-                                return false;
+                            if !paste_files || !crate::files::clipboard_has_attachment(content) {
+                                if !cites || !citation::holds_link(content.text()) {
+                                    return false;
+                                }
+                                let edit = window.text_fields.entry(pasted.clone()).or_default();
+                                citation::insert(edit, content.text());
+                                changed(&paste_fields, &pasted, window, tx);
+                                return true;
                             }
                             let handler = paste_fields
                                 .borrow()
@@ -4142,10 +4208,14 @@ fn text_field(
                     language_menu.set(false);
                     input
                 };
-                if request.is_none() && submit_request.is_none() && !replace_value {
+                if request.is_none() && submit_request.is_none() && !replace_value && !cites {
                     return input;
                 }
                 let mut field = rune::col().w_full().child(input);
+                if cites {
+                    field =
+                        field.children(citation::pencils(edit, &id, &focus_id, md_theme.link, cx));
+                }
                 if replace_value && let Some(ver) = value_version {
                     let target = id.clone();
                     let next = next_value.unwrap_or_default();
@@ -4156,7 +4226,7 @@ fn text_field(
                             .size(0., 0.)
                             .on_mount(move |window: &mut Window, tx| {
                                 let edit = window.text_fields.entry(target.clone()).or_default();
-                                edit.replace_text(&next);
+                                citation::fill(edit, &next);
                                 let end = edit.text.len();
                                 edit.set_selection(end, end);
                                 tx.invalidate_region(token.clone());
@@ -4170,6 +4240,23 @@ fn text_field(
                             .pin(Some(0.), Some(0.), None, None)
                             .size(0., 0.)
                             .on_mount(move |_: &mut Window, tx| tx.focus(target.clone(), false)),
+                    );
+                }
+                if recite && let (Some(request), Some(link)) = (citation_request, &cited) {
+                    let target = id.clone();
+                    let fields = editor_fields.clone();
+                    let link = link.clone();
+                    let token = region_token.clone();
+                    field = field.child(
+                        el().key(format!("{id}-citation-{request}"))
+                            .pin(Some(0.), Some(0.), None, None)
+                            .size(0., 0.)
+                            .on_mount(move |window: &mut Window, tx| {
+                                let edit = window.text_fields.entry(target.clone()).or_default();
+                                citation::cite(edit, &link, cited_at);
+                                tx.invalidate_region(token.clone());
+                                changed(&fields, &target, window, tx);
+                            }),
                     );
                 }
                 if resubmit && let Some(request) = submit_request {
@@ -4200,6 +4287,10 @@ fn text_field(
                 | "onBackspace"
                 | "onPasteFiles"
                 | "pasteFiles"
+                | "onCitation"
+                | "citation"
+                | "citationRequest"
+                | "citationAt"
                 | "keepText"
                 | "backspaceBoundary"
                 | "value"
@@ -4484,7 +4575,8 @@ impl View {
             .node(web_surface::node(current.clone()))
             .node(crate::video_surface::node())
             .node(crate::extension_views::node(extension_views.clone()))
-            .node(icons::node());
+            .node(icons::node())
+            .node(citation::node());
         if let Some(node) = slot {
             options = options.node(node);
         }

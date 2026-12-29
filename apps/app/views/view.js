@@ -2539,6 +2539,7 @@ module.exports = {
   setTypography,
   rich: (spans, props = {}) => ui.rich(spans, sized(props)),
   markdown: ui.markdown,
+  citedPassage: ui.citedPassage,
   webSurface: ui.webSurface,
   videoSurface: ui.videoSurface,
   image: ui.image,

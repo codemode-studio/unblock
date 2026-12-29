@@ -41,24 +41,35 @@ export async function checkCitations(tools) {
     await wait({ key: "citation-editor" });
   };
 
-  await type(threadId, "Then write the notes.");
+  await type(threadId, "Look at this:");
   await cite(saved, "citation");
+  await tap("citation-save");
+  await gone("citation-editor");
+  const token = "composer-" + threadId + "-citation-0";
+  await wait({ key: "composer-" + threadId, text: "Ship the queue first" });
+  const drawn = (await capture("citation-in-composer")).find((e) => e.key === token);
+  assert.ok(drawn, "The composer draws no citation");
+  const [x, y, , h] = drawn.rect;
+  const press = { x: x + 40, y: y + h / 2 };
+  await input({ type: "move", ...press }, { type: "down", ...press }, { type: "up", ...press });
+  await wait({ key: "citation-editor" });
   await input({ type: "type", text: "Who reviews it?", every: 0 });
   await capture("citation-comment");
   await tap("citation-save");
   await gone("citation-editor");
-  await wait({ key: "citation-0" });
-  await capture("citation-in-composer");
-  passed("Cited a passage with a comment, and it waits in the composer");
+  await wait({ key: "composer-" + threadId, text: "Who reviews it?" });
+  await capture("citation-commented");
+  passed("Cited a passage in the composer's text, and commented on it from there");
 
   await cite(sent, "second-citation");
   await tap("citation-send");
   const { text } = await nextTurn(threadId);
-  assert.equal(
-    text,
-    ["> " + saved, "Who reviews it?", "> " + sent, "Then write the notes."].join("\n\n"),
-  );
-  await gone("citation-0");
+  assert.match(text, /^Look at this: \[assistant-quote-1\] \[assistant-quote-2\]/);
+  for (const said of [saved, "Who reviews it?", sent]) assert.ok(text.includes(said), text);
+  assert.ok(!text.includes("un-citation:"), text);
+  const read = JSON.stringify(await run("threads.read", { threadId }));
+  assert.ok(read.includes(saved) && !read.includes("un-citation:"), read);
+  await wait({ text: "Who reviews it?" });
   await capture("citation-sent");
   passed("Sending from a second citation took the first and the typed message along");
 }

@@ -265,6 +265,11 @@ pub fn icon_names() -> impl Iterator<Item = &'static str> {
     ICONS.iter().map(|entry| entry.name)
 }
 
+pub fn named(name: &str) -> &'static Icon {
+    let entry = ICONS.iter().find(|entry| entry.name == name);
+    &entry.expect("a known icon").regular
+}
+
 pub fn render(name: &str, size: f32, color: rune::Color) -> Option<rune::El> {
     ICONS
         .iter()

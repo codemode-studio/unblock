@@ -508,8 +508,15 @@ fn beside(rt: &Runtime<Window>, key: &str, text: [f32; 4]) {
     );
 }
 
+/// The answer of `parent` as a citation in a message, `rest` after its place in the answer.
+fn cited(rest: &str) -> String {
+    format!(
+        "[Assistant quote](un-citation://v1/local/t/t-a?text=The%20answer%20of%20Live.&start=0&end=19&prefix=&suffix={rest})"
+    )
+}
+
 #[test]
-fn a_cited_passage_waits_in_the_composer_with_its_comment_and_goes_out_above_the_message() {
+fn a_cited_passage_waits_in_the_text_at_the_caret_and_opens_again_from_there() {
     let (mut rt, rx) = parent();
     rt.click("composer-t");
     rt.paste("Then ship it.");
@@ -523,17 +530,46 @@ fn a_cited_passage_waits_in_the_composer_with_its_comment_and_goes_out_above_the
     press(&mut rt, rune::Key::Escape);
     rt.frame(0.1);
     assert!(rt.find("citation-editor").is_none());
-    assert!(rt.find("citation-0").is_none(), "Escape cites nothing");
+    assert_eq!(rt.state.text_fields["composer-t"].text, "Then ship it.");
 
+    rt.state
+        .text_fields
+        .get_mut("composer-t")
+        .unwrap()
+        .set_caret(4);
     select_answer(&mut rt);
     rt.click("cite");
+    rt.frame(0.1);
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.1);
+    rt.frame(0.1);
+    assert!(rt.find("citation-editor").is_none());
+    assert_eq!(focused(&rt).as_deref(), Some("composer-t"));
+    let text = |rt: &Runtime<Window>| {
+        let text = &rt.state.text_fields["composer-t"].text;
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(text(&rt), "Then The answer of Live. ship it.");
+
+    let token = rect(&rt, "composer-t-citation-0");
+    let pencil = rect(&rt, "composer-t-citation-0-edit");
+    assert!(pencil[0] > token[0] && pencil[0] + pencil[2] <= token[0] + token[2] + 1.);
+    for at in [token[0] + 4., pencil[0] + pencil[2] / 2.] {
+        rt.pointer_down(at, token[1] + token[3] / 2.);
+        rt.pointer_up(at, token[1] + token[3] / 2.);
+        rt.frame(0.1);
+        beside(&rt, "citation-editor", token);
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.1);
+    }
+    rt.pointer_down(token[0] + 4., token[1] + token[3] / 2.);
+    rt.pointer_up(token[0] + 4., token[1] + token[3] / 2.);
     rt.frame(0.1);
     rt.paste("Why this one?");
     press(&mut rt, rune::Key::Enter);
     rt.frame(0.1);
-    assert!(rt.find("citation-editor").is_none());
-    assert!(shows(&rt, "Why this one?"));
-    assert_eq!(focused(&rt).as_deref(), Some("composer-t"));
+    rt.frame(0.1);
+    assert_eq!(text(&rt), "Then Why this one? ship it.");
     assert!(
         sent(&rx)
             .iter()
@@ -545,9 +581,8 @@ fn a_cited_passage_waits_in_the_composer_with_its_comment_and_goes_out_above_the
     rt.frame(0.3);
     assert_eq!(
         command(&sent(&rx), "threads.send")["params"]["input"]["text"],
-        "> The answer of Live.\n\nWhy this one?\n\nThen ship it."
+        format!("Then {} ship it.", cited("&comment=Why%20this%20one%3F"))
     );
-    assert!(rt.find("citation-0").is_none());
 }
 
 #[test]
@@ -557,7 +592,7 @@ fn sending_from_the_citation_takes_what_the_composer_holds_along() {
             "",
             (|rt| rt.click("citation-send")) as fn(&mut Runtime<Window>),
         ),
-        ("Then ship it.", |rt| {
+        ("See", |rt| {
             super::projects::press_primary(rt, rune::Key::Enter)
         }),
     ] {
@@ -570,11 +605,48 @@ fn sending_from_the_citation_takes_what_the_composer_holds_along() {
         send(&mut rt);
         rt.frame(0.1);
         rt.frame(0.3);
-        let message = ["> The answer of Live.", typed].join("\n\n");
+        let text = command(&sent(&rx), "threads.send")["params"]["input"]["text"].clone();
         assert_eq!(
-            command(&sent(&rx), "threads.send")["params"]["input"]["text"],
-            message.trim_end()
+            text.as_str().unwrap().trim(),
+            [typed, &cited("")].join(" ").trim()
         );
         assert_eq!(rt.state.text_fields["composer-t"].text, "");
     }
+}
+
+#[test]
+fn a_sent_citation_shows_the_passage_in_its_context_over_the_words_beside_it() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    sidebar_change(&mut rt, row(json!([])));
+    let passage = "The answer of Live, which goes on for longer than one line of the bubble has room for.";
+    let text = format!(
+        "Before\n\n{} After",
+        cited("%20It%20holds%20for%20as%20long&comment=Why%3F")
+            .replace("prefix=", "prefix=So%20")
+            .replace("The%20answer%20of%20Live.", &passage.replace(' ', "%20"))
+    );
+    let runs =
+        json!([{"id":"r","ordinal":1,"status":"completed","startedAt":START,"completedAt":START}]);
+    let items = json!([
+        message("q", "user_message", "r", &text),
+        message("a", "assistant_message", "r", "Done.")
+    ]);
+    deliver(&mut rt, &stream, snapshot("t", "Live", runs, items));
+    rt.frame(0.5);
+    let card = format!("…So {passage} It holds for as long…");
+    let shown = |text: &str| {
+        let elements = rt.elements();
+        let found = elements.iter().find(|e| e.text.as_deref() == Some(text));
+        found.unwrap_or_else(|| panic!("{text} is missing")).rect
+    };
+    let order @ [_, [x, _, w, h], ..] = [
+        shown("Before"),
+        shown(&card),
+        shown("Why?"),
+        shown("After"),
+    ];
+    assert!(order.is_sorted_by(|a, b| a[1] < b[1]), "{order:?}");
+    let [left, _, width, _] = rect(&rt, "user-bubble-q");
+    assert!(x > left && x + w < left + width && h == 40., "{order:?}");
 }

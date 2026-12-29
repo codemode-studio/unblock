@@ -1026,8 +1026,19 @@ pub fn node(
                     };
                 }
                 let text = change.selection().map(|s| s.text().to_owned());
-                let text = Data::String(text.unwrap_or_default());
-                on_select.run(window, tx, vec![("text", text)]);
+                let text = text.unwrap_or_default();
+                let place = crate::citation::place(&src, &text);
+                on_select.run(
+                    window,
+                    tx,
+                    vec![
+                        ("text", Data::String(text)),
+                        ("start", Data::Number(place.start as f64)),
+                        ("end", Data::Number(place.end as f64)),
+                        ("prefix", Data::String(place.prefix)),
+                        ("suffix", Data::String(place.suffix)),
+                    ],
+                );
             }),
             None => root,
         })

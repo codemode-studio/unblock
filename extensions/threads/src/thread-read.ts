@@ -30,6 +30,7 @@ import {
   ThreadIssueLinkSource,
   type ThreadPullRequestLink,
 } from "@unblock/orchestration-contracts";
+import { assistantCitationsToPlainText } from "@unblock/orchestration-shared/assistantCitations";
 import {
   threadPullRequestUpdatedAtMs,
   visibleThreadPullRequests,
@@ -467,6 +468,7 @@ const turnItemText = (item: OrchestrationV2TurnItem): string | null => {
     case "notification":
       return lines([item.summary, item.detail]);
     case "user_message":
+      return assistantCitationsToPlainText(item.text);
     case "assistant_message":
     case "reasoning":
       return item.text;

@@ -2601,6 +2601,7 @@ function content(view, input, drawing) {
       !!pending || !!awaitingRun || unavailable,
     ),
     previewFile,
+    show: jumpTo,
     running,
     older: older?.cursor && !holdingSnapshot ? older : null,
     steering,

@@ -652,6 +652,10 @@ fn thread_sources(entry: Source) -> ViewSources {
         .with("gallery.js", extension_view!("threads/views/gallery.js"))
         .with("line.js", extension_view!("threads/views/line.js"))
         .with("request.js", extension_view!("threads/views/request.js"))
+        .with(
+            "citations.js",
+            extension_view!("threads/views/citations.js"),
+        )
         .with("dock.js", extension_view!("threads/views/dock.js"))
         .with("island.js", extension_view!("threads/views/island.js"))
         .with("events.js", extension_view!("threads/views/events.js"))
@@ -1423,7 +1427,7 @@ impl Window {
             && id.starts_with("composer-")
             && let Some(edit) = self.text_fields.get(id)
         {
-            session.edit(id, &edit.text);
+            session.edit(id, &crate::citation::message(edit));
         }
     }
 
@@ -1453,7 +1457,7 @@ impl Window {
                 let keep = self
                     .text_fields
                     .get(id)
-                    .is_some_and(|edit| edit.text == *text);
+                    .is_some_and(|edit| crate::citation::message(edit) == *text);
                 changed |= !keep;
                 keep
             });
@@ -1462,7 +1466,9 @@ impl Window {
                     && !edit.text.is_empty()
                     && !state.text.contains_key(id)
                 {
-                    state.text.insert(id.clone(), edit.text.clone());
+                    state
+                        .text
+                        .insert(id.clone(), crate::citation::message(edit).into_owned());
                     changed = true;
                 }
             }
@@ -1503,7 +1509,7 @@ impl Window {
             if id.starts_with("composer-") && id.len() <= 1024 && !text.is_empty() {
                 self.text_fields
                     .entry(id.clone())
-                    .or_insert_with(|| rune::TextEdit::new(text));
+                    .or_insert_with(|| crate::citation::edit_of(text));
             }
         }
         self.restore_drafts(Data::from_json(&drafts.pending), scoped)?;
@@ -1817,7 +1823,9 @@ impl Window {
                 if draft.text.is_empty() {
                     *draft = reply;
                 } else {
-                    draft.replace_text(format!("{}\n\n{}", draft.text, reply.text));
+                    let [first, then] = [&*draft, &reply].map(crate::citation::message);
+                    let both = format!("{first}\n\n{then}");
+                    crate::citation::fill(draft, &both);
                 }
             }
         } else if let Some(thread_id) = result.get("createdThread").as_str() {
@@ -1837,7 +1845,7 @@ impl Window {
                 .entry(format!("composer-{id}"))
                 .or_default();
             if edit.text.is_empty() && edit.preedit().is_none() {
-                edit.replace_text(text);
+                crate::citation::fill(edit, text);
             } else {
                 let view = match from {
                     Drafts::Thread => &self.rows,
@@ -1978,7 +1986,7 @@ impl Window {
                 .text_fields
                 .iter()
                 .filter(|(id, edit)| id.starts_with("composer-") && !edit.text.is_empty())
-                .map(|(id, edit)| (id.clone(), edit.text.clone()))
+                .map(|(id, edit)| (id.clone(), crate::citation::message(edit).into_owned()))
                 .collect();
             let pending = self.pending_drafts().unwrap_or_default();
             self.inactive_spaces.insert(

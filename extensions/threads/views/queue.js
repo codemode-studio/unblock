@@ -1,4 +1,5 @@
 const { col, iconButton, label, submitField, textField } = require("./view");
+const citations = require("./citations");
 const dock = require("./dock");
 
 const VISIBLE_ROWS = 2;
@@ -117,7 +118,7 @@ function derive({
       runId: run.id,
       run,
       text,
-      title: firstLine(text) || files || "Queued message",
+      title: firstLine(citations.preview(text)) || files || "Queued message",
       automatic,
       editable: !automatic && !guest,
       canSteer: canSteerAny && !automatic && !startsOwnTurn,

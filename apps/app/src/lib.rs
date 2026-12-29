@@ -1,4 +1,5 @@
 mod canvas;
+mod citation;
 mod extension_views;
 mod files;
 mod frame_log;
