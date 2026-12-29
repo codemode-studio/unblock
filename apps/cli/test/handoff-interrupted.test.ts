@@ -14,6 +14,7 @@ import {
   serve,
   mark,
   loggedSince,
+  endsOf,
   startsOf,
   gate,
   open,
@@ -46,12 +47,12 @@ const chunksSince = (kernel: Kernel, from: number) => {
   return byUpload;
 };
 
-/** Cuts the connection that carries bot-box's answer to the next import, then refuses connections. */
+/** Cuts the connection instead of passing on bot-box's answer to the next import, then refuses all. */
 const loseImportReply = () => {
   const from = mark(botBox);
   let cut = false;
   gate.cut = () => {
-    if (startsOf(botBox, from, "threads.import").length === 0) return false;
+    if (endsOf(botBox, from, "threads.import").length === 0) return false;
     gate.cut = () => false;
     gate.refuse = true;
     cut = true;

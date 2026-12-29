@@ -195,16 +195,21 @@ export const loggedSince = (kernel: Kernel, from: number, ...parts: ReadonlyArra
     .slice(from)
     .filter((line) => parts.every((part) => line.includes(part)));
 
-/** Each time the kernel began running `command` after `from`. */
-export const startsOf = (kernel: Kernel, from: number, command: string) =>
-  loggedSince(kernel, from, 'message="Command started"').filter((line) =>
+const loggedOf = (message: string) => (kernel: Kernel, from: number, command: string) =>
+  loggedSince(kernel, from, `message="${message}"`).filter((line) =>
     new RegExp(`command=${command.replaceAll(".", "\\.")}(?:\\s|$)`).test(line),
   );
 
+/** Each time the kernel began running `command` after `from`. */
+export const startsOf = loggedOf("Command started");
+
+/** Each time the kernel finished running `command` after `from`, logged before it answers. */
+export const endsOf = loggedOf("Command ended");
+
 /**
- * What the relay in front of bot-box does: refuses the connections fsearch opens, passes nothing
- * more from fsearch on one from a message it holds, or cuts one instead of passing on a message
- * bot-box sent on it.
+ * What the relay in front of bot-box does: refuses fsearch, on the connections it opens and those it
+ * has open, passes nothing more from fsearch on one from a message it holds, or cuts one instead of
+ * passing on a message bot-box sent on it.
  */
 export const gate = {
   target: "",
@@ -353,6 +358,7 @@ beforeAll(async () => {
       const early: Array<Buffer> = [];
       let held = false;
       device.on("message", (data: Buffer) => {
+        if (gate.refuse) return device.terminate();
         held ||= gate.hold();
         if (held) return;
         if (kernel.readyState === WebSocket.OPEN) kernel.send(data);
@@ -362,7 +368,7 @@ beforeAll(async () => {
         for (const message of early.splice(0)) kernel.send(message);
       });
       kernel.on("message", (data: Buffer) => {
-        if (gate.cut()) return device.terminate();
+        if (gate.refuse || gate.cut()) return device.terminate();
         device.send(data);
       });
     },
