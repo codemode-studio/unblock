@@ -111,6 +111,7 @@ beforeAll(async () => {
         "workflows",
         "machines",
         "tailscale",
+        "boat",
         "extensions",
       ].every((id) => all.get(id)?.state === "active"),
     ),

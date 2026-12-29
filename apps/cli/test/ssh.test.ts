@@ -7,7 +7,7 @@ import * as KernelClient from "@unblock/client";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { afterAll, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { connect } from "./http-mcp.ts";
 import { invoke, newHome, startKernel, status, un } from "./machines-kernel.ts";
@@ -18,10 +18,9 @@ const FAKE_SSH = NodeURL.fileURLToPath(new URL("./fixtures/fake-ssh", import.met
 const SCRIPTED = NodeURL.fileURLToPath(new URL("./fixtures/scripted", import.meta.url));
 const SLOW = { timeout: 120_000 };
 
-const hosts = newHome("ssh-hosts");
+let hosts: string;
 const REAL_NODE = NodePath.dirname(process.execPath);
 process.env.PATH = [FAKE_SSH, REAL_NODE, process.env.PATH ?? ""].join(NodePath.delimiter);
-process.env.FAKE_SSH_HOMES = hosts;
 
 const calls = () => {
   const log = NodePath.join(hosts, "calls.log");
@@ -75,9 +74,6 @@ const unThere = (home: string, ...args: ReadonlyArray<string>) =>
   });
 
 const started: Array<string> = [];
-afterAll(() => {
-  for (const home of started) unThere(home, "stop");
-});
 
 const why = <A, E extends { readonly message: string }, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.map(Effect.flip(effect), (error) => error.message);
@@ -105,6 +101,15 @@ interface Provisioned {
 }
 
 describe("setting up a machine over SSH", () => {
+  beforeEach(() => {
+    hosts = newHome("ssh-hosts");
+    process.env.FAKE_SSH_HOMES = hosts;
+  });
+  afterEach(() => {
+    for (const home of started.splice(0)) unThere(home, "stop");
+    delete process.env.FAKE_SSH_HOMES;
+  });
+
   it(
     "installs, starts and links a machine, changes nothing on a second run, wakes its kernel when a call finds it stopped, removes what it installed, and takes its data back when set up again",
     SLOW,
@@ -214,6 +219,113 @@ describe("setting up a machine over SSH", () => {
   });
 
   it(
+    "keeps one link when Boat resumes at another address and disconnects without stopping",
+    SLOW,
+    async () => {
+      const sandbox = host("203.0.113.10");
+      NodeFS.symlinkSync(sandbox.home, NodePath.join(hosts, "203.0.113.11"), "dir");
+      started.push(sandbox.home);
+      NodeFS.cpSync(
+        SCRIPTED,
+        NodePath.join(sandbox.kernelHome, "spaces", "default", "extensions", "scripted"),
+        { recursive: true },
+      );
+      NodeFS.writeFileSync(NodePath.join(sandbox.kernelHome, ".provisioned"), "");
+      const options = process.env.NODE_OPTIONS;
+      const preload = new URL("./fixtures/fake-boat.ts", import.meta.url);
+      process.env.NODE_OPTIONS = `${options ?? ""} --import=${preload.href}`.trim();
+      const here = await startKernel("boat").finally(() => {
+        if (options === undefined) delete process.env.NODE_OPTIONS;
+        else process.env.NODE_OPTIONS = options;
+      });
+      const provider = "boat";
+      const resource = "bx_23456789";
+      const list = invoke("ssh.resources", { provider });
+      const control = (action: string) =>
+        here.run(invoke("ssh.cloud", { provider, resource, action }));
+      const remote = invoke("machines.call", {
+        machine: "boat-bx-23456789",
+        command: "machines.status",
+        input: {},
+      });
+      const providers = await un(here.home, "run", "ssh.providers");
+      expect(providers.stdout, providers.stderr).toContain("boat");
+      const account = (action: string, flow?: string) =>
+        here.run(invoke("ssh.account", { provider, action, ...(flow ? { flow } : {}) }));
+      expect(await here.run(list)).toMatchObject({ account: { signedIn: false }, resources: [] });
+      const { flow, url } = (await account("signIn")) as { flow: string; url: string };
+      const params = new URL(url).searchParams;
+      const redirect = new URL(params.get("redirect_uri") ?? "");
+      expect(redirect.hostname).toBe("localhost");
+      redirect.search = new URLSearchParams({
+        state: params.get("state") ?? "",
+        code: "test-code",
+        iss: "https://boat.dev",
+      }).toString();
+      const waiting = account("wait", flow);
+      expect((await fetch(redirect)).status).toBe(200);
+      await waiting;
+      const secret = NodePath.join(here.home, "spaces/default/secrets/boat/refresh");
+      expect(NodeFS.statSync(secret).mode & 0o777).toBe(0o600);
+      expect(NodeFS.readFileSync(secret, "utf8")).toContain("boatrt_test_refresh");
+      expect(await here.run(list)).toMatchObject({
+        resources: [{ id: resource, state: "running", connected: false }],
+      });
+      const { host: alias } = (await control("connect")) as { host: string };
+      const first = (await here.run(remote)) as { output: { machine: string } };
+      expect(first.output.machine).toBeTruthy();
+      expect(await here.run(why(invoke("ssh.provision", { host: alias })))).toContain(
+        "original setup",
+      );
+      expect(await here.run(why(invoke("ssh.remove", { host: alias })))).toContain("cloud");
+      const call = (command: string, input: object) =>
+        here.run(invoke("machines.call", { machine: "boat-bx-23456789", command, input }));
+      const {
+        output: { threadId },
+      } = (await call("threads.create", {
+        folder: null,
+        modelSelection: { instanceId: "scripted", model: "scripted-model" },
+        accessMode: "full-access",
+      })) as { output: { threadId: string } };
+      await call("threads.send", { threadId, text: "Check the release" });
+      await control("stop");
+      expect(unThere(sandbox.home, "stop").stdout).toContain("Stopped the kernel");
+      expect(await here.run(list)).toMatchObject({
+        resources: [{ state: "stopped", connected: false }],
+      });
+      await control("resume");
+      expect(await here.run(list)).toMatchObject({
+        resources: [{ state: "running", connected: false }],
+      });
+      await control("connect");
+      expect(await here.run(remote)).toMatchObject({ output: { machine: first.output.machine } });
+      expect(await call("threads.get", { threadId })).toMatchObject({
+        output: {
+          projection: {
+            messages: expect.arrayContaining([
+              expect.objectContaining({ role: "user", text: "Check the release" }),
+            ]),
+          },
+        },
+      });
+      expect(await here.run(invoke("machines.links"))).toMatchObject({
+        links: [{ machine: first.output.machine }],
+      });
+      expect(calls()).toContain("203.0.113.11 -p 22001 -W");
+      expect(calls()).not.toMatch(/boat_test_access|boatrt_test_refresh/);
+      await control("disconnect");
+      expect(await here.run(list)).toMatchObject({
+        resources: [{ state: "running", connected: false }],
+      });
+      await control("connect");
+      await account("signOut");
+      expect(NodeFS.existsSync(secret)).toBe(false);
+      expect(await here.run(list)).toMatchObject({ account: { signedIn: false }, resources: [] });
+      expect(await here.run(why(remote))).toBeTruthy();
+    },
+  );
+
+  it(
     "refuses an agent, a paired device and a linked machine before it runs ssh",
     SLOW,
     async () => {
@@ -242,6 +354,8 @@ describe("setting up a machine over SSH", () => {
         }),
       );
       expect(await agent.found("ssh provision set up a machine")).not.toContain("ssh_provision");
+      const cloud = { provider: "boat", resource: "bx_23456789", action: "resume" };
+      expect((await agent.call("ssh_cloud", cloud)).isError).not.toBe(false);
       const byAgent = await agent.call("ssh_provision", input);
       expect(byAgent.isError !== false && !byAgent.text.includes("linked")).toBe(true);
 
@@ -267,6 +381,26 @@ describe("setting up a machine over SSH", () => {
         },
       );
       expect(connected.status, connected.stderr).toBe(0);
+      const byDeviceAccount = await un(
+        device,
+        "run",
+        "ssh.account",
+        "--machine",
+        "refusing",
+        "--input",
+        JSON.stringify({ provider: "boat", action: "signIn" }),
+      );
+      expect(byDeviceAccount.stderr).toContain("Only a person at this machine");
+      const byCloudDevice = await un(
+        device,
+        "run",
+        "ssh.cloud",
+        "--machine",
+        "refusing",
+        "--input",
+        JSON.stringify(cloud),
+      );
+      expect(byCloudDevice.stderr).toContain("Only a person at this machine");
       const byDevice = await un(
         device,
         "run",
@@ -283,6 +417,17 @@ describe("setting up a machine over SSH", () => {
         invoke("machines.pair", { level: "full-access", kind: "link" }),
       )) as { link: string };
       await other.run(invoke("machines.link", { link: linkCode.link, name: "refusing" }));
+      expect(
+        await other.run(
+          why(
+            invoke("machines.call", {
+              machine: "refusing",
+              command: "ssh.resources",
+              input: { provider: "boat" },
+            }),
+          ),
+        ),
+      ).toContain("refusing refused ssh.resources");
       const byLink = await other.run(
         why(invoke("machines.call", { machine: "refusing", command: "ssh.provision", input })),
       );

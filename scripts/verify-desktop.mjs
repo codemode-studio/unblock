@@ -1147,8 +1147,11 @@ await verify(async (socket) => {
       await wait({ key: "machines-ssh-user" });
       await wait({ key: "machines-ssh-port" });
       await capture("machines-setup-ssh");
+      await tap("machines-method-provider-boat");
+      await wait({ key: "machines-cloud-sign-in" });
+      await capture("machines-setup-boat");
       await tap("machine-close");
-      passed("Switched from a pairing link to SSH in Set up machine");
+      passed("Switched between a pairing link, SSH and Boat in Set up machine");
       await tap("machines-pair");
       await wait({ key: "machines-level-full-access" });
       await capture("machines-pair-access");

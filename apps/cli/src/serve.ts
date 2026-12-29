@@ -83,6 +83,7 @@ const BUILTIN_DEPENDENCIES: Readonly<Record<string, ReadonlyArray<ExtensionId>>>
   "source-control": [ExtensionId.make("git"), ExtensionId.make("threads")],
   github: [ExtensionId.make("source-control")],
   tailscale: [ExtensionId.make("machines")],
+  boat: [ExtensionId.make("ssh")],
 };
 
 const refused = (socket: string) =>

@@ -27,7 +27,7 @@ const CLOSED =
  * and the connection is tried once more, before any byte has moved.
  */
 export const serve = (options: {
-  readonly host: Ssh.Host;
+  readonly host: Ssh.Target;
   readonly port: number;
   readonly remotePort: number;
   readonly wake: () => Promise<unknown>;
@@ -99,8 +99,8 @@ export const serve = (options: {
               port: options.port,
               message:
                 error.code === "EADDRINUSE"
-                  ? `Port ${options.port} here is taken, so ${options.host} can't be reached through it. Run ssh.provision for ${options.host} again to pick another.`
-                  : `Couldn't listen on port ${options.port} for ${options.host}: ${error.message}`,
+                  ? `Port ${options.port} here is taken, so ${Ssh.label(options.host)} can't be reached through it. Run ssh.provision for ${Ssh.label(options.host)} again to pick another.`
+                  : `Couldn't listen on port ${options.port} for ${Ssh.label(options.host)}: ${error.message}`,
             }),
           ),
         ),

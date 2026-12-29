@@ -1,0 +1,7 @@
+{
+  "icon": "boat",
+  "name": "Boat",
+  "version": "0.1.0",
+  "description": "Connects to existing Boat sandboxes over SSH and lets you stop and resume them.",
+  "capabilities": ["secrets"]
+}

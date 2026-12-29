@@ -2,6 +2,9 @@
   "name": "@unblock/extension-ssh",
   "private": true,
   "type": "module",
+  "exports": {
+    "./provider": "./src/provider.ts"
+  },
   "scripts": {
     "test": "vp test run --config ../../vite.config.ts --dir .",
     "typecheck": "tsc --noEmit"

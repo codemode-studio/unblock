@@ -717,6 +717,7 @@ fn management_machines_setup_keeps_the_invitation_out_of_ssh() {
     let (mut rt, rx, _) = management_machines();
     setup_click(&mut rt, "machines-add");
     next_page_rpc(&rx, "machines.nearby");
+    next_page_rpc(&rx, "ssh.providers");
     rt.click("machine-invite");
     rt.paste("unblock://pair?url=ws%3A%2F%2Fstudio%3A7300%2Fws#private-sample-invite");
     rt.frame(0.2);
@@ -743,6 +744,174 @@ fn management_machines_setup_keeps_the_invitation_out_of_ssh() {
     management_stream(&rx, "ssh.hosts");
     let setup = next_page_rpc(&rx, "ssh.provision");
     assert_eq!(setup["params"]["input"], json!({"host":"alex@studio:2222"}));
+}
+
+fn management_cloud_setup() -> (Runtime<Window>, Receiver<Value>) {
+    let (mut rt, rx, _) = management_machines();
+    setup_click(&mut rt, "machines-add");
+    next_page_rpc(&rx, "machines.nearby");
+    let providers = next_page_rpc(&rx, "ssh.providers");
+    reply(&mut rt, &providers, json!({"providers":[
+        {"id":"boat","title":"Boat","canStop":true,"canResume":true}
+    ]}));
+    rt.frame(0.2);
+    assert!(rx.try_recv().is_err(), "opening setup must not contact the provider");
+    (rt, rx)
+}
+
+#[test]
+fn management_machines_cloud_waits_for_selection_confirmation_and_a_running_machine() {
+    let (mut rt, rx) = management_cloud_setup();
+    let link = rect(&rt, "machines-method-link");
+    let ssh = rect(&rt, "machines-method-ssh");
+    let boat = rect(&rt, "machines-method-provider-boat");
+    assert_eq!(link[1], ssh[1]);
+    assert!(ssh[0] >= link[0] + link[2]);
+    assert!(boat[1] >= link[1] + link[3]);
+    assert_eq!((boat[0], boat[2]), (link[0], link[2]));
+    setup_click(&mut rt, "machines-method-provider-boat");
+    let stale = next_page_rpc(&rx, "ssh.resources");
+    assert_eq!(stale["params"]["input"], json!({"provider":"boat"}));
+    setup_click(&mut rt, "machines-method-ssh");
+    setup_click(&mut rt, "machines-method-provider-boat");
+    let list = next_page_rpc(&rx, "ssh.resources");
+    let resources = |state: &str| json!({"resources":[
+        {"id":"a","name":"bot-box","host":"boat-a","state":"starting","connected":false},
+        {"id":"b","name":"monodrive-release-candidate-ubuntu-linux-build-runner-us-east","host":"boat-b","state":state,"connected":false}
+    ]});
+    reply(&mut rt, &list, resources("stopped"));
+    reply(&mut rt, &stale, resources("running"));
+    rt.frame(0.2);
+    assert!(rt.find("machines-cloud-connect-a").is_none());
+    assert!(rt.find("machines-cloud-connect-b").is_none());
+    setup_click(&mut rt, "machines-cloud-resume-b");
+    assert!(rx.try_recv().is_err());
+    setup_click(&mut rt, "machines-cloud-cancel");
+    setup_click(&mut rt, "machines-cloud-resume-b");
+    setup_click(&mut rt, "machines-cloud-confirm");
+    let resume = next_page_rpc(&rx, "ssh.cloud");
+    assert_eq!(resume["params"]["input"], json!({"provider":"boat","resource":"b","action":"resume"}));
+    reply(&mut rt, &resume, json!({"host":"boat-b"}));
+    let refreshed = next_page_rpc(&rx, "ssh.resources");
+    reply(&mut rt, &refreshed, resources("running"));
+    rt.frame(0.2);
+    assert!(rx.try_recv().is_err(), "resuming must not start SSH setup");
+    setup_click(&mut rt, "machines-cloud-stop-b");
+    assert!(rx.try_recv().is_err());
+    setup_click(&mut rt, "machines-cloud-confirm");
+    let stop = next_page_rpc(&rx, "ssh.cloud");
+    assert_eq!(stop["params"]["input"], json!({"provider":"boat","resource":"b","action":"stop"}));
+    fail_page_rpc(&mut rt, &stop, "The provider didn’t confirm the change.");
+    rt.frame(0.2);
+    assert!(!element(&rt, "machines-cloud-connect-b").focusable);
+    assert!(rx.try_recv().is_err(), "a lost reply must not replay a write");
+    setup_click(&mut rt, "machines-cloud-refresh");
+    let refresh = next_page_rpc(&rx, "ssh.resources");
+    reply(&mut rt, &refresh, resources("running"));
+    rt.frame(0.2);
+    let dialog = rect(&rt, "machine-popover");
+    let connect = rect(&rt, "machines-cloud-connect-b");
+    assert!(connect[0] + connect[2] <= dialog[0] + dialog[2]);
+    setup_click(&mut rt, "machines-cloud-connect-b");
+    setup_click(&mut rt, "machines-cloud-confirm");
+    management_stream(&rx, "ssh.hosts");
+    let connect = next_page_rpc(&rx, "ssh.cloud");
+    assert_eq!(connect["params"]["input"], json!({"provider":"boat","resource":"b","action":"connect"}));
+    assert!(rt.find("machines-ssh-steps").is_some());
+    reply(&mut rt, &connect, json!({"host":"boat-b"}));
+    next_page_rpc(&rx, "machines.links");
+    rt.frame(0.2);
+    setup_click(&mut rt, "machines-ssh-done");
+}
+
+fn open_signed_out_provider(rt: &mut Runtime<Window>, rx: &Receiver<Value>) {
+    setup_click(rt, "machines-method-provider-boat");
+    reply(rt, &next_page_rpc(rx, "ssh.resources"), json!({
+        "account":{"signedIn":false,"canList":false,"canConnect":false,"canStop":false,"canResume":false},
+        "resources":[]
+    }));
+    rt.frame(0.2);
+}
+
+#[test]
+fn management_machines_cloud_opens_sign_in_once_and_uses_the_granted_access() {
+    let (mut rt, rx) = management_cloud_setup();
+    open_signed_out_provider(&mut rt, &rx);
+    setup_click(&mut rt, "machines-cloud-sign-in");
+    let start = next_page_rpc(&rx, "ssh.account");
+    assert_eq!(start["params"]["input"], json!({"provider":"boat","action":"signIn"}));
+    let url = "https://example.test/authorize";
+    reply(&mut rt, &start, json!({"flow":"one","url":url}));
+    let wait = next_page_rpc(&rx, "ssh.account");
+    assert_eq!(wait["params"]["input"], json!({"provider":"boat","action":"wait","flow":"one"}));
+    rt.frame(0.2);
+    assert_eq!(rt.take_url_requests(), [url]);
+    rt.frame(0.2);
+    assert!(rt.take_url_requests().is_empty());
+    setup_click(&mut rt, "machines-cloud-open-browser");
+    assert_eq!(rt.take_url_requests(), [url]);
+    reply(&mut rt, &wait, json!({}));
+    let list = next_page_rpc(&rx, "ssh.resources");
+    let mut account = json!({"signedIn":true,"canList":true,"canConnect":true,"canStop":false,"canResume":false});
+    reply(&mut rt, &list, json!({"account":account,"resources":[
+        {"id":"a","name":"unblock","state":"running","connected":false,"host":"boat-a"},
+        {"id":"b","name":"bot-box","state":"stopped","connected":false,"host":"boat-b"}
+    ]}));
+    rt.frame(0.2);
+    assert!(rt.find("machines-cloud-connect-a").is_some());
+    assert!(rt.find("machines-cloud-stop-a").is_none());
+    assert!(rt.find("machines-cloud-resume-b").is_none());
+    setup_click(&mut rt, "machines-cloud-refresh");
+    account["canList"] = json!(false);
+    reply(&mut rt, &next_page_rpc(&rx, "ssh.resources"), json!({"account":account,"resources":[]}));
+    rt.frame(0.2);
+    assert!(rt.find("machines-cloud-no-list").is_some());
+    assert!(rt.find("machines-cloud-connect-a").is_none());
+    setup_click(&mut rt, "machines-cloud-refresh");
+    account["canList"] = json!(true);
+    reply(&mut rt, &next_page_rpc(&rx, "ssh.resources"), json!({
+        "account":account,"resources":[],"error":"Boat is unavailable."
+    }));
+    rt.frame(0.2);
+    assert!(shows(&rt, "Boat is unavailable."));
+    setup_click(&mut rt, "machines-cloud-sign-out");
+    let end = next_page_rpc(&rx, "ssh.account");
+    assert_eq!(end["params"]["input"], json!({"provider":"boat","action":"signOut"}));
+    fail_page_rpc(&mut rt, &end, "Boat could not revoke access.");
+    let reconciled = next_page_rpc(&rx, "ssh.resources");
+    next_page_rpc(&rx, "machines.links");
+    account["signedIn"] = json!(false);
+    reply(&mut rt, &reconciled, json!({"account":account,"resources":[]}));
+    rt.frame(0.2);
+    assert!(shows(&rt, "Boat could not revoke access."));
+    assert!(rt.find("machines-cloud-sign-in").is_some());
+    assert!(rx.try_recv().is_err(), "signing out must not stop a machine");
+}
+
+#[test]
+fn management_machines_cloud_cancels_sign_in_even_if_the_browser_link_arrives_late() {
+    let (mut rt, rx) = management_cloud_setup();
+    open_signed_out_provider(&mut rt, &rx);
+    setup_click(&mut rt, "machines-cloud-sign-in");
+    let link = next_page_rpc(&rx, "ssh.account");
+    setup_click(&mut rt, "machines-method-ssh");
+    reply(&mut rt, &link, json!({"flow":"old","url":"https://example.test/old"}));
+    let cancel = next_page_rpc(&rx, "ssh.account");
+    assert_eq!(cancel["params"]["input"], json!({"provider":"boat","action":"cancel","flow":"old"}));
+    assert!(rt.take_url_requests().is_empty());
+    open_signed_out_provider(&mut rt, &rx);
+    for (flow, exit) in [("first","machines-cloud-cancel-sign-in"), ("second","machine-close")] {
+        setup_click(&mut rt, "machines-cloud-sign-in");
+        let link = next_page_rpc(&rx, "ssh.account");
+        reply(&mut rt, &link, json!({"flow":flow,"url":"https://example.test/authorize"}));
+        let wait = next_page_rpc(&rx, "ssh.account");
+        rt.frame(0.2);
+        setup_click(&mut rt, exit);
+        let cancel = next_page_rpc(&rx, "ssh.account");
+        assert_eq!(cancel["params"]["input"], json!({"provider":"boat","action":"cancel","flow":flow}));
+        reply(&mut rt, &wait, json!({}));
+        assert!(rx.try_recv().is_err(), "a cancelled sign-in must not reload the list");
+    }
 }
 
 /// The Machines page of a kernel that syncs setup, with full-access links to a Mac and a Mini.
@@ -1460,6 +1629,7 @@ fn management_machines_add_sends_the_pasted_link_and_shows_why_it_was_refused() 
     rt.click("machines-add");
     rt.frame(0.2);
     next_page_rpc(&rx, "machines.nearby");
+    next_page_rpc(&rx, "ssh.providers");
     rt.click("machine-invite");
     rt.paste("ws://studio:7300/ws");
     rt.frame(0.2);
@@ -1828,6 +1998,7 @@ fn set_up_machine_picks_a_found_computer_and_connects_once_its_code_is_typed() {
     rt.click("machines-add");
     rt.frame(0.2);
     let search = next_page_rpc(&rx, "machines.nearby");
+    next_page_rpc(&rx, "ssh.providers");
     assert!(rt.find("machine-invite").is_some());
     let long = "aleksandra-wisniewska-kowalczyk-macbook-pro-16-northwind-industries";
     let found = |route: &str, name: &str, host: &str, answers: &str| {
@@ -1886,6 +2057,7 @@ fn set_up_machine_says_when_it_finds_no_computer_and_keeps_what_was_typed() {
     rt.click("machines-add");
     rt.frame(0.2);
     let search = next_page_rpc(&rx, "machines.nearby");
+    next_page_rpc(&rx, "ssh.providers");
     rt.click("machine-invite");
     rt.paste("unblock://pair");
     rt.frame(0.2);
@@ -1901,6 +2073,7 @@ fn set_up_machine_says_when_it_finds_no_computer_and_keeps_what_was_typed() {
     rt.click("machines-add");
     rt.frame(0.2);
     let search = next_page_rpc(&rx, "machines.nearby");
+    next_page_rpc(&rx, "ssh.providers");
     reply(&mut rt, &search, json!({"routes":[],"machines":[]}));
     rt.frame(0.2);
     assert!(rt.find("machines-found-none").is_some() && rt.find("machine-invite").is_some());
@@ -1909,6 +2082,7 @@ fn set_up_machine_says_when_it_finds_no_computer_and_keeps_what_was_typed() {
     rt.click("machines-add");
     rt.frame(0.2);
     let search = next_page_rpc(&rx, "machines.nearby");
+    next_page_rpc(&rx, "ssh.providers");
     let why = "macOS isn't letting Unblock use the local network.";
     reply(
         &mut rt,

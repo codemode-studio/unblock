@@ -25,6 +25,7 @@ const {
   menu,
   menuDivider,
   menuItem,
+  openUrl,
   pageHeader,
   popover: sharedPopover,
   popoverFacts,
@@ -324,6 +325,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   let routesKey = null;
   let hostsKey = null;
   const hosts = new Map();
+  const cancelledSignIns = new Map();
   let pending = null;
   let shared = null;
   let error = null;
@@ -356,9 +358,10 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   }
 
   /** A closed Share stops being found and stops taking its code; the link someone copied lives on. */
-  function closeCode() {
+  function leavePanel() {
     clearTimeout(renewal);
     clearTimeout(searching);
+    cancelSignIn(panel);
     if (panel?.anchor === "machines-pair" && panel.pairing) endCode(panel.pairing);
   }
 
@@ -377,7 +380,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   }
 
   function dismiss() {
-    closeCode();
+    leavePanel();
     panel = null;
     options = null;
     removing = null;
@@ -422,6 +425,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
 
   function disconnect() {
     dismiss();
+    cancelledSignIns.clear();
     sync.disconnect();
     read.links = read.devices = false;
     arrived = null;
@@ -487,6 +491,47 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
 
   function apply(frame) {
     if (sync.receive(frame)) return true;
+    if (panel?.providersKey && frame.id === panel.providersKey) {
+      panel.providersKey = null;
+      panel.providers = frame.result?.providers ?? [];
+      return true;
+    }
+    if (cancelledSignIns.has(frame.id)) {
+      const provider = cancelledSignIns.get(frame.id);
+      cancelledSignIns.delete(frame.id);
+      if (frame.result?.flow)
+        invoke("ssh.account", { provider, action: "cancel", flow: frame.result.flow });
+      return true;
+    }
+    if (panel?.signIn && frame.id === panel.signIn.key) {
+      const waiting = !!panel.signIn.flow;
+      panel.signIn = null;
+      if (frame.error) panel.error = rpc.reason(frame.error, "Couldn’t sign in. Try again.");
+      else if (waiting) {
+        panel.account = { ...panel.account, signedIn: true };
+        refreshResources(panel);
+      } else {
+        const { flow, url } = frame.result;
+        panel.signIn = {
+          key: invoke("ssh.account", { provider: panel.provider.id, action: "wait", flow }),
+          flow,
+          url,
+          autoOpen: true,
+        };
+      }
+      return true;
+    }
+    if (panel?.resourcesKey && frame.id === panel.resourcesKey) {
+      panel.resourcesKey = null;
+      if (frame.error)
+        panel.error = rpc.reason(frame.error, "Couldn’t list machines. Refresh to try again.");
+      else {
+        panel.account = frame.result.account;
+        panel.error ??= frame.result.error;
+        panel.resources = frame.result.resources;
+      }
+      return true;
+    }
     if (frame.id === routesKey && routesKey) {
       if (!frame.chunk) routesKey = null;
       else if (machine) {
@@ -596,6 +641,34 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     if (frame.id !== pending?.id) return false;
     const { action, input, panel: target, forget } = pending;
     pending = null;
+    if (action === "signOut") {
+      const message = frame.error ? rpc.reason(frame.error, "Couldn’t confirm sign-out.") : null;
+      if (panel === target) {
+        panel.resources = undefined;
+        if (!frame.error) panel.account = { ...panel.account, signedIn: false };
+        refreshResources(panel);
+        panel.error = message;
+      } else if (message) error = { message };
+      linksKey = invoke("machines.links", {});
+      return true;
+    }
+    if (action === "cloud") {
+      if (frame.error) {
+        const message = rpc.reason(
+          frame.error,
+          "Couldn’t confirm the change. Refresh to check the machine.",
+        );
+        if (panel === target) panel.error = message;
+        else error = { message };
+      } else {
+        if (panel === target) {
+          if (input.action === "connect") panel.done = frame.result;
+          else refreshResources(panel);
+        }
+        if (input.action !== "resume") linksKey = invoke("machines.links", {});
+      }
+      return true;
+    }
     if (action === "configure") {
       if (frame.error) {
         if (panel === target) {
@@ -673,7 +746,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   }
 
   function select(anchor, item, relink) {
-    closeCode();
+    leavePanel();
     options = null;
     panel =
       panel?.anchor === anchor
@@ -695,13 +768,14 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     if (panel && anchor === "machines-add") {
       nearby = null;
       search();
+      if (!relink && ctx.connected) panel.providersKey = invoke("ssh.providers", {});
     }
     shareLink();
   }
 
   function search() {
     if (panel?.anchor !== "machines-add" || nearbyKey || !ctx.connected) return;
-    if (panel.relink || panel.startedAt || panel.ssh) return;
+    if (panel.relink || panel.startedAt || panel.ssh || panel.provider) return;
     nearbyKey = invoke("machines.nearby", {});
   }
 
@@ -1117,23 +1191,42 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   ];
   const DONE_WORD = { fresh: "is linked", update: "is updated", current: "is current" };
 
+  function refreshResources(form) {
+    form.error = null;
+    form.resourcesKey = invoke("ssh.resources", { provider: form.provider.id });
+  }
+
+  function cancelSignIn(form) {
+    if (!form?.signIn) return;
+    const { key, flow } = form.signIn;
+    form.signIn = null;
+    if (!ctx.connected) return;
+    const provider = form.provider.id;
+    if (flow) invoke("ssh.account", { provider, action: "cancel", flow });
+    else cancelledSignIns.set(key, provider);
+  }
+
   function setupDialog(chrome) {
     const form = panel;
     const ssh = !!form.ssh;
+    const provider = form.provider;
+    const account = form.account;
     const running = pending?.panel === form;
     const busy = !!pending || !ctx.connected;
     const width = Math.min(560, chrome.width - 40);
     const address = (form.host ?? "").trim();
     const username = (form.user ?? "").trim();
     const port = (form.port ?? "").trim();
-    const host = (username ? username + "@" : "") + address + (port ? ":" + port : "");
+    const host =
+      form.connecting?.host ??
+      (username ? username + "@" : "") + address + (port ? ":" + port : "");
     const link = (form.invitation ?? "").trim();
     const found = form.name ? [] : computers();
     const computer = ssh ? undefined : found.find(({ key }) => key === form.computer);
     const typedCode = () => (form.code ?? "").replace(" ", "");
     const ready = ssh ? address : computer ? typedCode().length === CODE_CHARS : link;
     function close() {
-      if (!running || ssh) dismiss();
+      if (!running || ssh || provider) dismiss();
     }
     function sendCode() {
       const code = typedCode();
@@ -1160,14 +1253,17 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         form.error = "Enter the username separately from the SSH host.";
         return;
       }
-      form.error = null;
-      form.startedAt = Date.now();
-      if (!hostsKey) hostsKey = subscribe("ssh.hosts", {});
+      startSetup();
       pending = {
         id: invoke("ssh.provision", { host }),
         action: "provision",
         panel: form,
       };
+    }
+    function startSetup() {
+      form.error = null;
+      form.startedAt = Date.now();
+      if (!hostsKey) hostsKey = subscribe("ssh.hosts", {});
     }
     function field(key, id, name, placeholder, layout = { w: "full" }) {
       return col({ key: id + "-group", ...layout, gap: 6, shrink: false }, [
@@ -1205,12 +1301,18 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       ]);
     }
     function choose(change) {
+      cancelSignIn(form);
       form.ssh = false;
+      form.provider = undefined;
+      form.resourcesKey = null;
+      form.resources = undefined;
+      form.account = undefined;
       form.computer = undefined;
       form.chosen = true;
       form.error = null;
       Object.assign(form, change);
-      search();
+      if (form.provider) refreshResources(form);
+      else search();
     }
     function codeField() {
       return col({ key: "machines-code-group", w: "full", gap: 6, shrink: false }, [
@@ -1280,8 +1382,9 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         ],
       );
     }
-    function method(id, title, symbol) {
-      const selected = (id === "ssh") === ssh && !computer;
+    const methodCell = { grow: 1, w: 0, px: 12 };
+    function method(id, title, symbol, source) {
+      const selected = !computer && source === provider && (id === "ssh") === ssh;
       return row(
         {
           key: "machines-method-" + id,
@@ -1289,10 +1392,8 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           label: title,
           selected,
           focusable: !busy,
-          grow: 1,
-          w: 0,
+          ...methodCell,
           h: 56,
-          px: 12,
           align: "center",
           gap: 10,
           radius: radius.lg,
@@ -1300,14 +1401,173 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           borderWidth: 1,
           fill: selected ? "surface-2" : undefined,
           hover: "surface-hover",
-          onPress: busy ? undefined : () => choose({ ssh: id === "ssh" }),
+          onPress:
+            busy || selected ? undefined : () => choose({ ssh: id === "ssh", provider: source }),
         },
         [
           tile(symbol),
-          label(title, "control", { grow: 1, truncate: true }),
+          label(title, "control", { grow: 1, minW: 0, truncate: true }),
           selected ? icon("check", "text-interactive", 14) : null,
         ],
       );
+    }
+    function methodGrid() {
+      const choices = [
+        method("link", "Pairing link", "link"),
+        method("ssh", "SSH", "terminal"),
+        ...(form.providers ?? []).map((source) =>
+          method("provider-" + source.id, source.title, source.icon ?? "servers", source),
+        ),
+      ];
+      const rows = [];
+      for (let i = 0; i < choices.length; i += 2) {
+        rows.push(
+          row({ key: "machines-method-row-" + i, w: "full", gap: 10, shrink: false }, [
+            choices[i],
+            choices[i + 1] ?? box(methodCell),
+          ]),
+        );
+      }
+      return col(
+        { key: "machines-methods", role: "radiogroup", w: "full", gap: 10, shrink: false },
+        rows,
+      );
+    }
+    function resourceRow(resource) {
+      const { id, name, state, connected } = resource;
+      const active = state === "running";
+      const status = form.error ? "Status unknown" : state[0].toUpperCase() + state.slice(1);
+      function actionButton(action, title) {
+        const key = "machines-cloud-" + action + "-" + id;
+        return button({
+          key,
+          title,
+          compact: true,
+          danger: action === "stop",
+          disabled: busy || !!form.resourcesKey || !!form.error,
+          onPress: () => {
+            form.confirm = { action, title, resource, key };
+          },
+        });
+      }
+      return row(
+        { key: "machines-cloud-" + id, w: "full", gap: 6, py: 6, align: "center", shrink: false },
+        [
+          col({ grow: 1, minW: 0, gap: 2 }, [
+            label(name, "control", { wrap: true }),
+            label(status + (connected ? " · SSH connected" : " · Disconnected"), "meta"),
+          ]),
+          active && provider.canStop && (!account || account.canStop)
+            ? actionButton("stop", "Stop")
+            : null,
+          connected
+            ? actionButton("disconnect", "Disconnect")
+            : active && (!account || account.canConnect)
+              ? actionButton("connect", "Connect")
+              : state === "stopped" && provider.canResume && (!account || account.canResume)
+                ? actionButton("resume", "Resume")
+                : null,
+        ],
+      );
+    }
+    function accountActions() {
+      if (!account) return null;
+      const signIn = form.signIn;
+      if (signIn) {
+        const actions = [
+          button({
+            key: "machines-cloud-cancel-sign-in",
+            title: "Cancel",
+            compact: true,
+            onPress: () => cancelSignIn(form),
+          }),
+        ];
+        if (signIn.url) {
+          actions.push(
+            openUrl(
+              {
+                key: "machines-cloud-browser-" + signIn.flow,
+                url: signIn.url,
+                autoOpen: signIn.autoOpen,
+              },
+              [
+                button({
+                  key: "machines-cloud-open-browser",
+                  title: "Open browser",
+                  primary: true,
+                  compact: true,
+                  onPress: () => {},
+                }),
+              ],
+            ),
+          );
+          signIn.autoOpen = false;
+        }
+        return actions;
+      }
+      return button({
+        key: account.signedIn ? "machines-cloud-sign-out" : "machines-cloud-sign-in",
+        title: account.signedIn ? "Sign out" : "Sign in with " + provider.title,
+        primary: !account.signedIn,
+        compact: true,
+        disabled: busy || !!form.resourcesKey,
+        onPress: () => {
+          const input = { provider: provider.id, action: account.signedIn ? "signOut" : "signIn" };
+          const id = invoke("ssh.account", input);
+          if (account.signedIn) pending = { id, action: "signOut", panel: form };
+          else {
+            form.error = null;
+            form.signIn = { key: id };
+          }
+        },
+      });
+    }
+    function resourceList() {
+      if (account && !account.signedIn) return null;
+      if (account && !account.canList)
+        return form.error || form.resourcesKey
+          ? null
+          : label("Sign in again and allow access to list machines.", "hint", {
+              key: "machines-cloud-no-list",
+              wrap: true,
+            });
+      if (form.resources?.length)
+        return col(
+          { key: "machines-cloud-list", w: "full", shrink: false },
+          form.resources.map(resourceRow),
+        );
+      return form.resources && !form.error ? label("No machines found.", "hint") : null;
+    }
+    if (form.confirm) {
+      const { action, title, resource, key } = form.confirm;
+      const consequences = {
+        connect: "New SSH links give this computer full access to the remote machine.",
+        disconnect: "Disconnecting leaves the machine running. Compute charges may continue.",
+        stop: "Stopping interrupts running work. Disk retention is limited and storage charges may continue.",
+        resume: "Resuming starts compute charges. Connect separately once the machine is running.",
+      };
+      return confirmDialog({
+        key: "machines-cloud",
+        title: title + " " + resource.name + "?",
+        message: consequences[action],
+        confirmTitle: title,
+        confirmSymbol: null,
+        danger: action === "stop",
+        disabled: busy,
+        focusReturn: key,
+        onCancel: () => {
+          form.confirm = null;
+        },
+        onConfirm: () => {
+          form.confirm = null;
+          if (action === "connect") {
+            form.connecting = resource;
+            startSetup();
+          }
+          const input = { provider: provider.id, resource: resource.id, action };
+          pending = { id: invoke("ssh.cloud", input), action: "cloud", input, panel: form };
+        },
+      });
     }
     const base = {
       modalKey: "machines-setup",
@@ -1320,10 +1580,29 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       scrollY: true,
     };
     if (!form.startedAt) {
+      const methods = form.name ? null : methodGrid();
+      const title = form.name ? "Link " + form.name : "Set up machine";
+      if (provider) {
+        return dialog(
+          {
+            ...base,
+            title,
+            trailingHeader: iconButton({
+              key: "machines-cloud-refresh",
+              title: "Refresh " + provider.title + " machines",
+              symbol: "reload",
+              onPress:
+                busy || form.resourcesKey || form.signIn ? undefined : () => refreshResources(form),
+            }),
+            footer: accountActions(),
+          },
+          [methods, fieldError("machines-setup-error", form.error), resourceList()],
+        );
+      }
       return dialog(
         {
           ...base,
-          title: form.name ? "Link " + form.name : "Set up machine",
+          title,
           footer: [
             button({
               key: ssh ? "machines-ssh-start" : "machines-connect",
@@ -1359,12 +1638,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
                   )
                 : null,
           computer ? codeField() : null,
-          form.name
-            ? null
-            : row({ w: "full", gap: 10, shrink: false }, [
-                method("link", "Pairing link", "link"),
-                method("ssh", "SSH", "terminal"),
-              ]),
+          methods,
           ssh
             ? label("New SSH links give this computer full access to the remote machine.", "hint", {
                 wrap: true,
@@ -1391,11 +1665,12 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     const failedStep =
       !running && !form.done ? (record?.problem?.step ?? (form.error ? "check" : null)) : null;
     const change = record?.change;
+    const displayName = form.connecting?.name ?? host;
     const title = form.done
-      ? host + " " + (DONE_WORD[change] ?? "is linked")
+      ? displayName + " " + (DONE_WORD[change] ?? "is linked")
       : running
-        ? (change === "update" ? "Updating " : "Setting up ") + host
-        : (change === "update" ? "Update " : "Set up ") + host;
+        ? (change === "update" ? "Updating " : "Setting up ") + displayName
+        : (change === "update" ? "Update " : "Set up ") + displayName;
     const final = record?.problem?.reason === "platform";
     const steps = col(
       { key: "machines-ssh-steps", w: "full", shrink: false },
@@ -1430,21 +1705,32 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
                 compact: true,
                 onPress: dismiss,
               })
-            : running || final
+            : provider && !running
               ? button({
-                  key: "machines-ssh-close",
-                  title: "Close",
+                  key: "machines-cloud-back",
+                  title: "Back to " + provider.title,
                   compact: true,
-                  onPress: dismiss,
+                  onPress: () => {
+                    form.startedAt = null;
+                    form.connecting = null;
+                    refreshResources(form);
+                  },
                 })
-              : button({
-                  key: "machines-ssh-start",
-                  title: "Try again",
-                  primary: true,
-                  compact: true,
-                  disabled: busy,
-                  onPress: submit,
-                }),
+              : running || final
+                ? button({
+                    key: "machines-ssh-close",
+                    title: "Close",
+                    compact: true,
+                    onPress: dismiss,
+                  })
+                : button({
+                    key: "machines-ssh-start",
+                    title: "Try again",
+                    primary: true,
+                    compact: true,
+                    disabled: busy,
+                    onPress: submit,
+                  }),
         ],
       },
       [steps],

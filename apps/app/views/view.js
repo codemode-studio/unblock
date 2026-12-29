@@ -1456,6 +1456,7 @@ function dialog(
   const footerNode = hasFooter
     ? ui.row(
         {
+          key: key ? key + "-footer" : undefined,
           w: "full",
           h: 52,
           px: 20,
@@ -1521,7 +1522,7 @@ function dialog(
       headerNode,
       showHeaderDivider ? divider() : null,
       ...bodyNodes,
-      footerNode ? divider() : null,
+      footerNode ? divider({ key: key ? key + "-footer-divider" : undefined }) : null,
       footerNode,
     ],
   );

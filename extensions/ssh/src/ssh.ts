@@ -7,6 +7,8 @@ import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import type * as Cloud from "./cloud.ts";
+
 /** An alias from the user's SSH config, or `user@host`, optionally followed by a port. */
 export const Host = Schema.String.pipe(
   Schema.check(
@@ -17,6 +19,9 @@ export const Host = Schema.String.pipe(
   ),
 );
 export type Host = typeof Host.Type;
+export type Target = Host | Cloud.Target;
+
+export const label = (target: Target) => (typeof target === "string" ? target : target.alias);
 
 export const Problem = Schema.Literals([
   "host-key",
@@ -52,7 +57,7 @@ const controlDirectory = () => {
   return directory;
 };
 
-const options = (control: string, host: Host) => [
+const common = [
   "-o",
   "BatchMode=yes",
   "-o",
@@ -69,6 +74,10 @@ const options = (control: string, host: Host) => [
   "ServerAliveInterval=15",
   "-o",
   "ServerAliveCountMax=3",
+];
+
+const options = (control: string, host: Host) => [
+  ...common,
   "-o",
   "ControlMaster=auto",
   "-o",
@@ -87,11 +96,35 @@ const destination = (host: Host) => {
 };
 
 /** The arguments that run `command` on `host`; `-W` forwards for a dial instead. */
-export const args = (host: Host, command: ReadonlyArray<string>) => [
-  ...options(controlDirectory(), host),
-  ...command,
-  ...destination(host),
-];
+export const args = (host: Target, command: ReadonlyArray<string>) => {
+  if (typeof host === "string")
+    return [...options(controlDirectory(), host), ...command, ...destination(host)];
+  const { endpoint, identity, knownHosts, alias } = host;
+  const pinned = knownHosts.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("%", "%%");
+  return [
+    "-F",
+    "/dev/null",
+    ...common,
+    "-o",
+    "IdentityAgent=none",
+    "-o",
+    "IdentitiesOnly=yes",
+    "-o",
+    "GlobalKnownHostsFile=/dev/null",
+    "-o",
+    `UserKnownHostsFile="${pinned}"`,
+    "-o",
+    `HostKeyAlias=${alias}`,
+    "-i",
+    identity,
+    "-l",
+    endpoint.user,
+    "-p",
+    String(endpoint.port),
+    ...command,
+    endpoint.host,
+  ];
+};
 
 /** What a failed `ssh` said, as the user can act on it. */
 export const explain = (host: string, stderr: string): SshFailed => {
@@ -142,14 +175,15 @@ export interface Ran {
  * Exit 3 is the remote script refusing a step; its words come back as `refused`.
  */
 export const run = (
-  host: Host,
+  target: Target,
   remote: string,
   stdin?: Uint8Array,
 ): Effect.Effect<Ran, SshFailed> =>
   Effect.callback<Ran, SshFailed>((resume, signal) => {
+    const host = label(target);
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn("ssh", [...args(host, []), remote], {
+      child = spawn("ssh", [...args(target, []), remote], {
         stdio: ["pipe", "pipe", "pipe"],
         signal,
       });
@@ -205,7 +239,25 @@ export const run = (
           ),
         );
       }
-      if (code === 255) return resume(Effect.fail(explain(host, stderr)));
+      if (code === 255) {
+        const problem = explain(host, stderr);
+        if (
+          typeof target !== "string" &&
+          (problem.problem === "host-key" || problem.problem === "auth")
+        ) {
+          return resume(
+            Effect.fail(
+              new SshFailed({
+                host,
+                problem: problem.problem,
+                message:
+                  "SSH could not verify the cloud machine or its access key. Check the resource and reconnect.",
+              }),
+            ),
+          );
+        }
+        return resume(Effect.fail(problem));
+      }
       const last = stderr.trim().split("\n").at(-1) ?? "";
       resume(
         Effect.fail(
