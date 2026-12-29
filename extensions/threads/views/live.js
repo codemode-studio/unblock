@@ -16,6 +16,7 @@ const pullRequestSession = require("./pull-request-live");
 const browserSession = require("./browser-session");
 const deviceSession = require("./device-session");
 const linkedView = require("./linked");
+const avatars = require("./avatars");
 const issueView = require("./issue");
 const galleryView = require("./gallery");
 const edits = new Map();
@@ -1849,6 +1850,7 @@ function receive(answer) {
   if (terminal?.receive(frame)) return;
   if (browser?.receive(frame)) return;
   if (device?.receive(frame)) return;
+  if (avatars.receive(frame)) return;
   if (issueView.receiveComment(frame, issue) || issue?.receive(frame) || linked?.receive(frame))
     return;
   if (reader?.receive(frame) || previewed?.reader?.receive(frame)) return;
@@ -2123,6 +2125,7 @@ function offline() {
   comparison = null;
   issue?.detach();
   issue = null;
+  avatars.offline();
   issueView.offline();
   pullRequestSession.offline();
   backgroundWork.offline();

@@ -1,5 +1,6 @@
 import type { Caller } from "@unblock/contracts/caller";
 import {
+  type IssueActor,
   IssueEventKind,
   IssueEventReference,
   IssueInvolvement,
@@ -52,8 +53,20 @@ const Entry = Schema.Struct({
 });
 type Entry = typeof Entry.Type;
 
+const Avatars = Schema.optional(
+  Schema.Record(Schema.String, Schema.String).annotate({
+    description: "The avatarUrl of each person who has one, by login.",
+  }),
+);
+
 const Detail = Schema.Struct({
   ...Entry.fields,
+  labelColors: Schema.optional(
+    Schema.Record(Schema.String, Schema.String).annotate({
+      description: "The color of each label that has one, by name.",
+    }),
+  ),
+  avatars: Avatars,
   states: Schema.Array(IssueState),
   createdAt: Schema.String,
   closedAt: Schema.NullOr(Schema.String),
@@ -202,6 +215,7 @@ const Candidates = Command.make("source-control.issueCandidates", {
       Schema.Struct({
         login: Schema.String,
         name: Schema.NullOr(Schema.String),
+        avatarUrl: Schema.optional(Schema.NullOr(Schema.String)),
       }),
     ),
     truncated: Schema.Boolean,
@@ -228,6 +242,7 @@ const Comments = Command.make("source-control.issueComments", {
       }),
     ),
     nextCursor: Schema.NullOr(Schema.String),
+    avatars: Avatars,
   }),
 });
 
@@ -251,6 +266,13 @@ const explain = (error: IssueTrackerError) =>
   new Command.Failure({ reason: error.detail.trim() || error.message });
 
 const actorName = (actor: { readonly login: string } | null) => actor?.login ?? null;
+
+const avatarsOf = (people: ReadonlyArray<IssueActor | null>) =>
+  Object.fromEntries(
+    people.flatMap((person) =>
+      person === null || person.avatarUrl === null ? [] : [[person.login, person.avatarUrl]],
+    ),
+  );
 
 const trackerOf = (repository: Repository) =>
   repository.issues === undefined
@@ -380,6 +402,15 @@ export const register = Effect.fnUntraced(function* (resolve: {
       const detail = yield* tracker.getIssue(target).pipe(Effect.mapError(explain));
       return {
         ...entryOf(tracker, target, detail),
+        labelColors: Object.fromEntries(
+          detail.labels.flatMap(({ name, color }) => (color === null ? [] : [[name, color]])),
+        ),
+        avatars: avatarsOf([
+          detail.author,
+          ...detail.assignees,
+          ...detail.comments.map((comment) => comment.author),
+          ...detail.events.map((event) => event.actor),
+        ]),
         states: detail.states,
         createdAt: detail.createdAt,
         closedAt: detail.closedAt,
@@ -516,6 +547,7 @@ export const register = Effect.fnUntraced(function* (resolve: {
         assignees: found.assignees.map((item) => ({
           login: item.login,
           name: item.name ?? null,
+          avatarUrl: item.avatarUrl,
         })),
         truncated: found.truncated,
       };
@@ -535,6 +567,7 @@ export const register = Effect.fnUntraced(function* (resolve: {
           createdAt: comment.createdAt,
         })),
         nextCursor: page.nextCursor,
+        avatars: avatarsOf(page.comments.map((comment) => comment.author)),
       };
     }),
   );

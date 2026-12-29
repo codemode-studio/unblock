@@ -1666,6 +1666,145 @@ fn live_issue_detail_edits_title_body_labels_and_loads_earlier_comments() {
     );
 }
 
+fn issue_with_activity() -> (Runtime<Window>, Receiver<Value>, Option<Value>) {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let url = LINKED_ISSUE;
+    let issue = json!({
+        "tracker":"github","host":"github.com","scope":"donnes/monodrive","key":"12","url":url,"displayKey":"#12",
+        "title":"Fix sync queue","source":"manual","linkedAt":"2026-12-18T10:00:00.000Z"
+    });
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":linked_thread(json!([issue]), json!([])),"runs":[],"visibleTurnItems":[]}}),
+    );
+    reply(&mut rt, &menu_check(&rx, "t"), json!({"allowed":true}));
+    open_surface(&mut rt, "surface-link");
+    let detail = json!({
+        "tracker":"github","host":"github.com","scope":"donnes/monodrive","key":"12","displayKey":"#12",
+        "title":"Fix sync queue","url":url,"state":{"name":"Open","category":"open"},
+        "states":[{"name":"Open","category":"open"},{"name":"Closed","category":"closed"}],
+        "author":"zoe","assignees":["zoe"],"labels":["bug"],"labelColors":{"bug":"00c800"},
+        "avatars":{"zoe":"https://avatars.githubusercontent.com/u/1?v=4"},
+        "createdAt":"2026-12-15T09:00:00Z","updatedAt":"2026-12-15T10:00:00Z","closedAt":null,
+        "body":"Uploads stall.","commentCount":1,"commentsTruncated":false,"commentsCursor":null,
+        "comments":[{"id":"c1","author":"zoe","body":"Seen twice.","createdAt":"2026-12-15T10:00:00Z"}],
+        "viewerPermissions":{"setState":true,"comment":true,"edit":true,"labels":true,"assignees":true},
+        "linkedPullRequests":[],
+        "activity":[{
+            "id":"e1","kind":"referenced","actor":"zoe","createdAt":"2026-12-15T10:05:00Z","detail":null,
+            "reference":{"kind":"pull-request","repository":"donnes/monodrive","number":31,"url":"https://github.com/donnes/monodrive/pull/31"}
+        }]
+    });
+    reply(
+        &mut rt,
+        &next_call(&rx, "source-control.issue"),
+        detail.clone(),
+    );
+    rt.click("linked-issue-12");
+    rt.frame(0.2);
+    let calls: Vec<_> = rx.try_iter().collect();
+    let of = |id: &'static str| calls.iter().filter(move |call| call["params"]["id"] == id);
+    reply(&mut rt, of("source-control.issue").next().unwrap(), detail);
+    assert!(
+        of("source-control.avatar").count() <= 1,
+        "a person's picture is asked for once"
+    );
+    let picture = of("source-control.avatar").next().cloned();
+    (rt, rx, picture)
+}
+
+fn has_color(rt: &mut Runtime<Window>, within: &str, color: [u8; 3]) -> bool {
+    let shot = rt.capture_subtree_pixels(within).unwrap();
+    let (_, _, pixels) = shot.to_rgba().unwrap();
+    pixels.chunks(4).any(|pixel| pixel[..3] == color)
+}
+
+#[test]
+fn live_issue_detail_shows_pictures_and_the_colors_of_labels() {
+    let picture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEElEQVR42mNgOMGAHQ0tCQCJ5TIBgf2TMgAAAABJRU5ErkJggg==";
+    let (mut rt, rx, asked) = issue_with_activity();
+    let asked = asked.expect("the picture is asked for");
+    assert_eq!(
+        asked["params"]["input"],
+        json!({"url":"https://avatars.githubusercontent.com/u/1?v=4"})
+    );
+    let letters = |rt: &Runtime<Window>| {
+        let elements = rt.elements();
+        let is_letter = |e: &&rune::ElementInfo| e.text.as_deref() == Some("z");
+        elements.iter().filter(is_letter).count()
+    };
+    assert_eq!(letters(&rt), 4, "a letter stands in for each picture");
+    reply(&mut rt, &asked, json!({"image":picture}));
+    let image = crate::images::resolve_image_at(picture, None, Some(16.)).unwrap();
+    while !image.is_ready() {
+        std::thread::yield_now();
+    }
+    rt.frame(1. / 60.);
+    assert_eq!(letters(&rt), 0);
+
+    assert!(has_color(&mut rt, "issue-label-bug", [0, 200, 0]));
+    rt.click("issue-edit-labels");
+    rt.frame(0.3);
+    reply(
+        &mut rt,
+        &next_call(&rx, "source-control.issueCandidates"),
+        json!({"labels":[{"name":"sync","color":"c80000"}],"assignees":[],"truncated":false}),
+    );
+    rt.frame(0.3);
+    assert!(has_color(&mut rt, "issue-label-opt-sync", [200, 0, 0]));
+}
+
+#[test]
+fn live_issue_headers_and_events_are_as_wide_as_their_text() {
+    let (rt, _, _) = issue_with_activity();
+    let panel = rect(&rt, "panel");
+    for key in ["issue-description", "issue-activity", "issue-event-e1"] {
+        let [x, _, w, _] = rect(&rt, key);
+        assert!(
+            x + w < panel[0] + panel[2] - 80.,
+            "{key} takes the whole row"
+        );
+    }
+}
+
+#[test]
+fn live_issue_label_picker_holds_what_it_shows_while_it_loads_and_after() {
+    let (mut rt, rx, _) = issue_with_activity();
+    rt.click("issue-edit-labels");
+    rt.frame(0.3);
+    let menu = rect(&rt, "issue-labels-menu");
+    let waiting: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| {
+            e.key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("issue-labels-sk"))
+        })
+        .collect();
+    assert!(!waiting.is_empty());
+    for e in waiting {
+        let [x, _, w, _] = e.rect;
+        assert!(
+            menu[0] <= x && x + w <= menu[0] + menu[2],
+            "{:?} runs out of the picker",
+            e.key
+        );
+    }
+    let labels: Vec<_> = (0..40)
+        .map(|i| json!({"name":format!("area {i}"),"color":null}))
+        .collect();
+    reply(
+        &mut rt,
+        &next_call(&rx, "source-control.issueCandidates"),
+        json!({"labels":labels,"assignees":[],"truncated":false}),
+    );
+    rt.frame(0.3);
+    assert!(rect(&rt, "issue-labels-menu")[3] <= 260.);
+}
+
 #[test]
 fn a_thread_at_rest_raises_nothing_so_paint_reuses_the_last_frame() {
     let mut rt = desktop_runtime();

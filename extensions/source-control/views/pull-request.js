@@ -115,28 +115,8 @@ function external(input, key, url, title, children, props = {}) {
   return live ? ui.openUrl({ url }, [node]) : node;
 }
 
-function fold(key, title, open, onPress, trailing = []) {
-  return row({ w: "full", h: 28, align: "center", gap: 8, shrink: false }, [
-    row(
-      {
-        key,
-        role: "button",
-        label: title,
-        focusable: true,
-        align: "center",
-        gap: 4,
-        h: 24,
-        px: 4,
-        ml: -4,
-        radius: radius.sm,
-        hover: "surface-hover",
-        onPress,
-      },
-      [label(title, "section"), icon(open ? "down" : "right", "icon-weak", 10)],
-    ),
-    box({ grow: 1 }),
-    ...trailing,
-  ]);
+function face(input, person, color) {
+  return ui.avatar(authorOf(person), color, 16, { src: input.picture?.(person) });
 }
 
 function checksSummary(checks) {
@@ -253,7 +233,7 @@ function header(input, state, request, trigger, wide) {
         update: input.review.canEdit ? input.review.update : null,
       }),
       row({ key: "pr-author-row", w: "full", align: "center", gap: 6, minW: 0 }, [
-        ui.avatar(author, "violet", 16),
+        face(input, request.author, "violet"),
         label(author, "control", { color: "text-strong", truncate: true, shrink: true }),
         updated
           ? label("· updated " + updated.toLowerCase(), "meta", {
@@ -408,7 +388,7 @@ function chip(key, text) {
   return ui.chip({ key, text, tone: "subtle" });
 }
 
-function properties(request) {
+function properties(input, request) {
   const reviewers = request.reviewers ?? [];
   const labels = request.labels ?? [];
   return col({ key: "request-properties", w: "full", gap: 2, shrink: false }, [
@@ -418,7 +398,7 @@ function properties(request) {
       reviewers.length
         ? reviewers.map((reviewer, i) =>
             row({ key: "reviewer-" + i, gap: 6, align: "center", shrink: false }, [
-              ui.avatar(authorOf(reviewer), "blue", 16),
+              face(input, reviewer, "blue"),
               label(authorOf(reviewer), "control", { color: "text-strong" }),
             ]),
           )
@@ -428,7 +408,7 @@ function properties(request) {
       "Labels",
       "hash",
       labels.length
-        ? labels.map((item, i) => chip("label-" + i, item.name))
+        ? labels.map((item, i) => items.labelChip("label-" + i, item.name, item.color))
         : [label("None", "control", { color: "text-weaker" })],
     ),
   ]);
@@ -441,14 +421,14 @@ function description(input, state, request) {
   const update = input.review.canEdit ? input.review.update : null;
   const shown = body.trim();
   return col({ key: "request-description", w: "full", gap: 6, shrink: false }, [
-    fold(
-      "request-description-toggle",
-      "Description",
-      state.descriptionOpen,
-      () => {
+    items.section({
+      key: "request-description-toggle",
+      title: "Description",
+      open: state.descriptionOpen,
+      toggle: () => {
         state.descriptionOpen = !state.descriptionOpen;
       },
-      [
+      trailing: [
         update && edits.body === null
           ? items.editTrigger("pr-edit-body-start", "Edit description", busy, () => {
               edits.body = body;
@@ -456,7 +436,7 @@ function description(input, state, request) {
             })
           : null,
       ],
-    ),
+    }),
     !state.descriptionOpen
       ? null
       : edits.body !== null
@@ -639,14 +619,14 @@ function checksSection(input, state, request) {
     state.checksOpen ??
     checks.some((check) => FAILED.has(check.status) || check.status === "pending");
   return col({ key: "request-checks", w: "full", gap: 2, shrink: false }, [
-    fold(
-      "request-checks-toggle",
-      "Checks",
+    items.section({
+      key: "request-checks-toggle",
+      title: "Checks",
       open,
-      () => {
+      toggle: () => {
         state.checksOpen = !open;
       },
-      [
+      trailing: [
         input.review.refreshed ? label("Checked just now", "meta") : null,
         hasFailed && input.review.rerunFailedChecks
           ? button({
@@ -658,8 +638,8 @@ function checksSection(input, state, request) {
               onPress: () => input.review.rerunFailedChecks(),
             })
           : null,
-      ].filter(Boolean),
-    ),
+      ],
+    }),
     ...(open ? checks.map((check, i) => checkRow(input, state, check, i)) : []),
   ]);
 }
@@ -785,7 +765,7 @@ function discussion(input, state, thread, index) {
         ],
       ),
       ...thread.comments.map((comment) =>
-        items.note(comment, input.now, input.contentWidth - 22, input.open),
+        items.note(comment, { ...input, width: input.contentWidth - 22 }),
       ),
       input.review.readOnly
         ? null
@@ -821,7 +801,7 @@ function commentCard(input, state, request, comment) {
   const long =
     body.length > LONG_COMMENT.characters || body.split("\n").length > LONG_COMMENT.lines;
   const open = state.expanded.has(comment.id);
-  const card = items.note(comment, input.now, input.contentWidth, input.open);
+  const card = items.note(comment, { ...input, width: input.contentWidth });
   const canAttach = Array.isArray(input.comments) && body.trim();
   return col({ key: "comment-" + comment.id, w: "full", gap: 4, shrink: false }, [
     long && !open ? col({ w: "full", maxH: LONG_COMMENT.height, clip: true }, [card]) : card,
@@ -959,15 +939,15 @@ function commentsSection(input, state, request) {
       ]
     : [];
   return col({ key: "request-review", w: "full", gap: 10, shrink: false }, [
-    fold(
-      "request-comments-toggle",
+    items.section({
+      key: "request-comments-toggle",
       title,
-      state.commentsOpen,
-      () => {
+      open: state.commentsOpen,
+      toggle: () => {
         state.commentsOpen = !state.commentsOpen;
       },
-      tools,
-    ),
+      trailing: tools,
+    }),
     ...(state.commentsOpen
       ? [
           request.commentsTruncated ? label("Showing the most recent comments", "meta") : null,
@@ -984,7 +964,7 @@ function commentsSection(input, state, request) {
 
 function summary(input, state, request) {
   return [
-    properties(request),
+    properties(input, request),
     description(input, state, request),
     checksSection(input, state, request),
     commentsSection(input, state, request),

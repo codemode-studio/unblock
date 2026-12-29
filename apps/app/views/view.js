@@ -309,7 +309,7 @@ function titlebar(children) {
   );
 }
 
-function menu({ key, width, height, label: name, header, footer }, children) {
+function menu({ key, width, height, maxH, label: name, header, footer }, children) {
   return ui.col(
     {
       key,
@@ -317,6 +317,7 @@ function menu({ key, width, height, label: name, header, footer }, children) {
       label: name,
       w: width,
       h: height,
+      maxH,
       minH: 0,
       shrink: true,
       fill: "surface-floating",
@@ -917,7 +918,7 @@ const chipTones = {
   info: { fill: "surface-hover", color: "status-info" },
 };
 
-function chip({ key, text, symbol, tone = "neutral", mono = false }) {
+function chip({ key, text, symbol, leading, tone = "neutral", mono = false, truncate = false }) {
   const palette = chipTones[tone] ?? chipTones.neutral;
   const ink = palette.color;
   return ui.row(
@@ -927,14 +928,18 @@ function chip({ key, text, symbol, tone = "neutral", mono = false }) {
       px: 6,
       gap: 4,
       align: "center",
-      shrink: false,
+      shrink: truncate,
+      ...(truncate ? { minW: 0 } : {}),
       radius: radius.sm,
       fill: palette.fill,
     },
     [
-      symbol ? icon(symbol, ink, 12) : null,
+      leading ?? (symbol ? icon(symbol, ink, 12) : null),
       text != null
-        ? label(String(text), mono ? "reference" : "meta", { color: ink, shrink: false })
+        ? label(String(text), mono ? "reference" : "meta", {
+            color: ink,
+            ...(truncate ? { minW: 0, truncate } : { shrink: false }),
+          })
         : null,
     ],
   );
@@ -2341,6 +2346,15 @@ function avatarFill(color) {
   };
 }
 
+function avatarRing(corner) {
+  return ui.box({
+    pin: { left: 0, right: 0, top: 0, bottom: 0 },
+    radius: corner,
+    border: "avatar-ring",
+    borderWidth: 0.5,
+  });
+}
+
 function identityTile(name, size, chosen, src, cwd) {
   const corner = tileRadius(size);
   if (chosen?.kind === "emoji") {
@@ -2348,12 +2362,6 @@ function identityTile(name, size, chosen, src, cwd) {
       ui.text(chosen.emoji, { size: Math.floor(size * 0.75), lineHeight: size }),
     ]);
   }
-  const ring = ui.box({
-    pin: { left: 0, right: 0, top: 0, bottom: 0 },
-    radius: corner,
-    border: "avatar-ring",
-    borderWidth: 0.5,
-  });
   const color = chosen?.color ?? mark(name).color;
   const glyph =
     chosen?.kind === "lucide" && pickable.has(chosen.name)
@@ -2378,7 +2386,7 @@ function identityTile(name, size, chosen, src, cwd) {
     [glyph],
   );
   const picture = !chosen && src ? ui.image({ src, cwd, size, radius: corner }, [letter]) : letter;
-  return ui.box({ w: size, h: size, shrink: false }, [picture, ring]);
+  return ui.box({ w: size, h: size, shrink: false }, [picture, avatarRing(corner)]);
 }
 
 function spaceTile(space, size, options) {
@@ -2392,8 +2400,8 @@ function botPortrait(name, appearance, size, options = {}) {
   return options.needsYou ? withStatus(content, size, 0, { needsYou: true }) : content;
 }
 
-function avatar(name, color, size, options) {
-  const content = ui.row(
+function avatar(name, color, size, { src, ...options } = {}) {
+  const letter = ui.row(
     { w: size, h: size, center: true, radius: size / 2, ...avatarFill(color) },
     [
       ui.text(name[0], {
@@ -2404,6 +2412,12 @@ function avatar(name, color, size, options) {
       }),
     ],
   );
+  const content = src
+    ? ui.box({ w: size, h: size }, [
+        ui.image({ src, size, radius: size / 2 }, [letter]),
+        avatarRing(size / 2),
+      ])
+    : letter;
   return withStatus(content, size, size / 2, options);
 }
 

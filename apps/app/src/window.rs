@@ -623,6 +623,7 @@ impl Window {
 
 fn source_control_views(sources: ViewSources) -> ViewSources {
     sources
+        .with("avatars.js", extension_view!("source-control/views/avatars.js"))
         .with("issue.js", extension_view!("source-control/views/issue.js"))
         .with(
             "pull-request.js",

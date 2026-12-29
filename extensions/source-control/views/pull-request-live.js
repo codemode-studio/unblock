@@ -1,4 +1,5 @@
 const rpc = require("./rpc");
+const avatars = require("./avatars");
 const pullRequest = require("./pull-request");
 const { folderFor, sameRepository } = require("./review-items");
 
@@ -551,6 +552,7 @@ function session({ threadId, cwd, tab }, call, interrupt) {
         ...input,
         now: new Date().toISOString(),
         review: review(input.thread),
+        picture: (person) => avatars.pictureAt(call, person?.avatarUrl),
         open(target) {
           if (target?.link) {
             if (tab.link?.projectId) target.link.projectId = tab.link.projectId;

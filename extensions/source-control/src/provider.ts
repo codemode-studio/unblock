@@ -180,6 +180,8 @@ export interface Implementation {
     account: Account,
     repositories: ReadonlyArray<string>,
   ) => Effect.Effect<ReadonlyMap<string, string>, Unavailable>;
+  /** Where the host serves the small picture of a person, from an `avatarUrl` it gave; null when the address isn't the host's own. */
+  readonly avatar?: (url: string) => Effect.Effect<string | null>;
   /** Lists CI workflow run artifacts attached to `headSha` in `repository`. */
   readonly artifacts?: (
     account: Account,

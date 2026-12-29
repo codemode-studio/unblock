@@ -576,6 +576,7 @@ export const makeFakeGitHub = async () => {
   const requests: Array<FakeRequest> = [];
   const viewers = new Map<string, string>();
   const limited = new Set<string>();
+  const pictures = new Map<string, Buffer>();
   const merges: Array<{ number: number; method: string; by: string }> = [];
   const reviewSubmissions: Array<FakeReviewSubmission> = [];
   const reruns: Array<{ job: number; by: string }> = [];
@@ -1594,6 +1595,11 @@ export const makeFakeGitHub = async () => {
         return json(response, 200, { data });
       }
       requests.push({ method, path, token, operations: [] });
+      if (path.startsWith("/avatars/")) {
+        const picture = pictures.get(path.slice("/avatars/".length));
+        response.writeHead(picture === undefined ? 404 : 200, { "content-type": "image/png" });
+        return response.end(picture);
+      }
       if (viewer === undefined) return json(response, 401, { message: "Bad credentials" });
       rest(method, path, body, viewer, response, address.searchParams, request.headers.accept);
     });
@@ -1639,6 +1645,8 @@ export const makeFakeGitHub = async () => {
   return {
     url: `http://127.0.0.1:${port}`,
     requests,
+    /** The picture it serves without a sign-in at `/avatars/<login>`. */
+    pictures,
     /** The merges GitHub made, with the method and the login that asked. */
     merges,
     /** The reviews GitHub received, as they were sent. */

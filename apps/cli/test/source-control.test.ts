@@ -83,6 +83,8 @@ const chooseAccounts = (hosts: Record<string, string>, projects: Record<string, 
     invoke("settings.set", { id: "source-control.projectAccounts", value: projects }),
   ]);
 
+const avatar = (url: string) => invoke("source-control.avatar", { url });
+
 const tokensSeen = (from: number) => new Set(github.requests.slice(from).map((each) => each.token));
 
 /** `tokensSeen` without the kernel's own lookups, each minute, of other repositories' branches. */
@@ -1810,6 +1812,8 @@ export default Extension.make({
       body: "A renamed folder keeps its old entries.",
       state: { category: "open", name: "Open" },
       labels: ["bug"],
+      labelColors: { bug: "ededed" },
+      avatars: { "donnes-work": "https://avatars.example.invalid/donnes-work" },
       comments: [{ author: "donnes-work", body: "Seen on Linux too." }],
       activity: [{ kind: "labeled", actor: "donnes-work", detail: "bug" }],
     });
@@ -1871,7 +1875,13 @@ export default Extension.make({
     );
     expect(seen.offered).toMatchObject({
       labels: [{ name: "bug" }, { name: "maps" }],
-      assignees: expect.arrayContaining([{ login: "donnes-work", name: null }]),
+      assignees: expect.arrayContaining([
+        {
+          login: "donnes-work",
+          name: null,
+          avatarUrl: "https://avatars.example.invalid/donnes-work",
+        },
+      ]),
       truncated: false,
     });
     expect(seen.read).toMatchObject({
@@ -1883,6 +1893,30 @@ export default Extension.make({
     expect(seen.nothing).toContain("Provide at least one of title, body, labels or assignees");
     expect(seen.blank).toContain("title");
     expect(seen.belowAuto).toContain("needs the auto level");
+  });
+
+  it("reads a person's picture from their code host once, signed out, and from nowhere else", async () => {
+    const picture = Buffer.from("89504e470d0a1a0a", "hex");
+    github.pictures.set("donnes-work", picture);
+    const from = github.requests.length;
+    const seen = await kernel.run(
+      Effect.all({
+        first: avatar(`${github.url}/avatars/donnes-work?v=4`),
+        again: avatar(`${github.url}/avatars/donnes-work?v=4`),
+        gone: avatar(`${github.url}/avatars/nobody`),
+        elsewhere: avatar("https://avatars.example.invalid/donnes-work"),
+      }),
+    );
+    expect(seen).toEqual({
+      first: { image: `data:image/png;base64,${picture.toString("base64")}` },
+      again: seen.first,
+      gone: { image: null },
+      elsewhere: { image: null },
+    });
+    expect(github.requests.slice(from)).toMatchObject([
+      { path: "/avatars/donnes-work", token: null },
+      { path: "/avatars/nobody", token: null },
+    ]);
   });
 
   it("lists the artifacts of every workflow run on a pull request's head, and saves one without sending GitHub's token to its storage", async () => {

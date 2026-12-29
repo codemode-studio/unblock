@@ -12,6 +12,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import * as Artifacts from "./artifacts.ts";
+import * as Avatars from "./avatars.ts";
 import * as Gh from "./gh.ts";
 import * as Releases from "./releases.ts";
 import * as Repositories from "./repositories.ts";
@@ -151,6 +152,7 @@ export default Extension.make({
           Effect.flatMap(apiUrl, (url) => listRepositories(account, url, query)),
         currentNames: (account, repositories) =>
           Effect.flatMap(apiUrl, (url) => Repositories.currentNames(account, url, repositories)),
+        avatar: (url) => Effect.map(apiUrl, (api) => Avatars.addressOf(api, url)),
         artifacts: (account, repository, headSha) =>
           Effect.flatMap(apiUrl, (url) =>
             Artifacts.listArtifacts(account, url, repository, headSha),

@@ -37,6 +37,7 @@ const {
 } = require("./view");
 const onlyPage = require("@unblock/onlyPage");
 const { snoozeTimes } = require("./time");
+const avatars = require("./avatars");
 const issueView = require("./issue");
 const pullRequestSession = require("./pull-request-live");
 const { hostOf, itemTab, repositoryOf, sameRepository } = require("./review-items");
@@ -470,6 +471,7 @@ function createView({
 
   function receive(frame) {
     if (
+      avatars.receive(frame) ||
       issueView.receiveComment(frame, activeIssueSession()) ||
       pullRequestSession.receivePost(frame)
     ) {
@@ -485,6 +487,7 @@ function createView({
     openMenu = null;
     filterSub = null;
     detachSession();
+    avatars.offline();
     issueView.offline();
     pullRequestSession.offline();
   }

@@ -19,6 +19,7 @@ const {
   tooltip,
 } = require("./view");
 const { empty, divider, folderFor, itemTab } = require("./review-items");
+const avatars = require("./avatars");
 const issueView = require("./issue");
 const rpc = require("./rpc");
 
@@ -194,7 +195,9 @@ function entryRow(entry, rowKey, context) {
           label(entry.title, "control", { color: "text-strong", minW: 0, truncate: true }),
         ]),
         row({ w: "full", gap: 6, align: "center", minW: 0 }, [
-          entry.author ? avatar(entry.author, "violet", 14) : null,
+          entry.author
+            ? avatar(entry.author, "violet", 14, { src: context.picture?.(entry.avatarUrl) })
+            : null,
           entry.author ? label(entry.author, "meta", { color: "text-weak", shrink: false }) : null,
           pull
             ? null
@@ -470,6 +473,7 @@ function liveSession({ threadId, cwd: initialCwd }, call, open) {
         title: detail?.title ?? link.title,
         state: detail?.state ?? null,
         author: nameOf(detail?.author),
+        avatarUrl: detail?.avatars?.[detail.author],
         tracker: link.tracker,
         scope: link.scope,
         host: link.host,
@@ -507,6 +511,7 @@ function liveSession({ threadId, cwd: initialCwd }, call, open) {
         state: source.state ?? link.state,
         isDraft: source.isDraft ?? link.isDraft ?? false,
         author: nameOf(source.author),
+        avatarUrl: source.author?.avatarUrl,
         head: source.headBranch,
         base: source.baseBranch,
         additions: source.additions,
@@ -749,6 +754,7 @@ function liveSession({ threadId, cwd: initialCwd }, call, open) {
         now,
         width: input.width ?? 520,
         open,
+        picture: (url) => avatars.pictureAt(call, url),
         link: (entry) => linkEntry(entry),
         unlink: (entry) => unlink(entry),
       };

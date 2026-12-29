@@ -3,11 +3,14 @@ const {
   button,
   col,
   dialogActions,
+  disclosureTitle,
   divider,
   emptyState,
   iconButton,
   input: textInput,
   label,
+  chip,
+  menuLayout,
   radius,
   avatar,
   markdown: richText,
@@ -142,7 +145,53 @@ function markdown(key, text, width, open) {
   });
 }
 
-function note(comment, now, width, open) {
+function section({ key, title, open, toggle, trailing = [] }) {
+  return row({ w: "full", h: 28, align: "center", gap: 8, shrink: false }, [
+    row(
+      {
+        key,
+        role: "button",
+        label: title,
+        focusable: true,
+        h: 26,
+        minW: 0,
+        shrink: true,
+        align: "center",
+        radius: radius.sm,
+        hoverGroup: true,
+        hoverTransition: 0.075,
+        onPress: toggle,
+      },
+      [
+        disclosureTitle(
+          label(title, "section", { truncate: true, hoverGroupColor: "text-strong" }),
+          open,
+        ),
+      ],
+    ),
+    box({ grow: 1 }),
+    ...trailing,
+  ]);
+}
+
+function labelDot(color) {
+  const hex = /^#?([\da-f]{6})$/i.exec(color ?? "")?.[1];
+  return box({
+    w: 8,
+    h: 8,
+    shrink: false,
+    radius: 4,
+    fill: hex ? "#" + hex : "text-weaker",
+    border: "border-strong",
+    borderWidth: 0.5,
+  });
+}
+
+function labelChip(key, name, color) {
+  return chip({ key, text: name, leading: labelDot(color), tone: "subtle", truncate: true });
+}
+
+function note(comment, { now, width, open, picture }) {
   const author =
     typeof comment.author === "string"
       ? comment.author
@@ -166,7 +215,7 @@ function note(comment, now, width, open) {
     },
     [
       row({ w: "full", h: 34, px: 12, gap: 7, align: "center", fill: "bg-weak" }, [
-        avatar(author, "violet", 16),
+        avatar(author, "violet", 16, { src: picture?.(comment.author) }),
         label(author, "control", { color: "text-strong", weight: 500, minW: 0, truncate: true }),
         label(age(comment.createdAt, now), "meta", { shrink: false }),
         verdict,
@@ -189,6 +238,28 @@ function skeletonBar(key, w, h = 12) {
     fill: "surface-hover",
     shrink: false,
   });
+}
+
+function menuSkeleton(prefix, dot) {
+  return [96, 64, 120, 80].map((width, index) =>
+    row(
+      {
+        key: prefix + "-sk-" + index,
+        w: "full",
+        h: 32,
+        px: menuLayout.rowPad,
+        gap: menuLayout.gap,
+        align: "center",
+        shrink: false,
+      },
+      [
+        row({ w: menuLayout.lead, center: true, shrink: false }, [
+          box({ w: dot, h: dot, radius: dot / 2, fill: "surface-hover" }),
+        ]),
+        skeletonBar(prefix + "-sk-name-" + index, width, 10),
+      ],
+    ),
+  );
 }
 
 function loadingSkeleton(prefix, kind = "issue") {
@@ -390,9 +461,13 @@ module.exports = {
   empty,
   folderFor,
   hostOf,
+  labelChip,
+  labelDot,
   loadingSkeleton,
+  menuSkeleton,
   repositoryOf,
   sameRepository,
+  section,
   skeletonBar,
   itemTab,
   markdown,

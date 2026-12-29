@@ -14,6 +14,7 @@ import * as Schema from "effect/Schema";
 
 import { type Drive, refuse } from "./commands.ts";
 import { kindOf, pathIn, reachedBy } from "./media.ts";
+import * as WebImages from "./web-image.ts";
 
 const MIB = 1024 * 1024;
 /** The most of a file one answer takes, so that it fits what a link carries. */
@@ -22,7 +23,7 @@ const PART_MOST = 2_900_000;
 const IMAGE_MOST = 64 * MIB;
 const FILE_MOST = 512 * MIB;
 const COPIES_MOST = 2048 * MIB;
-const WEB_IMAGE_WAIT = 20_000;
+const WEB_IMAGE = { waitMs: 20_000, mostBytes: IMAGE_MOST };
 
 const Place = {
   path: Schema.String,
@@ -58,18 +59,6 @@ const WebImage = Command.make("threads.webImage", {
   input: Schema.Struct({ url: Schema.String.check(Schema.isMaxLength(4096)) }),
   output: Schema.Struct(Place),
 });
-
-const WEB_IMAGES = new Map([
-  ["image/png", "png"],
-  ["image/jpeg", "jpg"],
-  ["image/gif", "gif"],
-  ["image/webp", "webp"],
-  ["image/avif", "avif"],
-  ["image/bmp", "bmp"],
-  ["image/svg+xml", "svg"],
-  ["image/x-icon", "ico"],
-  ["image/vnd.microsoft.icon", "ico"],
-]);
 
 const found = async (path: string, reached: "any" | ReadonlyArray<string>) => {
   const real = await NodeFS.promises.realpath(path);
@@ -154,30 +143,6 @@ const makeCopies = (root: string, failure: Drive["failure"]) => {
   return { keep };
 };
 
-/** The image at `url` and what to call it, or why it can't be shown. */
-const download = async (url: URL) => {
-  const response = await fetch(url, {
-    headers: { accept: "image/*" },
-    signal: AbortSignal.timeout(WEB_IMAGE_WAIT),
-  });
-  const type = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
-  const extension = WEB_IMAGES.get(type);
-  if (!response.ok || response.body === null || extension === undefined) {
-    await response.body?.cancel();
-    return response.ok ? "didn't send an image" : `answered with status ${response.status}`;
-  }
-  const parts: Array<Uint8Array> = [];
-  let size = 0;
-  for await (const part of response.body) {
-    size += part.length;
-    if (size > IMAGE_MOST) return "sent an image that is too large to show here";
-    parts.push(part);
-  }
-  return size === 0
-    ? "sent an empty image"
-    : { bytes: Buffer.concat(parts), name: `image.${extension}` };
-};
-
 export const register = Effect.fnUntraced(function* (
   { failure }: Drive,
   folders: Folders.Implementation,
@@ -254,11 +219,12 @@ export const register = Effect.fnUntraced(function* (
       if (url === null || !["http:", "https:"].includes(url.protocol)) {
         return yield* refuse("An image from the web needs an http or https address.");
       }
-      const image = yield* Effect.tryPromise(() => download(url)).pipe(
+      const image = yield* Effect.tryPromise(() => WebImages.download(url.href, WEB_IMAGE)).pipe(
         Effect.orElseSucceed(() => "can't be reached"),
       );
       if (typeof image === "string") return yield* refuse(`${url.host} ${image}.`);
-      const path = yield* copies.keep(["web", hashOf(image.bytes)], image.name, (append) =>
+      const name = `image.${image.extension}`;
+      const path = yield* copies.keep(["web", hashOf(image.bytes)], name, (append) =>
         append(image.bytes),
       );
       return { path, sizeBytes: image.bytes.length, modifiedAt: 0 };

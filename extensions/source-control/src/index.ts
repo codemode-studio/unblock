@@ -55,6 +55,7 @@ import * as EffectStream from "effect/Stream";
 import * as Accounts from "./accounts.ts";
 import * as ActionReads from "./action-reads.ts";
 import * as AgentDeadline from "./agent-deadline.ts";
+import * as Avatars from "./avatars.ts";
 import * as Follower from "./follower.ts";
 import * as Inbox from "./inbox.ts";
 import * as Issues from "./issues.ts";
@@ -1599,6 +1600,13 @@ export default Extension.make({
           Effect.provideService(Registry, registry),
         ),
     });
+
+    yield* Avatars.register(
+      ExtensionPoint.contributions(Provider.point).pipe(
+        Effect.map((all) => serving(all).accepted.map((each) => each.implementation)),
+        Effect.provideService(Registry, registry),
+      ),
+    );
 
     yield* Command.handle(Hosts, () =>
       ExtensionPoint.contributions(Provider.point).pipe(

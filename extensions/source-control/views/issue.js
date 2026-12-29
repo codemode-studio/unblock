@@ -28,10 +28,15 @@ const {
   loadingSkeleton,
   sameRepository,
   itemTab,
+  labelChip,
+  labelDot,
+  menuSkeleton,
   noEdits,
   note,
+  section,
   titleRow,
 } = require("./review-items");
+const avatars = require("./avatars");
 const reviewActions = require("./review-actions");
 const buildIssue = require("./build-issue");
 const rpc = require("./rpc");
@@ -134,30 +139,6 @@ function ago(iso, now) {
   return text === "Now" ? "just now" : text;
 }
 
-function section(key, title, open, toggle) {
-  return row(
-    {
-      key,
-      role: "button",
-      label: title,
-      focusable: true,
-      onPress: toggle,
-      h: 24,
-      gap: 4,
-      align: "center",
-      shrink: false,
-      radius: radius.md,
-      hover: "surface-hover",
-      px: 4,
-      ml: -4,
-    },
-    [
-      label(title, "section"),
-      box({ w: 12, h: 12, center: true, rotate: open ? 0 : -90 }, [icon("down", "icon-weak", 10)]),
-    ],
-  );
-}
-
 function property(name, value, action = null) {
   return row({ w: "full", minH: 24, gap: 12, align: "center", shrink: false }, [
     icon(name === "Labels" ? "hash" : "account", "icon-weak", 13),
@@ -165,10 +146,6 @@ function property(name, value, action = null) {
     row({ grow: 1, minW: 0, gap: 6, align: "center", wrap: true }, value),
     action,
   ]);
-}
-
-function chip(text) {
-  return ui.chip({ text, tone: "subtle" });
 }
 
 function eventText(event) {
@@ -199,7 +176,7 @@ function eventText(event) {
   }
 }
 
-function eventRow(event, now, open) {
+function eventRow(event, now, open, picture) {
   const actor = nameOf(event.actor) ?? "Someone";
   const summary = actor + " " + eventText(event);
   const reference = event.reference;
@@ -212,33 +189,40 @@ function eventRow(event, now, open) {
         repository: reference.repository,
       })
     : null;
-  return tooltip({ text: summary }, [
-    row(
-      {
-        key: "issue-event-" + event.id,
-        w: "full",
-        h: 26,
-        gap: 6,
-        align: "center",
-        shrink: false,
-        ...(target
-          ? {
-              role: "button",
-              label: summary,
-              focusable: true,
-              radius: radius.md,
-              hover: "surface-hover",
-              onPress: () => open(target),
-            }
-          : {}),
-      },
-      [
-        avatar(actor, "violet", 16),
-        label(actor, "control", { color: "text-strong", weight: 500, shrink: false }),
-        label(eventText(event), "meta", { minW: 0, truncate: true }),
-        label(ago(event.createdAt, now), "meta", { shrink: false }),
-      ],
-    ),
+  return row({ w: "full", h: 26, align: "center", shrink: false }, [
+    tooltip({ text: summary }, [
+      row(
+        {
+          key: "issue-event-" + event.id,
+          h: 26,
+          minW: 0,
+          gap: 6,
+          align: "center",
+          shrink: true,
+          ...(target
+            ? {
+                role: "button",
+                label: summary,
+                focusable: true,
+                radius: radius.md,
+                hoverGroup: true,
+                hoverTransition: 0.075,
+                onPress: () => open(target),
+              }
+            : {}),
+        },
+        [
+          avatar(actor, "violet", 16, { src: picture?.(event.actor) }),
+          label(actor, "control", { color: "text-strong", weight: 500, shrink: false }),
+          label(eventText(event), "meta", {
+            minW: 0,
+            truncate: true,
+            ...(target ? { hoverGroupColor: "text-strong" } : {}),
+          }),
+          label(ago(event.createdAt, now), "meta", { shrink: false }),
+        ],
+      ),
+    ]),
   ]);
 }
 
@@ -454,14 +438,21 @@ function render(input, model) {
   );
   const activity = model.activity ?? [];
   const timeline = [
-    ...activity.map((event) => ({ at: event.createdAt, node: () => eventRow(event, now, open) })),
+    ...activity.map((event) => ({
+      at: event.createdAt,
+      node: () => eventRow(event, now, open, model.picture),
+    })),
     ...comments.map((comment) => ({
       at: comment.createdAt,
-      node: () => note(comment, now, contentWidth, open),
+      node: () => note(comment, { now, width: contentWidth, open, picture: model.picture }),
     })),
   ].toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const related = issue.linkedPullRequests ?? [];
   const labels = (issue.labels ?? []).map((each) => (typeof each === "string" ? each : each.name));
+  const labelColors = {
+    ...issue.labelColors,
+    ...Object.fromEntries((model.candidates?.labels ?? []).map(({ name, color }) => [name, color])),
+  };
   const assignees = (issue.assignees ?? []).map(nameOf).filter(Boolean);
   const count = issue.commentCount ?? comments.length;
 
@@ -568,7 +559,7 @@ function render(input, model) {
             update,
           }),
           row({ w: "full", gap: 6, align: "center", minW: 0 }, [
-            author ? avatar(author, "violet", 16) : null,
+            author ? avatar(author, "violet", 16, { src: model.picture?.(issue.author) }) : null,
             author ? label(author, "control", { color: "text-strong", shrink: false }) : null,
             issue.createdAt
               ? label("opened " + ago(issue.createdAt, now), "meta", { truncate: true })
@@ -599,20 +590,24 @@ function render(input, model) {
           : col({ key: "issue-content", w: "full", gap: 14, shrink: false }, [
               issue.body || edits.body !== null
                 ? col({ key: "issue-body", w: "full", gap: 6, shrink: false }, [
-                    row({ w: "full", h: 28, align: "center", shrink: false }, [
-                      section("issue-description", "Description", !view.hideBody, () => {
+                    section({
+                      key: "issue-description",
+                      title: "Description",
+                      open: !view.hideBody,
+                      toggle: () => {
                         view.hideBody = !view.hideBody;
-                      }),
-                      box({ grow: 1 }),
-                      update && edits.body === null
-                        ? editTrigger(
-                            "issue-edit-body-start",
-                            "Edit description",
-                            !!model.busy,
-                            editBody,
-                          )
-                        : null,
-                    ]),
+                      },
+                      trailing: [
+                        update && edits.body === null
+                          ? editTrigger(
+                              "issue-edit-body-start",
+                              "Edit description",
+                              !!model.busy,
+                              editBody,
+                            )
+                          : null,
+                      ],
+                    }),
                     view.hideBody
                       ? null
                       : edits.body !== null
@@ -645,7 +640,11 @@ function render(input, model) {
               col({ key: "issue-metadata", w: "full", gap: 4, shrink: false }, [
                 property(
                   "Labels",
-                  labels.length ? labels.map(chip) : [label("None", "meta")],
+                  labels.length
+                    ? labels.map((name) =>
+                        labelChip("issue-label-" + name, name, labelColors[name]),
+                      )
+                    : [label("None", "meta")],
                   model.canLabels && model.updateIssue
                     ? iconButton({
                         key: "issue-edit-labels",
@@ -667,7 +666,7 @@ function render(input, model) {
                   assignees.length
                     ? assignees.map((name) =>
                         row({ gap: 6, align: "center", shrink: false }, [
-                          avatar(name, "blue", 16),
+                          avatar(name, "blue", 16, { src: model.picture?.(name) }),
                           label(name, "control", { color: "text-strong" }),
                         ]),
                       )
@@ -692,8 +691,13 @@ function render(input, model) {
             ]),
         related.length
           ? col({ key: "issue-links", w: "full", gap: 2, shrink: false }, [
-              section("issue-related", "Linked pull requests", !view.hideRelated, () => {
-                view.hideRelated = !view.hideRelated;
+              section({
+                key: "issue-related",
+                title: "Linked pull requests",
+                open: !view.hideRelated,
+                toggle: () => {
+                  view.hideRelated = !view.hideRelated;
+                },
               }),
               ...(view.hideRelated
                 ? []
@@ -702,8 +706,13 @@ function render(input, model) {
           : null,
         timeline.length || (!model.loading && !model.error && model.commentsCursor)
           ? col({ key: "issue-events", w: "full", gap: 8, shrink: false }, [
-              section("issue-activity", "Activity", !view.hideActivity, () => {
-                view.hideActivity = !view.hideActivity;
+              section({
+                key: "issue-activity",
+                title: "Activity",
+                open: !view.hideActivity,
+                toggle: () => {
+                  view.hideActivity = !view.hideActivity;
+                },
               }),
               !view.hideActivity && model.commentsCursor && model.loadEarlierComments
                 ? row({ key: "issue-earlier-comments", w: "full", gap: 8, align: "center" }, [
@@ -758,13 +767,16 @@ function render(input, model) {
             menu(
               { key: "issue-labels-menu", width: 220, maxH: 260, label: "Labels" },
               model.candidatesLoading
-                ? [loadingSkeleton("issue-labels-sk", "issue")]
+                ? menuSkeleton("issue-labels", 8)
                 : (model.candidates?.labels ?? []).length
                   ? model.candidates.labels.map((candidate) => {
                       const active = labels.includes(candidate.name);
                       return menuItem({
                         key: "issue-label-opt-" + candidate.name,
                         title: candidate.name,
+                        leading: row({ w: ui.menuLayout.lead, center: true }, [
+                          labelDot(candidate.color),
+                        ]),
                         marked: active,
                         disabled: !!model.busy,
                         onPress: () => {
@@ -796,7 +808,7 @@ function render(input, model) {
             menu(
               { key: "issue-assignees-menu", width: 220, maxH: 260, label: "Assignees" },
               model.candidatesLoading
-                ? [loadingSkeleton("issue-assignees-sk", "issue")]
+                ? menuSkeleton("issue-assignees", 16)
                 : (model.candidates?.assignees ?? []).length
                   ? model.candidates.assignees.map((candidate) => {
                       const active = assignees.includes(candidate.login);
@@ -805,6 +817,9 @@ function render(input, model) {
                         title: candidate.name
                           ? candidate.login + " · " + candidate.name
                           : candidate.login,
+                        leading: avatar(candidate.login, "blue", 16, {
+                          src: model.picture?.(candidate.login),
+                        }),
                         marked: active,
                         disabled: !!model.busy,
                         onPress: () => {
@@ -861,6 +876,7 @@ function session({ threadId, cwd: initialCwd, tab }, call) {
   let failure = null;
   let detail;
   let earlierComments = [];
+  let earlierAvatars = {};
   let commentsCursor = null;
   let loadingComments = false;
   let candidates = null;
@@ -906,6 +922,7 @@ function session({ threadId, cwd: initialCwd, tab }, call) {
       }
       if (Array.isArray(result?.comments) && result.comments.length) {
         earlierComments = [...result.comments, ...earlierComments];
+        earlierAvatars = { ...earlierAvatars, ...result.avatars };
       }
       commentsCursor = result?.nextCursor ?? null;
     });
@@ -918,6 +935,7 @@ function session({ threadId, cwd: initialCwd, tab }, call) {
       candidatesLoading = false;
       if (error) {
         failure = rpc.reason(error, "Could not load labels and assignees.");
+        view.picker = null;
         return;
       }
       candidates = {
@@ -1009,6 +1027,13 @@ function session({ threadId, cwd: initialCwd, tab }, call) {
         projectId,
         url,
       };
+      const pictures = {
+        ...Object.fromEntries(
+          (candidates?.assignees ?? []).map((person) => [person.login, person.avatarUrl]),
+        ),
+        ...earlierAvatars,
+        ...detail?.avatars,
+      };
       const linked = threadId && input.thread ? !!threadLink : null;
       const draft = draftFor(threadId, url);
       const thread = !!threadId && !input.standalone;
@@ -1027,6 +1052,7 @@ function session({ threadId, cwd: initialCwd, tab }, call) {
           issue,
           ui: view,
           open,
+          picture: (login) => avatars.pictureAt(call, pictures[login]),
           loading: !!reading && !detail && !readError,
           activity: detail?.activity ?? detail?.events ?? [],
           earlierComments,
