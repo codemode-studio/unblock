@@ -132,6 +132,7 @@ const inbox = {
   sources: [],
   selectedId: null,
   loaded: false,
+  listedNarrowed: false,
   listKey: null,
   refreshKey: null,
   actionKey: null,
@@ -2072,6 +2073,8 @@ function receive(frame) {
     } else {
       inbox.error = null;
       inbox.loaded = true;
+      const { filters, query } = JSON.parse(inbox.listedInput);
+      inbox.listedNarrowed = !!filters || !!query;
       inbox.items = frame.result?.items ?? [];
       inbox.more = frame.result?.next != null;
       inbox.matchingUnread = frame.result?.unread ?? 0;

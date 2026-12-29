@@ -1817,6 +1817,11 @@ function createView({
         action: () => (canLoadMore ? fetchInbox : undefined),
         settings: unreadable.source === "source-control",
       };
+    const narrowed = filterCount > 0 || hasQuery;
+    const listedNone =
+      !empty && inbox.loaded && !visibleItems.length && inbox.listedNarrowed === narrowed;
+    const caughtUp = listedNone && !narrowed;
+    const noneMatch = listedNone && narrowed;
     const emptyAction = empty?.action(ctx, openExtensions);
     if (empty) detachSession();
 
@@ -1981,262 +1986,271 @@ function createView({
                 ? button({ key: empty.key, title: empty.button, onPress: emptyAction })
                 : null,
           })
-        : row({ key: "inbox-split", w: "full", grow: 1, minH: 0 }, [
-            onePane && reading && selected
-              ? null
-              : col(
-                  {
-                    key: "inbox-list",
-                    w: listWidth,
-                    h: "full",
-                    shrink: false,
-                  },
-                  [
-                    row(
-                      {
-                        key: "inbox-search-bar",
-                        w: "full",
-                        px: 10,
-                        pt: 10,
-                        pb: 4,
-                        gap: 6,
-                        align: "center",
-                        shrink: false,
-                      },
-                      [
-                        box({ grow: 1, minW: 0 }, [
-                          textInput({
-                            id: "inbox-search",
-                            name: "Search inbox",
-                            placeholder: "Search inbox",
-                            value: inbox.query ?? "",
-                            valueVersion: inbox.queryVersion ?? 0,
-                            transient: true,
-                            quiet: true,
-                            onChange: ({ text }) => {
-                              inbox.query = text;
-                              listInbox();
-                            },
-                            trailing: hasQuery
-                              ? iconButton({
-                                  key: "inbox-search-clear",
-                                  symbol: "close",
-                                  title: "Clear search",
-                                  size: 24,
-                                  iconSize: 12,
-                                  onPress: () => {
-                                    inbox.query = "";
-                                    inbox.queryVersion = (inbox.queryVersion ?? 0) + 1;
-                                    listInbox();
-                                  },
-                                })
-                              : null,
-                          }),
-                        ]),
-                        inbox.matchingUnread > 1 && selectedBulkIds.length === 0
-                          ? button({
-                              key: "inbox-mark-all-read",
-                              title: "Mark all read",
+        : caughtUp
+          ? emptyState({ key: "inbox-all-clear", symbol: "inbox", title: "All clear" })
+          : row({ key: "inbox-split", w: "full", grow: 1, minH: 0 }, [
+              onePane && reading && selected
+                ? null
+                : col(
+                    {
+                      key: "inbox-list",
+                      w: listWidth,
+                      h: "full",
+                      shrink: false,
+                    },
+                    [
+                      row(
+                        {
+                          key: "inbox-search-bar",
+                          w: "full",
+                          px: 10,
+                          pt: 10,
+                          pb: 4,
+                          gap: 6,
+                          align: "center",
+                          shrink: false,
+                        },
+                        [
+                          box({ grow: 1, minW: 0 }, [
+                            textInput({
+                              id: "inbox-search",
+                              name: "Search inbox",
+                              placeholder: "Search inbox",
+                              value: inbox.query ?? "",
+                              valueVersion: inbox.queryVersion ?? 0,
+                              transient: true,
                               quiet: true,
-                              disabled: !ctx.connected || busy,
-                              onPress: () => act("inbox.markAllSeen", narrowedBy(inbox)),
-                            })
-                          : null,
-                      ],
-                    ),
-                    selectedBulkIds.length > 0
-                      ? row(
-                          {
-                            key: "inbox-bulk-bar",
-                            w: "full",
-                            px: 10,
-                            py: 6,
-                            gap: 6,
-                            align: "center",
-                            fill: "surface-1",
-                            shrink: false,
-                          },
-                          [
-                            label(selectedBulkIds.length + " selected", "meta", {
-                              grow: 1,
-                              minW: 0,
-                              truncate: true,
-                            }),
-                            button({
-                              key: "inbox-bulk-read",
-                              title: "Read",
-                              compact: true,
-                              quiet: true,
-                              disabled: !ctx.connected || busy,
-                              onPress: () => act("inbox.markSeen", { ids: selectedBulkIds }),
-                            }),
-                            button({
-                              key: "inbox-bulk-done",
-                              title: "Done",
-                              compact: true,
-                              disabled: !ctx.connected || busy,
-                              onPress: () =>
-                                act(
-                                  "inbox.markDone",
-                                  { ids: selectedBulkIds },
-                                  {
-                                    undoLabel:
-                                      "Marked " +
-                                      selectedBulkIds.length +
-                                      (selectedBulkIds.length === 1 ? " item" : " items") +
-                                      " done",
-                                  },
-                                ),
-                            }),
-                            iconButton({
-                              key: "inbox-bulk-clear",
-                              symbol: "close",
-                              title: "Clear selection",
-                              onPress: () => inbox.selectedIds.clear(),
-                            }),
-                          ],
-                        )
-                      : null,
-                    visibleItems.length
-                      ? virtualRows(
-                          {
-                            instantHeight: true,
-                            navigate: "adjacentRow",
-                          },
-                          {
-                            key: "inbox-rows",
-                            scrollY: false,
-                            shrink: false,
-                            count: visibleItems.length + (inbox.more ? 1 : 0),
-                            estimatedRowHeight: 88,
-                            version: [minute, ...visibleItems.map(({ id }) => id)],
-                            rowKey: (index) => visibleItems[index]?.id ?? "load-more",
-                            rowVersions: [
-                              ...visibleItems.map(({ id }) => pace.version(id, itemVersion(id))),
-                              ...(inbox.more ? [canLoadMore ? 1 : 0] : []),
-                            ],
-                            renderRow: (index) =>
-                              index < visibleItems.length
-                                ? pace.row(visibleItems[index].id, () =>
-                                    box({ w: "full", px: 10, py: 1, shrink: false }, [
-                                      row({ key: "inbox-item-" + index, w: "full" }, [
-                                        chrome.memo(
-                                          "inbox-row-" + visibleItems[index].id,
-                                          [minute, itemVersion(visibleItems[index].id)],
-                                          () => {
-                                            const item = visibleItems[index];
-                                            versions.get(item.id).drawn = true;
-                                            return inboxRow(item, item.id === selected?.id);
-                                          },
-                                        ),
-                                      ]),
-                                    ]),
-                                  )
-                                : row({ w: "full", py: 8, justify: "center", shrink: false }, [
-                                    button({
-                                      key: "inbox-load-more",
-                                      title: "Load more",
-                                      compact: true,
-                                      quiet: true,
-                                      disabled: !canLoadMore,
-                                      onPress: loadMoreInbox,
-                                    }),
-                                  ]),
-                          },
-                        )
-                      : col(
-                          {
-                            key: "inbox-list-empty",
-                            w: "full",
-                            grow: 1,
-                            minH: 0,
-                          },
-                          inbox.loaded
-                            ? filterCount > 0 || hasQuery
-                              ? emptyState({
-                                  symbol: "find",
-                                  title: "No matching items",
-                                  action: button({
-                                    key: "inbox-clear-filters",
-                                    title: "Clear filters",
+                              onChange: ({ text }) => {
+                                inbox.query = text;
+                                listInbox();
+                              },
+                              trailing: hasQuery
+                                ? iconButton({
+                                    key: "inbox-search-clear",
+                                    symbol: "close",
+                                    title: "Clear search",
+                                    size: 24,
+                                    iconSize: 12,
                                     onPress: () => {
                                       inbox.query = "";
                                       inbox.queryVersion = (inbox.queryVersion ?? 0) + 1;
-                                      inbox.views = {
-                                        ...inbox.views,
-                                        [inbox.source]: { ...viewOf(inbox), filters: {} },
-                                      };
                                       listInbox();
                                     },
+                                  })
+                                : null,
+                            }),
+                          ]),
+                          inbox.matchingUnread > 1 && selectedBulkIds.length === 0
+                            ? button({
+                                key: "inbox-mark-all-read",
+                                title: "Mark all read",
+                                quiet: true,
+                                disabled: !ctx.connected || busy,
+                                onPress: () => act("inbox.markAllSeen", narrowedBy(inbox)),
+                              })
+                            : null,
+                        ],
+                      ),
+                      selectedBulkIds.length > 0
+                        ? row(
+                            {
+                              key: "inbox-bulk-bar",
+                              w: "full",
+                              px: 10,
+                              py: 6,
+                              gap: 6,
+                              align: "center",
+                              fill: "surface-1",
+                              shrink: false,
+                            },
+                            [
+                              label(selectedBulkIds.length + " selected", "meta", {
+                                grow: 1,
+                                minW: 0,
+                                truncate: true,
+                              }),
+                              button({
+                                key: "inbox-bulk-read",
+                                title: "Read",
+                                compact: true,
+                                quiet: true,
+                                disabled: !ctx.connected || busy,
+                                onPress: () => act("inbox.markSeen", { ids: selectedBulkIds }),
+                              }),
+                              button({
+                                key: "inbox-bulk-done",
+                                title: "Done",
+                                compact: true,
+                                disabled: !ctx.connected || busy,
+                                onPress: () =>
+                                  act(
+                                    "inbox.markDone",
+                                    { ids: selectedBulkIds },
+                                    {
+                                      undoLabel:
+                                        "Marked " +
+                                        selectedBulkIds.length +
+                                        (selectedBulkIds.length === 1 ? " item" : " items") +
+                                        " done",
+                                    },
+                                  ),
+                              }),
+                              iconButton({
+                                key: "inbox-bulk-clear",
+                                symbol: "close",
+                                title: "Clear selection",
+                                onPress: () => inbox.selectedIds.clear(),
+                              }),
+                            ],
+                          )
+                        : null,
+                      visibleItems.length
+                        ? virtualRows(
+                            {
+                              instantHeight: true,
+                              navigate: "adjacentRow",
+                            },
+                            {
+                              key: "inbox-rows",
+                              scrollY: false,
+                              shrink: false,
+                              count: visibleItems.length + (inbox.more ? 1 : 0),
+                              estimatedRowHeight: 88,
+                              version: [minute, ...visibleItems.map(({ id }) => id)],
+                              rowKey: (index) => visibleItems[index]?.id ?? "load-more",
+                              rowVersions: [
+                                ...visibleItems.map(({ id }) => pace.version(id, itemVersion(id))),
+                                ...(inbox.more ? [canLoadMore ? 1 : 0] : []),
+                              ],
+                              renderRow: (index) =>
+                                index < visibleItems.length
+                                  ? pace.row(visibleItems[index].id, () =>
+                                      box({ w: "full", px: 10, py: 1, shrink: false }, [
+                                        row({ key: "inbox-item-" + index, w: "full" }, [
+                                          chrome.memo(
+                                            "inbox-row-" + visibleItems[index].id,
+                                            [minute, itemVersion(visibleItems[index].id)],
+                                            () => {
+                                              const item = visibleItems[index];
+                                              versions.get(item.id).drawn = true;
+                                              return inboxRow(item, item.id === selected?.id);
+                                            },
+                                          ),
+                                        ]),
+                                      ]),
+                                    )
+                                  : row({ w: "full", py: 8, justify: "center", shrink: false }, [
+                                      button({
+                                        key: "inbox-load-more",
+                                        title: "Load more",
+                                        compact: true,
+                                        quiet: true,
+                                        disabled: !canLoadMore,
+                                        onPress: loadMoreInbox,
+                                      }),
+                                    ]),
+                            },
+                          )
+                        : col(
+                            {
+                              key: "inbox-list-empty",
+                              w: "full",
+                              grow: 1,
+                              minH: 0,
+                            },
+                            noneMatch
+                              ? [
+                                  emptyState({
+                                    symbol: "find",
+                                    title: "No matching items",
+                                    action: button({
+                                      key: "inbox-clear-filters",
+                                      title: "Clear filters",
+                                      onPress: () => {
+                                        inbox.query = "";
+                                        inbox.queryVersion = (inbox.queryVersion ?? 0) + 1;
+                                        inbox.views = {
+                                          ...inbox.views,
+                                          [inbox.source]: { ...viewOf(inbox), filters: {} },
+                                        };
+                                        listInbox();
+                                      },
+                                    }),
                                   }),
-                                })
-                              : emptyState({ symbol: "inbox", title: "All clear" })
-                            : [],
-                        ),
-                  ],
-                ),
-            onePane
-              ? null
-              : dragHandle(
-                  {
-                    horizontal: true,
-                    pitch: 1,
-                    onMove({ phase, steps, keyboard }) {
-                      dragStart ??= listWidth;
-                      inbox.listWidth = clampList(dragStart + steps * (keyboard ? 16 : 1));
-                      if (phase !== "move") dragStart = undefined;
-                    },
-                  },
-                  [
-                    row(
-                      {
-                        key: "inbox-split-resize",
-                        label: "Resize inbox list",
-                        focusable: true,
-                        w: SPLIT_HANDLE_WIDTH,
-                        h: "full",
-                        justify: "center",
-                        shrink: false,
+                                ]
+                              : [],
+                          ),
+                    ],
+                  ),
+              onePane
+                ? null
+                : dragHandle(
+                    {
+                      horizontal: true,
+                      pitch: 1,
+                      onMove({ phase, steps, keyboard }) {
+                        dragStart ??= listWidth;
+                        inbox.listWidth = clampList(dragStart + steps * (keyboard ? 16 : 1));
+                        if (phase !== "move") dragStart = undefined;
                       },
-                      [divider({ key: "inbox-split-divider", vertical: true })],
-                    ),
-                  ],
-                ),
-            showDetail
-              ? chrome.memo(
-                  "inbox-detail-around-list",
-                  [
-                    chrome.aroundPage,
-                    detailAnswers,
-                    minute,
-                    JSON.stringify(selected),
-                    openMenu ?? "",
-                    !!inbox.pendingLink,
-                    detached,
-                    detailWidth,
-                    detailHeight,
-                  ],
-                  () =>
-                    row({ grow: 1, minW: 0, h: "full" }, [
-                      renderDetail(selected, model, busy, compactDetail, detailWidth, detailHeight),
-                    ]),
-                )
-              : null,
-            pace.finished()
-              ? null
-              : afterFrame({
-                  key: listDrawn ? "inbox-rows-below" : "inbox-rows-" + pace.step(),
-                  next: true,
-                  onFrame: () => {
-                    if (listDrawn) pace.finish();
-                    else if (pace.covers(chrome.height - LIST_TOP)) {
-                      listDrawn = true;
-                      if (inbox.listDue) listInbox();
-                    }
-                    onlyPage();
-                  },
-                }),
-          ]),
+                    },
+                    [
+                      row(
+                        {
+                          key: "inbox-split-resize",
+                          label: "Resize inbox list",
+                          focusable: true,
+                          w: SPLIT_HANDLE_WIDTH,
+                          h: "full",
+                          justify: "center",
+                          shrink: false,
+                        },
+                        [divider({ key: "inbox-split-divider", vertical: true })],
+                      ),
+                    ],
+                  ),
+              showDetail
+                ? chrome.memo(
+                    "inbox-detail-around-list",
+                    [
+                      chrome.aroundPage,
+                      detailAnswers,
+                      minute,
+                      JSON.stringify(selected),
+                      openMenu ?? "",
+                      !!inbox.pendingLink,
+                      detached,
+                      detailWidth,
+                      detailHeight,
+                    ],
+                    () =>
+                      row({ grow: 1, minW: 0, h: "full" }, [
+                        renderDetail(
+                          selected,
+                          model,
+                          busy,
+                          compactDetail,
+                          detailWidth,
+                          detailHeight,
+                        ),
+                      ]),
+                  )
+                : null,
+              pace.finished()
+                ? null
+                : afterFrame({
+                    key: listDrawn ? "inbox-rows-below" : "inbox-rows-" + pace.step(),
+                    next: true,
+                    onFrame: () => {
+                      if (listDrawn) pace.finish();
+                      else if (pace.covers(chrome.height - LIST_TOP)) {
+                        listDrawn = true;
+                        if (inbox.listDue) listInbox();
+                      }
+                      onlyPage();
+                    },
+                  }),
+            ]),
     ]);
 
     return col(

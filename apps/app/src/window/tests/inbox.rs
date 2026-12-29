@@ -1754,3 +1754,44 @@ fn an_inbox_whose_only_source_cannot_be_read_says_why_and_where_to_fix_it() {
     rt.frame(0.2);
     assert!(rt.find("settings-nav-general").is_some());
 }
+
+#[test]
+fn a_caught_up_inbox_says_so_and_a_search_without_matches_offers_to_clear_it() {
+    let (mut rt, rx) = live_header();
+    let answer = |rt: &mut Runtime<Window>, list: &Value, items: Value| {
+        reply(
+            rt,
+            list,
+            json!({"items": items, "unread": 0, "sources": [{
+                "id": "source-control:github.com/donnes", "source": "source-control",
+                "account": "github.com/donnes", "readAt": "2026-12-15T10:00:00Z", "error": null,
+                "unread": []
+            }]}),
+        );
+        rt.frame(0.2);
+    };
+    rt.click("Inbox");
+    rt.frame(0.2);
+    let filters = next_page_rpc(&rx, "inbox.filters");
+    let list = next_page_rpc(&rx, "inbox.list");
+    reply(&mut rt, &filters, inbox_choices(&[], json!([])));
+    assert!(!shows(&rt, "All clear"), "nothing is known before the first answer");
+    answer(&mut rt, &list, json!([]));
+    assert!(shows(&rt, "All clear"));
+    assert!(rt.find("inbox-search").is_none(), "there is nothing to search");
+    assert!(rt.find("inbox-filters").is_some(), "Done and Snoozed stay in reach");
+
+    rt.click("inbox-filters");
+    rt.click("inbox-filter-status");
+    rt.click("inbox-filter-status-done");
+    let done = next_page_rpc(&rx, "inbox.list");
+    assert!(!shows(&rt, "All clear") && !shows(&rt, "No matching items"));
+    answer(&mut rt, &done, json!([]));
+    assert!(shows(&rt, "No matching items"));
+
+    rt.click("inbox-clear-filters");
+    let all = next_page_rpc(&rx, "inbox.list");
+    assert!(!shows(&rt, "All clear"), "an answer to the filter says nothing about the rest");
+    answer(&mut rt, &all, json!([inbox_pull_request()]));
+    assert!(shows(&rt, "Tighten sidebar spacing"));
+}
