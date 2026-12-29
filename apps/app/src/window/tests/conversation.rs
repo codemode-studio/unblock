@@ -4705,6 +4705,91 @@ fn live_work_keeps_progress_visible_and_scrolls_with_the_transcript() {
 }
 
 #[test]
+fn live_work_leaves_each_finished_batch_between_the_messages_around_it() {
+    let (mut rt, _rx, stream) = active_thread();
+    let items = [
+        json!({"item":{"id":"u","type":"user_message","runId":"r","text":"Fix the drop"}}),
+        json!({"item":{"id":"a","type":"assistant_message","runId":"r","text":"First note."}}),
+        json!({"item":{"id":"one","type":"command_execution","runId":"r","input":"cat one","status":"completed"}}),
+        json!({"item":{"id":"two","type":"command_execution","runId":"r","input":"cat two","status":"completed"}}),
+        json!({"item":{"id":"why","type":"reasoning","runId":"r","text":"Weighing the two"}}),
+        json!({"item":{"id":"b","type":"assistant_message","runId":"r","text":"Second note."}}),
+        json!({"item":{"id":"three","type":"command_execution","runId":"r","input":"vp test","status":"running","startedAt":"2026-01-01T00:00:00Z"}}),
+    ];
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[{"id":"r","status":"running","startedAt":"2026-01-01T00:00:00Z"}],"visibleTurnItems":items}}),
+    );
+    rt.frame(0.3);
+    let top = |rt: &Runtime<Window>, text: &str| {
+        let found = rt.elements().into_iter().find(|e| e.text.as_deref() == Some(text));
+        found.unwrap_or_else(|| panic!("{text} is not shown")).rect[1]
+    };
+    let batch = rect(&rt, "segment-one")[1];
+    let live = rect(&rt, "working-indicator")[1];
+    let (first, second) = (top(&rt, "First note."), top(&rt, "Second note."));
+    assert!(
+        first < batch && batch < second && second < live,
+        "{first} {batch} {second} {live}"
+    );
+    assert!(shows(&rt, "Ran 2 commands") && shows(&rt, "Running · vp test"));
+    assert!(!shows(&rt, "Weighing the two"));
+
+    rt.click("segment-one");
+    rt.frame(0.2);
+    assert!(rt.find("tool-one").is_some() && rt.find("tool-two").is_some());
+    assert!(shows(&rt, "Weighing the two"));
+    assert!(rt.find("tool-three").is_none());
+
+    let update = |rt: &mut Runtime<Window>, payload: Value| {
+        let event = json!({"type":"turn-item.updated","payload":payload});
+        deliver(rt, &stream, json!({"kind":"event","event":event}));
+        rt.frame(0.2);
+    };
+    update(
+        &mut rt,
+        json!({"id":"c","type":"assistant_message","runId":"r","text":"Third note."}),
+    );
+    assert!(top(&rt, "Third note.") < rect(&rt, "working-indicator")[1]);
+    assert!(shows(&rt, "Running · vp test"));
+    update(
+        &mut rt,
+        json!({"id":"three","type":"command_execution","runId":"r","input":"vp test","status":"completed"}),
+    );
+    assert!(rect(&rt, "segment-three")[1] < top(&rt, "Third note."));
+    assert!(rt.find("working-indicator").is_none());
+    assert!(rt.find("tool-one").is_some(), "an opened batch stays open");
+}
+
+#[test]
+fn work_summaries_count_each_file_once_and_name_the_call_that_runs() {
+    let (mut rt, _rx, stream) = active_thread();
+    let edit = |id: &str, file: &str, status: &str| json!({"item":{"id":id,"type":"file_change","runId":"r","fileName":file,"status":status}});
+    let note = |id: &str| json!({"item":{"id":id,"type":"assistant_message","runId":"r","text":id}});
+    let items = [
+        json!({"item":{"id":"u","type":"user_message","runId":"r","text":"Fix the drop"}}),
+        edit("one", "src/drop.ts", "completed"),
+        edit("two", "src/drop.ts", "completed"),
+        edit("three", "src/index.ts", "failed"),
+        note("First note."),
+        edit("four", "src/index.ts", "failed"),
+        note("Second note."),
+        json!({"item":{"id":"run","type":"command_execution","runId":"r","input":"vp test","status":"running","startedAt":"2026-01-01T00:00:00Z"}}),
+        json!({"item":{"id":"read","type":"dynamic_tool","runId":"r","title":"Read README.md","input":{"file_path":"README.md"},"status":"running","startedAt":"2026-01-01T00:00:00Z"}}),
+    ];
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[{"id":"r","status":"running","startedAt":"2026-01-01T00:00:00Z"}],"visibleTurnItems":items}}),
+    );
+    rt.frame(0.3);
+    for text in ["Edited 1 file", "Tried to edit 1 file", "Running · vp test"] {
+        assert!(shows(&rt, text), "{text} is not shown");
+    }
+}
+
+#[test]
 fn live_subagent_updates_and_opens_its_child_thread() {
     let (mut rt, rx, stream) = active_thread();
     let mut agent = json!({"id":"agent","type":"subagent","runId":"r","subagentId":"review","status":"running","prompt":"Review the changes","childThreadId":null});

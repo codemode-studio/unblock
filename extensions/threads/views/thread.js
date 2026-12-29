@@ -1095,6 +1095,7 @@ const workWords = {
   stopped: { symbol: "terminal", verb: "stopped", noun: "command" },
   read: { symbol: "file", verb: "read", noun: "file" },
   edit: { symbol: "rename", verb: "edited", noun: "file" },
+  triedEdit: { symbol: "rename", verb: "tried to edit", noun: "file" },
   search: { symbol: "find", title: "searched files" },
   web: { symbol: "globe", title: "searched the web" },
   plan: { symbol: "details", title: "updated the plan" },
@@ -1122,19 +1123,37 @@ function noteText(item) {
   return text.split("\n", 1)[0];
 }
 
+const briefKinds = new Set(["read", "search", "plan"]);
+
+/** The call a live row names. A read or search still marked running beside another call is queued behind it. */
+function latestRunning(items) {
+  const running = items.filter(
+    (item) => workKind(item) && (item.tracking || item.status === "running"),
+  );
+  return running.findLast((item) => !briefKinds.has(workKind(item))) ?? running.at(-1);
+}
+
+function countedKind(item) {
+  const kind = workKind(item);
+  if (kind === "command" && (item.status === "cancelled" || item.status === "interrupted"))
+    return "stopped";
+  return kind === "edit" && item.status === "failed" ? "triedEdit" : kind;
+}
+
 function summarizeWork(all) {
   const counts = new Map();
-  let running = null;
+  const files = new Set();
   for (const item of all) {
-    const kind = workKind(item);
+    const kind = countedKind(item);
     if (!kind) continue;
-    const counted =
-      kind === "command" && (item.status === "cancelled" || item.status === "interrupted")
-        ? "stopped"
-        : kind;
-    counts.set(counted, (counts.get(counted) ?? 0) + 1);
-    if (item.tracking || item.status === "running") running = item;
+    const path = item.fileName ?? item.viewedImagePath ?? item.input?.file_path;
+    const file = path && kind + ":" + path;
+    if (files.has(file)) continue;
+    if (file) files.add(file);
+    counts.set(kind, (counts.get(kind) ?? 0) + 1);
   }
+  if (counts.has("edit")) counts.delete("triedEdit");
+  const running = latestRunning(all);
   if (!counts.size)
     return all.every((item) => item.type === "reasoning")
       ? { symbol: "thought", text: "Thought" }
@@ -1645,7 +1664,11 @@ function workBlocks(items) {
   };
   for (const item of items) {
     if (item.requestId && waitsOn(item)) continue;
-    if (events.isEvent(item)) {
+    if (item.batch) {
+      flush();
+      if (item.batch.some(workKind)) blocks.push({ batch: true, fold: item.batch });
+      else blocks.push(...workBlocks(item.batch));
+    } else if (events.isEvent(item)) {
       flush();
       blocks.push({ event: item });
     } else if (item.type === "subagent") {
@@ -1858,37 +1881,43 @@ function timeline(detail, messages, request, bot, changes, settled) {
         rows.push({ key: "worked-" + run.runId, worked });
     }
     let visible = foldWork ? [...surfaced, ...rest.slice(answerAt)] : rest;
-    const activity = [];
+    let batch = [];
     const active = working && working.id === run.runId && last;
     if (!bot && detail.working && detail.working.id === run.runId) {
-      visible = rest.filter((item) => {
+      visible = [];
+      for (const item of rest) {
         if (
           isMessage(item) ||
           item.requestId ||
           staysVisible(item) ||
           (item.type !== "reasoning" && !workKind(item))
-        )
-          return true;
-        if (item.approval && waitsOn(item.approval)) return false;
-        if (asking && item.type === "dynamic_tool" && item.status === "running") return false;
-        if (item.type !== "reasoning" || item.text?.trim()) activity.push(item);
-        return false;
-      });
-    }
-    if (!active && activity.length) {
-      rows.push({ key: "segment-" + activity[0].id, fold: activity });
+        ) {
+          if (!active || item !== rest[answerAt]) {
+            const finished = batch.filter((step) => step.status !== "running");
+            if (finished.length) visible.push({ batch: finished });
+            batch = batch.filter((step) => step.status === "running");
+          }
+          visible.push(item);
+          continue;
+        }
+        if (item.approval && waitsOn(item.approval)) continue;
+        if (asking && item.type === "dynamic_tool" && item.status === "running") continue;
+        if (item.type !== "reasoning" || item.text?.trim()) batch.push(item);
+      }
+      if (!active && batch.length) visible.push({ batch });
     }
     function addWorking() {
       rows.push({
         key: "working-" + working.id,
         working,
-        fold: activity.length ? activity : undefined,
+        fold: batch.length ? batch : undefined,
       });
       working = null;
     }
     for (const block of workBlocks(visible)) {
       if (active && block.message && block.message === rest[answerAt]) addWorking();
-      if (block.agent) rows.push({ key: "agent-" + block.agent.id, ...block });
+      if (block.batch) rows.push({ key: "segment-" + block.fold[0].id, ...block });
+      else if (block.agent) rows.push({ key: "agent-" + block.agent.id, ...block });
       else if (block.event) rows.push({ key: "event-" + block.event.id, ...block });
       else if (block.tools) rows.push({ key: "tools-" + block.tools[0].id, ...block });
       else if (block.thought)
@@ -2285,7 +2314,7 @@ function activityLog(entry, links, bumpRow) {
   const content = entry.tools
     ? [toolCard(entry.tools, links, bumpRow)]
     : workBlocks(entry.fold).map((block) =>
-        entry.working && block.tools
+        (entry.working || entry.batch) && block.tools
           ? toolCard(block.tools, links, bumpRow)
           : drawBlock(block, links, bumpRow),
       );
@@ -2333,9 +2362,7 @@ function drawRow(entry, first, last, threadId, links) {
   if (entry.working) {
     const open = opened.has(entry.key);
     const thought = entry.fold?.findLast((item) => item.type === "reasoning");
-    const latest =
-      entry.fold?.findLast((item) => item.status === "running" && workKind(item)) ??
-      entry.fold?.findLast(workKind);
+    const latest = entry.fold && (latestRunning(entry.fold) ?? entry.fold.findLast(workKind));
     const lines = [
       thought
         ? workLine(
