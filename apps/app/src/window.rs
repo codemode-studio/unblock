@@ -5896,9 +5896,13 @@ mod tests {
         rt.click("thread-002");
         assert!(rt.find("selection-thread-002").is_some());
         rt.click("active");
-        assert!(rt.find("content-thread-002").is_none());
+        assert!(rt.find("thread-001").is_none());
+        assert!(
+            rt.find("selection-thread-002").is_some(),
+            "a collapsed section keeps the open thread"
+        );
         rt.click("active");
-        assert!(rt.find("content-thread-002").is_some());
+        assert!(rt.find("thread-001").is_some());
         assert!(rt.find("selection-thread-002").is_some());
         rt.click("Inbox");
         expand_sidebar(&mut rt, false);
@@ -10567,11 +10571,15 @@ diff --git a/unresolved "b/\377"
         rt.click("snooze-tomorrow");
         rt.frame(0.5);
         assert!(
-            rt.find("thread-003").is_none(),
-            "the row moves to the folded Snoozed"
+            rt.find("thread-003").unwrap().1 > rt.find("snoozed").unwrap().1,
+            "the row moves under Snoozed"
         );
+        assert!(rt.find("thread-008").is_none(), "Snoozed stays collapsed");
         open(&mut rt, "options-wake");
-        assert!(rt.find("thread-003").is_some(), "waking brings it back");
+        assert!(
+            rt.find("thread-003").unwrap().1 < rt.find("snoozed").unwrap().1,
+            "waking brings it back"
+        );
 
         open(&mut rt, "options-delete");
         rt.click("delete-cancel");

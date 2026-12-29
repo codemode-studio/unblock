@@ -69,18 +69,30 @@ function expandAll(open) {
   expandDefault = open;
 }
 
+function listsUnderProject(section, layout) {
+  return layout === "by-project" && (section === "active" || section === "working");
+}
+
 function revealThread({ section, group, projectId }, layout) {
-  const scope =
-    layout === "by-project" && (section === "active" || section === "working")
-      ? projectId
-      : section;
-  expanded.set(scope, true);
-  if (group) expanded.set(scope + "-group-" + group.id, true);
+  const underProject = listsUnderProject(section, layout);
+  if (underProject) expanded.set(projectId, true);
+  if (group) expanded.set((underProject ? projectId : section) + "-group-" + group.id, true);
   generation++;
 }
 
 function isOpen(key, initial) {
   return expanded.get(key) ?? expandDefault ?? initial;
+}
+
+function shelfOpen(key) {
+  return isOpen(key, key !== "snoozed" && key !== "settled");
+}
+
+function threadInClosedShelf(snapshot, layout, selection) {
+  const thread = snapshot.threads.get(selection);
+  if (!thread || listsUnderProject(thread.section, layout) || shelfOpen(thread.section))
+    return null;
+  return selection;
 }
 
 function ageOf(thread, now) {
@@ -456,12 +468,12 @@ function threadQuickActions(thread, live, edit, held) {
               rowSnoozeMenu = rowSnoozeMenu === threadId ? null : threadId;
             },
       }),
-      tooltip({ text: settled ? "Reopen thread" : "Settle thread" }, [
+      tooltip({ text: settled ? "Unsettle thread" : "Settle thread" }, [
         row(
           {
             key: "thread-settle-" + threadId,
             role: "button",
-            label: settled ? "Reopen" : "Settle",
+            label: settled ? "Unsettle" : "Settle",
             ...(canSettle
               ? {
                   hoverGroup: true,
@@ -490,7 +502,7 @@ function threadQuickActions(thread, live, edit, held) {
                 })
               : null,
             icon("done", canSettle ? "icon-weak" : "icon-weaker", 12),
-            label(settled ? "Reopen" : "Settle", "meta", {
+            label(settled ? "Unsettle" : "Settle", "meta", {
               shrink: false,
               color: canSettle ? "text-weak" : "text-weaker",
             }),
@@ -1079,7 +1091,7 @@ function versionOf(entry) {
   );
 }
 
-function buildList(snapshot, layout, height, liveBots = null) {
+function buildList(snapshot, layout, height, shelved, liveBots = null) {
   const entries = [];
 
   let gap = sidebarLayout.gap.status;
@@ -1106,7 +1118,7 @@ function buildList(snapshot, layout, height, liveBots = null) {
     const rows = snapshot.bySection.get(key) ?? [];
     const extra = key === "settled" ? snapshot.olderSettled.reduce((n, p) => n + p.count, 0) : 0;
     if (!rows.length && !extra) return;
-    const open = isOpen(key, key !== "snoozed" && key !== "settled");
+    const open = shelfOpen(key);
     const more = snapshot.live && extra > 0;
     push({
       key,
@@ -1116,7 +1128,11 @@ function buildList(snapshot, layout, height, liveBots = null) {
       gap: sectionGap,
       firstPage: more && !rows.length,
     });
-    if (!open) return;
+    if (!open) {
+      const thread = rows.find((t) => t.threadId === shelved);
+      if (thread) push({ key: thread.threadId, thread });
+      return;
+    }
     threadsOf(rows, key).forEach(push);
     if (more) push({ key: "settled-more", more: true });
   }
@@ -1153,14 +1169,16 @@ function buildList(snapshot, layout, height, liveBots = null) {
       const project = header(id, rows, entry);
       push({ ...project, children: project.open ? threadsOf(rows, id) : [] });
     }
-  } else shelf("active", entries.length ? 12 : 0);
+  } else {
+    shelf("active", entries.length ? 12 : 0);
+    shelf("working", entries.length ? 12 : 0);
+  }
   const bottom = entries.length;
   const spacerSlots = 4;
   for (let s = 0; s < spacerSlots; s++) {
     entries.push({ key: "spacer-" + s, spacer: 6 });
   }
   gap = sidebarLayout.gap.status;
-  if (layout !== "by-project") shelf("working", 0);
   shelf("snoozed", 0);
   shelf("settled", 0);
 
@@ -1426,14 +1444,23 @@ function render(
   }
   lastLayout = layout;
   const previousCount = model?.entries.length;
+  const shelved = threadInClosedShelf(snapshot, layout, selection);
   if (
     !model ||
     model.generation !== generation ||
     model.layout !== layout ||
     model.height !== height ||
+    model.shelved !== shelved ||
     model.liveBotsKey !== liveBotsKey
   ) {
-    model = snapshot.list = buildList(snapshot, layout, height, liveBotsEnabled ? botRows : null);
+    model = snapshot.list = buildList(
+      snapshot,
+      layout,
+      height,
+      shelved,
+      liveBotsEnabled ? botRows : null,
+    );
+    model.shelved = shelved;
     model.liveBotsKey = liveBotsKey;
   }
   const editing = renamingGroup ?? groupMenu;

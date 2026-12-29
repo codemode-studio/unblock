@@ -647,7 +647,7 @@ fn right_click(rt: &mut Runtime<Window>, key: &str) {
 }
 
 #[test]
-fn sidebar_thread_hover_quick_actions_snooze_settle_and_reopen_without_layout_shift() {
+fn sidebar_thread_hover_quick_actions_snooze_settle_and_unsettle_without_layout_shift() {
     let (mut rt, rx) = live_header();
     sidebar_change(
         &mut rt,
@@ -771,16 +771,67 @@ fn sidebar_thread_hover_quick_actions_snooze_settle_and_reopen_without_layout_sh
     rt.frame(0.2);
     assert_eq!(
         element(&rt, "thread-settle-s").label.as_deref(),
-        Some("Reopen")
+        Some("Unsettle")
     );
     rt.click("thread-settle-s");
     rt.frame(0.2);
-    let reopen_rpc = rx
+    let unsettle_rpc = rx
         .try_iter()
         .find(|f| f["params"]["id"] == "threads.unsettle")
-        .expect("expected threads.unsettle command for reopening settled thread");
-    assert_eq!(reopen_rpc["params"]["input"], json!({"threadId": "s"}));
-    reply(&mut rt, &reopen_rpc, json!({}));
+        .expect("expected threads.unsettle command for the settled thread");
+    assert_eq!(unsettle_rpc["params"]["input"], json!({"threadId": "s"}));
+    reply(&mut rt, &unsettle_rpc, json!({}));
+}
+
+#[test]
+fn a_thread_settling_leaves_the_shelf_collapsed_with_only_the_open_thread_listed() {
+    let (mut rt, _rx) = live_header();
+    let row = |id: &str, section: &str| {
+        json!({
+            "threadId": id,
+            "projectId": "p",
+            "title": format!("Thread {id}"),
+            "section": section,
+            "working": section == "working",
+            "orderKey": id,
+            "updatedAt": "2026-12-15T10:10:00Z",
+            "providerInstanceId": "scripted"
+        })
+    };
+    sidebar_change(
+        &mut rt,
+        json!({
+            "kind": "snapshot",
+            "rows": [row("t", "active"), row("u", "active"), row("w", "working"), row("s", "settled")],
+            "projects": [{"id": "p", "workspaceRoot": "/repo", "title": "Project"}],
+            "olderSettled": []
+        }),
+    );
+    let top = |rt: &Runtime<Window>, key: &str| rect(rt, key)[1];
+    assert!(top(&rt, "u") < top(&rt, "working"));
+    assert!(
+        top(&rt, "working") - top(&rt, "u") < 60.,
+        "Working follows Active instead of sitting at the bottom"
+    );
+    assert!(rt.find("s").is_none());
+
+    sidebar_change(
+        &mut rt,
+        json!({"kind": "row.updated", "row": row("t", "settled")}),
+    );
+    assert!(
+        top(&rt, "t") > top(&rt, "settled"),
+        "the open thread stays listed under Settled"
+    );
+    assert!(rt.find("s").is_none(), "Settled opened by itself");
+
+    rt.click("u");
+    rt.frame(0.5);
+    assert!(rt.find("t").is_none(), "only the open thread stays listed");
+
+    rt.click("settled");
+    rt.frame(0.5);
+    assert!(rt.find("t").is_some() && rt.find("s").is_some());
 }
 
 #[test]

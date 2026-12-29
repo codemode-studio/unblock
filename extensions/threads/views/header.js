@@ -495,7 +495,7 @@ function options(thread, invoke, find, panelSearch, autoSettle, canDelete, delet
     item(
       "settle",
       "settled",
-      settled ? "Reopen thread" : "Settle thread",
+      settled ? "Unsettle thread" : "Settle thread",
       !settled && (thread.working || waitsOnYou(thread))
         ? undefined
         : action(settled ? "threads.unsettle" : "threads.settle", () =>

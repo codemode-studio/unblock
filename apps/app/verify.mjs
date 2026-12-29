@@ -117,7 +117,8 @@ await withApp(
     await tap("thread-options");
     const snoozed = await capture("snoozed");
     assert(find(snoozed, "options-wake"));
-    assert(!find(snoozed, "thread-003"));
+    assert(find(snoozed, "thread-003").rect[1] > find(snoozed, "snoozed").rect[1]);
+    assert(!find(snoozed, "thread-008"));
     await tap("options-wake");
     assert(find(await capture("awake"), "thread-003"));
     await tap("thread-options");

@@ -817,7 +817,7 @@ function contextActions(runCommand, openSubmenu, confirm) {
       thread.section === "settled"
         ? {
             id: "threads.unsettle",
-            title: "Reopen thread",
+            title: "Unsettle thread",
             detail: thread.title,
             symbol: "check",
             run: () => runCommand("threads.unsettle", { threadId }),

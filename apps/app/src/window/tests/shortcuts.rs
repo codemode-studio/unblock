@@ -306,7 +306,7 @@ fn palette_binds_active_thread_context_confirms_destructive_commands_and_opens_s
     // Pinned, settled, and snoozed sidebar sections expose real unpin/unsettle/unsnooze commands.
     for (section, filter, expected_cmd) in [
         ("pinned", ">unpin", "threads.unpin"),
-        ("settled", ">reopen", "threads.unsettle"),
+        ("settled", ">unsettle", "threads.unsettle"),
         ("snoozed", ">wake", "threads.unsnooze"),
     ] {
         sidebar_change(
