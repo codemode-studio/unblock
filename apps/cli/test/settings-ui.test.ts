@@ -127,6 +127,7 @@ afterAll(async () => {
 const SYNCED = [
   "bots.defaultModel",
   "inbox.pollInterval",
+  "machines.icons",
   "settings.developerTools",
   "shortcuts.rules",
   "source-control.mergeMethod",
