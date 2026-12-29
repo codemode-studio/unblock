@@ -5099,6 +5099,36 @@ fn returning_to_a_thread_shows_it_at_once_and_resumes_after_its_last_event() {
 }
 
 #[test]
+fn long_threads_stay_readable_while_the_ones_before_are_kept() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    other_thread(&mut rt);
+    let long = |answer: &str| {
+        let mut items: Vec<_> = (0..200)
+            .map(|n| {
+                json!({"item":{"id":format!("c{n}"),"type":"command_execution","runId":"r",
+                    "input":"cat log","output":format!("{n:05}").repeat(5_000),"status":"completed"}})
+            })
+            .collect();
+        items.push(json!({"item":{"id":"a","type":"assistant_message","runId":"r","text":answer}}));
+        transcript(json!(items))
+    };
+    deliver(&mut rt, &stream, long("First answer"));
+    assert!(shows(&rt, "First answer"));
+    rt.click("other");
+    rt.frame(0.3);
+    let other = rx
+        .try_iter()
+        .find(|frame| frame["params"]["id"] == "threads.thread")
+        .unwrap();
+    deliver(&mut rt, other["id"].as_str().unwrap(), long("Second answer"));
+    assert!(shows(&rt, "Second answer"));
+    rt.click("t");
+    rt.frame(0.3);
+    assert!(shows(&rt, "First answer"));
+}
+
+#[test]
 fn a_reopened_thread_lands_on_its_latest_state_at_once() {
     let start = "2026-01-01T00:00:00.000Z";
     let (mut rt, rx) = live_runtime();

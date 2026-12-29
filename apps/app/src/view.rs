@@ -4305,7 +4305,7 @@ impl View {
                 Ok(())
             })
             .time_limit(Duration::from_millis(50))
-            .memory_limit(16 * 1024 * 1024)
+            .memory_limit(256 * 1024 * 1024)
             .palette(Rc::new(move |key, _| colors.get(key).copied()))
             .shadows(Rc::new(move |name, _| {
                 let colors = shadow_colors.borrow();
