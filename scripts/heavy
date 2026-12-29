@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SUITES=2
+FREE_MB=8000
+
+usage() {
+  cat >&2 <<'USAGE'
+Usage: scripts/heavy <kind> <command> [arguments]...
+  suite   whole test suites, and window checks once the desktop app is built, two at a time
+  rust    anything that compiles the desktop app, one at a time
+  alone   benchmarks and frame times, with nothing else running
+Waits for its turn, runs the command here and exits with its status. Every checkout on this machine shares the queue.
+USAGE
+  exit 64
+}
+
+waiting() { echo "Waiting for $1." >&2; }
+
+lock() { flock -n "$1" || { waiting "$2" && flock "$1"; }; }
+
+take_suite() {
+  local slot told=
+  exec 5>"$locks/suites"
+  lock 5 "the suites queued before this one"
+  while :; do
+    for ((slot = 1; slot <= SUITES; slot++)); do
+      exec 6>"$locks/suite-$slot"
+      if flock -n 6; then
+        exec 5>&-
+        return
+      fi
+    done
+    [ -n "$told" ] || waiting "one of $SUITES suites to finish"
+    told=1
+    sleep 1
+  done
+}
+
+free_mb() { free -m | awk '/^Mem:/ { print $7 }'; }
+
+# Bash reads a script as it runs it, so an edit during a job would change what follows the job.
+main() {
+  [ $# -ge 2 ] || usage
+  local kind=$1 told=
+  shift
+
+  command -v flock >/dev/null || {
+    echo "scripts/heavy needs flock, from util-linux." >&2
+    exit 69
+  }
+
+  locks=${XDG_RUNTIME_DIR:-/tmp}/unblock-heavy-$(id -u)
+  mkdir -p "$locks"
+
+  # Whoever holds the gate starts next, so a job that runs alone is not overtaken while others finish.
+  exec 8>"$locks/gate" 9>"$locks/running"
+  case $kind in
+    suite) take_suite ;;
+    rust)
+      exec 6>"$locks/rust"
+      lock 6 "another Rust build"
+      ;;
+    alone) ;;
+    *) usage ;;
+  esac
+
+  lock 8 "the job that starts next"
+  if [ "$kind" = alone ]; then
+    lock 9 "every running job to finish"
+  else
+    until flock -n 9 || { [ "$(free_mb)" -ge "$FREE_MB" ] && flock -ns 9; }; do
+      [ -n "$told" ] || waiting "$FREE_MB MB of free memory or the running jobs"
+      told=1
+      sleep 1
+    done
+    flock -s 9
+  fi
+  exec 8>&-
+
+  # The command must not inherit the locks: a kernel it leaves behind would hold them.
+  local status=0
+  "$@" 6>&- 9>&- || status=$?
+  exit "$status"
+}
+
+main "$@"
