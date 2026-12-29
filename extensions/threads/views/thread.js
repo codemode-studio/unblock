@@ -1,5 +1,4 @@
 const {
-  afterFrame,
   agentIcon,
   anchored,
   botPortrait,
@@ -301,8 +300,6 @@ function stateOf(threadId) {
       version: 0,
       received: 0,
       listVersion: 0,
-      prompts: [],
-      promptsVersion: 0,
       sent: 0,
       derived: null,
     };
@@ -2882,46 +2879,6 @@ function drawRow(entry, first, last, threadId, links) {
   );
 }
 
-function promptRail(view, threadId, rows, state) {
-  const prompts = [];
-  for (const { user } of rows) if (user?.id) prompts.push(user);
-  if (prompts.length < 3) return null;
-  if (!sameValues(state.prompts, prompts)) {
-    state.prompts = prompts;
-    state.promptsVersion++;
-  }
-  return view.Memo("prompt-rail", [threadId, state.promptsVersion], () =>
-    col({ pin: { right: 4, top: 28, bottom: 140 }, w: 20, justify: "center" }, [
-      col(
-        { key: "prompt-rail", w: "full", maxH: 280, scrollY: true },
-        prompts.map((user) => {
-          const text = replyPreview(user.text || user.attachments?.[0]?.name || "Message");
-          return tooltip({ text, side: "left" }, [
-            row(
-              {
-                key: "jump-" + user.id,
-                role: "button",
-                label: "Jump to " + text,
-                focusable: true,
-                w: 20,
-                h: 16,
-                shrink: false,
-                center: true,
-                hover: "surface-hover",
-                radius: radius.sm,
-                onPress() {
-                  state.jumpPrompt = user.id;
-                },
-              },
-              [box({ w: 12, h: 2, radius: 1, fill: "border-strong" })],
-            ),
-          ]);
-        }),
-      ),
-    ]),
-  );
-}
-
 function composerFrame(
   threadId,
   { key, state = key, size = "", room, maxW = column, pb = 10 },
@@ -4853,8 +4810,6 @@ module.exports = {
     }
     const list = "transcript-" + threadId;
     const state = stateOf(threadId);
-    const jump = state.jumpPrompt;
-    const target = jump ? rows.findIndex((entry) => entry.user?.id === jump) : selected;
     const activeRequest = actions?.unavailable ? null : request;
     const emptyPane =
       rows.length === 0 &&
@@ -4902,7 +4857,7 @@ module.exports = {
               activities.length,
               activities[activities.length - 1]?.id ?? "",
             ],
-            ...(target >= 0 ? { scrollToIndex: target } : {}),
+            ...(selected >= 0 ? { scrollToIndex: selected } : {}),
             rowVersions,
             rowKey: (index) => "row-" + rows[index].key,
             renderRow(index) {
@@ -4953,15 +4908,6 @@ module.exports = {
     const dropOver = dropTarget && dropOverTarget === threadId;
     const root = col({ key: "thread-" + threadId, w: "full", grow: 1, minH: 0 }, [
       body,
-      !actions?.bot && !find && !hit ? promptRail(view, threadId, rows, state) : null,
-      jump
-        ? afterFrame({
-            key: "jumped-" + jump,
-            onFrame() {
-              if (state.jumpPrompt === jump) state.jumpPrompt = null;
-            },
-          })
-        : null,
       dropOver ? fileDropOverlay() : null,
       actions?.sideChat ? passageToolbar(state, actions.sideChat) : null,
       find
