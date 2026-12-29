@@ -1,5 +1,6 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 
 import * as KernelClient from "@unblock/client";
@@ -304,51 +305,99 @@ it(
   },
 );
 
-interface Image {
+interface Place {
   readonly path: string;
   readonly sizeBytes: number;
-  readonly data?: string;
 }
 
 it(
-  "finds an image wherever it is for the person, only in the folders work happens in below full access, and no other file",
+  "finds a file a thread shows wherever it is for the person, only in the folders work happens in below full access, and no file it can't show",
   SLOW,
   async () => {
     const folder = repository(NodePath.join(kernel.home, "shown"));
     const outside = NodePath.join(kernel.home, "scratchpad", "shot 1.png");
     NodeFS.mkdirSync(NodePath.dirname(outside));
     NodeFS.writeFileSync(outside, "outside");
-    NodeFS.writeFileSync(NodePath.join(folder, "own.png"), "own");
-    NodeFS.writeFileSync(NodePath.join(kernel.home, "scratchpad", "keys.txt"), "secret");
+    NodeFS.writeFileSync(NodePath.join(folder, "own@2x.png"), "own");
+    NodeFS.writeFileSync(NodePath.join(folder, "clip.mp4"), "clip");
+    NodeFS.writeFileSync(NodePath.join(kernel.home, "scratchpad", ".env"), "secret");
     NodeFS.symlinkSync(
-      NodePath.join(kernel.home, "scratchpad", "keys.txt"),
+      NodePath.join(kernel.home, "scratchpad", ".env"),
       NodePath.join(folder, "keys.png"),
     );
     const seen = await kernel.run(
       Effect.gen(function* () {
         const { threadId } = yield* create(folder, "folder");
         const limited = { who: "person", level: "read-only" } as const;
-        const image = (path: string) => invoke<Image>("threads.image", { threadId, path });
+        const file = (path: string) => invoke<Place>("threads.file", { threadId, path });
         const late = NodePath.join(folder, "late.png");
-        const missing = yield* why(image(late));
+        const missing = yield* why(file(late));
         NodeFS.writeFileSync(late, "late");
         return {
-          outside: yield* image(outside.replace(" ", "%20")),
-          own: yield* image("own.png"),
+          outside: yield* file(outside.replace(" ", "%20")),
+          own: yield* file("own@2x.png"),
+          clip: yield* file("clip.mp4"),
           missing,
-          late: yield* image(late),
-          text: yield* why(image("keys.png")),
-          held: yield* why(invokeAs<Image>(limited, "threads.image", { threadId, path: outside })),
-          heldOwn: yield* invokeAs<Image>(limited, "threads.image", { threadId, path: "own.png" }),
+          late: yield* file(late),
+          secret: yield* why(file("keys.png")),
+          held: yield* why(invokeAs<Place>(limited, "threads.file", { threadId, path: outside })),
+          heldOwn: yield* invokeAs<Place>(limited, "threads.file", {
+            threadId,
+            path: "own@2x.png",
+          }),
         };
       }),
     );
     expect(seen.outside).toMatchObject({ path: outside, sizeBytes: "outside".length });
-    expect(seen.own.path).toBe(NodePath.join(folder, "own.png"));
-    expect(seen.missing).toContain("There is no image you may read at");
+    expect(seen.own.path).toBe(NodePath.join(folder, "own@2x.png"));
+    expect(seen.clip.sizeBytes).toBe("clip".length);
+    expect(seen.missing).toContain("There is no file to show at");
     expect(seen.late.sizeBytes).toBe("late".length);
-    expect(seen.text).toContain("There is no image you may read at");
-    expect(seen.held).toContain("There is no image you may read at");
+    expect(seen.secret).toContain("There is no file to show at");
+    expect(seen.held).toContain("There is no file to show at");
     expect(seen.heldOwn.path).toBe(seen.own.path);
+  },
+);
+
+it(
+  "loads an image from the web for a person here, and neither for an agent nor when it is something else",
+  SLOW,
+  async () => {
+    const asked: Array<string> = [];
+    const server = NodeHttp.createServer((request, response) => {
+      asked.push(request.url ?? "");
+      response.setHeader("content-type", request.url === "/badge" ? "image/svg+xml" : "text/html");
+      response.end("<svg/>");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (address === null || typeof address === "string") throw new Error("No port");
+    const at = `http://127.0.0.1:${address.port}`;
+    try {
+      const seen = await kernel.run(
+        Effect.gen(function* () {
+          const agent = { who: "agent", level: "full-access" } as const;
+          const limited = { who: "person", level: "read-only" } as const;
+          return {
+            limited: yield* why(
+              invokeAs<Place>(limited, "threads.webImage", { url: `${at}/held` }),
+            ),
+            agent: yield* why(invokeAs<Place>(agent, "threads.webImage", { url: `${at}/agent` })),
+            file: yield* why(invoke<Place>("threads.webImage", { url: "file:///etc/hosts.png" })),
+            page: yield* why(invoke<Place>("threads.webImage", { url: `${at}/page` })),
+            badge: yield* invoke<Place>("threads.webImage", { url: `${at}/badge` }),
+          };
+        }),
+      );
+      expect(seen.agent).toContain("not available to agents");
+      expect(seen.limited).toContain("Only a person at this machine");
+      expect(seen.file).toContain("needs an http or https address");
+      expect(seen.page).toContain("didn't send an image");
+      expect(NodePath.extname(seen.badge.path)).toBe(".svg");
+      expect(NodeFS.readFileSync(seen.badge.path, "utf8")).toBe("<svg/>");
+      expect(asked).toEqual(["/page", "/badge"]);
+    } finally {
+      server.close();
+    }
   },
 );

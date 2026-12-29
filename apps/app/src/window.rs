@@ -652,7 +652,10 @@ fn thread_sources(entry: Source) -> ViewSources {
         .with("preview.js", extension_view!("threads/views/preview.js"))
         .with("header.js", extension_view!("threads/views/header.js"))
         .with("gallery.js", extension_view!("threads/views/gallery.js"))
-        .with("images.js", extension_view!("threads/views/images.js"))
+        .with(
+            "shown-files.js",
+            extension_view!("threads/views/shown-files.js"),
+        )
         .with("line.js", extension_view!("threads/views/line.js"))
         .with("request.js", extension_view!("threads/views/request.js"))
         .with(
@@ -7850,6 +7853,17 @@ mod tests {
     fn sidebar_change(rt: &mut Runtime<Window>, item: Value) {
         rt.update(|s, _| s.shell.script.call("sidebar", [chunk("1", item)]).unwrap());
         rt.frame(0.5);
+    }
+
+    /// Presses the start of the text that is `words`, as on a link in a message.
+    fn click_words(rt: &mut Runtime<Window>, words: &str) {
+        let shown = rt.elements();
+        let text = shown.iter().find(|e| e.text.as_deref() == Some(words));
+        let [x, y, _, h] = text.unwrap_or_else(|| panic!("{words} is missing")).rect;
+        let (x, y) = (x + 8., y + h / 2.);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
     }
 
     fn open_surface(rt: &mut Runtime<Window>, key: &str) {

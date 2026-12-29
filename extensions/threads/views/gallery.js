@@ -56,8 +56,12 @@ function named(entry, missing) {
   ]);
 }
 
-function tile(entry, width, height, choose) {
+/** Where `entry` is on this machine, once it is. */
+const here = ({ linked }, entry) => (linked ? linked.bring(entry, symbolOf(entry)).file : entry);
+
+function tile(input, entry, width, height, choose) {
   const missing = entry.sizeBytes == null;
+  const picture = entry.kind === "image" && !missing ? here(input, entry) : null;
   return ui.tooltip({ text: entry.name }, [
     row(
       {
@@ -78,11 +82,11 @@ function tile(entry, width, height, choose) {
         hover: "surface-hover",
       },
       [
-        entry.kind === "image" && !missing
+        picture
           ? ui.image(
               {
-                src: source(entry),
-                cwd: folderOf(entry.path),
+                src: source(picture),
+                cwd: folderOf(picture.path),
                 maxW: width,
                 maxH: height,
                 radius: radius.lg,
@@ -146,33 +150,37 @@ function list(input, state, entries) {
       shrink: false,
       count: rows,
       estimatedRowHeight: files ? 44 : height + gap,
-      version: [input.media.version, columns, width, files ? now : ""],
+      version: [input.media.version, input.linked?.version ?? 0, columns, width, files ? now : ""],
       ...(left >= 0 ? { scrollToIndex: Math.floor(left / columns) } : {}),
       rowKey: (index) => "gallery-row-" + entries[index * columns].path,
-      renderRow: (index) =>
-        files
-          ? box({ w: "full", px: 4, shrink: false }, [fileRow(entries[index], now, choose)])
-          : row(
-              { w: "full", px: inset, pb: index === rows - 1 ? inset : gap, gap, shrink: false },
-              entries
-                .slice(index * columns, (index + 1) * columns)
-                .map((entry) => tile(entry, width, height, choose)),
-            ),
+      renderRow(index) {
+        if (files)
+          return box({ w: "full", px: 4, shrink: false }, [fileRow(entries[index], now, choose)]);
+        const asked = input.linked?.asked;
+        const tiles = row(
+          { w: "full", px: inset, pb: index === rows - 1 ? inset : gap, gap, shrink: false },
+          entries
+            .slice(index * columns, (index + 1) * columns)
+            .map((entry) => tile(input, entry, width, height, choose)),
+        );
+        return input.linked?.asked === asked ? tiles : ui.rowWithCalls({}, [tiles]);
+      },
     },
   );
   return left < 0 ? drawn : focusOnOpen("gallery-" + state.left, drawn);
 }
 
-const openButton = (key, entry) => {
+function openButton(key, input, entry) {
   const kind = mediaOf(entry);
-  return kind ? ui.openMediaButton({ key, path: entry.path, kind }) : null;
-};
+  const file = kind && here(input, entry);
+  return file ? ui.openMediaButton({ key, path: file.path, kind }) : null;
+}
 
-/** Whether an attachment opens over the thread. Only text is read from another machine. */
-const opensHere = (entry, here) =>
-  isText(entry) || (here && (["html", "model"].includes(entry.kind) || !!mediaOf(entry)));
+/** Whether an attachment opens over the thread. */
+const opensOver = (entry) =>
+  isText(entry) || ["html", "model"].includes(entry.kind) || !!mediaOf(entry);
 
-function modal({ entry, room, readText, focusReturn, close }) {
+function modal({ entry, linked, room, readText, focusReturn, close }) {
   const audio = entry.kind === "audio";
   const width = audio ? 560 : Math.min(1120, room.width - 80);
   const height = audio ? 180 : Math.min(800, room.height - 80);
@@ -184,14 +192,14 @@ function modal({ entry, room, readText, focusReturn, close }) {
       height,
       headerDivider: true,
       flush: true,
-      trailingHeader: openButton("file-preview-open", entry),
+      trailingHeader: openButton("file-preview-open", { linked }, entry),
       focusReturn,
       onDismiss: close,
     },
     [
       ui.audioKeys({}, [
         col({ w: "full", grow: 1, minH: 0 }, [
-          content({ threadId: "preview", readText }, entry, width, height - 53),
+          content({ threadId: "preview", linked, readText }, entry, width, height - 53),
         ]),
       ]),
     ],
@@ -199,9 +207,14 @@ function modal({ entry, room, readText, focusReturn, close }) {
 }
 
 function content(input, entry, width, height) {
-  const cwd = folderOf(entry.path);
   if (entry.sizeBytes == null)
     return ui.emptyState({ symbol: symbolOf(entry), title: entry.name, detail: "Unavailable" });
+  if (input.linked && !isText(entry)) {
+    const { file, node } = input.linked.bring(entry, symbolOf(entry));
+    if (!file) return node;
+    entry = file;
+  }
+  const cwd = folderOf(entry.path);
   if (entry.kind === "image")
     return col({ w: "full", grow: 1, minH: 0, center: true }, [
       row({ radius: radius.lg, border: "border-base", borderWidth: 0.5, clip: true }, [
@@ -298,7 +311,7 @@ function preview(input, state, entries, entry) {
               }),
               box({ grow: 1 }),
               ui.toolbarActions([
-                entry.sizeBytes == null ? null : openButton("gallery-open", entry),
+                entry.sizeBytes == null ? null : openButton("gallery-open", input, entry),
                 step(-1, "Previous", "gallery-previous"),
                 step(1, "Next", "gallery-next"),
               ]),
@@ -312,21 +325,13 @@ function preview(input, state, entries, entry) {
                 label(entry.name, "control", { weight: 500, truncate: true }),
                 label(detail(entry, input.now), "meta", { truncate: true }),
               ]),
-              ui.toolbarActions([
+              ui.copyText({ text: entry.path }, [
                 ui.button({
-                  key: "gallery-show",
-                  title: "Show in thread",
-                  ...(width < 420 ? { symbol: "comment" } : {}),
-                  onPress: () => input.show(entry.itemId),
+                  key: "gallery-copy",
+                  title: "Copy path",
+                  ...(width < 420 ? { symbol: "copy" } : {}),
+                  onPress: () => {},
                 }),
-                ui.copyText({ text: entry.path }, [
-                  ui.button({
-                    key: "gallery-copy",
-                    title: "Copy path",
-                    ...(width < 420 ? { symbol: "copy" } : {}),
-                    onPress: () => {},
-                  }),
-                ]),
               ]),
             ]),
           ]),
@@ -380,6 +385,6 @@ module.exports = (input) => {
       : null,
   ]);
 };
-module.exports.opensHere = opensHere;
+module.exports.opensOver = opensOver;
 module.exports.modal = modal;
 module.exports.sourceOf = (entry) => ({ src: source(entry), cwd: folderOf(entry.path) });

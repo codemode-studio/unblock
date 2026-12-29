@@ -3,6 +3,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
+import type { Caller } from "@unblock/contracts/caller";
 import * as Folders from "@unblock/extension-git/folders";
 import {
   ChatAttachment,
@@ -30,7 +31,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { type Drive, refuse, threadOf } from "./commands.ts";
+import { type Drive, linkedPerson, refuse, threadOf } from "./commands.ts";
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 500;
@@ -68,7 +69,8 @@ const List = Command.make("threads.media", {
 const DOCUMENT =
   /\.(pdf|csv|tsv|xlsx?|docx?|pptx?|od[tsp]|rtf|epub|md|txt|zip|tar|gz|tgz|7z|patch|diff)$/i;
 
-const kindOf = (path: string): Entry["kind"] | null => {
+/** What a thread shows the file at `path` as, or null when it shows none like it. */
+export const kindOf = (path: string): Entry["kind"] | null => {
   if (/\.html?$/i.test(path)) return "html";
   if (/\.(glb|gltf|stl|obj|blend)$/i.test(path)) return "model";
   return mediaKindFromPath(path) ?? (DOCUMENT.test(path) ? "file" : null);
@@ -154,9 +156,13 @@ const named = (path: string | null, how: How): ReadonlyArray<Shown> => {
   return path === null || kind === null ? [] : [{ path, name: NodePath.basename(path), kind, how }];
 };
 
+const NOT_A_PATH = /^(?:[a-z][a-z\d+.-]*:|\/\/|[#?])/i;
+
 /** The file a Markdown destination names, from `folder` when it is relative. */
 export const pathIn = (target: string, folder: string) => {
-  const found = resolveMarkdownFileLink(target, folder, folder, NodeOS.homedir());
+  const resolved = (path: string) =>
+    resolveMarkdownFileLink(path, folder, folder, NodeOS.homedir());
+  const found = resolved(target) ?? (NOT_A_PATH.test(target) ? null : resolved("./" + target));
   return found === null ? null : NodePath.resolve(folder, found.position.path);
 };
 
@@ -191,6 +197,12 @@ const shownBy = Effect.fnUntraced(function* (row: Row, folder: string, attachmen
     ),
   ];
 });
+
+/** Where `caller` may see files a thread shows: over a link, the person sees them wherever they are. */
+export const reachedBy = (caller: Caller, folders: Folders.Implementation) =>
+  linkedPerson(caller)
+    ? Effect.succeed("any" as const)
+    : Folders.reachable(caller, [folders], "read");
 
 /** The file at `path`, or null when there is none or its real path is outside `reached`. */
 const statIn = (path: string, reached: "any" | ReadonlyArray<string>) =>
@@ -281,7 +293,7 @@ export const register = Effect.fnUntraced(function* (
           trackedIn(each, droppable),
         )).flat(),
       );
-      const reached = yield* Folders.reachable(caller, [folders], "read");
+      const reached = yield* reachedBy(caller, folders);
       const media = yield* Effect.forEach(
         [...found.values()].filter(({ path }) => !tracked.has(path)),
         ({ how, ...shown }) =>

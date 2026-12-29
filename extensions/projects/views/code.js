@@ -31,6 +31,7 @@ function highlight(text) {
 function markdown(input, doc) {
   const cwd = input.cwd ?? input.project?.workspaceRoot;
   const width = Math.max(240, (input.width ?? 520) - 44);
+  const text = doc.body ?? doc.lines.join("\n");
   return col(
     {
       key: "markdown-preview",
@@ -44,8 +45,9 @@ function markdown(input, doc) {
     [
       ui.markdown({
         id: doc.key,
-        text: doc.body ?? doc.lines.join("\n"),
+        text,
         cwd,
+        ...(input.linked ? { elsewhere: true, images: input.linked.within(text, cwd) } : {}),
         maxWidth: width,
         onLink: ({ href }) => {
           const location = href.match(/(?::|#L)([1-9]\d*)$/);
@@ -130,29 +132,48 @@ function codeRows(doc, key, line) {
   );
 }
 
-/** The video, recording or PDF this tab shows, which only opens from its place on this machine. */
-function mediaOf(input, file) {
+const isModelPath = (path) => /\.(blend|glb|gltf|stl|obj)$/i.test(path);
+const isImagePath = (path) => /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i.test(path);
+
+const nameOf = (path) => path.split("/").pop() || path;
+const within = (root, rel) => (rel.startsWith("/") ? rel : root.replace(/\/$/, "") + "/" + rel);
+
+/** The folder and file this tab shows on this machine, or the `node` to show until it is here. */
+function placeOf(input, file) {
   const root = input.cwd ?? input.project?.workspaceRoot;
   const rel = file?.relativePath ?? input.tab.path ?? "";
-  const kind = file?.binary && root ? ui.mediaKind(rel) : null;
-  return kind && { kind, path: rel.startsWith("/") ? rel : root.replace(/\/$/, "") + "/" + rel };
+  if (!input.linked) return { root, rel };
+  const { file: copy, node } = input.linked.bring({ path: within(root, rel) });
+  if (!copy) return { node };
+  const name = nameOf(copy.path);
+  return { root: copy.path.slice(0, -name.length - 1), rel: name };
+}
+
+/** The video, recording or PDF this tab shows, which only opens from its place on this machine. */
+function mediaOf(input, file) {
+  const kind = file?.binary ? ui.mediaKind(file.relativePath ?? input.tab.path ?? "") : null;
+  const { root, rel } = kind ? placeOf(input, file) : {};
+  return root ? { kind, path: within(root, rel) } : null;
 }
 
 function content(input, doc, file, line, find) {
   if (!file) return label("File unavailable", "body", { pad: 16 });
-  const root = input.cwd ?? input.project?.workspaceRoot;
-  const rel = file.relativePath ?? input.tab.path ?? "";
-  const isBlend = /\.blend$/i.test(rel);
-  const is3d = /\.(glb|gltf|stl|obj)$/i.test(rel);
+  const named = file.relativePath ?? input.tab.path ?? "";
+  const isBlend = /\.blend$/i.test(named);
+  const isModel = isModelPath(named) && (file.binary || !doc.source);
+  const isImage = file.binary && isImagePath(named);
+  const drawn = isModel || isImage || (file.binary && ui.mediaKind(named));
+  const { root, rel, node } = drawn ? placeOf(input, file) : {};
+  if (node) return node;
   const panelW = Math.max(240, Math.round(input.width ?? 480));
   const chromeH = 44 + (find ? 44 : 0) + (file.truncated ? 24 : 0);
   const panelH = Math.max(120, Math.round((input.height ?? 520) - chromeH));
-  if ((isBlend || is3d) && (file.binary || !doc.source)) {
+  if (isModel) {
     return box({ key: "binary-preview", w: "full", grow: 1, minH: 0, clip: true }, [
       ui.webSurface({
         id: "code-3d-" + doc.key,
         kind: isBlend ? "blender" : "3d",
-        title: rel.split("/").pop() || rel,
+        title: nameOf(named),
         src: rel,
         cwd: root,
         width: panelW,
@@ -164,7 +185,6 @@ function content(input, doc, file, line, find) {
     ]);
   }
   if (file.binary) {
-    const isImage = /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i.test(rel);
     const maxW = Math.max(240, panelW - 32);
     const maxH = Math.max(220, panelH - 64);
     const media = mediaOf(input, file);
@@ -172,7 +192,7 @@ function content(input, doc, file, line, find) {
       return ui.mediaViewer({
         id: "code-" + doc.key,
         ...media,
-        name: rel.split("/").pop(),
+        name: nameOf(named),
         revision: doc.revision ?? 0,
         width: panelW,
         height: panelH,
@@ -193,7 +213,7 @@ function content(input, doc, file, line, find) {
           maxH,
           radius: radius.lg,
           zoomable: true,
-          alt: rel,
+          alt: named,
         },
         [label("No preview for this file", "body")],
       ),
@@ -206,9 +226,9 @@ function content(input, doc, file, line, find) {
       ui.webSurface({
         id: "code-html-" + doc.key,
         kind: "html",
-        title: input.tab.path.split("/").pop() || input.tab.path,
+        title: nameOf(input.tab.path),
         html: doc.body ?? doc.lines.join("\n"),
-        cwd: root,
+        cwd: input.linked ? undefined : (input.cwd ?? input.project?.workspaceRoot),
         width: panelW,
         height: panelH,
         open: true,
@@ -256,7 +276,7 @@ module.exports = (input) => {
     }
   }
   const find = doc.find;
-  const isModel = /\.(blend|glb|gltf|stl|obj)$/i.test(file?.relativePath ?? path);
+  const isModel = isModelPath(file?.relativePath ?? path);
   const canTogglePreview = doc.markdown || doc.html || (isModel && !file?.binary);
   const preview = canTogglePreview && !doc.source;
   const webPreview = (doc.html && !doc.source) || (isModel && (file?.binary || !doc.source));

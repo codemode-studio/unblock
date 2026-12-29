@@ -1,7 +1,7 @@
 use crate::{icons, images, theme, view::Motion, window::Window};
 use rune::{Color, Cursor, El, Image, TextStyle, col, el, row, text};
 use rune_kit::{
-    Markdown, MarkdownStyle,
+    InputEdit, InputTransform, Markdown, MarkdownStyle,
     markdown::{Case, Highlight, MissingImage, StreamSourceKey, TableShrink},
     syntax::{Syntax, SyntaxTheme},
 };
@@ -562,6 +562,100 @@ fn shown_image(source: &Data) -> Option<rune::Image> {
     images::resolve_image(source.get("src").as_str()?, source.get("cwd").as_str())
 }
 
+/// What the link that loads an image from the web starts with, before the image's address.
+const LOAD_IMAGE: &str = "unblock-image:";
+
+fn is_web(url: &str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://")
+}
+
+fn is_pill(url: &str) -> bool {
+    let url = url.trim();
+    url.starts_with("t3-context://") || url.starts_with(LOAD_IMAGE)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum WebImage {
+    Loading,
+    Loaded,
+    Failed,
+}
+
+/// The host an address leads to, without the user name that can make it look like another.
+fn host_of(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split(['/', '\\', '?', '#']).next().unwrap_or(rest);
+    authority.rsplit('@').next().unwrap_or(authority)
+}
+
+fn escaped(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '&' | '<' | '>' | '\\' | '[' | ']' | '(' | ')' | '*' | '_' | '`' | '|' | '~' => {
+                format!("&#{};", c as u32)
+            }
+            c => c.to_string(),
+        })
+        .collect()
+}
+
+fn offer_of(url: &str, state: Option<WebImage>) -> String {
+    let host = escaped(host_of(url));
+    match state {
+        Some(WebImage::Loading) => format!("Loading image from {host}…"),
+        Some(WebImage::Failed) => {
+            format!(
+                "[Try image from {host} again](<{LOAD_IMAGE}{}>)",
+                escaped(url)
+            )
+        }
+        _ => format!("[Load image from {host}](<{LOAD_IMAGE}{}>)", escaped(url)),
+    }
+}
+
+/// Puts a link that loads it in the place of each image from the web that isn't loaded, since
+/// only asking for it already tells its site.
+fn offer_web_images(known: std::collections::BTreeMap<String, WebImage>) -> InputTransform {
+    let key: Vec<_> = known
+        .iter()
+        .map(|(url, state)| (url.clone(), *state))
+        .collect();
+    InputTransform::new(move |text| {
+        use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+        let mut edits = Vec::new();
+        let mut link = None;
+        let mut offers = Vec::new();
+        let events = Parser::new_ext(text, Options::ENABLE_TABLES).into_offset_iter();
+        for (event, range) in events {
+            match event {
+                Event::Start(Tag::Link { .. }) => link = Some(range),
+                Event::Start(Tag::Image { dest_url, .. }) if is_web(&dest_url) => {
+                    let state = known.get(dest_url.as_ref()).copied();
+                    if state == Some(WebImage::Loaded) {
+                        continue;
+                    }
+                    let offer = offer_of(&dest_url, state);
+                    if link.is_some() {
+                        offers.push(offer);
+                    } else {
+                        edits.push(InputEdit::new(range, offer));
+                    }
+                }
+                Event::End(TagEnd::Link) => {
+                    if let Some(range) = link.take()
+                        && !offers.is_empty()
+                    {
+                        edits.push(InputEdit::new(range, std::mem::take(&mut offers).join(" ")));
+                    }
+                }
+                _ => {}
+            }
+        }
+        edits
+    })
+    .key(key)
+}
+
 pub fn node(
     palette_map: theme::Colors,
     motion: Rc<Motion>,
@@ -593,6 +687,24 @@ pub fn node(
         let max_width = args.number("maxWidth").map(|n| n as f32);
         let on_link = args.press_later("onLink");
         let on_media = args.press_later("onMedia");
+        let on_load_image = args.press_later("onLoadImage");
+        let elsewhere = args.flag("elsewhere");
+        let web_images = (on_load_image.is_some() && src.contains("![") && src.contains("http"))
+            .then(|| {
+                let known = sources
+                    .iter()
+                    .filter(|(url, _)| is_web(url))
+                    .map(|(url, source)| {
+                        let state = match source {
+                            Data::Map(source) if source.is_empty() => WebImage::Loading,
+                            Data::Map(_) => WebImage::Loaded,
+                            _ => WebImage::Failed,
+                        };
+                        (url.to_string(), state)
+                    })
+                    .collect();
+                offer_web_images(known)
+            });
         let on_preview_html = args.press_later("onPreviewHtml");
         let on_select = args.press_later("onSelect");
         let highlight_query = args
@@ -651,6 +763,9 @@ pub fn node(
         if !highlights.is_empty() {
             md = md.highlights(highlights);
         }
+        if let Some(offers) = web_images {
+            md = md.input_transform(offers);
+        }
         md = md.block_keys(block_starts.iter().enumerate().map(
             |(idx, &start)| match &active_block {
                 Some((active, key)) if *active == start => (start, key.clone()),
@@ -661,7 +776,7 @@ pub fn node(
         // Style t3-context:// links as subtle inline pills with tooltips
         md = md
             .link_style(move |url| {
-                if url.trim().starts_with("t3-context://") {
+                if is_pill(url) {
                     let resting = rune::Span::new(0, 0)
                         .color(palette.text_interactive)
                         .weight(500.0)
@@ -675,11 +790,7 @@ pub fn node(
                     None
                 }
             })
-            .link_ring(move |url| {
-                url.trim()
-                    .starts_with("t3-context://")
-                    .then_some((palette.border_base, 0.5))
-            })
+            .link_ring(move |url| is_pill(url).then_some((palette.border_base, 0.5)))
             .link_help(|url| {
                 let trimmed = url.trim();
                 if let Some(rest) = trimmed.strip_prefix("t3-context://") {
@@ -688,12 +799,18 @@ pub fn node(
                 if trimmed.starts_with("unblock://") {
                     return Some(trimmed.to_owned());
                 }
-                None
+                trimmed.strip_prefix(LOAD_IMAGE).map(str::to_owned)
             });
 
         let link_cwd = cwd.clone();
         md = md.on_link_tx::<Window>(move |window, url, tx| {
             let trimmed = url.trim();
+            if let Some(image) = trimmed.strip_prefix(LOAD_IMAGE) {
+                if let Some(handler) = &on_load_image {
+                    handler.run(window, tx, vec![("src", Data::String(image.to_owned()))]);
+                }
+                return;
+            }
             if trimmed.starts_with("http://")
                 || trimmed.starts_with("https://")
                 || (!web_only && trimmed.starts_with("mailto:"))
@@ -720,7 +837,9 @@ pub fn node(
                 let p = Path::new(raw);
                 !p.is_absolute() || p.starts_with(Path::new(dir))
             });
-            if in_workspace && let Some(handler) = &on_link {
+            if (in_workspace || elsewhere)
+                && let Some(handler) = &on_link
+            {
                 handler.run(window, tx, vec![("href", Data::String(trimmed.to_owned()))]);
                 return;
             }
@@ -751,6 +870,7 @@ pub fn node(
                 }
                 match shown.get(img_src) {
                     Some(source) => shown_image(source),
+                    None if elsewhere => None,
                     None => images::resolve_image(img_src, image_cwd.as_deref()),
                 }
             })
@@ -1084,8 +1204,10 @@ pub fn node(
                 | "highlightQuery"
                 | "highlightOccurrence"
                 | "highlightKey"
+                | "elsewhere"
                 | "images"
                 | "onLink"
+                | "onLoadImage"
                 | "onMedia"
                 | "onPreviewHtml"
                 | "onSelect"

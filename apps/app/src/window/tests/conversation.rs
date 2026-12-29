@@ -5499,8 +5499,66 @@ fn a_reply_shows_its_videos_as_cards_from_the_first_word_to_the_last() {
 
 fn image_calls(rx: &Receiver<Value>) -> Vec<Value> {
     rx.try_iter()
-        .filter(|call| call["params"]["id"] == "threads.image")
+        .filter(|call| call["params"]["id"] == "threads.file")
         .collect()
+}
+
+#[test]
+fn an_image_from_the_web_loads_in_its_place_only_when_the_person_asks() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let badge = "https://img.example.com/badge.png?a=1&b=2";
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":[
+            {"item":{"id":"a","type":"assistant_message","messageId":"m","text":format!(
+                "[![Build]({badge})](https://example.com)\n\n`![Code](https://code.example.com/a.png)`")}}]}}),
+    );
+    rt.frame(0.3);
+    let loads = |rx: &Receiver<Value>| {
+        rx.try_iter()
+            .filter(|call| call["params"]["id"] == "threads.webImage")
+            .collect::<Vec<_>>()
+    };
+    assert!(shows(&rt, "Load image from img.example.com"));
+    let texts: Vec<_> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(
+        texts.iter().any(|text| text.contains("![Code](https://code.example.com/a.png)")),
+        "{texts:?}"
+    );
+    assert!(loads(&rx).is_empty(), "showing it must not tell its site");
+
+    click_words(&mut rt, "Load image from img.example.com");
+    rt.frame(0.1);
+    let asked = loads(&rx);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0]["params"]["input"], json!({"url":badge}));
+    assert!(shows(&rt, "Loading image from img.example.com…"));
+
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":asked[0]["id"],"error":{"message":"No"}})),
+    );
+    rt.frame(0.6);
+    click_words(&mut rt, "Try image from img.example.com again");
+    rt.frame(0.1);
+    let asked = loads(&rx);
+    assert_eq!(asked.len(), 1);
+    reply(
+        &mut rt,
+        &asked[0],
+        json!({"path":UPLOADED,"sizeBytes":9,"modifiedAt":0}),
+    );
+    rt.frame(0.1);
+    let folder = std::path::Path::new(UPLOADED).parent().unwrap();
+    let image = crate::images::resolve_image(&format!("{UPLOADED}?0"), folder.to_str()).unwrap();
+    while !image.is_ready() {
+        std::thread::yield_now();
+    }
+    rt.frame(0.1);
+    rt.frame(0.1);
+    assert!(!shows(&rt, "img.example.com"));
 }
 
 #[test]
@@ -5563,7 +5621,7 @@ fn a_reply_shows_an_image_from_outside_the_threads_folder_once_its_file_is_there
         !shows(&rt, "The shot"),
         "its picture stands in for its name"
     );
-    assert!(shows(&rt, "Far"));
+    assert!(shows(&rt, "Load image from example.com"));
     std::fs::remove_dir_all(&folder).unwrap();
 }
 

@@ -304,7 +304,11 @@ const changeCards = require("./change-card")({
   open: (change) => timeline.patch(active, { openChange: change.id }),
 });
 
-const images = require("./images")({ call, machineOf: (threadId) => placed.get(threadId) });
+const shownFiles = require("./shown-files")({
+  call,
+  machineOf: (threadId) => placed.get(threadId),
+  changed: () => loaded && refresh(),
+});
 
 const backgroundWork = require("./background")({
   call,
@@ -317,7 +321,7 @@ function subscribe(threadId) {
   if (stream) interrupt(stream);
   resetThread(threadId);
   if (!threadId) return;
-  images.again(threadId);
+  shownFiles.again(threadId);
   const after = restoreThread(threadId);
   reopenedAt = after == null ? 0 : Date.now();
   stream = call(
@@ -500,7 +504,7 @@ function apply(item) {
     meter = context(item.projection, runs);
     selectedThread = item.projection.thread;
     announceThread();
-    images.again(active);
+    shownFiles.again(active);
     loaded = true;
     if (active) {
       const hasContent =
@@ -520,7 +524,7 @@ function apply(item) {
     if (runChanged) {
       runs.set(payload.id, payload);
       if (payload.status !== "queued" && !ACTIVE_RUN_STATUSES.has(payload.status))
-        images.again(active);
+        shownFiles.again(active, { ended: true });
     }
     meter?.update(type, payload);
     if (
@@ -842,7 +846,7 @@ function refresh() {
     messages,
     rewindPoints(),
     media?.files,
-    images,
+    shownFiles,
   );
   if (received) {
     markOccupied(current);
@@ -1166,21 +1170,37 @@ function resolveJump() {
   else jump = null;
 }
 
-/** The text of `entry`, read on the machine of `threadId` and kept in `last` while it shows. */
+/**
+ * The text of `entry`, kept in `last` while it shows. From another machine it is read from its
+ * copy, or there when it is of a kind that isn't copied.
+ */
 function fileText(last, threadId, entry) {
-  const slash = entry.path.lastIndexOf("/");
-  const id = entry.path + "?" + entry.modifiedAt;
+  const elsewhere = shownFiles.linked(threadId);
+  const { file, node, failed } = elsewhere?.bring(entry) ?? {};
+  if (node && !failed) return { threadId, receive: () => false, render: () => node };
+  const from = file ?? entry;
+  const id = from.path + "?" + from.modifiedAt;
   if (last?.id === id) return last;
-  const tab = { kind: "code", id, path: entry.path.slice(slash + 1) };
-  const cwd = entry.path.slice(0, slash) || "/";
-  const text = checkout({ threadId, cwd, tab }, callFor(threadId));
+  const [folder, path] = split(from.path);
+  const [cwd] = split(entry.path);
+  const tab = { kind: "code", id, path };
+  const text = checkout({ threadId, cwd: folder, tab }, file ? call : callFor(threadId));
   const draw = text.render;
-  text.render = (input) => draw({ ...input, threadId, tab, cwd, bare: true }, () => {});
+  text.render = (input) =>
+    draw({ ...input, threadId, tab, cwd, bare: true, linked: elsewhere }, () => {});
   return text;
 }
 
+/** The folder a path is in, and its name there. */
+function split(path) {
+  const slash = path.lastIndexOf("/");
+  return [path.slice(0, slash) || "/", path.slice(slash + 1)];
+}
+
 function previewFile(entry, focusReturn) {
-  previewed = { entry, focusReturn, threadId: active ?? draftId, reader: null };
+  const threadId = active ?? draftId;
+  shownFiles.renew(threadId, entry.path);
+  previewed = { entry, focusReturn, threadId, reader: null };
 }
 
 function filePreview() {
@@ -1188,6 +1208,7 @@ function filePreview() {
   const { entry, focusReturn, threadId } = previewed;
   return galleryView.modal({
     entry,
+    linked: shownFiles.linked(threadId),
     room,
     focusReturn,
     readText(_, size) {
@@ -1207,7 +1228,7 @@ function gallery(input) {
   return galleryView({
     ...input,
     media: { ...media, retry: listMedia },
-    show: jumpTo,
+    linked: shownFiles.linked(input.threadId),
     readText(entry, size) {
       reader = Object.assign(fileText(reader, input.threadId, entry), { gallery: true });
       return reader.render({ ...input, ...size });
@@ -1370,9 +1391,13 @@ function panel(view, input) {
   }
   if (input.tab.kind !== "diff") {
     comparison = null;
-    if (reader?.threadId !== threadId || reader.cwd !== folder || reader.id !== input.tab.id)
+    if (reader?.threadId !== threadId || reader.cwd !== folder || reader.id !== input.tab.id) {
       reader = checkout(input, callFor(threadId));
-    return motion({ w: "full", grow: 1, minH: 0 }, [reader.render(input, open)]);
+      if (input.tab.path) shownFiles.renew(threadId, folder + "/" + input.tab.path);
+    }
+    return motion({ w: "full", grow: 1, minH: 0 }, [
+      reader.render({ ...input, linked: shownFiles.linked(threadId) }, open),
+    ]);
   }
   reader = null;
   const baseRef = input.tab.branchRange ? input.tab.baseRef : undefined;
@@ -1659,7 +1684,7 @@ function receive(answer) {
     if (!frame.result.length) return;
   }
   if (changeCards.receive(frame) || backgroundWork.receive(frame)) return;
-  if (images.receive(frame)) return loaded ? refresh() : undefined;
+  if (shownFiles.receive(frame, rpc.reason)) return loaded ? refresh() : undefined;
   for (const known of catalogs.values()) {
     if (!known.key || known.key !== frame.id) continue;
     known.key = null;
@@ -2070,7 +2095,7 @@ function retryLater(pending) {
 
 function offline() {
   changeCards.disconnect();
-  images.disconnect();
+  shownFiles.disconnect();
   for (const start of sideStarts.values()) start.key = null;
   remote.clear();
   away.clear();

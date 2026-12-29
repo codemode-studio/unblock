@@ -58,7 +58,6 @@ import * as Composer from "./composer.ts";
 import * as GitFolders from "./git-folders.ts";
 import * as Handoff from "./handoff.ts";
 import * as Groups from "./groups.ts";
-import * as Images from "./images.ts";
 import * as IssueLinks from "./issue-links.ts";
 import * as Placement from "./placement.ts";
 import * as PullRequestLinks from "./pull-request-links.ts";
@@ -77,6 +76,7 @@ import * as PullRequests from "./pull-requests.ts";
 import * as Queue from "./queue.ts";
 import * as Search from "./search.ts";
 import * as ShellStream from "./shell-stream.ts";
+import * as ShownFiles from "./shown-files.ts";
 import * as Sidebar from "./sidebar.ts";
 import * as SignIns from "./sign-ins.ts";
 import * as Storage from "./storage.ts";
@@ -814,7 +814,7 @@ export default Extension.make({
     yield* Fork.register(drive).pipe(Effect.provideContext(services));
     const folders = yield* GitFolders.register(isPrivate).pipe(Effect.provideContext(services));
     yield* Media.register(drive, folders).pipe(Effect.provideContext(services));
-    yield* Images.register(drive, folders).pipe(Effect.provideContext(services));
+    yield* ShownFiles.register(drive, folders).pipe(Effect.provideContext(services));
     yield* offerWorkspaces(machine, secrets.keepOut).pipe(Effect.provideContext(services));
     yield* Projects.register(folders, isListedProject).pipe(Effect.provideContext(services));
     yield* Handoff.register({

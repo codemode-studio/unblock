@@ -115,10 +115,6 @@ fn threads_of_a_linked_machine_are_listed_and_everything_they_ask_goes_there() {
     let stream = open_far(&mut rt, &rx);
     let stream = stream.as_str();
     assert!(shows(&rt, "Hello from the studio"));
-    assert!(
-        !element(&rt, "media-a-0").focusable,
-        "a file on studio can't be opened here"
-    );
 
     rt.click("composer-far");
     rt.paste("Go on");
@@ -192,7 +188,7 @@ fn an_image_in_a_reply_from_elsewhere_is_never_read_from_the_same_path_here() {
     rt.frame(0.3);
     let asked = rx
         .try_iter()
-        .find(|call| call["params"]["id"] == "threads.image")
+        .find(|call| call["params"]["id"] == "threads.file")
         .expect("this machine brings the image over");
     assert_eq!(
         asked["params"]["input"],
@@ -219,6 +215,152 @@ fn an_image_in_a_reply_from_elsewhere_is_never_read_from_the_same_path_here() {
     rt.frame(0.1);
     assert!(!shows(&rt, "Chart"));
     std::fs::remove_dir_all(&folder).unwrap();
+}
+
+fn files_asked(rx: &Receiver<Value>) -> Vec<Value> {
+    rx.try_iter()
+        .filter(|call| call["params"]["id"] == "threads.file")
+        .collect()
+}
+
+#[test]
+fn a_video_on_another_machine_plays_from_its_copy_and_says_why_when_none_came() {
+    let (mut rt, rx, _) = linked();
+    open_far(&mut rt, &rx);
+    assert!(files_asked(&rx).is_empty(), "only opening it brings it over");
+    rt.click("media-a-0");
+    rt.frame(0.3);
+    let asked = files_asked(&rx);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(
+        asked[0]["params"]["input"],
+        json!({"threadId":"far","path":"/files/demo.mp4","machine":"studio"})
+    );
+    assert!(shows(&rt, "Copying from studio…") && rt.find("file-preview-open").is_none());
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":asked[0]["id"],"error":{"message":"It is too large"}})),
+    );
+    rt.frame(0.1);
+    assert!(shows(&rt, "It is too large"));
+    rt.click("file-again");
+    rt.frame(0.1);
+    let asked = files_asked(&rx);
+    assert_eq!(asked.len(), 1);
+    reply(
+        &mut rt,
+        &asked[0],
+        json!({"path":"/copies/demo.mp4","sizeBytes":9,"modifiedAt":1}),
+    );
+    rt.frame(0.3);
+    rt.click("file-preview-open");
+    assert_eq!(
+        rt.take_path_requests()[0].path,
+        std::path::Path::new("/copies/demo.mp4")
+    );
+}
+
+#[test]
+fn a_link_to_a_file_on_another_machine_never_opens_the_same_path_here() {
+    let (mut rt, rx, _) = linked();
+    let stream = open_far(&mut rt, &rx);
+    let here = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/fixtures/project-icons/monodrive.png"
+    );
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"item":{"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[{"item":{
+            "id":"a","type":"assistant_message","text":format!("[The icon]({here})"),"messageId":"m"
+        }}]}}}),
+    );
+    rt.frame(0.3);
+    click_words(&mut rt, "The icon");
+    rt.frame(0.3);
+    assert!(rt.take_path_requests().is_empty());
+    let asked = files_asked(&rx);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(
+        asked[0]["params"]["input"],
+        json!({"threadId":"far","path":here,"machine":"studio"})
+    );
+    assert!(shows(&rt, "Copying from studio…"));
+}
+
+#[test]
+fn a_text_file_outside_the_folder_of_a_thread_elsewhere_reads_from_its_copy() {
+    let (mut rt, rx, _) = linked();
+    let stream = open_far(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"item":{"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[{"item":{
+            "id":"a","type":"assistant_message","text":"[The notes](/elsewhere/notes.txt)","messageId":"m"
+        }}]}}}),
+    );
+    rt.frame(0.3);
+    click_words(&mut rt, "The notes");
+    rt.frame(0.3);
+    let asked = files_asked(&rx);
+    assert_eq!(asked[0]["params"]["input"]["path"], "/elsewhere/notes.txt");
+    reply(
+        &mut rt,
+        &asked[0],
+        json!({"path":"/copies/notes.txt","sizeBytes":9,"modifiedAt":1}),
+    );
+    rt.frame(0.1);
+    let read = rx
+        .try_iter()
+        .find(|call| call["params"]["id"] == "projects.readFile")
+        .expect("the copy is on this machine");
+    assert_eq!(
+        read["params"]["input"],
+        json!({"cwd":"/copies","relativePath":"notes.txt"})
+    );
+    reply(
+        &mut rt,
+        &read,
+        json!({"relativePath":"notes.txt","contents":"written there","byteLength":13,"truncated":false}),
+    );
+    rt.frame(0.3);
+    assert!(shows(&rt, "written there"));
+}
+
+#[test]
+fn the_gallery_of_a_thread_elsewhere_draws_copies_of_its_images() {
+    let (mut rt, rx, _) = linked();
+    open_far(&mut rt, &rx);
+    let _ = rx.try_iter().count();
+    rt.click("right-panel");
+    rt.frame(0.4);
+    rt.click("surface-image");
+    rt.frame(0.4);
+    let list = there(&rx, "threads.media");
+    let here = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/fixtures/project-icons/monodrive.png"
+    );
+    let entry = |path: &str, kind: &str| {
+        json!({"name":path.rsplit('/').next(),"kind":kind,"path":path,"from":"agent","itemId":"a",
+            "at":"2026-12-18T10:00:00.000Z","sizeBytes":9,"modifiedAt":1})
+    };
+    reply(
+        &mut rt,
+        &list,
+        json!({"machine":"key","output":{"media":[entry(here,"image"),entry("/files/demo.mp4","video")],"hasMore":false}}),
+    );
+    rt.frame(0.3);
+    let asked = files_asked(&rx);
+    assert_eq!(asked.len(), 1, "a video waits until it is opened: {asked:?}");
+    assert_eq!(
+        asked[0]["params"]["input"],
+        json!({"threadId":"far","path":here,"machine":"studio"})
+    );
+    rt.click(&format!("gallery-{here}"));
+    rt.frame(0.3);
+    assert!(shows(&rt, "Copying from studio…"));
+    assert!(rt.find("gallery-copy").is_some() && !shows(&rt, "Show in thread"));
 }
 
 #[test]

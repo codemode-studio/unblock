@@ -2732,106 +2732,43 @@ fn gallery_lists_again_when_a_streamed_answer_ends_and_when_it_is_reopened() {
 }
 
 #[test]
-fn gallery_goes_to_an_image_the_agent_only_viewed() {
-    let (mut rt, rx) = live_runtime();
-    let stream = connect(&mut rt, &rx);
-    let row = |ordinal: u32, mut item: Value| {
-        item["ordinal"] = json!(ordinal);
-        item["runId"] = json!("r");
-        item["status"] = json!("completed");
-        json!({"position":ordinal,"visibility":"local","sourceThreadId":"t","sourceItemId":item["id"],"item":item})
-    };
-    deliver(
-        &mut rt,
-        &stream,
-        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},
-            "runs":[{"id":"r","ordinal":1,"status":"completed","startedAt":"2026-12-18T10:00:00.000Z","completedAt":"2026-12-18T10:00:05.000Z"}],
-            "visibleTurnItems":[
-                row(1, json!({"id":"u","type":"user_message","messageId":"mu","text":"Take a shot","attachments":[]})),
-                row(2, json!({"id":"v","type":"dynamic_tool","toolName":"Read","viewedImagePath":"/shots/gone.png","input":{}})),
-                row(3, json!({"id":"a","type":"assistant_message","messageId":"ma","text":"Taken.","phase":"final_answer"}))]}}),
-    );
-    open_gallery(
-        &mut rt,
-        &rx,
-        json!([shown_file("gone.png", "image", "v", Value::Null)]),
-    );
-    let read = |rt: &Runtime<Window>| {
-        rt.elements().iter().any(|e| {
-            e.path.contains("/transcript-t/")
-                && e.text
-                    .as_deref()
-                    .is_some_and(|text| text.starts_with("Read"))
-        })
-    };
-    assert!(shows(&rt, "Taken.") && !read(&rt));
-    rt.click("gallery-/shots/gone.png");
-    rt.frame(0.3);
-    rt.click("gallery-show");
-    rt.frame(0.4);
-    assert!(read(&rt), "the folded work that viewed it must open");
-}
-
-#[test]
-fn gallery_shows_the_message_of_an_item_in_older_history_and_uncovers_the_thread() {
+fn a_cited_message_in_older_history_is_read_until_it_shows() {
     let (mut rt, rx) = live_runtime();
     let stream = connect(&mut rt, &rx);
     let message = |id: &str, text: &str, ordinal: u32| {
         json!({"position":ordinal,"visibility":"local","sourceThreadId":"t","sourceItemId":id,
             "item":{"id":id,"type":"user_message","messageId":format!("m-{id}"),"text":text,"ordinal":ordinal,"attachments":[]}})
     };
+    let cites = "[You](un-citation://v1/local/t/m-old?text=The%20oldest%20words&start=0&end=16&prefix=&suffix=)";
     deliver(
         &mut rt,
         &stream,
         json!({"kind":"snapshot","hasMoreHistory":true,"historyCursor":"c1","projection":{
-            "thread":{"id":"t"},"runs":[],"visibleTurnItems":[message("new","Newest message",9)]}}),
+            "thread":{"id":"t"},"runs":[],"visibleTurnItems":[message("new",cites,9)]}}),
     );
-    rt.set_viewport((700., 800.), 1.);
     rt.frame(0.3);
-    open_surface(&mut rt, "surface-image");
-    let mut calls: Vec<Value> = rx.try_iter().collect();
-    let at = calls
-        .iter()
-        .position(|call| call["params"]["id"] == "threads.media")
-        .unwrap();
-    let call = calls.remove(at);
-    calls.retain(|call| call["params"]["id"] == "threads.history");
+    rt.click("new-0");
+    rt.frame(0.4);
+    let history = |rx: &Receiver<Value>| {
+        rx.try_iter()
+            .find(|call| call["params"]["id"] == "threads.history")
+            .expect("keeps reading until it reaches the message")
+    };
+    let call = history(&rx);
     reply(
         &mut rt,
         &call,
-        json!({"media":[shown_file("gone.png", "image", "old", Value::Null)],"hasMore":false}),
-    );
-    rt.frame(0.3);
-    rt.click("gallery-/shots/gone.png");
-    rt.frame(0.3);
-    rt.click("gallery-show");
-    rt.frame(0.4);
-    assert!(
-        rt.find("panel").is_none(),
-        "a panel over the thread must give way"
-    );
-    calls.extend(
-        rx.try_iter()
-            .filter(|call| call["params"]["id"] == "threads.history"),
-    );
-    assert_eq!(calls.len(), 1);
-    reply(
-        &mut rt,
-        &calls[0],
         json!({"items":[message("other","Another message",5)],"nextCursor":"c2","hasMoreHistory":true}),
     );
     rt.frame(0.1);
-    let next = rx
-        .try_iter()
-        .find(|call| call["params"]["id"] == "threads.history")
-        .expect("keeps reading until it reaches the message");
+    let next = history(&rx);
     reply(
         &mut rt,
         &next,
-        json!({"items":[message("old","The old message",1)],"nextCursor":null,"hasMoreHistory":false}),
+        json!({"items":[message("old","The oldest words",1)],"nextCursor":null,"hasMoreHistory":false}),
     );
     rt.frame(0.4);
-    assert!(shows(&rt, "The old message"));
+    assert!(shows(&rt, "The oldest words"));
 }
 
 #[test]

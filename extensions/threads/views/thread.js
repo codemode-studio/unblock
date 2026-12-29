@@ -54,7 +54,7 @@ const { approval, pending, question } = require("./request");
 const { controls } = require("./pickers");
 const { formatResetTime } = require("./usage-limits");
 const checkpointsUi = require("./checkpoints");
-const { opensHere, sourceOf } = require("./gallery");
+const { opensOver, sourceOf } = require("./gallery");
 const citations = require("./citations");
 const dock = require("./dock");
 const { island, spinner } = require("./island");
@@ -627,11 +627,14 @@ function inlineSurfaceForTool(item) {
 
 /** Where to load the image at `path` from: as the kernel says, or from the thread's folder without one. */
 function imageAt(path, links) {
-  const images = links?.detail?.images;
-  if (!images) return { src: path, cwd: links?.cwd };
-  const written = path.startsWith("file:") ? path : path.replace(/[%?#]/g, encodeURIComponent);
-  return images.find(links.threadId, written) ?? { src: path };
+  const shown = links?.detail?.shownFiles;
+  if (!shown) return { src: path, cwd: links?.cwd };
+  return shown.image(links.threadId, path) ?? { src: elsewhere(links) ? "" : path };
 }
+
+/** Whether the thread runs on another machine, where its paths mean that machine's files. */
+const elsewhere = (links) => links?.here === false;
+const isUrl = (address) => /^https?:/i.test(address);
 
 const mediaCards = {
   video: { symbol: "play", title: "Video" },
@@ -639,21 +642,28 @@ const mediaCards = {
   pdf: { symbol: "file", title: "PDF" },
 };
 
+const cards = {
+  ...mediaCards,
+  html: { symbol: "globe", title: "Page" },
+  "3d": { symbol: "grid", title: "3D model" },
+  blender: { symbol: "grid", title: "3D model" },
+};
+
 const symbolOf = (name) => mediaCards[mediaKind(name)]?.symbol ?? "file";
 
 function renderMediaChip(preview, key, links) {
   const cwd = links?.cwd;
-  const isUrl = /^https?:/i.test(preview.src);
-  const { symbol, title } = mediaCards[preview.kind];
+  const onWeb = isUrl(preview.src);
+  const { symbol, title } = cards[preview.kind];
   const isAbsolute = preview.src.startsWith("/") || preview.src.startsWith("file://");
-  const fullPath = isUrl
+  const fullPath = onWeb
     ? null
     : isAbsolute
       ? preview.src.replace(/^file:\/\//, "")
       : cwd
         ? cwd.replace(/\/$/, "") + "/" + preview.src.replace(/^\.\//, "")
         : null;
-  const shows = fullPath && links.previewFile && links.here;
+  const shows = fullPath && links.previewFile;
   const card = row(
     {
       key,
@@ -674,7 +684,7 @@ function renderMediaChip(preview, key, links) {
       border: "border-base",
       borderWidth: 0.5,
       radius: radius.panel,
-      hover: shows || isUrl ? "surface-hover" : undefined,
+      hover: shows || onWeb ? "surface-hover" : undefined,
     },
     [
       row(
@@ -695,10 +705,26 @@ function renderMediaChip(preview, key, links) {
           truncate: true,
         }),
       ]),
-      isUrl ? icon("open-file", "icon-weak", 14) : null,
+      onWeb ? icon("open-file", "icon-weak", 14) : null,
     ],
   );
-  return isUrl ? openUrl({ url: preview.src }, [card]) : card;
+  return onWeb ? openUrl({ url: preview.src }, [card]) : card;
+}
+
+/** The page or app a tool showed. One that is a file on another machine opens from a card. */
+function toolSurface({ item, spec }, links, width) {
+  const id = "tool-surface-" + item.id;
+  if (elsewhere(links) && !spec.html && !isUrl(spec.src)) return renderMediaChip(spec, id, links);
+  return webSurface({
+    id,
+    kind: spec.kind,
+    title: spec.title,
+    html: spec.html,
+    src: spec.src,
+    cwd: elsewhere(links) ? undefined : links?.cwd,
+    width,
+    height: spec.height,
+  });
 }
 
 function hasToolDetail(item) {
@@ -1120,8 +1146,7 @@ function toolRow(item, links, onToggle) {
       ? row({ w: "full", pl: 38, pr: 14, pb: 10 }, [
           image(
             {
-              src: item.viewedImagePath,
-              cwd: links?.cwd,
+              ...imageAt(item.viewedImagePath, links),
               maxW: 240,
               maxH: 160,
               radius: radius.lg,
@@ -1578,6 +1603,16 @@ function fileTarget(destination, cwd) {
   return { kind: "code", path, line: location ? Number(location[1]) : null };
 }
 
+/** The path a link names on the machine of the thread that works in `cwd`, or null for no file. */
+function pathOf(destination, cwd) {
+  if (/^(?:[#~]|(?!file:)[a-z][a-z\d+.-]*:(?!\d))/i.test(destination)) return null;
+  let path = destination.replace(/^file:\/\/(?:localhost)?/, "").replace(/(?::|#L)[1-9]\d*$/, "");
+  try {
+    path = decodeURIComponent(path);
+  } catch {}
+  return path.startsWith("/") ? path : cwd.replace(/\/$/, "") + "/" + path;
+}
+
 function spans(content, links, style) {
   const targets = new Map();
   const out = [];
@@ -1737,7 +1772,11 @@ function renderMarkdown(
     id,
     text,
     cwd: links?.cwd,
-    images: links?.detail?.images?.within(links.threadId, text),
+    elsewhere: elsewhere(links),
+    images: links?.detail?.shownFiles?.within(links.threadId, text),
+    onLoadImage: links?.detail?.shownFiles
+      ? ({ src }) => links.detail.shownFiles.load(src)
+      : undefined,
     streaming: !!streaming,
     selectable: true,
     onSelect,
@@ -1767,6 +1806,8 @@ function renderMarkdown(
           }
           const openPanel = fileTarget(candidate, links.cwd);
           if (openPanel) patch(links.threadId, { openPanel });
+          const path = !openPanel && elsewhere(links) && pathOf(candidate, links.cwd);
+          if (path) links.previewFile?.(entryAt(path), null);
         }
       : undefined,
     onMedia:
@@ -1793,14 +1834,14 @@ function renderMarkdown(
           kind: "html",
           title: (htmlPreview.language || "html").toUpperCase() + " Preview",
           html: htmlPreview.source,
-          cwd: links?.cwd,
+          cwd: elsewhere(links) ? undefined : links?.cwd,
           width: surfaceW,
           height: 320,
           open: true,
         })
       : null,
     ...embeds.map((embed, idx) =>
-      mediaCards[embed.kind]
+      mediaCards[embed.kind] || (elsewhere(links) && !isUrl(embed.src))
         ? renderMediaChip(embed, "media-" + id + "-" + idx, links)
         : webSurface({
             id: "embed-" + id + "-" + idx,
@@ -1913,18 +1954,7 @@ function drawBlock(block, links, onToggle) {
   if (block.tools) return toolGroup(block.tools, links, onToggle);
   if (block.thought) return thoughtRow(block.thought, links, onToggle);
   if (block.plan) return planCard(block.plan, links, onToggle);
-  if (block.surface) {
-    return webSurface({
-      id: "tool-surface-" + block.surface.item.id,
-      kind: block.surface.spec.kind,
-      title: block.surface.spec.title,
-      html: block.surface.spec.html,
-      src: block.surface.spec.src,
-      cwd: links?.cwd,
-      width: column,
-      height: block.surface.spec.height,
-    });
-  }
+  if (block.surface) return toolSurface(block.surface, links, column);
   return col({ key: "message-" + block.message.id, w: "full" }, [
     renderMarkdown(
       block.message.id,
@@ -2628,7 +2658,10 @@ function drawRow(entry, first, last, threadId, links) {
     const fileAttachments = [];
     for (const a of userAttachments) {
       const stored = links.detail?.files?.get(a.id);
-      const file = stored && !links.here ? links.detail.images.find(threadId, stored.src) : stored;
+      const file =
+        stored && elsewhere(links)
+          ? links.detail.shownFiles.image(threadId, stored.entry.path)
+          : stored;
       const imgSrc = a.dataUrl ?? a.url ?? a.path ?? a.filePath ?? file?.src ?? null;
       const isImg = a.type === "image" || isImagePath(imgSrc ?? a.name, a.mimeType ?? a.type);
       if (isImg && imgSrc) imageAttachments.push({ ...a, imgSrc, cwd: file?.cwd });
@@ -2695,7 +2728,7 @@ function drawRow(entry, first, last, threadId, links) {
           fileAttachments.map((a, idx) => {
             const sizeLabel = formatBytes(a.sizeBytes);
             const stored = links.detail?.files?.get(a.id)?.entry;
-            const opens = stored && links.previewFile && opensHere(stored, links.here);
+            const opens = stored && links.previewFile && opensOver(stored);
             const key = "user-att-file-" + msgKey + "-" + idx;
             const chip = row(
               {
@@ -2730,7 +2763,7 @@ function drawRow(entry, first, last, threadId, links) {
                   : null,
               ],
             );
-            if (!opens || mediaKind(a.name) !== "video") return chip;
+            if (!opens || elsewhere(links) || mediaKind(a.name) !== "video") return chip;
             return videoStill(
               {
                 key: key + "-play",
@@ -2900,20 +2933,7 @@ function drawRow(entry, first, last, threadId, links) {
     return fold(frame, [place(planCard(entry.plan, links, bumpRow))]);
   }
   if (entry.surface) {
-    return fold(frame, [
-      place(
-        webSurface({
-          id: "tool-surface-" + entry.surface.item.id,
-          kind: entry.surface.spec.kind,
-          title: entry.surface.spec.title,
-          html: entry.surface.spec.html,
-          src: entry.surface.spec.src,
-          cwd: links.cwd,
-          width,
-          height: entry.surface.spec.height,
-        }),
-      ),
-    ]);
+    return fold(frame, [place(toolSurface(entry.surface, links, width))]);
   }
   if (entry.message) {
     const isStreaming = !!entry.message.streaming || entry.message.status === "running";
@@ -3249,7 +3269,7 @@ function botStatus(bot, launch, isCentered, working) {
   );
 }
 
-const imagesIn = (text, detail) => (text?.includes("![") ? detail?.images?.version : undefined);
+const imagesIn = (text, detail) => (text?.includes("![") ? detail?.shownFiles?.version : undefined);
 
 function rowDrawn(entry, index, count, detail) {
   const first = index === 0;
@@ -3295,7 +3315,7 @@ function rowDrawn(entry, index, count, detail) {
         .map(({ id }) => detail?.files?.get(id)?.src ?? "")
         .join("\0"),
       user.attachments?.length || record?.attachments?.length
-        ? detail?.images?.version
+        ? detail?.shownFiles?.version
         : imagesIn(user.text, detail),
       copiedTimers.has("copy-user-" + msgKey),
       copiedTimers.has("copy-link-user-" + msgKey),
@@ -4124,11 +4144,11 @@ function attachedEntry({ name, path, type, mimeType, sizeBytes }) {
 
 const entryAt = (path) => attachedEntry({ name: path.split("/").pop(), path });
 
-function attachmentTile(file, index, { remove, here, previewFile }) {
+function attachmentTile(file, index, { remove, links, previewFile }) {
   const { name, path } = file;
   const entry = attachedEntry(file);
   const { kind } = entry;
-  const opens = path && opensHere(entry, here);
+  const opens = path && opensOver(entry);
   const named = col({ w: "full", h: "full", center: true, gap: 4, px: 6 }, [
     icon(kind === "image" ? "image" : symbolOf(name), "icon-weak", 16),
     label(name, "meta", { w: "full", truncate: true, textAlign: "center" }),
@@ -4155,10 +4175,10 @@ function attachmentTile(file, index, { remove, here, previewFile }) {
       clip: true,
     },
     [
-      here && path && kind === "image"
+      path && kind === "image"
         ? image(
             {
-              ...sourceOf({ path }),
+              ...(elsewhere(links) ? imageAt(path, links) : sourceOf({ path })),
               maxW: thumbnail,
               maxH: thumbnail,
               radius: radius.lg,
@@ -4172,7 +4192,7 @@ function attachmentTile(file, index, { remove, here, previewFile }) {
     ],
   );
   const face =
-    opens && mediaKind(name) === "video"
+    opens && !elsewhere(links) && mediaKind(name) === "video"
       ? videoStill(
           {
             key: key + "-play",
@@ -4876,7 +4896,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       commentChips(threadId),
       attachmentTiles(actions?.attachments, {
         remove: actions?.removeAttachment,
-        here: !thread.machine,
+        links: { threadId, here: !thread.machine, detail: transcripts[threadId] },
         previewFile: actions?.previewFile,
       }),
       box({
@@ -5070,7 +5090,7 @@ module.exports = {
     conversationMessages,
     checkpointsData,
     files,
-    images,
+    shownFiles,
   ) {
     const state = stateOf(threadId);
     if (submitted?.sentAt) state.launched = submitted;
@@ -5097,7 +5117,7 @@ module.exports = {
         messages: conversationMessages ?? null,
         checkpoints: checkpointsData ?? null,
         files,
-        images,
+        shownFiles,
       },
     };
     state.version++;
@@ -5252,8 +5272,8 @@ module.exports = {
             rowVersions,
             rowKey: (index) => "row-" + rows[index].key,
             renderRow(index) {
-              const images = transcripts[threadId]?.images;
-              const asked = images?.asked;
+              const shown = transcripts[threadId]?.shownFiles;
+              const asked = shown?.asked;
               const drawn = drawRow(
                 rows[index],
                 index === 0 && !older,
@@ -5278,7 +5298,7 @@ module.exports = {
                   detail: transcripts[threadId],
                 },
               );
-              const child = images?.asked === asked ? drawn : rowWithCalls({}, [drawn]);
+              const child = shown?.asked === asked ? drawn : rowWithCalls({}, [drawn]);
               return index === selected && rows[index].fold && opened.has(rows[index].key)
                 ? reveal({ target: "thread-match" }, [child])
                 : child;

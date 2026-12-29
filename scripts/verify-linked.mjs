@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { headlessDisplay, settledFrame, withApp } from "../apps/app/inspector.mjs";
@@ -58,6 +59,15 @@ const timed = async (name, work) => {
   timing[name] = Math.round(performance.now() - from);
   return value;
 };
+
+const asked = [];
+const site = createServer((request, response) => {
+  asked.push(request.url);
+  response.setHeader("content-type", "image/png");
+  response.end(readFileSync("apps/app/fixtures/project-icons/unblock.png"));
+});
+await new Promise((resolve) => site.listen(0, "127.0.0.1", resolve));
+site.unref();
 
 await there.verify(async () => {
   await there.run("settings.set", { id: "machines.name", value: "studio" });
@@ -195,6 +205,60 @@ await there.verify(async () => {
             await settles(alone("The open header"), false, "the picture never came");
             await shot(label + "-there");
           };
+          const press = async (text) => {
+            const [x, y, , height] = (await elements()).find((e) => e.text === text).rect;
+            const at = { x: x + 8, y: y + height / 2 };
+            await input({ type: "move", ...at }, { type: "down", ...at }, { type: "up", ...at });
+          };
+          const opensFiles = async (kernel, threadId) => {
+            await tap("composer-" + threadId);
+            await input({ type: "type", text: "And the rest", every: 0 });
+            await tap("send");
+            const { turn } = await kernel.nextTurn(threadId);
+            const folder = join(kernel.home, "..", "shots");
+            copyFileSync("apps/app/src/film/turned.mp4", join(folder, "demo.mp4"));
+            writeFileSync(join(folder, "notes.txt"), "Written on studio\n");
+            const host = "127.0.0.1:" + site.address().port;
+            await kernel.run("scripted.text", {
+              turn,
+              itemId: "rest",
+              text: `![The demo](${join(folder, "demo.mp4")})\n\n[The notes](${join(folder, "notes.txt")})\n\nThe badge: ![Badge](http://${host}/badge.png)`,
+              completed: true,
+            });
+            await kernel.run("scripted.complete", { turn });
+            const offer = "Load image from " + host;
+            await wait({ text: offer });
+            await shot("2-files-there");
+            assert.deepEqual(asked, [], "the site heard of a message nobody pressed");
+            await press(offer);
+            await settles(alone(offer), false, "the web image never came");
+            assert.deepEqual(asked, ["/badge.png"]);
+            await press("The notes");
+            await wait({ text: "Written on studio" });
+            await shot("2-text-there");
+            await input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
+            await gone("file-preview");
+            const card = (await elements()).find((e) => e.label === "Open The demo");
+            await tap(card.key);
+            await wait({ key: "file-preview-open" });
+            await shot("2-video-there");
+            await input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
+            await gone("file-preview");
+            await tap("right-panel");
+            await wait({ key: "surface-image" });
+            await settledFrame(call, (e) => e.moving && e.key?.startsWith("surface-"));
+            await call("clock", { mode: "wall" });
+            await tap("surface-image");
+            const tile = "gallery-" + join(folder, "open.png");
+            await wait({ key: tile });
+            await settles(alone("open.png"), false, "the gallery never drew the copy");
+            await shot("2-gallery-there");
+            await tap(tile);
+            await wait({ key: "gallery-copy" });
+            await shot("2-gallery-image-there");
+            await tap("right-panel");
+            await gone("gallery-copy");
+          };
           await tap(nearby.threadId);
           await showsPictures(here, nearby.threadId, "0-pictures-here");
           const { link } = await there.run("machines.pair", { kind: "link", level: "full-access" });
@@ -223,6 +287,7 @@ await there.verify(async () => {
           await timed("pictures from there", () =>
             showsPictures(there, old.threadId, "2-pictures-there"),
           );
+          await timed("files from there", () => opensFiles(there, old.threadId));
 
           await tap("composer-" + old.threadId);
           await input(
