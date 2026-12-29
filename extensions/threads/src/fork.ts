@@ -10,6 +10,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "@unblock/orchestration-contracts";
+import * as StorageMaintenance from "@unblock/orchestration/host/storage-maintenance";
 import * as ThreadWorkspaces from "@unblock/orchestration/host/thread-workspaces";
 import * as ProjectionStore from "@unblock/orchestration/orchestration/ProjectionStore";
 import * as ThreadManagementService from "@unblock/orchestration/orchestration/ThreadManagementService";
@@ -181,6 +182,7 @@ const explain = (error: { readonly message: string }) =>
 
 export const register = Effect.fnUntraced(function* (drive: Drive) {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const hasAcceptedMessage = yield* StorageMaintenance.hasAcceptedMessage;
   const workspaces = yield* ThreadWorkspaces.ThreadWorkspaces;
   const threads = yield* ThreadManagementService.ThreadManagementService;
 
@@ -205,10 +207,6 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
       }),
     );
 
-  /**
-   * The thread's side chat for `id`: the one a call before this one made, else one made now. A
-   * deleted one keeps its thread id, so `id` goes on to the next.
-   */
   const openSideChat = (
     parent: OrchestrationV2AppThread,
     caller: Caller,
@@ -227,10 +225,8 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
       const threadId = ThreadId.make(`thread:${id}`);
       const known = yield* projections.findThread(threadId).pipe(Effect.mapError(drive.failure));
       if (known !== null && known.deletedAt !== null) {
-        const { runs } = yield* projections
-          .getThreadRecords(threadId, ["runs"])
-          .pipe(Effect.mapError(drive.failure));
-        return runs.length > 0
+        const used = yield* hasAcceptedMessage(threadId).pipe(Effect.mapError(drive.failure));
+        return used
           ? yield* refuse("This side chat was deleted. Start another.")
           : yield* openSideChat(parent, caller, digest(id));
       }

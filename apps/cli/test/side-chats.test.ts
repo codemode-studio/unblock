@@ -257,9 +257,6 @@ describe("side chats", () => {
           const gone = yield* sideChat(parent.threadId, { text: "Once", requestId: "once" });
           yield* answered(gone.threadId, "Once.");
           yield* invoke("threads.delete", { threadId: gone.threadId });
-          const lateRepeat = yield* why(
-            sideChat(parent.threadId, { text: "Once", requestId: "once" }),
-          );
           const keptFolder = NodeFS.existsSync(parent.agentFolder);
           const running = yield* sideChat(parent.threadId, { text: "Second question" });
           const delegating = yield* nextTurn(running.threadId);
@@ -272,6 +269,10 @@ describe("side chats", () => {
             )).text,
           );
           const helper = yield* nextTurn(task.childThreadId);
+          yield* invoke("threads.cleanup", {});
+          const lateRepeat = yield* why(
+            sideChat(parent.threadId, { text: "Once", requestId: "once" }),
+          );
           const check = yield* invoke("threads.checkDelete", { threadId: parent.threadId });
           yield* invoke("threads.delete", { threadId: parent.threadId });
           return {

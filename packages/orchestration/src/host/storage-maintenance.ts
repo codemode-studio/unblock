@@ -92,6 +92,21 @@ export interface Cleaned {
   readonly failures: ReadonlyArray<string>;
 }
 
+/** Message receipts survive the purge of a deleted thread’s runs and messages. */
+export const hasAcceptedMessage = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  return (threadId: ThreadId) =>
+    sql`
+      SELECT 1 FROM orchestration_command_receipts
+      WHERE aggregate_kind = 'thread' AND aggregate_id = ${threadId}
+        AND command_type = 'message.dispatch' AND status = 'accepted'
+      LIMIT 1
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.map((rows) => rows.length > 0),
+    );
+});
+
 const categoryOf = (table: string) =>
   table === "orchestration_events"
     ? "eventHistory"
