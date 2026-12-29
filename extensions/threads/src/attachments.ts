@@ -52,7 +52,11 @@ const Finish = Command.make("threads.attachmentFinish", {
   access: "write",
   expose: ["cli", "link"],
   input: Schema.Struct({ attachmentId: ChatAttachmentId }),
-  output: Schema.Struct({ attachment: ChatAttachment }),
+  output: Schema.Struct({
+    attachment: ChatAttachment,
+    /** Where the file waits on this machine until it is sent. */
+    path: Schema.optional(Schema.String),
+  }),
 });
 
 const explain = (error: { readonly message: string }) =>
@@ -67,9 +71,6 @@ export const register = Effect.gen(function* () {
     uploads.chunk({ ...input, owner: ownerOf(caller) }).pipe(Effect.mapError(explain)),
   );
   yield* Command.handle(Finish, (input, caller) =>
-    uploads.finish({ ...input, owner: ownerOf(caller) }).pipe(
-      Effect.map((attachment) => ({ attachment })),
-      Effect.mapError(explain),
-    ),
+    uploads.finish({ ...input, owner: ownerOf(caller) }).pipe(Effect.mapError(explain)),
   );
 });

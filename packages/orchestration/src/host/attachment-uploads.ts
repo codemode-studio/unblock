@@ -104,11 +104,14 @@ export class AttachmentUploads extends Context.Service<
       readonly index: number;
       readonly data: string;
     }) => Effect.Effect<{ readonly missing: number }, UploadRefused>;
-    /** Checks the bytes against their sha256 and keeps them as a pending attachment. */
+    /** Checks the bytes against their sha256 and keeps them as a pending attachment, at `path`. */
     readonly finish: (input: {
       readonly owner: string;
       readonly attachmentId: string;
-    }) => Effect.Effect<ChatAttachment, UploadRefused>;
+    }) => Effect.Effect<
+      { readonly attachment: ChatAttachment; readonly path: string },
+      UploadRefused
+    >;
     /**
      * Sends to the thread with the owner's finished uploads, each claimed as the thread's own
      * attachment; a copy the orchestrator did not take is removed again.
@@ -248,7 +251,8 @@ export const make = Effect.gen(function* () {
   const finish: AttachmentUploads["Service"]["finish"] = (input) =>
     Effect.gen(function* () {
       const upload = yield* owned(input.owner, input.attachmentId);
-      if (upload.finished) return upload.attachment;
+      const kept = { attachment: upload.attachment, path: upload.path };
+      if (upload.finished) return kept;
       const missing = stateOf(input.attachmentId, upload).missing;
       if (missing.length > 0) {
         return yield* refused(`${missing.length} chunks of this upload have not arrived yet.`);
@@ -271,7 +275,7 @@ export const make = Effect.gen(function* () {
         },
         catch: (error) => error,
       }).pipe(Effect.catch(keptByAnother));
-      if (digest === null) return upload.attachment;
+      if (digest === null) return kept;
       if (digest !== upload.sha256) {
         forget(input.attachmentId);
         yield* Effect.promise(() => NodeFS.promises.rm(`${upload.path}.part`, { force: true }));
@@ -284,7 +288,7 @@ export const make = Effect.gen(function* () {
         catch: (error) => error,
       }).pipe(Effect.catch(keptByAnother));
       upload.finished = true;
-      return upload.attachment;
+      return kept;
     });
 
   const dropSent = (attachmentIds: ReadonlyArray<string>) =>

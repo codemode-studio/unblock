@@ -3014,7 +3014,9 @@ mod tests {
         crate::images::set_waker(std::sync::Arc::new(move || {
             let _ = woke.send(());
         }));
-        let image = crate::images::resolve_image(src, None).expect("an image source");
+        let folder = Path::new(src).parent().filter(|path| path.is_absolute());
+        let image = crate::images::resolve_image(src, folder.and_then(Path::to_str))
+            .expect("an image source");
         while !image.is_ready() {
             woken.recv().unwrap();
         }

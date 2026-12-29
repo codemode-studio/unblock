@@ -354,4 +354,4 @@ module.exports = (input) => {
       : null,
   ]);
 };
-module.exports.sourceOf = (entry) => ({ src: source(entry), folder: folderOf(entry.path) });
+module.exports.sourceOf = (entry) => ({ src: source(entry), cwd: folderOf(entry.path) });

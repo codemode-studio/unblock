@@ -1831,8 +1831,12 @@ fn image() -> HostNode {
         if zoomable {
             let src_owned = src.to_owned();
             let img_owned = img.clone();
-            node = node.cursor(rune::Cursor::ZoomIn).on_press(
-                move |window: &mut Window, tx: &mut rune::Tx| {
+            node = node
+                .role("button")
+                .label(format!("Preview {alt}").trim_end())
+                .focusable(true)
+                .cursor(rune::Cursor::ZoomIn)
+                .on_press(move |window: &mut Window, tx: &mut rune::Tx| {
                     window.open_lightbox(
                         LightboxImage {
                             src: src_owned.clone(),
@@ -1841,8 +1845,7 @@ fn image() -> HostNode {
                         },
                         tx,
                     );
-                },
-            );
+                });
         }
         Ok(node)
     })
@@ -2042,6 +2045,8 @@ fn island(motion: Rc<Motion>) -> HostNode {
             .radius(radius)
             .live_opacity(island.shown.smooth(SWAP_SPRING))
             .instant_changes()
+            .hit()
+            .wheel_passes_below()
             .child(edge.pin(Some(0.), Some(0.), Some(0.), Some(0.)))
             .child(clipped);
         let surface = if motion.opaque.get() {
@@ -3475,12 +3480,16 @@ fn edit_code_block(
         }
         return inside;
     }
-    if !key.mods.shift
-        || key.mods.primary()
-        || key.mods.alt
-        || edit.anchor != edit.focus
-        || edit.focus != edit.text.len()
+    if !key.mods.shift || key.mods.primary() || key.mods.alt || edit.anchor != edit.focus {
+        return false;
+    }
+    if block.is_none()
+        && !cursor_in_unclosed_fence(&edit.text, edit.focus)
+        && continue_list(edit)
     {
+        return true;
+    }
+    if edit.focus != edit.text.len() {
         return false;
     }
     let line = edit.text.rsplit('\n').next().unwrap_or_default();
@@ -3496,6 +3505,44 @@ fn edit_code_block(
     let caret = edit.focus + 1;
     edit.insert("\n\n```");
     edit.set_caret(caret);
+    true
+}
+
+/// Starts the next item of the list the caret is in, or ends the list on an empty item.
+fn continue_list(edit: &mut rune::TextEdit) -> bool {
+    let caret = edit.focus;
+    let start = edit.text[..caret].rfind('\n').map_or(0, |at| at + 1);
+    let end = edit.text[caret..]
+        .find('\n')
+        .map_or(edit.text.len(), |at| caret + at);
+    let line = &edit.text[start..end];
+    let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+    let Some((marker, content)) = parse_list_marker(&line.as_bytes()[indent..]) else {
+        return false;
+    };
+    let item = &line[indent + content..];
+    let task = ["[ ] ", "[x] ", "[X] "]
+        .iter()
+        .any(|task| item.starts_with(task));
+    let item = &item[if task { 4 } else { 0 }..];
+    if caret < end - item.len() {
+        return false;
+    }
+    if item.trim().is_empty() {
+        edit.set_selection(start, end);
+        edit.insert("");
+        return true;
+    }
+    let (number, sign) = line[indent..indent + marker].split_at(marker - 1);
+    let number = number
+        .parse::<u32>()
+        .map_or(String::new(), |number| (number + 1).to_string());
+    let next = format!(
+        "\n{}{number}{sign} {}",
+        &line[..indent],
+        if task { "[ ] " } else { "" }
+    );
+    edit.insert(&next);
     true
 }
 
@@ -4948,6 +4995,43 @@ mod tests {
 
         let four_tick = "````md\n```rs\ncode\n```";
         assert!(cursor_in_unclosed_fence(four_tick, four_tick.len()));
+    }
+
+    #[test]
+    fn shift_enter_continues_a_list_until_an_empty_item() {
+        let shift_enter = rune::KeyEvent {
+            key: rune::Key::Enter,
+            mods: rune::Mods {
+                shift: true,
+                ..Default::default()
+            },
+        };
+        let after = |text: &str| {
+            let mut edit = rune::TextEdit::default();
+            let caret = text.find('|').unwrap();
+            edit.insert(&text.replace('|', ""));
+            edit.set_caret(caret);
+            edit_code_block(&mut edit, &shift_enter, None).then(|| {
+                let mut text = edit.text.clone();
+                text.insert(edit.focus, '|');
+                text
+            })
+        };
+        for (before, expected) in [
+            ("- milk|", "- milk\n- |"),
+            ("Buy:\n  * milk|\nthanks", "Buy:\n  * milk\n  * |\nthanks"),
+            ("9. nine|", "9. nine\n10. |"),
+            ("1) café|", "1) café\n2) |"),
+            ("- mi|lk", "- mi\n- |lk"),
+            ("- [x] done|", "- [x] done\n- [ ] |"),
+            ("- milk\n- |", "- milk\n|"),
+            ("1. a\n2. |\nb", "1. a\n|\nb"),
+        ] {
+            assert_eq!(after(before).as_deref(), Some(expected), "{before}");
+        }
+        for plain in ["milk|", "-milk|", "2.5|", "|- milk", "```\n- a|"] {
+            assert_eq!(after(plain), None, "{plain}");
+        }
     }
 
     #[test]

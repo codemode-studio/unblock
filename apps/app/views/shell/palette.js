@@ -261,14 +261,9 @@ module.exports = function createPalette({
   }
 
   function projectOrder() {
-    const projects = [...ctx.projects.values()];
-    const current = ctx.currentProject;
-    const order = projects
-      .map(({ id }) => id)
-      .toSorted((left, right) => Number(right === current) - Number(left === current));
-    const pinned = projects.filter(({ pinnedAt }) => pinnedAt).length;
-    order.splice(current === null ? 0 : pinned + 1, 0, noProject.id);
-    return order;
+    const pinned = [...ctx.projects.values()].filter(({ pinnedAt }) => pinnedAt);
+    const first = [...pinned.map(({ id }) => id), ctx.currentProject, noProject.id];
+    return [...first, ...ctx.projects.keys()];
   }
 
   function projectItems(order) {

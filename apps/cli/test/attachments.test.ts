@@ -53,9 +53,12 @@ const upload = (name: string, mimeType: string, bytes: Buffer) =>
         data: bytes.subarray(index * CHUNK_BYTES, (index + 1) * CHUNK_BYTES).toString("base64"),
       });
     }
-    return yield* invoke<{ attachment: Attachment }>("threads.attachmentFinish", {
-      attachmentId: begun.attachmentId,
-    });
+    const finished = yield* invoke<{ attachment: Attachment; path: string }>(
+      "threads.attachmentFinish",
+      { attachmentId: begun.attachmentId },
+    );
+    expect(NodeFS.readFileSync(finished.path).equals(bytes)).toBe(true);
+    return finished;
   });
 
 const attachmentsDir = () =>

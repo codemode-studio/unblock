@@ -16,6 +16,7 @@ const {
   markdown,
   motion,
   openFolder,
+  openMedia,
   openUrl,
   pickFiles,
   popover,
@@ -49,6 +50,7 @@ const { approval, pending, question } = require("./request");
 const { controls } = require("./pickers");
 const { formatResetTime } = require("./usage-limits");
 const checkpointsUi = require("./checkpoints");
+const { sourceOf } = require("./gallery");
 const dock = require("./dock");
 const { island, spinner } = require("./island");
 const events = require("./events");
@@ -2393,7 +2395,7 @@ function drawRow(entry, first, last, threadId, links) {
       const stored = links.detail?.files?.get(a.id);
       const imgSrc = a.dataUrl ?? a.url ?? a.path ?? a.filePath ?? stored?.src ?? null;
       const isImg = a.type === "image" || isImagePath(imgSrc ?? a.name, a.mimeType ?? a.type);
-      if (isImg && imgSrc) imageAttachments.push({ ...a, imgSrc, folder: stored?.folder });
+      if (isImg && imgSrc) imageAttachments.push({ ...a, imgSrc, cwd: stored?.cwd });
       else fileAttachments.push({ ...a, isImg });
     }
     const imageGrid = imageAttachments.length
@@ -2420,9 +2422,10 @@ function drawRow(entry, first, last, threadId, links) {
                 image(
                   {
                     src: a.imgSrc,
-                    cwd: a.folder ?? links.cwd,
+                    cwd: a.cwd ?? links.cwd,
                     maxW: imageAttachments.length > 1 ? 168 : 260,
                     maxH: imageAttachments.length > 1 ? 132 : 180,
+                    cover: imageAttachments.length > 1,
                     radius: radius.lg,
                     zoomable: true,
                     alt: a.name ?? "Attachment",
@@ -3438,10 +3441,11 @@ function toolbarButton(key, title, leading, onPress) {
   ]);
 }
 
+const machineRowHeight = 48;
 const machineTitle = (name, labels) =>
   name === "auto" ? "Auto" : name === "here" ? "This machine" : (labels[name] ?? name);
 
-function machineMenu({ names, labels, found }, marked, carriesFiles, choose) {
+function machineMenu({ names, labels }, found, marked, carriesFiles, choose) {
   const reasons = new Map(found?.candidates?.map((each) => [each.machine, each]));
   const option = (name) => {
     const candidate = reasons.get(name);
@@ -3450,8 +3454,8 @@ function machineMenu({ names, labels, found }, marked, carriesFiles, choose) {
       key: "draft-machine-" + name,
       symbol: "machines",
       title: machineTitle(name, labels),
-      detail:
-        carriesFiles && name !== "here" ? "Attached files stay here" : (candidate?.reason ?? " "),
+      height: machineRowHeight,
+      detail: carriesFiles && name !== "here" ? "Attached files stay here" : candidate?.reason,
       marked: name === marked,
       disabled: blocked,
       onPress: choose(name),
@@ -3463,13 +3467,12 @@ function machineMenu({ names, labels, found }, marked, carriesFiles, choose) {
       key: "draft-machine-auto",
       symbol: "machines",
       title: "Auto",
+      height: machineRowHeight,
       detail: carriesFiles
         ? "Attached files stay here"
         : auto === null
           ? "No machine can take it"
-          : auto === undefined
-            ? " "
-            : machineTitle(auto, labels),
+          : auto && machineTitle(auto, labels),
       marked: marked === "auto",
       disabled: carriesFiles || auto === null,
       onPress: choose("auto"),
@@ -3547,6 +3550,14 @@ function draft(view, input, providers, actions) {
       };
   const field = "composer-" + thread.threadId;
   const places = actions?.machines;
+  const placing =
+    project && thread.modelSelection
+      ? places?.look({
+          folder: project.noProject ? null : project.workspaceRoot,
+          modelSelection: thread.modelSelection,
+          accessMode: thread.runtimeMode,
+        })
+      : null;
   const carriesFiles = !!actions?.attachments.length;
   const machine =
     !places || carriesFiles
@@ -3625,15 +3636,7 @@ function draft(view, input, providers, actions) {
                   "draft-machine",
                   machineTitle(machine, places.labels),
                   icon("machines", "text-weaker", 13),
-                  () => {
-                    if (drafting.open === "draft-machine") return dismiss();
-                    drafting.open = "draft-machine";
-                    places.look({
-                      folder: project.noProject ? null : project.workspaceRoot,
-                      modelSelection: thread.modelSelection,
-                      accessMode: thread.runtimeMode,
-                    });
-                  },
+                  toggleMenu("draft-machine"),
                 )
               : null,
           ],
@@ -3723,7 +3726,7 @@ function draft(view, input, providers, actions) {
                 }),
               ])
             : drafting.open === "draft-machine" && places
-              ? machineMenu(places, machine, carriesFiles, (name) =>
+              ? machineMenu(places, placing, machine, carriesFiles, (name) =>
                   choose(() => {
                     drafting.machine = name;
                   }),
@@ -3783,21 +3786,15 @@ function draft(view, input, providers, actions) {
     : root;
 }
 
-function commentChips(threadId, attachments, removeAttachment) {
-  const comments = attachments ?? stateOf(threadId).comments;
+function commentChips(threadId) {
+  const { comments } = stateOf(threadId);
   if (!comments.length) return null;
   return col(
-    {
-      key: attachments ? "composer-attachments" : "review-comments",
-      w: "full",
-      maxH: 108,
-      scrollY: true,
-      gap: 4,
-    },
-    comments.map(({ path, number, text: note, title, symbol, name }, index) =>
+    { key: "review-comments", w: "full", maxH: 108, scrollY: true, gap: 4 },
+    comments.map(({ path, number, text: note, title, symbol }, index) =>
       row(
         {
-          key: (attachments ? "attachment-" : "review-comment-") + index,
+          key: "review-comment-" + index,
           w: "full",
           h: 32,
           shrink: false,
@@ -3809,35 +3806,98 @@ function commentChips(threadId, attachments, removeAttachment) {
           shadow: "button",
         },
         [
-          icon(
-            attachments ? "attach" : symbol || "comment",
-            symbol === "failed" ? "status-danger" : "text-weak",
-            14,
-          ),
-          label(name || title || path.split("/").pop() + ":" + number, "reference", {
+          icon(symbol || "comment", symbol === "failed" ? "status-danger" : "text-weak", 14),
+          label(title || path.split("/").pop() + ":" + number, "reference", {
             color: "text-strong",
-            maxW: attachments ? undefined : 152,
-            grow: attachments ? 1 : undefined,
+            maxW: 152,
             truncate: true,
           }),
-          attachments
-            ? null
-            : label(firstLine(note), "control", { grow: 1, minW: 0, truncate: true }),
+          label(firstLine(note), "control", { grow: 1, minW: 0, truncate: true }),
           iconButton({
-            key: (attachments ? "remove-attachment-" : "remove-comment-") + index,
-            title: attachments
-              ? "Remove attachment"
-              : title
-                ? "Remove from composer"
-                : "Remove comment",
+            key: "remove-comment-" + index,
+            title: title ? "Remove from composer" : "Remove comment",
             symbol: "close",
             size: 20,
-            onPress: attachments
-              ? removeAttachment && (() => removeAttachment(index))
-              : () => comments.splice(index, 1),
+            onPress: () => comments.splice(index, 1),
           }),
         ],
       ),
+    ),
+  );
+}
+
+const thumbnail = 64;
+
+function attachmentTile({ name, path, type, mimeType }, index, remove) {
+  const kind = type === "image" || isImagePath(name, mimeType) ? "image" : previewKindForPath(name);
+  const symbols = { image: "image", video: "play", audio: "audio" };
+  const named = col({ w: "full", h: "full", center: true, gap: 4, px: 6 }, [
+    icon(symbols[kind] ?? "file", "icon-weak", 16),
+    label(name, "meta", { w: "full", truncate: true, textAlign: "center" }),
+  ]);
+  const opens = ["video", "audio"].includes(previewKindForPath(path)) || /\.pdf$/i.test(path ?? "");
+  const face = row(
+    {
+      key: "attachment-preview-" + index,
+      ...(opens ? { role: "button", label: "Open " + name, hover: "surface-hover" } : {}),
+      w: thumbnail,
+      h: thumbnail,
+      radius: radius.lg,
+      fill: "surface-1",
+      border: "border-base",
+      borderWidth: 0.5,
+      clip: true,
+    },
+    [
+      path && kind === "image"
+        ? image(
+            {
+              ...sourceOf({ path }),
+              maxW: thumbnail,
+              maxH: thumbnail,
+              radius: radius.lg,
+              cover: true,
+              zoomable: true,
+              alt: name,
+            },
+            [named],
+          )
+        : named,
+    ],
+  );
+  return box({ key: "attachment-" + index, w: thumbnail, h: thumbnail, shrink: false }, [
+    tooltip({ text: name }, [opens ? openMedia({ path }, [face]) : face]),
+    box({ pin: { top: 4, right: 4 } }, [
+      iconButton({
+        key: "remove-attachment-" + index,
+        title: "Remove attachment",
+        symbol: "close",
+        size: 20,
+        iconSize: 12,
+        corner: radius.md,
+        fill: "surface-floating",
+        hover: "surface-3",
+        border: "border-base",
+        borderWidth: 0.5,
+        onPress: remove && (() => remove(index)),
+      }),
+    ]),
+  ]);
+}
+
+function attachmentTiles(attachments, remove, here) {
+  if (!attachments?.length) return null;
+  return row(
+    {
+      key: "composer-attachments",
+      w: "full",
+      maxH: 2 * thumbnail + 8,
+      scrollY: true,
+      wrap: true,
+      gap: 8,
+    },
+    attachments.map((file, index) =>
+      attachmentTile(here ? file : { ...file, path: undefined }, index, remove),
     ),
   );
 }
@@ -4507,7 +4567,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
     [
       bot ? composerMentions(state) : null,
       commentChips(threadId),
-      actions ? commentChips(threadId, actions.attachments, actions.removeAttachment) : null,
+      attachmentTiles(actions?.attachments, actions?.removeAttachment, !thread.machine),
       box({
         key: "prompt-" + nextLaunch(threadId),
         matched: actions?.unavailable ? undefined : "prompt-" + nextLaunch(threadId),

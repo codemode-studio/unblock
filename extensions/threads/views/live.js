@@ -1590,8 +1590,8 @@ function receive(answer) {
   }
   if (placing?.key && placing.key === frame.id) {
     placing.key = null;
-    if (frame.error) placing.error = rpc.reason(frame.error, "Couldn’t read the linked machines.");
-    else Object.assign(placing, frame.result);
+    placing.error = frame.error && rpc.reason(frame.error, "Couldn’t read the linked machines.");
+    if (!frame.error) Object.assign(placing, frame.result);
     return;
   }
   const settled = !frame.chunk && overtaken.find((send) => send.key && send.key === frame.id);
@@ -2296,16 +2296,31 @@ function draftComposer(view, input) {
 }
 
 /** Where a new thread can run, or nothing when no machine is linked. */
-function placements({ machines, machineLabels = {}, placement = {} }) {
+function placements({
+  machines,
+  machineLabels = {},
+  machinesAway,
+  placement = {},
+  draftVersion,
+  projectReady,
+}) {
   if (!machines?.length) return undefined;
   const uses = (name) => (placement[name] ?? "chosen") !== "chosen";
   return {
     names: machines,
     labels: machineLabels,
     preferred: machines.some(uses) ? "auto" : "here",
-    found: placing,
     look(input) {
-      placing = { key: call("command.invoke", "threads.placeOptions", input) };
+      const wanted = JSON.stringify(input);
+      const asked = JSON.stringify([wanted, draftVersion, machines, machinesAway, placement]);
+      if (projectReady && placing?.asked !== asked)
+        placing = {
+          ...(placing?.wanted === wanted && placing),
+          wanted,
+          asked,
+          key: call("command.invoke", "threads.placeOptions", input),
+        };
+      return placing?.wanted === wanted ? placing : null;
     },
   };
 }

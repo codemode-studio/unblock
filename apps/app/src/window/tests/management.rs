@@ -622,23 +622,32 @@ fn management_sharing_starts_read_only_and_approval_requires_a_revealed_phrase()
         json!({"level":"full-access","code":"second-pairing-code","invitationId":"second-id","expiresAt":4102444800000_i64,"url":"https://tailnet.example"}),
     );
     assert!(rt.find("machines-copy-link").is_some());
+    assert!(!shows(&rt, "Revoke"));
     rt.click("machine-close");
     rt.frame(0.2);
+    let ended = next_page_rpc(&rx, "machines.revokeInvitation");
+    assert_eq!(
+        ended["params"]["input"],
+        json!({"invitationId":"second-id"}),
+        "closing Share ends the link too"
+    );
     rt.click("machines-pair");
     rt.frame(0.2);
-    rt.click("machines-revoke");
-    let revoke = next_page_rpc(&rx, "machines.revokeInvitation");
-    assert_eq!(
-        revoke["params"]["input"],
-        json!({"invitationId":"second-id"})
-    );
-    reply(&mut rt, &revoke, json!({"revoked":true}));
-    rt.frame(0.2);
-    assert!(rt.find("machines-copy-link").is_none());
-    assert!(rx.try_recv().is_err(), "a revoked link stays revoked");
-    assert!(rt.find("machines-generate").is_some());
+    let pair = next_page_rpc(&rx, "machines.pair");
+    assert_eq!(pair["params"]["input"], json!({"level":"read-only"}));
     rt.click("machine-close");
-    rt.frame(0.2);
+    rt.frame(0.3);
+    assert!(
+        rt.find("machine-popover").is_none(),
+        "Share closes before its link arrives"
+    );
+    reply(
+        &mut rt,
+        &pair,
+        json!({"level":"read-only","code":"late-code","invitationId":"late-id","expiresAt":4102444800000_i64}),
+    );
+    let ended = next_page_rpc(&rx, "machines.revokeInvitation");
+    assert_eq!(ended["params"]["input"], json!({"invitationId":"late-id"}));
     deliver(
         &mut rt,
         &stream,
@@ -1924,7 +1933,7 @@ fn share_shows_its_short_code_with_each_wrong_try_and_replaces_a_cancelled_one_o
     let closed = next_page_rpc(&rx, "machines.revokeInvitation");
     assert_eq!(
         closed["params"]["input"],
-        json!({"invitationId":"two","keepLink":true})
+        json!({"invitationId":"two"})
     );
     rt.frame(0.2);
     rt.click("machines-pair");
@@ -1960,7 +1969,7 @@ fn leaving_the_machines_page_ends_the_code_share_was_showing() {
     rt.frame(0.2);
     assert_eq!(
         asked("machines.revokeInvitation")["params"]["input"],
-        json!({"invitationId":"one","keepLink":true})
+        json!({"invitationId":"one"})
     );
 }
 

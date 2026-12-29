@@ -194,6 +194,57 @@ fn work_opens_to_its_step_and_every_queued_message() {
 }
 
 #[test]
+fn a_queued_row_over_the_conversation_shows_its_actions_wherever_the_pointer_is() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let mut thread = queued_thread(false, 2);
+    thread["projection"]["runs"][0]["status"] = json!("running");
+    thread["projection"]["visibleTurnItems"][1]["item"]["text"] =
+        json!("Cache the session token in memory.\n\n".repeat(60));
+    deliver(&mut rt, &stream, thread);
+    rt.frame(0.3);
+    rt.click("island-toggle");
+    rt.frame(0.5);
+
+    let [x, y, w, h] = rect(&rt, "queue-item-r2");
+    for at in [0.05, 0.3, 0.6] {
+        rt.pointer_move(1., 1.);
+        rt.frame(0.3);
+        assert_eq!(element(&rt, "queue-cancel-r2").opacity, 0.);
+        rt.pointer_move(x + w * at, y + h / 2.);
+        rt.frame(0.3);
+        assert_eq!(
+            ["queue-cancel-r2", "queue-cancel-r3"].map(|key| element(&rt, key).opacity),
+            [1., 0.],
+            "pointer at {at} of the row"
+        );
+    }
+
+    rt.pointer_down(x + w * 0.1, y + h / 2.);
+    rt.pointer_move(x + w * 0.6, y + h / 2.);
+    rt.pointer_up(x + w * 0.6, y + h / 2.);
+    assert_eq!(rt.selected_text().unwrap_or_default(), "");
+}
+
+#[test]
+fn the_wheel_over_the_working_pill_scrolls_the_conversation() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let mut thread = queued_thread(false, 0);
+    thread["projection"]["runs"][0]["status"] = json!("running");
+    thread["projection"]["visibleTurnItems"][1]["item"]["text"] =
+        json!("Cache the session token in memory.\n\n".repeat(60));
+    deliver(&mut rt, &stream, thread);
+    rt.frame(0.5);
+    assert!(shows(&rt, "Working") && rt.find("scroll-to-end").is_none());
+
+    let [x, y, w, h] = rect(&rt, "island");
+    rt.wheel(x + w / 2., y + h / 2., 400.);
+    rt.frame(0.5);
+    assert!(rt.find("scroll-to-end").is_some());
+}
+
+#[test]
 fn resolved_approvals_are_work_rows_and_an_interrupt_is_a_divider() {
     let (mut rt, rx) = live_runtime();
     let stream = connect(&mut rt, &rx);

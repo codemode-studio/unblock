@@ -67,7 +67,7 @@ function receive(frame) {
     if (index < 0) return true;
     const saved = frame.result?.attachment;
     if (!frame.error && saved?.id === file.id && saved.name === file.name) {
-      list[index] = saved;
+      list[index] = { ...saved, path: frame.result.path };
     } else {
       list.splice(index, 1);
       markMissing(threadId, file.name);
@@ -79,7 +79,7 @@ function receive(frame) {
     fail(batch.threadId, reason(frame.error, "Unable to attach the file. Choose it again."));
     return true;
   }
-  const { attachment, attachmentId, missing } = frame.result;
+  const { attachment, attachmentId, missing, path } = frame.result;
   if (attachment) {
     const list = files.get(batch.threadId) ?? [];
     const lost = missingFiles.get(batch.threadId);
@@ -89,7 +89,7 @@ function receive(frame) {
       else if (lost.includes("")) lost.splice(lost.indexOf(""), 1);
       if (!lost.length) missingFiles.delete(batch.threadId);
     }
-    list.push(attachment);
+    list.push({ ...attachment, path });
     files.set(batch.threadId, list);
     advance(batch);
   } else {

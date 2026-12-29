@@ -1202,6 +1202,7 @@ module.exports = {
           machineLabels: Object.fromEntries(
             [...machines].map(([name, each]) => [name, each.label]),
           ),
+          machinesAway: [...machines].flatMap(([name, each]) => (each.away ? [name] : [])),
           placement: preferences["threads.placement"],
           projectReady: connected && !projectsList && !listError && !!projects,
           projectError: listError,

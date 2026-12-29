@@ -217,15 +217,20 @@ fn a_new_thread_starts_on_the_machine_picked_under_the_composer() {
             );
         }
     }
+    rt.frame(0.1);
+    let look = rx
+        .try_iter()
+        .filter(|call| call["params"]["id"] == "threads.placeOptions")
+        .last()
+        .expect("ask where it could run before the menu opens");
+    assert_eq!(look["params"]["input"]["folder"], "/repo");
     assert_eq!(
         element(&rt, "draft-machine").label.as_deref(),
         Some("This machine")
     );
     rt.click("draft-machine");
     rt.frame(0.3);
-    let look = rx.try_recv().expect("ask where it could run");
-    assert_eq!(look["params"]["id"], "threads.placeOptions");
-    assert_eq!(look["params"]["input"]["folder"], "/repo");
+    assert!(rx.try_recv().is_err(), "opening the menu asks nothing");
     let height = rect(&rt, "draft-machine-menu")[3];
     reply(
         &mut rt,
@@ -237,6 +242,11 @@ fn a_new_thread_starts_on_the_machine_picked_under_the_composer() {
     );
     assert!(shows(&rt, "1 of 8 busy") && shows(&rt, "3 of 16 busy"));
     assert_eq!(rect(&rt, "draft-machine-menu")[3], height);
+    rt.key(rune::Key::Escape.into());
+    rt.frame(0.3);
+    rt.click("draft-machine");
+    rt.frame(0.3);
+    assert!(shows(&rt, "1 of 8 busy") && rx.try_recv().is_err());
     rt.click("draft-machine-studio");
     rt.frame(0.3);
     assert_eq!(

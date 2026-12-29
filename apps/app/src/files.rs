@@ -1,6 +1,6 @@
 use crate::window::Window;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use rune::{El, FileDialogOptions};
+use rune::{DragOperations, DropFeedback, El, FileDialogOptions};
 use rune_psychoscript::{Data, Host, HostNode, JsResult, Val, spawn_blocking};
 use sha2::{Digest, Sha256};
 use std::{
@@ -332,15 +332,19 @@ impl Picker {
             };
             let on_hover = args.press_later("onHover");
             let picker = self.clone();
-            let mut node = child.on_drop_files(
-                move |window: &mut Window, paths: &[PathBuf], tx: &mut rune::Tx| {
-                    if paths.is_empty() {
-                        return;
-                    }
-                    let field = picker.stage_paths(paths.to_vec());
-                    on_drop.run(window, tx, vec![field]);
-                },
-            );
+            let mut node = child
+                .on_drop_files(
+                    move |window: &mut Window, paths: &[PathBuf], tx: &mut rune::Tx| {
+                        if paths.is_empty() {
+                            return;
+                        }
+                        let field = picker.stage_paths(paths.to_vec());
+                        on_drop.run(window, tx, vec![field]);
+                    },
+                )
+                .drop_feedback(|_: &Window, _| {
+                    DropFeedback::copy().accepts(DragOperations::COPY | DragOperations::MOVE)
+                });
             if let Some(on_hover) = on_hover {
                 node = node.on_drop_hover(
                     move |window: &mut Window, over: bool, tx: &mut rune::Tx| {

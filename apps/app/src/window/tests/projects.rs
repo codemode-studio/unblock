@@ -795,7 +795,11 @@ fn new_thread_asks_which_project_once_there_is_a_choice() {
 
     rt.click("new-thread");
     rt.frame(0.3);
-    assert_eq!(rows(&rt), ["p", "a", "none", "b"], "the open project leads");
+    assert_eq!(
+        rows(&rt),
+        ["a", "p", "none", "b"],
+        "pinned projects lead, then the open one"
+    );
     assert!(shows(&rt, "Current · /work/unblock") && rt.find("draft-toolbar").is_none());
     assert_eq!(focused(&rt).as_deref(), Some("palette-query"));
 
@@ -813,7 +817,7 @@ fn new_thread_asks_which_project_once_there_is_a_choice() {
     changed(&mut rt, true);
     assert_eq!(
         rows(&rt),
-        ["p", "a", "none", "b"],
+        ["a", "p", "none", "b"],
         "a pin keeps the rows and their numbers in place"
     );
 
@@ -833,8 +837,8 @@ fn new_thread_asks_which_project_once_there_is_a_choice() {
     chord(&mut rt, 'n', rune::Mods::default());
     assert_eq!(
         rows(&rt),
-        ["b", "a", "p", "none"],
-        "the draft's project is the open one"
+        ["a", "b", "none", "p"],
+        "pinned projects keep their order whichever is open"
     );
     let reread = rx
         .try_iter()
@@ -848,7 +852,7 @@ fn new_thread_asks_which_project_once_there_is_a_choice() {
     reply(&mut rt, &reread, found);
     assert_eq!(
         rows(&rt),
-        ["b", "a", "p", "none", "agent"],
+        ["a", "b", "none", "p", "agent"],
         "a project an agent added joins the open list"
     );
     press(&mut rt, rune::Key::Backspace);

@@ -327,7 +327,6 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   const hosts = new Map();
   const cancelledSignIns = new Map();
   let pending = null;
-  let shared = null;
   let error = null;
   let tab = "machines-list";
   let panel = null;
@@ -357,12 +356,12 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     return machine && (ctx.localSetting?.("machines.name")?.value ?? machine.name);
   }
 
-  /** A closed Share stops being found and stops taking its code; the link someone copied lives on. */
+  /** A closed Share stops being found and ends its code and its link. */
   function leavePanel() {
     clearTimeout(renewal);
     clearTimeout(searching);
     cancelSignIn(panel);
-    if (panel?.anchor === "machines-pair" && panel.pairing) endCode(panel.pairing);
+    if (panel?.anchor === "machines-pair" && panel.pairing) endInvitation(panel.pairing);
   }
 
   function codeStatus(invitation) {
@@ -371,12 +370,8 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       : "open";
   }
 
-  function endCode(invitation) {
-    if (!invitation.shortCode || !ctx.connected || codeStatus(invitation) !== "open") return;
-    invoke("machines.revokeInvitation", {
-      invitationId: invitation.invitationId,
-      keepLink: true,
-    });
+  function endInvitation({ invitationId }) {
+    if (invitationId && ctx.connected) invoke("machines.revokeInvitation", { invitationId });
   }
 
   function dismiss() {
@@ -435,7 +430,6 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     clearTimeout(searching);
     hosts.clear();
     machine = null;
-    shared = null;
     links = [];
     requests.clear();
     devices.clear();
@@ -466,9 +460,9 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         if (panel?.item?.type === "request") dismiss();
         break;
       case "DeviceChanged":
-        if (event.invitationId && shared?.invitationId === event.invitationId) {
-          shared = null;
-          if (panel?.pairing?.invitationId === event.invitationId) dismiss();
+        if (event.invitationId && panel?.pairing?.invitationId === event.invitationId) {
+          panel.pairing = null;
+          dismiss();
         }
         devices.set(event.device.id, event.device);
         if (panel?.item?.type === "device" && panel.item.data.id === event.device.id) {
@@ -714,20 +708,17 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       };
       dismiss();
     } else if (action === "pair") {
-      shared = frame.result;
-      if (shared.shortCode && !codeKey) codeKey = subscribe("machines.shortCode", {});
-      if (panel !== target) endCode(shared);
+      const invitation = frame.result;
+      if (invitation.shortCode && !codeKey) codeKey = subscribe("machines.shortCode", {});
       if (panel === target) {
-        panel.pairing = frame.result;
+        panel.pairing = invitation;
         panel.copied = null;
-        renewAfter(shared);
-      }
+        renewAfter(invitation);
+      } else endInvitation(invitation);
     } else if (action === "revokeInvitation") {
-      shared = null;
       if (panel === target) {
         panel.pairing = null;
-        if (panel.replace) run("pair", { level: panel.level });
-        else panel.stopped = true;
+        run("pair", { level: panel.level });
       }
     } else if (action === "link") {
       refresh();
@@ -762,13 +753,6 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
             visible: new Set(),
             ...(relink ? { name: relink, relink: true } : {}),
           };
-    if (panel && anchor === "machines-pair" && shared?.expiresAt > Date.now()) {
-      if (!shared.shortCode) {
-        panel.pairing = shared;
-        renewAfter(shared);
-      }
-      panel.level = shared.level;
-    }
     if (panel && anchor === "machines-add") {
       nearby = null;
       search();
@@ -816,7 +800,6 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   }
 
   function replaceInvitation() {
-    panel.replace = true;
     panel.error = null;
     run("revokeInvitation", { invitationId: panel.pairing.invitationId });
   }
@@ -991,9 +974,6 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   function shareDialog(chrome) {
     const title = "Share " + ownName();
     const busy = !!pending || !!panel.enabling || !ctx.connected;
-    const close = () => {
-      if (!pending) dismiss();
-    };
     const width = Math.min(520, chrome.width - 40);
     const form = panel;
     const invitation = panel.pairing;
@@ -1159,22 +1139,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         maxH: chrome.height - 40,
         focusReturn: form.anchor,
         closeKey: "machine-close",
-        onDismiss: close,
-        pending: !!pending,
-        footerLeft:
-          valid && invitation.invitationId
-            ? button({
-                key: "machines-revoke",
-                title: "Revoke link",
-                compact: true,
-                danger: true,
-                disabled: busy,
-                onPress: () => {
-                  form.replace = false;
-                  run("revokeInvitation", { invitationId: invitation.invitationId });
-                },
-              })
-            : null,
+        onDismiss: dismiss,
         scrollY: true,
       },
       [

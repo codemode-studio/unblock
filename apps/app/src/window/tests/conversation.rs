@@ -2804,6 +2804,7 @@ fn previews_start_on_a_click_and_stop_when_nothing_shows_them() {
 
 #[test]
 fn user_message_renders_selectable_markdown_context_pills_and_attachment_previews() {
+    let tall_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAABACAAAAAD+ekKcAAAADElEQVR42mNgGFgAAACAAAHK7zm1AAAAAElFTkSuQmCC";
     let tiny_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
     let (mut rt, _rx, stream) = active_thread();
     let user_md = format!(
@@ -2840,7 +2841,7 @@ fn user_message_renders_selectable_markdown_context_pills_and_attachment_preview
                                     "name": "shot-b.png",
                                     "mimeType": "image/png",
                                     "sizeBytes": 2048,
-                                    "dataUrl": tiny_png
+                                    "dataUrl": tall_png
                                 },
                                 {
                                     "type": "file",
@@ -2869,6 +2870,7 @@ fn user_message_renders_selectable_markdown_context_pills_and_attachment_preview
         rt.frame(0.05);
     }
     decoded(&mut rt, tiny_png);
+    decoded(&mut rt, tall_png);
 
     // Markdown elements rendered inside the user bubble
     assert!(
@@ -2914,7 +2916,15 @@ fn user_message_renders_selectable_markdown_context_pills_and_attachment_preview
     assert!(shows(&rt, "trace.log"));
     assert!(shows(&rt, "4 KB"));
 
-    // Clicking an attached image thumbnail opens the lightbox and closing dismisses it
+    // Clicking anywhere on an attached image's tile opens the lightbox and closing dismisses it
+    let tile = rect(&rt, "user-att-img-u1-0");
+    let previews = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.label.as_deref() == Some("Preview shot-a.png"))
+        .map(|e| e.rect)
+        .collect::<Vec<_>>();
+    assert_eq!(previews, [tile], "the whole tile opens the image");
     rt.click("user-att-img-u1-0");
     rt.frame(0.1);
     assert!(
@@ -4008,6 +4018,41 @@ fn composer_shift_enter_turns_a_plain_fence_into_an_editable_code_block() {
     assert_send(
         &sent,
         json!({"threadId":"t","text":"```rust\nfn main() {}\n//\n```"}),
+    );
+}
+
+#[test]
+fn composer_shift_enter_continues_a_list_and_enter_sends_it() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+    );
+    let next_line = |rt: &mut Runtime<Window>| {
+        let key = rune::KeyEvent {
+            key: rune::Key::Enter,
+            mods: rune::Mods {
+                shift: true,
+                ..Default::default()
+            },
+        };
+        rt.key(key.clone());
+        rt.key_up(key);
+        rt.frame(0.016);
+    };
+    rt.click("composer-t");
+    rt.paste("1. Build it");
+    next_line(&mut rt);
+    rt.paste("Try it");
+    next_line(&mut rt);
+    next_line(&mut rt);
+    rt.paste("Then stop");
+    press(&mut rt, rune::Key::Enter);
+    assert_send(
+        &rx.try_recv().expect("the list is sent once"),
+        json!({"threadId":"t","text":"1. Build it\n2. Try it\nThen stop"}),
     );
 }
 
@@ -5149,9 +5194,14 @@ fn finish_upload(
     reply(
         rt,
         &finish,
-        json!({"attachment":{"name":expected_name,"id":id,"type":kind,"mimeType":expected_mime}}),
+        json!({"attachment":{"name":expected_name,"id":id,"type":kind,"mimeType":expected_mime},"path":UPLOADED}),
     );
 }
+
+const UPLOADED: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/fixtures/project-icons/monodrive.png"
+);
 
 #[test]
 fn live_pasted_files_and_images_upload_from_focused_and_unfocused_composer() {
@@ -5225,7 +5275,22 @@ fn live_pasted_files_and_images_upload_from_focused_and_unfocused_composer() {
         "image/png",
         png.png(),
     );
-    assert!(rt.find("attachment-0").is_some() && rt.find("attachment-1").is_some());
+    let tiles = [rect(&rt, "attachment-0"), rect(&rt, "attachment-1")];
+    assert!(tiles.iter().all(|[.., w, h]| (*w, *h) == (64., 64.)));
+    assert_eq!(tiles[0][1], tiles[1][1], "attachments share a row");
+    decoded(&mut rt, UPLOADED);
+    let preview = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.label.as_deref() == Some("Preview pasted-image.png"))
+        .expect("an image shows itself");
+    assert!(preview.focusable && preview.rect[2] == 64. && preview.rect[3] == 64.);
+    rt.click("attachment-preview-1");
+    rt.frame(0.1);
+    assert!(rt.find("image-lightbox").is_some());
+    rt.click("lightbox-close");
+    rt.frame(0.1);
+    rt.click("composer-t");
 
     // Unfocused paste while viewing the thread attaches to the composer and focuses it.
     rt.click("thread-options");
@@ -5345,9 +5410,22 @@ fn live_drag_and_drop_files_shows_overlay_and_attaches_on_draft_and_thread() {
     );
     let [tx, ty, tw, th] = rect(&rt, "thread-t");
     let thread_center = Some((tx + tw * 0.5, ty + th * 0.5));
-    rt.drag_files(vec![dir.clone(), file.clone()], thread_center);
+    let offered = rune::DragOperations::COPY | rune::DragOperations::MOVE;
+    rt.drag_files_with(
+        vec![dir.clone(), file.clone()],
+        thread_center,
+        rune::Mods::default(),
+        offered,
+    );
     rt.frame(0.1);
     assert!(rt.find("file-drop-overlay").is_some());
+    let feedback = rt.drop_feedback().expect("the thread takes files");
+    assert_eq!(feedback.operation(), Some(rune::DragOperation::Copy));
+    assert_eq!(
+        feedback.accepted_operations(),
+        offered,
+        "Hyprland picks a move once and never asks again"
+    );
     rt.drop_files(vec![dir, file.clone()], thread_center);
     rt.frame(0.1);
     assert!(rt.find("file-drop-overlay").is_none());
