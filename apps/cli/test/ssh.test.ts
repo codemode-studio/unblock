@@ -215,6 +215,10 @@ describe("setting up a machine over SSH", () => {
     const repaired = await here.run(invoke("ssh.provision", { host: "older" }));
     expect(repaired).toMatchObject({ level: "read-only", linked: false });
     expect(NodeFS.readlinkSync(NodePath.join(older.root, "current"))).toBe(`releases/${head}`);
+    await here.run(invoke("ssh.remove", { host: "older", data: true }));
+    expect(NodeFS.existsSync(older.kernelHome), "the upgraded host still owns a kernel home").toBe(
+      false,
+    );
   });
 
   it(
