@@ -14,7 +14,6 @@ const {
   row,
   select,
   submitField,
-  textarea,
   textField,
   toolbarActions,
   tooltip,
@@ -23,11 +22,15 @@ const {
 const {
   markdown,
   age,
+  bodyEditor,
+  editTrigger,
   folderFor,
   loadingSkeleton,
   sameRepository,
   itemTab,
+  noEdits,
   note,
+  titleRow,
 } = require("./review-items");
 const reviewActions = require("./review-actions");
 const buildIssue = require("./build-issue");
@@ -433,6 +436,13 @@ function render(input, model) {
     ? reviewActions({ ...input, review: model.review }, view, model.review.issue)
     : null;
   const author = nameOf(issue.author);
+  const edits = (view.edits ??= noEdits());
+  const fieldOwner = (input.threadId ?? "page") + "-" + issue.url;
+  const update = model.canEdit ? model.updateIssue : null;
+  const editBody = () => {
+    edits.body = issue.body ?? "";
+    view.hideBody = false;
+  };
   const seenCommentIds = new Set();
   const comments = [...(model.earlierComments ?? []), ...(issue.comments ?? [])].filter(
     (comment) => {
@@ -548,84 +558,15 @@ function render(input, model) {
       },
       [
         col({ key: "issue-intro", w: "full", gap: 6, shrink: false }, [
-          view.editing
-            ? col({ key: "issue-edit-form", w: "full", gap: 8, shrink: false }, [
-                textField({
-                  id: "issue-edit-title",
-                  maxLines: 1,
-                  name: "Issue title",
-                  placeholder: "Issue title",
-                  value: view.editTitle ?? "",
-                  valueVersion: view.editVersion ?? 0,
-                  transient: true,
-                  disabled: !!model.busy,
-                  onChange: ({ text }) => {
-                    view.editTitle = text;
-                  },
-                }),
-                textarea({
-                  id: "issue-edit-body",
-                  name: "Issue description",
-                  placeholder: "Add a description",
-                  value: view.editBody ?? "",
-                  valueVersion: view.editVersion ?? 0,
-                  transient: true,
-                  minH: 96,
-                  maxLines: 12,
-                  disabled: !!model.busy,
-                  onChange: ({ text }) => {
-                    view.editBody = text;
-                  },
-                }),
-                row({ w: "full", gap: 6, justify: "end", align: "center", shrink: false }, [
-                  button({
-                    key: "issue-edit-cancel",
-                    title: "Cancel",
-                    compact: true,
-                    quiet: true,
-                    disabled: !!model.busy,
-                    onPress: () => {
-                      view.editing = false;
-                    },
-                  }),
-                  button({
-                    key: "issue-edit-save",
-                    title: "Save",
-                    compact: true,
-                    primary: true,
-                    disabled: !!model.busy || !(view.editTitle ?? "").trim(),
-                    onPress: () => {
-                      const nextTitle = (view.editTitle ?? "").trim();
-                      if (!nextTitle || !model.updateIssue) return;
-                      model.updateIssue({ title: nextTitle, body: view.editBody ?? "" }, () => {
-                        view.editing = false;
-                      });
-                    },
-                  }),
-                ]),
-              ])
-            : row({ w: "full", gap: 8, align: "start", shrink: false }, [
-                label(issue.title, "title", {
-                  grow: 1,
-                  minW: 0,
-                  wrap: true,
-                  selectable: true,
-                }),
-                model.canEdit && model.updateIssue
-                  ? iconButton({
-                      key: "issue-edit-start",
-                      symbol: "rename",
-                      title: "Edit title and description",
-                      disabled: !!model.busy,
-                      onPress: () => {
-                        view.editing = true;
-                        view.editTitle = issue.title ?? "";
-                        view.editBody = issue.body ?? "";
-                        view.editVersion = (view.editVersion ?? 0) + 1;
-                      },
-                    })
-                  : null,
-              ]),
+          titleRow({
+            key: "issue-edit-title",
+            field: "issue-title-" + fieldOwner,
+            name: "Issue title",
+            title: issue.title,
+            edits,
+            busy: !!model.busy,
+            update,
+          }),
           row({ w: "full", gap: 6, align: "center", minW: 0 }, [
             author ? avatar(author, "violet", 16) : null,
             author ? label(author, "control", { color: "text-strong", shrink: false }) : null,
@@ -656,16 +597,40 @@ function render(input, model) {
         model.loading
           ? loadingSkeleton("issue-loading", "issue")
           : col({ key: "issue-content", w: "full", gap: 14, shrink: false }, [
-              !view.editing && issue.body
+              issue.body || edits.body !== null
                 ? col({ key: "issue-body", w: "full", gap: 6, shrink: false }, [
-                    section("issue-description", "Description", !view.hideBody, () => {
-                      view.hideBody = !view.hideBody;
-                    }),
+                    row({ w: "full", h: 28, align: "center", shrink: false }, [
+                      section("issue-description", "Description", !view.hideBody, () => {
+                        view.hideBody = !view.hideBody;
+                      }),
+                      box({ grow: 1 }),
+                      update && edits.body === null
+                        ? editTrigger(
+                            "issue-edit-body-start",
+                            "Edit description",
+                            !!model.busy,
+                            editBody,
+                          )
+                        : null,
+                    ]),
                     view.hideBody
                       ? null
-                      : markdown("issue-body-" + issue.url, issue.body, contentWidth, open),
+                      : edits.body !== null
+                        ? bodyEditor({
+                            key: "issue-edit-body",
+                            field: "issue-body-" + fieldOwner,
+                            name: "Issue description",
+                            placeholder: "Add a description",
+                            body: issue.body ?? "",
+                            edits,
+                            busy: !!model.busy,
+                            width: contentWidth,
+                            open,
+                            update,
+                          })
+                        : markdown("issue-body-" + issue.url, issue.body, contentWidth, open),
                   ])
-                : !view.editing && model.canEdit && model.updateIssue
+                : update
                   ? row({ key: "issue-body-empty", w: "full", align: "center" }, [
                       button({
                         key: "issue-add-body",
@@ -673,12 +638,7 @@ function render(input, model) {
                         compact: true,
                         quiet: true,
                         disabled: !!model.busy,
-                        onPress: () => {
-                          view.editing = true;
-                          view.editTitle = issue.title ?? "";
-                          view.editBody = "";
-                          view.editVersion = (view.editVersion ?? 0) + 1;
-                        },
+                        onPress: editBody,
                       }),
                     ])
                   : null,
@@ -1086,6 +1046,7 @@ function session({ threadId, cwd: initialCwd, tab }, call) {
                   "source-control.updateIssue",
                   { folder, issue: url, ...changes },
                   () => {
+                    detail = { ...detail, ...changes };
                     done?.();
                     read();
                   },

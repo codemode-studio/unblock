@@ -2,13 +2,18 @@ const {
   box,
   button,
   col,
+  dialogActions,
   divider,
   emptyState,
+  iconButton,
+  input: textInput,
   label,
   radius,
   avatar,
   markdown: richText,
   row,
+  segments,
+  textarea,
 } = require("./view");
 
 function attach(input, key, item) {
@@ -242,10 +247,146 @@ function empty(symbol, title, action) {
   return emptyState({ symbol, title, action });
 }
 
+const noEdits = () => ({ title: null, body: null, preview: false });
+
+function editor(key, { busy, valid, close, save }, children) {
+  return col({ key, w: "full", gap: 8, shrink: false }, [
+    ...children,
+    dialogActions([
+      button({
+        key: key + "-cancel",
+        title: "Cancel",
+        compact: true,
+        quiet: true,
+        disabled: busy,
+        onPress: close,
+      }),
+      button({
+        key: key + "-save",
+        title: "Save",
+        compact: true,
+        primary: true,
+        disabled: busy || !valid,
+        onPress: save,
+      }),
+    ]),
+  ]);
+}
+
+function editTrigger(key, title, busy, onPress) {
+  return iconButton({ key, title, symbol: "rename", onPress: busy ? undefined : onPress });
+}
+
+function titleRow({ key, field, name, title, edits, busy, update }) {
+  if (edits.title === null)
+    return row({ w: "full", gap: 8, align: "start", shrink: false }, [
+      label(title, "title", { grow: 1, minW: 0, wrap: true, selectable: true }),
+      update
+        ? editTrigger(key + "-start", "Edit title", busy, () => {
+            edits.title = title;
+          })
+        : null,
+    ]);
+  const close = () => {
+    edits.title = null;
+  };
+  const save = () => {
+    const next = edits.title.trim();
+    if (busy || !next) return;
+    if (next === title) close();
+    else update?.({ title: next }, close);
+  };
+  return editor(key, { busy, valid: !!update && !!edits.title.trim(), close, save }, [
+    textInput({
+      key: key + "-field",
+      id: field,
+      name,
+      placeholder: name,
+      initial: edits.title,
+      autoFocus: true,
+      transient: true,
+      keepText: true,
+      disabled: busy,
+      onChange: ({ text }) => {
+        edits.title = text;
+      },
+      onSubmit: save,
+      onEscape: close,
+    }),
+  ]);
+}
+
+function bodyEditor({ key, field, name, placeholder, body, edits, busy, width, open, update }) {
+  const close = () => {
+    edits.body = null;
+    edits.preview = false;
+  };
+  const save = () => {
+    if (busy) return;
+    if (edits.body === body) close();
+    else update?.({ body: edits.body }, close);
+  };
+  return editor(key, { busy, valid: !!update, close, save }, [
+    row({ shrink: false }, [
+      segments(
+        [
+          { key: "write", title: "Write" },
+          { key: "preview", title: "Preview" },
+        ],
+        edits.preview ? "preview" : "write",
+        (mode) => {
+          edits.preview = mode === "preview";
+        },
+        key + "-mode",
+        true,
+      ),
+    ]),
+    edits.preview
+      ? col(
+          {
+            key: key + "-preview",
+            w: "full",
+            minH: 160,
+            px: 12,
+            py: 10,
+            shrink: false,
+            radius: radius.lg,
+            border: "border-base",
+            borderWidth: 0.5,
+          },
+          [
+            edits.body.trim()
+              ? markdown(field + "-preview", edits.body, width - 24, open)
+              : label("No description", "body", { color: "text-weaker" }),
+          ],
+        )
+      : textarea({
+          key: key + "-field",
+          id: field,
+          name,
+          placeholder,
+          initial: edits.body,
+          autoFocus: true,
+          transient: true,
+          keepText: true,
+          breakOnReturn: true,
+          minH: 160,
+          maxLines: 16,
+          disabled: busy,
+          onChange: ({ text }) => {
+            edits.body = text;
+          },
+          onSubmit: save,
+        }),
+  ]);
+}
+
 module.exports = {
   age,
   attach,
+  bodyEditor,
   divider,
+  editTrigger,
   empty,
   folderFor,
   hostOf,
@@ -255,5 +396,7 @@ module.exports = {
   skeletonBar,
   itemTab,
   markdown,
+  noEdits,
   note,
+  titleRow,
 };

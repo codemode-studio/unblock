@@ -3975,7 +3975,9 @@ fn text_field(
             && value_version.is_some()
             && field.value_version != value_version;
         field.value_version = value_version;
-        let step_on_return = max_lines.is_none_or(|n| n == 1) && field.on_submit.is_none();
+        let single_line = max_lines.is_none_or(|n| n == 1);
+        let step_on_return = single_line && field.on_submit.is_none();
+        let break_on_return = args.flag("breakOnReturn");
         let select = args.flag("selectAll");
         let initial = field.transient.then(|| {
             args.string("initial")
@@ -4049,7 +4051,9 @@ fn text_field(
                         hint,
                     )
                     .on_edit(move |window: &mut Window| {
-                        window.text_fields.entry(editing.clone()).or_default()
+                        let edit = window.text_fields.entry(editing.clone()).or_default();
+                        edit.set_return_inserts_newline(break_on_return);
+                        edit
                     })
                     .on_submit(move |window: &mut Window, tx: &mut rune::Tx| {
                         submit(&fields, &submitting, false, window, tx);
@@ -4114,14 +4118,14 @@ fn text_field(
                             }
                         }
                         if key.key == rune::Key::Down
-                            && max_lines.is_none_or(|n| n == 1)
+                            && single_line
                             && let Some(down) = &down
                         {
                             tx.scroll_into_view(down.clone());
                             tx.focus_when_shown(down.clone(), true);
                             return true;
                         }
-                        let enter = max_lines.is_none_or(|n| n == 1)
+                        let enter = single_line
                             && key.key == rune::Key::Enter
                             && (key.mods.shift || step_on_return)
                             && !key.mods.primary()
@@ -4352,6 +4356,7 @@ fn text_field(
                 | "citationAt"
                 | "keepText"
                 | "backspaceBoundary"
+                | "breakOnReturn"
                 | "value"
                 | "valueVersion"
                 | "mono"

@@ -1241,7 +1241,7 @@ function textarea({
                 : {}),
           }),
     },
-    [ui.textField({ maxLines, ...fieldProps })],
+    [ui.textField({ maxLines, breakOnReturn: !("onSubmit" in fieldProps), ...fieldProps })],
   );
   if (error !== undefined) {
     return ui.col(

@@ -136,13 +136,18 @@ fn live_pull_request_creates_one_from_the_thread_and_follows_it() {
     );
     assert!(rt.find("pr-push-branch").is_none());
 
+    rt.click("pr-create-body");
+    press(&mut rt, rune::Key::End);
+    press(&mut rt, rune::Key::Enter);
+    rt.paste("Twice.");
+    rt.frame(0.1);
     rt.click("pr-create-submit");
     rt.frame(0.2);
     let create = invoked(&rx, "source-control.create");
     assert_eq!(
         create["params"]["input"],
         json!({"folder":"/repo","title":"Sync folders faster","threadId":"t",
-               "body":"Skips unchanged folders.","base":"main"})
+               "body":"Skips unchanged folders.\nTwice.","base":"main"})
     );
     reply(
         &mut rt,
@@ -346,6 +351,64 @@ fn live_pull_request_marks_ready_and_shows_merged_without_actions() {
 }
 
 #[test]
+fn pull_request_tabs_and_verdicts_show_whole_names_down_to_the_narrowest_panel() {
+    let (mut rt, rx) = live_header();
+    linked_row(&mut rt, 7);
+    open_pull_request(&mut rt);
+    let stream = followed(&rx, 7);
+    let checks: Vec<_> = (0..12)
+        .map(|i| json!({"name": format!("Check {i}"), "status": "success", "url": null}))
+        .collect();
+    deliver(&mut rt, &stream, detail(7, json!({ "checks": checks })));
+    rt.click("pr-compose");
+    rt.frame(0.3);
+    rt.click("pr-review-open");
+    rt.frame(0.3);
+
+    let whole = |rt: &Runtime<Window>, names: &[&str]| {
+        let width = rect(rt, "panel")[2];
+        for name in names {
+            let shown = rt.elements();
+            let label = shown.iter().find(|e| e.text.as_deref() == Some(name));
+            let label = label.unwrap_or_else(|| panic!("{name} is missing at {width}"));
+            assert!(!label.text_cut, "{name} is cut in a {width} wide panel");
+        }
+    };
+    let tabs = ["Summary", "Timeline", "Code", "Artifacts"];
+    let verdicts = ["Approve", "Request changes"];
+    for width in [520., 460., 340.] {
+        let (x, y) = rt.find("panel-resize").unwrap();
+        let by = rect(&rt, "panel")[2] - width;
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + by, y);
+        rt.frame(0.016);
+        rt.pointer_up(x + by, y);
+        rt.frame(0.4);
+        assert_eq!(rect(&rt, "panel")[2], width);
+        whole(&rt, &tabs);
+        if rt.find("pr-verdict").is_none() {
+            rt.click("pr-compose");
+            rt.frame(0.3);
+        }
+        whole(&rt, &verdicts);
+        rt.click("pr-composer-close");
+        rt.frame(0.3);
+
+        rt.click("pr-tab-artifacts");
+        rt.frame(0.4);
+        let [x, _, w, _] = rect(&rt, "pr-tab-artifacts");
+        let checks = rect(&rt, "request-checks-summary");
+        assert!(
+            x + w <= checks[0] && checks[0] + checks[2] <= rect(&rt, "panel")[0] + width,
+            "the open tab runs under the checks in a {width} wide panel"
+        );
+        rt.click("pr-tab-summary");
+        rt.frame(0.4);
+    }
+}
+
+#[test]
 fn live_pull_request_inline_review_checks_edit_merge_method_and_ci_artifacts() {
     let (mut rt, rx) = live_header();
     linked_row(&mut rt, 7);
@@ -360,7 +423,7 @@ fn live_pull_request_inline_review_checks_edit_merge_method_and_ci_artifacts() {
         ),
     );
     assert!(
-        rt.find("pr-edit-start").is_none(),
+        rt.find("pr-edit-title-start").is_none() && rt.find("pr-edit-body-start").is_none(),
         "someone who may not update a pull request is not offered to edit it"
     );
     deliver(
@@ -380,24 +443,73 @@ fn live_pull_request_inline_review_checks_edit_merge_method_and_ci_artifacts() {
         ),
     );
 
-    // Inline PR title edit calls source-control.update.
-    rt.click("pr-edit-start");
+    // The title and the description are edited apart, and each saves only itself.
+    rt.click("pr-edit-title-start");
     rt.frame(0.1);
-    let one_line = element(&rt, "pr-edit-title").rect[3];
-    rt.click("pr-edit-title");
+    let one_line = rect(&rt, "pr-edit-title-field")[3];
     rt.paste(" and a title that goes on".repeat(12));
     rt.frame(0.1);
     assert_eq!(
-        element(&rt, "pr-edit-title").rect[3],
+        rect(&rt, "pr-edit-title-field")[3],
         one_line,
         "a long title stays on one line"
     );
-    rt.click("pr-edit-save");
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.1);
+    assert!(rt.find("pr-edit-title-field").is_none());
+    assert!(shows(&rt, "Sync folders faster"));
+    rt.click("pr-edit-title-start");
+    rt.frame(0.1);
+    rt.paste(", twice");
+    press(&mut rt, rune::Key::Enter);
     rt.frame(0.2);
     let edit = invoked(&rx, "source-control.update");
-    assert_eq!(edit["params"]["input"]["number"], 7);
-    assert!(edit["params"]["input"]["title"].is_string());
+    assert_eq!(
+        edit["params"]["input"],
+        json!({"folder": "/repo", "number": 7, "title": "Sync folders faster, twice"})
+    );
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id": edit["id"], "error": {"message": "No answer"}})),
+    );
+    rt.click("pr-edit-title-save");
+    rt.frame(0.2);
+    let edit = invoked(&rx, "source-control.update");
+    assert_eq!(
+        edit["params"]["input"]["title"], "Sync folders faster, twice",
+        "a refused title is still there to save again"
+    );
     reply(&mut rt, &edit, json!({}));
+    assert!(rt.find("pr-edit-title-field").is_none());
+
+    rt.click("pr-edit-body-start");
+    rt.frame(0.1);
+    rt.paste("Skips **unchanged** folders.");
+    press(&mut rt, rune::Key::Enter);
+    rt.paste("Twice.");
+    rt.frame(0.1);
+    rt.click("pr-edit-body-mode-preview");
+    rt.frame(0.2);
+    assert!(rt.find("pr-edit-body-field").is_none());
+    rt.click("pr-edit-body-mode-write");
+    rt.frame(0.2);
+    let mac = cfg!(target_os = "macos");
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: rune::Mods {
+            cmd: mac,
+            ctrl: !mac,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.2);
+    let edit = invoked(&rx, "source-control.update");
+    assert_eq!(
+        edit["params"]["input"],
+        json!({"folder": "/repo", "number": 7, "body": "Skips **unchanged** folders.\nTwice."})
+    );
+    reply(&mut rt, &edit, json!({}));
+    assert!(rt.find("pr-edit-body-field").is_none());
 
     // Passing check fetches logs on expand, and failed check log can be retried.
     rt.click("check-1");

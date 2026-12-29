@@ -1575,14 +1575,19 @@ fn live_issue_detail_edits_title_body_labels_and_loads_earlier_comments() {
     assert!(shows(&rt, "Earlier comment"));
     assert!(rt.find("issue-load-earlier").is_none());
 
-    // Edit title & body.
-    rt.click("issue-edit-start");
+    // The title and the description are edited apart, and each saves only itself.
+    rt.click("issue-edit-body-start");
     rt.frame(0.1);
-    rt.click("issue-edit-save");
+    rt.click("issue-edit-body-cancel");
+    rt.frame(0.1);
+    rt.click("issue-edit-title-start");
+    rt.frame(0.1);
+    rt.paste(" again");
+    press(&mut rt, rune::Key::Enter);
     rt.frame(0.2);
     let edit = next_call(&rx, "source-control.updateIssue");
-    assert_eq!(edit["params"]["input"]["title"], "Fix sync queue");
-    assert_eq!(edit["params"]["input"]["body"], "Original body");
+    assert_eq!(edit["params"]["input"]["title"], "Fix sync queue again");
+    assert!(edit["params"]["input"].get("body").is_none());
     reply(
         &mut rt,
         &edit,

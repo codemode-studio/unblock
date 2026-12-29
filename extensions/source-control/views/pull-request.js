@@ -52,10 +52,7 @@ function stateOf(input, url) {
       commentsOpen: true,
       filter: "all",
       sort: "newest",
-      editing: false,
-      editTitle: "",
-      editBody: "",
-      editVersion: 0,
+      edits: items.noEdits(),
       pendingComments: [],
       inlineDraft: null,
       fileFilter: "",
@@ -246,84 +243,15 @@ function header(input, state, request, trigger, wide) {
       checkout,
     }),
     col({ w: "full", px: input.pad, gap: 8, shrink: false }, [
-      state.editing
-        ? col({ key: "pr-edit-form", w: "full", gap: 8, shrink: false }, [
-            ui.textField({
-              id: "pr-edit-title",
-              maxLines: 1,
-              name: "Pull request title",
-              placeholder: "Pull request title",
-              value: state.editTitle,
-              valueVersion: state.editVersion,
-              transient: true,
-              disabled: !!input.review.busy,
-              onChange: ({ text }) => {
-                state.editTitle = text;
-              },
-            }),
-            ui.textarea({
-              id: "pr-edit-body",
-              name: "Pull request description",
-              placeholder: "Describe this pull request",
-              value: state.editBody,
-              valueVersion: state.editVersion,
-              transient: true,
-              minH: 88,
-              maxLines: 10,
-              disabled: !!input.review.busy,
-              onChange: ({ text }) => {
-                state.editBody = text;
-              },
-            }),
-            row({ w: "full", gap: 6, justify: "end", align: "center", shrink: false }, [
-              button({
-                key: "pr-edit-cancel",
-                title: "Cancel",
-                compact: true,
-                quiet: true,
-                disabled: !!input.review.busy,
-                onPress: () => {
-                  state.editing = false;
-                },
-              }),
-              button({
-                key: "pr-edit-save",
-                title: "Save",
-                compact: true,
-                primary: true,
-                disabled: !!input.review.busy || !state.editTitle.trim(),
-                onPress: () => {
-                  const nextTitle = state.editTitle.trim();
-                  if (!nextTitle || !input.review.update) return;
-                  input.review.update({ title: nextTitle, body: state.editBody }, () => {
-                    state.editing = false;
-                  });
-                },
-              }),
-            ]),
-          ])
-        : row({ w: "full", gap: 8, align: "start", shrink: false }, [
-            label(request.title, "title", {
-              grow: 1,
-              minW: 0,
-              wrap: true,
-              selectable: true,
-            }),
-            input.review.canEdit && input.review.update
-              ? iconButton({
-                  key: "pr-edit-start",
-                  symbol: "rename",
-                  title: "Edit title and description",
-                  disabled: !!input.review.busy,
-                  onPress: () => {
-                    state.editing = true;
-                    state.editTitle = request.title ?? "";
-                    state.editBody = request.body ?? "";
-                    state.editVersion++;
-                  },
-                })
-              : null,
-          ]),
+      items.titleRow({
+        key: "pr-edit-title",
+        field: "pr-title-" + state.key,
+        name: "Pull request title",
+        title: request.title,
+        edits: state.edits,
+        busy: !!input.review.busy,
+        update: input.review.canEdit ? input.review.update : null,
+      }),
       row({ key: "pr-author-row", w: "full", align: "center", gap: 6, minW: 0 }, [
         ui.avatar(author, "violet", 16),
         label(author, "control", { color: "text-strong", truncate: true, shrink: true }),
@@ -419,14 +347,22 @@ function tabBar(input, state, request) {
       h: 48,
       px: input.pad,
       align: "center",
+      justify: "between",
       gap: 8,
       shrink: false,
     },
     [
-      row({ shrink: true, minW: 0 }, [
-        ui.segments(tabsOf(input), state.tab, (tab) => selectTab(input, state, tab), "pr-tab"),
+      ui.scrollStrip({ active: "pr-tab-" + state.tab }, [
+        row({ key: "request-tabs-strip", shrink: true, minW: 0, m: -1, pad: 1 }, [
+          ui.segments(
+            tabsOf(input),
+            state.tab,
+            (tab) => selectTab(input, state, tab),
+            "pr-tab",
+            true,
+          ),
+        ]),
       ]),
-      box({ grow: 1 }),
       checks.length
         ? ui.tooltip({ text: checksLabel }, [
             row(
@@ -499,16 +435,46 @@ function properties(request) {
 }
 
 function description(input, state, request) {
-  const body = request.body?.trim();
+  const { edits } = state;
+  const body = request.body ?? "";
+  const busy = !!input.review.busy;
+  const update = input.review.canEdit ? input.review.update : null;
+  const shown = body.trim();
   return col({ key: "request-description", w: "full", gap: 6, shrink: false }, [
-    fold("request-description-toggle", "Description", state.descriptionOpen, () => {
-      state.descriptionOpen = !state.descriptionOpen;
-    }),
-    state.descriptionOpen
-      ? body
-        ? items.markdown("request-body-" + request.url, body, input.contentWidth, input.open)
-        : label("No description", "body", { color: "text-weaker" })
-      : null,
+    fold(
+      "request-description-toggle",
+      "Description",
+      state.descriptionOpen,
+      () => {
+        state.descriptionOpen = !state.descriptionOpen;
+      },
+      [
+        update && edits.body === null
+          ? items.editTrigger("pr-edit-body-start", "Edit description", busy, () => {
+              edits.body = body;
+              state.descriptionOpen = true;
+            })
+          : null,
+      ],
+    ),
+    !state.descriptionOpen
+      ? null
+      : edits.body !== null
+        ? items.bodyEditor({
+            key: "pr-edit-body",
+            field: "pr-body-" + state.key,
+            name: "Pull request description",
+            placeholder: "Describe this pull request",
+            body,
+            edits,
+            busy,
+            width: input.contentWidth,
+            open: input.open,
+            update,
+          })
+        : shown
+          ? items.markdown("request-body-" + request.url, shown, input.contentWidth, input.open)
+          : label("No description", "body", { color: "text-weaker" }),
   ]);
 }
 
@@ -1906,7 +1872,7 @@ function composer(input, state, request, modes) {
         }),
       ]),
       reviewing && verdicts.length > 1
-        ? col({ key: "pr-review-form", w: "full" }, [
+        ? row({ key: "pr-review-form", w: "full" }, [
             ui.segments(
               verdicts.map((id) => ({ key: id, title: VERDICT_LABELS[id] ?? id })),
               verdict,
@@ -1914,6 +1880,7 @@ function composer(input, state, request, modes) {
                 draft.verdict = next;
               },
               "pr-verdict",
+              true,
             ),
           ])
         : reviewing

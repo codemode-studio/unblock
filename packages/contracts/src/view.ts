@@ -273,7 +273,8 @@ export type ViewHoverIntent = typeof ViewHoverIntent.Type;
  * A text field the host keeps under `id`, so what is typed in it outlives a render and the view
  * that showed it. It is one line tall and grows a line at a time with its text, up to `maxLines`
  * when given, then scrolls. Return calls `onSubmit` with the typed `text` and empties the field.
- * Shift+Return starts a new line in a multiline field. With `onHistory`, Up and Down send
+ * Shift+Return starts a new line in a multiline field. With `breakOnReturn`, Return does too and
+ * only primary+Return submits. With `onHistory`, Up and Down send
  * `step` of -1 and 1. In a single-line field Shift+Return also steps back, and Return steps
  * forward without clearing the field when there is no `onSubmit`. A blank field calls
  * `onSubmitBlank` when given. Both submit events include `primary`, true while the primary modifier
@@ -297,6 +298,7 @@ export const ViewTextField = Schema.Struct({
   value: Schema.optionalKey(Schema.String),
   valueVersion: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   backspaceBoundary: Schema.optionalKey(Schema.Boolean),
+  breakOnReturn: Schema.optionalKey(Schema.Boolean),
   pasteFiles: Schema.optionalKey(Schema.Boolean),
   secure: Schema.optionalKey(Schema.Boolean),
 });
