@@ -193,6 +193,34 @@ fn drafts_keep_their_own_checkout_and_project_after_reopening() {
 }
 
 #[test]
+fn a_new_draft_takes_choices_and_files_while_its_projects_load() {
+    let (mut rt, rx) = live_header();
+    rt.click("new-thread");
+    rt.frame(0.3);
+    rt.click("composer-new");
+    rt.paste("Quick idea");
+    rt.frame(0.1);
+    assert!(rt.find("send-disabled").is_some(), "projects are loading");
+    assert!(element(&rt, "attach").focusable);
+    rt.click("model");
+    rt.frame(0.3);
+    assert!(rt.find("model-menu").is_some());
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.3);
+    rt.click("access");
+    rt.frame(0.3);
+    assert!(rt.find("access-auto-accept-edits").is_some());
+    projects(&mut rt, &rx);
+    rt.click("access-auto-accept-edits");
+    rt.frame(0.3);
+    assert_eq!(
+        element(&rt, "access").label.as_deref(),
+        Some("Access: Accept edits")
+    );
+    assert!(rt.find("send").is_some());
+}
+
+#[test]
 fn a_thread_with_an_unsent_message_is_marked_while_another_is_open() {
     let (mut rt, rx) = live_header();
     rt.click("composer-t");
@@ -232,4 +260,30 @@ fn drafts_saved_one_per_project_are_listed_with_their_project() {
     }
     drop(rt);
     std::fs::remove_dir_all(&workspace.home).unwrap();
+}
+
+#[test]
+fn every_wrapped_line_of_a_quote_starts_beside_its_bar() {
+    let (mut rt, rx) = live_header();
+    let quote = "One drafts test failed once in several full runs. ".repeat(6);
+    write_draft(&mut rt, &rx, &format!("plain\n> {}", quote.trim_end()));
+    let id = element(&rt, "composer-new").key.unwrap();
+    let mut caret = |at: usize| {
+        rt.state.text_fields.get_mut(&id).unwrap().set_caret(at);
+        rt.invalidate();
+        rt.frame(0.1);
+        element(&rt, "composer-new").caret.unwrap()
+    };
+    let plain = caret(0)[0];
+    let mut starts = std::collections::BTreeMap::new();
+    for at in "plain\n> ".len().."plain\n> ".len() + quote.trim_end().len() {
+        let [x, y, ..] = caret(at);
+        let start = starts.entry(y as i32).or_insert(x);
+        *start = x.min(*start);
+    }
+    assert!(starts.len() > 1, "the quote wraps: {starts:?}");
+    assert!(
+        starts.values().all(|x| (x - plain - 14.).abs() < 1.),
+        "{plain} {starts:?}"
+    );
 }

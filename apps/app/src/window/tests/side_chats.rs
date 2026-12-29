@@ -405,13 +405,14 @@ fn a_message_lost_on_its_way_to_a_side_chat_is_checked_there_after_a_restart() {
     rt.frame(0.3);
     drop(rt);
 
-    let (_rt, rx) = kept_in(&folder.join("desktop.json"));
+    let (rt, rx) = kept_in(&folder.join("desktop.json"));
     let check = command(&sent(&rx), "threads.checkSend");
     assert_eq!(
         check["params"]["input"],
         json!({"threadId":"thread:side","messageId":send["params"]["input"]["messageId"]})
     );
     assert!(check["id"].as_str().unwrap().starts_with(SIDE_REQUEST));
+    drop(rt);
     std::fs::remove_dir_all(folder).unwrap();
 }
 

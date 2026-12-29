@@ -1806,8 +1806,7 @@ fn persistent_drafts_keep_groups_of_the_same_project_separate() {
         drafts::open_draft(&mut rt, &rx, &text);
         rt.click("send");
         rt.frame(0.1);
-        let create = rx
-            .try_iter()
+        let create = std::iter::from_fn(|| rx.recv_timeout(std::time::Duration::from_secs(3)).ok())
             .find(|f| f["params"]["id"] == "threads.create")
             .unwrap();
         assert_eq!(create["params"]["input"]["groupId"], group);

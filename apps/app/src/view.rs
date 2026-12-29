@@ -2797,13 +2797,14 @@ const COMPOSER_H2_SIZE: f32 = 16.0;
 const COMPOSER_H3_SIZE: f32 = 15.0;
 const COMPOSER_HEADING_WEIGHT: f32 = 600.0;
 const MAX_INLINE_DEPTH: usize = 4;
-const QUOTE_INDENT: &str = "\u{2003}";
+const QUOTE_INDENT: f32 = 14.0;
 
 #[derive(Clone, Default)]
 struct MarkdownDecorations {
     block: Option<CodeBlock>,
     spans: Vec<rune::Span>,
     line_fills: Vec<rune::LineFill>,
+    line_layouts: Vec<rune::LineLayout>,
     strikes: Vec<(usize, usize, Option<rune::Color>)>,
     drawn_as: Vec<DrawnAs>,
 }
@@ -3041,6 +3042,7 @@ fn parse_markdown_decorations(text: &str, theme: &ComposerMarkdownTheme) -> Mark
     }
     let mut open_fence: Option<ActiveFence<'_>> = None;
     for_each_line(text, |line_start, line_end, next_start| {
+        out.line_layouts.push(rune::LineLayout::default());
         let line = &text[line_start..line_end];
         if let Some(fence) = open_fence.as_ref() {
             if is_closing_fence(line, fence.ch, fence.len) {
@@ -3128,9 +3130,13 @@ fn parse_block_line(
             rune::LineFill::new(line_start, line_end)
                 .left_bar(2.5, theme.quote_bar),
         );
+        if let Some(layout) = out.line_layouts.last_mut() {
+            layout.first_line_x = QUOTE_INDENT;
+            layout.wrap_x = QUOTE_INDENT;
+        }
         out.drawn_as.push(DrawnAs {
             syntax: line_start..content_start,
-            shown: QUOTE_INDENT,
+            shown: "",
             within: None,
         });
         if content_start < line_end {
@@ -4225,6 +4231,7 @@ fn text_field(
                     } else {
                         input = input
                             .line_fills(decorations.line_fills.clone())
+                            .line_layouts(decorations.line_layouts.clone())
                             .strikes(decorations.strikes.iter().copied())
                             .replace_ranges(decorations.replacements(edit.anchor, edit.focus));
                     }
@@ -5264,8 +5271,8 @@ mod tests {
             ("  * milk|", "  • milk"),
             ("1. first|", "1. first"),
             ("- [ ] milk\n- [x] eggs|", "☐ milk\n☑ eggs"),
-            ("> said|", "\u{2003}said"),
-            ("> |", "\u{2003}"),
+            ("> said|", "said"),
+            ("> |", ""),
             ("# Title\n|", "Title\n"),
             ("# Tit|le", "# Title"),
             ("**bold** *it* `code` ~~old~~ |", "bold it code old "),
