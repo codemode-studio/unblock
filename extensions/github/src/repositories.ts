@@ -3,7 +3,10 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
+import * as Events from "./events.ts";
+
 const CACHE_TTL_MS = 30_000;
+const NAMES_PER_REQUEST = 100;
 const REQUEST_TIMEOUT_MS = 10_000;
 
 const RawRepository = Schema.Struct({
@@ -109,3 +112,41 @@ export const makeRepositoryList = () => {
       return { items: filterRepositories(items, query), truncated };
     });
 };
+
+const Named = Schema.Record(
+  Schema.String,
+  Schema.NullOr(Schema.Struct({ nameWithOwner: Schema.String })),
+);
+
+/** What GitHub calls each of `repositories` now: it follows a renamed or moved one's old name. */
+export const currentNames = Effect.fnUntraced(
+  function* (account: Provider.Account, apiUrl: string, repositories: ReadonlyArray<string>) {
+    const names = new Map<string, string>();
+    for (let from = 0; from < repositories.length; from += NAMES_PER_REQUEST) {
+      const asked = repositories.slice(from, from + NAMES_PER_REQUEST);
+      const variables: Record<string, string> = {};
+      for (const [index, repository] of asked.entries()) {
+        const [owner = "", name = ""] = repository.split("/");
+        variables[`owner${index}`] = owner;
+        variables[`name${index}`] = name;
+      }
+      const declared = Object.keys(variables).map((variable) => `$${variable}: String!`);
+      const fields = asked.map(
+        (_, index) =>
+          `r${index}: repository(owner: $owner${index}, name: $name${index}) { nameWithOwner }`,
+      );
+      const found = yield* Events.ask(
+        account,
+        apiUrl,
+        `query CurrentRepositoryNames(${declared.join(", ")}) { ${fields.join(" ")} }`,
+        variables,
+      ).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Named)));
+      for (const [index, repository] of asked.entries()) {
+        const name = found[`r${index}`]?.nameWithOwner;
+        if (name !== undefined) names.set(repository, name);
+      }
+    }
+    return names;
+  },
+  Effect.mapError((error) => new Provider.Unavailable({ reason: error.message })),
+);

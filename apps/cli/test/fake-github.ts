@@ -156,7 +156,7 @@ export interface FakeIssue {
 }
 
 export interface FakeRepository {
-  readonly owner: string;
+  owner: string;
   readonly name: string;
   readonly defaultBranch: string;
   readonly pulls: Array<FakePull>;
@@ -572,6 +572,7 @@ const tipNode = (tip: FakeTip | undefined) =>
 
 export const makeFakeGitHub = async () => {
   const repositories = new Map<string, FakeRepository>();
+  const moved = new Map<string, FakeRepository>();
   const requests: Array<FakeRequest> = [];
   const viewers = new Map<string, string>();
   const limited = new Set<string>();
@@ -581,7 +582,8 @@ export const makeFakeGitHub = async () => {
   let nextNumber = 1;
 
   const repositoryOf = (owner: unknown, name: unknown, viewer: string) => {
-    const found = repositories.get(`${String(owner)}/${String(name)}`.toLowerCase());
+    const key = `${String(owner)}/${String(name)}`.toLowerCase();
+    const found = repositories.get(key) ?? moved.get(key);
     return found?.members === undefined || found.members.includes(viewer) ? found : undefined;
   };
 
@@ -821,10 +823,14 @@ export const makeFakeGitHub = async () => {
     timelineItems: connection(issue.timeline ?? []),
   });
 
-  /** The repositories a search names, refused whole when the viewer cannot see one, as GitHub refuses it. */
+  /**
+   * The repositories a search names, refused whole when the viewer cannot see one, as GitHub refuses it.
+   * A moved one's old name finds nothing, though every other request follows it.
+   */
   const searchedBy = (viewer: string, terms: ReadonlyArray<string>) => {
     const named = terms.filter((term) => term.startsWith("repo:"));
-    return (named.length === 0 ? ["repo:"] : named).map((term) => {
+    return (named.length === 0 ? ["repo:"] : named).flatMap((term) => {
+      if (moved.has(term.slice(5).toLowerCase())) return [];
       const [owner, name] = term.slice(5).split("/");
       const repository = repositoryOf(owner, name, viewer);
       if (repository === undefined) {
@@ -1679,6 +1685,14 @@ export const makeFakeGitHub = async () => {
       };
       repositories.set(`${owner}/${name}`.toLowerCase(), repository);
       return repository;
+    },
+    /** Moves a repository to `owner`, leaving its old name as a redirect. */
+    move: (repository: FakeRepository, owner: string) => {
+      const from = `${repository.owner}/${repository.name}`.toLowerCase();
+      repositories.delete(from);
+      moved.set(from, repository);
+      repository.owner = owner;
+      repositories.set(`${owner}/${repository.name}`.toLowerCase(), repository);
     },
     pull: (
       repository: FakeRepository,

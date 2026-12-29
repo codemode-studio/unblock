@@ -269,7 +269,8 @@ const marks = (all: Listed) =>
     ]),
   );
 
-const SEARCHES = [
+const REFRESH = [
+  "CurrentRepositoryNames",
   "IssueSearchWithStatus",
   "IssueSearchWithStatus",
   "IssueSearchWithStatus",
@@ -367,7 +368,7 @@ describe("the inbox", IN_ORDER, () => {
             .flatMap((request) => request.operations)
             .toSorted(),
         ),
-      ).toEqual([SEARCHES, SEARCHES]);
+      ).toEqual([REFRESH, REFRESH]);
       expect(refreshed.read).toBe(true);
       expect(refreshed.sources.map(({ account, error }) => ({ account, error }))).toEqual([
         { account: "github.com/donnes-personal", error: null },
@@ -1138,6 +1139,87 @@ describe("the inbox across restarts and failures", () => {
       expect(afterCut).toEqual(
         [...written.slice(0, 99), ...newer].map((issue) => issue.number).toSorted((a, b) => a - b),
       );
+    },
+  );
+
+  it(
+    "lists, opens and starts threads from a repository that moved to another owner",
+    SLOW,
+    async () => {
+      const kernel = await startKernel("moved");
+      const repository = github.repository("donnes-personal", "sidequest");
+      const pull = github.pull(repository, {
+        title: "Draw the map once",
+        head: "map",
+        author: "donnes-work",
+        reviewRequests: ["donnes-personal"],
+      });
+      const issue = github.issue(repository, {
+        title: "Quests repeat",
+        author: "donnes-work",
+        assignees: ["donnes-personal"],
+      });
+      const { folder } = await project(kernel, "donnes-personal", "sidequest");
+      github.move(repository, "donnes-work");
+      const home = "https://github.com/donnes-work/sidequest";
+      const outcome = await kernel.run(
+        Effect.gen(function* () {
+          yield* invoke("inbox.refresh", {});
+          const { items } = yield* listed();
+          const start = (item: InboxItem) =>
+            invoke<{ linkError: string | null }>("inbox.startThread", {
+              id: item.id,
+              modelSelection: { instanceId: "scripted", model: "scripted-model" },
+              accessMode: "auto",
+              workspace: "folder",
+            });
+          return {
+            items: summary(items),
+            pull: yield* invoke<{ title: string }>("source-control.read", {
+              folder,
+              url: `${home}/pull/${pull.number}`,
+            }),
+            issue: yield* invoke<{ title: string }>("source-control.issue", {
+              folder,
+              issue: `${home}/issues/${issue.number}`,
+            }),
+            issues: (yield* invoke<{ issues: ReadonlyArray<{ title: string }> }>(
+              "source-control.issues",
+              { folder },
+            )).issues.map(({ title }) => title),
+            linkErrors: (yield* Effect.forEach(items, start)).map(({ linkError }) => linkError),
+            threads: (yield* listed()).items.filter((item) => item.threadId !== undefined).length,
+            elsewhere: yield* refusal("source-control.issue", {
+              folder,
+              issue: "https://github.com/donnes-personal/monodrive/issues/1",
+            }),
+          };
+        }),
+      );
+      await kernel.stop();
+
+      expect(outcome.items).toEqual([
+        {
+          account: "github.com/donnes-personal",
+          ref: `sidequest#${pull.number}`,
+          kind: "pull_request",
+          reason: "review_requested",
+          state: "open",
+        },
+        {
+          account: "github.com/donnes-personal",
+          ref: `sidequest#${issue.number}`,
+          kind: "issue",
+          reason: "assigned",
+          state: "open",
+        },
+      ]);
+      expect(outcome.pull.title).toBe(pull.title);
+      expect(outcome.issue.title).toBe(issue.title);
+      expect(outcome.issues).toEqual([issue.title]);
+      expect(outcome.linkErrors).toEqual([null, null]);
+      expect(outcome.threads).toBe(2);
+      expect(outcome.elsewhere).toContain("is not an issue of donnes-personal/sidequest");
     },
   );
 

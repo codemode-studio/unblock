@@ -55,6 +55,13 @@ export interface Options<P, A extends Account> {
     provider: P,
     account: A,
   ) => Effect.Effect<Searches, { readonly reason: string }>;
+  /** What the host calls each of `repositories` now, asked again when `fresh`. */
+  readonly currentNames: (
+    provider: P,
+    account: A,
+    repositories: ReadonlyArray<string>,
+    fresh: boolean,
+  ) => Effect.Effect<(repository: string) => string>;
   readonly accounts: PullRequestReads.Accounts;
   readonly repositories?: (query?: string) => Effect.Effect<InboxSource.RepositoryOptionsResult>;
 }
@@ -92,6 +99,24 @@ const slicesOf = <A>(all: ReadonlyArray<A>) =>
   );
 
 const lower = (repository: string) => repository.toLowerCase();
+
+const underCurrentNames = (
+  repositories: ReadonlyArray<Placed>,
+  nameOf: (repository: string) => string,
+) => {
+  const named = new Map<string, Placed>();
+  for (const each of repositories) {
+    const repository = nameOf(each.repository);
+    const known = named.get(lower(repository));
+    named.set(
+      lower(repository),
+      known === undefined
+        ? { ...each, repository }
+        : { ...known, projects: [...known.projects, ...each.projects] },
+    );
+  }
+  return [...named.values()];
+};
 
 const whyRefused = (error: Refused) => error.detail ?? error.reason;
 
@@ -560,14 +585,24 @@ export const make = <P, A extends Account>(options: Options<P, A>): InboxSource.
   };
 
   const readGroup = (
-    group: Group<P, A>,
+    placed: Group<P, A>,
     fresh: boolean,
   ): Effect.Effect<InboxSource.AccountRead> => {
-    const account = `${group.host}/${group.account.login}`;
+    const account = `${placed.host}/${placed.account.login}`;
     const spend = (count: number) => PullRequestReads.take(options.accounts, account, count, fresh);
     return Effect.gen(function* () {
-      const token = yield* group.account.token.pipe(Effect.result);
+      const token = yield* placed.account.token.pipe(Effect.result);
       if (token._tag === "Failure") return { account, error: token.failure.reason };
+      const nameOf = yield* options.currentNames(
+        placed.provider,
+        placed.account,
+        placed.repositories.map((each) => each.repository),
+        fresh,
+      );
+      const group = {
+        ...placed,
+        repositories: underCurrentNames(placed.repositories, nameOf),
+      };
       const connection = yield* options.connectionFor(group.provider, group.account);
       if (connection.pullRequests.listChangeRequestsAcross === undefined) {
         const refused = yield* spend(requestsFor(connection, group.repositories));

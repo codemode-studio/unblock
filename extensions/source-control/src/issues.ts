@@ -241,6 +241,10 @@ export interface Repository {
     readonly implementation: Pick<Provider.Implementation, "issueUrl" | "isIssueKey">;
   };
   readonly issues: IssueTrackerApi | undefined;
+  /** What the host calls it now, when it was renamed or moved since the checkout was made. */
+  readonly currentName: Effect.Effect<string>;
+  /** Whether `name` is this repository, under this name or one it had or has now. */
+  readonly isNamed: (name: string) => Effect.Effect<boolean>;
 }
 
 const explain = (error: IssueTrackerError) =>
@@ -272,7 +276,7 @@ const locate = Effect.fnUntraced(function* (repository: Repository, issue: strin
   const parsed = yield* issueUrl(repository, issue);
   return parsed !== null &&
     parsed.host === repository.host &&
-    parsed.scope.toLowerCase() === repository.repository.toLowerCase()
+    (yield* repository.isNamed(parsed.scope))
     ? { ...where, key: parsed.key }
     : yield* new Command.Failure({
         reason: `${issue} is not an issue of ${repository.repository}, the repository at ${repository.root}. Name it from a checkout of its own repository.`,
@@ -332,7 +336,11 @@ export const register = Effect.fnUntraced(function* (resolve: {
     ({ folder, state, query, labels, assignee, involvement, sort, limit, cursor }, caller) =>
       Effect.gen(function* () {
         const { repository, tracker } = yield* open(folder, caller);
-        const where = { cwd: repository.root, host: repository.host, scope: repository.repository };
+        const where = {
+          cwd: repository.root,
+          host: repository.host,
+          scope: yield* repository.currentName,
+        };
         const filter =
           involvement === undefined || involvement === "all"
             ? { involvement: "all" as const }
@@ -358,7 +366,7 @@ export const register = Effect.fnUntraced(function* (resolve: {
         return {
           issues: page.items.map((issue) => entryOf(tracker, where, issue)),
           nextCursor: page.nextCursor,
-          repository: repository.repository,
+          repository: where.scope,
           host: repository.host,
           viewer: "viewer" in filter ? filter.viewer : repository.account.login,
         };

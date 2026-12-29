@@ -61,6 +61,7 @@ import * as Issues from "./issues.ts";
 import * as MergeMethod from "./merge-method.ts";
 import * as Provider from "./provider.ts";
 import * as PullRequestReads from "./pull-request-reads.ts";
+import * as RepositoryNames from "./repository-names.ts";
 import * as Schedule from "./schedule.ts";
 import { Detail, detailOf, Entry, entryOf } from "./schemas.ts";
 import * as WatchGlances from "./watch-glances.ts";
@@ -928,6 +929,9 @@ export default Extension.make({
       Effect.forkIn(scope),
     );
 
+    const accounts = PullRequestReads.makeAccounts();
+    const names = RepositoryNames.make(accounts);
+
     type Found = Effect.Success<ReturnType<typeof identityAt>>;
     const accountFor = (found: Found, provider: Provided, active?: Accounts.Active["on"]) =>
       withSettings(Accounts.choose(provider, found.host, found.identity.canonicalKey, active));
@@ -946,14 +950,14 @@ export default Extension.make({
               remoteName: identity.locator.remoteName,
               remoteUrl: identity.locator.remoteUrl,
             };
+      const repository = repositoryNameOf(identity);
       return {
         root,
         host,
         provider,
         key: identity.canonicalKey,
-        repository:
-          identity.displayName ??
-          [identity.owner, identity.name].filter((part) => part !== undefined).join("/"),
+        repository,
+        ...names.of(provider, account, repository),
         account,
         connection,
         issues: connection.issues,
@@ -1037,8 +1041,8 @@ export default Extension.make({
       if (
         parsed !== null &&
         parsed.host.toLowerCase() === repository.host &&
-        parsed.repository.toLowerCase() === repository.repository.toLowerCase() &&
-        (number === undefined || parsed.number === number)
+        (number === undefined || parsed.number === number) &&
+        (yield* repository.isNamed(parsed.repository))
       ) {
         return parsed.number;
       }
@@ -1084,6 +1088,7 @@ export default Extension.make({
           provider,
           host,
           repository,
+          ...names.of(provider, account, repository),
           key,
           account,
           connection,
@@ -1167,7 +1172,6 @@ export default Extension.make({
         };
       });
 
-    const accounts = PullRequestReads.makeAccounts();
     yield* Inbox.register({
       remoteAt: (root) =>
         Effect.map(remoteAt(root), (found) =>
@@ -1186,6 +1190,7 @@ export default Extension.make({
       accountFor: (provider, host, key) => withSettings(Accounts.choose(provider, host, key)),
       connectionFor: (provider, account) =>
         connectionFor(provider, account).pipe(Effect.provideService(Registry, registry)),
+      currentNames: names.current,
       accounts,
       repositories: (query) =>
         listRepositories(query === undefined ? {} : { query }).pipe(
@@ -1305,18 +1310,21 @@ export default Extension.make({
         ),
       );
 
+    const isCheckoutOf = Effect.fnUntraced(function* (found: Found, name: string) {
+      const own = repositoryNameOf(found.identity);
+      if (own.toLowerCase() === name.toLowerCase()) return true;
+      const provider = yield* providerFor(found.info?.kind, found.host);
+      const account = yield* accountFor(found, provider, activeAccounts.on);
+      return yield* names.of(provider, account, own).isNamed(name);
+    });
+
     /** The checkout at `cwd`, when it is one of the repository `name` names. */
     const checkoutOf = Effect.fnUntraced(function* (cwd: string, name: string, number: number) {
       const found = yield* threadIdentity(cwd);
-      if (
-        Option.isNone(found) ||
-        repositoryNameOf(found.value.identity).toLowerCase() !== name.toLowerCase()
-      ) {
-        return yield* new Command.Failure({
-          reason: `${cwd} is not a checkout of ${name}, so Unblock cannot read its pull request ${number}.`,
-        });
-      }
-      return found.value;
+      if (Option.isSome(found) && (yield* isCheckoutOf(found.value, name))) return found.value;
+      return yield* new Command.Failure({
+        reason: `${cwd} is not a checkout of ${name}, so Unblock cannot read its pull request ${number}.`,
+      });
     });
 
     /**
@@ -1331,7 +1339,7 @@ export default Extension.make({
         repository.provider.implementation.changeRequestUrl?.(pullRequest) ?? Effect.succeed(null)
       );
       if (parsed === null || parsed.host.toLowerCase() !== repository.host) return null;
-      if (parsed.repository.toLowerCase() !== repository.repository.toLowerCase()) {
+      if (!(yield* repository.isNamed(parsed.repository))) {
         return yield* new Command.Failure({
           reason: `${pullRequest} is not a pull request of ${repository.repository}, the repository at ${repository.root}. Tie it to a thread working in a checkout of its own repository.`,
         });

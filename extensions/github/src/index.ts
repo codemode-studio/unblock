@@ -149,6 +149,8 @@ export default Extension.make({
           }).pipe(Effect.provide(platform)),
         repositories: (account, query) =>
           Effect.flatMap(apiUrl, (url) => listRepositories(account, url, query)),
+        currentNames: (account, repositories) =>
+          Effect.flatMap(apiUrl, (url) => Repositories.currentNames(account, url, repositories)),
         artifacts: (account, repository, headSha) =>
           Effect.flatMap(apiUrl, (url) =>
             Artifacts.listArtifacts(account, url, repository, headSha),

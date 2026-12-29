@@ -71,6 +71,7 @@ const source = (searches: Inbox.Searches, accounts = PullRequestReads.makeAccoun
     accountFor: () =>
       Effect.succeed({ host: "github.com", login: "donnes", token: Effect.succeed("token") }),
     connectionFor: () => Effect.succeed(searches),
+    currentNames: () => Effect.succeed((repository) => repository),
     accounts,
   });
 

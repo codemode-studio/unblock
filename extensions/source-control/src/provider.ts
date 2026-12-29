@@ -172,6 +172,14 @@ export interface Implementation {
     account: Account,
     query?: string,
   ) => Effect.Effect<RepositoryList, Unavailable>;
+  /**
+   * What the host calls each of `repositories` now, by the name asked for, when a renamed or moved
+   * one still answers to its old name. Leaves out any the account cannot see.
+   */
+  readonly currentNames?: (
+    account: Account,
+    repositories: ReadonlyArray<string>,
+  ) => Effect.Effect<ReadonlyMap<string, string>, Unavailable>;
   /** Lists CI workflow run artifacts attached to `headSha` in `repository`. */
   readonly artifacts?: (
     account: Account,
