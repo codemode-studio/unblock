@@ -28,6 +28,7 @@ import {
   ShortCode,
 } from "@unblock/contracts/machine";
 import { Machine } from "@unblock/sdk";
+import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -78,7 +79,7 @@ const NAME_DEADLINE = "10 seconds";
 /** How soon a machine that went away is dialed again for its streams, doubling up to the most. */
 const WATCH_RETRY = 1000;
 const WATCH_RETRY_MOST = 30_000;
-/** Items of one stream held for a reader before the other machine is asked to wait. */
+/** Chunks of one stream held for a reader before the other machine is asked to wait. */
 const WATCH_BUFFER = 16;
 
 export class LinksConfig extends Context.Service<
@@ -586,7 +587,10 @@ const make = Effect.gen(function* () {
           new WatchFailed({ machine: link.name, stream: id, detail });
         const removed = yield* removal(watches, machine);
 
-        return Stream.callback<Machine.Watched, LinkNotFound | CallNotSent | WatchFailed>(
+        return Stream.callback<
+          Arr.NonEmptyReadonlyArray<Machine.Watched>,
+          LinkNotFound | CallNotSent | WatchFailed
+        >(
           (queue) =>
             Effect.gen(function* () {
               let applied = after;
@@ -601,11 +605,11 @@ const make = Effect.gen(function* () {
                     sentAs(caller),
                   )
                   .pipe(
-                    Stream.runForEach((item) => {
-                      applied = item.sequence;
+                    Stream.runForEachArray((items) => {
+                      applied = Arr.lastNonEmpty(items).sequence;
                       retry = WATCH_RETRY;
                       away = false;
-                      return Queue.offer(queue, item);
+                      return Queue.offer(queue, items);
                     }),
                     Effect.tapErrorTag("DialLost", () => RcMap.invalidate(watching, machine)),
                   );
@@ -622,7 +626,7 @@ const make = Effect.gen(function* () {
                 if (!away) {
                   away = true;
                   applied = undefined;
-                  yield* Queue.offer(queue, { away: error.message });
+                  yield* Queue.offer(queue, [{ away: error.message }]);
                 }
                 yield* Effect.sleep(retry);
                 retry = Math.min(retry * 2, WATCH_RETRY_MOST);
@@ -637,7 +641,7 @@ const make = Effect.gen(function* () {
               }),
             ),
           { bufferSize: WATCH_BUFFER, strategy: "suspend" },
-        );
+        ).pipe(Stream.flattenArray);
       }),
     );
 

@@ -101,6 +101,9 @@ const RESENDS_MOST = 2;
 const MEDIA_MOST = 500;
 const kept = new Map();
 const KEPT_THREADS_MOST = 8;
+/** How long after a thread reopens its first updates are what it missed, not something new. */
+const CATCH_UP_MS = 1000;
+let reopenedAt = 0;
 let sequence;
 const fallbackDismissed = new Set();
 const ACCESS_MODES = new Set(["approval-required", "auto-accept-edits", "auto", "full-access"]);
@@ -300,6 +303,7 @@ function subscribe(threadId) {
   resetThread(threadId);
   if (!threadId) return;
   const after = restoreThread(threadId);
+  reopenedAt = after == null ? 0 : Date.now();
   stream = call(
     "stream.subscribe",
     "threads.thread",
@@ -1822,9 +1826,12 @@ function receive(answer) {
       loaded = false;
       return;
     }
+    const caughtUp = Date.now() - reopenedAt < CATCH_UP_MS;
+    reopenedAt = 0;
+    if (caughtUp) timeline.reopen(active);
     let full = false;
     let deltas = null;
-    let sameStructure = true;
+    let sameStructure = !caughtUp;
     for (const { item, sequence: at } of frame.result) {
       if (frame.id !== stream) break;
       if (at != null) sequence = at;

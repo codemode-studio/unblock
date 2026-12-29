@@ -32,6 +32,7 @@ import {
 import { dedupeSnapshotBodies } from "@unblock/orchestration-shared/orchestrationV2DedupedBodies";
 import { Stream as UnblockStream } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import * as Stream from "effect/Stream";
@@ -51,11 +52,11 @@ const failed = (message: string) => () => new ThreadStreamFailed({ message });
 
 const sequenced = (
   item: OrchestrationV2ThreadStreamItem,
-): ReadonlyArray<UnblockStream.Sequenced<OrchestrationV2ThreadStreamItem>> => {
-  if (item.kind === "snapshot") return [{ sequence: item.snapshotSequence, item }];
+): Result.Result<UnblockStream.Sequenced<OrchestrationV2ThreadStreamItem>, void> => {
+  if (item.kind === "snapshot") return Result.succeed({ sequence: item.snapshotSequence, item });
   return "sequence" in item && typeof item.sequence === "number"
-    ? [{ sequence: item.sequence, item }]
-    : [];
+    ? Result.succeed({ sequence: item.sequence, item })
+    : Result.failVoid;
 };
 
 export const subscribe = (input: Input, after: number | undefined) =>
@@ -229,4 +230,4 @@ export const subscribe = (input: Input, after: number | undefined) =>
       if (plan.mode === "snapshot") return yield* snapshotThenLive;
       return initialThenLive(replay, highWater);
     }),
-  ).pipe(Stream.flatMap((item) => Stream.fromIterable(sequenced(item))));
+  ).pipe(Stream.filterMap(sequenced));

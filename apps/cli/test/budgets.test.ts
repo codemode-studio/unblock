@@ -498,6 +498,28 @@ describe("what the kernel sends stays within its budget", () => {
     },
   );
 
+  it("sends a reopened thread everything it missed in one frame", SLOW, async () => {
+    const { sequences, ended } = await run(
+      Effect.gen(function* () {
+        const threadId = yield* createIn("reopened", "Reopened");
+        const thread = yield* followThread(threadId);
+        const left = (yield* turnOn(thread, threadId)).received.at(-1);
+        const second = (yield* turnOn(thread, threadId)).received.at(-1);
+        const client = yield* KernelClient.KernelClient;
+        const missed = yield* client["stream.subscribe"](
+          {
+            id: "threads.thread",
+            input: { threadId, acceptBoundedSnapshot: true, acceptTextDeltas: true },
+            after: left?.sequence,
+          },
+          { streamBufferSize: 256 },
+        ).pipe(Stream.toPull, Effect.flatten, Effect.scoped);
+        return { sequences: missed.map(({ sequence }) => sequence), ended: second?.sequence };
+      }),
+    );
+    expect(sequences).toContain(ended);
+  });
+
   it(
     "sends a turn in a few items, and a streamed answer in far fewer items than deltas",
     SLOW,

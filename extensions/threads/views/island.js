@@ -157,7 +157,7 @@ function wayBack(top) {
  * The most urgent of `states`, which come most urgent first, as one pill over the composer. It opens
  * into its own details with the other states above them. A `request` is always on top and opens itself.
  */
-function island({ threadId, states, request, opened, queued = 0, list, maxW, room }) {
+function island({ threadId, states, request, opened, reopens = 0, queued = 0, list, maxW, room }) {
   const [top, ...rest] = [request, ...states]
     .filter(Boolean)
     .map((state) => ({ tone: "neutral", ...state }));
@@ -203,7 +203,7 @@ function island({ threadId, states, request, opened, queued = 0, list, maxW, roo
     );
   return shape(
     {
-      id: "island-" + threadId,
+      id: "island-" + threadId + "-" + reopens,
       corner: corner(),
       gap,
       line: pillH,

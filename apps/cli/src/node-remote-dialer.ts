@@ -17,6 +17,9 @@ const ALL_ADDRESSES = "30 seconds";
 
 type Failure = Effect.Error<ReturnType<typeof Remote.connect>>;
 
+/** Items of one stream held for its reader, so all a reopened thread missed stays together. */
+const STREAM_BUFFER = 256;
+
 const failed = (urls: ReadonlyArray<string>, error: Failure) => {
   const reason = (() => {
     switch (error._tag) {
@@ -124,7 +127,10 @@ export const layer = (key: KeyPair) =>
               Effect.catchCause(interruptedThere),
             ),
           subscribe: (subscription, caller) =>
-            client["stream.subscribe"]({ ...subscription, caller }).pipe(
+            client["stream.subscribe"](
+              { ...subscription, caller },
+              { streamBufferSize: STREAM_BUFFER },
+            ).pipe(
               Stream.catchTag("RpcClientError", () => Stream.fail(lost())),
               Stream.catchTag("CredentialInvalid", () => Stream.fail(new DialLost({ url }))),
               Stream.catchCause((cause) => Stream.fromEffect(interruptedThere(cause))),

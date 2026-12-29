@@ -294,6 +294,7 @@ function stateOf(threadId) {
       composerVersion: 0,
       replyTo: null,
       islandOpened: new Set(),
+      reopens: 0,
       ran: null,
       done: null,
       replyFocus: 0,
@@ -4366,6 +4367,7 @@ function aboveComposer(threadId, actions, failure, { list = null, request = null
       states: states.filter(Boolean),
       request,
       opened: state.islandOpened,
+      reopens: state.reopens,
       queued: queue.count,
       list,
       maxW,
@@ -4781,6 +4783,10 @@ module.exports = {
   },
   column,
   appendText,
+  /** Draws what `threadId` missed while closed in place, as opening it does. */
+  reopen(threadId) {
+    stateOf(threadId).reopens++;
+  },
   render(view, { thread, cwd }, providers, actions) {
     const threadId = thread.threadId;
     const find = actions?.find;

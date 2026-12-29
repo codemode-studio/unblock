@@ -5009,6 +5009,66 @@ fn returning_to_a_thread_shows_it_at_once_and_resumes_after_its_last_event() {
 }
 
 #[test]
+fn a_reopened_thread_lands_on_its_latest_state_at_once() {
+    let start = "2026-01-01T00:00:00.000Z";
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    other_thread(&mut rt);
+    let reply = |id: &str, text: String| json!({"id":id,"type":"assistant_message","runId":id,"text":text});
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{
+            "runs":[{"id":"run","ordinal":1,"status":"completed","startedAt":start,"completedAt":start}],
+            "visibleTurnItems":[{"item":reply("run", "What it said before. ".repeat(400))}]
+        }}),
+    );
+    rt.click("other");
+    rt.frame(0.5);
+    rx.try_iter().for_each(drop);
+    rt.click("t");
+    rt.frame(0.01);
+    let resumed = rx
+        .try_iter()
+        .find(|frame| frame["params"]["id"] == "threads.thread")
+        .unwrap();
+    let missed = json!([
+        {"sequence":2,"item":{"kind":"event","event":{"type":"run.created",
+            "payload":{"id":"next","ordinal":2,"status":"running","startedAt":start}}}},
+        {"sequence":3,"item":{"kind":"event","event":{"type":"turn-item.updated",
+            "payload":reply("next", "What you missed. ".repeat(100))}}},
+        {"sequence":4,"item":{"kind":"event","event":{"type":"turn-item.updated","payload":{
+            "id":"ap","runId":"next","type":"approval_request","status":"waiting","requestId":"req",
+            "requestKind":"command","prompt":"Run `touch a.txt`?"}}}}
+    ]);
+    rt.update(|s, tx| {
+        s.thread_frame(Data::from_json(
+            &json!({"id":resumed["id"],"chunk":true,"result":missed}),
+        ))
+        .unwrap();
+        tx.animated();
+    });
+    let mut drawn = Vec::new();
+    for _ in 0..30 {
+        rt.frame(1. / 60.);
+        let missed = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.text.as_ref().is_some_and(|text| text.contains("What you missed")))
+            .expect("the reply it missed");
+        drawn.push((
+            rect(&rt, "island"),
+            element(&rt, "island-body").opacity,
+            missed.rect[1],
+        ));
+    }
+    assert!(
+        drawn[2..].iter().all(|frame| *frame == drawn[29]),
+        "{drawn:?}"
+    );
+}
+
+#[test]
 fn a_thread_started_as_the_connection_drops_is_asked_for_again_by_the_same_request() {
     let (mut rt, rx) = live_draft();
     rt.click("composer-new");

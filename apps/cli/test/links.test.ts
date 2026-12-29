@@ -1631,6 +1631,24 @@ describe("a machine that stops and comes back", () => {
             { threadId: thread.threadId },
           );
           yield* call("bot-box", "threads.visit", { threadId: thread.threadId });
+          const reopen = (after?: number) =>
+            client["stream.subscribe"](
+              {
+                id: "machines.watch",
+                input: {
+                  machine: "bot-box",
+                  stream: "threads.thread",
+                  input: { threadId: thread.threadId },
+                },
+                ...(after === undefined ? {} : { after }),
+              },
+              { streamBufferSize: 256 },
+            ).pipe(Stream.toPull, Effect.flatten, Effect.scoped);
+          const [left] = yield* reopen();
+          const renames = Array.from({ length: 20 }, (_, n) => `Followed ${n + 1}`);
+          for (const title of renames)
+            yield* call("bot-box", "threads.rename", { threadId: thread.threadId, title });
+          const missed = JSON.stringify(yield* reopen(left.sequence));
           const terminal = yield* why(
             call("bot-box", "terminal.list", { threadId: thread.threadId }),
           );
@@ -1650,6 +1668,7 @@ describe("a machine that stops and comes back", () => {
           return {
             connections,
             typed,
+            caughtUpAtOnce: renames.every((title) => missed.includes(`"${title}"`)),
             read: read.projection.thread.title,
             terminal,
             awayAgain,
@@ -1662,6 +1681,7 @@ describe("a machine that stops and comes back", () => {
       expect(followed).toEqual({
         connections: 1,
         typed: "Typed here",
+        caughtUpAtOnce: true,
         read: "Followed",
         terminal:
           "machines.call failed: bot-box refused terminal.list: terminal.list is not available to agents.",
