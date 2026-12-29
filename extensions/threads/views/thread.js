@@ -3787,14 +3787,17 @@ function startThread(project, title, selection, { group = null, worktree = true,
 }
 
 function draftProject(
-  { project: asked, group, projects, draftVersion, draftDetached },
+  { project: asked, group, projects, draftVersion, draftDetached, chosen },
   live = false,
 ) {
   const from = live ? draftVersion : asked.id + "/" + (group?.id ?? "");
   if (drafting.from !== from) {
     drafting.from = from;
     drafting.projectId = asked.id;
-    if (live) drafting.worktree = undefined;
+    if (live) {
+      drafting.worktree = chosen?.worktree;
+      drafting.machine = chosen?.machine;
+    }
     drafting.group = draftDetached ? null : group;
     drafting.open = null;
   } else if (drafting.group) drafting.group = group;
@@ -3962,6 +3965,7 @@ function draft(view, input, providers, actions) {
                 marked: worktree,
                 onPress: choose(() => {
                   drafting.worktree = true;
+                  actions?.place({ worktree: true });
                 }),
               }),
               menuItem({
@@ -3971,6 +3975,7 @@ function draft(view, input, providers, actions) {
                 marked: !worktree,
                 onPress: choose(() => {
                   drafting.worktree = false;
+                  actions?.place({ worktree: false });
                 }),
               }),
             ])
@@ -4000,6 +4005,7 @@ function draft(view, input, providers, actions) {
               ? machineMenu(places, placing, machine, carriesFiles, (name) =>
                   choose(() => {
                     drafting.machine = name;
+                    actions?.place({ machine: name });
                   }),
                 )
               : null;

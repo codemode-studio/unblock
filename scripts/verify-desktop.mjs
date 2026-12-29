@@ -236,6 +236,10 @@ function inspector(call) {
   return { wait, gone, tap, type, input, send, capture, decide };
 }
 
+function draftRows(elements) {
+  return elements.filter((e) => e.role === "button" && e.key?.startsWith("draft:"));
+}
+
 function primary(elements, label) {
   const actions = elements.filter((e) => e.key === "send" || e.key === "interrupt");
   assert.deepEqual(
@@ -894,6 +898,42 @@ await verify(async (socket) => {
         !recoveredDraft.some((e) => e.key === "thread-options" || e.key === "draft-workspace"),
       );
       passed("Deleting the selected thread from the CLI preserved the unsent draft in No project");
+
+      const lengthy =
+        "Rework the upload queue so a dropped connection resumes from the last finished part\nand keeps the order people picked.";
+      await tap("new-thread");
+      await tap("palette-new-thread-" + empty.id);
+      await wait({ key: "composer-new" });
+      await type("new", lengthy);
+      await tap(loose.threadId);
+      await wait({ key: "composer-" + loose.threadId, text: "24 labels." });
+      const drafted = draftRows(await capture("drafts"));
+      assert.deepEqual(
+        drafted.map((e) => e.label),
+        [lengthy.replace("\n", " "), unsent],
+      );
+      const [newest, older] = drafted.map((e) => e.key);
+      await input({ type: "move", key: newest });
+      await wait({ key: "discard-" + newest, text: "Discard draft" });
+      await capture("drafts-hover");
+      await tap("discard-" + newest);
+      await wait({ key: "draft-undo" });
+      assert.deepEqual(
+        draftRows(await capture("draft-discarded")).map((e) => e.key),
+        [older],
+      );
+      await tap("draft-undo");
+      await wait({ key: newest });
+      await run("settings.set", { id: "threads.sidebarGrouping", value: "by-project" });
+      await wait({ key: "add-project" });
+      assert.equal(draftRows(await capture("drafts-by-project")).length, 2);
+      await run("settings.reset", { id: "threads.sidebarGrouping" });
+      await tap(newest);
+      await wait({ key: "composer-new", text: lengthy });
+      await capture("draft-opened");
+      await tap(older);
+      await wait({ key: "composer-new", text: unsent });
+      passed("Unsent drafts stayed in the sidebar, opened again and came back after Discard draft");
 
       const added = join(home, "spaces", "default", "extensions", "cost-on-rows");
       mkdirSync(join(added, "src"), { recursive: true });

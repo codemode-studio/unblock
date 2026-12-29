@@ -772,6 +772,7 @@ function recoveryToast({
   dismissKey,
   dismissTitle = "Dismiss",
   width = 356,
+  role = "alert",
 }) {
   if (!title && !message) return null;
   const controlNode =
@@ -788,7 +789,7 @@ function recoveryToast({
   return ui.row(
     {
       key,
-      role: "alert",
+      role,
       label: accessible,
       align: "start",
       w: width,
@@ -2638,6 +2639,7 @@ module.exports = {
   pickFile: ui.pickFile,
   pickFolder: ui.pickFolder,
   openFolder: ui.openFolder,
+  discardDraft: ui.discardDraft,
   openMedia: ui.openMedia,
   openMediaButton,
   mediaKind,

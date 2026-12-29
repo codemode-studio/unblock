@@ -308,6 +308,8 @@ pub struct Window {
     focused_row: Option<String>,
     pub(crate) primary: bool,
     pub(crate) text_fields: std::collections::HashMap<String, rune::TextEdit>,
+    /// The composer cleared last by Discard draft, for Undo.
+    discarded: Option<(String, rune::TextEdit)>,
     patched: std::cell::Cell<(u64, f64)>,
     side: SideView,
     lightbox: Option<LightboxImage>,
@@ -1083,6 +1085,7 @@ impl Window {
             focused_row: None,
             primary: false,
             text_fields: Default::default(),
+            discarded: None,
             patched: Default::default(),
             side: SideView::default(),
             lightbox: None,
@@ -1342,6 +1345,7 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
         .with("settings.js", app_view!("shell/settings.js"))
         .with("palette.js", app_view!("shell/palette.js"))
         .with("updates.js", app_view!("shell/updates.js"))
+        .with("drafts.js", app_view!("shell/drafts.js"))
         .with("workspace-pages.js", app_view!("shell/workspace-pages.js"))
         .from_checkout(checkout.clone()),
         theme,
@@ -1423,6 +1427,60 @@ impl Window {
         kernel.dispatch_drawn.set(drawn);
     }
 
+    /// Lists what the composer `id` holds for the sidebar, and says whether that changed.
+    fn list_draft(&self, id: &str) -> bool {
+        const PREVIEW: usize = 200;
+        let Some(draft) = id.strip_prefix("composer-") else {
+            return false;
+        };
+        let preview = self.text_fields.get(id).and_then(|edit| {
+            let start: String = edit.text.trim_start().chars().take(PREVIEW).collect();
+            let words: Vec<_> = start.split_whitespace().collect();
+            (!words.is_empty()).then(|| words.join(" "))
+        });
+        let mut drafts = self.shell.drafts.borrow_mut();
+        if drafts.get(draft) == preview.as_ref() {
+            return false;
+        }
+        match preview {
+            Some(preview) => drafts.insert(draft.to_owned(), preview),
+            None => drafts.remove(draft),
+        };
+        true
+    }
+
+    /// Lists what changed in the composers without being typed: a restored, moved or sent message.
+    fn list_drafts(&self) {
+        let listed: Vec<_> = self.shell.drafts.borrow().keys().cloned().collect();
+        let gone = listed.iter().map(|id| format!("composer-{id}"));
+        let ids: Vec<_> = gone.chain(self.text_fields.keys().cloned()).collect();
+        let changed = ids.iter().filter(|id| self.list_draft(id)).count();
+        if changed > 0 {
+            self.shell.motion.invalidate();
+        }
+    }
+
+    pub(crate) fn discard_draft(&mut self, id: &str) {
+        let field = format!("composer-{id}");
+        self.discarded = self.text_fields.remove(&field).map(|edit| (field, edit));
+        if let Err(error) = self
+            .rows
+            .script
+            .call("discardDraft", [Data::String(id.to_owned())])
+        {
+            eprintln!("discard draft: {}", error.message);
+        }
+    }
+
+    pub(crate) fn undo_discard(&mut self) {
+        if let Some((field, edit)) = self.discarded.take() {
+            self.text_fields.insert(field, edit);
+        }
+        if let Err(error) = self.rows.script.call("undoDiscard", []) {
+            eprintln!("undo discard: {}", error.message);
+        }
+    }
+
     /// Sends the calls the views made, even those that drew nothing since the last ones.
     pub(crate) fn dispatch_all(&self) {
         if let Some(kernel) = &self.kernel {
@@ -1432,6 +1490,7 @@ impl Window {
     }
 
     pub(crate) fn draft_changed(&self, id: &str) {
+        self.list_draft(id);
         if let Some(session) = &self.session
             && id.starts_with("composer-")
             && let Some(edit) = self.text_fields.get(id)
@@ -1503,7 +1562,7 @@ impl Window {
         session: crate::persistent::Session,
     ) -> Result<(), rune_psychoscript::ScriptError> {
         let saved = self.navigation(&session);
-        self.restore_space(&saved, &session.saved.borrow(), true)?;
+        self.restore_space(&saved, &session.saved.borrow())?;
         self.session = Some(session);
         Ok(())
     }
@@ -1512,7 +1571,6 @@ impl Window {
         &mut self,
         navigation: &Data,
         drafts: &crate::persistent::Drafts,
-        scoped: bool,
     ) -> Result<(), rune_psychoscript::ScriptError> {
         for (id, text) in &drafts.text {
             if id.starts_with("composer-") && id.len() <= 1024 && !text.is_empty() {
@@ -1521,15 +1579,12 @@ impl Window {
                     .or_insert_with(|| crate::citation::edit_of(text));
             }
         }
-        self.restore_drafts(Data::from_json(&drafts.pending), scoped)?;
+        self.restore_drafts(Data::from_json(&drafts.pending))?;
+        self.list_drafts();
         self.shell.script.call("restore", [navigation.clone()])
     }
 
-    fn restore_drafts(
-        &mut self,
-        pending: Data,
-        scoped: bool,
-    ) -> Result<(), rune_psychoscript::ScriptError> {
+    fn restore_drafts(&mut self, pending: Data) -> Result<(), rune_psychoscript::ScriptError> {
         let of_side = Data::Map(
             [("sends", "sideSends"), ("files", "sideFiles")]
                 .map(|(list, saved)| (list.to_owned(), pending.get(saved).clone()))
@@ -1542,9 +1597,7 @@ impl Window {
                 Drafts::Thread => &self.rows,
                 Drafts::Side => self.side_view(),
             };
-            let restored = view
-                .script
-                .query("restoreDrafts", [pending, Data::Bool(scoped)])?;
+            let restored = view.script.query("restoreDrafts", [pending])?;
             if let Data::List(restore) = restored {
                 for result in restore {
                     self.update_composer(from, result)?;
@@ -1629,7 +1682,7 @@ impl Window {
         }?;
         if let (Loaded::Rows, Some(session)) = (loaded, &self.session) {
             let pending = Data::from_json(&session.saved.borrow().pending);
-            self.restore_drafts(pending, true)?;
+            self.restore_drafts(pending)?;
         }
         self.view(loaded)
             .script
@@ -1818,24 +1871,14 @@ impl Window {
         result: Data,
     ) -> Result<(), rune_psychoscript::ScriptError> {
         if let Some(id) = result.get("deletedThread").as_str() {
-            if let Data::String(id) = self
+            if let Data::String(draft) = self
                 .shell
                 .script
                 .query("deleted", [Data::String(id.to_owned())])?
                 && let Some(reply) = self.text_fields.remove(&format!("composer-{id}"))
                 && !reply.text.is_empty()
             {
-                let draft = self
-                    .text_fields
-                    .entry("composer-new".to_owned())
-                    .or_default();
-                if draft.text.is_empty() {
-                    *draft = reply;
-                } else {
-                    let [first, then] = [&*draft, &reply].map(crate::citation::message);
-                    let both = format!("{first}\n\n{then}");
-                    crate::citation::fill(draft, &both);
-                }
+                self.text_fields.insert(format!("composer-{draft}"), reply);
             }
         } else if let Some(thread_id) = result.get("createdThread").as_str() {
             let source = result.get("source").as_str().unwrap_or("new");
@@ -1909,7 +1952,7 @@ impl Window {
         if let Some(socket) = next.kernel.as_ref().unwrap().direct_socket() {
             let restore = match self.inactive_spaces.get(socket) {
                 Some(SpaceSnapshot::InMemory { navigation, drafts }) => {
-                    next.restore_space(navigation, drafts, false)
+                    next.restore_space(navigation, drafts)
                 }
                 Some(SpaceSnapshot::File(path)) => {
                     next.restore_session(crate::persistent::Session::open(path))
@@ -2330,6 +2373,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
             .script
             .call("windowFocused", [Data::Bool(focused)]);
     }
+    state.list_drafts();
     state.patch_sidebar();
     let mut rebuilt = false;
     let menu_rev = state.telemetry.borrow().menu_rev;
@@ -2789,6 +2833,7 @@ mod tests {
     mod conversation;
     mod design;
     mod dock;
+    mod drafts;
     mod events;
     mod linked;
     mod motion_audit;
@@ -4734,15 +4779,9 @@ mod tests {
             Data::from_json(&json!({"id":separate["id"],"error":{"message":"Send refused"}})),
         );
         assert!(rt.find("send-warning").is_some() && shows(&rt, "Separate draft"));
-        new_thread_in(&mut rt, "p");
+        let draft = drafts::row_key(&rt, "1 attachment");
+        drafts::press_key(&mut rt, &rx, &draft);
         assert!(rt.find("send-warning").is_none());
-        for list in rx.try_iter().filter(|v| v["params"]["id"] == "projects.list") {
-            reply(
-                &mut rt,
-                &list,
-                json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}]}),
-            );
-        }
         assert!(rt.find("attachment-0").is_some());
         assert!(element(&rt, "send").focusable);
         rt.click("composer-new");
@@ -5430,7 +5469,7 @@ mod tests {
             assert_eq!(sub["params"]["after"].is_number(), saved);
             assert_eq!(rt.find("send").is_some(), saved);
             assert_eq!(shows(&rt, "   Saved draft"), saved);
-            assert!(!shows(&rt, "New draft"));
+            assert!(rt.find("composer-new").is_none());
             rt.click("composer-other");
             if !saved {
                 assert!(!element(&rt, "send-disabled").focusable);
@@ -5458,8 +5497,10 @@ mod tests {
                 rt.frame(0.016);
                 assert!(element(&rt, "send").focusable);
             }
-            new_thread_in(&mut rt, "p");
-            assert!(shows(&rt, "New draft"));
+            let draft = drafts::row_key(&rt, "New draft");
+            rt.click(draft.as_str());
+            rt.frame(0.3);
+            assert_eq!(drafts::composer(&rt), "New draft");
         }
     }
 
@@ -6175,6 +6216,8 @@ mod tests {
             list,
             json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}]}),
         );
+        rt.click("composer-new");
+        rt.paste("Outside the group");
         tap(&mut rt, "send");
         let plain = rx.try_recv().unwrap();
         assert_eq!(plain["params"]["id"], "threads.create");

@@ -14,7 +14,7 @@ const {
 
 module.exports = function render(
   view,
-  { thread, project, selected, live, age, byProject, driver, actionsOpen },
+  { thread, project, selected, live, age, unsent, byProject, driver, actionsOpen },
 ) {
   const trailing = thread.needsYou
     ? trail(
@@ -72,6 +72,15 @@ module.exports = function render(
         ? hideOnHover([
             tooltip({ text: thread.machineLabel ?? thread.machine, side: "right" }, [
               icon("machines", "icon-weak", 13),
+            ]),
+          ])
+        : null,
+      unsent && !actionsOpen
+        ? hideOnHover([
+            tooltip({ text: "Unsent draft", side: "right" }, [
+              row({ key: "unsent-" + thread.threadId, shrink: false }, [
+                icon("compose", "status-warning", 13),
+              ]),
             ]),
           ])
         : null,

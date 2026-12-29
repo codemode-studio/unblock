@@ -8,6 +8,7 @@ const {
   keymap,
   recoveryToasts,
   openFolder,
+  discardDraft: withDiscard,
   motion,
   noProject,
   pageHeader,
@@ -22,6 +23,7 @@ const developer = require("./developer");
 const pages = require("./workspace-pages");
 const sidebar = require("./sidebar");
 const panels = require("./panel");
+const drafts = require("./drafts");
 
 const lostGroupEdit = "Connection lost. Check the group before trying again.";
 const lostProjectEdit = "Connection lost. Check the project before trying again.";
@@ -54,6 +56,55 @@ function draftProject() {
 let draftMember;
 let draftDetached = false;
 let draftVersion = 0;
+
+/** Keeps the open draft's project and group with it. */
+function placeDraft() {
+  if (selection !== "new") return;
+  drafts.place({
+    projectId: restoringProject ?? draftProject()?.id ?? null,
+    groupId: draftMember?.group?.id ?? null,
+    detached: draftDetached,
+  });
+}
+
+function startDraft(project, member) {
+  placeDraft();
+  const kept = selection === "new" ? draftProject() : undefined;
+  draftTarget = member ? snapshot.projectById.get(member.projectId) : (project ?? kept);
+  restoringProject = null;
+  draftMember = member;
+  draftDetached = false;
+  selection = "new";
+  drafts.start({
+    projectId: draftProject()?.id ?? null,
+    groupId: member?.group?.id ?? null,
+    detached: false,
+  });
+  draftVersion++;
+}
+
+function openDraft(id) {
+  placeDraft();
+  const { projectId, groupId, detached } = drafts.get(id);
+  restoringProject = projects ? null : projectId;
+  draftTarget = projects?.get(projectId) ?? noProject;
+  draftMember = groupId
+    ? data.rows.find(
+        (item) =>
+          item.group?.id === groupId && (item.noProject ? null : item.projectId) === projectId,
+      )
+    : undefined;
+  draftDetached = detached;
+  selection = "new";
+  drafts.show(id);
+  draftVersion++;
+}
+
+function discardDraft(id) {
+  const isOpen = selection === "new" && drafts.current() === id;
+  drafts.discard(id);
+  if (isOpen) startDraft();
+}
 const deleteErrors = new Map();
 const deleting = new Set();
 const linkedSurfaces = new Map();
@@ -139,8 +190,7 @@ function initialWorkspace() {
   const empty =
     !selection && !projects.size && !data.rows.length && !data.olderSettled.some((o) => o.count);
   if (pages.initialWorkspace(empty)) {
-    selection = "new";
-    draftVersion++;
+    startDraft();
   }
 }
 
@@ -763,28 +813,31 @@ function disconnect() {
 
 function select(id, project, member) {
   pages.showThread();
-  if (windowFocused && id && id !== "new") {
+  if (windowFocused && id && id !== "new" && !id.startsWith("draft:")) {
     notificationQueue.push({ kind: "dismissGroup", threadId: id });
   }
   selectThread(id, project, member);
 }
 
 function selectThread(id, project, member) {
-  restoringProject = null;
-  if (id === "new") {
-    if (selection !== id || project || member || draftMember) {
-      draftMember = member;
-      draftDetached = false;
-      draftTarget = member ? snapshot.projectById.get(member.projectId) : project;
-      draftVersion++;
-    }
-    refreshProjects();
-  }
-  if (selection !== id) {
+  const draft = id.startsWith("draft:") ? id.slice(6) : null;
+  const next = draft ? "new" : id;
+  if (selection !== next) {
     offPage = null;
     existenceCheck = null;
   }
-  selection = id;
+  if (draft) {
+    if (selection !== "new" || drafts.current() !== draft) openDraft(draft);
+  } else if (id === "new") {
+    if (selection !== id || project || member || draftMember || !drafts.isEmpty(drafts.current()))
+      startDraft(project, member);
+  } else {
+    placeDraft();
+    drafts.leave();
+    restoringProject = null;
+    selection = id;
+  }
+  if (next === "new") refreshProjects();
 }
 
 function sameValue(a, b) {
@@ -844,6 +897,24 @@ function toasts(draft, chrome, panel) {
       dismiss: () => {
         groupingError = null;
       },
+    });
+  }
+  const dropped = drafts.discarded();
+  if (dropped) {
+    items.push({
+      key: "draft-discarded",
+      title: "Draft discarded",
+      role: "status",
+      action: withDiscard({ id: dropped.id, undo: true }, [
+        button({
+          key: "draft-undo",
+          title: "Undo",
+          compact: true,
+          tooltip: false,
+          onPress: drafts.undo,
+        }),
+      ]),
+      dismiss: drafts.forget,
     });
   }
   let deleteIndex = 0;
@@ -922,10 +993,12 @@ module.exports = {
   },
   restore(saved) {
     restoring = saved ?? {};
+    drafts.restore(saved?.drafts);
     panels.restore(saved);
   },
   session() {
     if (!connected || (!selection && !pages.inline())) return null;
+    placeDraft();
     const project =
       selection === "new" ? (restoringProject ?? draftProject()?.id ?? null) : undefined;
     const group = selection === "new" ? draftMember?.group?.id : undefined;
@@ -935,6 +1008,8 @@ module.exports = {
       project,
       group,
       draftDetached: (group && draftDetached) || undefined,
+      draft: selection === "new" ? drafts.current() : undefined,
+      drafts: drafts.snapshot(),
       ...panels.session(),
       ...pages.session(),
     });
@@ -952,7 +1027,7 @@ module.exports = {
     }
     if (selection !== id) return;
     selectThread("new", noProject);
-    return id;
+    return drafts.current();
   },
   subscribe,
   drain: () =>
@@ -964,6 +1039,7 @@ module.exports = {
   receive,
   patch(patches) {
     for (const [id, patch] of Object.entries(patches)) {
+      if (patch.held !== undefined) drafts.hold(id, patch.held);
       if (patch.sideChat && !panels.sideChatStarted(id, patch.sideChat))
         closeSideChat(id, patch.sideChat.chat);
       const host = patch.openPanel && panels.hostOf(id);
@@ -1139,20 +1215,15 @@ module.exports = {
         selection || pages.inline() ? { canStartSpaces: restoring.canStartSpaces } : restoring;
       restoring = null;
       if (typeof saved.selection === "string" && saved.selection) {
-        selection = saved.selection;
-        if (typeof saved.machine === "string") placed.set(selection, saved.machine);
-        if (selection === "new") {
-          draftVersion++;
-          draftTarget = noProject;
-          if (typeof saved.project === "string") restoringProject = saved.project;
-          draftDetached = saved.draftDetached === true;
-          if (typeof saved.group === "string")
-            draftMember = data.rows.find(
-              (item) =>
-                item.group?.id === saved.group &&
-                (item.noProject ? null : item.projectId) === saved.project,
-            );
-        }
+        if (typeof saved.machine === "string") placed.set(saved.selection, saved.machine);
+        if (saved.selection === "new") {
+          const projectId = saved.project ?? null;
+          const groupId = saved.group ?? null;
+          const left = drafts.get(saved.draft) ? saved.draft : drafts.left(projectId, groupId);
+          openDraft(
+            left ?? drafts.start({ projectId, groupId, detached: saved.draftDetached === true }),
+          );
+        } else selection = saved.selection;
       }
       pages.restore(saved);
     }
@@ -1195,6 +1266,7 @@ module.exports = {
       ? {
           draftVersion,
           draftDetached,
+          draftId: drafts.current(),
           draftProjectId: restoringProject ?? draftProject()?.id ?? noProject.id,
           defaultModel: preferences["threads.defaultModel"],
           fallbackModel: preferences["threads.fallbackModel"],
@@ -1247,6 +1319,14 @@ module.exports = {
       defaultModel: project?.defaultModelSelection ?? preferences["threads.defaultModel"],
       fallbackModel: preferences["threads.fallbackModel"],
     };
+    snapshot.drafts = drafts.list().map(({ id, projectId, title }) => ({
+      key: "draft:" + id,
+      id,
+      title,
+      project: projects?.get(projectId) ?? snapshot.projectById.get(projectId) ?? noProject,
+    }));
+    snapshot.unsent = drafts.unsent(snapshot.threads, selection);
+    const selectedRow = inline ? null : draft ? "draft:" + drafts.current() : selection;
     pages.beginViews();
     panels.contribute(pages.viewPanels());
     if (!pages.enabled("browser")) panels.closeTabs((tab) => tab.kind === "browser");
@@ -1276,6 +1356,7 @@ module.exports = {
     snapshot.activePanel = panel.active;
     snapshot.spaces = pages.spaceManager.switcher();
     snapshot.live = {
+      discardDraft,
       testKernel: chrome.testKernel,
       projects,
       projectsReady,
@@ -1383,7 +1464,7 @@ module.exports = {
             snapshot,
             panel.sidebar,
             layout,
-            inline ? null : selection,
+            selectedRow,
             select,
             chrome.height - 16,
             view.reducedMotion,
@@ -1484,7 +1565,7 @@ module.exports = {
           ],
       pages.overlay(chrome),
       pages.dialog({ ...chrome, memo: view.Memo }),
-      sidebar.navigation(snapshot, inline ? null : selection, select),
+      sidebar.navigation(snapshot, selectedRow, select),
       picker.render(chrome, (answer) => addProject(answer, source), pages.syncOffers()),
       toasts(draft, chrome, panel),
     );

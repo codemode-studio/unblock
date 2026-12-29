@@ -26,6 +26,7 @@ const {
   badge,
   disclosure,
   disclosureTitle,
+  discardDraft,
   hideOnHover,
   afterFrame,
   lead,
@@ -1076,19 +1077,26 @@ function botVersion(bot) {
   return JSON.stringify([bot.id, bot.name, bot.avatar, bot.state]);
 }
 
-function versionOf(entry) {
+function versionOf(entry, unsent) {
+  if (entry.draft) return JSON.stringify([entry.draft.title, entry.draft.project]);
+  if (entry.thread && !entry.children) return unsent?.has(entry.key) ? "u" : "0";
   if (entry.spacer) return String(entry.spacer);
-  if (entry.section) return (entry.open ? "1" : "0") + ":" + entry.gap;
+  if (entry.section) return [entry.open ? "1" : "0", entry.gap, entry.count].join(":");
   if (entry.botsBlock) return (entry.open ? "1" : "0") + ":" + entry.bots.map(botVersion).join(",");
   if (!entry.children) return "0";
   return (
     (entry.open ? "1" : "0") +
     ":" +
-    entry.children.map((child) => (child.children ? (child.open ? "1" : "0") : ".")).join("")
+    entry.children
+      .flatMap((child) => [
+        child.children ? (child.open ? "1" : "0") : ".",
+        ...[child, ...(child.children ?? [])].map(({ key }) => (unsent?.has(key) ? "u" : "")),
+      ])
+      .join("")
   );
 }
 
-function buildList(snapshot, layout, height, shelved, liveBots = null) {
+function buildList(snapshot, layout, height, shelved, liveBots = null, selection = null) {
   const entries = [];
 
   let gap = sidebarLayout.gap.status;
@@ -1148,6 +1156,19 @@ function buildList(snapshot, layout, height, shelved, liveBots = null) {
       pb: 0,
     });
   }
+  const { drafts } = snapshot;
+  if (drafts?.length) {
+    const open = shelfOpen("drafts");
+    push({
+      key: "drafts",
+      section: true,
+      open,
+      count: drafts.length,
+      gap: entries.length ? 12 : 0,
+    });
+    for (const draft of drafts)
+      if (open || draft.key === selection) push({ key: draft.key, draft });
+  }
   shelf("pinned", entries.length ? 12 : 0);
   if (layout === "by-project") {
     push({ key: "projects", section: true, gap: entries.length ? 12 : 0 });
@@ -1195,7 +1216,7 @@ function buildList(snapshot, layout, height, shelved, liveBots = null) {
       firstShelf = false;
     }
     total += heightOf(entry);
-    base.push(versionOf(entry));
+    base.push(versionOf(entry, snapshot.unsent));
     if (entry.spacer) return;
     keyIndex.set(entry.key, i);
     if (entry.key === "projects") {
@@ -1204,7 +1225,7 @@ function buildList(snapshot, layout, height, shelved, liveBots = null) {
       return;
     }
     focusOrder.push({ id: entry.liveBots ? "Bots" : entry.key, target: entry.rowKey });
-    if (entry.thread) positions.set(entry.key, i);
+    if (entry.thread || entry.draft) positions.set(entry.key, i);
     for (const bot of entry.bots ?? []) {
       positions.set(bot.id, i);
       focusOrder.push({ id: bot.id, target: bot.id });
@@ -1317,9 +1338,10 @@ const navigationPages = ["Inbox", "Automations"];
 const threadJumps = Array.from({ length: 9 }, (_, index) => "thread.jump." + (index + 1));
 
 function navigation(snapshot, selection, select) {
+  const drafts = new Set(snapshot.drafts?.map(({ key }) => key));
   const threads = (snapshot.list?.focusOrder ?? [])
     .map((entry) => entry.id)
-    .filter((id) => snapshot.threads.has(id));
+    .filter((id) => drafts.has(id) || snapshot.threads.has(id));
   const open = (id) => id && select(id);
   const step = (by) =>
     threads.includes(selection) && open(threads[threads.indexOf(selection) + by]);
@@ -1442,13 +1464,19 @@ function render(
   lastLayout = layout;
   const previousCount = model?.entries.length;
   const shelved = threadInClosedShelf(snapshot, layout, selection);
+  const unsentKey = JSON.stringify([
+    snapshot.drafts,
+    shelfOpen("drafts") || selection,
+    [...(snapshot.unsent ?? [])],
+  ]);
   if (
     !model ||
     model.generation !== generation ||
     model.layout !== layout ||
     model.height !== height ||
     model.shelved !== shelved ||
-    model.liveBotsKey !== liveBotsKey
+    model.liveBotsKey !== liveBotsKey ||
+    model.unsentKey !== unsentKey
   ) {
     model = snapshot.list = buildList(
       snapshot,
@@ -1456,8 +1484,10 @@ function render(
       height,
       shelved,
       liveBotsEnabled ? botRows : null,
+      selection,
     );
     model.shelved = shelved;
+    model.unsentKey = unsentKey;
     model.liveBotsKey = liveBotsKey;
   }
   const editing = renamingGroup ?? groupMenu;
@@ -1568,6 +1598,41 @@ function render(
         options,
       );
     }
+    if (entry.draft) {
+      const { id, title, project: place } = entry.draft;
+      const selected = selection === key;
+      return item(
+        key,
+        title,
+        selected,
+        () => select(key),
+        [
+          lead(tooltip({ text: place.title, side: "right" }, [tile(place, sidebarLayout.lead)])),
+          label(title, "body", {
+            grow: 1,
+            truncate: true,
+            color: selected ? "text-strong" : "text-weak",
+            hoverGroupColor: "text-strong",
+          }),
+          hoverActions(
+            [icon("compose", "status-warning", 13)],
+            () => [
+              discardDraft({ id }, [
+                iconButton({
+                  key: "discard-" + key,
+                  title: "Discard draft",
+                  symbol: "close",
+                  size: 22,
+                  onPress: () => live.discardDraft(id),
+                }),
+              ]),
+            ],
+            false,
+          ),
+        ],
+        { ...options, hoverTransition: 0 },
+      );
+    }
     if (thread) {
       const selected = selection === key;
       const projectInfo = projects.get(thread.projectId) ?? { title: "Project" };
@@ -1621,6 +1686,7 @@ function render(
         selected,
         live: !!live,
         age: ageOf(thread, snapshot.now),
+        unsent: !!snapshot.unsent?.has(key),
         byProject,
         actionsOpen: showActions,
       };

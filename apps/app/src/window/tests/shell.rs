@@ -557,19 +557,21 @@ fn live_deleted_thread_moves_unsent_text_to_no_project_only_after_confirmation()
 #[test]
 fn live_deleted_thread_event_preserves_both_drafts_before_sidebar_update() {
     let (mut rt, rx) = live_runtime();
-    let stream = connect(&mut rt, &rx);
-    rt.update(|s, _| {
-        s.text_fields
-            .entry("composer-new".into())
-            .or_default()
-            .replace_text("Earlier draft")
-    });
+    connect(&mut rt, &rx);
+    drafts::write_draft(&mut rt, &rx, "Earlier draft");
+    rt.click("t");
+    rt.frame(0.3);
+    let opened = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "threads.thread")
+        .unwrap();
+    let stream = opened["id"].as_str().unwrap();
     rt.click("composer-t");
     rt.paste("Unsent reply");
     rt.frame(0.1);
     deliver(
         &mut rt,
-        &stream,
+        stream,
         json!({"kind":"event","event":{"type":"thread.deleted","payload":{"id":"t","deletedAt":"2026-12-15T11:30:00Z"}}}),
     );
     assert!(
@@ -581,12 +583,8 @@ fn live_deleted_thread_event_preserves_both_drafts_before_sidebar_update() {
         Some("No project")
     );
     sidebar_change(&mut rt, json!({"kind":"row.removed","threadId":"t"}));
-    rt.update(|s, _| {
-        assert_eq!(
-            s.text_fields["composer-new"].text,
-            "Earlier draft\n\nUnsent reply"
-        )
-    });
+    assert_eq!(drafts::composer(&rt), "Unsent reply");
+    assert_eq!(drafts::rows(&rt), ["Earlier draft"]);
     assert!(rx.try_iter().all(|r| !matches!(
         r["params"]["id"].as_str(),
         Some("threads.send" | "threads.create" | "threads.exists")

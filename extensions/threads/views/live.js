@@ -118,8 +118,9 @@ let created;
 const submissions = new Map();
 let activeDraft;
 let draftGroup;
-let persistent = false;
 let draftId = "new";
+let discarded = null;
+const told = new Map();
 let catalog;
 let catalogPending = false;
 let catalogError;
@@ -661,6 +662,24 @@ function restoreDraft(key, send) {
   if (!send.reply) return { restoreDraft: key, text: send.text };
   timeline.restoreReply(key, send.reply.target);
   return { restoreDraft: key, text: send.reply.text };
+}
+
+/** Tells the sidebar which composers hold files or a message that has not arrived. */
+function tellHeld() {
+  const now = new Map();
+  const add = (id, what) => now.set(id, { ...now.get(id), ...what });
+  for (const { threadId, list, missing } of attachments.snapshot())
+    add(threadId, { files: list.length + missing.length });
+  for (const [id, { text, recorded }] of recoveries) if (!recorded) add(id, { text });
+  for (const { draftId: id, text } of submissions.values()) if (id) add(id, { text });
+  for (const id of new Set([...told.keys(), ...now.keys()])) {
+    const what = now.get(id) ?? null;
+    const version = JSON.stringify(what);
+    if (told.get(id) === version || (!what && !told.has(id))) continue;
+    if (what) told.set(id, version);
+    else told.delete(id);
+    timeline.patch(id, { held: what });
+  }
 }
 
 function keepDraft(threadId) {
@@ -1997,7 +2016,7 @@ function receive(answer) {
       const source = submission.draftId;
       const choiceKey = submission.choiceKey;
       recoveries.delete(source);
-      if (choiceKey) keepLastPick(choiceKey, created.configured);
+      if (choiceKey) keepLastPick(source, choiceKey, created.configured);
       created.threadId = threadId;
       submissions.delete(owner);
       submissions.set(threadId, submission);
@@ -2133,7 +2152,15 @@ function refreshModels() {
   catalog = call("command.invoke", "threads.providers", {});
 }
 
-function draftInput({ project, projects, draftVersion, group, draftDetached, defaultWorkspace }) {
+function draftInput({
+  project,
+  projects,
+  draftId: id,
+  draftVersion,
+  group,
+  draftDetached,
+  defaultWorkspace,
+}) {
   const target =
     projects?.find((p) => p.id === project?.id) ?? (group && project ? project : noProject);
   return {
@@ -2141,6 +2168,7 @@ function draftInput({ project, projects, draftVersion, group, draftDetached, def
     draftDetached,
     defaultWorkspace,
     draftVersion,
+    chosen: draftChoices.get(pickKey(id, draftChoiceKey(project?.id, group?.id))),
     project: projects ? target : project,
     projects: projects ? [noProject, ...projects] : [],
   };
@@ -2197,6 +2225,17 @@ function draftChoiceKey(projectId, groupId) {
   return projectId ? "new@" + projectId : "new";
 }
 
+/** What one draft chose for itself. The key without a draft holds the last pick a thread started on. */
+function pickKey(id, choiceKey) {
+  return "draft:" + id + " " + choiceKey;
+}
+
+function choiceFor(id, choiceKey) {
+  const own = draftChoices.get(pickKey(id, choiceKey));
+  if (own?.modelSelection) return own;
+  return { ...draftChoices.get(choiceKey), ...own };
+}
+
 function parseModelSelection(value) {
   if (!value || typeof value !== "object") return undefined;
   if (!nonblank(value.instanceId) || !nonblank(value.model)) return undefined;
@@ -2237,19 +2276,19 @@ function setDraftChoice(key, patch) {
   const next = { ...draftChoices.get(key), ...patch };
   const modelSelection = parseModelSelection(next.modelSelection);
   const runtimeMode = parseRuntimeMode(next.runtimeMode);
-  if (!modelSelection && !runtimeMode) {
-    draftChoices.delete(key);
-    return;
-  }
   const choice = {};
   if (modelSelection) choice.modelSelection = modelSelection;
   if (modelSelection && typeof next.pickedOver === "string") choice.pickedOver = next.pickedOver;
   if (runtimeMode) choice.runtimeMode = runtimeMode;
-  draftChoices.set(key, choice);
+  if (typeof next.worktree === "boolean") choice.worktree = next.worktree;
+  if (nonblank(next.machine)) choice.machine = next.machine;
+  if (Object.keys(choice).length) draftChoices.set(key, choice);
+  else draftChoices.delete(key);
 }
 
-function keepLastPick(key, configured) {
-  const { modelSelection, pickedOver = configured } = draftChoices.get(key) ?? {};
+function keepLastPick(id, key, configured) {
+  const { modelSelection, pickedOver = configured } = choiceFor(id, key);
+  draftChoices.delete(pickKey(id, key));
   draftChoices.delete(key);
   setDraftChoice(key, { modelSelection, pickedOver });
 }
@@ -2296,16 +2335,16 @@ function draftComposer(view, input) {
         draftFallbackKey = key;
         draftFallbackDismissed = false;
       }
-      const saved = draftChoices.get(key);
+      const saved = choiceFor(draftId, key);
       const inherited =
         selected.noProject || selected.id === source?.projectId ? source?.modelSelection : null;
       const configured = selected.defaultModelSelection ?? input.defaultModel ?? null;
       activeConfigured = JSON.stringify(configured);
-      const started = saved?.pickedOver !== undefined;
-      const lastPick = saved?.pickedOver === activeConfigured ? saved.modelSelection : null;
+      const started = saved.pickedOver !== undefined;
+      const lastPick = saved.pickedOver === activeConfigured ? saved.modelSelection : null;
       const resolved = resolveNewThreadModelSelection({
         defaultSelection: lastPick ?? configured ?? inherited,
-        explicitSelection: (!started && saved?.modelSelection) || null,
+        explicitSelection: (!started && saved.modelSelection) || null,
         fallbackSelection: input.fallbackModel ?? null,
         providers,
       });
@@ -2314,9 +2353,8 @@ function draftComposer(view, input) {
           ? {
               ...resolved.fallback,
               onUseDefault: () => {
-                setDraftChoice(key, {
+                setDraftChoice(pickKey(draftId, key), {
                   modelSelection: resolved.fallback.defaultSelection,
-                  pickedOver: undefined,
                 });
                 draftFallbackDismissed = true;
               },
@@ -2327,16 +2365,19 @@ function draftComposer(view, input) {
           : null;
       return {
         threadId: "new",
-        runtimeMode: saved?.runtimeMode ?? input.defaultPermissions ?? "approval-required",
+        runtimeMode: saved.runtimeMode ?? input.defaultPermissions ?? "approval-required",
         modelSelection: resolved.selection,
       };
     },
     fallbackNotice: () => activeFallback,
     access(mode) {
-      setDraftChoice(activeChoiceKey, { runtimeMode: mode });
+      setDraftChoice(pickKey(draftId, activeChoiceKey), { runtimeMode: mode });
     },
     model(selection) {
-      setDraftChoice(activeChoiceKey, { modelSelection: selection, pickedOver: undefined });
+      setDraftChoice(pickKey(draftId, activeChoiceKey), { modelSelection: selection });
+    },
+    place(choice) {
+      setDraftChoice(pickKey(draftId, activeChoiceKey), choice);
     },
     machines: base.group ? undefined : placements(input),
     create(selected, worktree, text, { modelSelection, runtimeMode }, groupId, runsOn) {
@@ -2837,7 +2878,10 @@ module.exports = {
     const there = name && catalogs.get(name)?.providers;
     return threadPreview(view, input, machineOf(threadId, name), there ?? providers);
   },
-  changes: timeline.changes,
+  changes(since) {
+    tellHeld();
+    return timeline.changes(since);
+  },
   panel,
   offline,
   receive,
@@ -2883,18 +2927,24 @@ module.exports = {
         reattach: submission.attachments?.map((file) => file.name),
       });
     }
-    const choices = [];
-    for (const [key, choice] of draftChoices) {
-      const entry = { key };
-      if (choice.modelSelection) entry.modelSelection = choice.modelSelection;
-      if (choice.pickedOver !== undefined) entry.pickedOver = choice.pickedOver;
-      if (choice.runtimeMode) entry.runtimeMode = choice.runtimeMode;
-      if (entry.modelSelection || entry.runtimeMode) choices.push(entry);
-    }
+    const choices = [...draftChoices].map(([key, choice]) => ({ key, ...choice }));
     return { sends, files: attachments.snapshot(), choices };
   },
-  restoreDrafts(state, scoped = true) {
-    persistent = scoped;
+  discardDraft(id) {
+    const prefix = pickKey(id, "");
+    const choices = [...draftChoices].filter(([key]) => key.startsWith(prefix));
+    discarded = { id, files: attachments.discard(id), send: recoveries.get(id), choices };
+    recoveries.delete(id);
+    for (const [key] of choices) draftChoices.delete(key);
+  },
+  undoDiscard() {
+    const { id, files, send, choices } = discarded;
+    discarded = null;
+    attachments.load(files);
+    if (send) recoveries.set(id, send);
+    for (const [key, choice] of choices) draftChoices.set(key, choice);
+  },
+  restoreDrafts(state) {
     attachments.load(state?.files);
     draftChoices.clear();
     if (Array.isArray(state?.choices)) {
@@ -3296,9 +3346,8 @@ module.exports = {
     }
     activeDraft = input.draftVersion;
     if (draft) {
-      const key = persistent ? draftChoiceKey(input.draftProjectId, input.group?.id) : "new";
-      if (key !== draftId) attachments.dismiss(draftId);
-      draftId = key;
+      if (input.draftId !== draftId) attachments.dismiss(draftId);
+      draftId = input.draftId;
     }
     room = input.room;
     if (previewed && previewed.threadId !== (thread?.threadId ?? draftId)) previewed = null;

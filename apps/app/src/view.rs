@@ -14,7 +14,7 @@ use rune_psychoscript::{
 };
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     rc::Rc,
     sync::{Arc, Weak},
     time::Duration,
@@ -34,6 +34,7 @@ pub struct View {
     released: Released,
     fields: TextFields,
     picker: crate::files::Picker,
+    pub(crate) drafts: Drafts,
     drawings: RefCell<HashMap<String, Drawing>>,
     exports: RefCell<(Option<u64>, HashMap<String, JsFn>)>,
     generation: Cell<u64>,
@@ -49,6 +50,9 @@ pub struct View {
     slot_hits: Cell<u64>,
     slot_misses: Cell<u64>,
 }
+
+/// The start of what each composer holds unsent, by its draft or thread.
+pub(crate) type Drafts = Rc<RefCell<BTreeMap<String, String>>>;
 
 struct Drawing {
     last_used: u64,
@@ -2644,6 +2648,27 @@ fn copy_text() -> HostNode {
     .props(|p| matches!(p, "text" | "onCopied"))
 }
 
+/// Pressing its child clears the draft `id`, or with `undo` puts back what that took away.
+fn discard_draft() -> HostNode {
+    HostNode::new("discardDraft", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let id = args.string("id").ok_or("Missing draft id")?.to_owned();
+        let undo = args.flag("undo");
+        Ok(
+            child.chain_on_press(move |window: &mut Window, _: &mut rune::Tx| {
+                if undo {
+                    window.undo_discard();
+                } else {
+                    window.discard_draft(&id);
+                }
+            }),
+        )
+    })
+    .props(|p| matches!(p, "id" | "undo"))
+}
+
 fn drag_handle() -> HostNode {
     HostNode::new("dragHandle", |args| {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
@@ -4413,6 +4438,8 @@ impl View {
         let extension_views = Rc::new(ExtensionViews::default());
         let asked = extension_views.clone();
         let page_changed = only_page.clone();
+        let drafts = Drafts::default();
+        let listed = drafts.clone();
         let mut options = ScriptOptions::new()
             .setup(move |host| {
                 state.lists.borrow_mut().clear();
@@ -4433,6 +4460,16 @@ impl View {
                     Ok(Val::UNDEFINED)
                 });
                 host.register_module("@unblock/onlyPage", only_page);
+                let listed = listed.clone();
+                let previews = host.ctx().new_local_fn("drafts", move |ctx, _| {
+                    let previews = listed
+                        .borrow()
+                        .iter()
+                        .map(|(id, preview)| (id.clone(), Data::String(preview.clone())))
+                        .collect();
+                    Ok(Data::Map(previews).to_val(ctx))
+                });
+                host.register_module("@unblock/drafts", previews);
                 let fonts = host.ctx().new_local_fn("fontFamilies", |ctx, args| {
                     let mono = args.get(0).as_bool().unwrap_or_default();
                     static FAMILIES: std::sync::LazyLock<[Vec<String>; 2]> =
@@ -4569,6 +4606,7 @@ impl View {
             .node(drag_handle())
             .node(wrap_anywhere())
             .node(copy_text())
+            .node(discard_draft())
             .node(tooltip())
             .node(picker.clone().node())
             .node(picker.clone().drop_node())
@@ -4623,6 +4661,7 @@ impl View {
             released,
             fields,
             picker,
+            drafts,
             colors: current,
             composer_colors: md_theme,
             sizes,

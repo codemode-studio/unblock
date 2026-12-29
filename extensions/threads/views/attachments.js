@@ -182,6 +182,15 @@ module.exports = {
             },
     };
   },
+  /** Lets go of what the draft held, in the shape `load` takes back. */
+  discard(threadId) {
+    const kept = module.exports.snapshot().filter((entry) => entry.threadId === threadId);
+    if (batch?.threadId === threadId) clear();
+    files.delete(threadId);
+    missingFiles.delete(threadId);
+    errors.delete(threadId);
+    return kept;
+  },
   take(threadId) {
     errors.delete(threadId);
     const list = files.get(threadId);

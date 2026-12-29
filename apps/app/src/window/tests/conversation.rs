@@ -206,6 +206,9 @@ fn delayed_refusal_preserves_draft_across_new_thread_and_switches() {
         &mut rt,
         Data::from_json(&json!({"id":create_a["id"],"error":{"message":"Workspace unavailable"}})),
     );
+    assert_eq!(drafts::composer(&rt), "", "refusal landed in another draft");
+    assert!(rt.find("send-warning").is_none());
+    drafts::open_draft(&mut rt, &rx, "First new prompt");
     assert!(
         shows(&rt, "Workspace unavailable") && rt.find("send-warning").is_some(),
         "delayed threads.create refusal disappeared after draftVersion changed"
@@ -225,9 +228,8 @@ fn delayed_refusal_preserves_draft_across_new_thread_and_switches() {
     assert_eq!(create_b["params"]["id"], "threads.create");
     rt.click("t");
     rt.frame(0.2);
-    rt.click("new-thread");
-    rt.frame(0.2);
-    answer_draft_projects(&mut rt);
+    let sending = drafts::row_key(&rt, "First new prompt");
+    drafts::press_key(&mut rt, &rx, &sending);
     rt.click("composer-new");
     rt.paste("Brand new idea");
     rt.frame(0.1);
@@ -258,19 +260,10 @@ fn delayed_refusal_preserves_draft_across_new_thread_and_switches() {
         &mut rt,
         Data::from_json(&json!({"id":create_c["id"],"error":{"message":"Folder missing"}})),
     );
-    rt.click("new-thread");
-    rt.frame(0.2);
-    answer_draft_projects(&mut rt);
-    assert_eq!(
-        rt.state
-            .text_fields
-            .get("composer-new")
-            .map(|e| e.text.as_str()),
-        Some("Brand new idea")
-    );
+    drafts::open_draft(&mut rt, &rx, "Brand new idea");
     assert!(
         shows(&rt, "Folder missing") && rt.find("send-warning").is_some(),
-        "returning to New thread wiped out the refusal notice"
+        "returning to the draft wiped out the refusal notice"
     );
 
     rt.click("send");
@@ -294,11 +287,8 @@ fn delayed_refusal_preserves_draft_across_new_thread_and_switches() {
         json!({"threadId":"fresh-d","text":"Brand new idea"}),
     );
     assert_eq!(
-        rt.state
-            .text_fields
-            .get("composer-new")
-            .map(|e| e.text.as_str()),
-        Some("Keep in new draft"),
+        drafts::composer(&rt),
+        "Keep in new draft",
         "delayed create success stole the newer composer-new draft"
     );
 }
@@ -1803,18 +1793,25 @@ fn persistent_drafts_keep_groups_of_the_same_project_separate() {
     rt.paste("Private to A");
     rt.frame(0.2);
     open_group_draft(&mut rt, &rx, "b");
-    assert!(!shows(&rt, "Private to A"));
+    assert_eq!(drafts::composer(&rt), "");
     rt.click("composer-new");
     rt.paste("Private to B");
     rt.frame(0.2);
     drop(rt);
-    let (mut rt, rx) = grouped_draft_runtime();
-    rt.update(|s, _| s.restore_session(workspace.session()).unwrap());
-    open_group_draft(&mut rt, &rx, "a");
-    assert!(shows(&rt, "Private to A") && !shows(&rt, "Private to B"));
-    open_group_draft(&mut rt, &rx, "b");
-    assert!(shows(&rt, "Private to B") && !shows(&rt, "Private to A"));
-    drop(rt);
+    for group in ["a", "b"] {
+        let (mut rt, rx) = grouped_draft_runtime();
+        rt.update(|s, _| s.restore_session(workspace.session()).unwrap());
+        rt.frame(0.3);
+        let text = format!("Private to {}", group.to_uppercase());
+        drafts::open_draft(&mut rt, &rx, &text);
+        rt.click("send");
+        rt.frame(0.1);
+        let create = rx
+            .try_iter()
+            .find(|f| f["params"]["id"] == "threads.create")
+            .unwrap();
+        assert_eq!(create["params"]["input"]["groupId"], group);
+    }
     std::fs::remove_dir_all(&workspace.home).unwrap();
 }
 
@@ -1834,11 +1831,13 @@ fn create_refusal_does_not_cross_groups() {
         Data::from_json(&json!({"id":create["id"],"error":{"message":"Failed group A"}})),
     );
     assert!(
-        !shows(&rt, "Private to A") && rt.find("send-warning").is_none(),
+        drafts::composer(&rt).is_empty() && rt.find("send-warning").is_none(),
         "draft leaked from A"
     );
-    open_group_draft(&mut rt, &rx, "a");
-    assert!(rt.find("copy-unsent").is_some());
+    let row = drafts::row_key(&rt, "Private to A");
+    drafts::press_key(&mut rt, &rx, &row);
+    assert_eq!(drafts::composer(&rt), "Private to A");
+    assert!(rt.find("send-warning").is_some());
 }
 
 #[test]
@@ -4184,7 +4183,7 @@ fn a_persistent_send_the_writer_refuses_after_saving_takes_the_window_offline() 
 }
 
 #[test]
-fn persistent_drafts_keep_new_projects_separate_and_require_reattaching_expired_files() {
+fn persistent_drafts_stay_separate_and_require_reattaching_expired_files() {
     use std::fs;
     let workspace = crate::persistent::Workspace {
         home: crate::scratch_path("project-drafts"),
@@ -4220,20 +4219,18 @@ fn persistent_drafts_keep_new_projects_separate_and_require_reattaching_expired_
     rt.frame(0.3);
     rt.click("draft-project-none");
     rt.frame(0.3);
-    assert!(!shows(&rt, "Project notes"));
-    rt.click("composer-new");
-    rt.paste("Other notes");
-    rt.frame(0.1);
+    assert_eq!(drafts::composer(&rt), "Project notes");
     rt.click("draft-project");
     rt.frame(0.3);
     rt.click("draft-project-p");
     rt.frame(0.3);
-    assert!(shows(&rt, "Project notes") && !shows(&rt, "Other notes"));
+    drafts::write_draft(&mut rt, &rx, "Other notes");
+    drafts::open_draft(&mut rt, &rx, "Project notes");
     drop(rt);
     let mut data: Value =
         serde_json::from_slice(&fs::read(root.join("desktop-drafts.json")).unwrap()).unwrap();
     data["pending"]["files"] =
-        json!([{"threadId":"new@p","list":[{"id":"lost","name":"report.txt"}]}]);
+        json!([{"threadId":"new","list":[{"id":"lost","name":"report.txt"}]}]);
     fs::write(
         root.join("desktop-drafts.json"),
         serde_json::to_vec(&data).unwrap(),
@@ -4263,7 +4260,7 @@ fn persistent_drafts_keep_new_projects_separate_and_require_reattaching_expired_
         &mut rt,
         Data::from_json(&json!({"id":validate["id"],"error":{"message":"expired"}})),
     );
-    assert!(shows(&rt, "Project notes") && !shows(&rt, "Other notes"));
+    assert_eq!(drafts::composer(&rt), "Project notes");
     assert!(shows(&rt, "Attach report.txt again") && rt.find("attachment-0").is_none());
     assert!(rt.find("send").is_none());
     drop(rt);
