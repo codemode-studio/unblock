@@ -1,10 +1,10 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/workflows/stepServices.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 // What a step's own code may use besides plain Effect: state shared between runs, and a way to
 // wake a run that waits. Both touch the world, so they are for inside `step` and `onEnd`.
-import type { WorkflowRunSubject } from "@unblock/orchestration-contracts";
+import type { WorkflowRunSubject } from "@unblock/orchestration-contracts/workflow";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

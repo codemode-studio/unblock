@@ -1,8 +1,8 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/project/gitCloneProgress.ts
-// at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import type { ProjectCloneStage } from "@unblock/orchestration-contracts";
+import type { ProjectCloneStage } from "@unblock/orchestration-contracts/projectClone";
 
 export interface GitCloneProgressLine {
   readonly stage: ProjectCloneStage;

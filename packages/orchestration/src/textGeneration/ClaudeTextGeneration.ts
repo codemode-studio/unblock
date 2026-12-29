@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/textGeneration/ClaudeTextGeneration.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import * as Effect from "effect/Effect";
@@ -10,9 +10,11 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { type ClaudeSettings, TextGenerationError } from "@unblock/orchestration-contracts";
+import { TextGenerationError } from "@unblock/orchestration-contracts/git";
+import type { ClaudeSettings } from "@unblock/orchestration-contracts/settings";
 import { imageMimeTypeFromBytes } from "@unblock/orchestration-shared/image";
 import { resolveSpawnCommand } from "@unblock/orchestration-shared/shell";
 import { deepMerge } from "@unblock/orchestration-shared/Struct";
@@ -41,8 +43,10 @@ import {
   hasClaudeManagedMcpConfig,
   makeClaudeEnvironment,
 } from "../provider/Drivers/ClaudeHome.ts";
-import { readClaudeUserSettings } from "../provider/Drivers/ClaudeSkills.ts";
-import { readClaudeLaunchArgSettings } from "../orchestration/Adapters/ClaudeAdapterSupport.ts";
+import {
+  readClaudeLaunchArgSettings,
+  readClaudeUserSettings,
+} from "../provider/Drivers/ClaudeSkills.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 

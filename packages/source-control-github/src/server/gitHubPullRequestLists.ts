@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/source-control-github/src/server/gitHubPullRequestLists.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/source-control-github/LICENSE-T3CODE.
 
 import * as Arr from "effect/Array";
@@ -7,7 +7,9 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { type GraphQL, GraphQLClient, GraphQLGroup } from "effect/graphql";
+import type * as GraphQL from "effect/graphql/GraphQL";
+import * as GraphQLClient from "effect/graphql/GraphQLClient";
+import * as GraphQLGroup from "effect/graphql/GraphQLGroup";
 
 import * as GitHubGraphQlClient from "./gitHubGraphQlClient.ts";
 import {
@@ -24,7 +26,7 @@ const SETTLE_MS = 30_000;
 const MAX_AGE_MS = 30 * 60_000;
 const LIST_CAPACITY = 64;
 
-type List = GraphQL.Variables<typeof LenientPullRequestSearchMoved>;
+type List = Omit<GraphQL.Variables<typeof LenientPullRequestSearchMoved>, "brief">;
 type Short = GraphQL.Result<typeof LenientPullRequestSearchMoved>;
 type Search = GraphQL.Result<typeof LenientPullRequestSearchWithStacks>["search"];
 
@@ -118,7 +120,7 @@ export const make = Effect.gen(function* () {
 
     const last = held.get(key);
     if (last !== undefined && now - last.wholeAt < MAX_AGE_MS) {
-      const short = yield* client.PullRequestSearchMoved(list).pipe(
+      const short = yield* client.PullRequestSearchMoved({ ...list, brief: false }).pipe(
         dated,
         Effect.map((answer) => filledIn(answer, readAt, last.rows)),
         Effect.orElseSucceed(() => undefined),

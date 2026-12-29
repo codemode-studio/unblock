@@ -1,15 +1,14 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/provider/ClaudeModelCatalog.ts
-// at commit b77f904a644d08192d12d47a5887e8b34b8da6c6.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import {
-  type CustomModelSetting,
-  type ModelCapabilities,
-  type ModelSelection,
-  ProviderDriverKind,
-  type ServerProviderModel,
-  type ServerProviderUpdateRequiredModel,
-} from "@unblock/orchestration-contracts";
+import type { CustomModelSetting, ModelCapabilities } from "@unblock/orchestration-contracts/model";
+import type { ModelSelection } from "@unblock/orchestration-contracts/modelSelection";
+import { ProviderDriverKind } from "@unblock/orchestration-contracts/providerInstance";
+import type {
+  ServerProviderModel,
+  ServerProviderUpdateRequiredModel,
+} from "@unblock/orchestration-contracts/server";
 import type { ModelInfo as ClaudeModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import * as Option from "effect/Option";
 import {

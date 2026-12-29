@@ -1,12 +1,12 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-core/src/server/snapshotProbe.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
 
+import type { CustomModelSetting, ModelCapabilities } from "@unblock/orchestration-contracts/model";
+import type { ProviderDriverKind } from "@unblock/orchestration-contracts/providerInstance";
+import type { RuntimeMode } from "@unblock/orchestration-contracts/providerPolicy";
+import type { ServerProviderUsageLimits } from "@unblock/orchestration-contracts/providerUsageLimits";
 import type {
-  CustomModelSetting,
-  ProviderDriverKind,
-  ModelCapabilities,
-  RuntimeMode,
   ServerProvider,
   ServerProviderAuth,
   ServerProviderSkill,
@@ -14,8 +14,7 @@ import type {
   ServerProviderModel,
   ServerProviderUpdateRequiredModel,
   ServerProviderState,
-  ServerProviderUsageLimits,
-} from "@unblock/orchestration-contracts";
+} from "@unblock/orchestration-contracts/server";
 import * as Effect from "effect/Effect";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";

@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-core/src/server/IdAllocator.ts
-// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
 
 import {
@@ -13,8 +13,6 @@ import {
   NodeId,
   PlanId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -24,7 +22,8 @@ import {
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-} from "@unblock/orchestration-contracts";
+} from "@unblock/orchestration-contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@unblock/orchestration-contracts/providerInstance";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- derive ids are synchronous, so the hash must be too.
 import * as NodeCrypto from "node:crypto";
 

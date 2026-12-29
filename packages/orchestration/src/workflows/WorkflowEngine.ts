@@ -1,20 +1,18 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/workflows/WorkflowEngine.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 // The workflow service on Effect's workflow engine. Loaded only when workflows are enabled: the
 // engine's modules are not worth their load time on a server that registers none.
 import * as Cause from "effect/Cause";
-import {
-  ClusterWorkflowEngine,
-  EntityAddress,
-  EntityId,
-  EntityType,
-  MessageStorage,
-  Sharding,
-  type ShardingConfig,
-  SingleRunner,
-} from "effect/cluster";
+import * as ClusterWorkflowEngine from "effect/cluster/ClusterWorkflowEngine";
+import * as EntityAddress from "effect/cluster/EntityAddress";
+import * as EntityId from "effect/cluster/EntityId";
+import * as EntityType from "effect/cluster/EntityType";
+import * as MessageStorage from "effect/cluster/MessageStorage";
+import * as Sharding from "effect/cluster/Sharding";
+import type * as ShardingConfig from "effect/cluster/ShardingConfig";
+import * as SingleRunner from "effect/cluster/SingleRunner";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -33,21 +31,24 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
-import { DurableDeferred, WorkflowEngine } from "effect/workflow";
+import * as DurableDeferred from "effect/workflow/DurableDeferred";
+import * as WorkflowEngine from "effect/workflow/WorkflowEngine";
+import type { PullRequestListCursors } from "@unblock/orchestration-contracts/pullRequest";
+import { DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT } from "@unblock/orchestration-contracts/settings";
 import {
-  DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
-  type PullRequestListCursors,
   type WorkflowRunProgress,
   type WorkflowRunsUpdate,
   workflowQuestionKey,
-} from "@unblock/orchestration-contracts";
+} from "@unblock/orchestration-contracts/workflow";
 
 import { checkOutput, rejectionText } from "../orchestration/runOutput.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   currentFixedTimeSlot,
   isMissedFixedTimeRun,
+  makeSlotCorrections,
   nextScheduledRunAt,
+  rezonedFixedTimeSlot,
 } from "../scheduledTasks/Schedule.ts";
 import { currentScheduleId } from "./triggers.ts";
 import { constantTimeEquals } from "../scheduledTasks/webhookVerification.ts";
@@ -68,6 +69,7 @@ import { forStep, KeyValues, layerKeyValues, EngineLink, layerEngineLink } from 
 import { WorkflowAgents } from "./WorkflowAgents.ts";
 import { answerProblem, settleTurn, TurnEnd, TurnWatch } from "./workflowAgent.ts";
 import {
+  answersPullRequestQuery,
   type Issue,
   isSettled,
   type PullRequest,
@@ -351,9 +353,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         });
       }
       const [definition, engine] = found;
-      // A key is one run of the workflow: the engine's own id also counts the version, so a
-      // start after a new version would otherwise begin the same work again.
-      const other = Effect.fnUntraced(function* (earlier: WorkflowStore.RunRow) {
+      // A retry may be the first to reach the engine. Only the saved run says what to execute.
+      const reuse = Effect.fnUntraced(function* (earlier: WorkflowStore.RunRow) {
         if (
           options.parent !== undefined &&
           (earlier.parent_run_id !== options.parent.runId ||
@@ -363,24 +364,18 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             problem: `Run ${earlier.run_id} of ${name} was started by something else under this key, so it cannot be invoked. Give the invoke a key of its own.`,
           });
         }
+        // An ended run's journal may be pruned, so executing it again would start the work over.
         if (earlier.ended_at === null) yield* handOver(earlier.run_id, dispatch(earlier));
         return { runId: earlier.run_id };
       });
       const earlier = yield* store.runByKey(name, options.idempotencyKey);
-      // An ended run's journal may be pruned, so executing it again would start the work over.
-      if (
-        earlier !== undefined &&
-        (earlier.engine_tag !== engineTag(definition) || earlier.ended_at !== null)
-      ) {
-        return yield* other(earlier);
-      }
-      // A pruned run has no row to answer with, and its work must not start again. A live row
-      // another start just wrote is not a receipt: it goes on to the holder check below.
-      if (earlier === undefined && (yield* store.runPruned(name, options.idempotencyKey))) {
-        return yield* new WorkflowInputError({
+      if (earlier !== undefined) return yield* reuse(earlier);
+      // A pruned run has no row to answer with, and its work must not start again.
+      const pruned = () =>
+        new WorkflowInputError({
           problem: `The run of ${name} under this key was skipped and has since been deleted, so it is not started again. Give the start a key of its own.`,
         });
-      }
+      if (yield* store.runPruned(name, options.idempotencyKey)) return yield* pruned();
       const payloadCodec = Schema.toCodecJson(definition.payload);
       const encode = Schema.encodeUnknownEffect(payloadCodec);
       const encoded = yield* encode(input).pipe(
@@ -395,7 +390,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       // The row is written first, with who waits for it: the run's own first step writes the same
       // row without that, and whichever write lands first is the one that stays.
       const runId = yield* engine.executionId(payload);
-      yield* store.runStarted({
+      const inserted = yield* store.runStarted({
         runId,
         workflow: definition.name,
         version: definition.version,
@@ -404,25 +399,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         input: payload.input,
         parent: options.parent,
       });
-      // The key is unique, so the row holding it is the run, even one another version started.
-      const holder = yield* store.runByKey(name, options.idempotencyKey);
-      if (holder !== undefined && holder.run_id !== runId) return yield* other(holder);
-      if (earlier === undefined && options.subject !== undefined) {
-        yield* subjectSet(store, runId, options.subject);
+      if (!inserted) {
+        // Two starts of the same version and key have the same run id, even with different inputs.
+        const holder = yield* store.runByKey(name, options.idempotencyKey);
+        if (holder === undefined) return yield* pruned();
+        return yield* reuse(holder);
       }
+      if (options.subject !== undefined) yield* subjectSet(store, runId, options.subject);
       yield* handOver(runId, withEngine(engine.execute(payload, { discard: true })));
-      if (options.parent !== undefined) {
-        // The key named a run that someone else started: it would never tell this parent.
-        const row = yield* store.run(runId);
-        if (
-          row?.parent_run_id !== options.parent.runId ||
-          row.parent_wait !== options.parent.wait
-        ) {
-          return yield* new WorkflowInputError({
-            problem: `Run ${runId} of ${name} was started by something else under this key, so it cannot be invoked. Give the invoke a key of its own.`,
-          });
-        }
-      }
       return { runId };
     },
   );
@@ -457,17 +441,41 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     ),
   );
   const unrepresentableSchedules = new Set<string>();
+  const slotCorrections = makeSlotCorrections();
+  let schedulesSweptAt: DateTime.DateTime | undefined;
   /** Start what each schedule is due for, once, however long ago that was. */
   const fireSchedules = Effect.gen(function* () {
     const now = yield* localNow;
+    slotCorrections.observe(DateTime.toEpochMillis(now));
     for (const definition of latestDefinitions) {
       for (const trigger of definition.triggers) {
         if (trigger.kind !== "schedule") continue;
         const id = stateId(definition, trigger);
         const due = yield* store.triggerNext(id);
         let intervalDueAt: DateTime.DateTime | undefined;
+        let nextAfter: DateTime.DateTime = now;
         if (due !== undefined) {
           const dueAt = DateTime.makeUnsafe(due);
+          const corrected = slotCorrections.correct(
+            id,
+            trigger.schedule,
+            dueAt,
+            now,
+            schedulesSweptAt,
+          );
+          if (corrected !== null) {
+            yield* store.triggerSet(id, DateTime.formatIso(corrected));
+            continue;
+          }
+          const rezoned = rezonedFixedTimeSlot(trigger.schedule, dueAt, now);
+          if (rezoned !== null) {
+            // A crash can leave a time saved whose run has started: its new time is that same run.
+            if (!(yield* store.runSeen(definition.name, `trigger:${id}:${due}`))) {
+              yield* store.triggerSet(id, DateTime.formatIso(rezoned));
+              continue;
+            }
+            nextAfter = rezoned;
+          }
           if (DateTime.isLessThan(now, dueAt)) continue;
           const missed = isMissedFixedTimeRun(trigger.schedule, dueAt, now);
           // A missed daily time does not skip a later one the server is back in time for.
@@ -496,7 +504,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           }
           if (!missed) intervalDueAt = dueAt;
         }
-        const next = nextScheduledRunAt(trigger.schedule, now, intervalDueAt);
+        const next = nextScheduledRunAt(trigger.schedule, nextAfter, intervalDueAt);
         if (next === null) continue;
         const nextAt = DateTime.toDateUtc(next);
         if (Number.isNaN(nextAt.getTime())) {
@@ -511,6 +519,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         yield* store.triggerSet(id, nextAt.toISOString());
       }
     }
+    schedulesSweptAt = now;
   }).pipe(Effect.withSpan("Workflows.fireSchedules"));
 
   // Trackers and hosts count requests, and nothing here is in that much of a hurry.
@@ -531,6 +540,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     sinceMillis: number,
   ) {
     const read: Array<PullRequest> = [];
+    const excludedByQuery = new Set<PullRequest>();
     let cursors: PullRequestListCursors | undefined;
     let incomplete = false;
     do {
@@ -542,9 +552,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         cursors,
       });
       read.push(...page.entries);
+      // Nonmatches still count for paging and for advancing the trigger's mark.
+      const matches = answersPullRequestQuery(page.localSearchHosts, trigger.query);
       incomplete ||= page.incomplete;
       const oldestByRepository = new Map<string, number>();
       for (const entry of page.entries) {
+        if (!matches(entry)) excludedByQuery.add(entry);
         const key = `${entry.host}\n${entry.repository}`;
         const updated = millisOf(entry.updatedAt) ?? Number.POSITIVE_INFINITY;
         oldestByRepository.set(key, Math.min(oldestByRepository.get(key) ?? updated, updated));
@@ -552,7 +565,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       const readOn = [...oldestByRepository.values()].some((oldest) => oldest >= sinceMillis);
       cursors = readOn ? page.cursors : undefined;
     } while (cursors !== undefined);
-    return { entries: read, incomplete };
+    return { entries: read, incomplete, excludedByQuery };
   });
 
   /**
@@ -592,9 +605,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             Effect.fnUntraced(function* ({
               entries,
               incomplete,
+              excludedByQuery,
             }: {
               entries: ReadonlyArray<Issue | PullRequest>;
               incomplete: boolean;
+              excludedByQuery?: ReadonlySet<Issue | PullRequest>;
             }) {
               // From the mark on, not after it: two items can share a moment. As times, since a
               // host writes them in its own format and the mark is ours.
@@ -618,7 +633,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                 // The key is the address, so an issue seen twice is still one run. One the
                 // workflow turns down is passed over, so it does not hold back the ones after it.
                 const key = `trigger:${id}:${entry.url}`;
-                if (!turnedDown.has(key) && !(yield* store.runSeen(definition.name, key))) {
+                if (
+                  !excludedByQuery?.has(entry) &&
+                  !turnedDown.has(key) &&
+                  !(yield* store.runSeen(definition.name, key))
+                ) {
                   yield* start(definition.name, entry, { idempotencyKey: key }).pipe(
                     // What started the run is the first thing it touched.
                     Effect.flatMap(({ runId }) =>
@@ -1352,7 +1371,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     },
   );
   const answer: Workflows["Service"]["answer"] = Effect.fn("Workflows.answer")(
-    function* (runId, name, value, answeredBy) {
+    function* (runId, name, value, lookupAnsweredBy) {
+      const answeredBy = lookupAnsweredBy === undefined ? undefined : yield* lookupAnsweredBy;
       const wait = yield* store.waitAt({ runId, wait: name });
       // Answered already, or never asked: kept, it would answer whatever asks there next.
       if (wait === undefined || wait.request_json === null) return;

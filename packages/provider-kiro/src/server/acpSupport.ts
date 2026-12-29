@@ -1,11 +1,10 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-kiro/src/server/acpSupport.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-kiro/LICENSE-T3CODE.
 
 import type * as EffectAcpSchema from "@unblock/effect-acp/compat";
-import type { ProviderApprovalOption, RuntimeMode } from "@unblock/orchestration-contracts";
+import type { ProviderApprovalOption, RuntimeMode } from "@unblock/orchestration-contracts/providerPolicy";
 import type { KiroSettings } from "../settings.ts";
-import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
@@ -205,7 +204,7 @@ export const makeKiroAcpRuntime = Effect.fn("KiroAcpSupport.makeKiroAcpRuntime")
 ): Effect.fn.Return<
   AcpSessionRuntime.AcpSessionRuntime["Service"],
   EffectAcpErrors.AcpError,
-  ChildProcessSpawner.ChildProcessSpawner | SecureRandom.SecureRandom | Scope.Scope
+  ChildProcessSpawner.ChildProcessSpawner | Scope.Scope
 > {
   const { settings, environment, ...runtimeOptions } = input;
   const context = yield* Layer.build(

@@ -1,8 +1,11 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-acp-registry/src/server/sessionPages.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-acp-registry/LICENSE-T3CODE.
 
-import { AcpRegistryOperationError, type AcpRegistryListSessionsResult } from "@unblock/orchestration-contracts";
+import {
+  AcpRegistryOperationError,
+  type AcpRegistryListSessionsResult,
+} from "@unblock/orchestration-contracts/acpRegistry";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";

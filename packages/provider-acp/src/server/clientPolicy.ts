@@ -1,9 +1,9 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-acp/src/server/clientPolicy.ts
-// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-acp/LICENSE-T3CODE.
 
 // oxlint-disable effecttsgo/node-builtin-import -- the path policy is synchronous: lstatSync and realpathSync.native resolve symlinks before containment
-import type { RuntimeMode } from "@unblock/orchestration-contracts";
+import type { RuntimeMode } from "@unblock/orchestration-contracts/providerPolicy";
 import type * as EffectAcpSchema from "@unblock/effect-acp/compat";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

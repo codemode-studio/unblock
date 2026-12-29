@@ -1,14 +1,14 @@
 --- a/src/workflows/WorkflowEngine.ts
 +++ b/src/workflows/WorkflowEngine.ts
-@@ -12,6 +12,7 @@ import {
-   EntityType,
-   MessageStorage,
-   Sharding,
-+  type ShardingConfig,
-   SingleRunner,
- } from "effect/cluster";
+@@ -11,6 +11,7 @@ import * as EntityId from "effect/cluster/EntityId";
+ import * as EntityType from "effect/cluster/EntityType";
+ import * as MessageStorage from "effect/cluster/MessageStorage";
+ import * as Sharding from "effect/cluster/Sharding";
++import type * as ShardingConfig from "effect/cluster/ShardingConfig";
+ import * as SingleRunner from "effect/cluster/SingleRunner";
  import * as Digest from "effect/crypto/Digest";
-@@ -1322,6 +1323,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
+ import * as SecureRandom from "effect/crypto/SecureRandom";
+@@ -1341,6 +1342,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
          yield* store.mailDelete(options.id);
          return yield* notForQueue(late.name);
        }
@@ -16,7 +16,7 @@
        const schema = WorkflowStore.jsonValue(late.schema_json) as Record<string, Schema.Json>;
        // Kept for a wait it fits; this one, the oldest on the channel, is not it.
        const answered = stamped(late, value, sender) ?? woke;
-@@ -1622,6 +1624,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
+@@ -1642,6 +1644,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
          // One ordered list, so a page ends where the next begins. As in `un workflow list`, a
          // skipped run no other run invoked is listed only when asked for by status.
          const rows = yield* store.runsWhere({
@@ -24,7 +24,7 @@
            status: filter.status,
            tag: filter.tag,
            subject: filter.subject,
-@@ -1716,6 +1719,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
+@@ -1736,6 +1739,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
  export const layer = (
    definitions: ReadonlyArray<WorkflowDefinition>,
    store: typeof WorkflowStore.layer = WorkflowStore.layer,
@@ -32,7 +32,7 @@
  ) => {
    const registered = definitions.map(
      (definition) => [definition, engineWorkflow(definition)] as const,
-@@ -1735,7 +1739,7 @@ export const layer = (
+@@ -1755,7 +1759,7 @@ export const layer = (
              // Merged so the sweep can prune ended runs' journals from the same storage. Shard locks
              // stay in memory: the server ownership lock already keeps other processes off this
              // database, and a slow SQL lock refresh would otherwise interrupt every running step.

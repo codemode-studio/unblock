@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-acp/src/server/clientTerminals.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-acp/LICENSE-T3CODE.
 
 import * as Channel from "effect/Channel";
@@ -156,9 +156,11 @@ function acpTerminalCommand(input: {
   readonly environment: NodeJS.ProcessEnv;
   readonly forceKillAfter: Duration.Input;
 }) {
-  const options = {
+  const options: ChildProcess.CommandOptions = {
     cwd: input.request.cwd ?? input.defaultCwd,
     env: input.environment,
+    // ACP has no request to write or close stdin, so a pipe would leave readers waiting forever.
+    stdin: "ignore",
     forceKillAfter: input.forceKillAfter,
   };
   const isShellSource = input.shellCommands === true && (input.request.args?.length ?? 0) === 0;
@@ -205,11 +207,16 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
       Array.from(terminals.values()).reduce((total, terminal) => total + terminal.buffer.bytes, 0) -
       MAX_RETAINED_OUTPUT_BYTES;
     if (excess <= 0) return;
-    for (const terminal of terminals.values()) {
-      const before = terminal.buffer.bytes;
-      trimOutputStart(terminal.buffer, excess);
-      excess -= before - terminal.buffer.bytes;
-      if (excess <= 0) return;
+    // Released snapshots can still render tool cards, but only unreleased
+    // handles can answer terminal/output. Keep creation order within each group.
+    for (const released of [true, false]) {
+      for (const terminal of terminals.values()) {
+        if (terminal.released !== released) continue;
+        const before = terminal.buffer.bytes;
+        trimOutputStart(terminal.buffer, excess);
+        excess -= before - terminal.buffer.bytes;
+        if (excess <= 0) return;
+      }
     }
   };
 

@@ -1,12 +1,14 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-core/src/server/textGenerationOperations.ts
-// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
 
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { type ChatAttachment, type ModelSelection, TextGenerationError } from "@unblock/orchestration-contracts";
+import type { ChatAttachment } from "@unblock/orchestration-contracts/chatAttachment";
+import { TextGenerationError } from "@unblock/orchestration-contracts/git";
+import type { ModelSelection } from "@unblock/orchestration-contracts/modelSelection";
 import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@unblock/orchestration-shared/git";
 import { extractJsonObject } from "@unblock/orchestration-shared/schemaJson";
 
@@ -228,6 +230,7 @@ export function fromRunner(
     return {
       title: yield* generatedThreadTitle(generated.title),
       ...(generated.needsRefinement ? { needsRefinement: true } : {}),
+      ...("declined" in generated && generated.declined ? { declined: true } : {}),
     };
   });
 

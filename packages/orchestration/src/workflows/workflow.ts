@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/workflows/workflow.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 // The author-facing primitives. A workflow body is replayed after a restart, so anything that
@@ -16,7 +16,11 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 import * as SqlClient from "effect/sql/SqlClient";
-import { Activity, DurableClock, DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow";
+import * as Activity from "effect/workflow/Activity";
+import * as DurableClock from "effect/workflow/DurableClock";
+import * as DurableDeferred from "effect/workflow/DurableDeferred";
+import * as Workflow from "effect/workflow/Workflow";
+import * as WorkflowEngine from "effect/workflow/WorkflowEngine";
 
 import { checkOptions, durationOf } from "./options.ts";
 import {
@@ -1128,14 +1132,16 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
       );
       yield* Activity.make({
         name: "run/begin",
-        execute: store.runStarted({
-          runId,
-          workflow: definition.name,
-          version: definition.version,
-          engineTag: engineTag(definition),
-          idempotencyKey: payload.idempotencyKey,
-          input: payload.input,
-        }),
+        execute: store
+          .runStarted({
+            runId,
+            workflow: definition.name,
+            version: definition.version,
+            engineTag: engineTag(definition),
+            idempotencyKey: payload.idempotencyKey,
+            input: payload.input,
+          })
+          .pipe(Effect.asVoid),
       });
       const currentRun = yield* store.run(runId);
       if (currentRun === undefined || currentRun.status === "cancelled") {

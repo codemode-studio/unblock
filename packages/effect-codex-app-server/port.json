@@ -101,17 +101,12 @@
     {
       "upstream": "packages/effect-codex-app-server/src/_generated/meta.gen.ts",
       "local": "src/_generated/meta.gen.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
-      "upstream": "packages/effect-codex-app-server/src/_generated/namespaces.gen.ts",
-      "local": "src/_generated/namespaces.gen.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
       "upstream": "packages/effect-codex-app-server/src/_generated/schema.gen.ts",
       "local": "src/_generated/schema.gen.ts",
-      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
       "upstream": "packages/effect-codex-app-server/src/_internal/shared.ts",
@@ -121,12 +116,12 @@
     {
       "upstream": "packages/effect-codex-app-server/src/_internal/stdio.ts",
       "local": "src/_internal/stdio.ts",
-      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
       "upstream": "packages/effect-codex-app-server/src/client.ts",
       "local": "src/client.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
       "upstream": "packages/effect-codex-app-server/src/errors.ts",
@@ -141,7 +136,7 @@
     {
       "upstream": "packages/effect-codex-app-server/src/schema.ts",
       "local": "src/schema.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     }
   ],
   "standins": [],

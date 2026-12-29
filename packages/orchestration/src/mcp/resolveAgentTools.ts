@@ -1,23 +1,24 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/mcp/resolveAgentTools.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import {
   type AgentToolsList,
   type AgentToolsMcpServer,
   type AgentToolsSkill,
-  mcpServerTransportSummary,
-  type ProjectId,
-  type ProviderInstanceId,
   type ResolvedMcpServer,
-  type ServerProvider,
-  type ServerSettings,
   type ThreadToolOverrides,
-} from "@unblock/orchestration-contracts";
+  mcpServerTransportSummary,
+} from "@unblock/orchestration-contracts/agentTools";
+import type { ProjectId } from "@unblock/orchestration-contracts/baseSchemas";
+import type { ProviderInstanceId } from "@unblock/orchestration-contracts/providerInstance";
+import type { ServerProvider } from "@unblock/orchestration-contracts/server";
+import type { ServerSettings } from "@unblock/orchestration-contracts/settings";
 import {
   applyThreadToolOverrides,
   isSkillDisabled,
   isUnblockMcpServer,
+  mcpServerStartsEagerly,
 } from "@unblock/orchestration-shared/agentTools";
 import { resolveProjectSettings } from "@unblock/orchestration-shared/projectSettings";
 
@@ -39,7 +40,13 @@ export function resolveAgentTools(
   );
   const servers: ResolvedMcpServer[] = Object.entries(effective.mcpServers)
     .filter(([, server]) => server.enabled)
-    .map(([name, server]) => ({ name, transport: server.transport }))
+    .map(([name, { transport }]) => ({
+      name,
+      transport,
+      ...(transport.type === "stdio" && mcpServerStartsEagerly(settings, projectId, name)
+        ? { eager: true }
+        : {}),
+    }))
     .toSorted((left, right) => left.name.localeCompare(right.name));
   // A server Unblock itself gives the agent has its own switch; the list only reaches the agent's own.
   const agentServersOff = settings.disabledAgentMcpServers.filter(

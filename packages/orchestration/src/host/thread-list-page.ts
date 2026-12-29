@@ -150,7 +150,8 @@ export const listThreadPage = Effect.fn("listThreadPage")(function* (input: {
     LIMIT ${input.limit + 1}
   `;
   const counted = yield* sql<{ readonly total: number }>`
-    SELECT COUNT(*) AS total FROM orchestration_v2_projection_threads t WHERE ${listed}
+    SELECT COUNT(*) AS total FROM orchestration_v2_projection_threads t
+    WHERE ${listed} AND t.updated_at > ''
   `;
   const threadIds = rows.slice(0, input.limit).map((row) => ThreadId.make(row.thread_id));
   const shells =

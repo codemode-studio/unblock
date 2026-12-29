@@ -1,19 +1,23 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/GuestShareDecider.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
+import type { GuestMessageId } from "@unblock/orchestration-contracts/baseSchemas";
+import type {
+  GuestMessageAttribution,
+  OrchestrationMessageContext,
+} from "@unblock/orchestration-contracts/composerContext";
 import {
   GUEST_PENDING_ATTACHMENT_BYTES_LIMIT,
   GUEST_PENDING_MESSAGE_LIMIT,
   GUEST_RESOLVED_MESSAGE_LIMIT,
-  type GuestMessageAttribution,
-  type GuestMessageId,
-  type OrchestrationMessageContext,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ServerCommand,
   type ThreadGuestMessage,
   type ThreadGuestShare,
-} from "@unblock/orchestration-contracts";
+} from "@unblock/orchestration-contracts/guestShare";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ServerCommand,
+} from "@unblock/orchestration-contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Result from "effect/Result";
 
@@ -130,7 +134,9 @@ export function decideGuestShareCommand(input: {
       });
     }
     case "thread.guest-share.close":
-      return share === null ? Result.succeed(thread) : withShare(null);
+      return share === null || (command.shareId !== undefined && command.shareId !== share.id)
+        ? Result.succeed(thread)
+        : withShare(null);
     case "thread.guest-share.redeem": {
       if (
         thread.archivedAt !== null ||

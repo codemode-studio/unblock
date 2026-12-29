@@ -59,6 +59,7 @@ import * as ProjectStore from "../orchestration/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration/ProviderAdapterRegistry.ts";
 import * as ProviderEventIngestor from "../orchestration/ProviderEventIngestor.ts";
 import * as ProviderRuntimeRecoveryService from "../orchestration/ProviderRuntimeRecoveryService.ts";
+import * as AgentPullRequestEnds from "../orchestration/AgentPullRequestEnds.ts";
 import * as ProviderSessionManager from "../orchestration/ProviderSessionManager.ts";
 import * as ProviderContinuationService from "../orchestration/ProviderContinuationService.ts";
 import * as ProviderSwitchService from "../orchestration/ProviderSwitchService.ts";
@@ -327,6 +328,16 @@ const sessionMembers = {
   hasPendingBackgroundWork: "kept",
   hasPendingBackgroundWorkForThread: "kept",
   backgroundTasksEndWithProcess: "kept",
+  holdsSkillHooks: "kept",
+  hasRunningDetachedCommand: "kept",
+  backgroundTaskProbeAfterStop: "kept",
+  owesBackgroundWake: "kept",
+  releaseOnNetworkChange: "kept",
+  programReplaced: "kept",
+  retireProcess: "kept",
+  closeSessionOnStop: "kept",
+  subagentOutcome: "kept",
+  preparedCompactionBlocked: "kept",
   getModelContextWindow: "moved",
   canReuseContextUsage: "kept",
   nativeTurnKept: "kept",
@@ -646,6 +657,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
   const layerProviderSessionManager = ProviderSessionManager.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        AgentPullRequestEnds.layer,
         layerCommandOutputHub,
         layerRegistry,
         layerEventSink,

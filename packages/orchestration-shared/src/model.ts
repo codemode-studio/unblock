@@ -1,17 +1,17 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/model.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import {
   type CustomModelSetting,
-  MODEL_SLUG_ALIASES_BY_PROVIDER,
-  ModelCapabilities,
-  type ModelSelection,
-  ProviderDriverKind,
-  ProviderInstanceId,
+  type ProviderOptionChoice,
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
-} from "@unblock/orchestration-contracts";
+  MODEL_SLUG_ALIASES_BY_PROVIDER,
+  ModelCapabilities,
+} from "@unblock/orchestration-contracts/model";
+import type { ModelSelection } from "@unblock/orchestration-contracts/modelSelection";
+import { ProviderDriverKind, ProviderInstanceId } from "@unblock/orchestration-contracts/providerInstance";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { copySorted } from "./Array.ts";
@@ -169,6 +169,16 @@ function resolveDescriptorChoiceValue(
     return trimmed;
   }
   return descriptor.currentValue ?? descriptor.options.find((option) => option.isDefault)?.id;
+}
+
+// Prompt-injected levels such as Ultrathink still work when typed, but pickers and agents' option
+// lists do not offer them.
+export function selectableProviderOptionChoices(
+  descriptor: Extract<ProviderOptionDescriptor, { type: "select" }>,
+) {
+  return descriptor.options.filter(
+    (option) => !descriptor.promptInjectedValues?.includes(option.id),
+  );
 }
 
 function cloneDescriptor(descriptor: ProviderOptionDescriptor): ProviderOptionDescriptor {
@@ -343,6 +353,16 @@ export function getProviderOptionCurrentLabel(
         ? "Unknown"
         : undefined)
   );
+}
+
+/** Custom model presets store translated labels. Providers can also give a named tier their own id. */
+export function serviceTierSpeed(
+  option: ProviderOptionChoice | undefined,
+): "fast" | "ultrafast" | null {
+  if (!option || option.id === "default") return null;
+  if (option.id === "ultrafast") return "ultrafast";
+  if (option.id === "fast" || option.id === "priority") return "fast";
+  return option.label === "Fast" ? "fast" : option.label === "Ultrafast" ? "ultrafast" : null;
 }
 
 export function buildProviderOptionSelectionsFromDescriptors(

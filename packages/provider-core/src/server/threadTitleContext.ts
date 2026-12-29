@@ -1,13 +1,13 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-core/src/server/threadTitleContext.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
 
+import type { ChatAttachment } from "@unblock/orchestration-contracts/chatAttachment";
 import {
-  type ChatAttachment,
   isCompactionCommandMessage,
   type OrchestrationV2Actor,
   type OrchestrationV2CreationSource,
-} from "@unblock/orchestration-contracts";
+} from "@unblock/orchestration-contracts/orchestrationV2";
 import { assistantCitationsToPlainText } from "@unblock/orchestration-shared/assistantCitations";
 import { isAttachmentOnlyBootstrapPrompt } from "@unblock/orchestration-shared/composerContextReferences";
 import { voiceMessageDuration } from "@unblock/orchestration-shared/speech";

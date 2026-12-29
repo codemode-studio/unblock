@@ -113,27 +113,27 @@
     {
       "upstream": "packages/provider-kiro/src/server/acpSupport.ts",
       "local": "src/server/acpSupport.ts",
-      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
       "upstream": "packages/provider-kiro/src/server/adapter.ts",
       "local": "src/server/adapter.ts",
-      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
       "upstream": "packages/provider-kiro/src/server/constants.ts",
       "local": "src/server/constants.ts",
-      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
       "upstream": "packages/provider-kiro/src/server/status.ts",
       "local": "src/server/status.ts",
-      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
       "upstream": "packages/provider-kiro/src/settings.ts",
       "local": "src/settings.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     }
   ]
 }

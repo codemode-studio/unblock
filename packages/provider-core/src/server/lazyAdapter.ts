@@ -1,13 +1,10 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-core/src/server/lazyAdapter.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
 
-import {
-  type OrchestrationV2ProviderCapabilities,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-  TextGenerationError,
-} from "@unblock/orchestration-contracts";
+import { TextGenerationError } from "@unblock/orchestration-contracts/git";
+import type { OrchestrationV2ProviderCapabilities } from "@unblock/orchestration-contracts/orchestrationV2";
+import type { ProviderDriverKind, ProviderInstanceId } from "@unblock/orchestration-contracts/providerInstance";
 import * as Cache from "effect/Cache";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -66,6 +63,7 @@ export interface LazyProviderAdapterOptions<Module, E, R> {
     input: ProviderSelectionTransitionInput,
   ) => Effect.Effect<ProviderSelectionTransitionPlan, ProviderAdapterError>;
   readonly hasNeedsOwnTurn?: boolean;
+  readonly hasReadSteers?: boolean;
   readonly loadModule: () => Promise<Module>;
   readonly create: (
     module: Module,
@@ -151,6 +149,16 @@ export const makeLazyProviderAdapter = Effect.fn("ProviderAdapter.makeLazy")(fun
       ? {
           needsOwnTurn: (input) =>
             loaded?.needsOwnTurn ? loaded.needsOwnTurn(input) : Effect.succeed(false),
+        }
+      : {}),
+    // Asked right after a restart, before any session has loaded the adapter.
+    ...(options.hasReadSteers
+      ? {
+          readSteers: (input) =>
+            Cache.get(cache, "adapter").pipe(
+              Effect.flatMap((adapter) => adapter.readSteers?.(input) ?? Effect.succeed([])),
+              Effect.orElseSucceed(() => []),
+            ),
         }
       : {}),
     openSession: Effect.fn("ProviderAdapter.lazyOpenSession")(function* (input) {

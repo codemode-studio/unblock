@@ -319,15 +319,18 @@ describe("syncing projects between two computers", () => {
       await until(pc, (now) => now.changes[0]?.from === "mac");
       expect(await commands(pc)).toEqual(["vp i"]);
 
-      const both = [script("vp i"), { ...script("vp test"), id: "test", name: "Test" }];
+      const both = [
+        script("vp i"),
+        { ...script("vp test"), id: "test", name: "Test", runOnWorktreeCreate: false },
+      ];
       await change(pc, here, { scripts: both });
       await mac.run(invoke("sync.approve", { approvals: approvalsIn(await until(mac, asks)) }));
       await change(pc, here, { scripts: both.toReversed() });
       const reordered = await until(mac, asks);
       expect(await commands(mac)).toEqual(["vp i", "vp test"]);
       expect(reordered.held[0]?.approval?.runs).toEqual([
-        "1. Test: vp test (by itself in each new worktree)",
-        "2. Setup: vp i",
+        "1. Test: vp test",
+        "2. Setup: vp i (by itself in each new worktree)",
       ]);
 
       await change(pc, here, { scripts: [script("API_KEY=planted-in-a-script vp i")] });

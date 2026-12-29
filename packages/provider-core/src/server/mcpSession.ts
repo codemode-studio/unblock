@@ -1,16 +1,12 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-core/src/server/mcpSession.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
 
-import type {
-  EnvironmentId,
-  OrchestrationV2AppThread,
-  ProjectId,
-  ProviderInstanceId,
-  ResolvedMcpServer,
-  ThreadId,
-} from "@unblock/orchestration-contracts";
-import type * as Effect from "effect/Effect";
+import type { ResolvedMcpServer, ThreadToolOverrides } from "@unblock/orchestration-contracts/agentTools";
+import type { EnvironmentId, ProjectId, ThreadId } from "@unblock/orchestration-contracts/baseSchemas";
+import type { OrchestrationV2AppThread } from "@unblock/orchestration-contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@unblock/orchestration-contracts/providerInstance";
+import * as Effect from "effect/Effect";
 
 /**
  * Sent by MCP clients that cannot defer tools themselves. `"deferred"` lists a core set plus
@@ -60,6 +56,13 @@ export const EMPTY_MCP_PROVIDER_SESSION_TOOLS: McpProviderSessionTools = {
   fingerprint: "",
 };
 
+/** Where an agent runs and what it would pass to a command server it starts itself. Unblock adds the thread. */
+export interface McpCommandHost {
+  readonly agent: string;
+  readonly cwd: string;
+  readonly environment: NodeJS.ProcessEnv;
+}
+
 export interface McpProviderSessionConfig {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -74,19 +77,28 @@ export interface McpProviderSessionConfig {
   /** The tools of Unblock's MCP server that a read-only caller may run. */
   readonly readOnlyTools?: ReadonlyArray<string>;
   readonly agentDeviceEnvironment?: Readonly<Record<string, string>>;
-  /** True while a delegated task this thread started will wake it with its result. */
+  /** True while a delegated task, or a pull request watch the current goal asked for, will wake this thread. */
   readonly hasPendingWake?: Effect.Effect<boolean>;
   /** Recheck gateway routes before deciding whether a live process can serve this turn. */
   readonly refreshGatewayTools?: (
     thread: OrchestrationV2AppThread,
   ) => Effect.Effect<McpProviderSessionConfig | undefined>;
+  /** Set while Unblock can start command servers itself; see `withCommandsOnFirstUse`. */
+  readonly relayCommands?: (
+    session: McpProviderSessionConfig,
+    host: McpCommandHost,
+  ) => Effect.Effect<McpProviderSessionConfig>;
   /** The user's servers and skill switches; absent means none. */
   readonly tools?: McpProviderSessionTools;
   readonly mcpProject?:
-    | { readonly id: ProjectId; readonly servers: ReadonlySet<string> }
+    | {
+        readonly id: ProjectId;
+        readonly servers: ReadonlySet<string>;
+        readonly toolOverrides?: ThreadToolOverrides | undefined;
+      }
     | undefined;
   /**
-   * Labs MCP gateway: whether Unblock must sign this routed server in again before it can serve it.
+   * MCP gateway: whether Unblock must sign this routed server in again before it can serve it.
    * Only then should Settings offer sign-in for a failed startup.
    */
   readonly gatewaySignInRequired?: (server: string) => Effect.Effect<boolean>;
@@ -115,3 +127,13 @@ export function withAgentDeviceEnvironment(
     ...(shimDir ? { PATH: basePath ? `${shimDir}${separator}${basePath}` : shimDir } : {}),
   };
 }
+
+/**
+ * The session to give an agent: its command servers become Unblock addresses that start the command on
+ * the first call. Read other things, such as which servers the user added, from the original.
+ */
+export const withCommandsOnFirstUse = (
+  session: McpProviderSessionConfig | undefined,
+  host: McpCommandHost,
+): Effect.Effect<McpProviderSessionConfig | undefined> =>
+  session?.relayCommands?.(session, host) ?? Effect.succeed(session);

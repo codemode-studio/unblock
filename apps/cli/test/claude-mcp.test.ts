@@ -112,3 +112,22 @@ it(
     });
   },
 );
+
+it(
+  "leaves the servers of Claude's own config to Claude once starting on first use is off",
+  { timeout: 60_000 },
+  async () => {
+    const answer = await kernel.run(
+      Effect.gen(function* () {
+        yield* invoke("settings.set", {
+          id: "agent-claude.mcpOnFirstUse",
+          layer: "user",
+          value: false,
+        });
+        return yield* reply(yield* create, "What can you do?");
+      }),
+    );
+
+    expect(answer).toContain("no servers");
+  },
+);

@@ -1,12 +1,10 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/provider/ModelManifest.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import {
-  ModelCapabilities,
-  TrimmedNonEmptyString,
-  type ProviderDriverKind,
-} from "@unblock/orchestration-contracts";
+import { TrimmedNonEmptyString } from "@unblock/orchestration-contracts/baseSchemas";
+import { ModelCapabilities } from "@unblock/orchestration-contracts/model";
+import type { ProviderDriverKind } from "@unblock/orchestration-contracts/providerInstance";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -16,7 +14,8 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { writeFileStringAtomically } from "@unblock/orchestration-shared/atomicWrite";
 import { ServerConfig } from "../config.ts";

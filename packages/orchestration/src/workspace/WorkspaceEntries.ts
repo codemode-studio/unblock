@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/workspace/WorkspaceEntries.ts at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// Stand-in for T3 Code's apps/server/src/workspace/WorkspaceEntries.ts at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // The workspace file index is not in this build; refreshing it does nothing.
 
 import * as Context from "effect/Context";

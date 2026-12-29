@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's packages/client-runtime/src/state/subagentDisplay.ts at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// Stand-in for T3 Code's packages/client-runtime/src/state/subagentDisplay.ts at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Only the title rule; the rest names models through provider clients this build does not have.
 
 export function formatSubagentDisplayTitle(title: string): string {

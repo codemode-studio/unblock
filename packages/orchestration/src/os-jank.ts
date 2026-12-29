@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/os-jank.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
@@ -11,10 +11,12 @@ import {
   makeWindowsPathReader,
   mergePathEntries,
   mergePathValues,
+  type PosixProbe,
   readEnvironmentFromLoginShell,
   readPathFromLaunchctl,
   readUserLoginShell,
   resolveWindowsEnvironment,
+  runPosixProbe,
   setWindowsPath,
   WindowsPathRegistry,
   WindowsShellEnvironment,
@@ -28,8 +30,6 @@ import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- the shared login shell probe runs synchronously through execFileSync.
-import * as NodeChildProcess from "node:child_process";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 
@@ -56,33 +56,16 @@ const LOGIN_SHELL_ENV_NAMES = [
   "UNBLOCK_FEATURE_FLAGS",
 ] as const;
 const LOGIN_SHELL_TIMEOUT = Duration.seconds(5);
-const SLOW_LOGIN_SHELL_TIMEOUT_MS = 20_000;
+const SLOW_LOGIN_SHELL_TIMEOUT = Duration.seconds(20);
 
-type PosixShellProbeExecFile = NonNullable<Parameters<typeof readEnvironmentFromLoginShell>[2]>;
-
-export const PosixShellProbeExecFile = Context.Reference<PosixShellProbeExecFile>(
-  "un/os-jank/PosixShellProbeExecFile",
-  {
-    defaultValue: () => NodeChildProcess.execFileSync,
-  },
-);
+export const PosixShellProbe = Context.Reference<PosixProbe>("un/os-jank/PosixShellProbe", {
+  defaultValue: () => runPosixProbe,
+});
 
 export const PosixAccountShell = Context.Reference<() => string | undefined>(
   "un/os-jank/PosixAccountShell",
   { defaultValue: () => readUserLoginShell },
 );
-
-function readSlowLoginShellEnvironment(
-  shell: string,
-  execFile: PosixShellProbeExecFile,
-): Partial<Record<string, string>> {
-  return readEnvironmentFromLoginShell(shell, LOGIN_SHELL_ENV_NAMES, (file, args, options) =>
-    execFile(file, args, {
-      ...options,
-      timeout: SLOW_LOGIN_SHELL_TIMEOUT_MS,
-    }),
-  );
-}
 
 function applyLoginShellEnvironment(
   env: NodeJS.ProcessEnv,
@@ -127,39 +110,47 @@ function applyLoginShellEnvironment(
   }
 }
 
-function hydratePosixPath(
+const hydratePosixPath = Effect.fn("hydratePosixPath")(function* (
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform,
-  execFile: PosixShellProbeExecFile,
-): void {
+) {
+  const probe = yield* PosixShellProbe;
+  const warn = (message: string) => (error: unknown) =>
+    Effect.sync(() => logPathHydrationWarning(message, error));
   let shellEnvironment: Partial<Record<string, string>> = {};
   let waitedForSlowShell = false;
   for (const shell of listLoginShellCandidates(platform, env.SHELL)) {
-    try {
-      shellEnvironment = readEnvironmentFromLoginShell(shell, LOGIN_SHELL_ENV_NAMES, execFile);
-    } catch (error) {
-      logPathHydrationWarning(`Failed to read PATH from login shell ${shell}.`, error);
-      // A profile can be slow only while the machine boots. Wait for it once,
-      // here: providers copy this env when they are built, so a later read
-      // would never reach them.
-      if (!waitedForSlowShell && (error as NodeJS.ErrnoException | null)?.code === "ETIMEDOUT") {
-        waitedForSlowShell = true;
-        try {
-          shellEnvironment = readSlowLoginShellEnvironment(shell, execFile);
-        } catch (retryError) {
-          logPathHydrationWarning(
-            `Failed to read PATH from slow login shell ${shell}.`,
-            retryError,
-          );
-        }
-      }
-    }
+    shellEnvironment = yield* readEnvironmentFromLoginShell(
+      shell,
+      LOGIN_SHELL_ENV_NAMES,
+      probe,
+    ).pipe(
+      Effect.tapError(warn(`Failed to read PATH from login shell ${shell}.`)),
+      Effect.catchTags({
+        PosixProbeTimeoutError: (error) => {
+          if (waitedForSlowShell) return Effect.fail(error);
+          // A profile can be slow only while the machine boots. Wait for it once,
+          // here: providers copy this env when they are built, so a later read
+          // would never reach them.
+          waitedForSlowShell = true;
+          return readEnvironmentFromLoginShell(
+            shell,
+            LOGIN_SHELL_ENV_NAMES,
+            probe,
+            SLOW_LOGIN_SHELL_TIMEOUT,
+          ).pipe(Effect.tapError(warn(`Failed to read PATH from slow login shell ${shell}.`)));
+        },
+      }),
+      Effect.orElseSucceed(() => shellEnvironment),
+    );
 
     if (shellEnvironment.PATH) break;
   }
 
   const launchctlPath =
-    platform === "darwin" && !shellEnvironment.PATH ? readPathFromLaunchctl(execFile) : undefined;
+    platform === "darwin" && !shellEnvironment.PATH
+      ? yield* readPathFromLaunchctl(probe)
+      : undefined;
   applyLoginShellEnvironment(env, platform, shellEnvironment, launchctlPath);
   if (!shellEnvironment.PATH && !launchctlPath) {
     const withCliDirs = mergePathEntries(
@@ -169,7 +160,7 @@ function hydratePosixPath(
     );
     if (withCliDirs) env.PATH = withCliDirs;
   }
-}
+});
 
 function hydratePosixHome(
   env: NodeJS.ProcessEnv,
@@ -240,8 +231,7 @@ export const fixPath = Effect.fn("fixPath")(function* (options?: {
     ),
   );
   if (options?.shellEnvironmentPrepared === true) return;
-  const execFile = yield* PosixShellProbeExecFile;
-  yield* Effect.sync(() => hydratePosixPath(env, platform, execFile)).pipe(
+  yield* hydratePosixPath(env, platform).pipe(
     Effect.catchDefect((defect) =>
       Effect.sync(() => {
         logPathHydrationWarning("Failed to hydrate PATH from the user environment.", defect);

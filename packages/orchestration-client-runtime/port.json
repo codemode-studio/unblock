@@ -104,22 +104,22 @@
     {
       "upstream": "packages/client-runtime/src/composerModelMentions.ts",
       "local": "src/composerModelMentions.ts",
-      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
       "upstream": "packages/client-runtime/src/modelSearch.ts",
       "local": "src/modelSearch.ts",
-      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
       "upstream": "packages/client-runtime/src/operations/threadTitle.ts",
       "local": "src/operations/threadTitle.ts",
-      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
       "upstream": "packages/client-runtime/src/state/models.ts",
       "local": "src/state/models.ts",
-      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
       "upstream": "packages/client-runtime/src/state/threadInbox.ts",
@@ -129,35 +129,35 @@
     {
       "upstream": "packages/client-runtime/src/state/threadSettled.ts",
       "local": "src/state/threadSettled.ts",
-      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
       "upstream": "packages/client-runtime/src/state/threadSort.ts",
       "local": "src/state/threadSort.ts",
-      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
       "patch": "groupMemberKeys is exported, so the kernel's sidebar rows give a pinned group the place sortPinnedThreadsByOrderKey gives it."
     },
     {
       "upstream": "packages/client-runtime/src/state/threadStatus.ts",
       "local": "src/state/threadStatus.ts",
-      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     }
   ],
   "standins": [
     {
       "upstream": "packages/client-runtime/src/connection/presentation.ts",
       "local": "src/connection/presentation.ts",
-      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
       "upstream": "packages/client-runtime/src/state/subagentDisplay.ts",
       "local": "src/state/subagentDisplay.ts",
-      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
       "upstream": "packages/client-runtime/src/threadPullRequests.ts",
       "local": "src/threadPullRequests.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     }
   ],
   "portOnly": []

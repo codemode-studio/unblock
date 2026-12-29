@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/contracts/src/providerSetup.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-contracts/LICENSE-T3CODE.
 
 import * as Schema from "effect/Schema";
@@ -68,6 +68,11 @@ export const ProviderAuthInteraction = Schema.Union([
       }),
     ).check(Schema.isMaxLength(16)),
   }),
+  // The computer has no system keychain, so the provider asks before it saves the login in a file.
+  Schema.Struct({
+    type: Schema.Literal("plaintextStorage"),
+    id: SetupOperationId,
+  }),
 ]);
 export type ProviderAuthInteraction = typeof ProviderAuthInteraction.Type;
 
@@ -93,6 +98,10 @@ export const ProviderAuthResponse = Schema.Union([
     values: Schema.Record(SetupOperationId, Schema.String.check(Schema.isMaxLength(16_384))).check(
       Schema.isMaxProperties(16),
     ),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("plaintextStorage"),
+    allow: Schema.Boolean,
   }),
 ]);
 export type ProviderAuthResponse = typeof ProviderAuthResponse.Type;

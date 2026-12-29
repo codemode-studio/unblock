@@ -1,14 +1,6 @@
 --- a/src/orchestration/RunExecutionService.ts
 +++ b/src/orchestration/RunExecutionService.ts
-@@ -14,6 +14,7 @@ import {
-   type OrchestrationV2AppThread,
-   type OrchestrationV2CheckpointScope,
-   type OrchestrationV2ContextHandoff,
-+  type OrchestrationV2ConversationMessage,
-   type OrchestrationV2DomainEvent,
-   type OrchestrationV2ExecutionNode,
-   type OrchestrationV2ProviderFailure,
-@@ -38,6 +39,7 @@ import * as Effect from "effect/Effect";
+@@ -42,6 +42,7 @@ import * as Effect from "effect/Effect";
  import * as Exit from "effect/Exit";
  import * as Fiber from "effect/Fiber";
  import * as Layer from "effect/Layer";
@@ -16,7 +8,7 @@
  import * as Predicate from "effect/Predicate";
  import * as Queue from "effect/Queue";
  import * as Ref from "effect/Ref";
-@@ -46,6 +48,7 @@ import * as Schema from "effect/Schema";
+@@ -50,6 +51,7 @@ import * as Schema from "effect/Schema";
  import * as SqlError from "effect/sql/SqlError";
  import * as Stream from "effect/Stream";
  
@@ -24,15 +16,15 @@
  import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
  import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
  import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
-@@ -62,7 +65,6 @@ import { PROVIDER_STOP_REASON_SIGNAL } from "@unblock/provider-core/server/subag
+@@ -66,7 +68,6 @@ import { PROVIDER_STOP_REASON_SIGNAL } from "@unblock/provider-core/server/subag
  import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
- import { readMessageMediaSizes } from "../assets/MessageMediaSizes.ts";
+ import { readMessageMediaSizes, readViewedImageSize } from "../assets/MessageMediaSizes.ts";
  import * as FileSystem from "effect/FileSystem";
 -import * as Option from "effect/Option";
  import * as Path from "effect/Path";
  import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
  import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
-@@ -214,6 +216,23 @@ function streamedThreadId(event: ProviderAdapter.ProviderAdapterEvent): ThreadId
+@@ -231,6 +232,23 @@ function streamedThreadId(event: ProviderAdapter.ProviderAdapterEvent): ThreadId
    return null;
  }
  
@@ -54,9 +46,29 @@
 +}
 +
  function childTurnsContinue(terminal: ProviderTerminalEvent): boolean {
-   return terminal.status === "failed" && terminal.childTurnsContinue === true;
- }
-@@ -820,6 +839,9 @@ export const layer: Layer.Layer<
+   return (
+     (terminal.status === "failed" || terminal.status === "interrupted") &&
+@@ -407,6 +425,19 @@ const interruptLostToolCalls = Effect.fn("RunExecutionService.interruptLostToolC
+   },
+ );
+ 
++/** Text the hub closes is written in full there; the stored copy of it is older. */
++function withoutClosedText(
++  steps: OpenStreamedSteps,
++  closed: ReadonlyArray<StreamedText>,
++): OpenStreamedSteps {
++  const ids = new Set<string>(closed.map((record) => record.id));
++  return {
++    ...steps,
++    messages: steps.messages.filter((message) => !ids.has(message.id)),
++    turnItems: steps.turnItems.filter((item) => !ids.has(item.id)),
++  };
++}
++
+ const interruptStreamedSteps = Effect.fn("RunExecutionService.interruptStreamedSteps")(
+   function* (input: {
+     readonly run: OrchestrationV2Run;
+@@ -919,6 +950,9 @@ export const layer: Layer.Layer<
      const finalizationObserver = yield* RunFinalizationService.RunFinalizationObserver;
      const turnAnalytics = yield* ProviderUsageAnalytics.ProviderTurnAnalytics;
      const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
@@ -66,15 +78,15 @@
      const path = yield* Path.Path;
      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
      const fileSystem = yield* FileSystem.FileSystem;
-@@ -858,6 +880,7 @@ export const layer: Layer.Layer<
+@@ -965,6 +999,7 @@ export const layer: Layer.Layer<
          readonly abandonedProviderTurn?: OrchestrationV2ProviderTurn;
          // Stored root tool calls still open when the provider runtime was lost; nothing else ends them.
          readonly lostToolCalls?: ReadonlyArray<OrchestrationV2TurnItem>;
 +        readonly openText?: ReadonlyArray<StreamedText>;
+         readonly openStreamedSteps?: OpenStreamedSteps | undefined;
+         readonly handoffTool?: WorktreeHandoffTool;
          readonly restoredHandoffs?: ReadonlyArray<OrchestrationV2ContextHandoff>;
-         readonly terminal: ProviderTerminalEvent;
-         readonly completedAt?: DateTime.Utc;
-@@ -988,6 +1011,41 @@ export const layer: Layer.Layer<
+@@ -1100,6 +1135,41 @@ export const layer: Layer.Layer<
            status: finalProviderThreadStatus(input.terminal.threadDisposition),
            updatedAt: completedAt,
          };
@@ -114,17 +126,26 @@
 +          }),
 +        );
          const restoredHandoffEvents = yield* buildRestoredHandoffEvents();
-         const runEventId = yield* allocateEventId();
-         const nodeEventId = yield* allocateEventId();
-@@ -1014,6 +1072,7 @@ export const layer: Layer.Layer<
+         // Detaching can interrupt the tool before it can report success. Commit its outcome
+         // with the handoff run so a racing Stop rejects both updates together.
+@@ -1154,6 +1224,7 @@ export const layer: Layer.Layer<
            ],
            events: [
              ...cascadedSubagentEvents,
 +            ...closedTextEvents,
+             ...handoffEvents,
              ...(yield* interruptLostToolCalls({
                run: input.run,
-               toolCalls: input.lostToolCalls ?? [],
-@@ -1320,7 +1379,8 @@ export const layer: Layer.Layer<
+@@ -1165,7 +1236,7 @@ export const layer: Layer.Layer<
+               ? []
+               : yield* interruptStreamedSteps({
+                   run: input.run,
+-                  steps: input.openStreamedSteps,
++                  steps: withoutClosedText(input.openStreamedSteps, input.openText ?? []),
+                   completedAt,
+                   allocateEventId,
+                 })),
+@@ -1480,7 +1551,8 @@ export const layer: Layer.Layer<
                  terminal: makeFailedTerminalEvent(
                    makeProviderFailure({
                      cause: Cause.squash(cause),
@@ -134,7 +155,7 @@
                      class: "unknown",
                    }),
                    input.providerTurnOrdinal * 100 + 1,
-@@ -1440,6 +1500,15 @@ export const layer: Layer.Layer<
+@@ -1602,6 +1674,15 @@ export const layer: Layer.Layer<
          // The turn and threshold whose background compaction trigger was last stored at once.
          let compactionTrigger: string | undefined;
          const assistantStreaming = makeAssistantStreamingFilter(responseStreamingMode);
@@ -150,7 +171,7 @@
          // Set when ingestion ends or finalization settles the run's open items, which a later
          // streaming snapshot must not reopen.
          let idleFlushClosed = false;
-@@ -1455,6 +1524,7 @@ export const layer: Layer.Layer<
+@@ -1659,6 +1740,7 @@ export const layer: Layer.Layer<
            if (yield* Ref.get(rootRunFinalized)) {
              return;
            }
@@ -158,16 +179,16 @@
            const providerThread = yield* Ref.get(latestProviderThread);
            const openSubagents = yield* Ref.get(openRunOwnedSubagents);
            const writeTerminal = Effect.fnUntraced(
-@@ -1492,6 +1562,7 @@ export const layer: Layer.Layer<
+@@ -1702,6 +1784,7 @@ export const layer: Layer.Layer<
                    : { loadRunInterruptReason: input.loadRunInterruptReason }),
                  openRunOwnedSubagents: openSubagents,
                  openRunOwnedSubagentsTerminal: terminal,
 +                openText: [...openRootText.values()],
+                 ...(handoffTool === undefined ? {} : { handoffTool }),
                  ...(abandonedProviderTurn === undefined ? {} : { abandonedProviderTurn }),
                  ...(restoredHandoffs === undefined ? {} : { restoredHandoffs }),
-                 terminal: settledTerminal,
-@@ -1977,7 +2048,21 @@ export const layer: Layer.Layer<
-         const ingestDelivered = Effect.fnUntraced(function* (
+@@ -2235,7 +2318,21 @@ export const layer: Layer.Layer<
+         const storeDelivered = Effect.fnUntraced(function* (
            event: ProviderAdapter.ProviderAdapterEvent,
            deliveredEvent: ProviderAdapter.ProviderAdapterEvent,
 +          storingDeliveredText = false,
@@ -188,7 +209,7 @@
            const rootTerminalAlreadySeen = yield* Ref.get(rootTerminalSeen);
            const isRootProviderThreadUpdate =
              event.type === "provider_thread.updated" &&
-@@ -2031,7 +2116,15 @@ export const layer: Layer.Layer<
+@@ -2293,7 +2390,15 @@ export const layer: Layer.Layer<
                        expectedStatus: "running" as const,
                      },
                    }
@@ -205,7 +226,7 @@
            });
            if (
              event.type === "turn.terminal" ||
-@@ -2068,8 +2161,30 @@ export const layer: Layer.Layer<
+@@ -2330,10 +2435,32 @@ export const layer: Layer.Layer<
            if (isRootProviderThreadUpdate && rootTerminalAlreadySeen && storedEvents.length === 0) {
              yield* Ref.set(providerThreadOwnerLost, true);
            }
@@ -223,6 +244,8 @@
 +          }
            return storedEvents.length;
          });
+         const ingestDelivered = (...events: Parameters<typeof storeDelivered>) =>
+           outliveFailedWrite(storeDelivered(...events));
 +        const storeDeliveredText = Effect.fnUntraced(function* (now?: number) {
 +          for (const event of deliveredText.takeDue(now)) {
 +            if (
@@ -236,7 +259,7 @@
          // Routing can mark the turn ended before its final checkpoint commits. Keep the
          // snapshot available to the failed-run transaction until ingestion succeeds.
          let flushingUsage: OrchestrationV2ProviderTurn | undefined;
-@@ -2095,7 +2210,11 @@ export const layer: Layer.Layer<
+@@ -2359,7 +2486,11 @@ export const layer: Layer.Layer<
              }
            | undefined;
          const scheduleIdleFlush = Effect.suspend(() => {
@@ -249,7 +272,7 @@
            const watchesUsage = usage.dueAt() !== Infinity;
            if (
              idleFlushClosed ||
-@@ -2160,6 +2279,7 @@ export const layer: Layer.Layer<
+@@ -2424,6 +2555,7 @@ export const layer: Layer.Layer<
              yield* ingestDelivered(event, event);
              yield* trackChildLifecycle(event, true);
            }
@@ -257,7 +280,7 @@
            yield* scheduleIdleFlush;
          });
          const ingestEvent = Effect.fnUntraced(function* ({
-@@ -2313,6 +2433,28 @@ export const layer: Layer.Layer<
+@@ -2608,6 +2740,28 @@ export const layer: Layer.Layer<
            yield* trackChildLifecycle(event, deliveredEvent !== null);
            yield* scheduleIdleFlush;
          });
@@ -286,15 +309,15 @@
          const consumeEvents = eventSink
            .consumeProviderEvents(
              // Image reads happen here, before an event can join the shared provider commit.
-@@ -2337,6 +2479,7 @@ export const layer: Layer.Layer<
+@@ -2633,6 +2787,7 @@ export const layer: Layer.Layer<
                event: ProviderAdapter.ProviderAdapterEvent | { readonly type: "idle_flush" },
              ) {
-               if (event.type === "idle_flush" || (yield* Ref.get(rootTerminalSeen))) return false;
+               if (event.type === "idle_flush") return false;
 +              if (assistantTextHub !== undefined && deliveredText.wouldHold(event)) return false;
+               // A write that may be held must not hold the shared commit with it.
+               if (yield* rootTurnReportedEnded) return false;
                // Tool lifecycles commit as worker mutations. Waiting on the stream's
-               // earlier items here also keeps starts and completions in order.
-               if (event.type === "node.updated" && event.node.kind === "tool_call") return false;
-@@ -2363,6 +2506,7 @@ export const layer: Layer.Layer<
+@@ -2661,6 +2816,7 @@ export const layer: Layer.Layer<
            )
            .pipe(
              Effect.ensuring(closeIdleFlush),
@@ -302,11 +325,11 @@
              Effect.mapError((cause) => new RunExecutionIngestError({ runId: input.run.id, cause })),
              Effect.flatMap(() =>
                Effect.gen(function* () {
-@@ -2540,6 +2684,7 @@ export const layer: Layer.Layer<
+@@ -2897,6 +3053,7 @@ export const layer: Layer.Layer<
                          ? {}
                          : { restoredHandoffs: recoveredHandoffs }),
                        lostToolCalls,
 +                      openText: [...openRootText.values()],
+                       openStreamedSteps: yield* loadOpenStreamedSteps,
                        completedAt,
-                       terminal: {
-                         ...makeFailedTerminalEvent(
+                       terminal: settledTerminal,

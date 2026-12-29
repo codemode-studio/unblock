@@ -1,17 +1,13 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/RuntimePolicy.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import {
-  isRuntimeModeAbove,
-  managedRuntimeModeCeilingMessage,
-  ModelSelection,
-  OrchestrationV2AppThread,
-  ProjectId,
-  ProviderInstanceId,
-  RuntimeMode,
-  ThreadId,
-} from "@unblock/orchestration-contracts";
+import { ProjectId, ThreadId } from "@unblock/orchestration-contracts/baseSchemas";
+import { managedRuntimeModeCeilingMessage } from "@unblock/orchestration-contracts/managedPolicy";
+import { ModelSelection } from "@unblock/orchestration-contracts/modelSelection";
+import { OrchestrationV2AppThread } from "@unblock/orchestration-contracts/orchestrationV2";
+import { ProviderInstanceId } from "@unblock/orchestration-contracts/providerInstance";
+import { isRuntimeModeAbove, RuntimeMode } from "@unblock/orchestration-contracts/providerPolicy";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -195,7 +191,7 @@ export const layerFromProjectStore: Layer.Layer<
         if (input.includeWorkspace === false)
           return ProviderAdapter.ProviderAdapterRuntimePolicy.make(policy);
         // The turn can still run in its own cwd, as a single-folder thread does.
-        const workspace = yield* workspaceFolders
+        const readWorkspace = workspaceFolders
           .forThread({
             projectId: input.thread.projectId,
             worktreePath: input.thread.worktreePath,
@@ -208,15 +204,20 @@ export const layerFromProjectStore: Layer.Layer<
             ),
           );
         // A GitHub token set on the provider instance itself names who that agent is.
-        const instanceSetsToken = yield* serverSettings.getSettings.pipe(
+        const readEnvironment = serverSettings.getSettings.pipe(
           Effect.map((settings) =>
             (settings.providerInstances[input.modelSelection.instanceId]?.environment ?? []).some(
               (variable) => variable.name === "GH_TOKEN" || variable.name === "GITHUB_TOKEN",
             ),
           ),
           Effect.orElseSucceed(() => false),
+          Effect.flatMap((instanceSetsToken) =>
+            instanceSetsToken ? Effect.succeed({}) : agentEnvironment.forCheckout(cwd),
+          ),
         );
-        const environment = instanceSetsToken ? {} : yield* agentEnvironment.forCheckout(cwd);
+        const [workspace, environment] = yield* Effect.all([readWorkspace, readEnvironment], {
+          concurrency: 2,
+        });
         return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           ...policy,
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),

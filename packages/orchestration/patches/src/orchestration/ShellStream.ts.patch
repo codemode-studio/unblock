@@ -1,15 +1,33 @@
 --- a/src/orchestration/ShellStream.ts
 +++ b/src/orchestration/ShellStream.ts
-@@ -236,7 +236,15 @@ interface ShellTrimFacts {
-
+@@ -271,8 +271,16 @@ interface ShellTrimFacts {
+ 
  const NEWEST_SETTLED_KEPT = 25;
-
--function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
+ 
+-/** With fewer than 25 settled, the oldest one is the cut, so nothing is older. */
+-function newestSettledCutMs(rows: ReadonlyArray<ShellTrimRow>): number | undefined {
 +interface SettledWindow {
 +  readonly olderSettledLimit?: number;
 +  readonly settledSince?: DateTime.Utc;
 +}
 +
++/** With fewer settled than are kept, the oldest one is the cut, so nothing is older. */
++function newestSettledCutMs(
++  rows: ReadonlyArray<ShellTrimRow>,
++  olderSettledLimit = 0,
++): number | undefined {
+   const settledTimes = rows
+     .flatMap((row) =>
+       isListedThreadLineage(row.lineage) &&
+@@ -282,10 +290,13 @@ function newestSettledCutMs(rows: ReadonlyArray<ShellTrimRow>): number | undefin
+         : [],
+     )
+     .sort((left, right) => right - left);
+-  return settledTimes[NEWEST_SETTLED_KEPT - 1] ?? settledTimes.at(-1);
++  return settledTimes[NEWEST_SETTLED_KEPT + olderSettledLimit - 1] ?? settledTimes.at(-1);
+ }
+ 
+-function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
 +function shellTrimFacts(
 +  rows: ReadonlyArray<ShellTrimRow>,
 +  { olderSettledLimit = 0, settledSince }: SettledWindow = {},
@@ -17,13 +35,12 @@
    const subagentParentIds = new Set<string>();
    const subagentThreadIds = new Set<string>();
    const remoteTaskParentIds = new Set<string>();
-@@ -255,8 +263,11 @@ function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
+@@ -296,7 +307,11 @@ function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
+       if (row.lineage.parentThreadId) subagentParentIds.add(row.lineage.parentThreadId);
      }
    }
-   settledTimes.sort((left, right) => right - left);
--  // With fewer than 25, the oldest one is the cut, so nothing is older.
--  const olderSettledBeforeMs = settledTimes[NEWEST_SETTLED_KEPT - 1] ?? settledTimes.at(-1);
-+  const oldest = settledTimes[NEWEST_SETTLED_KEPT + olderSettledLimit - 1] ?? settledTimes.at(-1);
+-  const olderSettledBeforeMs = newestSettledCutMs(rows);
++  const oldest = newestSettledCutMs(rows, olderSettledLimit);
 +  const olderSettledBeforeMs =
 +    oldest === undefined || settledSince === undefined
 +      ? oldest
@@ -31,16 +48,16 @@
    const counts = new Map<ProjectId, number>();
    const nestedSubagentAncestorIds = new Set<string>();
    for (const row of rows) {
-@@ -396,7 +407,7 @@ export function omitOlderSettledShells(input: {
+@@ -438,7 +453,7 @@ export function omitOlderSettledShells(input: {
    return omitOlderSettledShellsWith(input, shellTrimFacts(input.threads));
  }
-
+ 
 -interface ShellSubscriberOptions {
 +interface ShellSubscriberOptions extends SettledWindow {
    readonly omitIdleSubagents: boolean;
    readonly omitOlderSettled: boolean;
  }
-@@ -425,7 +436,7 @@ function selectSubscriberThreads(
+@@ -467,7 +482,7 @@ function selectSubscriberThreads(
    index: ReadonlyArray<ActiveShellIndexEntry>,
    options: ShellSubscriberOptions,
  ) {

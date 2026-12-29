@@ -1,12 +1,10 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-core/src/server/ModelCatalog.ts
-// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
 
-import type {
-  ModelCapabilities,
-  ProviderDriverKind,
-  ServerProviderModel,
-} from "@unblock/orchestration-contracts";
+import type { ModelCapabilities } from "@unblock/orchestration-contracts/model";
+import type { ProviderDriverKind } from "@unblock/orchestration-contracts/providerInstance";
+import type { ServerProviderModel } from "@unblock/orchestration-contracts/server";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 

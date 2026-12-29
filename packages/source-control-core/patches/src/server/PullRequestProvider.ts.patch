@@ -1,15 +1,15 @@
 --- a/src/server/PullRequestProvider.ts
 +++ b/src/server/PullRequestProvider.ts
-@@ -474,6 +474,8 @@ export interface PullRequestProviderApi {
+@@ -488,6 +488,8 @@ export interface PullRequestProviderApi {
      readonly query?: string | undefined;
      readonly cursor?: ProviderAcrossListCursor | undefined;
      readonly filters?: PullRequestListFilters | undefined;
 +    /** Only the rows one search returns: no further requests to vouch for silence or fill in rows. */
 +    readonly rowsOnly?: boolean | undefined;
+     readonly brief?: boolean | undefined;
    }) => Effect.Effect<ProviderBatchedChangeRequestPage, PullRequestProviderError>;
  
-   /**
-@@ -676,6 +678,8 @@ export interface PullRequestProviderApi {
+@@ -697,6 +699,8 @@ export interface PullRequestProviderApi {
        readonly number: number;
        readonly title?: string | undefined;
        readonly body?: string | undefined;

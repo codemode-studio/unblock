@@ -1,8 +1,8 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-core/src/server/maintenance.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
 
-import type { ProviderDriverKind } from "@unblock/orchestration-contracts";
+import type { ProviderDriverKind } from "@unblock/orchestration-contracts/providerInstance";
 import type * as Effect from "effect/Effect";
 
 export interface ProviderMaintenanceCapabilities {
@@ -22,6 +22,8 @@ export interface ProviderMaintenanceCapabilities {
    */
   readonly refreshLatestVersionSource?: {
     readonly key: string;
+    /** The update lock of the installation `run` writes to. */
+    readonly lockKey: string;
     readonly run: Effect.Effect<void>;
   };
   /** Separates installer release channels that share an update command. */

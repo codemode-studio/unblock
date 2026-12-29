@@ -1,18 +1,22 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/source-control-github/src/server/gitHubGraphQlClient.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/source-control-github/LICENSE-T3CODE.
 
 import { normalizeHost } from "@unblock/source-control-core/server/pullRequestUtils";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import { dual } from "effect/Function";
+import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Headers from "effect/http/Headers";
-import { GraphQLClientError, GraphQLMiddleware, GraphQLProtocol } from "effect/graphql";
+import * as GraphQLClientError from "effect/graphql/GraphQLClientError";
+import * as GraphQLMiddleware from "effect/graphql/GraphQLMiddleware";
+import * as GraphQLProtocol from "effect/graphql/GraphQLProtocol";
 import * as SourceControlRateLimit from "@unblock/source-control-core/server/SourceControlRateLimit";
 import {
   collectUint8StreamChunks,
@@ -376,16 +380,18 @@ export const call: {
     E | GitHubRequestPolicy.GitHubApiNotFoundError | GitHubRequestPolicy.GitHubApiResponseError,
     Exclude<R, GitHubGraphQlTarget>
   >;
-} = dual(2, <A, E, R>(effect: Effect.Effect<A, E, R>, target: GitHubGraphQlTarget["Service"]) =>
-  effect.pipe(
-    Effect.mapError((error) =>
-      GraphQLClientError.isGraphQLClientError(error)
-        ? (fromClientError(target, error) as
-            | E
-            | GitHubRequestPolicy.GitHubApiNotFoundError
-            | GitHubRequestPolicy.GitHubApiResponseError)
-        : error,
+} = Function.dual(
+  2,
+  <A, E, R>(effect: Effect.Effect<A, E, R>, target: GitHubGraphQlTarget["Service"]) =>
+    effect.pipe(
+      Effect.mapError((error) =>
+        GraphQLClientError.isGraphQLClientError(error)
+          ? (fromClientError(target, error) as
+              | E
+              | GitHubRequestPolicy.GitHubApiNotFoundError
+              | GitHubRequestPolicy.GitHubApiResponseError)
+          : error,
+      ),
+      Effect.provideService(GitHubGraphQlTarget, target),
     ),
-    Effect.provideService(GitHubGraphQlTarget, target),
-  ),
 );

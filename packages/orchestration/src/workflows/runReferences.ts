@@ -1,16 +1,13 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/workflows/runReferences.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 // What a run touched, for a person reading the run: the issue that started it, the pull request a
 // step merged. Anything that touches something calls `noteReference`; a new kind of thing is a
 // new caller, and nothing else changes.
-import {
-  type IssueRef,
-  type IssueState,
-  type PullRequestRef,
-  WorkflowReferenceKind,
-} from "@unblock/orchestration-contracts";
+import type { IssueRef, IssueState } from "@unblock/orchestration-contracts/issue";
+import type { PullRequestRef } from "@unblock/orchestration-contracts/pullRequest";
+import { WorkflowReferenceKind } from "@unblock/orchestration-contracts/workflow";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/Adapters/claudePreparedCompaction.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- An incremental digest of a streamed file.
@@ -32,10 +32,12 @@ const startsWithTaskNotification = (value: unknown) =>
   typeof value === "string" && value.startsWith(TASK_NOTIFICATION);
 
 // Claude's own report on an inherited background task, written into the copy on resume.
+// Its "This conversation is a copy" notice has isMeta and no promptSource.
 const isTaskNotificationEntry = (entry: Entry) =>
   field(entry, "type") === "user" &&
   field(field(entry, "origin"), "kind") === "task-notification" &&
-  field(entry, "promptSource") === "system" &&
+  (field(entry, "promptSource") === "system" ||
+    (field(entry, "promptSource") === undefined && field(entry, "isMeta") === true)) &&
   field(entry, "queueTranscriptOnly") === true &&
   startsWithTaskNotification(field(field(entry, "message"), "content"));
 
@@ -91,6 +93,11 @@ const drop = (value: unknown, key: string) =>
   value !== null &&
   Object.hasOwn(value, key) &&
   Reflect.deleteProperty(value, key);
+
+// Where Claude records background work: a shell command, an agent or workflow, an agent resumed by
+// message, a Monitor, and any of them still running when the session compacted.
+const BACKGROUND_TASK =
+  /"(?:backgroundTaskId|async_launched|resumedAgentId|timeoutMs|task_status)"/;
 
 function dropToolOutput(entry: Entry) {
   let dropped = drop(entry, "toolUseResult");
@@ -151,7 +158,7 @@ export function claudeTranscriptReader(options: ClaudeTranscriptReadOptions = {}
   const parse = (bytes: Uint8Array, last: boolean) => {
     const line = decoder.decode(bytes);
     decoder = new TextDecoder("utf-8", { ignoreBOM: true });
-    if (line.includes('"backgroundTaskId"')) backgroundTasks = true;
+    backgroundTasks ||= BACKGROUND_TASK.test(line);
     if (failed || line.trim() === "") return;
     let entry: unknown;
     try {
@@ -180,7 +187,7 @@ export function claudeTranscriptReader(options: ClaudeTranscriptReadOptions = {}
       parse(lines.end(), true);
       return {
         entries: failed ? undefined : (entries as ReadonlyArray<Entry>),
-        /** Whether any line mentions a background task. */
+        /** Whether any line may record a background task. */
         backgroundTasks,
         endsWithNewline,
         digest: hash?.digest("hex"),
@@ -287,22 +294,19 @@ export function isUnusedClaudeCompaction(entries: Entries, interruptedCut?: stri
 // arrive before /compact's boundary. Only the parent session owns those tasks. The copy must
 // be an unused compaction; this rewrites one of its lines.
 export function detachClaudeCompactionTask(line: string, sourceSessionId: string) {
-  if (!line.includes('"backgroundTaskId"')) return line;
+  if (!BACKGROUND_TASK.test(line)) return line;
   const entry: unknown = JSON.parse(line);
-  if (
-    field(entry, "type") !== "user" ||
-    field(field(entry, "forkedFrom"), "sessionId") !== sourceSessionId
-  )
-    return line;
-  const result = field(entry, "toolUseResult");
-  if (
-    typeof result !== "object" ||
-    result === null ||
-    typeof field(result, "backgroundTaskId") !== "string"
-  )
-    return line;
-  Reflect.deleteProperty(result, "backgroundTaskId");
-  return JSON.stringify(entry);
+  if (field(field(entry, "forkedFrom"), "sessionId") !== sourceSessionId) return line;
+  const attachment = field(entry, "attachment");
+  const result = field(entry, "type") === "user" ? field(entry, "toolUseResult") : undefined;
+  const detached = [
+    field(attachment, "type") === "task_status" && drop(attachment, "taskId"),
+    field(result, "status") === "async_launched" && drop(result, "status"),
+    field(result, "timeoutMs") !== undefined && drop(result, "taskId"),
+    drop(result, "resumedAgentId"),
+    drop(result, "backgroundTaskId"),
+  ].includes(true);
+  return detached ? JSON.stringify(entry) : line;
 }
 
 /** The active branch from its first entry to the newest one, following `parentUuid`. */

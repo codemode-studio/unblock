@@ -559,7 +559,7 @@ describe("pull requests on threads", () => {
     await second.logged(readFresh, from);
     const readsAfterMerge = github.requests
       .slice(merging)
-      .filter((each) => each.operations.includes("PullRequestCore")).length;
+      .filter((each) => each.operations.includes("PullRequestOverview")).length;
     other.state = "MERGED";
     other.mergedBy = "donnes-work";
     other.updatedAt = new Date().toISOString();

@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/contracts/src/modelSelection.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-contracts/LICENSE-T3CODE.
 
 import * as Effect from "effect/Effect";
@@ -17,9 +17,9 @@ const ModelSelectionWire = Schema.Struct({
 });
 
 const ModelSelectionSource = Schema.Struct({
-  provider: Schema.optional(Schema.Unknown),
-  instanceId: Schema.optional(Schema.Unknown),
-  model: Schema.Unknown,
+  provider: Schema.optional(Schema.NullOr(Schema.String)).annotateKey({ advertiseNull: true }),
+  instanceId: Schema.optional(Schema.NullOr(Schema.String)).annotateKey({ advertiseNull: true }),
+  model: Schema.String,
   // Keep decoding array or object forms; advertised MCP JSON Schema uses the object map.
   options: Schema.optional(Schema.NullOr(ProviderOptionSelections)),
 });
@@ -29,14 +29,8 @@ export const ModelSelection = ModelSelectionSource.pipe(
     ModelSelectionWire,
     SchemaTransformation.transformEffect({
       decode: (raw) => {
-        const instanceIdSource =
-          raw.instanceId !== undefined
-            ? raw.instanceId
-            : typeof raw.provider === "string"
-              ? raw.provider
-              : undefined;
         const base: Record<string, unknown> = {
-          instanceId: instanceIdSource,
+          instanceId: raw.instanceId ?? raw.provider ?? undefined,
           model: raw.model,
         };
         if (raw.options !== undefined && raw.options !== null) base.options = raw.options;

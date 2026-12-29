@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-fx/src/server/adapter.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-fx/LICENSE-T3CODE.
 
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
@@ -207,7 +207,7 @@ export interface FxAdapterOptions {
   ) => Effect.Effect<
     AcpSessionRuntime.AcpSessionRuntime["Service"],
     EffectAcpErrors.AcpError,
-    ChildProcessSpawner.ChildProcessSpawner | SecureRandom.SecureRandom | Scope.Scope
+    ChildProcessSpawner.ChildProcessSpawner | Scope.Scope
   >;
   readonly assertComplete?: Effect.Effect<void, EffectAcpErrors.AcpError>;
 }
@@ -271,6 +271,7 @@ export const makeFxAdapter = Effect.fn("makeFxAdapter")(function* (options: FxAd
     instanceId: options.instanceId,
     flavor: makeFxAcpAdapterFlavor(options),
     selfInvocation: options.selfInvocation,
+    environment: options.environment,
     ...(options.nativeLogging === undefined ? {} : { nativeLogging: options.nativeLogging }),
     ...(options.testHooks === undefined ? {} : { testHooks: options.testHooks }),
   });

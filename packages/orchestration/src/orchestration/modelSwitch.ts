@@ -1,13 +1,13 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/modelSwitch.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
+import type { ModelSelection } from "@unblock/orchestration-contracts/modelSelection";
 import {
   isCompactionCommandMessage,
-  type ModelSelection,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
-} from "@unblock/orchestration-contracts";
+} from "@unblock/orchestration-contracts/orchestrationV2";
 import { modelSelectionsEqual } from "@unblock/orchestration-shared/model";
 import { runRanAfter } from "@unblock/orchestration-shared/orchestrationV2ThreadError";
 

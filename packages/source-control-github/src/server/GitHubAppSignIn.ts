@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's packages/source-control-github/src/server/GitHubAppSignIn.ts at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// Stand-in for T3 Code's packages/source-control-github/src/server/GitHubAppSignIn.ts at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Unblock signs in to GitHub with the accounts `gh` holds or a saved token, never with an app of its
 // own, so there is never an app session to hand over and a sign-in cannot start.
 

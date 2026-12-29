@@ -1,19 +1,17 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/BackgroundCompaction.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
+import type { ProviderSessionId, ProviderThreadId, ThreadId } from "@unblock/orchestration-contracts/baseSchemas";
+import type { ModelSelection } from "@unblock/orchestration-contracts/modelSelection";
 import type {
-  ModelSelection,
   OrchestrationV2DomainEvent,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurnTokenUsage,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
-  ProviderInstanceId,
-  ProviderSessionId,
-  ProviderThreadId,
-  ThreadId,
-} from "@unblock/orchestration-contracts";
+} from "@unblock/orchestration-contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@unblock/orchestration-contracts/providerInstance";
 import { modelSelectionsEqual } from "@unblock/orchestration-shared/model";
 import type * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
 

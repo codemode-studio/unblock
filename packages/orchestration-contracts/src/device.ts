@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/contracts/src/device.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-contracts/LICENSE-T3CODE.
 
 import * as Effect from "effect/Effect";
@@ -74,7 +74,7 @@ export const EasDeviceHostConfig = Schema.Struct({
 export type EasDeviceHostConfig = typeof EasDeviceHostConfig.Type;
 
 /**
- * Alpha: devices leased from a Simlock gateway (https://incubator.callstack.com/simlock).
+ * Devices leased from a Simlock gateway (https://incubator.callstack.com/simlock).
  * Unblock never installs Simlock; the gateway and its workers are the user's own.
  */
 export const SimlockDeviceHostConfig = Schema.Struct({

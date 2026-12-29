@@ -1,14 +1,11 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-acp-registry/src/server/learnedModelOptions.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-acp-registry/LICENSE-T3CODE.
 
-import {
-  ProviderOptionDescriptor,
-  type ProviderInstanceId,
-  type ServerProvider,
-  type ServerProviderModel,
-  type ServerSettings,
-} from "@unblock/orchestration-contracts";
+import { ProviderOptionDescriptor } from "@unblock/orchestration-contracts/model";
+import type { ProviderInstanceId } from "@unblock/orchestration-contracts/providerInstance";
+import type { ServerProvider, ServerProviderModel } from "@unblock/orchestration-contracts/server";
+import type { ServerSettings } from "@unblock/orchestration-contracts/settings";
 import { createModelCapabilities } from "@unblock/orchestration-shared/model";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";

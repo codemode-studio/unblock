@@ -1,8 +1,8 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-acp-registry/src/server/kimiAcp.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-acp-registry/LICENSE-T3CODE.
 
-import type { OrchestrationV2ProviderFailure } from "@unblock/orchestration-contracts";
+import type { OrchestrationV2ProviderFailure } from "@unblock/orchestration-contracts/orchestrationV2";
 import { makeProviderFailure } from "@unblock/provider-core/server/failure";
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import { directoryCandidateNames } from "@unblock/orchestration-shared/directoryEntries";

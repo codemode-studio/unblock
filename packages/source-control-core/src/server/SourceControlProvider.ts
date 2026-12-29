@@ -1,12 +1,12 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/source-control-core/src/server/SourceControlProvider.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/source-control-core/LICENSE-T3CODE.
 
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
+import type { RepositoryIdentity } from "@unblock/orchestration-contracts/environment";
 import type {
-  RepositoryIdentity,
   ChangeRequest,
   ChangeRequestState,
   SourceControlProviderError,
@@ -14,7 +14,7 @@ import type {
   SourceControlProviderKind,
   SourceControlRepositoryCloneUrls,
   SourceControlRepositoryVisibility,
-} from "@unblock/orchestration-contracts";
+} from "@unblock/orchestration-contracts/sourceControl";
 
 export interface SourceControlLinkSubject {
   readonly title: string;
@@ -119,7 +119,11 @@ export function sourceControlRefFromInput(input: {
 
 export function repositoryPathFromRemoteUrl(url: string | null): string | null {
   const remote = url?.trim() ?? "";
-  const trimmed = /^(?:ssh|https?|git):\/\//iu.test(remote) ? remote.split(/[?#]/u, 1)[0]! : remote;
+  const trimmed = /^ssh:\/\//iu.test(remote)
+    ? remote.split("?", 1)[0]!
+    : /^(?:https?|git):\/\//iu.test(remote)
+      ? remote.split(/[?#]/u, 1)[0]!
+      : remote;
   if (trimmed.length === 0) {
     return null;
   }
@@ -130,6 +134,11 @@ export function repositoryPathFromRemoteUrl(url: string | null): string | null {
     );
   const path = match?.[1]?.trim() ?? "";
   return path.length > 0 ? path : null;
+}
+
+export interface CreatedChangeRequest extends ChangeRequest {
+  /** Whether the base is the repository's default branch; absent when the reply does not say. */
+  readonly intoDefaultBranch?: boolean;
 }
 
 export class SourceControlProvider extends Context.Service<
@@ -197,6 +206,11 @@ export class SourceControlProvider extends Context.Service<
     /** True when `createChangeRequest` opens the change request as a draft when asked. */
     readonly createsDraftChangeRequests?: boolean;
     /**
+     * True when `createChangeRequest` fails and opens nothing while a change request from the same
+     * head into the same base is open, so a caller need not look for one first.
+     */
+    readonly refusesDuplicateChangeRequests?: boolean;
+    /**
      * The private companion of the checkout's repository, made when it has none. The branch of
      * a private change request is pushed to `url` and never to the repository itself, which
      * everyone can read. Absent on a host without private change requests.
@@ -240,7 +254,7 @@ export class SourceControlProvider extends Context.Service<
       readonly draft?: boolean;
       /** Asked only of a provider with `privateChangeRequestRemote`, which holds the head. */
       readonly private?: boolean;
-    }) => Effect.Effect<ChangeRequest | void, SourceControlProviderError>;
+    }) => Effect.Effect<CreatedChangeRequest | void, SourceControlProviderError>;
     readonly getRepositoryCloneUrls: (input: {
       readonly cwd: string;
       readonly context?: SourceControlProviderContext;

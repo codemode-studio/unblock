@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/legacy/LegacyV1ThreadImporter.ts
-// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import {
@@ -7,24 +7,28 @@ import {
   threadPullRequestsOf,
 } from "../../sourceControl/threadPullRequests.ts";
 import {
-  ChatAttachment,
-  OrchestrationMessageContext,
-  DEFAULT_MODEL,
   EventId,
   MessageId,
-  ModelSelection,
+  ProjectId,
+  ThreadId,
+  TurnItemId,
+} from "@unblock/orchestration-contracts/baseSchemas";
+import { ChatAttachment } from "@unblock/orchestration-contracts/chatAttachment";
+import { OrchestrationMessageContext } from "@unblock/orchestration-contracts/composerContext";
+import { DEFAULT_MODEL } from "@unblock/orchestration-contracts/model";
+import { ModelSelection } from "@unblock/orchestration-contracts/modelSelection";
+import {
   type OrchestrationV2AppThread,
-  OrchestrationV2AppThreadJson,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
+  OrchestrationV2AppThreadJson,
+} from "@unblock/orchestration-contracts/orchestrationV2";
+import { ProviderInstanceId } from "@unblock/orchestration-contracts/providerInstance";
+import {
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
-  TurnItemId,
-} from "@unblock/orchestration-contracts";
+} from "@unblock/orchestration-contracts/threadPullRequest";
 import * as KeyedLock from "@unblock/orchestration-shared/KeyedLock";
 import * as NodeSqliteClient from "@unblock/orchestration-shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
@@ -71,6 +75,7 @@ interface LegacyThreadRow {
 
 interface LegacyRepairRow extends LegacyThreadRow {
   readonly payload_json: string;
+  readonly projection_updated_at: string;
 }
 
 interface LegacyMessageRow {
@@ -476,7 +481,8 @@ const make = Effect.gen(function* () {
         thread.branch_pull_request_json,
         thread.active_order_key,
         thread.deleted_at,
-        projection.payload_json
+        projection.payload_json,
+        projection.updated_at AS projection_updated_at
       -- Read markers in import order to keep V2 lookups near each other. CROSS JOIN
       -- checks only imported shells and reads V1 metadata only for repairs.
       FROM orchestration_v2_legacy_imports AS legacy_import NOT INDEXED
@@ -504,6 +510,10 @@ const make = Effect.gen(function* () {
       const legacyPullRequests = legacy.pullRequests ?? [];
       const repaired: OrchestrationV2AppThread = {
         ...current,
+        updatedAt: Option.getOrElse(
+          DateTime.make(row.projection_updated_at),
+          () => current.updatedAt,
+        ),
         pinnedAt: current.pinnedAt === undefined ? legacy.pinnedAt : current.pinnedAt,
         autoSettleDisabledAt:
           current.autoSettleDisabledAt === undefined

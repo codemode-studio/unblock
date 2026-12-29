@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/cloneUrl.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import { isWindowsDrivePath } from "./path.ts";
@@ -10,6 +10,12 @@ const SCP_LIKE_URL = /^(?:[^@/\s]+@)?(\[[^\]@/\s]+\]|[^:/\s[\]]+):(?!\/\/)(.+)$/
 // Userinfo may contain `@`; the last one before the first slash separates the host.
 const SSH_URL = /^ssh:\/\/(?:[^/\s]*@)?(\[[^\]@/\s]+\]|[^@:/\s]+)(:\d+)?\/(.+)$/;
 const HTTPS_URL = /^https?:\/\/(?:[^/\s]*@)?(\[[^\]@/\s]+\]|[^@:/\s]+)(:\d+)?\/(.+)$/;
+
+// GitHub.com and GitLab.com serve SSH on port 443 from these hosts, so HTTPS fails there.
+const SSH_ONLY_HOSTS = new Map([
+  ["ssh.github.com", "github.com"],
+  ["altssh.gitlab.com", "gitlab.com"],
+]);
 
 function parseCloneUrl(url: string): {
   protocol: CloneProtocol;
@@ -115,7 +121,9 @@ export function cloneUrlForProtocol(url: string, protocol: CloneProtocol): strin
     ? protocol === "ssh"
       ? "ssh.bitbucket.org"
       : "bitbucket.org"
-    : parsed.host;
+    : protocol === "https"
+      ? (SSH_ONLY_HOSTS.get(parsed.host.toLowerCase()) ?? parsed.host)
+      : parsed.host;
   // SCP paths are literal; URI paths use percent escapes.
   try {
     if (protocol === "ssh") return `git@${host}:${decodeURIComponent(parsed.path)}`;
@@ -166,6 +174,8 @@ export function cloneUrlRepositoryPath(url: string): string | null {
     return null;
   }
   const segments = [parsed.host, ...repositoryPath.split("/").filter(Boolean)];
+  // `~/.git` is the home folder itself, so it keeps the `.git` that is rejected below.
+  if (segments.length > 1 && segments.at(-1) === ".git" && segments.at(-2) !== "~") segments.pop();
   const last = segments.at(-1)!;
   if (last.endsWith(".git")) segments[segments.length - 1] = last.slice(0, -".git".length);
   if (

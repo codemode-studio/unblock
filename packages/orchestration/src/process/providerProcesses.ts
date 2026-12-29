@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/process/providerProcesses.ts at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// Stand-in for T3 Code's apps/server/src/process/providerProcesses.ts at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Upstream's identifies processes through the ACP package's process tree controller, which is not ported; this reads /proc on Linux and ps elsewhere.
 
 import * as NodeChildProcess from "node:child_process";
@@ -19,12 +19,17 @@ const ProcessIdentity = Schema.Struct({
   startTime: Schema.String,
 });
 type ProcessIdentity = typeof ProcessIdentity.Type;
+/** A kernel in a container may run as PID 1. A child never does, so no signal reaches PID 1. */
+const OwnerIdentity = Schema.Struct({
+  pid: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })),
+  startTime: Schema.String,
+});
 const OwnershipRecord = Schema.Struct({
   version: Schema.Literal(1),
   instanceId: Schema.String,
   hostname: Schema.String,
   stateDir: Schema.String,
-  owner: ProcessIdentity,
+  owner: OwnerIdentity,
   processes: Schema.Array(Schema.Struct({ ...ProcessIdentity.fields, pgid: Schema.Int })),
 });
 const decodeRecord = Schema.decodeUnknownSync(Schema.fromJsonString(OwnershipRecord));
@@ -80,7 +85,7 @@ const identity = (pid: number): Observed | undefined => {
   }
 };
 
-const matches = (expected: ProcessIdentity) =>
+const matches = (expected: typeof OwnerIdentity.Type) =>
   identity(expected.pid)?.startTime === expected.startTime;
 
 export const ProviderProcesses = Context.Reference<{
@@ -123,11 +128,14 @@ const make = Effect.gen(function* () {
     const recordPath = NodePath.join(directory, file);
     const record = readRecord(recordPath);
     if (record === undefined) continue;
-    if (record.hostname !== hostname || record.stateDir !== stateDir) continue;
+    if (record.stateDir !== stateDir) continue;
     if (matches(record.owner)) {
       if (record.owner.pid !== process.pid) hasOtherLiveOwner = true;
       continue;
     }
+    // A hostname can change under a live kernel, so it only limits cleanup: an owner in another
+    // container looks dead from here.
+    if (record.hostname !== hostname) continue;
     let survived = false;
     for (const survivor of record.processes) {
       if (survivor.pid === process.pid || !matches(survivor)) continue;

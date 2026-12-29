@@ -1,32 +1,32 @@
 --- a/src/orchestration/ThreadImportService.ts
 +++ b/src/orchestration/ThreadImportService.ts
-@@ -3,6 +3,7 @@
- // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
- 
- import {
-+  type ChatAttachment,
-   CommandId,
-   EventId,
-   threadMoveMessageId,
-@@ -31,7 +32,7 @@ import * as EventSink from "./EventSink.ts";
+@@ -9,6 +9,7 @@ import {
+   ThreadId,
+   type RunId,
+ } from "@unblock/orchestration-contracts/baseSchemas";
++import type { ChatAttachment } from "@unblock/orchestration-contracts/chatAttachment";
+ import type {
+   OrchestrationV2AppThread,
+   OrchestrationV2DomainEvent,
+@@ -37,7 +38,7 @@ import * as EventSink from "./EventSink.ts";
  import * as ImportedHistory from "./importedHistory.ts";
  import * as ThreadManagement from "./ThreadManagementService.ts";
  
 -const IMPORT_EVENT_PREFIX = "thread-import:v1";
 +export const IMPORT_EVENT_PREFIX = "thread-import:v1";
+ const MAX_KEPT_FAILURES = 100;
  
  /** The imported thread's events could not be written. */
- export class ThreadImportWriteError extends Schema.TaggedError<ThreadImportWriteError>()(
-@@ -91,6 +92,8 @@ export class ThreadImportService extends Context.Service<
+@@ -98,6 +99,8 @@ export class ThreadImportService extends Context.Service<
          readonly runtimeMode: RuntimeMode;
          readonly interactionMode: ProviderInteractionMode;
          readonly linkOrigin: OrchestrationV2LinkOrigin | undefined;
 +        /** Files the continuation carries, which this machine already keeps. */
 +        readonly continuationAttachments?: ReadonlyArray<ChatAttachment>;
          /** Prepares the thread's checkout, only when this import creates the thread. */
-         readonly workspace?: (threadId: ThreadId) => Effect.Effect<ImportedWorkspace, E>;
-       },
-@@ -270,7 +273,7 @@ const make = Effect.gen(function* () {
+         readonly workspace?: (
+           threadId: ThreadId,
+@@ -323,7 +326,7 @@ const make = Effect.gen(function* () {
                title: input.title,
              },
              text: input.continuationPrompt,

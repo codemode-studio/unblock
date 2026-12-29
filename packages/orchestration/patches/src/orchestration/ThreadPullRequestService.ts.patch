@@ -1,6 +1,6 @@
 --- a/src/orchestration/ThreadPullRequestService.ts
 +++ b/src/orchestration/ThreadPullRequestService.ts
-@@ -584,7 +584,10 @@ export const make = Effect.gen(function* () {
+@@ -589,7 +589,10 @@ export const make = Effect.gen(function* () {
        case "thread.created":
        case "thread.unarchived":
        case "thread.metadata-updated":
@@ -10,9 +10,9 @@
 +          ? Effect.void
 +          : enqueueThread(event.threadId, false);
        case "thread.unsettled":
-       case "checkpoint.captured":
          return enqueueThread(event.threadId, true);
-@@ -624,7 +627,7 @@ export const make = Effect.gen(function* () {
+       case "checkpoint.captured":
+@@ -655,7 +658,7 @@ export const make = Effect.gen(function* () {
            yield* worker.enqueue({ threadId: null, refresh: false });
            yield* worker.drain;
          }).pipe(Effect.repeat(Schedule.spaced("1 minute")), Effect.delay("1 minute"));

@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/mcp/McpGateway.ts at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// Stand-in for T3 Code's apps/server/src/mcp/McpGateway.ts at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Only the command servers Claude's own config names are proxied, so they start on first use. HTTP servers
 // keep the address and sign-in they were given, and the mcp-servers extension runs Unblock's own. Routes
 // are answered on a loopback listener of the gateway's own, which opens with the first of them.

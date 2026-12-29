@@ -1,6 +1,6 @@
 --- a/src/orchestration/Adapters/ClaudeAdapter.ts
 +++ b/src/orchestration/Adapters/ClaudeAdapter.ts
-@@ -203,6 +203,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
+@@ -218,6 +218,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
  import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
  
  import { resolveAttachmentPath } from "../../attachmentStore.ts";
@@ -8,7 +8,7 @@
  import * as McpGateway from "../../mcp/McpGateway.ts";
  import { prepareClaudeStdio } from "./ClaudeStdio.ts";
  import { snapshotMcpApp } from "../../mcpApps/McpAppSnapshot.ts";
-@@ -270,7 +271,7 @@ import type { ManagedServerProvider } from "@unblock/provider-core/server/snapsh
+@@ -288,7 +289,7 @@ import type { ManagedServerProvider } from "@unblock/provider-core/server/snapsh
  import {
    UNBLOCK_BROWSER_TOOL_INSTRUCTIONS,
    UNBLOCK_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
@@ -17,7 +17,7 @@
  } from "@unblock/provider-core/server/orchestrationInstructions";
  import { buildRuntimeInstructions } from "@unblock/provider-core/server/runtimeInstructions";
  import {
-@@ -925,7 +926,12 @@ export class ClaudeCodeStartupExitError extends Schema.TaggedError<ClaudeCodeSta
+@@ -972,7 +973,12 @@ export class ClaudeCodeStartupExitError extends Schema.TaggedError<ClaudeCodeSta
    },
  ) {
    override get message(): string {
@@ -31,7 +31,7 @@
    }
  }
  
-@@ -1020,6 +1026,19 @@ function claudeProcessExitFailure(
+@@ -1115,6 +1121,19 @@ function claudeProcessExitFailure(
    return exit === undefined ? undefined : { message: `${exit.status}.`, code: exit.code };
  }
  
@@ -51,7 +51,7 @@
  function closeClaudeQuery(queryRuntime: ClaudeQuery) {
    return Effect.try({
      try: () => queryRuntime.close(),
-@@ -1597,6 +1616,7 @@ const runClaudeWorker = Effect.fn("runClaudeWorker")(function* (input: {
+@@ -1777,6 +1796,7 @@ const runClaudeWorker = Effect.fn("runClaudeWorker")(function* (input: {
        {
          env: {
            ...input.environment,
@@ -59,17 +59,17 @@
            ELECTRON_RUN_AS_NODE: "1",
          },
        },
-@@ -1894,7 +1914,6 @@ export const makeClaudeQueryRunner = (
-       let answered = false;
+@@ -2117,7 +2137,6 @@ export const makeClaudeQueryRunner = (
        let conversationMissing = false;
+       let startupFailure: string | undefined;
        const appendStderr = (text: string) => {
 -        if (answered) return;
          stderrTail = (stderrTail + text).slice(-CLAUDE_STDERR_TAIL_LENGTH);
        };
        let descendants: ReturnType<typeof trackDescendants> | undefined;
-@@ -1948,7 +1967,10 @@ export const makeClaudeQueryRunner = (
+@@ -2175,7 +2194,10 @@ export const makeClaudeQueryRunner = (
              else child.once("spawn", () => child.pid !== undefined && hold(child.pid));
-             child.once("exit", stopScope);
+             child.once("exit", () => stopScope(false));
            }
 -          child.stderr.setEncoding("utf8").on("data", (chunk: string) => options.stderr?.(chunk));
 +          child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
@@ -79,14 +79,14 @@
            return child;
          });
        let spawnedProcess: ClaudeSpawnedProcess | undefined;
-@@ -1965,10 +1987,12 @@ export const makeClaudeQueryRunner = (
+@@ -2194,10 +2216,12 @@ export const makeClaudeQueryRunner = (
          routes &&
          settings &&
          (yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined)));
 +      const gatewayEndpoint =
-+        gateway && current?.mcpGatewayEnabled ? yield* gateway.endpoint : undefined;
++        gateway && routes ? yield* gateway.endpoint : undefined;
        const stdio =
--        routes && session && catalogDirectory && current?.mcpGatewayEnabled && originalServers
+-        routes && session && catalogDirectory && current && originalServers
 +        routes && session && catalogDirectory && current && gatewayEndpoint && originalServers
            ? yield* prepareClaudeStdio({
 -              session,
@@ -94,7 +94,40 @@
                options: { ...queryOptions, mcpServers: originalServers },
                cliMarker: platform !== "win32" ? cliId : undefined,
                routes,
-@@ -2185,19 +2209,15 @@ export const makeClaudeQueryRunner = (
+@@ -2240,7 +2264,10 @@ export const makeClaudeQueryRunner = (
+               ([name]) => name !== CLAUDE_UNBLOCK_MCP_SERVER && input.retryMcpInBackground?.(name),
+             )
+           : [];
+-      const closeStdio = Effect.sync(() => stdio?.close());
++      // Stop the routes now. The CLI can still read its settings until it exits.
++      const closeStdio = Effect.sync(() =>
++        spawnedProcess && !processExited ? stdio?.closeRoutes() : stdio?.close(),
++      );
+       const spawnClaudeCodeProcess = (spawnOptions: ClaudeSpawnOptions) => {
+         const child = spawnProcess(spawnOptions);
+         spawnedProcess = child;
+@@ -2289,6 +2316,7 @@ export const makeClaudeQueryRunner = (
+                 prompt,
+                 options: {
+                   ...options,
++                  ...(stdio?.settings ? { settings: stdio.settings } : {}),
+                   ...(background.length > 0 && {
+                     mcpServersDelivery: "initialize" as const,
+                     mcpServers: Object.fromEntries(background),
+@@ -2355,6 +2383,12 @@ export const makeClaudeQueryRunner = (
+                     // A timed-out registration reopens the CLI, which boots before it registers again.
+                     Effect.ensuring(Effect.suspend(() => onStartupPhase(undefined))),
+                   );
++                  if (stdio?.late && !processExited) {
++                    // User commands normally connect without holding up the first turn.
++                    void queryRuntime
++                      .setMcpServers({ ...foreground, ...stdio.late })
++                      .catch(() => {});
++                  }
+                   if (failed.length > 0) {
+                     yield* Effect.logWarning("orchestration-v2.claude-mcp-servers-unavailable", {
+                       threadId: input.threadId,
+@@ -2418,24 +2452,18 @@ export const makeClaudeQueryRunner = (
            Stream.catch((cause) =>
              Stream.fromEffect(
                Effect.gen(function* () {
@@ -107,10 +140,16 @@
 +                  Effect.timeoutOption(CLAUDE_STDERR_DRAIN_TIMEOUT),
 +                );
                  const refusedRoot = !answered && stderrTail.includes(CLAUDE_ROOT_REFUSAL);
--                const startupExit = answered ? undefined : claudeProcessExit(cause);
+-                const startupExit =
++                const exitInfo =
+                   startupFailure !== undefined
+                     ? { status: "Claude Code exited" }
+-                    : answered
+-                      ? undefined
+-                      : claudeProcessExit(cause);
 -                if (startupExit !== undefined) {
 -                  // The turn failure omits this output, so the log is the only place it is kept.
-+                const exitInfo = claudeProcessExit(cause);
++                    : claudeProcessExit(cause);
 +                if (exitInfo !== undefined) {
                    yield* Effect.logWarning("orchestration-v2.claude-startup-exit", {
                      threadId: input.threadId,
@@ -119,32 +158,36 @@
 +                    status: exitInfo.status,
                    });
                  }
-                 return yield* queryRunnerError(
-@@ -2206,9 +2226,9 @@ export const makeClaudeQueryRunner = (
-                     : conversationMissing ||
-                         (!answered && stderrTail.includes(CLAUDE_CONVERSATION_NOT_FOUND))
+                 const quotaRefusal =
+@@ -2452,9 +2480,9 @@ export const makeClaudeQueryRunner = (
                        ? new ClaudeConversationNotFoundError({ cause })
--                      : startupExit !== undefined
-+                      : exitInfo !== undefined
-                         ? new ClaudeCodeStartupExitError({
--                            status: startupExit.status,
-+                            status: exitInfo.status,
-                             guidance: providerProcessExitGuidance(stderrTail),
-                             cause,
-                           })
-@@ -2813,23 +2833,6 @@ function splitClaudeSleepTimerSteps(tail: string): string[] | undefined {
+                       : quotaRefusal !== undefined
+                         ? new ClaudeCodeLaunchQuotaError({ ...quotaRefusal, cause })
+-                        : startupExit !== undefined
++                        : exitInfo !== undefined
+                           ? new ClaudeCodeStartupExitError({
+-                              status: startupExit.status,
++                              status: exitInfo.status,
+                               guidance: providerProcessExitGuidance(
+                                 `${stderrTail}\n${startupFailure ?? ""}`,
+                                 startupFailure,
+@@ -3082,27 +3110,11 @@ function splitClaudeSleepTimerSteps(tail: string): string[] | undefined {
  
  const LISTED_BACKGROUND_TASK_IDS_MAX = 256;
  
 -// Claude Code defers most MCP tools behind ToolSearch, and the system prompt tells it when
 -// to reach for un_background_wait.
 -const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `
+-### Waiting
 -
--### Background work you wait on
--
--To wait for a background command or Monitor, call \`un_background_wait\` with \`taskIds: ["<id>"]\` before ending your turn. If only the user can end it (a sign-in), add \`needsUserAction: true\`. Do not mark work you leave running, or PRs.
+-To wait for background work (not dev servers), call \`un_background_wait\` before your turn ends. If only the user can end it (sign-in), add \`needsUserAction: true\`.
 -`;
 -
+ // Claude Code words every `Query.backgroundTasks` move as the user's, and only Unblock calls it.
+ const CLAUDE_BACKGROUND_MOVE_INSTRUCTIONS = `
+ 
+ "Manually backgrounded by user" means Unblock moved it to deliver a message, not the user.`;
+ 
 -// Claude 5.1+ returns text written before a tool call as a progress update, which the API
 -// returns only as a summary.
 -const CLAUDE_SEND_TO_USER_INSTRUCTIONS = `
@@ -156,13 +199,14 @@
  // Claude reads a CLAUDE.md that names a missing browser CLI as the user asking for it, and installs it.
  const CLAUDE_BROWSER_INSTRUCTIONS = `${UNBLOCK_BROWSER_TOOL_INSTRUCTIONS.trim()} A browser tool that project docs name but that is not installed is no reason to switch: use preview, and do not install it.`;
  
-@@ -3037,15 +3040,12 @@ export function makeClaudeQueryOptions(input: {
+@@ -3310,16 +3322,13 @@ export function makeClaudeQueryOptions(input: {
          buildRuntimeInstructions({
            harness: "Claude Code",
            agentFeedback,
 +          pullRequestLinking: false,
            runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
          }) +
+           CLAUDE_BACKGROUND_MOVE_INSTRUCTIONS +
            (input.mcpServers?.[CLAUDE_UNBLOCK_MCP_SERVER] === undefined
              ? ""
 -            : unblockOrchestrationInstructions({
@@ -174,7 +218,7 @@
                (browserInstructions ? `\n${CLAUDE_BROWSER_INSTRUCTIONS}\n` : "") +
                (deviceInstructions
                  ? `\n${UNBLOCK_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
-@@ -3136,30 +3136,6 @@ const readClaudeAppendSystemPromptFile = Effect.fnUntraced(function* (input: {
+@@ -3410,30 +3419,6 @@ const readClaudeAppendSystemPromptFile = Effect.fnUntraced(function* (input: {
  
  export const CLAUDE_UNBLOCK_MCP_TOOL_WILDCARD = "mcp__un__*";
  
@@ -205,7 +249,7 @@
  // The name this adapter registers Unblock's MCP server under, and so the one Claude gives for it.
  const CLAUDE_UNBLOCK_MCP_SERVER = "un";
  
-@@ -3184,7 +3160,7 @@ export function claudeMcpQueryOverrides(input: {
+@@ -3458,7 +3443,7 @@ export function claudeMcpQueryOverrides(input: {
    }
    const tools = session.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
    const mcpAllowedTools = input.readOnlySandbox
@@ -214,7 +258,7 @@
      : [CLAUDE_UNBLOCK_MCP_TOOL_WILDCARD];
    // The user's servers are not pre-approved: full access already skips the
    // prompt, so an allow rule would only bypass the modes that ask to approve.
-@@ -12080,7 +12056,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
+@@ -13070,7 +13055,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                providerSessionId: input.providerSessionId,
                providerThreadId: context.input.providerThread.id,
                providerTurnId: context.providerTurnId,
@@ -223,7 +267,7 @@
              });
            }
          });
-@@ -16072,16 +16048,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
+@@ -17477,16 +17462,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
              settings: adapterOptions.settings,
              promptSuggestions,
              ...(sdkSettings === undefined ? {} : { sdkSettings }),

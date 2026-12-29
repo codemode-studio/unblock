@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/contracts/src/guestShare.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-contracts/LICENSE-T3CODE.
 
 import * as Schema from "effect/Schema";
@@ -67,6 +67,19 @@ export const GuestShareCreateResult = Schema.Struct({
   share: ThreadGuestShare,
 });
 export type GuestShareCreateResult = typeof GuestShareCreateResult.Type;
+
+/** Threads with a link that has not expired on the host's clock, used or not. */
+export const GuestShareListResult = Schema.Struct({
+  shares: Schema.Array(
+    Schema.Struct({
+      threadId: ThreadId,
+      shareId: GuestShareId,
+      title: Schema.String,
+      guestName: ThreadGuestShare.fields.guestName,
+    }),
+  ),
+});
+export type GuestShareListResult = typeof GuestShareListResult.Type;
 
 const GUEST_SHARE_CREATE_MESSAGES = {
   disabled: "Guest links are off. Turn them on in Settings > Labs.",

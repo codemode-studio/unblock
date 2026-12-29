@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/path.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 export function isWindowsDrivePath(value: string): boolean {
@@ -146,6 +146,7 @@ export function foldSearchText(text: string): string {
 export function newProjectFolderName(name: string): string {
   const slug = foldLatinDiacritics(name)
     .toLowerCase()
+    .replace(/['‘’]/g, "")
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+/, "")
     .slice(0, 64)
@@ -229,11 +230,6 @@ const QUOTED_PATH_AT_END =
 const SHELL_ESCAPE = /\\([\s'"\\()[\]{}<>|&;$`!*?#~^=,])/g;
 // Inside POSIX double quotes a backslash only escapes these; `"\q"` keeps its backslash.
 const DOUBLE_QUOTED_ESCAPE = /\\(["\\$`])/g;
-
-/** Decodes backslash escapes in an unquoted POSIX shell path. */
-export function unescapeShellPath(value: string): string {
-  return value.replace(SHELL_ESCAPE, "$1");
-}
 
 // Folder browsers only navigate `~/` home paths, so a pasted `~\` path is not a replacement.
 function isPastedFolderPath(value: string): boolean {

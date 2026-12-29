@@ -1,8 +1,9 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/Adapters/ClaudeModeAvailability.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import type { ClaudeSettings, ProviderRuntimeModeLimitReason } from "@unblock/orchestration-contracts";
+import type { ProviderRuntimeModeLimitReason } from "@unblock/orchestration-contracts/server";
+import type { ClaudeSettings } from "@unblock/orchestration-contracts/settings";
 import { fromLenientJson } from "@unblock/orchestration-shared/schemaJson";
 import { resolveSettings as resolveClaudeSettings } from "@anthropic-ai/claude-agent-sdk";
 import * as Effect from "effect/Effect";
@@ -10,10 +11,8 @@ import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import {
-  ClaudeAgentSdkQueryRunnerError,
-  readClaudeLaunchArgSettings,
-} from "./ClaudeAdapterSupport.ts";
+import { readClaudeLaunchArgSettings } from "../../provider/Drivers/ClaudeSkills.ts";
+import { ClaudeAgentSdkQueryRunnerError } from "./ClaudeAdapterSupport.ts";
 
 export interface ClaudeBypassAvailability {
   readonly bypassDisabled: boolean;

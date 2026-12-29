@@ -1,15 +1,11 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-acp-registry/src/server/auth.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-acp-registry/LICENSE-T3CODE.
 
 import { graphemePrefix } from "@unblock/orchestration-shared/graphemes";
-import {
-  ProviderSetupError,
-  type ProviderAuthMethod,
-  type ProviderInstanceId,
-} from "@unblock/orchestration-contracts";
+import type { ProviderInstanceId } from "@unblock/orchestration-contracts/providerInstance";
+import { ProviderSetupError, type ProviderAuthMethod } from "@unblock/orchestration-contracts/providerSetup";
 import type { AcpRegistrySettings } from "../settings.ts";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as NodeUtil from "node:util";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -106,7 +102,6 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
 }) {
   const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const random = yield* SecureRandom.SecureRandom;
   const pty = yield* Effect.serviceOption(PtyAdapter.PtyAdapter);
   const coordinator = yield* Effect.serviceOption(
     AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
@@ -154,14 +149,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
               terminal: false,
             },
             clientInfo: { name: "un-provider-auth", version: "0.0.0" },
-          }).pipe(
-            Layer.provide(
-              Layer.mergeAll(
-                Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
-                Layer.succeed(SecureRandom.SecureRandom, random),
-              ),
-            ),
-          ),
+          }).pipe(Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner))),
         );
         return yield* Effect.service(AcpRuntime.AcpSessionRuntime).pipe(Effect.provide(context));
       }).pipe(

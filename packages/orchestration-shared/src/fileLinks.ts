@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/fileLinks.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import {
@@ -140,6 +140,16 @@ export function expandHomePath(
   return joinPath(home, path.slice(2), isWindowsAbsolutePath(home) ? "\\" : "/");
 }
 
+const LEADING_POSIX_CURRENT_DIR_PATTERN = /^(?:\.\/+)+/;
+const LEADING_WINDOWS_CURRENT_DIR_PATTERN = /^(?:\.[\\/]+)+/;
+
+function stripLeadingCurrentDir(path: string, isWindows: boolean): string {
+  return path.replace(
+    isWindows ? LEADING_WINDOWS_CURRENT_DIR_PATTERN : LEADING_POSIX_CURRENT_DIR_PATTERN,
+    "",
+  );
+}
+
 export function resolvePathLinkTarget(
   rawPath: string,
   cwd: string,
@@ -152,8 +162,9 @@ export function resolvePathLinkTarget(
   if (path.startsWith("~/") || (isWindowsAbsolutePath(cwd) && path.startsWith("~\\"))) {
     resolvedPath = expandHomePath(path, cwd, homeDirectory) ?? path;
   } else if (!isAbsolutePath(path)) {
-    const separator: "/" | "\\" = isWindowsAbsolutePath(cwd) ? "\\" : "/";
-    resolvedPath = joinPath(cwd, path.replace(/^(?:\.\/)+/, ""), separator);
+    const isWindows = isWindowsAbsolutePath(cwd);
+    const separator: "/" | "\\" = isWindows ? "\\" : "/";
+    resolvedPath = joinPath(cwd, stripLeadingCurrentDir(path, isWindows), separator);
   }
 
   return formatFilePathPosition({ ...position, path: resolvedPath });
@@ -173,7 +184,7 @@ export function resolveMarkdownLinkPath(path: string, baseDir: string): string {
   if (isHostPath(path)) return path;
   const isWindows = isWindowsAbsolutePath(baseDir);
   const separator = isWindows ? "\\" : "/";
-  const joined = joinPath(baseDir, path.replace(/^(?:\.\/)+/, ""), separator);
+  const joined = joinPath(baseDir, stripLeadingCurrentDir(path, isWindows), separator);
   const root = LINK_BASE_ROOT_PATTERN.exec(baseDir)?.[0];
   if (root === undefined) return joined;
 

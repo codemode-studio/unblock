@@ -1,8 +1,8 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-acp/src/server/capabilities.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-acp/LICENSE-T3CODE.
 
-import type { OrchestrationV2ProviderCapabilities } from "@unblock/orchestration-contracts";
+import type { OrchestrationV2ProviderCapabilities } from "@unblock/orchestration-contracts/orchestrationV2";
 
 export const AcpProviderCapabilities = {
   sessions: {
@@ -84,7 +84,7 @@ export const AcpProviderCapabilities = {
   checkpointing: {
     appCanCheckpointFilesystem: true,
     supportsNestedCheckpointScopes: true,
-    // ACP lacks truncation; rollback starts a fresh agent session and turn start replays the kept history.
+    // ACP lacks truncation; rollback clears the native session and turn start opens a fresh one with the kept history.
     providerCanRollbackConversation: false,
     providerRollbackReturnsSnapshot: true,
     providerCanReadConversationSnapshot: false,

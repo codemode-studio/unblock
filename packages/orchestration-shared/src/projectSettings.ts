@@ -1,28 +1,32 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/projectSettings.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
+import type {
+  DisabledSkills,
+  DisabledSkillsProjectOverride,
+  McpServerConfig,
+  McpServerProjectOverrides,
+  McpServers,
+} from "@unblock/orchestration-contracts/agentTools";
+import type { ProjectId } from "@unblock/orchestration-contracts/baseSchemas";
+import type { ThreadEnvMode } from "@unblock/orchestration-contracts/environment";
+import type { ModelSelection } from "@unblock/orchestration-contracts/modelSelection";
 import {
-  type DisabledSkills,
-  type DisabledSkillsProjectOverride,
-  type McpServerConfig,
-  type McpServerProjectOverrides,
-  type McpServers,
-  type ModelSelection,
-  PROJECT_FILE_BACKED_SETTINGS,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
-  type ProjectFileBackedSettingKey,
-  type ProjectId,
-  type ProjectScopedServerSettingKey,
-  type ProjectSettingsOverrides,
   resolveProjectProviderInstanceEnabled,
   resolveTextGenerationSelectionEnabled,
-  type ResolvedServerSettings,
+  type ProjectScopedServerSettingKey,
+  type ProjectSettingsOverrides,
   type ServerSettings,
-  type UnblockProjectFile,
-  type ThreadEnvMode,
   type WorktreeCleanupRules,
-} from "@unblock/orchestration-contracts";
+} from "@unblock/orchestration-contracts/settings";
+import {
+  PROJECT_FILE_BACKED_SETTINGS,
+  type ProjectFileBackedSettingKey,
+  type ResolvedServerSettings,
+  type UnblockProjectFile,
+} from "@unblock/orchestration-contracts/unblockProjectFile";
 import { readCustomModelEntries } from "./model.ts";
 import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "./path.ts";
 import { fallbackTextGenerationModelSelection } from "./serverSettings.ts";

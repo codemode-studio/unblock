@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/device/DeviceService.ts at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// Stand-in for T3 Code's apps/server/src/device/DeviceService.ts at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Devices are not in this build, so a thread holds no device sessions to close.
 
 import type { DeviceCloseInput, DeviceSession, ThreadId } from "@unblock/orchestration-contracts";

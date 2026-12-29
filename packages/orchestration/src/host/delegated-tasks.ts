@@ -351,7 +351,12 @@ export const make = Effect.gen(function* () {
     const followupRuns =
       childRun?.delegatedTaskId === task.id ? delegatedTaskRuns(child, task.id) : undefined;
     const taskResultRun =
-      followupRuns === undefined ? progress.resultRun : delegatedTaskResultRun(followupRuns);
+      followupRuns === undefined
+        ? progress.resultRun
+        : delegatedTaskResultRun(
+            followupRuns,
+            task.cancelledRunId === undefined ? child.messages : [],
+          );
     const taskWorkState =
       followupRuns === undefined
         ? progress.state

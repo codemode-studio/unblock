@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/terminal/Manager.ts at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// Stand-in for T3 Code's apps/server/src/terminal/Manager.ts at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Terminals are not in this build, so a thread has none to close and none running a program, and a missing
 // working folder is not recovered.
 

@@ -1,21 +1,18 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/ProjectCommands.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import { graphemeSegmenter } from "@unblock/orchestration-shared/graphemes";
 
-import {
-  type CommandId,
-  type EventId,
-  MAX_SCRIPT_ID_LENGTH,
-  type ModelSelection,
-  type ProjectIconOverride,
-  ProjectId,
-  type ProjectScript,
-  type ProjectTrackedFolder,
-  SCRIPT_RUN_COMMAND_PATTERN,
-  type ThreadEnvMode,
-} from "@unblock/orchestration-contracts";
+import { type CommandId, type EventId, ProjectId } from "@unblock/orchestration-contracts/baseSchemas";
+import type { ThreadEnvMode } from "@unblock/orchestration-contracts/environment";
+import { MAX_SCRIPT_ID_LENGTH, SCRIPT_RUN_COMMAND_PATTERN } from "@unblock/orchestration-contracts/keybindings";
+import type { ModelSelection } from "@unblock/orchestration-contracts/modelSelection";
+import type {
+  ProjectIconOverride,
+  ProjectScript,
+  ProjectTrackedFolder,
+} from "@unblock/orchestration-contracts/project";
 import { countProjectMonogramGraphemes } from "@unblock/orchestration-shared/projectMonogram";
 import * as DateTime from "effect/DateTime";
 import * as Result from "effect/Result";
@@ -141,7 +138,7 @@ export function planProjectCommand(input: {
           workspaceRoot,
           conflictingProjectId: state.workspaceOwner.projectId,
         });
-  const invalidScriptId = (
+  const invalidScripts = (
     scripts: ReadonlyArray<ProjectScript> | undefined,
     existingIds?: ReadonlySet<string>,
   ) => {
@@ -153,6 +150,11 @@ export function planProjectCommand(input: {
         );
       }
     }
+    // Setup and settle run only the first action that claims the role.
+    if (scripts.filter((script) => script.runOnWorktreeCreate).length > 1)
+      return invariant("A project can have only one action that runs on worktree creation.");
+    if (scripts.filter((script) => script.runOnSettle === true).length > 1)
+      return invariant("A project can have only one action that runs on settle.");
     return undefined;
   };
   const occurredAt = DateTime.formatIso(input.now);
@@ -174,7 +176,7 @@ export function planProjectCommand(input: {
           `Project '${command.projectId}' already exists and cannot be created twice.`,
         );
       }
-      const scriptError = invalidScriptId(command.scripts);
+      const scriptError = invalidScripts(command.scripts);
       if (scriptError !== undefined) return scriptError;
       const conflict = requireWorkspaceAvailable(command.workspaceRoot);
       if (conflict !== undefined) return Result.fail(conflict);
@@ -209,7 +211,7 @@ export function planProjectCommand(input: {
       }
       if (command.scripts !== undefined) {
         // Allow editing or removing persisted invalid script ids, while rejecting new invalid ids.
-        const scriptError = invalidScriptId(
+        const scriptError = invalidScripts(
           command.scripts,
           new Set(project.scripts.map((script) => script.id)),
         );

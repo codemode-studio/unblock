@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/provider/providerMaintenanceCommandCoordinator.ts at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// Stand-in for T3 Code's apps/server/src/provider/providerMaintenanceCommandCoordinator.ts at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // This build updates no provider, so no installation is ever being replaced. Upstream marks one with
 // proper-lockfile, whose signal-exit hooks every termination signal and can end the kernel itself.
 

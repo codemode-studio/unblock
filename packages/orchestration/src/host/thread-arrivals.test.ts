@@ -815,7 +815,7 @@ it.live(
     ),
 );
 
-it.live("an import interrupted after it kept the attachments removes them", () => {
+it.live("an import whose request is cut off still lands with its attachments", () => {
   let holding: Deferred.Deferred<void> | undefined;
   const reached = Deferred.makeUnsafe<void>();
   return withArrivals(
@@ -835,10 +835,18 @@ it.live("an import interrupted after it kept the attachments removes them", () =
           }),
         );
         yield* Deferred.await(reached);
-        const whileImporting = NodeFS.readdirSync(attachmentsDir);
-        yield* Fiber.interrupt(importing);
-        assert.lengthOf(whileImporting, 4);
-        assert.deepStrictEqual(NodeFS.readdirSync(attachmentsDir), []);
+        const kept = NodeFS.readdirSync(attachmentsDir);
+        const interrupting = yield* Effect.forkChild(Fiber.interrupt(importing));
+        yield* Deferred.succeed(holding, undefined);
+        yield* Fiber.join(interrupting);
+        const landed = yield* arrivals.cancelImport({
+          link: LINK,
+          threadId: request.source.threadId,
+          handoffId: request.source.handoffId,
+        });
+        assert.lengthOf(kept, 4);
+        assert.deepStrictEqual(NodeFS.readdirSync(attachmentsDir), kept);
+        assert.isTrue("arrived" in landed);
       }),
     {
       freeBytes: () =>

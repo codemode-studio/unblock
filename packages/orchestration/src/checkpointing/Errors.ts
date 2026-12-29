@@ -1,8 +1,9 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/checkpointing/Errors.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import { NonNegativeInt, ThreadId, type VcsError } from "@unblock/orchestration-contracts";
+import { NonNegativeInt, ThreadId } from "@unblock/orchestration-contracts/baseSchemas";
+import type { VcsError } from "@unblock/orchestration-contracts/vcs";
 import * as Schema from "effect/Schema";
 
 import type { ProjectionRepositoryError } from "../persistence/Errors.ts";

@@ -1,8 +1,9 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/provider/Drivers/ClaudeSkillDispatch.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import type { ServerProviderSkill } from "@unblock/orchestration-contracts";
+import type { ServerProviderSkill } from "@unblock/orchestration-contracts/server";
+import { userTextOfExpandedCitations } from "@unblock/orchestration-shared/assistantCitations";
 import { SKILL_MENTION_PATTERN } from "@unblock/orchestration-shared/composerInlineTokens";
 
 /**
@@ -22,6 +23,17 @@ export interface ClaudeSkillDispatch {
   readonly leadingText: string | undefined;
   /** `/name` plus the trailing text, ready to be the message's last text block. */
   readonly commandText: string;
+}
+
+/** A skill named only in a quoted reply is not invoked. Quotes are removed only after a match. */
+export function steerInvokesClaudeSkill(
+  text: string,
+  skills: ReadonlyMap<string, ClaudeSkillTarget>,
+): boolean {
+  return (
+    planClaudeSkillDispatch(text, skills) !== undefined &&
+    planClaudeSkillDispatch(userTextOfExpandedCitations(text), skills) !== undefined
+  );
 }
 
 export function planClaudeSkillDispatch(

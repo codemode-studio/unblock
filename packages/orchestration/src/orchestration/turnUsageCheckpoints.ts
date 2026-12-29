@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/turnUsageCheckpoints.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import type * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
@@ -39,7 +39,17 @@ export function makeTurnUsageCheckpoints() {
         turn.tokenUsage &&
         previous?.tokenUsage &&
         now < deadline &&
-        Equal.equals({ ...turn, tokenUsage: previous.tokenUsage }, previous)
+        Equal.equals(
+          {
+            ...turn,
+            tokenUsage: previous.tokenUsage,
+            // A weak ref can move with every reply. It waits with the counters.
+            ...(turn.nativeTurnRef?.strength === "weak"
+              ? { nativeTurnRef: previous.nativeTurnRef }
+              : {}),
+          },
+          previous,
+        )
       ) {
         pending = event;
         return { hold: true };

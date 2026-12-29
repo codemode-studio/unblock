@@ -1,15 +1,12 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/DelegateLaunches.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import type {
-  OrchestrationV2TurnItem,
-  ProviderInstanceId,
-  RunAttemptId,
-  ServerProvider,
-  ServerProviderUsageWindow,
-  ThreadId,
-} from "@unblock/orchestration-contracts";
+import type { RunAttemptId, ThreadId } from "@unblock/orchestration-contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@unblock/orchestration-contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@unblock/orchestration-contracts/providerInstance";
+import type { ServerProviderUsageWindow } from "@unblock/orchestration-contracts/providerUsageLimits";
+import type { ServerProvider } from "@unblock/orchestration-contracts/server";
 import type { ProviderInstance } from "@unblock/provider-core/server/driver";
 import {
   type UsageReport,
@@ -59,6 +56,7 @@ const pressureCodes = new Set([
   "api_error_529",
   "overloaded",
   "rate_limit",
+  "provider.rate-limit",
 ]);
 
 type LimitSignal =

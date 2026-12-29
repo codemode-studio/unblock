@@ -1,28 +1,29 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/workflows/WorkflowForge.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 // Issues and pull requests for workflows: the same trackers and hosts the app's own Issues and
 // Pull requests pages read, through the project's credentials. A step names a project the way
 // an agent step does, by id or by folder.
+import { PositiveInt, ProjectId, TrimmedNonEmptyString } from "@unblock/orchestration-contracts/baseSchemas";
 import {
   IssueDetail,
   IssueListEntry,
+  IssueRef,
   type IssueCreateResult,
   type IssueListState,
-  IssueRef,
+} from "@unblock/orchestration-contracts/issue";
+import {
   type PullRequestAction,
   type PullRequestDetail,
   type PullRequestListCursors,
-  PullRequestListEntry,
   type PullRequestListState,
   type PullRequestMergeMethod,
   type PullRequestRef,
-  PositiveInt,
-  ProjectId,
-  TrimmedNonEmptyString,
-  WorkflowReferenceKind,
-} from "@unblock/orchestration-contracts";
+  PullRequestListEntry,
+} from "@unblock/orchestration-contracts/pullRequest";
+import { WorkflowReferenceKind } from "@unblock/orchestration-contracts/workflow";
+import { matchesPullRequestQuery } from "@unblock/orchestration-shared/pullRequestComposerTrigger";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -158,9 +159,17 @@ export interface IssuePage {
 /** One slice of a listing, and where the next one starts; no `cursors` when there is none. */
 export interface PullRequestPage {
   readonly entries: ReadonlyArray<PullRequest>;
+  /** Hosts that cannot search: their rows are here whether or not they match the query. */
+  readonly localSearchHosts: ReadonlySet<string>;
   readonly cursors: PullRequestListCursors | undefined;
   readonly incomplete: boolean;
 }
+
+/** A host that searched can match text outside the row, so only the other hosts' rows are checked. */
+export const answersPullRequestQuery =
+  (localSearchHosts: ReadonlySet<string>, query = "") =>
+  (entry: PullRequest) =>
+    !localSearchHosts.has(entry.host) || matchesPullRequestQuery(entry, query);
 
 type PullRequestSeen = Parameters<typeof pullRequestReference>[1];
 /** A pull request as a run's reference, under the key every way of naming it shares. */

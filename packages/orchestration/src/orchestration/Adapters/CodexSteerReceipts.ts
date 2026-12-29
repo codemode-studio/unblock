@@ -1,8 +1,8 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/Adapters/CodexSteerReceipts.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import { ProviderDriverKind } from "@unblock/orchestration-contracts";
+import { ProviderDriverKind } from "@unblock/orchestration-contracts/providerInstance";
 import type * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
 
 export type CodexSteerUpdate = Extract<
@@ -33,7 +33,8 @@ export function recordCodexSteers(
   const steer = context.pendingSteers?.get(clientId);
   if (steer !== undefined) {
     context.pendingSteers?.delete(clientId);
-    context.lastRecordedSteer = steer.message;
+    // Codex reads a finished task's notice mid-turn, but the user's prompt still drives Tab suggestions.
+    if (steer.message.delegatedCompletion === undefined) context.lastRecordedSteer = steer.message;
     return [{ ...steer.update, status: "completed", atPromptStart: true }];
   }
   // Both item/started and item/completed can report this prompt. A subagent shares its parent's input.

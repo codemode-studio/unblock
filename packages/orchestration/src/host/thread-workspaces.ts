@@ -986,7 +986,7 @@ export const make = Effect.gen(function* () {
       yield* refuseWhileStarting(yield* realOrResolved(worktreePath), worktreePath);
       yield* git.removeWorktree({ cwd, path: worktreePath, force });
     } else {
-      yield* git.pruneWorktrees({ cwd, worktreePath });
+      yield* git.pruneWorktrees({ cwd, path: worktreePath });
     }
     const deleted = deletedBranch(branch);
     const kept =

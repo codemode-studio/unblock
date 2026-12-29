@@ -1,13 +1,13 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/source-control-core/src/shared/threadPullRequests.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/source-control-core/LICENSE-T3CODE.
 
+import type { OrchestrationV2AppThread } from "@unblock/orchestration-contracts/orchestrationV2";
 import type {
-  OrchestrationV2AppThread,
   ThreadLinkedPullRequest,
   ThreadPullRequestKey,
   ThreadPullRequestLink,
-} from "@unblock/orchestration-contracts";
+} from "@unblock/orchestration-contracts/threadPullRequest";
 import { canonicalRepositoryPath } from "@unblock/orchestration-shared/git";
 import { visibleThreadPullRequests } from "@unblock/orchestration-shared/threadPullRequests";
 

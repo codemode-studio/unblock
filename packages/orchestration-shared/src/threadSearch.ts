@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/threadSearch.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 // A typed straight apostrophe or double quote finds a curly one: iOS keyboards type "’" and "“”".
@@ -14,10 +14,12 @@ const foldThreadSearchCase = (text: string) =>
   foldCharacters(text.replaceAll("İ", "i").toLowerCase());
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// İ can also be stored as I and a combining dot, which a plain i finds too.
+const foldedPattern = (text: string) => escapeRegExp(text).replace(/i(?!\u0307)/g, "i\\u0307?");
 // U+0130, U+212A, and curly quotes are the only non-ASCII code points that fold to ASCII under foldThreadSearchCase.
 const directAsciiPattern = (text: string) =>
   escapeRegExp(text)
-    .replace(/i/g, "[i\\u0130]")
+    .replace(/i/g, "(?:i\\u0307?|\\u0130)")
     .replace(/k/g, "[k\\u212a]")
     .replace(/'/g, "['\\u2018\\u2019]")
     .replace(/"/g, '["\\u201c\\u201d]');
@@ -62,6 +64,8 @@ interface CompiledThreadSearchQuery {
   readonly query: string;
   readonly folded: string;
   readonly pattern: RegExp | null;
+  /** Used when `pattern` is null and the text holds a combining dot; otherwise indexOf is faster. */
+  readonly dotted: RegExp | null;
   readonly unfolded: boolean;
 }
 
@@ -84,7 +88,7 @@ function compileThreadSearchQuery(query: string): CompiledThreadSearchQuery {
   if (unfolded) {
     pattern = new RegExp(`${anchor}${words.map(directAsciiPattern).join("\\s+")}`, "gi");
   } else if (words.length > 1 || forms.length > 1) {
-    const alternatives = forms.map((form) => form.split(/\s+/).map(escapeRegExp).join("\\s+"));
+    const alternatives = forms.map((form) => form.split(/\s+/).map(foldedPattern).join("\\s+"));
     if (forms.length > 1) {
       alternatives[forms.indexOf(decomposed)] += WHOLE_CHARACTER_END;
       if (forms.length > 2) alternatives[forms.indexOf(folded)] += wholeCharacterEndFor(folded);
@@ -94,7 +98,9 @@ function compileThreadSearchQuery(query: string): CompiledThreadSearchQuery {
     }
     pattern = new RegExp(`${anchor}(?:${alternatives.join("|")})`, "gu");
   }
-  cachedQuery = { query, folded, pattern, unfolded };
+  const dotted =
+    pattern === null && folded.includes("i") ? new RegExp(foldedPattern(folded), "gu") : null;
+  cachedQuery = { query, folded, pattern, dotted, unfolded };
   return cachedQuery;
 }
 
@@ -107,8 +113,11 @@ function scanThreadSearchOccurrences(
 ): number {
   if (text.length === 0 || query.length === 0) return 0;
 
-  const { folded: foldedQuery, pattern, unfolded } = compileThreadSearchQuery(query);
+  const compiled = compileThreadSearchQuery(query);
+  const { folded: foldedQuery, dotted, unfolded } = compiled;
   const foldedText = unfolded ? text : foldThreadSearchCase(text);
+  const pattern =
+    compiled.pattern ?? (dotted !== null && foldedText.includes("\u0307") ? dotted : null);
   if (pattern !== null) {
     let count = 0;
     pattern.lastIndex = 0;

@@ -13,6 +13,12 @@ import Migration122 from "@unblock/orchestration/persistence/Migrations/122_Work
 import Migration123 from "@unblock/orchestration/persistence/Migrations/123_WorkflowRunTagIndex";
 import Migration125 from "@unblock/orchestration/persistence/Migrations/125_WorkflowRunReferenceLookup";
 import Migration131 from "@unblock/orchestration/persistence/Migrations/131_WorkflowRunResultPreviews";
+import Migration147 from "@unblock/orchestration/persistence/Migrations/147_WorkflowStepThreadIndex";
+import Migration154 from "@unblock/orchestration/persistence/Migrations/154_WorkflowRunsByWorkflowIndex";
+import Migration155 from "@unblock/orchestration/persistence/Migrations/155_WorkflowExpiryIndexes";
+import Migration156 from "@unblock/orchestration/persistence/Migrations/156_WorkflowRunningStepIndex";
+import Migration158 from "@unblock/orchestration/persistence/Migrations/158_WorkflowRunsParentWaitIndex";
+import Migration182 from "@unblock/orchestration/persistence/Migrations/182_WorkflowStepMessage";
 import * as StepServices from "@unblock/orchestration/workflows/stepServices";
 import * as Upstream from "@unblock/orchestration/workflows/workflow";
 import * as UpstreamAgent from "@unblock/orchestration/workflows/workflowAgent";
@@ -90,6 +96,12 @@ const migrations = Migrator.fromRecord({
     ),
   ),
   "904_UnblockReserved": Effect.void,
+  "905_WorkflowStepThreadIndex": Migration147,
+  "906_WorkflowRunsByWorkflowIndex": Migration154,
+  "907_WorkflowExpiryIndexes": Migration155,
+  "908_WorkflowRunningStepIndex": Migration156,
+  "909_WorkflowRunsParentWaitIndex": Migration158,
+  "910_WorkflowStepMessage": Migration182,
 });
 
 const primitivesOf = (

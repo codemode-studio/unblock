@@ -1,17 +1,15 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/orchestrationV2DedupedBodies.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
-import {
-  type CheckpointId,
-  type MessageId,
-  type NodeId,
-  type OrchestrationV2Checkpoint,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadHistoryPage,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2TurnItem,
-} from "@unblock/orchestration-contracts";
+import type { CheckpointId, MessageId, NodeId } from "@unblock/orchestration-contracts/baseSchemas";
+import type {
+  OrchestrationV2Checkpoint,
+  OrchestrationV2Subagent,
+  OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2TurnItem,
+} from "@unblock/orchestration-contracts/orchestrationV2";
 
 /**
  * For clients that opt in, the server blanks a turn item's body that its record already carries

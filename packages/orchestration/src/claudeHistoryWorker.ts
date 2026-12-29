@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/claudeHistoryWorker.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import {
@@ -19,6 +19,7 @@ const decodeHistoryOptions = Schema.decodeSync(
       title: Schema.optionalKey(Schema.String),
       agentId: Schema.optionalKey(Schema.String),
       limit: Schema.optionalKey(Schema.Number),
+      readHead: Schema.optionalKey(Schema.Boolean),
     }),
   ),
 );
@@ -28,13 +29,14 @@ export async function runClaudeHistoryWorker(
   sessionId: string | undefined,
   rawOptions: string | undefined,
 ): Promise<void> {
-  const { agentId, ...options } = decodeHistoryOptions(rawOptions ?? "{}");
+  const { agentId, readHead = true, ...options } = decodeHistoryOptions(rawOptions ?? "{}");
   if (!sessionId) throw new Error("Claude history session id is required.");
   const result =
     method === "getSessionMessages"
       ? await getSessionMessages(sessionId, options)
       : method === "forkSession"
         ? await forkSession(sessionId, options).then(async (forked) => {
+            if (!readHead) return forked;
             const headMessageId = await getSessionMessages(forked.sessionId, options)
               .then((messages) => messages.at(-1)?.uuid)
               .catch(() => undefined);

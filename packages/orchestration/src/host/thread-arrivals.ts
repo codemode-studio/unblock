@@ -7,6 +7,7 @@ import {
   type ChatAttachment,
   EnvironmentId,
   type ModelSelection,
+  OrchestratorMcpFailure,
   OrchestratorMcpImportedMessage,
   type OrchestratorMcpThreadImportInput,
   ProjectId,
@@ -876,9 +877,15 @@ export const make = Effect.fnUntraced(function* (options: UploadsOptions) {
                   messages,
                   continuationPrompt,
                   ...(attachments.length === 0 ? {} : { continuationAttachments: attachments }),
-                  workspace: () => workspaceFor(arrival, admitted, bundlePath),
+                  workspace: () =>
+                    workspaceFor(arrival, admitted, bundlePath).pipe(
+                      Effect.mapError(
+                        ({ message }) =>
+                          new OrchestratorMcpFailure({ code: "orchestration_error", message }),
+                      ),
+                    ),
                 })
-                .pipe(Effect.mapError(toRefusal)),
+                .pipe(Effect.mapError(toRefusal), Effect.uninterruptible),
           );
           yield* spend(arrival);
           return answered(result);

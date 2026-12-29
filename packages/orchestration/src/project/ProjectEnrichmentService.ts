@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/project/ProjectEnrichmentService.ts at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// Stand-in for T3 Code's apps/server/src/project/ProjectEnrichmentService.ts at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // No repository identity is resolved in this build: every project reads as having none.
 
 import type { RepositoryIdentity } from "@unblock/orchestration-contracts";

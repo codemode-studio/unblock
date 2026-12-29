@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/diagnostics/HistoryReads.ts at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// Stand-in for T3 Code's apps/server/src/diagnostics/HistoryReads.ts at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // History read counts are not collected in this build; the reference keeps upstream's default of none.
 
 import type {
@@ -31,7 +31,10 @@ type Observe = (
     | [
         route: Route,
         rows: ReadonlyArray<
-          OrchestrationV2ProjectedTurnItem | OrchestrationV2TurnItem | { readonly skipped: true }
+          | OrchestrationV2ProjectedTurnItem
+          | OrchestrationV2TurnItem
+          | { readonly skipped: true }
+          | { readonly unread: true }
         >,
         selected?: ReadonlyArray<{ readonly itemId: TurnItemId }>,
       ]

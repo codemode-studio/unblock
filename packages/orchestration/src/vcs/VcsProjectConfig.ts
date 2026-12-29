@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/vcs/VcsProjectConfig.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import * as Context from "effect/Context";
@@ -10,7 +10,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { VcsDriverKind, type VcsDriverKind as VcsDriverKindType } from "@unblock/orchestration-contracts";
+import { VcsDriverKind, type VcsDriverKind as VcsDriverKindType } from "@unblock/orchestration-contracts/vcs";
 import { fromLenientJson } from "@unblock/orchestration-shared/schemaJson";
 
 const ProjectVcsConfig = Schema.Struct({

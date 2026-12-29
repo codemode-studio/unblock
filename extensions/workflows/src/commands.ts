@@ -579,9 +579,12 @@ export const register = Effect.fnUntraced(function* (options: Options) {
       const runtime = yield* allowed(caller, runId, "Answering");
       yield* runtime
         .withEngine((workflows) =>
-          workflows.answer(runId, name, reason === undefined ? { choice } : { choice, reason }, {
-            label: "person",
-          }),
+          workflows.answer(
+            runId,
+            name,
+            reason === undefined ? { choice } : { choice, reason },
+            Effect.succeed({ label: "person" }),
+          ),
         )
         .pipe(Effect.mapError(explain));
       return {};

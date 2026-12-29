@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/provider/Drivers/ClaudeExecutable.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 // oxlint-disable effecttsgo/node-builtin-import -- resolves Windows launcher shims with win32 path rules and synchronous reads on any host OS
@@ -126,9 +126,9 @@ export const resolveClaudeSdkExecutablePath = Effect.fn("resolveClaudeSdkExecuta
 );
 
 /**
- * Returns an effect reading the real path of the installed Claude binary.
- * Updates repoint the installed link to a new version file, so comparing this
- * detects when a live CLI process was started from an older version.
+ * Returns an effect reading the identity of the installed Claude program.
+ * Updates repoint the installed link to a new version file, or on Windows swap
+ * the file in place, so the identity covers both the real path and the file.
  */
 export const claudeProgramReader = Effect.fn("claudeProgramReader")(function* (
   binaryPath: string,
@@ -139,7 +139,10 @@ export const claudeProgramReader = Effect.fn("claudeProgramReader")(function* (
   return Effect.promise(async () => {
     try {
       const resolved = await resolveExecutable(binaryPath, platform, environment);
-      return resolved === undefined ? undefined : await NodeFS.promises.realpath(resolved);
+      if (resolved === undefined) return undefined;
+      const program = await NodeFS.promises.realpath(resolved);
+      const { ino, size, mtimeMs } = await NodeFS.promises.stat(program);
+      return [program, ino, size, mtimeMs].join("\0");
     } catch {
       return undefined;
     }
@@ -148,7 +151,7 @@ export const claudeProgramReader = Effect.fn("claudeProgramReader")(function* (
 
 /**
  * Reports whether an update replaced the program a live CLI process started
- * from. An unreadable path on either side reports no update.
+ * from. An unreadable program on either side reports no update.
  */
 export const claudeProgramWasReplaced = (
   startedFrom: string | undefined,

@@ -1,15 +1,17 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/provider/Drivers/CodexHomeLayout.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's symlink has no type argument, and Windows needs a junction to link without elevation.
 import * as NodeFSP from "node:fs/promises";
 
-import { ProviderDriverKind, type CodexSettings } from "@unblock/orchestration-contracts";
+import { ProviderDriverKind } from "@unblock/orchestration-contracts/providerInstance";
+import type { CodexSettings } from "@unblock/orchestration-contracts/settings";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as PlatformError from "effect/PlatformError";
 
 import { expandHomePath } from "@unblock/provider-core/server/pathExpansion";
@@ -532,6 +534,19 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     effectiveHomePath,
   });
 });
+
+/** Edits of the shared config.toml. Watches its folder, because editors often replace the file. */
+export const codexSharedConfigChanges = (layout: CodexHomeLayout) =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      return fileSystem.watch(layout.sharedHomePath).pipe(
+        Stream.filter((event) => path.basename(event.path) === "config.toml"),
+        Stream.as(undefined),
+      );
+    }),
+  ).pipe(Stream.ignoreCause({ log: true }));
 
 export function codexContinuationIdentity(layout: CodexHomeLayout) {
   return {

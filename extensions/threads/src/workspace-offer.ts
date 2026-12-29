@@ -7,6 +7,7 @@ import {
   IsoDateTime,
   type OrchestrationV2AppThread,
   type OrchestrationV2LinkOrigin,
+  OrchestratorMcpFailure,
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
@@ -209,11 +210,17 @@ export const register = (
               ...(input.projectId === null
                 ? {
                     workspace: () =>
-                      Effect.map(privateFolder, (prepared) => ({
-                        worktreePath: prepared.agentFolder,
-                        branch: null,
-                        undo: workspaces.discard({ folder: null, prepared }),
-                      })),
+                      privateFolder.pipe(
+                        Effect.map((prepared) => ({
+                          worktreePath: prepared.agentFolder,
+                          branch: null,
+                          undo: workspaces.discard({ folder: null, prepared }),
+                        })),
+                        Effect.mapError(
+                          ({ message }) =>
+                            new OrchestratorMcpFailure({ code: "orchestration_error", message }),
+                        ),
+                      ),
                   }
                 : {}),
             })

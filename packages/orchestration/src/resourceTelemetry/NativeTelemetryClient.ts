@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/resourceTelemetry/NativeTelemetryClient.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// Stand-in for T3 Code's apps/server/src/resourceTelemetry/NativeTelemetryClient.ts at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // The native resource monitor is not in this build: the service is never provided, so readers fall back to `ps`.
 
 import type { ResourceMonitorProcessTableEntry } from "@unblock/orchestration-contracts";

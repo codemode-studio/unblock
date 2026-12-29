@@ -1,13 +1,10 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/ProviderSessionTransitionPolicy.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import type {
-  ModelSelection,
-  ProviderDriverKind,
-  ProviderInteractionMode,
-  RuntimeMode,
-} from "@unblock/orchestration-contracts";
+import type { ModelSelection } from "@unblock/orchestration-contracts/modelSelection";
+import type { ProviderDriverKind } from "@unblock/orchestration-contracts/providerInstance";
+import type { ProviderInteractionMode, RuntimeMode } from "@unblock/orchestration-contracts/providerPolicy";
 import { modelSelectionsEqual } from "@unblock/orchestration-shared/model";
 
 import type { ProviderContinuationIdentity } from "@unblock/provider-core/server/driver";

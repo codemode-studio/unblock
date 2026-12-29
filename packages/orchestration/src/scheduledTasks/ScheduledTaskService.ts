@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/scheduledTasks/ScheduledTaskService.ts at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// Stand-in for T3 Code's apps/server/src/scheduledTasks/ScheduledTaskService.ts at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Scheduled tasks are not in this build, so a thread has none to delete.
 
 import type { ThreadId } from "@unblock/orchestration-contracts";

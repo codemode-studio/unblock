@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/workspace/WorkspaceFolders.ts at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// Stand-in for T3 Code's apps/server/src/workspace/WorkspaceFolders.ts at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Tracked folders are not in this build: a thread reaches only its own cwd, with no submodules.
 
 import type {

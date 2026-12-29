@@ -1,19 +1,19 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/keybindings.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
+import { canonicalJsonDigest } from "@unblock/orchestration-contracts/canonicalDigest";
 import {
-  canonicalJsonDigest,
   type KeybindingRule,
   type KeybindingShortcut,
   type KeybindingWhenNode,
+  type ResolvedKeybindingRule,
+  type ResolvedKeybindingsConfig,
   MAX_KEYBINDINGS_COUNT,
   MAX_WHEN_EXPRESSION_DEPTH,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
-  type ResolvedKeybindingRule,
-  type ResolvedKeybindingsConfig,
   THREAD_JUMP_KEYBINDING_COMMANDS,
-} from "@unblock/orchestration-contracts";
+} from "@unblock/orchestration-contracts/keybindings";
 
 export {
   createKeybindingShortcutMatcher,

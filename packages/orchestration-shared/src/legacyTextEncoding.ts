@@ -1,8 +1,11 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/legacyTextEncoding.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 export type LegacyTextEncoding = "gb18030" | "euc-kr";
+
+let commonHangul: ReadonlySet<string> | undefined;
+let commonHanzi: ReadonlySet<string> | undefined;
 
 // Characters a text is likely to use, limited to the byte pairs GB2312 and KS X 1001 share (lead
 // 0xB0-0xC8), where the same bytes are a Chinese character in one and a Hangul syllable in the other.
@@ -15,8 +18,8 @@ const COMMON_HANGUL =
 // says nothing. The bytes are Korean only when they read as more ordinary Korean than Chinese;
 // a tie, or a runtime without the Korean decoder, keeps GB18030.
 export function createLegacyTextEncodingDetector() {
-  const hangulSet = new Set(COMMON_HANGUL);
-  const hanziSet = new Set(COMMON_HANZI);
+  const hangulSet = (commonHangul ??= new Set(COMMON_HANGUL));
+  const hanziSet = (commonHanzi ??= new Set(COMMON_HANZI));
   const chinese = new TextDecoder("gb18030");
   let korean = (() => {
     try {

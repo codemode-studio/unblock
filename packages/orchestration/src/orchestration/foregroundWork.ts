@@ -1,8 +1,9 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/foregroundWork.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import type { OrchestrationV2DomainEvent, RunId, ThreadId } from "@unblock/orchestration-contracts";
+import type { RunId, ThreadId } from "@unblock/orchestration-contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@unblock/orchestration-contracts/orchestrationV2";
 
 // Feed each consumer's events in commit order. A tool finishing while its run is still
 // running cannot end background work. The run transition itself triggers a fresh read.

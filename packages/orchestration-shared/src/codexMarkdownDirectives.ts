@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/codexMarkdownDirectives.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import { directiveFromMarkdown } from "mdast-util-directive";
@@ -263,7 +263,7 @@ function transformCodexDirectives(node: MarkdownAstNode, source: string, insideL
   }
 }
 
-const hasCodexDirectiveMarker = (markdown: string) =>
+export const hasCodexDirectiveMarker = (markdown: string) =>
   markdown.includes(`:${CODEX_FILE_CITATION_NAME}`) ||
   markdown.includes(`:${CODEX_FOLLOW_UP_NAME}`) ||
   markdown.includes(`::${CODEX_ARTIFACT_TEMPLATE_NAME}`);

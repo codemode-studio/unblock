@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/provider/providerCompatibility.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// Stand-in for T3 Code's apps/server/src/provider/providerCompatibility.ts at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // With no compatibility advisories in this build, policies are read but never applied, and no provider version is refused as broken.
 
 import type {

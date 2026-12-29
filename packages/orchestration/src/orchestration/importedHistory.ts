@@ -1,17 +1,15 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/importedHistory.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import {
-  type ChatAttachment,
-  EventId,
-  MessageId,
-  type ThreadId,
-  TurnItemId,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2TurnItem,
-} from "@unblock/orchestration-contracts";
+import { EventId, MessageId, TurnItemId, type ThreadId } from "@unblock/orchestration-contracts/baseSchemas";
+import type { ChatAttachment } from "@unblock/orchestration-contracts/chatAttachment";
+import type { OrchestrationMessageContext } from "@unblock/orchestration-contracts/composerContext";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2TurnItem,
+} from "@unblock/orchestration-contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
 /** One message of a conversation that happened before its thread ran here. */
@@ -20,6 +18,30 @@ export interface ImportedHistoryMessage {
   readonly text: string;
   readonly createdAt: string;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
+  readonly context?: OrchestrationMessageContext | undefined;
+}
+
+/**
+ * The context a message keeps in another environment. Its files do not move with it, and guest
+ * attribution names a share only the environment that opened it can vouch for.
+ */
+export function importableContext(
+  context: OrchestrationMessageContext | undefined,
+): OrchestrationMessageContext | undefined {
+  const records = context?.records
+    .filter(({ kind }) => kind !== "image" && kind !== "file")
+    .map((record) => {
+      if (
+        record.kind !== "preview-annotation" ||
+        !("screenshotContextId" in record) ||
+        record.screenshotContextId === undefined
+      ) {
+        return record;
+      }
+      const { screenshotContextId: _removed, ...annotation } = record;
+      return annotation;
+    });
+  return records?.length ? { version: 1, records } : undefined;
 }
 
 /**
@@ -65,6 +87,8 @@ export function importedMessageEvents(input: {
       turnItemEvent({ ...common, type: "reasoning", text: input.message.text, streaming: false }),
     ];
   }
+  const context =
+    input.message.role === "user" ? importableContext(input.message.context) : undefined;
   const message: OrchestrationV2ConversationMessage = {
     createdBy: input.message.role === "user" ? "user" : "agent",
     creationSource: "server",
@@ -75,6 +99,7 @@ export function importedMessageEvents(input: {
     role: input.message.role,
     text: input.message.text,
     attachments: input.message.attachments ?? [],
+    ...(context ? { context } : {}),
     streaming: false,
     createdAt: at,
     updatedAt: at,
@@ -90,6 +115,7 @@ export function importedMessageEvents(input: {
           inputIntent: "turn_start",
           text: input.message.text,
           attachments: input.message.attachments ?? [],
+          ...(context ? { context } : {}),
         }
       : {
           ...common,

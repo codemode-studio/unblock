@@ -1,8 +1,8 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/mcpApps/McpAppModelContext.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import type { ThreadId, TurnItemId } from "@unblock/orchestration-contracts";
+import type { ThreadId, TurnItemId } from "@unblock/orchestration-contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@unblock/orchestration-shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
@@ -113,8 +113,8 @@ export const layer = Layer.effect(
               AND json_extract(b.payload_json, '$.startedAt') IS NULL
               AND json_extract(b.payload_json, '$.restartContinuationOfRunId') IS NULL
             )
-            -- Mirrors isScheduledFreshRun: the run's first prompt, else its userMessageId's row. Older SQLite
-            -- (Node 22 ships 3.51) rejects an outer column in a subquery's ORDER BY, so the lookups are separate.
+            -- Mirrors isScheduledFreshRun: the run's first prompt, else its userMessageId's row. The lookups
+            -- are separate so each reads its own index.
             AND (
               CASE
                 WHEN EXISTS (

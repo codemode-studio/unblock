@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/orchestration-v2/PullRequestSyncReactor.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// Stand-in for T3 Code's apps/server/src/orchestration-v2/PullRequestSyncReactor.ts at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Keeps the snapshot of each pull request linked to a thread that is not settled, read through the
 // host's PullRequestHost: a new link at once, a pull request the host says someone acted on at once,
 // a thread's links once a run of it ends, and the rest each minute, the host deciding when a read reaches the code host. A merged pull

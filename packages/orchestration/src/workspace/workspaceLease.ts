@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/workspace/workspaceLease.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 // oxlint-disable effecttsgo/node-builtin-import -- lease wrappers do not require FileSystem/Path services
@@ -66,15 +66,16 @@ const leaseKey = (cwd: string) =>
     return key;
   });
 
+/** One key for every spelling of a workspace path, whether or not the folder exists. */
+export const workspaceKey = (cwd: string) =>
+  Effect.zipWith(HostProcess.isWindows, leaseKey(cwd), (isWindows, key) =>
+    isWindows ? key.toLowerCase() : key,
+  );
+
 const withCanonicalKey = <A, E, R>(
   cwd: string,
   run: (key: string) => Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> =>
-  HostProcess.isWindows.pipe(
-    Effect.flatMap((isWindows) =>
-      leaseKey(cwd).pipe(Effect.flatMap((key) => run(isWindows ? key.toLowerCase() : key))),
-    ),
-  );
+): Effect.Effect<A, E, R> => Effect.flatMap(workspaceKey(cwd), run);
 
 const makeKeyedLease = () => {
   const leases = new Map<string, { semaphore: Semaphore.Semaphore; users: number }>();

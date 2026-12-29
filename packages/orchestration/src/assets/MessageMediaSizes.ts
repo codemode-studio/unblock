@@ -1,9 +1,13 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/assets/MessageMediaSizes.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import type { OrchestrationV2MessageMediaSizes } from "@unblock/orchestration-contracts";
-import { classifyMarkdownImageSource, markdownImageSizeKey } from "@unblock/orchestration-shared/markdownLinks";
+import type { OrchestrationV2MessageMediaSizes } from "@unblock/orchestration-contracts/orchestrationV2";
+import {
+  classifyMarkdownImageSource,
+  markdownImageSizeKey,
+  viewedImageMarkdownSource,
+} from "@unblock/orchestration-shared/markdownLinks";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -14,6 +18,29 @@ import { HEADER_IMAGE_EXTENSIONS, readImageDimensionsFromHeader } from "./MediaF
 // Later images in a reply that embeds more size themselves as their asset URLs arrive.
 const MESSAGE_MEDIA_SIZES_MAX = 32;
 
+/** The pixel size of a host image, or null when it is missing or its header gives none. */
+const readHostImageSize = Effect.fn("MessageMediaSizes.readHostImageSize")(function* (
+  filePath: string,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  // The reader refuses non-canonical paths (`./`, symlinks); asset URLs resolve them first too.
+  return yield* toHostDrivePath(filePath).pipe(
+    Effect.flatMap((hostPath) => fileSystem.realPath(hostPath)),
+    Effect.flatMap(readImageDimensionsFromHeader),
+    Effect.orElseSucceed(() => null),
+  );
+});
+
+/** The pixel size of the image a tool opened, from the path the tool reported. */
+export const readViewedImageSize = Effect.fn("MessageMediaSizes.readViewedImageSize")(function* (
+  viewedPath: string,
+  workspaceRoot: string,
+) {
+  // The clients' own rule. It refuses network paths, which Windows would sign in to.
+  const source = classifyMarkdownImageSource(viewedImageMarkdownSource(viewedPath), workspaceRoot);
+  return source._tag === "WorkspaceFile" ? yield* readHostImageSize(source.path) : null;
+});
+
 /**
  * Reads the pixel sizes of the local images a finished message embeds, resolving relative paths
  * the way clients do. Missing or unreadable files are left out.
@@ -23,7 +50,6 @@ export const readMessageMediaSizes = Effect.fn("MessageMediaSizes.read")(functio
   workspaceRoot: string,
 ) {
   const path = yield* Path.Path;
-  const fileSystem = yield* FileSystem.FileSystem;
   // Most replies embed no image; only those pay for the chat pipeline's parse.
   if (!/!\[|<img\b/i.test(markdown)) return undefined;
   const { chatMarkdownImageSources } = yield* Effect.promise(
@@ -43,12 +69,8 @@ export const readMessageMediaSizes = Effect.fn("MessageMediaSizes.read")(functio
   const read = yield* Effect.forEach(
     files,
     (file) =>
-      // The reader refuses non-canonical paths (`./`, symlinks); asset URLs resolve them first too.
-      toHostDrivePath(file.path).pipe(
-        Effect.flatMap((hostPath) => fileSystem.realPath(hostPath)),
-        Effect.flatMap(readImageDimensionsFromHeader),
+      readHostImageSize(file.path).pipe(
         Effect.map((size) => (size === null ? [] : [[file.key, size] as const])),
-        Effect.orElseSucceed(() => []),
       ),
     { concurrency: 4 },
   );

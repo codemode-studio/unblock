@@ -1,14 +1,22 @@
 --- a/src/orchestration/Orchestrator.ts
 +++ b/src/orchestration/Orchestrator.ts
-@@ -121,6 +121,7 @@ import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullR
- import { outputRequestProblem } from "./runOutput.ts";
- import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
+@@ -144,6 +144,7 @@ import {
+ import { outputRequestProblem, wasCutOwingOutput } from "./runOutput.ts";
+ import { BACKGROUND_WORK_REFUSALS, userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
  import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 +import * as AssistantTextHub from "../host/assistant-text-hub.ts";
- import { withoutParentSpan } from "../serverActivation.ts";
+ import { ServerActivation, withoutParentSpan } from "../serverActivation.ts";
  import { recordThreadOpen } from "@unblock/orchestration-shared/paletteSearch";
  import { isSlashCommand } from "@unblock/orchestration-shared/composerTrigger";
-@@ -1179,7 +1180,7 @@ function delegatedCompletionWakeDetail(
+@@ -568,6 +569,7 @@ export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
+ 
+ type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
+   readonly allowAlreadySettled?: true;
++  readonly allowSettledMeanwhile?: true;
+ };
+ export type QueuedRunEditCommand = Extract<
+   OrchestrationV2Command,
+@@ -1317,7 +1319,7 @@ function delegatedCompletionWakeDetail(
            return detail;
          }
        }
@@ -17,7 +25,7 @@
      })
      .join("\n\n");
  }
-@@ -1954,6 +1955,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2179,6 +2181,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
    const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
    const projectionStore = yield* ProjectionStoreV2;
    const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
@@ -43,7 +51,16 @@
    const nextTurnItemOrdinal = (
      projection: Pick<OrchestrationV2ThreadProjection, "thread"> &
        Partial<Pick<OrchestrationV2ThreadProjection, "turnItems">>,
-@@ -2239,7 +2259,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2497,17 +2518,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+   const readProviderSwitchItems = (threadId: ThreadId, runIds: ReadonlyArray<RunId>) =>
+     projectionStore
+       .getProviderSwitchHistory(threadId, runIds)
+-      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
++      .pipe(
++        Effect.map((items) => items.map((item) => ("type" in item ? withLatestText(item) : item))),
++        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
++      );
+ 
    const readHandoffItems = (threadId: ThreadId, runIds?: ReadonlyArray<RunId | null>) =>
      projectionStore
        .getHandoffItems(threadId, runIds)
@@ -53,9 +70,18 @@
 +        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
 +      );
  
+   const readBoundedHandoffItems = (threadId: ThreadId, runIds?: ReadonlyArray<RunId>) =>
+     projectionStore
+       .getBoundedHandoffItems(threadId, runIds)
+-      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
++      .pipe(
++        Effect.map((items) => items.map((item) => ("type" in item ? withLatestText(item) : item))),
++        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
++      );
+ 
    // Only a thread that ran on several instances can hold a session another one compacted past;
    // provider-switching dispatches reload full history before reading it.
-@@ -7357,7 +7380,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -8001,7 +8031,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      const madeGroup =
        groupsFork && sourceGroup === undefined ? newGroupFor(sourceProjection.thread) : undefined;
      const group = groupsFork ? (sourceGroup ?? madeGroup) : undefined;
@@ -64,7 +90,7 @@
        .plan({
          sourceProjection,
          sourceRun,
-@@ -7380,6 +7403,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -8024,6 +8054,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          createdAt: now,
        })
        .pipe(mapDispatchError(command));
@@ -73,7 +99,7 @@
  
      yield* emitEvent({
        type: "thread.created",
-@@ -13158,7 +13183,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -14009,7 +14041,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
              : command.feedbackStatus === "sent"
                ? "completed"
                : "cancelled",
@@ -82,7 +108,7 @@
            startedAt: existing?.startedAt ?? now,
            completedAt: pending ? null : now,
            updatedAt: now,
-@@ -15305,7 +15330,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -16257,7 +16289,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
            emitted: yield* Ref.get(input.events),
            allocateEventId,
          }).pipe(mapDispatchError(input.command));
@@ -94,7 +120,7 @@
          for (const nested of child.turnItems) {
            if (nested.type === "subagent") dying.push({ projection: child, subagent: nested });
          }
-@@ -15549,7 +15577,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -16542,7 +16577,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          ...base,
          ...(message.nodeId === null ? {} : { nodeId: message.nodeId }),
          type: "message.updated",
@@ -103,7 +129,7 @@
        });
      }
      const delegatedNodeIds = new Set(
-@@ -15599,7 +15627,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -16592,7 +16627,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          linkedChildThreadIds: new Set([run.threadId]),
        },
      }).pipe(mapDispatchError(input.command));
@@ -112,7 +138,7 @@
      for (const request of input.projection.runtimeRequests) {
        if (
          request.status !== "pending" ||
-@@ -16077,7 +16105,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -17071,7 +17106,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                emitted: yield* Ref.get(events),
                allocateEventId,
              }).pipe(mapDispatchError(command));
@@ -124,12 +150,35 @@
            }
          }
          return;
-@@ -19907,7 +19938,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
-             ) {
-               return { run };
+@@ -17653,7 +17691,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+     if (providerTurn === undefined) {
+       // Force stop picked this run before it settled; one that ended meanwhile has nothing to stop.
+       if (
+-        command.allowAlreadySettled === true &&
++        (command.allowAlreadySettled === true || command.allowSettledMeanwhile === true) &&
+         !hasBackgroundWork &&
+         !isActiveRun(run) &&
+         run.status !== "queued"
+@@ -20780,7 +20818,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+           command.type === "thread.pull-request.watch" ||
+           command.type === "thread.interrupt.unresponsive" ||
+           command.type === "thread.stop" ||
+-          (command.type === "run.interrupt" && command.allowAlreadySettled === true) ||
++          (command.type === "run.interrupt" &&
++            (command.allowAlreadySettled === true || command.allowSettledMeanwhile === true)) ||
+           command.type === "subagent.stop" ||
+           // Closing a share again, or after it ended, is not an error.
+           command.type === "thread.guest-share.close" ||
+@@ -21344,7 +21383,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+                 ) {
+                   return { run };
+                 }
+-                const dispatch = yield* dispatchWithReceiptEffect({ ...command, runId: run.id });
++                const dispatch = yield* dispatchWithReceiptEffect({
++                  ...command,
++                  runId: run.id,
++                  allowSettledMeanwhile: true,
++                });
+                 return { run, dispatch };
+               }
              }
--            const dispatch = yield* dispatchWithReceiptEffect(target);
-+            const dispatch = yield* dispatchWithReceiptEffect({ ...target, allowAlreadySettled: true });
-             return { run, dispatch };
-           }
-           const continuation = yield* getRestartContinuation(run).pipe(mapDispatchError(command));

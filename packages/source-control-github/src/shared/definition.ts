@@ -1,8 +1,9 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/source-control-github/src/shared/definition.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/source-control-github/LICENSE-T3CODE.
 
-import { makeProviderSettingsSchema, SourceControlProviderKind } from "@unblock/orchestration-contracts";
+import { makeProviderSettingsSchema } from "@unblock/orchestration-contracts/settings";
+import { SourceControlProviderKind } from "@unblock/orchestration-contracts/sourceControl";
 import {
   buildCommitUrl,
   changeRequestUrlBelow,
@@ -33,7 +34,9 @@ const CHANGE_REQUEST_PATH = /^\/([^/]+\/[^/]+)\/pull\/(\d+)(?:\/|$)/u;
 const COMMIT_PATH =
   /^\/([^/]+\/[^/]+)\/(?:commit|pull\/\d+\/(?:commits|changes))\/([0-9a-f]+)\/?$/iu;
 const ISSUE_PATH = /^\/([^/]+\/[^/]+)\/issues\/(\d+)(?:\/|$)/u;
-const REPOSITORY_PAGE_PATH = /^\/([^/]+\/[^/]+)\/(?:tree|blob|pull|issues|commit)\/[^/]/u;
+// A repository is exactly two segments here, so its bare URL matches too and loses a `?tab=` suffix.
+const REPOSITORY_PAGE_PATH =
+  /^\/(?!(?:orgs|organizations|enterprises|settings|marketplace|sponsors|apps|topics|collections|users|pulls|issues)\/)([^/]+\/[^/]+)(?:\/?$|\/(?:tree|blob|blame|raw|pulls?|issues|commits?|compare|releases|tags|branches|actions|discussions|wiki|labels|milestones?|projects|packages|deployments|settings|security|pulse|graphs|network|activity|forks|stargazers|watchers|edit|new|upload|delete|search|find|community|codespaces)(?:\/|$))/u;
 
 const KIND = SourceControlProviderKind.make("github");
 
@@ -111,8 +114,10 @@ export const definition = defineSourceControl({
   // project's host vouches for it as a GitHub Enterprise Server.
   parseIssueUrl: (url, known) =>
     known || isGitHubHost(url.hostname) ? parseIssuePath(url, ISSUE_PATH) : null,
-  repositoryUrlFromPage: (url) =>
-    isGitHubHost(url.hostname) ? repositoryUrlFromPagePath(url, REPOSITORY_PAGE_PATH) : null,
+  repositoryUrlFromPage: (url, known) =>
+    known || isGitHubHost(url.hostname)
+      ? repositoryUrlFromPagePath(url, REPOSITORY_PAGE_PATH)
+      : null,
   // GitHub writes every bare reference through `/issues/`, including pull requests.
   changeRequestUrlFromReferenceAutolink: (url) => {
     const match = isGitHubHost(url.hostname) ? ISSUE_PATH.exec(url.pathname) : null;
@@ -145,6 +150,7 @@ export const definition = defineSourceControl({
       : new URL(`/${encodeURIComponent(login)}`, repositoryUrl).toString(),
   referenceAutolinks: gitHubReferenceAutolinks,
   githubEmoji: true,
+  pageRelativeLinks: true,
   changeRequestChecksUrl: (changeRequestUrl) => `${changeRequestUrl.replace(/\/+$/u, "")}/checks`,
   changeRequestArtifactsUrl: (url) =>
     url.startsWith("https://github.com/") ? changeRequestUrlBelow(url, "artifacts") : null,

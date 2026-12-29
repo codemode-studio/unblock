@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/Adapters/ClaudeAdapterSupport.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import type {
@@ -11,24 +11,20 @@ import type {
   Query as ClaudeQuery,
   SDKMessage,
   SDKUserMessage,
-  Settings as ClaudeSdkSettings,
 } from "@anthropic-ai/claude-agent-sdk";
+import type { ThreadId } from "@unblock/orchestration-contracts/baseSchemas";
+import type {
+  OrchestrationV2ProviderCapabilities,
+  OrchestrationV2ProviderSession,
+} from "@unblock/orchestration-contracts/orchestrationV2";
 import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
-  type ClaudeSettings,
-  type OrchestrationV2ProviderCapabilities,
-  type OrchestrationV2ProviderSession,
-  type ThreadId,
-} from "@unblock/orchestration-contracts";
+} from "@unblock/orchestration-contracts/providerInstance";
 import type * as IdAllocator from "@unblock/provider-core/server/IdAllocator";
 import type * as McpProviderSessions from "@unblock/provider-core/server/McpProviderSessions";
 import type { McpProviderSessionConfig } from "@unblock/provider-core/server/mcpSession";
-import { expandHomePath } from "@unblock/provider-core/server/pathExpansion";
 import * as ProviderEventLoggers from "@unblock/provider-core/server/ProviderEventLoggers";
-import { parseCliArgs } from "@unblock/orchestration-shared/cliArgs";
-import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
-import { fromLenientJson } from "@unblock/orchestration-shared/schemaJson";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -41,6 +37,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { catalogMaxAgeMs } from "../../mcp/StdioCatalog.ts";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
@@ -48,7 +45,6 @@ import type * as Stream from "effect/Stream";
 import * as ServerConfig from "../../config.ts";
 import { isProcessAlive } from "../../serverRuntimeState.ts";
 import type * as PortScanner from "../../preview/PortScanner.ts";
-import { claudeLaunchArgParseOptions } from "../../provider/Drivers/ClaudeSkills.ts";
 import type * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 
 export const CLAUDE_PROVIDER = ProviderDriverKind.make("claudeAgent");
@@ -112,7 +108,7 @@ export const ClaudeProviderCapabilities = {
     supportsApplyPatchApproval: false,
     approvalsHaveNativeRequestIds: true,
     approvalCallbacksAreLiveOnly: true,
-    approvalsCanOriginateFromSubagents: false,
+    approvalsCanOriginateFromSubagents: true,
   },
   planning: {
     emitsPlanUpdated: true,
@@ -258,6 +254,11 @@ export interface ClaudeAgentSdkQuerySession {
   readonly close: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   /** Completes once the CLI process has exited, after its last transcript write. */
   readonly exited?: Effect.Effect<void>;
+  /**
+   * Whether a server the thread's agent started, such as a dev server or a database, is listening.
+   * Closing this process ends it. Scans the host's ports, so ask only before closing.
+   */
+  readonly hasListeningServer: Effect.Effect<boolean>;
   /** User MCP servers left out after Claude never finished registering them. */
   readonly unavailableMcpServers?: ReadonlyArray<string>;
 }
@@ -274,22 +275,12 @@ export class ClaudeAgentSdkQueryRunnerError extends Schema.TaggedError<ClaudeAge
   }
 }
 
-export class ClaudeSettingsLaunchArgError extends Schema.TaggedError<ClaudeSettingsLaunchArgError>()(
-  "ClaudeSettingsLaunchArgError",
-  {
-    path: Schema.optional(Schema.String),
-    cause: Schema.optional(Schema.Defect()),
-  },
-) {
-  override get message(): string {
-    return `Claude could not read the --settings launch argument${this.path === undefined ? "" : ` at ${this.path}`} as a JSON object. Fix it in the Claude launch arguments, then send the message again.`;
-  }
-}
-
 export interface ClaudeAgentSdkSessionForkInput {
   readonly sessionId: string;
-  readonly options: ForkSessionOptions;
+  /** `readHead: false` skips reading the whole copy back for its `headMessageId`. */
+  readonly options: ForkSessionOptions & { readonly readHead?: boolean };
   readonly environment: NodeJS.ProcessEnv;
+  readonly timeout?: Duration.Input;
   readonly threadId: ThreadId;
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];
 }
@@ -347,9 +338,6 @@ export type ClaudeAdapterDriverEnv =
   | Path.Path
   | ProviderInstallationGate.ProviderInstallationGate
   | ServerConfig.ServerConfig;
-
-// Claude Code’s MCP_DISCOVERY_CACHE_MAX_STALE_S default.
-export const catalogMaxAgeMs = 4 * 60 * 60_000;
 
 // Session settings may outlive the catalog TTL. Another server may share this directory.
 export const liveClaudeSettings = new Set<string>();
@@ -441,45 +429,4 @@ export const layerQueryRunner: Layer.Layer<
       assertComplete: Effect.suspend(() => (loaded ? loaded.assertComplete : Effect.void)),
     });
   }),
-);
-
-const decodeClaudeLaunchArgSettings = Schema.decodeUnknownEffect(
-  fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
-);
-
-/**
- * Reads the --settings launch argument: a value starting with a brace is inline
- * JSON, anything else is a file path that expands a leading ~ and is otherwise
- * relative to the thread's cwd (the project or its worktree).
- * makeClaudeQueryOptions merges the result beneath Unblock's own settings.
- */
-export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapter.readLaunchArgSettings")(
-  function* (input: {
-    readonly settings: ClaudeSettings | undefined;
-    readonly cwd: string | null;
-    readonly fileSystem: FileSystem.FileSystem;
-    readonly path: Path.Path;
-  }) {
-    if (input.settings === undefined) return undefined;
-    const value = parseCliArgs(input.settings.launchArgs, claudeLaunchArgParseOptions).flags
-      .settings;
-    if (value === undefined) return undefined;
-    const trimmed = value?.trim() ?? "";
-    if (trimmed.length === 0) return yield* new ClaudeSettingsLaunchArgError({});
-    // The CLI also wants a closing brace, but then malformed JSON, secrets included, would
-    // become the file path in the error message.
-    if (trimmed.startsWith("{")) {
-      return (yield* decodeClaudeLaunchArgSettings(trimmed).pipe(
-        Effect.mapError((cause) => new ClaudeSettingsLaunchArgError({ cause })),
-      )) as ClaudeSdkSettings;
-    }
-    const filePath = input.path.resolve(
-      input.cwd ?? ".",
-      expandHomePath(trimmed, yield* HostProcess.HomeDirectory),
-    );
-    return (yield* input.fileSystem.readFileString(filePath).pipe(
-      Effect.flatMap(decodeClaudeLaunchArgSettings),
-      Effect.mapError((cause) => new ClaudeSettingsLaunchArgError({ path: filePath, cause })),
-    )) as ClaudeSdkSettings;
-  },
 );

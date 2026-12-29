@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/source-control-github/src/shared/referenceAutolinks.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/source-control-github/LICENSE-T3CODE.
 
 import type { ReferenceAutolink } from "@unblock/source-control-core/shared/definition";
@@ -48,6 +48,12 @@ export function gitHubReferenceAutolinks(
         kind: "commit",
       });
     } else if (mention) {
+      const end = match.index + matched.length;
+      // `@angular/*`, `@testing-library/jest-dom/vitest` and `@sveltejs/kit@3.7.0` are packages, not
+      // a user or a team.
+      if (text[end] === "/" || (mention.includes("/") && text[end] === "@")) continue;
+      // As on GitHub, `@pytest.mark` and `x[bot]@users.noreply.github.com` name no user.
+      if (!mention.includes("/") && /^(?:\[bot\]|\.\w)/u.test(text.slice(end, end + 5))) continue;
       const [organization, team] = mention.split("/");
       links.push({
         index: match.index,

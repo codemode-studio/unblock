@@ -96,7 +96,7 @@ it.layer(driverLayer)("worktree records", (layered) => {
       yield* addWorktrees(cwd, away, live);
       yield* fileSystem.remove(away, { recursive: true });
 
-      yield* driver.pruneWorktrees({ cwd, worktreePath: live });
+      yield* driver.pruneWorktrees({ cwd, path: live });
 
       const registered = yield* driverGit(cwd, ["worktree", "list", "--porcelain"]);
       assert.include(registered, away);
@@ -117,7 +117,7 @@ it.layer(driverLayer)("worktree records", (layered) => {
       const linked = path.join(yield* tempDir, "linked");
       yield* fileSystem.symlink(worktrees, linked);
 
-      yield* driver.pruneWorktrees({ cwd, worktreePath: path.join(linked, "gone") });
+      yield* driver.pruneWorktrees({ cwd, path: path.join(linked, "gone") });
 
       const registered = yield* driverGit(cwd, ["worktree", "list", "--porcelain"]);
       assert.notInclude(registered, gone);

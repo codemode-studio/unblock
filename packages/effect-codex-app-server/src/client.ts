@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/effect-codex-app-server/src/client.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/effect-codex-app-server/LICENSE-T3CODE.
 
 import * as Context from "effect/Context";
@@ -93,11 +93,11 @@ type ServerNotificationHandler = (
 /** The generated `turn/start` schema omits these fields; this is what the wire accepts. */
 export const V2TurnStartParams = CodexSchema.V2TurnStartParams.pipe(
   Schema.fieldsAssign({
-    collaborationMode: Schema.optionalKey(CodexSchema.ClientRequest__CollaborationMode),
+    collaborationMode: Schema.optionalKey(CodexSchema.V2CollaborationMode),
     additionalContext: Schema.optionalKey(
-      Schema.Record(Schema.String, CodexSchema.V2TurnStartParams__AdditionalContextEntry),
+      Schema.Record(Schema.String, CodexSchema.V2AdditionalContextEntry),
     ),
-    cyberAccessProgram: Schema.optionalKey(CodexSchema.V2TurnStartParams__CyberAccessProgram),
+    cyberAccessProgram: Schema.optionalKey(CodexSchema.V2CyberAccessProgram),
   }),
 );
 

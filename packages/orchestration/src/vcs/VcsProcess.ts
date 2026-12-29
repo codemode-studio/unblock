@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/vcs/VcsProcess.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import * as Context from "effect/Context";
@@ -10,20 +10,20 @@ import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
   type VcsError,
   type VcsProcessErrorContext,
-  VcsProcessExitError,
   type VcsProcessExitFailureKind,
+  VcsProcessExitError,
   VcsProcessMissingExitCodeError,
   VcsProcessOutputLimitError,
   VcsProcessOutputReadError,
   VcsProcessSpawnError,
   VcsProcessStdinWriteError,
   VcsProcessTimeoutError,
-} from "@unblock/orchestration-contracts";
+} from "@unblock/orchestration-contracts/vcs";
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
@@ -389,6 +389,16 @@ export const make = Effect.gen(function* () {
       // Failures are read by English patterns; without LANG, macOS Git follows the system language.
       // LANGUAGE leaves LC_CTYPE, which hooks inherit, alone.
       ...(input.command === "git" ? { LANGUAGE: "C" } : {}),
+      // glab can wait on gitlab.com for updates even on --version. Older releases
+      // only read CHECK_UPDATE, while newer ones prefer GLAB_CHECK_UPDATE.
+      // Its telemetry adds a request to the GitLab host for every command.
+      ...(input.command === "glab"
+        ? {
+            CHECK_UPDATE: "false",
+            GLAB_CHECK_UPDATE: "false",
+            GLAB_SEND_TELEMETRY: "false",
+          }
+        : {}),
       ...input.env,
       ...serverGitConfigEnv({ ...process.env, ...input.env }, hostPlatform),
       ...(input.command === "git" && Option.isSome(baseDir)

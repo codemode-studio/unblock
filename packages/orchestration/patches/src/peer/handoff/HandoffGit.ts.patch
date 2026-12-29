@@ -1,6 +1,6 @@
 --- a/src/peer/handoff/HandoffGit.ts
 +++ b/src/peer/handoff/HandoffGit.ts
-@@ -14,6 +14,7 @@ import { resolveProjectFileBackedSetting } from "@unblock/orchestration-shared/p
+@@ -12,6 +12,7 @@ import { resolveProjectFileBackedSetting } from "@unblock/orchestration-shared/p
  import { parseUnblockProjectFile } from "@unblock/orchestration-shared/unblockProjectFile";
  import * as Clock from "effect/Clock";
  import * as Context from "effect/Context";
@@ -8,7 +8,7 @@
  import * as Effect from "effect/Effect";
  import * as FileSystem from "effect/FileSystem";
  import * as Layer from "effect/Layer";
-@@ -26,6 +27,10 @@ import * as VcsProcess from "../../vcs/VcsProcess.ts";
+@@ -25,6 +26,10 @@ import * as VcsProcess from "../../vcs/VcsProcess.ts";
  
  /** A bundle larger than one upload can carry is refused; push the branch first. */
  export const MAX_HANDOFF_BUNDLE_BYTES = 50 * 1024 * 1024;
@@ -17,8 +17,8 @@
 +/** The most files and folders a fenced import may write when it checks out the handed-off files. */
 +export const MAX_FENCED_CHECKOUT_ENTRIES = 200_000;
  
+ /** For each submodule, so a repository with many of them still arrives. */
  const SUBMODULE_CHECKOUT_TIMEOUT_MS = 120_000;
- const MAX_SUBMODULE_DEPTH = 16;
 @@ -107,10 +112,40 @@ export class HandoffTooLargeError extends Schema.TaggedError<HandoffTooLargeErro
  /** The checkout here lacks the commits the bundle builds on, even after fetching. */
  export class HandoffMissingBaseError extends Schema.TaggedError<HandoffMissingBaseError>()(
@@ -105,7 +105,7 @@
  };
  
  interface SubmoduleDeclaration {
-@@ -1448,7 +1497,8 @@ const make = Effect.gen(function* () {
+@@ -1575,7 +1624,8 @@ const make = Effect.gen(function* () {
              "create",
              bundlePath,
              ...refs.map(({ ref }) => ref),
@@ -115,7 +115,7 @@
            ]),
          ),
          Effect.ensuring(
-@@ -1912,6 +1962,87 @@ const make = Effect.gen(function* () {
+@@ -2039,6 +2089,87 @@ const make = Effect.gen(function* () {
      },
    );
  
@@ -203,7 +203,7 @@
    const apply: HandoffGit["Service"]["apply"] = Effect.fn("HandoffGit.apply")(function* (input) {
      const fetched = handoffRef(input.handoffId, "snapshot");
      const fetchedStaged = handoffRef(input.handoffId, "index");
-@@ -1927,6 +2058,7 @@ const make = Effect.gen(function* () {
+@@ -2054,6 +2185,7 @@ const make = Effect.gen(function* () {
        rolledBack = true;
        return Effect.forEach(undo.toReversed(), (step) => step, { discard: true });
      });
@@ -211,7 +211,7 @@
      return yield* Effect.gen(function* () {
        const repoRoot = yield* outPath(input.repoRoot, ["rev-parse", "--show-toplevel"]);
        const resolvedCommonDir = yield* outPath(repoRoot, [
-@@ -1946,9 +2078,16 @@ const make = Effect.gen(function* () {
+@@ -2073,9 +2205,16 @@ const make = Effect.gen(function* () {
          ],
          hostPlatform,
        );
@@ -229,7 +229,7 @@
          const remotes = (yield* out(repoRoot, ["remote"]))
            .split(/\r?\n/)
            .filter((name) => name !== "");
-@@ -1993,6 +2132,7 @@ const make = Effect.gen(function* () {
+@@ -2120,6 +2259,7 @@ const make = Effect.gen(function* () {
          repoRoot,
          [
            ...NO_HOOKS_ARGS,
@@ -237,7 +237,7 @@
            "fetch",
            "--quiet",
            "--no-tags",
-@@ -2004,7 +2144,7 @@ const make = Effect.gen(function* () {
+@@ -2131,7 +2271,7 @@ const make = Effect.gen(function* () {
            ...(hasStaged ? [`+${fetchedStaged}:${fetchedStaged}`] : []),
            ...(extras.length ? [`+${fetchedBranches}:${fetchedBranches}`] : []),
          ],
@@ -246,7 +246,7 @@
        );
        if ((yield* out(repoRoot, ["rev-parse", fetched])) !== input.snapshot) {
          return yield* new HandoffGitStepError({
-@@ -2048,6 +2188,82 @@ const make = Effect.gen(function* () {
+@@ -2175,6 +2315,82 @@ const make = Effect.gen(function* () {
          }
        }
  
@@ -329,7 +329,7 @@
        // Plan and validate submodules before touching any branch or creating the worktree.
        const snapshotGitlinks = yield* listTreeGitlinks(repoRoot, input.snapshot);
        let submoduleMode: WorktreeSubmodules = "none";
-@@ -2056,7 +2272,6 @@ const make = Effect.gen(function* () {
+@@ -2183,7 +2399,6 @@ const make = Effect.gen(function* () {
          const tipGitlinks = yield* listTreeGitlinks(repoRoot, input.tip);
          const declaredByPath = yield* readGitmodules(repoRoot, input.snapshot);
          submoduleMode = yield* resolveDestinationSubmoduleMode(repoRoot, input.submodules);
@@ -337,7 +337,7 @@
          const trustedHeadModules = fenced
            ? yield* readGitmodules(repoRoot, "HEAD")
            : yield* readGitmodules(repoRoot, "HEAD").pipe(
-@@ -2181,6 +2396,12 @@ const make = Effect.gen(function* () {
+@@ -2337,6 +2552,12 @@ const make = Effect.gen(function* () {
                allowNonZeroExit: true,
              });
              const previous = existing.exitCode === 0 ? existing.stdout.trim() : null;
@@ -350,7 +350,7 @@
              if (!(yield* branchAvailable)) {
                if (name === targetBranch) {
                  targetBranch = null;
-@@ -2259,9 +2480,11 @@ const make = Effect.gen(function* () {
+@@ -2415,9 +2636,11 @@ const make = Effect.gen(function* () {
            ...(yield* readConfiguredHookDisables(input.worktreePath)),
          ]).entries(),
        );
@@ -363,7 +363,7 @@
            ["core.hooksPath", "/dev/null"],
            ...worktreeHookDisables,
            ["submodule.recurse", "false"],
-@@ -2307,6 +2530,50 @@ const make = Effect.gen(function* () {
+@@ -2461,6 +2684,50 @@ const make = Effect.gen(function* () {
            0,
          );
        }

@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/contracts/src/vcs.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-contracts/LICENSE-T3CODE.
 
 import * as Schema from "effect/Schema";
@@ -278,7 +278,37 @@ export class VcsCheckpointStorageError extends Schema.TaggedError<VcsCheckpointS
   }
 }
 
+export class VcsCheckpointLinkRemovalError extends Schema.TaggedError<VcsCheckpointLinkRemovalError>()(
+  "VcsCheckpointLinkRemovalError",
+  {
+    operation: Schema.String,
+    cwd: Schema.String,
+    linkPath: Schema.String,
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return `Could not remove a folder link made since the checkpoint: ${this.linkPath}`;
+  }
+}
+
+export class VcsCheckpointSizeLimitError extends Schema.TaggedError<VcsCheckpointSizeLimitError>()(
+  "VcsCheckpointSizeLimitError",
+  {
+    operation: Schema.String,
+    cwd: Schema.String,
+    limit: Schema.Number,
+    observed: Schema.Number,
+  },
+) {
+  override get message(): string {
+    return `Skipped checkpoint capture: it would add ${this.observed} bytes of new data, over the limit of ${this.limit} bytes. Add large build or cache directories to .gitignore or .git/info/exclude.`;
+  }
+}
+
 export const VcsError = Schema.Union([
+  VcsCheckpointLinkRemovalError,
+  VcsCheckpointSizeLimitError,
   VcsCheckpointStorageError,
   VcsProcessSpawnError,
   VcsProcessExitError,

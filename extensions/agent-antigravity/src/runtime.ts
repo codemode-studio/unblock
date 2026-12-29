@@ -2,7 +2,6 @@ import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
-  ANTIGRAVITY_DEFAULT_MODEL,
   type ServerProviderAuth,
   type ServerProviderModel,
 } from "@unblock/orchestration-contracts";
@@ -326,8 +325,6 @@ export const adapterFor = (chosen: Chosen, identity: Identity = DEFAULT_IDENTITY
         deferFinalizeForBackgroundWork: true,
         followAgentWorkState: true,
         preferResumeSession: true,
-        resolveModelId: (selection) =>
-          selection.model === ANTIGRAVITY_DEFAULT_MODEL ? undefined : selection.model,
         promptFailure: (cause) => classifyAntigravityPromptFailure(cause),
         makeRuntime,
       },

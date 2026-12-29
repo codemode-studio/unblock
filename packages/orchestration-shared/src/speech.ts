@@ -1,14 +1,14 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/speech.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import {
   SPEECH_MAX_OPTIONS_BYTES,
+  SpeechTranscriptionOptions,
   type SpeechCustomWords,
   type SpeechAudioEncoding,
   type SpeechBenchmarkTier,
-  SpeechTranscriptionOptions,
-} from "@unblock/orchestration-contracts";
+} from "@unblock/orchestration-contracts/speech";
 import * as Schema from "effect/Schema";
 import recommendationPolicy from "./speechRecommendationPolicy.json" with { type: "json" };
 

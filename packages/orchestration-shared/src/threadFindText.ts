@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/threadFindText.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import { shouldPreserveAssistantLineBreaks } from "./assistantInsights.ts";
@@ -9,7 +9,11 @@ import {
   formatProviderSkillDisplayName,
   type InlineSkill,
 } from "./inlineSkills.ts";
-import { renderCodexInlineDirectivesAsMarkdown } from "./codexMarkdownDirectives.ts";
+import {
+  hasCodexDirectiveMarker,
+  renderCodexInlineDirectivesAsMarkdown,
+} from "./codexMarkdownDirectives.ts";
+import { blankCodexQuestionFences } from "./codexQuestionBlocks.ts";
 import {
   artifactTemplateFromHastProperties,
   codexArtifactTemplatePresentationLabel,
@@ -33,7 +37,7 @@ import {
   parseComposerContextHref,
 } from "./composerContextReferences.ts";
 import { parseAssistantCitationHref } from "./assistantCitations.ts";
-import type { OrchestrationV2ConversationMessage } from "@unblock/orchestration-contracts";
+import type { OrchestrationV2ConversationMessage } from "@unblock/orchestration-contracts/orchestrationV2";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "./proposedPlanText.ts";
 import type { Nodes } from "mdast";
 import { defaultHandlers } from "mdast-util-to-hast";
@@ -119,12 +123,12 @@ interface TextTree {
   readonly children?: ReadonlyArray<TextTree>;
 }
 
-// Fall back for Markdown, autolinks, directives, skill mentions and trimmed whitespace.
-// Pipes only need a fallback for possible table delimiters. A delimiter row starts with
-// whitespace, a colon, a dash or a pipe followed by optional spaces and a colon or dash.
-// Inline links need `](` and reference definitions need `]:` in the same message.
+// Fall back for Markdown, autolinks, skill mentions and trimmed whitespace. Tabs between columns
+// are literal. Pipes only need a fallback for possible table delimiters. A delimiter row starts with
+// whitespace, a colon, a dash or a pipe followed by optional spaces or tabs and a colon or dash.
+// Inline links need `](`.
 const PLAIN_TEXT_DISQUALIFIER =
-  /[\u0000-\u0009\u000B-\u001F\u007F\uFEFF*~<\\@★\p{Sc}]|&(?:#|[a-z][a-z0-9]*;)|(?:^|\n)(?: |[#>=:]|\| *[:-]|[+-](?!\d)|\d{1,9}[.)](?:[ \n]|$))| (?=\n|$)|\][(:]|:[A-Za-z:]|\bwww\.|\b(?:mailto|xmpp):/iu;
+  /[\u0000-\u0008\u000B-\u001F\u007F\uFEFF*~<\\@★\p{Sc}]|&(?:#|[a-z][a-z0-9]*;)|(?:^|\n)(?:[ \t#>=:]|\|[ \t]*[:-]|[+-](?!\d)|\d{1,9}[.)](?:[ \t\n]|$))|[ \t](?=\n|$)|\]\(|\bwww\.|\b(?:mailto|xmpp):/iu;
 
 // A slash after a letter or digit (src/app.ts, 1/5) cannot start a bare absolute path.
 const UNSAFE_SLASH = /(?<![a-z0-9])\//i;
@@ -138,6 +142,9 @@ function plainTextThreadFindSegments(markdown: string, preserveBreaks: boolean):
   if (markdown.includes("\r")) markdown = markdown.replace(/\r\n/g, "\n");
   if (markdown.includes("/") && UNSAFE_SLASH.test(markdown)) return null;
   if (PLAIN_TEXT_DISQUALIFIER.test(markdown)) return null;
+  // Reference and footnote definitions start a line with `[`. Indentation is excluded above.
+  if (markdown.includes("]:") && /^\[/m.test(markdown)) return null;
+  if (hasCodexDirectiveMarker(markdown)) return null;
   if (markdown.includes("_") && UNSAFE_UNDERSCORE.test(markdown)) return null;
   if (markdown.includes("`")) {
     // With only single backticks, `word` spans pair left to right and render as the word.
@@ -418,7 +425,7 @@ export function searchableMessageSegments(
   if (message.role !== "assistant") return null;
   const text =
     !message.streaming && message.text.trim().length === 0 ? "(empty response)" : message.text;
-  return markdownThreadFindText(text, {
+  return markdownThreadFindText(blankCodexQuestionFences(text), {
     cwd,
     skills,
     lineBreaks: shouldPreserveAssistantLineBreaks(message.text),

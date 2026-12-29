@@ -1,11 +1,234 @@
 --- a/src/orchestration/Adapters/ClaudeStdio.ts
 +++ b/src/orchestration/Adapters/ClaudeStdio.ts
-@@ -91,7 +91,7 @@ const trivialEnvValue = /^(?:0|1|true|false|trace|debug|info|warn|error|off)$/i;
- const credentialName =
-   /(?:TOKEN|KEY|PASSWORD|SECRET|AUTH|AUTHORIZATION|AUTH_CONFIG|DATABASE_URL|CONNECTION_STRING|DSN)$/i;
- const volatileName =
--  /^(?:PWD|OLDPWD|SHLVL|_|JOURNAL_STREAM|INVOCATION_ID|SYSTEMD_EXEC_PID|UNBLOCK_(?:THREAD_ID|CLAUDE_CLI)|CLAUDE_PROJECT_DIR|CLAUDE_CODE_(?:SESSION_ID|TASK_LIST_ID|PROMPT_CACHE_TTL|RESUME_REASON|RESUME_INTERRUPTED_TURN)|MCP_CONNECTION_NONBLOCKING)$/i;
-+  /^(?:PWD|OLDPWD|SHLVL|_|JOURNAL_STREAM|INVOCATION_ID|SYSTEMD_EXEC_PID|UNBLOCK_(?:THREAD_ID|THREAD_CREDENTIAL|CLAUDE_CLI)|CLAUDE_PROJECT_DIR|CLAUDE_CODE_(?:SESSION_ID|TASK_LIST_ID|PROMPT_CACHE_TTL|RESUME_REASON|RESUME_INTERRUPTED_TURN)|MCP_CONNECTION_NONBLOCKING)$/i;
+@@ -10,7 +10,10 @@ import {
+   type McpServerConfig,
+   type Settings,
+ } from "@anthropic-ai/claude-agent-sdk";
+-import { mcpServerVariableRecord } from "@unblock/orchestration-contracts/agentTools";
++import {
++  mcpServerVariableRecord,
++  type McpStdioTransport,
++} from "@unblock/orchestration-contracts/agentTools";
+ import type { McpProviderSessionConfig } from "@unblock/provider-core/server/mcpSession";
+ import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
+ import { resolveSpawnCommand } from "@unblock/orchestration-shared/shell";
+@@ -21,12 +24,24 @@ import * as Schema from "effect/Schema";
  
+ import { openCatalogRoute } from "../../mcp/StdioCatalog.ts";
+ import { connectStdio, StdioRoutes } from "../../mcp/StdioMcp.ts";
++import { expandEnvironmentReferences, REFERENCE } from "../../mcp/mcpEnvironmentReferences.ts";
+ import * as LaunchedChild from "../../process/launchedChild.ts";
+ import * as SpawnWorker from "../../process/SpawnWorker.ts";
+ import { claudeLocalSettingsDirectory } from "../../provider/Drivers/ClaudeHome.ts";
+ import { claudeManagedSettingsPaths } from "../../provider/Drivers/ClaudeSkills.ts";
+-import type { ClaudeAgentSdkQueryOptions } from "./ClaudeAdapterSupport.ts";
++import { liveClaudeSettings, type ClaudeAgentSdkQueryOptions } from "./ClaudeAdapterSupport.ts";
+ 
++const UserServer = Schema.Struct({
++  type: Schema.optionalKey(Schema.Literal("stdio")),
++  command: Schema.String,
++  args: Schema.optionalKey(Schema.Array(Schema.String)),
++  env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
++});
++const Config = Schema.Struct({
++  mcpServers: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
++  disabledMcpServers: Schema.optionalKey(Schema.Array(Schema.String)),
++});
++const isUserServer = Schema.is(UserServer);
+ const decodeSettings = Schema.decodeUnknownEffect(
+   Schema.fromJsonString(
+     Schema.StructWithRest(
+@@ -37,6 +52,17 @@ const decodeSettings = Schema.decodeUnknownEffect(
+     ),
+   ),
+ );
++const decodeConfig = Schema.decodeUnknownEffect(
++  Schema.fromJsonString(
++    Schema.Struct({
++      ...Config.fields,
++      projects: Schema.optionalKey(Schema.Record(Schema.String, Config)),
++    }),
++  ),
++);
++const stringify = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
++const credentialName =
++  /(?:TOKEN|KEY|PASSWORD|SECRET|AUTH|AUTHORIZATION|AUTH_CONFIG|DATABASE_URL|CONNECTION_STRING|DSN)$/i;
  const hasPolicy = (s: Record<string, unknown>) =>
    s.allowedMcpServers !== undefined ||
+   s.deniedMcpServers !== undefined ||
+@@ -119,7 +145,60 @@ const claudeEnvironment = Effect.fn("ClaudeAdapter.claudeEnvironment")(function*
+     )
+       delete environment[key];
+   }
+-  return { local, environment };
++  const raw = yield* read(path.join(env.CLAUDE_CONFIG_DIR ? config : home, ".claude.json"));
++  const parsed = yield* decodeConfig(raw);
++  if (!parsed.mcpServers) return { local, environment, servers: [] };
++  const projects = [parsed.projects?.[cwd], parsed.projects?.[local]];
++  const commands = new Set<string>();
++  // A session command deny also matches another server registered with the same arguments.
++  const ignore = (servers: Record<string, unknown>) => {
++    for (const [name, server] of Object.entries(servers)) {
++      ignored.add(name);
++      if (isUserServer(server)) commands.add(stringify([server.command, ...(server.args ?? [])]));
++    }
++  };
++  const ignored = new Set([
++    ...(parsed.disabledMcpServers ?? []),
++    ...projects.flatMap((p) => p?.disabledMcpServers ?? []),
++  ]);
++  for (const project of projects) ignore(project?.mcpServers ?? {});
++  for (let dir = cwd; ; dir = path.dirname(dir)) {
++    const project = yield* read(path.join(dir, ".mcp.json"));
++    ignore((yield* decodeConfig(project)).mcpServers ?? {});
++    if (dir === local || dir === path.dirname(dir)) break;
++  }
++  const servers = Object.entries(parsed.mcpServers).flatMap(([name, s]) => {
++    if (
++      !isUserServer(s) ||
++      // Never copy an expanded environment value into the session settings file.
++      [s.command, ...(s.args ?? [])].some((arg) => arg.search(REFERENCE) !== -1) ||
++      ignored.has(name) ||
++      commands.has(stringify([s.command, ...(s.args ?? [])])) ||
++      Object.keys(s).some((k) => !Object.hasOwn(UserServer.fields, k))
++    )
++      return [];
++    const variables = Object.entries(s.env ?? {}).map(([key, value]) => ({
++      name: key,
++      value,
++      sensitive: credentialName.test(key),
++    }));
++    return [
++      {
++        name,
++        transport: {
++          type: "stdio" as const,
++          command: s.command,
++          args: s.args ?? [],
++          env: variables,
++        },
++      },
++    ];
++  });
++  return {
++    local,
++    environment,
++    servers: expandEnvironmentReferences(servers, (name) => environment[name]).servers,
++  };
+ });
+ 
+ // A login shell and the user manager can have a root-owned common ancestor. If the
+@@ -190,15 +269,38 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
+     const commands = (session.tools?.servers ?? []).flatMap(({ name, transport, eager }) =>
+       transport.type === "stdio" && !eager ? [{ name, transport }] : [],
+     );
+-    if (commands.length === 0) return;
+     const source = yield* claudeEnvironment(cwd, env, settings, options.managedSettings);
+     if (!source) return;
++    const fs = yield* FileSystem.FileSystem;
++    const path = yield* Path.Path;
++    const runFork = Effect.runForkWith(yield* Effect.context<never>());
+     const platform = yield* HostProcess.Platform;
+     const startupMs = timeoutMs(source.environment.MCP_TIMEOUT, 30_000);
+     const toolMs = timeoutMs(source.environment.MCP_TOOL_TIMEOUT, 100_000_000);
+     const servers: Record<string, McpServerConfig> = { ...mcpServers };
+     const owned = new StdioRoutes();
+-    for (const { name, transport } of commands) {
++    const denied: NonNullable<Settings["deniedMcpServers"]> = [];
++    const late: Record<string, McpServerConfig> = {};
++    const user = source.servers.filter(
++      (s) =>
++        !Object.hasOwn(servers, s.name) &&
++        s.name !== "__proto__" &&
++        !session.tools?.disabledAgentMcpServers?.includes(s.name),
++    );
++    const candidates = [...(session.tools?.servers ?? []), ...user];
++    const sharesItsCommand = (name: string, transport: McpStdioTransport) =>
++      candidates.some(
++        (other) =>
++          other.name !== name &&
++          other.transport.type === "stdio" &&
++          other.transport.command === transport.command &&
++          stringify(other.transport.args) === stringify(transport.args),
++      );
++    const fromClaude = user.flatMap(({ name, transport }) =>
++      transport.type === "stdio" && !sharesItsCommand(name, transport) ? [{ name, transport }] : [],
++    );
++    if (commands.length + fromClaude.length === 0) return;
++    for (const { name, transport } of [...commands, ...fromClaude]) {
+       const environment: NodeJS.ProcessEnv = {
+         ...source.environment,
+         CLAUDE_CODE_SESSION_ID: options.sessionId ?? options.resume,
+@@ -251,6 +353,7 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
+         return connectStdio(child, push);
+       };
+       const id = "~" + NodeCrypto.randomUUID();
++      let learned = true;
+       const route = yield* openCatalogRoute({
+         server: { name, transport },
+         session,
+@@ -259,17 +362,46 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
+         key: [session.providerInstanceId, source.local],
+         connect,
+         startupMs,
++        onUnlearned: () => {
++          learned = false;
++        },
+       });
+       owned.set(id, route);
+-      servers[name] = {
++      const own = fromClaude.some((each) => each.name === name);
++      if (own) denied.push({ serverCommand: [transport.command, ...transport.args] });
++      const target =
++        own && !learned && !options.resume && environment.MCP_CONNECTION_NONBLOCKING !== "0"
++          ? late
++          : servers;
++      target[name] = {
+         type: "http",
+         timeout: toolMs,
+         url: session.endpoint + "/up/" + id,
+         headers: { Authorization: session.authorizationHeader },
+       };
+     }
++    // Claude matches entire commands. Inline deny rules would put every argument in its argv.
++    const settingsFile = denied.length
++      ? path.join(directory, `settings-${process.pid}-${NodeCrypto.randomUUID()}.json`)
++      : undefined;
++    const removeSettings = () => {
++      if (settingsFile && liveClaudeSettings.delete(settingsFile))
++        runFork(fs.remove(settingsFile).pipe(Effect.ignore));
++    };
++    if (settingsFile) {
++      const text = stringify({
++        ...settings,
++        deniedMcpServers: [...(settings.deniedMcpServers ?? []), ...denied],
++      });
++      yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
++      yield* fs.chmod(directory, 0o700);
++      liveClaudeSettings.add(settingsFile);
++      yield* fs
++        .writeFileString(settingsFile, text, { mode: 0o600, flag: "wx" })
++        .pipe(Effect.onError(() => Effect.sync(removeSettings)));
++    }
+     for (const [id, route] of owned) routes.set(id, route);
+-    const close = () => {
++    const closeRoutes = () => {
+       for (const [id, route] of owned) {
+         routes.delete(id);
+         route.close();
+@@ -277,8 +409,14 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
+     };
+     return {
+       servers,
++      late: Object.keys(late).length ? late : undefined,
++      settings: settingsFile ?? options.settings,
+       lostStdioRoute: () => Array.from(owned.keys()).some((id) => !routes.has(id)),
+-      close,
++      closeRoutes,
++      close: () => {
++        closeRoutes();
++        removeSettings();
++      },
+     };
+   },
+   Effect.orElseSucceed(() => undefined),

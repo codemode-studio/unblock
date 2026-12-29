@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-fx/src/settings.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-fx/LICENSE-T3CODE.
 
 /**
@@ -8,11 +8,8 @@
  *
  * @module provider-fx/settings
  */
-import {
-  CustomModelSetting,
-  makeBinaryPathSetting,
-  makeProviderSettingsSchema,
-} from "@unblock/orchestration-contracts";
+import { CustomModelSetting } from "@unblock/orchestration-contracts/model";
+import { makeBinaryPathSetting, makeProviderSettingsSchema } from "@unblock/orchestration-contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -24,8 +21,8 @@ export const FxSettings = makeProviderSettingsSchema(
     ),
     binaryPath: makeBinaryPathSetting("fx").pipe(
       Schema.annotateKey({
-        title: "Binary path",
-        description: "Path to the fx binary. All fx instances on this machine share its fx login.",
+        title: "Command",
+        description: "Program to run, as a name or a full path.",
         providerSettingsForm: { placeholder: "fx", clearWhenEmpty: "omit" },
       }),
     ),

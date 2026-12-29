@@ -1,8 +1,9 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/threadTranscript.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
-import type { EnvironmentId, OrchestrationV2ThreadTranscript } from "@unblock/orchestration-contracts";
+import type { EnvironmentId } from "@unblock/orchestration-contracts/baseSchemas";
+import type { OrchestrationV2ThreadTranscript } from "@unblock/orchestration-contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
 export function threadTranscriptHeader(

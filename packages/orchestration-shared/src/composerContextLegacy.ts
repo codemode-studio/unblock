@@ -1,15 +1,15 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/composerContextLegacy.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import {
   type ComposerContextId,
-  ComposerContextRecord,
   type ElementContextRecord,
   type PreviewAnnotationContextRecord,
-  ReviewCommentContextRecord,
   type TerminalContextRecord,
-} from "@unblock/orchestration-contracts";
+  ComposerContextRecord,
+  ReviewCommentContextRecord,
+} from "@unblock/orchestration-contracts/composerContext";
 import * as Schema from "effect/Schema";
 
 import {
@@ -25,12 +25,14 @@ export interface UpgradedLegacyContext {
 }
 
 const PLACEHOLDER = "￼";
+// Start at the tag or review token so long runs of whitespace aren't retried at every offset.
+// The preceding block consumes its trailing whitespace, and trimEnd handles the prompt.
 const TRAILING_TERMINAL =
-  /\n*<terminal_context>\n((?:(?!\n<\/terminal_context>)[\s\S])*)\n<\/terminal_context>\s*$/;
+  /<terminal_context>\n((?:(?!\n<\/terminal_context>)[\s\S])*)\n<\/terminal_context>\s*$/;
 const TRAILING_ELEMENT =
-  /\n*<element_context>\n((?:(?!\n<\/element_context>)[\s\S])*)\n<\/element_context>\s*$/;
+  /<element_context>\n((?:(?!\n<\/element_context>)[\s\S])*)\n<\/element_context>\s*$/;
 const TRAILING_PREVIEW =
-  /\n*<preview_annotation>\n((?:(?!\n<\/preview_annotation>)[\s\S])*)\n<\/preview_annotation>\s*$/;
+  /<preview_annotation>\n((?:(?!\n<\/preview_annotation>)[\s\S])*)\n<\/preview_annotation>\s*$/;
 const REVIEW_OR_CONTEXT_BLOCK =
   /<review_comment\b([^<>]*)>|^<(terminal_context|element_context|preview_annotation)>\n[\s\S]*?\n<\/\2>/gm;
 // The value is optional so a name without one is consumed whole, not retried at each letter.
@@ -313,7 +315,7 @@ function stripTrailing(
 ): { text: string; match: RegExpExecArray } | null {
   const match = pattern.exec(text);
   if (!match) return null;
-  return { text: text.slice(0, match.index).replace(/\n+$/, ""), match };
+  return { text: text.slice(0, match.index), match };
 }
 
 /** Review source can contain literal closing tags inside its dynamically sized code fence. */
@@ -448,7 +450,7 @@ export function upgradeLegacyContextMessage(text: string): UpgradedLegacyContext
   let reviewToken = REVIEW_TOKEN;
   while (text.includes(reviewToken)) reviewToken += reviewToken;
   const reviewTokenPattern = new RegExp(`${reviewToken}(\\d+)${reviewToken}`, "g");
-  const trailingReviewTokenPattern = new RegExp(`(?:\\s*${reviewToken}\\d+${reviewToken})+\\s*$`);
+  const trailingReviewTokenPattern = new RegExp(`(?:${reviewToken}\\d+${reviewToken}\\s*)+$`);
 
   let rest = replaceReviewBlocks(text, (whole, attributes, rawBody) => {
     const record = reviewRecord(attributes, rawBody, reviews.length + 1);

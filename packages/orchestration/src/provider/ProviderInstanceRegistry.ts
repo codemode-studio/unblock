@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/provider/ProviderInstanceRegistry.ts at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// Stand-in for T3 Code's apps/server/src/provider/ProviderInstanceRegistry.ts at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // The provider instances the host hands in, looked up by id: the seam for Unblock's provider extension point.
 
 import type { ProviderInstanceId, ServerProvider } from "@unblock/orchestration-contracts";

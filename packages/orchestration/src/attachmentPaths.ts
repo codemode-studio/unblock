@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/attachmentPaths.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 // oxlint-disable effecttsgo/node-builtin-import -- pure synchronous path containment helpers with no Effect context to yield Path from
@@ -7,15 +7,19 @@ import * as NodePath from "node:path";
 
 // Bump only the formats whose extracted text changed. The original .txt sidecar has no version suffix.
 const TEXT_VERSIONS = new Map([
-  [".docx", 34],
+  [".docx", 37],
+  [".pptx", 30],
+  [".xlsx", 9],
+]);
+
+// Agents read these formats themselves. Extracts from earlier releases still go with their attachment.
+const RETIRED_TEXT_VERSIONS = new Map([
   [".epub", 27],
   [".ipynb", 12],
-  [".odp", 12],
-  [".ods", 7],
-  [".odt", 24],
-  [".pptx", 27],
-  [".rtf", 19],
-  [".xlsx", 8],
+  [".odp", 13],
+  [".ods", 8],
+  [".odt", 25],
+  [".rtf", 21],
 ]);
 
 export function hasVersionedText(extension: string) {
@@ -24,7 +28,7 @@ export function hasVersionedText(extension: string) {
 
 function textCache(path: string) {
   const extension = NodePath.extname(path).toLowerCase();
-  const version = TEXT_VERSIONS.get(extension);
+  const version = TEXT_VERSIONS.get(extension) ?? RETIRED_TEXT_VERSIONS.get(extension);
   return version === undefined
     ? undefined
     : { base: path.slice(0, -extension.length) + extension, version };

@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/project/ProjectSetupScriptRunner.ts at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// Stand-in for T3 Code's apps/server/src/project/ProjectSetupScriptRunner.ts at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Setup scripts need a terminal, which is not in this build, so a thread's setup reports no script.
 
 import type { ProjectId, ProjectScript } from "@unblock/orchestration-contracts";

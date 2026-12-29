@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's packages/source-control-github/src/server/GitHubAppAccess.ts at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// Stand-in for T3 Code's packages/source-control-github/src/server/GitHubAppAccess.ts at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // With no app sign-in (see GitHubAppSignIn.ts), every repository is read with the account's own
 // credential and no installation covers any.
 

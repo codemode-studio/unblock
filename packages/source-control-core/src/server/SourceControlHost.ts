@@ -1,18 +1,22 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/source-control-core/src/server/SourceControlHost.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/source-control-core/LICENSE-T3CODE.
 
 import type {
   GitCommandError,
+  VcsSwitchRefInput,
+  VcsSwitchRefResult,
+} from "@unblock/orchestration-contracts/git";
+import type {
   ServerSettings,
   ServerSettingsError,
   ServerSettingsPatch,
+} from "@unblock/orchestration-contracts/settings";
+import type {
   VcsError,
   VcsListRemotesResult,
   VcsProcessExitFailureKind,
-  VcsSwitchRefInput,
-  VcsSwitchRefResult,
-} from "@unblock/orchestration-contracts";
+} from "@unblock/orchestration-contracts/vcs";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";

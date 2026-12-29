@@ -1,12 +1,14 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/hostClassification.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
-export const normalizeHostname = (host: string): string =>
-  host
-    .toLowerCase()
-    .replace(/^\[|\]$/g, "")
-    .replace(/\.+$/u, "");
+export const normalizeHostname = (host: string): string => {
+  const name = host.toLowerCase().replace(/^\[|\]$/g, "");
+  // `/\.+$/` is quadratic on a long run of dots that doesn't end the host.
+  let end = name.length;
+  while (name[end - 1] === ".") end -= 1;
+  return name.slice(0, end);
+};
 
 const parseIpv4Address = (host: string): readonly number[] | null => {
   const parts = normalizeHostname(host).split(".").map(Number);
@@ -188,6 +190,13 @@ export const isPublicFaviconHost = (host: string): boolean => {
 
 export const isWildcardHost = (host: string | undefined): boolean =>
   host === "0.0.0.0" || host === "::" || host === "[::]";
+
+/** Whether each machine that opens this URL host reaches itself, so it names a different service on each. */
+export const isMachineLocalUrlHost = (host: string): boolean =>
+  isLocalLoopbackHost(host) ||
+  isWildcardHost(host) ||
+  // Shared host classification leaves these out.
+  /\.localhost\.*$|^\[::ffff:(?:127\.|7f[\da-f]{2}:)/i.test(host);
 
 /** An unset, loopback, or wildcard bind host shares the port that `localhost` clients reach. */
 export const listensOnLoopback = (host: string | undefined): boolean =>

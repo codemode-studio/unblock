@@ -1,15 +1,15 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/NotificationMailbox.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
+import type { MessageId } from "@unblock/orchestration-contracts/baseSchemas";
 import {
   latestProviderTurnForAttempt,
-  type MessageId,
+  withMessageSenderNote,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
-  withMessageSenderNote,
-} from "@unblock/orchestration-contracts";
+} from "@unblock/orchestration-contracts/orchestrationV2";
 import * as IdAllocator from "@unblock/provider-core/server/IdAllocator";
 import type { ProviderAdapterSessionRuntime } from "@unblock/provider-core/server/ProviderAdapter";
 
@@ -90,6 +90,15 @@ export function isUnreadSteer(item: OrchestrationV2TurnItem) {
     item.type === "user_message" &&
     item.status === "pending" &&
     (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
+  );
+}
+
+/** A question notice shares the source kind, but only it reports `updated`. */
+export function isDelegatedResultItem(item: OrchestrationV2TurnItem) {
+  return (
+    item.type === "notification" &&
+    item.source.kind === "delegated_task" &&
+    item.outcome !== "updated"
   );
 }
 

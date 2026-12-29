@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/textGeneration/TextGeneration.ts at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// Stand-in for T3 Code's apps/server/src/textGeneration/TextGeneration.ts at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // The service only: host/OrchestrationRuntime.ts builds it from the agents that declare text generation.
 
 import type { ProviderTextGeneration } from "@unblock/provider-core/server/textGeneration";

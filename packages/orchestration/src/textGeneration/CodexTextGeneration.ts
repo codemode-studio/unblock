@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/textGeneration/CodexTextGeneration.ts
-// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import * as Effect from "effect/Effect";
@@ -9,14 +9,13 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import {
-  type CodexSettings,
-  DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
-  type ServerProvider,
-  TextGenerationError,
-} from "@unblock/orchestration-contracts";
+import { TextGenerationError } from "@unblock/orchestration-contracts/git";
+import { DEFAULT_TEXT_GENERATION_REASONING_EFFORT } from "@unblock/orchestration-contracts/model";
+import type { ServerProvider } from "@unblock/orchestration-contracts/server";
+import type { CodexSettings } from "@unblock/orchestration-contracts/settings";
 import { resolveSpawnCommand } from "@unblock/orchestration-shared/shell";
 import { compareSemverVersions, parseSemver } from "@unblock/orchestration-shared/semver";
 
@@ -104,7 +103,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
   }),
   resolveRuntime?: Effect.Effect<
     import("../provider/CodexManagedRuntime.ts").CodexEffectiveRuntime,
-    import("@unblock/orchestration-contracts").ProviderSetupError,
+    import("@unblock/orchestration-contracts/providerSetup").ProviderSetupError,
     Scope.Scope
   >,
 ) {

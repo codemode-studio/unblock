@@ -1,8 +1,9 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/usageLimitRecovery.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import { CommandId, MessageId, type OrchestrationV2Command } from "@unblock/orchestration-contracts";
+import { CommandId, MessageId } from "@unblock/orchestration-contracts/baseSchemas";
+import type { OrchestrationV2Command } from "@unblock/orchestration-contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 

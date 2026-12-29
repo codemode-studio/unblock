@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/preview/Manager.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// Stand-in for T3 Code's apps/server/src/preview/Manager.ts at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Previews are not in this build, so a thread has none to close.
 
 import type { PreviewCloseInput } from "@unblock/orchestration-contracts";

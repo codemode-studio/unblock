@@ -1,18 +1,16 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/mcp/delegatedTaskModes.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
+import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@unblock/orchestration-contracts/model";
+import type { ModelSelection } from "@unblock/orchestration-contracts/modelSelection";
 import {
-  type ModelSelection,
   OrchestratorMcpFailure,
   type OrchestratorMcpDelegateTaskInput,
   type OrchestratorMcpInteractionMode,
   type OrchestratorMcpRuntimeMode,
-  type ProviderInteractionMode,
-  type ProviderOptionDescriptor,
-  type ProviderOptionSelection,
-  type RuntimeMode,
-} from "@unblock/orchestration-contracts";
+} from "@unblock/orchestration-contracts/orchestratorMcp";
+import type { ProviderInteractionMode, RuntimeMode } from "@unblock/orchestration-contracts/providerPolicy";
 import { ACP_SESSION_MODE_OPTION_ID } from "@unblock/provider-acp/server/sessionConfig";
 import { SLASH_COMMAND_PATTERN } from "@unblock/orchestration-shared/model";
 import * as Effect from "effect/Effect";

@@ -1,8 +1,9 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-acp-registry/src/server/ompAcp.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-acp-registry/LICENSE-T3CODE.
 
-import { type OrchestrationV2UserInputQuestion, TrimmedNonEmptyString } from "@unblock/orchestration-contracts";
+import { TrimmedNonEmptyString } from "@unblock/orchestration-contracts/baseSchemas";
+import type { OrchestrationV2UserInputQuestion } from "@unblock/orchestration-contracts/orchestrationV2";
 import type { AcpAdapterFlavor } from "@unblock/provider-acp/server/adapter";
 import * as Schema from "effect/Schema";
 

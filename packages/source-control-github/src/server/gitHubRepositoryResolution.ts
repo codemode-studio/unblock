@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/source-control-github/src/server/gitHubRepositoryResolution.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/source-control-github/LICENSE-T3CODE.
 
 import { normalizeGitRemoteUrl } from "@unblock/orchestration-shared/git";
@@ -124,6 +124,17 @@ export function parseGitHubRepositorySelector(
     } catch {
       return null;
     }
+  }
+  const scp = /^[^-@/\\:\s][^/\\:\s]*@([^@:/\s]+):(.+)$/.exec(trimmed);
+  if (scp !== null) {
+    const sshHost = scp[1]!.toLowerCase();
+    // Hostname characters plus `_`, which SSH aliases such as `github.com-work_user` use.
+    if (!/^[a-z0-9._-]+$/.test(sshHost)) return null;
+    // A GitHub Enterprise host can't be recognised by name; trust it when it is the configured one.
+    const host =
+      gitHubApiHostForRemote(trimmed) ?? (sshHost === defaultHost.toLowerCase() ? sshHost : null);
+    const [owner, name, ...rest] = withoutGitSuffix(scp[2]!).split("/").filter(Boolean);
+    return host !== null && owner && name && rest.length === 0 ? { host, owner, name } : null;
   }
   const parts = withoutGitSuffix(trimmed).split("/").filter(Boolean);
   if (parts.length === 2) return { host: defaultHost, owner: parts[0]!, name: parts[1]! };

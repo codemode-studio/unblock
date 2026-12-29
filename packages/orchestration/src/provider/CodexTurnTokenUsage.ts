@@ -1,8 +1,8 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/provider/CodexTurnTokenUsage.ts
-// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import type { TurnTokenUsage } from "@unblock/orchestration-contracts";
+import type { TurnTokenUsage } from "@unblock/orchestration-contracts/providerRuntime";
 import type * as EffectCodexSchema from "@unblock/effect-codex-app-server/schema";
 
 type CodexCumulativeTokenUsage = {
@@ -30,7 +30,7 @@ export interface CodexTurnTokenUsageState {
 }
 
 function codexTokenUsageBreakdown(
-  usage: EffectCodexSchema.V2ThreadTokenUsageUpdatedNotification__TokenUsageBreakdown,
+  usage: EffectCodexSchema.V2TokenUsageBreakdown,
 ): CodexCumulativeTokenUsage {
   return {
     inputTokens: usage.inputTokens,

@@ -1,11 +1,11 @@
 import {
   type ClaudeSettings,
-  DEFAULT_SERVER_SETTINGS,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   type ModelSelection,
 } from "@unblock/orchestration-contracts";
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import * as TextWriter from "@unblock/orchestration/host/text-writer";
+import * as McpGateway from "@unblock/orchestration/mcp/McpGateway";
 import * as ClaudeAdapter from "@unblock/orchestration/orchestration/Adapters/ClaudeAdapter";
 import type { ClaudeModelCatalog } from "@unblock/orchestration/provider/ClaudeModelCatalog";
 import type { ClaudeScopedLimitNames } from "@unblock/orchestration/provider/claudeUsageLimits";
@@ -16,8 +16,8 @@ import { expandHomePath } from "@unblock/provider-core/server/pathExpansion";
 import type { ProviderUsageLimitsReport } from "@unblock/provider-core/server/snapshot";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import type * as Ref from "effect/Ref";
-import * as Stream from "effect/Stream";
 
 import { DEFAULT_IDENTITY, type Identity } from "./claude.ts";
 import { claudeHostEnvironment } from "./environment.ts";
@@ -34,14 +34,17 @@ export const adapterFor = (
     const { environment: hostEnvironment, homePath } = yield* claudeHostEnvironment(
       settings.homePath,
     );
-    const layerQuerySettings = Layer.succeed(ServerSettings.ServerSettingsService, {
-      getSettings: Effect.map(mcpOnFirstUse, (mcpGatewayEnabled) => ({
-        ...DEFAULT_SERVER_SETTINGS,
-        mcpGatewayEnabled,
-      })),
-      updateSettings: ServerSettings.refuseUpdate,
-      streamChanges: Stream.empty,
-      subscribeChanges: Effect.succeed(Stream.empty),
+    const gateway = yield* Effect.serviceOption(McpGateway.McpGateway);
+    const layerGateway = Option.match(gateway, {
+      onNone: () => Layer.empty,
+      onSome: (service) =>
+        Layer.succeed(McpGateway.McpGateway, {
+          ...service,
+          stdio: (threadId, credentialId) =>
+            Effect.flatMap(mcpOnFirstUse, (onFirstUse) =>
+              onFirstUse ? service.stdio(threadId, credentialId) : Effect.succeed(undefined),
+            ),
+        }),
     });
     return yield* ClaudeAdapter.createClaudeAdapter(
       {
@@ -58,7 +61,9 @@ export const adapterFor = (
       },
     ).pipe(
       Effect.provideService(HostProcess.Environment, hostEnvironment),
-      Effect.provide(ClaudeAdapter.layerQueryRunner.pipe(Layer.provide(layerQuerySettings))),
+      Effect.provide(
+        ClaudeAdapter.layerQueryRunner.pipe(Layer.provide([ServerSettings.layer, layerGateway])),
+      ),
     );
   });
 

@@ -1,10 +1,10 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/paletteSearch.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 /** Shared ranking keeps command palettes and MCP thread search consistent across surfaces. */
 
-import type { OrchestrationV2ThreadOpens } from "@unblock/orchestration-contracts";
+import type { OrchestrationV2ThreadOpens } from "@unblock/orchestration-contracts/orchestrationV2";
 
 import { WORKTREE_BRANCH_PREFIX } from "./git.ts";
 import { graphemeCutIndex } from "./String.ts";
@@ -126,18 +126,25 @@ function foldCharacter(character: string): string {
     .replace(/[łøđðħı]/, (letter) => STROKE_LETTERS[letter]!);
 }
 
+// Needs no limit: keys are single UTF-16 units, so it cannot outgrow the BMP.
+const foldedUnitCache = new Map<string, string>();
+
+function foldUnit(character: string): string {
+  const cached = foldedUnitCache.get(character);
+  if (cached !== undefined) return cached;
+  const folded = foldCharacter(character);
+  const unit = folded.length === 1 ? folded : character;
+  foldedUnitCache.set(character, unit);
+  return unit;
+}
+
 /**
  * `text` with case and accents folded one UTF-16 unit at a time, so offsets
  * and word starts still read from `text` and highlights need no mapping. A
  * letter that folds to more or less than one unit ("ß", "ﬁ") stays as it is.
  */
 function foldInPlace(text: string): string {
-  return text
-    .replace(/[\u0080-\uffff]/g, (character) => {
-      const folded = foldCharacter(character);
-      return folded.length === 1 ? folded : character;
-    })
-    .toLowerCase();
+  return text.replace(/[\u0080-\uffff]/g, foldUnit).toLowerCase();
 }
 
 function stripCombiningAccents(word: string): string {
@@ -456,6 +463,7 @@ function withinOneEditSlice(
 const WHOLE_WORD = 1;
 // The bonus for a field equal to the whole query lifts a whole word to this.
 const WHOLE_NAME = 1.5;
+const NAME_PHRASE_BONUS = 0.25;
 const MID_WORD = 0.3;
 const TYPO = 0.45;
 // Whole words typed together are exact, so they rank with typos and above
@@ -964,6 +972,8 @@ interface SearchFieldsMatch {
   readonly wholeWords: boolean;
   /** Every token matched at a word start, without a typo. */
   readonly strong: boolean;
+  /** No token but optional filler matched outside the `context` fields. */
+  readonly contextOnly: boolean;
   /** Source ranges matched in the first field, for highlighting. */
   readonly primaryRanges: ReadonlyArray<SearchRange>;
 }
@@ -1139,6 +1149,7 @@ function matchExactPhrase(
   // An empty word would match everywhere, and loop forever in `findWholePhrase`.
   if (words.length === 0) return null;
   let best = 0;
+  let contextOnly = true;
   let primaryRange: SearchRange | undefined;
   for (let position = 0; position < fields.length; position++) {
     const weighted = fields[position]!;
@@ -1153,6 +1164,7 @@ function matchExactPhrase(
     const range = findWholePhrase(field, words);
     if (range === null) continue;
     if (weighted.weight > best) best = weighted.weight;
+    if (!weighted.context) contextOnly = false;
     if (position === 0) primaryRange = range;
   }
   if (best === 0) return null;
@@ -1161,12 +1173,13 @@ function matchExactPhrase(
   const bonus = wholeName
     ? WHOLE_NAME - WHOLE_WORD
     : primaryRange !== undefined && words.length > 1
-      ? 0.25
+      ? NAME_PHRASE_BONUS
       : 0;
   return {
     quality: best + bonus,
     wholeWords: best >= WHOLE_WORD,
     strong: true,
+    contextOnly,
     primaryRanges: primaryRange ? [primaryRange] : EMPTY_RANGES,
   };
 }
@@ -1206,6 +1219,7 @@ function matchSearchFields(
   let counted = 0;
   let notWhole = false;
   let strong = true;
+  let contextOnly = true;
   for (let tokenIndex = 0; tokenIndex < preparedTokens.length; tokenIndex++) {
     const token = preparedTokens[tokenIndex]!;
     let best = 0;
@@ -1214,6 +1228,7 @@ function matchSearchFields(
     let tokenPrimaryEnd = -1;
     let tokenPrimaryLetters: ReadonlyArray<SearchRange> | undefined;
     let atWordStart = false;
+    let inContent = false;
     for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex++) {
       const weighted = fields[fieldIndex]!;
       if (weighted.value.length === 0) continue;
@@ -1233,7 +1248,10 @@ function matchSearchFields(
         tokenPrimaryEnd = matchedTokenEnd;
         tokenPrimaryLetters = matchedTokenLetters;
       }
-      if (score >= 0.7 && !weighted.context) atWordStart = true;
+      if (!weighted.context) {
+        inContent = true;
+        if (score >= 0.7) atWordStart = true;
+      }
       const weightedScore = score * weight;
       if (weightedScore > best) best = weightedScore;
     }
@@ -1242,6 +1260,7 @@ function matchSearchFields(
       return null;
     }
     strong &&= atWordStart;
+    if (inContent && !(fillerOptional && token.isFiller)) contextOnly = false;
     if (hasTokenPrimary) {
       if (!hasSinglePrimary && primaryRanges === null) {
         hasSinglePrimary = true;
@@ -1273,10 +1292,11 @@ function matchSearchFields(
       !exact && preparedTokens.length > 1 ? primary.text.indexOf(normalizedQuery[0]!) : -1;
     while (start !== -1 && wordEndAt(primary.text, normalizedQuery, start) === -1)
       start = primary.text.indexOf(normalizedQuery[0]!, start + 1);
-    quality += exact ? WHOLE_NAME - WHOLE_WORD : start !== -1 ? 0.25 : 0;
+    quality += exact ? WHOLE_NAME - WHOLE_WORD : start !== -1 ? NAME_PHRASE_BONUS : 0;
   } else if (primary) {
     if (primary.text === normalizedQuery) quality += WHOLE_NAME - WHOLE_WORD;
-    else if (preparedTokens.length > 1 && primary.text.includes(normalizedQuery)) quality += 0.25;
+    else if (preparedTokens.length > 1 && primary.text.includes(normalizedQuery))
+      quality += NAME_PHRASE_BONUS;
   }
   let resolvedRanges: ReadonlyArray<SearchRange>;
   if (primaryRanges !== null) {
@@ -1292,6 +1312,7 @@ function matchSearchFields(
     quality,
     wholeWords: !notWhole,
     strong,
+    contextOnly,
     primaryRanges: resolvedRanges,
   };
 }
@@ -1333,8 +1354,8 @@ export function messageSearchTokens(query: string): {
 
 /**
  * The most whitespace between two words of an exact query in a message: a line
- * break and its indentation. The server's index reads only hits that close, so
- * the matcher must not accept more.
+ * break and its indentation. Markdown marks beside it count toward it. The
+ * server's index reads only hits that close, so the matcher must not accept more.
  */
 export const EXACT_PHRASE_GAP = 16;
 /** The most decomposed accents on the last letter of a phrase's word: "ệ" is two. */
@@ -1372,6 +1393,15 @@ function accentedWordPattern(word: string, voiced = false): string {
 const WITHIN_PARAGRAPH_GAP = String.raw`(?=\s)[^\S\n]*(?:\n[^\S\n]*)?`;
 const NO_BLANK_LINE = String.raw`(?![^\S\n]*\n[^\S\n]*\n)`;
 
+// Marks are not checked for a partner, so "call kwargs" also finds "call **kwargs". A word
+// with a mark of its own at the gap allows only whitespace: one way to read each run.
+const MARKS = String.raw`[*_~\x60]*`;
+const NO_FENCE = String.raw`(?!\x60{3}|~{3})`;
+const exactGap = (before: string, after: string) =>
+  /[*_~`]$/.test(before) || /^[*_~`]/.test(after)
+    ? `${between}${NO_BLANK_LINE}\\s{1,${EXACT_PHRASE_GAP}}`
+    : `${between}(?![\\s*_~\\x60]{${EXACT_PHRASE_GAP + 1}})${MARKS}${NO_BLANK_LINE}\\s+${NO_FENCE}${MARKS}`;
+
 // An exact pattern leaves word boundaries to `findPhrase`.
 function wordsTogether(
   words: ReadonlyArray<string>,
@@ -1383,7 +1413,7 @@ function wordsTogether(
   const escaped = words.map((word) => accentedWordPattern(word, voiced));
   return exact
     ? new RegExp(
-        `${escaped.join(`${between}${NO_BLANK_LINE}\\s{1,${EXACT_PHRASE_GAP}}`)}${accents("")}`,
+        `${escaped.reduce((pattern, word, index) => pattern + exactGap(words[index - 1]!, words[index]!) + word)}${accents("")}`,
         "giu",
       )
     : new RegExp(
@@ -1395,7 +1425,7 @@ function wordsTogether(
 /**
  * Finds the query's words side by side as whole words, whatever whitespace is
  * between them, ignoring case and accents; null for a single word. An exact
- * query allows EXACT_PHRASE_GAP of whitespace between two words.
+ * query allows EXACT_PHRASE_GAP of whitespace and Markdown marks between two words.
  */
 function messagePhraseFinder(query: string) {
   const { words, exact } = messageSearchTokens(query);
@@ -1405,6 +1435,7 @@ function messagePhraseFinder(query: string) {
   const foldedPhrase = wordsTogether(
     words.map((word) => stripCombiningAccents(foldInPlace(word))),
     exact,
+    true,
   );
   const queryNonAscii = NON_ASCII.test(query);
   // Apostrophes are straight in the query, and straightening keeps offsets.
@@ -1446,6 +1477,11 @@ const MESSAGE_PHRASE_BONUS = 0.25;
 const MESSAGE_NEAR_BONUS = 0.1;
 // About what a result row shows.
 const MESSAGE_NEAR_SPAN = 60;
+
+/** Holds the query's words, not just part of one. Older servers send no quality; theirs count as words. */
+export function isMessageWordMatch(quality: number | undefined): boolean {
+  return (quality ?? 1) >= MESSAGE_PREFIX;
+}
 
 export function isMessagePhraseMatch(quality: number | undefined): boolean {
   return (quality ?? 0) >= 1 + MESSAGE_PHRASE_BONUS;
@@ -1652,7 +1688,7 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
     return {
       token,
       folded,
-      accented: new RegExp(accentedWordPattern(folded), "gu"),
+      accented: new RegExp(accentedWordPattern(folded, true), "gu"),
       nonAscii: NON_ASCII.test(token),
       mustStartWord: Array.from(token).length < MESSAGE_WORD_START_LENGTH,
       // Too short to search, so it only narrows: grading by it would reorder
@@ -1681,8 +1717,10 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
         const foldedFound = findMessageToken(
           text,
           (folded ??= foldInPlace(text)),
-          // oxlint-disable-next-line eslint/no-cond-assign -- memoizes the decomposed-accent test per text, the first time a token needs it, like the folded text on the line above
-          (decomposed ??= DROPPED_ACCENT.test(text)) ? accented : foldedToken,
+          // oxlint-disable-next-line eslint/no-cond-assign -- memoizes the decomposed-accent or kana-voicing-mark test per text, the first time a token needs it, like the folded text on the line above
+          (decomposed ??= DROPPED_ACCENT.test(text) || KANA_VOICING_MARK.test(text))
+            ? accented
+            : foldedToken,
           tokens.length === 1,
         );
         if (foldedFound !== null && (found === null || foldedFound.quality >= found.quality)) {
@@ -2076,7 +2114,7 @@ function matchReference(
   referenceQuery: string,
   anywhere: boolean,
   thread: ThreadSearchSubject,
-): SearchFieldsMatch | null {
+): Omit<SearchFieldsMatch, "contextOnly"> | null {
   if (thread.id && matchesReferenceValue(thread.id, referenceQuery, anywhere)) {
     return { quality: 0.6, wholeWords: false, strong: true, primaryRanges: EMPTY_RANGES };
   }
@@ -2272,6 +2310,11 @@ export interface ThreadSearchMatch {
   readonly groupQuality: number;
   /** Linked to the pull request or issue the query names; see `rankSearchGroups`. */
   readonly linked?: boolean;
+  /**
+   * Only the thread's project or environment name matched, and the thread was not picked for
+   * this query. Such a name says nothing about one thread, so the best message match goes above.
+   */
+  readonly contextOnly?: boolean;
   /** Settled threads yield equal-score ties to active ones; see `rankSearchGroups`. */
   readonly settled?: boolean;
   /** Use past the cap; breaks ties between equal scores. */
@@ -2593,6 +2636,7 @@ export function scoreThreadSearch(
     pickedAt?: number;
     pickedExactly?: boolean;
     linked?: boolean;
+    contextOnly?: boolean;
     settled?: boolean;
   } = {
     score: match.quality * Math.min(USE_BOOST_LIMIT, use),
@@ -2617,6 +2661,7 @@ export function scoreThreadSearch(
     if (pick.query === pq.picked) result.pickedExactly = true;
   }
   if (linkedHint !== undefined) result.linked = true;
+  else if (fieldMatch?.contextOnly && pick === undefined) result.contextOnly = true;
   if (thread.settled) result.settled = true;
   return result;
 }
@@ -2661,7 +2706,7 @@ export function rankMessageMatches<
       const matchTier = isMessagePhraseMatch(quality) ? 2 : quality >= MESSAGE_PREFIX ? 1 : 0;
       if (options?.withoutTitleMatches) {
         const titleMatch = scoreThreadSearch(normalizedQuery, subject, now, { picks: false });
-        if (titleMatch !== null && (matchTier < 2 || isWholeNameMatch(titleMatch.quality)))
+        if (titleMatch !== null && (matchTier < 2 || isNamePhraseMatch(titleMatch.quality)))
           return [];
       }
       const sourceBoost = match.source === "user" ? USER_MESSAGE_SOURCE_BOOST : 1;
@@ -2693,8 +2738,13 @@ export const PALETTE_MESSAGE_LIMIT = 10;
 /** Next to matching threads, other groups show only their best few rows. */
 export const PALETTE_SECONDARY_LIMIT = 3;
 
-export function isWholeNameMatch(quality: number): boolean {
+function isWholeNameMatch(quality: number): boolean {
   return quality >= WHOLE_NAME;
+}
+
+/** The name holds the whole query together, so it outranks a message that does. */
+export function isNamePhraseMatch(quality: number): boolean {
+  return quality >= WHOLE_WORD + NAME_PHRASE_BONUS;
 }
 
 // Whole words and prefixes share a class so "Compact" does not lift settings over "Compaction".

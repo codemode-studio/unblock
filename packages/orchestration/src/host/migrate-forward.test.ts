@@ -16,7 +16,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
 import { migrationManifest, runMigrations } from "../persistence/Migrations.ts";
 
-const SCHEMA_BEFORE_2623DBD0 = 136;
+const EARLIER_SCHEMAS = [
+  { upstream: "2623dbd0", version: 136 },
+  { upstream: "b8dbec2c", version: 173 },
+] as const;
 const at = DateTime.makeUnsafe(Date.UTC(2026, 11, 1));
 const providerInstanceId = ProviderInstanceId.make("claude");
 
@@ -121,9 +124,9 @@ const seeded = Effect.gen(function* () {
   return { tables, read: yield* readAll };
 }).pipe(Effect.provide(layerStore));
 
-it.effect(
-  "a database from before 2623dbd0 migrates forward with the same threads and messages",
-  () =>
+it.effect.each(EARLIER_SCHEMAS)(
+  "a database from before $upstream migrates forward with the same threads and messages",
+  ({ version }) =>
     Effect.gen(function* () {
       const expected = yield* seeded;
       assert.deepStrictEqual(
@@ -131,7 +134,7 @@ it.effect(
         threads.map((thread) => thread.text),
       );
       yield* Effect.gen(function* () {
-        yield* runMigrations({ toMigrationInclusive: SCHEMA_BEFORE_2623DBD0 });
+        yield* runMigrations({ toMigrationInclusive: version });
         const sql = yield* SqlClient.SqlClient;
         for (const { table, rows } of expected.tables) {
           const columns = new Set(
@@ -150,7 +153,7 @@ it.effect(
         const applied = yield* runMigrations();
         assert.deepStrictEqual(
           applied,
-          migrationManifest.filter(([id]) => id > SCHEMA_BEFORE_2623DBD0),
+          migrationManifest.filter(([id]) => id > version),
         );
         assert.deepStrictEqual(yield* readAll, expected.read);
       }).pipe(Effect.provide(layerStore));

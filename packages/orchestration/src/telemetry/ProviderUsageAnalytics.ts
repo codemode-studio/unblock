@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/telemetry/ProviderUsageAnalytics.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// Stand-in for T3 Code's apps/server/src/telemetry/ProviderUsageAnalytics.ts at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Usage analytics are not reported in this build; the reference keeps upstream's no-op default.
 
 import type {
@@ -14,6 +14,8 @@ import type {
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+
+import type { ToolCountField } from "./eventProjection.ts";
 
 export interface ProviderTurnOrigin {
   readonly createdBy: OrchestrationV2Actor;
@@ -41,6 +43,9 @@ export interface ProviderTurnReport {
   readonly driver: string;
   readonly providerTurn: OrchestrationV2ProviderTurn;
   readonly context?: ProviderTurnAnalyticsContext;
+  readonly ttftMs?: number;
+  readonly toolCounts?: Readonly<Partial<Record<ToolCountField, number>>>;
+  readonly toolNameCounts?: Readonly<Record<string, number>>;
 }
 
 export interface RunSettledReport {
@@ -48,6 +53,8 @@ export interface RunSettledReport {
   readonly status: OrchestrationV2ProviderTurn["status"];
   readonly completedAt: DateTime.Utc;
   readonly childrenRunning: boolean;
+  readonly failureClass?: string;
+  readonly failureCode?: string | null;
 }
 
 export class ProviderTurnAnalytics extends Context.Reference<{

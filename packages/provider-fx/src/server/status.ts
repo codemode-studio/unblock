@@ -1,12 +1,12 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-fx/src/server/status.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-fx/LICENSE-T3CODE.
 
-import {
-  type ServerProviderAuth,
-  type ServerProviderModel,
-  type ServerProviderSubProvider,
-} from "@unblock/orchestration-contracts";
+import type {
+  ServerProviderAuth,
+  ServerProviderModel,
+  ServerProviderSubProvider,
+} from "@unblock/orchestration-contracts/server";
 import type { FxSettings } from "../settings.ts";
 import { createModelCapabilities } from "@unblock/orchestration-shared/model";
 import { resolveSpawnCommand } from "@unblock/orchestration-shared/shell";

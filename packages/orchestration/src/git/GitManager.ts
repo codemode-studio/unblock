@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/git/GitManager.ts at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// Stand-in for T3 Code's apps/server/src/git/GitManager.ts at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Worktrees: creation in the worktrees folder the settings name, from the copy-on-write cache where the
 // platform has one, without a code host to tell the base branch to. Submodules follow the settings'
 // worktreeSubmodules alone, never a project's unblock.json, and stay empty when it is unset. Status
@@ -73,6 +73,7 @@ export class GitManager extends Context.Service<
       input: VcsCreateWorktreeInput,
       options?: GitVcsDriver.CreateWorktreeOptions,
     ) => Effect.Effect<VcsCreateWorktreeResult, GitCommandError>;
+    readonly prepareWorktreeCheckout: GitVcsDriver.GitVcsDriver["Service"]["prepareWorktreeCheckout"];
     readonly updateWorktreeSubmodules: (input: {
       readonly cwd: string;
       readonly worktreePath: string;
@@ -192,6 +193,7 @@ export const layer = Layer.effect(
         hasPrimaryRemote: details.hasOriginRemote,
         isDefaultRef: details.isDefaultBranch,
         refName: details.branch,
+        ...(details.headSha ? { headSha: details.headSha } : {}),
         hasWorkingTreeChanges: details.hasWorkingTreeChanges,
         workingTree: details.workingTree,
         ...(details.branchChanges ? { branchChanges: details.branchChanges } : {}),
@@ -408,6 +410,7 @@ export const layer = Layer.effect(
       localStatus,
       remoteStatus,
       invalidateLocalStatus: invalidateLocalStatusResultCache,
+      prepareWorktreeCheckout: git.prepareWorktreeCheckout,
       invalidateRemoteStatus: invalidateRemoteStatusResultCache,
       invalidateStatus,
       runStackedAction,

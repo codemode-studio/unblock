@@ -206,6 +206,7 @@ const shellItems = <CaughtUp = never>(
         applicationEvents,
         after,
         yield* applicationEvents.latestApplicationSequence,
+        threadManagement.listActiveSubagentThreadIds(),
       );
       if (resume.kind === "snapshot") return yield* snapshotThenLive;
 

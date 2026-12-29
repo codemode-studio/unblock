@@ -1,8 +1,9 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-acp/src/server/nativeLogging.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-acp/LICENSE-T3CODE.
 
-import type { ProviderDriverKind, ThreadId } from "@unblock/orchestration-contracts";
+import type { ThreadId } from "@unblock/orchestration-contracts/baseSchemas";
+import type { ProviderDriverKind } from "@unblock/orchestration-contracts/providerInstance";
 import { causeErrorTag } from "@unblock/orchestration-shared/observability";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";

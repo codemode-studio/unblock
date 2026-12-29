@@ -1,27 +1,27 @@
 --- a/src/orchestration/CheckpointService.ts
 +++ b/src/orchestration/CheckpointService.ts
-@@ -306,6 +306,9 @@ const scopeRef = Effect.fnUntraced(function* (scopeId: CheckpointScopeId, name:
+@@ -325,6 +325,9 @@ const scopeRef = Effect.fnUntraced(function* (scopeId: CheckpointScopeId, name:
    return CheckpointRef.make(`${CHECKPOINT_REFS_PREFIX}/${Base64Url.encode(scopeKey)}/${name}`);
  });
  
 +export const beforeRollbackRefForScope = (scopeId: CheckpointScopeId) =>
 +  scopeRef(scopeId, "before-rollback");
 +
- export const checkpointRefForScopeOrdinal = Effect.fn("checkpointRefForScopeOrdinal")(
-   (input: { readonly scopeId: CheckpointScopeId; readonly ordinalWithinScope: number }) =>
-     scopeRef(input.scopeId, `ordinal/${input.ordinalWithinScope}`),
-@@ -998,6 +1001,7 @@ export const layer: Layer.Layer<
-         const snapshots: Array<Omit<CheckpointStore.RestoreCheckpointInput, "fallbackToHead">> = [];
+ // Marks a turn whose start was over the size limit; its capture can follow a restart.
+ // Storage cleanup knows the name: a mark left behind would keep a deleted thread's snapshot.
+ const refusedStartRef = (scopeId: CheckpointScopeId, turnOrdinal: number) =>
+@@ -1162,6 +1165,7 @@ export const layer: Layer.Layer<
+         }> = [];
          // A snapshot that could not be put back is the only copy of the folder's pre-rewind state.
          const unrecovered = new Set<string>();
 +        const beforeRollbackRefs = new Map<CheckpointRef, CheckpointRef>();
          yield* Effect.forEach(
            input.targets,
-           (target) =>
-@@ -1035,6 +1039,12 @@ export const layer: Layer.Layer<
-                   yield* Cache.invalidate(preparationAttempts, folder.cwd);
+           (target, index) =>
+@@ -1218,6 +1222,12 @@ export const layer: Layer.Layer<
+                   prepared = prep.prepared;
                  }
-                 snapshots.push({ ...folder, checkpointRef: preRewindRef });
+                 snapshots.push({ ...folder, checkpointRef: preRewindRef, putIndexBack });
 +                beforeRollbackRefs.set(
 +                  preRewindRef,
 +                  yield* beforeRollbackRefForScope(target.scope.id).pipe(
@@ -30,10 +30,10 @@
 +                );
                  // What this process knew of the folder no longer holds.
                  repositoryStates.delete(target.scope.id);
-                 const restored = yield* checkpointStore.restoreCheckpoint({
-@@ -1047,6 +1057,29 @@ export const layer: Layer.Layer<
-             ).pipe(Effect.catch((cause) => Effect.flip(failed(target, cause)))),
-           { discard: true },
+                 oversizedScopes.delete(target.scope.id);
+@@ -1233,6 +1243,29 @@ export const layer: Layer.Layer<
+             ).pipe(Effect.catch((cause) => Effect.flip(restoreTargetFailed(target, cause)))),
+           { concurrency: restoreConcurrency, discard: true },
          ).pipe(
 +          Effect.andThen(
 +            Effect.forEach(

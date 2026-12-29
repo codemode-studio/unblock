@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/orchestration-v2/PullRequestWatchReactor.ts at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// Stand-in for T3 Code's apps/server/src/orchestration-v2/PullRequestWatchReactor.ts at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Weighs each watched pull request with upstream's ported rules (`pullRequestWatch.ts`) and records
 // what it found with upstream's `thread.pull-request-watch.sync`, which wakes the thread with a
 // message. Reads go through the host's PullRequestHost, which reads each pull request once for every

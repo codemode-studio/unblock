@@ -169,6 +169,7 @@ export default defineConfig({
           "oxc/no-map-spread": "off",
           "typescript/no-explicit-any": "off",
           "unicorn/consistent-function-scoping": "off",
+          "unicorn/no-array-sort": "off",
           "unicorn/prefer-set-has": "off",
         },
       },

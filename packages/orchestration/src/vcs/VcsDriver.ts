@@ -1,18 +1,19 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/vcs/VcsDriver.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
+import type * as Scope from "effect/Scope";
 
+import { CheckpointRef } from "@unblock/orchestration-contracts/baseSchemas";
+import type { VcsInitInput } from "@unblock/orchestration-contracts/git";
 import type {
   VcsError,
-  VcsInitInput,
   VcsListRemotesResult,
   VcsListWorkspaceFilesResult,
   VcsRepositoryIdentity,
-} from "@unblock/orchestration-contracts";
-import { CheckpointRef } from "@unblock/orchestration-contracts";
+} from "@unblock/orchestration-contracts/vcs";
 import * as VcsProcess from "./VcsProcess.ts";
 
 export const CHECKPOINT_REFS_PREFIX = "refs/un/orchestration-v2/checkpoints";
@@ -22,12 +23,12 @@ export interface VcsCaptureCheckpointInput {
   readonly checkpointRef: CheckpointRef;
   /** The checkpoint this one follows, so a turn that switched branches starts where it landed. */
   readonly previousCheckpointRef?: CheckpointRef;
-  /** Prefer this snapshot when present. Older turns and timed-out baselines have none. */
-  readonly turnStartRef?: CheckpointRef;
   /** Folders below `cwd` (relative, `/`-separated) that other checkpoints own, such as nested clones. */
   readonly excludePaths?: ReadonlyArray<string>;
   /** A slow first add can prepare blobs for a future snapshot without publishing a checkpoint. */
   readonly onStagingTimeout?: (prepare: Effect.Effect<void, VcsError>) => void;
+  /** Saves the folder whatever it adds, for a snapshot that must not be lost. */
+  readonly anySize?: true;
 }
 
 /**
@@ -60,12 +61,28 @@ export interface VcsCaptureHeadCheckpointInput {
   readonly seenAt?: number;
 }
 
+export interface VcsPrepareRestoreInput {
+  readonly cwd: string;
+  readonly checkpointRef: CheckpointRef;
+  /** Folders below `cwd` the restore leaves as they are, as in a capture. */
+  readonly excludePaths?: ReadonlyArray<string>;
+}
+
+/** Opaque pre-restore workspace probe produced by `prepareRestore` and consumed by `restoreCheckpoint`. */
+export interface VcsPreparedRestore {
+  readonly _brand: "VcsPreparedRestore";
+}
+
 export interface VcsRestoreCheckpointInput {
   readonly cwd: string;
   readonly checkpointRef: CheckpointRef;
   readonly fallbackToHead?: boolean;
   /** Folders below `cwd` the restore leaves as they are, as in a capture. */
   readonly excludePaths?: ReadonlyArray<string>;
+  /** Checkpoint ref just captured from the workspace under the same lock, for diff-based restore. */
+  readonly currentCheckpointRef?: CheckpointRef;
+  /** Read-only workspace probe collected under the same lock by `prepareRestore`. */
+  readonly prepared?: VcsPreparedRestore;
 }
 
 export const CHECKPOINT_DIFF_MAX_OUTPUT_BYTES = 10_000_000;
@@ -115,6 +132,15 @@ export interface VcsCheckpointOps {
   readonly captureHeadCheckpoint: (
     input: VcsCaptureHeadCheckpointInput,
   ) => Effect.Effect<void, VcsError>;
+  /**
+   * Names some checkpoint saved next to `checkpointRef` `markRef` too. Only the name means anything,
+   * so this stores nothing and works before a first commit. Does nothing when none is saved.
+   */
+  readonly markCheckpointScope: (input: {
+    readonly cwd: string;
+    readonly checkpointRef: CheckpointRef;
+    readonly markRef: CheckpointRef;
+  }) => Effect.Effect<void, VcsError>;
   readonly hasCheckpointRef: (
     input: Omit<VcsRestoreCheckpointInput, "fallbackToHead">,
   ) => Effect.Effect<boolean, VcsError>;
@@ -137,9 +163,19 @@ export interface VcsCheckpointOps {
       readonly excludePaths?: ReadonlyArray<string>;
     },
   ) => Effect.Effect<boolean, VcsError>;
+  readonly prepareRestore?: (
+    input: VcsPrepareRestoreInput,
+  ) => Effect.Effect<VcsPreparedRestore | undefined>;
+  /** True when another process holds the folder's Git index lock. */
+  readonly isIndexLocked?: (cwd: string) => Effect.Effect<boolean>;
   readonly restoreCheckpoint: (
     input: VcsRestoreCheckpointInput,
   ) => Effect.Effect<boolean, VcsError>;
+  /**
+   * Copies the index of the folder's repository and its populated submodules until the scope closes.
+   * The returned effect puts the copies back; an index it cannot copy or put back is left alone.
+   */
+  readonly saveIndex: (cwd: string) => Effect.Effect<Effect.Effect<void>, never, Scope.Scope>;
   readonly diffCheckpoints: (input: VcsDiffCheckpointsInput) => Effect.Effect<string, VcsError>;
   readonly listAuthoredPaths: (
     input: VcsListAuthoredPathsInput,

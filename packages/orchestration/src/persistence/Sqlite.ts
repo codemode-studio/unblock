@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/persistence/Sqlite.ts at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// Stand-in for T3 Code's apps/server/src/persistence/Sqlite.ts at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Opens the SQLite client with upstream's pragmas and migrations, without server ownership or the V1 import.
 
 import * as NodeCrypto from "node:crypto";
@@ -21,7 +21,7 @@ export const migrationFingerprint = (rows: ReadonlyArray<readonly [id: number, n
 
 // Checked against Migrations.migrationManifest in Sqlite.test.ts so warm boots skip importing every migration file.
 export const CURRENT_MIGRATIONS_FINGERPRINT =
-  "ac140fdb08d8ce63e957446495b6b395b3dfdbc180a0fac3f7619f19290919a4";
+  "bff2efb5e3a4770c15e6ae9f5ec2e9f4a93ed9aec345af834f807738fb02a53b";
 
 const isSchemaCurrent = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;

@@ -1,8 +1,11 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-core/src/server/promptSuggestion.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
 
-import { isCompactionCommandMessage, isDelegatedAppThread } from "@unblock/orchestration-contracts";
+import {
+  isCompactionCommandMessage,
+  isDelegatedAppThread,
+} from "@unblock/orchestration-contracts/orchestrationV2";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@unblock/orchestration-shared/composerContextReferences";
 import { causeErrorTag } from "@unblock/orchestration-shared/observability";
 import * as Effect from "effect/Effect";

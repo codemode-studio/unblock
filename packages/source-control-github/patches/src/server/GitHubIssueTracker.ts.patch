@@ -1,6 +1,6 @@
 --- a/src/server/GitHubIssueTracker.ts
 +++ b/src/server/GitHubIssueTracker.ts
-@@ -88,7 +88,7 @@ const INVOLVEMENT_QUALIFIER: Record<Exclude<IssueInvolvement, "all">, string> =
+@@ -90,7 +90,7 @@ const INVOLVEMENT_QUALIFIER: Record<Exclude<IssueInvolvement, "all">, string> =
  
  function searchQuery(
    input: IssueInvolvementFilter & {
@@ -9,7 +9,7 @@
      readonly state: "all" | "open" | "closed";
      readonly query?: string | undefined;
      readonly labels?: ReadonlyArray<string> | undefined;
-@@ -98,7 +98,7 @@ function searchQuery(
+@@ -100,7 +100,7 @@ function searchQuery(
  ): string {
    return [
      "is:issue",
@@ -18,7 +18,7 @@
      ...(input.state === "all" ? [] : [`is:${input.state}`]),
      ...(input.involvement === "all"
        ? []
-@@ -250,7 +250,7 @@ export const make = Effect.gen(function* () {
+@@ -252,7 +252,7 @@ export const make = Effect.gen(function* () {
        repository(input.scope, "listIssues").pipe(
          Effect.flatMap(() => {
            const variables = {
@@ -27,7 +27,7 @@
              cursor: input.cursor,
              rows: Math.min(Math.max(Math.trunc(input.limit), 1), 100),
            };
-@@ -267,6 +267,35 @@ export const make = Effect.gen(function* () {
+@@ -269,6 +269,35 @@ export const make = Effect.gen(function* () {
          }),
        ),
  
@@ -62,4 +62,4 @@
 +
      getIssue: Effect.fn("GitHubIssueTracker.getIssue")(function* (input) {
        const { owner, name, number } = yield* issue(input, "getIssue");
-       const legacy = client.IssueDetail({ owner, name, number }).pipe(
+       const page = input.brief !== true;

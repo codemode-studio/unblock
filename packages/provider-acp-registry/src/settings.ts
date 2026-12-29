@@ -1,8 +1,10 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-acp-registry/src/settings.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-acp-registry/LICENSE-T3CODE.
 
-import { CustomModelSetting, TrimmedString, makeProviderSettingsSchema } from "@unblock/orchestration-contracts";
+import { TrimmedString } from "@unblock/orchestration-contracts/baseSchemas";
+import { CustomModelSetting } from "@unblock/orchestration-contracts/model";
+import { makeProviderSettingsSchema } from "@unblock/orchestration-contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -14,7 +16,7 @@ export const AcpRegistrySettings = makeProviderSettingsSchema(
     source: Schema.Literals(["registry", "local"]).pipe(
       Schema.withDecodingDefault(Effect.succeed("registry")),
       Schema.annotateKey({
-        title: "ACP source",
+        title: "Agent source",
         providerSettingsForm: {
           control: "select",
           options: [
@@ -31,17 +33,16 @@ export const AcpRegistrySettings = makeProviderSettingsSchema(
     agentId: TrimmedString.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
-        title: "Registry agent ID",
-        description: "Agent identifier from the official ACP Registry, for example 'devin'.",
+        title: "Agent ID",
+        description: "From the ACP Registry, such as devin.",
         providerSettingsForm: { placeholder: "devin", clearWhenEmpty: "persist" },
       }),
     ),
     commandPath: TrimmedString.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
-        title: "Executable override",
-        description:
-          "Executable on this environment. For registry agents, this overrides the distribution executable while keeping its arguments and environment.",
+        title: "Command",
+        description: "Runs instead of the registry's program.",
         providerSettingsForm: { placeholder: "Registry default", clearWhenEmpty: "omit" },
       }),
     ),
@@ -52,10 +53,9 @@ export const AcpRegistrySettings = makeProviderSettingsSchema(
     authMethodId: TrimmedString.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
-        title: "Authentication method",
-        description:
-          "Optional ACP authentication method ID. By default, the first agent-managed method is selected.",
-        providerSettingsForm: { placeholder: "auto", clearWhenEmpty: "omit" },
+        title: "Sign-in method",
+        description: "ID of a sign-in method the agent offers.",
+        providerSettingsForm: { signIn: true, placeholder: "Automatic", clearWhenEmpty: "omit" },
       }),
     ),
     distribution: AcpRegistryDistributionPreference.pipe(

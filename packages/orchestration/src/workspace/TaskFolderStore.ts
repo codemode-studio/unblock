@@ -1,8 +1,13 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/workspace/TaskFolderStore.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import { ProjectId, TaskFolder, TaskFolderError, TaskFolderRepository } from "@unblock/orchestration-contracts";
+import { ProjectId } from "@unblock/orchestration-contracts/baseSchemas";
+import {
+  TaskFolder,
+  TaskFolderError,
+  TaskFolderRepository,
+} from "@unblock/orchestration-contracts/workspaceFolders";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

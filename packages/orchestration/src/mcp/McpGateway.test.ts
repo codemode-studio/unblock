@@ -44,7 +44,6 @@ it("answers a server's route only to the session it was made for, and to nobody 
       {
         name: "notes",
         transport: { type: "stdio", command: "none", args: [], env: [] },
-        fromClaude: true,
       },
       () => {
         throw new Error("Nothing here calls a tool.");

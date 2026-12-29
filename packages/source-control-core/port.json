@@ -108,29 +108,29 @@
     {
       "upstream": "packages/source-control-core/src/server/IssueTracker.ts",
       "local": "src/server/IssueTracker.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
       "patch": "Adds listIssuesAcross, the issues of several scopes in one read, which the inbox lists a host's repositories with; upstream lists one scope at a time. It says whether more matched than it returned, so the inbox closes out only what the search could have returned."
     },
     {
       "upstream": "packages/source-control-core/src/server/PullRequestProvider.ts",
       "local": "src/server/PullRequestProvider.ts",
-      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
       "patch": "Carry a pull request's new base: source-control.update moves a pull request to another base branch, which upstream's edit leaves out. Proven by apps/cli/test/source-control.test.ts (\"edits a pull request's title, body and base\"). Adds rowsOnly to listChangeRequestsAcross, for a caller that needs only the rows one search returns: the inbox, whose reads count every request in an account's budget."
     },
     {
       "upstream": "packages/source-control-core/src/server/SourceControlHost.ts",
       "local": "src/server/SourceControlHost.ts",
-      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
       "upstream": "packages/source-control-core/src/server/SourceControlProvider.ts",
       "local": "src/server/SourceControlProvider.ts",
-      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
       "upstream": "packages/source-control-core/src/server/SourceControlRateLimit.ts",
       "local": "src/server/SourceControlRateLimit.ts",
-      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
       "upstream": "packages/source-control-core/src/server/diffFileRevisions.ts",
@@ -140,7 +140,7 @@
     {
       "upstream": "packages/source-control-core/src/server/discovery.ts",
       "local": "src/server/discovery.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
       "upstream": "packages/source-control-core/src/server/mergeMessage.ts",
@@ -150,7 +150,7 @@
     {
       "upstream": "packages/source-control-core/src/server/pullRequestChecks.ts",
       "local": "src/server/pullRequestChecks.ts",
-      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
       "upstream": "packages/source-control-core/src/server/pullRequestUtils.ts",
@@ -160,12 +160,12 @@
     {
       "upstream": "packages/source-control-core/src/shared/definition.ts",
       "local": "src/shared/definition.ts",
-      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
       "upstream": "packages/source-control-core/src/shared/threadPullRequests.ts",
       "local": "src/shared/threadPullRequests.ts",
-      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     }
   ],
   "portOnly": []

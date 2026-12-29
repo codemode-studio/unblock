@@ -1,18 +1,17 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/ProjectStore.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
+import type { ApplicationProjectEvent } from "@unblock/orchestration-contracts/applicationEvent";
+import { IsoDateTime, NonNegativeInt, ProjectId } from "@unblock/orchestration-contracts/baseSchemas";
+import { ThreadEnvMode } from "@unblock/orchestration-contracts/environment";
+import { ModelSelection } from "@unblock/orchestration-contracts/modelSelection";
+import type { OrchestrationProjectShell } from "@unblock/orchestration-contracts/orchestrationProject";
 import {
-  type ApplicationProjectEvent,
-  IsoDateTime,
-  ModelSelection,
-  type OrchestrationProjectShell,
   StoredProjectIcon,
-  ProjectId,
   ProjectScript,
   ProjectTrackedFolders,
-  ThreadEnvMode,
-} from "@unblock/orchestration-contracts";
+} from "@unblock/orchestration-contracts/project";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@unblock/orchestration-shared/nodeSqliteClient";
 import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "@unblock/orchestration-shared/path";
@@ -54,6 +53,8 @@ export const ProjectRow = Schema.Struct({
   deletedAt: Schema.NullOr(IsoDateTime),
 });
 export type ProjectRow = typeof ProjectRow.Type;
+
+const ProjectPage = Schema.Struct({ cursor: NonNegativeInt, limit: NonNegativeInt });
 
 const ProjectDbRow = Schema.Struct({
   ...ProjectRow.fields,
@@ -99,6 +100,7 @@ export class ProjectStoreV2 extends Context.Service<
       readonly projectIds?: ReadonlyArray<ProjectId>;
       readonly workspaceRoots?: ReadonlyArray<string>;
       readonly includeDeleted?: boolean;
+      readonly page?: typeof ProjectPage.Type;
     }) => Effect.Effect<ReadonlyArray<ProjectRow>, ProjectStoreV2Error>;
     /** Workspace roots match by exact string; callers normalize before asking. */
     readonly findActiveByWorkspaceRoot: (
@@ -126,6 +128,7 @@ export const make = Effect.gen(function* () {
       workspaceRoot: Schema.optional(Schema.String),
       workspaceRoots: Schema.optional(Schema.Array(Schema.String)),
       includeDeleted: Schema.Boolean,
+      page: Schema.optional(ProjectPage),
     }),
     Result: ProjectDbRow,
     execute: (request) => sql`
@@ -159,6 +162,7 @@ export const make = Effect.gen(function* () {
           : [sql.in("workspace_root", request.workspaceRoots)]),
       ])}
       ORDER BY created_at ASC, project_id ASC
+      ${request.page === undefined ? sql`` : sql`LIMIT ${request.page.limit} OFFSET ${request.page.cursor}`}
     `,
   });
 
@@ -244,6 +248,7 @@ export const make = Effect.gen(function* () {
       ...(options?.projectIds === undefined ? {} : { projectIds: options.projectIds }),
       ...(options?.workspaceRoots === undefined ? {} : { workspaceRoots: options.workspaceRoots }),
       includeDeleted: options?.includeDeleted === true,
+      page: options?.page,
     }).pipe(NodeSqliteClient.readOnly, mapError("list"));
 
   const findActiveByWorkspaceRoot: ProjectStoreV2["Service"]["findActiveByWorkspaceRoot"] = (

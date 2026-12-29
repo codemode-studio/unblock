@@ -1,0 +1,28 @@
+--- a/src/mcp/StdioCatalog.ts
++++ b/src/mcp/StdioCatalog.ts
+@@ -47,7 +47,7 @@ const trivialEnvValue = /^(?:0|1|true|false|trace|debug|info|warn|error|off)$/i;
+ const credentialName =
+   /(?:TOKEN|KEY|PASSWORD|SECRET|AUTH|AUTHORIZATION|AUTH_CONFIG|DATABASE_URL|CONNECTION_STRING|DSN)$/i;
+ const volatileName =
+-  /^(?:PWD|OLDPWD|SHLVL|_|JOURNAL_STREAM|INVOCATION_ID|SYSTEMD_EXEC_PID|UNBLOCK_(?:THREAD_ID|CLAUDE_CLI)|CLAUDE_PROJECT_DIR|CLAUDE_CODE_(?:SESSION_ID|TASK_LIST_ID|PROMPT_CACHE_TTL|RESUME_REASON|RESUME_INTERRUPTED_TURN)|MCP_CONNECTION_NONBLOCKING)$/i;
++  /^(?:PWD|OLDPWD|SHLVL|_|JOURNAL_STREAM|INVOCATION_ID|SYSTEMD_EXEC_PID|UNBLOCK_(?:THREAD_ID|THREAD_CREDENTIAL|CLAUDE_CLI)|CLAUDE_PROJECT_DIR|CLAUDE_CODE_(?:SESSION_ID|TASK_LIST_ID|PROMPT_CACHE_TTL|RESUME_REASON|RESUME_INTERRUPTED_TURN)|MCP_CONNECTION_NONBLOCKING)$/i;
+ 
+ /** The variables a server's tools can depend on, for a key that threads with equal ones share. */
+ export const lastingVariables = (environment: NodeJS.ProcessEnv) =>
+@@ -69,6 +69,8 @@ export const openCatalogRoute = Effect.fn("StdioCatalog.openCatalogRoute")(funct
+   readonly key: ReadonlyArray<string | undefined>;
+   readonly connect: Connect;
+   readonly startupMs?: number;
++  /** Called when no saved list answers, so the server has to start before it can say its tools. */
++  readonly onUnlearned?: () => void;
+ }) {
+   const { server, session, directory, environment, connect } = input;
+   const { name, transport } = server;
+@@ -99,6 +101,7 @@ export const openCatalogRoute = Effect.fn("StdioCatalog.openCatalogRoute")(funct
+     )
+       ? saved?.catalog
+       : undefined;
++  if (catalog === undefined) input.onUnlearned?.();
+   let revision = saved?.revision;
+   // A newer session can save a change and clear its marker before our reply arrives.
+   const current = Effect.fn("StdioCatalog.current")(function* (expected: string | undefined) {

@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/vcs/VcsDriverRegistry.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import * as Cache from "effect/Cache";
@@ -11,8 +11,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
-import type { VcsDriverKind, VcsError, VcsRepositoryIdentity } from "@unblock/orchestration-contracts";
-import { VcsUnsupportedOperationError } from "@unblock/orchestration-contracts";
+import {
+  type VcsDriverKind,
+  type VcsError,
+  type VcsRepositoryIdentity,
+  VcsUnsupportedOperationError,
+} from "@unblock/orchestration-contracts/vcs";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import * as VcsProjectConfig from "./VcsProjectConfig.ts";
 import * as VcsDriver from "./VcsDriver.ts";
@@ -21,7 +25,6 @@ import * as VcsProcess from "./VcsProcess.ts";
 const DETECTION_CACHE_CAPACITY = 2_048;
 // Cached hits still stat disk, so the TTL bounds only undetectable changes.
 const DETECTION_CACHE_TTL = Duration.minutes(5);
-const NO_REPOSITORY_CACHE_TTL = Duration.seconds(30);
 
 export interface VcsDriverResolveInput {
   readonly cwd: string;
@@ -114,24 +117,27 @@ const make = Effect.gen(function* () {
       ).pipe(Effect.map((results) => results.every(Boolean))),
     }).pipe(Effect.orElseSucceed(() => null));
 
-  const foldersUpFrom = (cwd: string): ReadonlyArray<string> => {
-    const folder = path.resolve(cwd);
-    const parent = path.dirname(folder);
-    return parent === folder ? [folder] : [folder, ...foldersUpFrom(parent)];
-  };
+  // Unblock unsets inherited GIT_DIR and GIT_WORK_TREE and refuses implicit bare repositories, so without
+  // a .git entry here or above Git finds nothing. Paths that cannot be read count as unknown.
+  const hasNoGitEntry = Effect.fn("VcsDriverRegistry.hasNoGitEntry")(
+    function* (cwd: string) {
+      let folder = yield* fileSystem.realPath(cwd);
+      while (!(yield* fileSystem.exists(path.join(folder, ".git")))) {
+        const parent = path.dirname(folder);
+        if (parent === folder) return true;
+        folder = parent;
+      }
+      return false;
+    },
+    Effect.orElseSucceed(() => false),
+  );
 
-  const readNoRepositoryState = (cwd: string) =>
-    Effect.all([
-      fileSystem.exists(cwd),
-      ...foldersUpFrom(cwd).map((folder) => fileSystem.exists(path.join(folder, ".git"))),
-    ]).pipe(Effect.orElseSucceed(() => null));
-
+  // A null handle is a cached "not a repository"; a null entry is one that must not be cached.
   const detectionCache = yield* Cache.makeWith<
     string,
-    {
-      readonly handle: VcsDriverHandle | null;
-      readonly gitEntries: ReadonlyArray<boolean> | null;
-    },
+    | { readonly handle: VcsDriverHandle; readonly gitEntries: ReadonlyArray<boolean> }
+    | { readonly handle: null }
+    | null,
     VcsError
   >(
     (key) =>
@@ -139,7 +145,7 @@ const make = Effect.gen(function* () {
         const { cwd, kind } = parseDetectionCacheKey(key);
         const driver = yield* get(kind);
         const repository = yield* driver.detectRepository(cwd);
-        if (!repository) return { handle: null, gitEntries: yield* readNoRepositoryState(cwd) };
+        if (!repository) return (yield* hasNoGitEntry(cwd)) ? { handle: null } : null;
         const disk = yield* readDiskState(cwd, repository);
         return {
           handle: { kind, repository, driver } satisfies VcsDriverHandle,
@@ -149,18 +155,11 @@ const make = Effect.gen(function* () {
     {
       capacity: DETECTION_CACHE_CAPACITY,
       timeToLive: Exit.match({
-        onSuccess: (detected) =>
-          detected.handle === null ? NO_REPOSITORY_CACHE_TTL : DETECTION_CACHE_TTL,
+        onSuccess: (detected) => (detected === null ? Duration.zero : DETECTION_CACHE_TTL),
         onFailure: () => Duration.zero,
       }),
     },
   );
-
-  const sameEntries = (a: ReadonlyArray<boolean> | null, b: ReadonlyArray<boolean> | null) =>
-    a !== null &&
-    b !== null &&
-    a.length === b.length &&
-    a.every((exists, index) => exists === b[index]);
 
   const detectReadable: VcsDriverRegistry["Service"]["detectReadable"] = Effect.fn(
     "VcsDriverRegistry.detectReadable",
@@ -176,16 +175,21 @@ const make = Effect.gen(function* () {
     // Share cached Git probes across explicit checkpoint checks ("git") and project auto-detection.
     const key = detectionCacheKey(input.cwd, kind);
     const cached = yield* Cache.get(detectionCache, key);
+    if (cached === null) return null;
     if (cached.handle === null) {
-      if (sameEntries(yield* readNoRepositoryState(input.cwd), cached.gitEntries)) return null;
+      if (yield* hasNoGitEntry(input.cwd)) return null;
     } else {
       const disk = yield* readDiskState(input.cwd, cached.handle.repository);
-      if (disk?.repositoryOnDisk && sameEntries(disk.gitEntries, cached.gitEntries)) {
+      if (
+        disk?.repositoryOnDisk &&
+        disk.gitEntries.length === cached.gitEntries.length &&
+        disk.gitEntries.every((exists, index) => exists === cached.gitEntries[index])
+      ) {
         return cached.handle;
       }
     }
     yield* Cache.invalidate(detectionCache, key);
-    return (yield* Cache.get(detectionCache, key)).handle;
+    return (yield* Cache.get(detectionCache, key))?.handle ?? null;
   });
 
   // Status, review and source control show a repository Git cannot read as none at all.

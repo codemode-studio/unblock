@@ -1,8 +1,10 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/UserFacingErrors.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import { PROVIDER_DISPLAY_NAMES, type ProviderDriverKind } from "@unblock/orchestration-contracts";
+import { PROVIDER_DISPLAY_NAMES } from "@unblock/orchestration-contracts/model";
+import { ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE } from "@unblock/orchestration-contracts/orchestrationV2";
+import type { ProviderDriverKind } from "@unblock/orchestration-contracts/providerInstance";
 import * as Predicate from "effect/Predicate";
 import * as SqlError from "effect/sql/SqlError";
 
@@ -11,6 +13,26 @@ const GENERIC_ERROR_PREFIXES = [
   "Failed to dispatch orchestration command ",
   "Provider adapter failed while dispatching orchestration command ",
 ];
+
+export const BACKGROUND_WORK_REFUSALS = {
+  sessionChange:
+    "The current session is still running background agents or commands, and this change would end them. Wait for them to finish, or press Stop, then try again.",
+  freshSession:
+    "The current session is still running background agents or commands, and a fresh session would end them. Wait for them to finish, or press Stop, then send the message again.",
+  providerSwitch:
+    "The previous provider is still running background agents or commands, and switching would end them. Wait for them to finish, or press Stop, then send the message again.",
+} as const;
+
+const backgroundWorkRefusals: ReadonlySet<string> = new Set(
+  Object.values(BACKGROUND_WORK_REFUSALS),
+);
+
+/** Read from the text because command receipts replay a rejection as text alone. */
+export function dispatchErrorCode(detail: string | undefined): string | undefined {
+  return detail !== undefined && backgroundWorkRefusals.has(detail)
+    ? ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE
+    : undefined;
+}
 
 const SQLITE_RECOVERY_MESSAGES: Readonly<Record<number, string>> = {
   5: "The Unblock server database is busy (SQLITE_BUSY). Wait a moment, then retry. If this keeps happening, check for another Unblock process using the same data directory on the server.",

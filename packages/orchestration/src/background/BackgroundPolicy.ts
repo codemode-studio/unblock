@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/background/BackgroundPolicy.ts at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// Stand-in for T3 Code's apps/server/src/background/BackgroundPolicy.ts at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // No client reports its activity and no host power is read in this build: background work always runs.
 
 import type {

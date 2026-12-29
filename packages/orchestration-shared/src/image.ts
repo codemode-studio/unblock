@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/image.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 // Match PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES so unsupported images remain sendable as files.
@@ -31,6 +31,19 @@ export function isSvgAttachment(attachment: {
   return (
     mimeType === "image/svg+xml" ||
     ((mimeType === "" || GENERIC_MIME_TYPES.has(mimeType)) && /\.svg$/i.test(attachment.name))
+  );
+}
+
+/** Finder, some browsers and some file providers omit or generalize the MIME type of HEIC photos. */
+export function isHeicImage(attachment: {
+  readonly name: string;
+  readonly mimeType: string;
+}): boolean {
+  const mimeType = attachment.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  return (
+    mimeType === "image/heic" ||
+    mimeType === "image/heif" ||
+    ((mimeType === "" || GENERIC_MIME_TYPES.has(mimeType)) && /\.hei[cf]$/i.test(attachment.name))
   );
 }
 

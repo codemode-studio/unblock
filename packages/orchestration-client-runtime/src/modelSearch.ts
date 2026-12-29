@@ -1,20 +1,11 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/client-runtime/src/modelSearch.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-client-runtime/LICENSE-T3CODE.
 
-import {
-  normalizeSearchQuery,
-  scoreQueryMatch,
-  scoreSubsequenceMatch,
-} from "@unblock/orchestration-shared/searchRanking";
+import { foldSearchText } from "@unblock/orchestration-shared/path";
+import { scoreQueryMatch, scoreSubsequenceMatch } from "@unblock/orchestration-shared/searchRanking";
 
-const NON_ASCII = /[^\x00-\x7f]/;
-
-// Model names and typed queries can mix precomposed and decomposed accents.
-const normalizeModelSearchText = (value: string) => {
-  const normalized = normalizeSearchQuery(value);
-  return NON_ASCII.test(normalized) ? normalized.normalize("NFC") : normalized;
-};
+const normalizeModelSearchText = (value: string) => foldSearchText(value.trim());
 
 export type ModelPickerSearchableModel = {
   driverKind: string;

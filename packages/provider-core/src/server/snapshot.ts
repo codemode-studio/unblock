@@ -1,12 +1,10 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-core/src/server/snapshot.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
 
-import type {
-  ProviderUsageLimitsUpdate,
-  ServerProvider,
-  ServerSettingsError,
-} from "@unblock/orchestration-contracts";
+import type { ProviderUsageLimitsUpdate } from "@unblock/orchestration-contracts/providerUsageLimits";
+import type { ServerProvider } from "@unblock/orchestration-contracts/server";
+import type { ServerSettingsError } from "@unblock/orchestration-contracts/settings";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
 import type { ProviderMaintenanceCapabilities } from "./maintenance.ts";

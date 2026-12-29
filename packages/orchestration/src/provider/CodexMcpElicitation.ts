@@ -1,8 +1,11 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/provider/CodexMcpElicitation.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import type { ProviderApprovalDecision, ProviderApprovalOption } from "@unblock/orchestration-contracts";
+import type {
+  ProviderApprovalDecision,
+  ProviderApprovalOption,
+} from "@unblock/orchestration-contracts/providerPolicy";
 import * as Schema from "effect/Schema";
 import type * as EffectCodexSchema from "@unblock/effect-codex-app-server/schema";
 

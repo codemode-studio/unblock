@@ -116,12 +116,12 @@
     {
       "upstream": "packages/effect-acp/src/_internal/shared.ts",
       "local": "src/_internal/shared.ts",
-      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
       "upstream": "packages/effect-acp/src/_internal/stdio.ts",
       "local": "src/_internal/stdio.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
       "upstream": "packages/effect-acp/src/client.ts",

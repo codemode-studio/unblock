@@ -1,9 +1,9 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/provider/CodexDeveloperInstructions.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import type { AgentFeedbackMode } from "@unblock/orchestration-contracts";
-import type { V2TurnStartParams__AdditionalContextEntry } from "@unblock/effect-codex-app-server/schema";
+import type { AgentFeedbackMode } from "@unblock/orchestration-contracts/settings";
+import type { V2AdditionalContextEntry } from "@unblock/effect-codex-app-server/schema";
 import { buildRuntimeInstructions } from "@unblock/provider-core/server/runtimeInstructions";
 
 import {
@@ -47,7 +47,7 @@ export interface CodexRuntimeInfo {
 export function buildCodexAdditionalContext(
   runtime: CodexRuntimeInfo,
   toolsAvailable: boolean | UnblockToolAvailability = true,
-): Record<string, V2TurnStartParams__AdditionalContextEntry> {
+): Record<string, V2AdditionalContextEntry> {
   const availability = normalizeAvailability(toolsAvailable);
   const tools = toolInstructions(availability);
   // Split values to fit per-entry caps; number keys because Codex emits them in key order.

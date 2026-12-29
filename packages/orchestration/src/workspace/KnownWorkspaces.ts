@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/workspace/KnownWorkspaces.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 // Client-supplied worktrees count only under managed folders or when Git lists them for the project.
@@ -112,24 +112,14 @@ export const make = Effect.gen(function* () {
         NodeSqliteClient.readOnly,
         Effect.orElseSucceed(() => []),
       );
-      const projectWorktrees = new Map<string, ReadonlyArray<string>>();
-      const isProjectWorktree = Effect.fnUntraced(function* (
-        projectId: string,
-        realWorktreePath: string,
-      ) {
+      const isProjectWorktree = (projectId: string, worktreePath: string) => {
         const project = projects.find((candidate) => candidate.id === projectId);
-        if (project === undefined) return false;
-        let listed = projectWorktrees.get(projectId);
-        if (listed === undefined) {
-          listed = yield* git.listWorktreePaths(project.workspaceRoot).pipe(
-            Effect.flatMap((paths) => Effect.forEach(paths, (root) => resolveRoot(root, false))),
-            Effect.map((paths) => paths.filter((listedPath) => listedPath !== null)),
-            Effect.orElseSucceed((): ReadonlyArray<string> => []),
-          );
-          projectWorktrees.set(projectId, listed);
-        }
-        return listed.includes(realWorktreePath);
-      });
+        if (project === undefined) return Effect.succeed(false);
+        return git.findWorktreePath(project.workspaceRoot, worktreePath).pipe(
+          Effect.map((registered) => registered !== null),
+          Effect.orElseSucceed(() => false),
+        );
+      };
       for (const { worktreePath, projectId } of threads) {
         // Relative paths use server cwd; managed paths still need resolution to reject symlinks elsewhere.
         if (!path.isAbsolute(worktreePath)) continue;

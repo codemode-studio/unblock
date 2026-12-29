@@ -407,7 +407,11 @@ const merge = (into: Node, from: Node) => {
   for (const [key, value] of Object.entries(from)) {
     const existing = into[key];
     if (isNode(existing) && isNode(value)) merge(existing, value);
-    else into[key] = value;
+    else if (Array.isArray(existing) && Array.isArray(value)) {
+      into[key] = existing.map((item, index) =>
+        isNode(item) && isNode(value[index]) ? merge(item, value[index]) : item,
+      );
+    } else into[key] = value;
   }
   return into;
 };
@@ -583,6 +587,7 @@ export const makeFakeGitHub = async () => {
 
   const checkNode = (pull: FakePull, check: FakeCheck, repository: FakeRepository) => ({
     __typename: "CheckRun",
+    id: `CR_${check.job}`,
     name: check.name,
     status: check.status,
     conclusion: check.conclusion,
@@ -802,6 +807,7 @@ export const makeFakeGitHub = async () => {
       page(
         issue.comments.map((comment) => ({
           __typename: "IssueComment",
+          isMinimized: false,
           id: comment.id,
           author: user(comment.author),
           body: comment.body,
@@ -928,21 +934,6 @@ export const makeFakeGitHub = async () => {
       });
       found.pull.updatedAt = now;
       return { clientMutationId: null };
-    },
-    updatePullRequest: (args: Node) => {
-      const input = inputOf(args);
-      const found = pullById(input.pullRequestId, viewer);
-      if (found === undefined) throw new Error("Could not resolve to a PullRequest.");
-      if (typeof input.title === "string") found.pull.title = input.title;
-      if (typeof input.body === "string") found.pull.body = input.body;
-      if (typeof input.baseRefName === "string") {
-        if (input.baseRefName === found.pull.head) {
-          throw new Error("Cannot change the base branch to the head branch.");
-        }
-        found.pull.base = input.baseRefName;
-      }
-      found.pull.updatedAt = new Date().toISOString();
-      return { pullRequest: { id: input.pullRequestId } };
     },
     markPullRequestReadyForReview: (args: Node) => {
       const found = pullById(inputOf(args).pullRequestId, viewer);
@@ -1266,6 +1257,19 @@ export const makeFakeGitHub = async () => {
     const reviewed = repository.pulls.find((each) => String(each.number) === pullPath?.[1]);
     if (pullPath !== null && reviewed === undefined) {
       return json(response, 404, { message: "Not Found" });
+    }
+    if (method === "PATCH" && reviewed !== undefined && pullPath?.[2] === undefined) {
+      if (body.base === reviewed.head) {
+        return json(response, 422, {
+          message: "Validation Failed",
+          errors: [{ message: "Cannot change the base branch to the head branch." }],
+        });
+      }
+      if (typeof body.title === "string") reviewed.title = body.title;
+      if (typeof body.body === "string") reviewed.body = body.body;
+      if (typeof body.base === "string") reviewed.base = body.base;
+      reviewed.updatedAt = new Date().toISOString();
+      return json(response, 200, { number: reviewed.number });
     }
     if (method === "GET" && reviewed !== undefined && pullPath?.[2] === undefined) {
       if (accept !== "application/vnd.github.diff") {

@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/source-control-github/src/server/githubStackRebase.ts
-// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/source-control-github/LICENSE-T3CODE.
 
 import * as Effect from "effect/Effect";
@@ -17,12 +17,15 @@ export interface CascadeLayer {
   readonly headSha: string;
 }
 
+const layersRebased = (completed: number) =>
+  `${completed} ${completed === 1 ? "layer was" : "layers were"} rebased`;
+
 export class GitHubStackRebaseConflictError extends Schema.TaggedError<GitHubStackRebaseConflictError>()(
   "GitHubStackRebaseConflictError",
   { number: Schema.Int, completed: Schema.Int },
 ) {
   override get message(): string {
-    return `PR #${this.number} conflicts with the layer below it. ${this.completed} layers were rebased; resolve #${this.number} with \`gh stack rebase\` and push.`;
+    return `PR #${this.number} conflicts with the layer below it. ${layersRebased(this.completed)}; resolve #${this.number} with \`gh stack rebase\` and push.`;
   }
 }
 
@@ -31,7 +34,7 @@ export class GitHubStackRebaseGitError extends Schema.TaggedError<GitHubStackReb
   { step: Schema.String, number: Schema.Int, completed: Schema.Int, cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return `Stack rebase stopped at PR #${this.number} while ${this.step}. ${this.completed} layers were rebased.`;
+    return `Stack rebase stopped at PR #${this.number} while ${this.step}. ${layersRebased(this.completed)}.`;
   }
 }
 

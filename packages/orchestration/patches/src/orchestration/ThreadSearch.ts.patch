@@ -1,14 +1,14 @@
 --- a/src/orchestration/ThreadSearch.ts
 +++ b/src/orchestration/ThreadSearch.ts
-@@ -39,6 +39,7 @@ import {
+@@ -42,6 +42,7 @@ import {
    rankSearchItems,
    messageMatcher,
    scoreThreadSearch,
 +  type SearchMatchHint,
    type ThreadSearchSubject,
  } from "@unblock/orchestration-shared/paletteSearch";
- import { threadSearchPullRequests } from "@unblock/orchestration-shared/threadPullRequests";
-@@ -639,6 +640,9 @@ export interface ThreadSearchHit {
+ import { scriptNumber } from "@unblock/orchestration-shared/scriptNumber";
+@@ -684,6 +685,9 @@ export interface ThreadSearchHit {
    readonly source: "title" | OrchestrationThreadSearchSource;
    readonly snippet?: string;
    readonly messageCreatedAt?: string | null;
@@ -18,7 +18,7 @@
  }
  
  export class ThreadSearch extends Context.Service<
-@@ -1181,12 +1185,16 @@ export const make = Effect.gen(function* () {
+@@ -1226,12 +1230,16 @@ export const make = Effect.gen(function* () {
        // An agent's search has no use for the user's palette picks.
        picks: false,
      });
@@ -41,7 +41,7 @@
      // The message slots are for threads the titles miss: a weaker title match
      // found again by its messages would push out a better one.
      const shown = new Set(titleRanked.map(({ item }) => item.base.id));
-@@ -1199,7 +1207,7 @@ export const make = Effect.gen(function* () {
+@@ -1244,7 +1252,7 @@ export const make = Effect.gen(function* () {
      });
      const messageHits = matches
        .filter((match) => titleById.has(match.threadId))
