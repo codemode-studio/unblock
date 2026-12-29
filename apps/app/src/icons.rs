@@ -173,6 +173,8 @@ static ICONS: &[IconEntry] = &[
     myna_icon!("play"),
     myna_icon!("pause"),
     myna_icon!("audio"),
+    myna_icon!("volume"),
+    myna_icon!("mute"),
     myna_icon!("test"),
     myna_icon!("folder"),
     myna_icon!("group"),

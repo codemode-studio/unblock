@@ -16,7 +16,7 @@ const {
   markdown,
   motion,
   openFolder,
-  openMedia,
+  mediaKind,
   openUrl,
   pickFiles,
   popover,
@@ -50,7 +50,7 @@ const { approval, pending, question } = require("./request");
 const { controls } = require("./pickers");
 const { formatResetTime } = require("./usage-limits");
 const checkpointsUi = require("./checkpoints");
-const { sourceOf } = require("./gallery");
+const { opensHere, sourceOf } = require("./gallery");
 const dock = require("./dock");
 const { island, spinner } = require("./island");
 const events = require("./events");
@@ -416,9 +416,7 @@ function previewKindForPath(path) {
   if (clean.endsWith(".blend")) return "blender";
   if (/\.(glb|gltf|stl|obj)$/.test(clean)) return "3d";
   if (/\.(html?|htm)$/.test(clean)) return "html";
-  if (/\.(mp4|webm|mov|m4v)$/.test(clean)) return "video";
-  if (/\.(mp3|wav|ogg|m4a|flac)$/.test(clean)) return "audio";
-  return null;
+  return mediaKind(clean);
 }
 
 function stripFencedCode(content) {
@@ -451,10 +449,10 @@ function extractMarkdownPreviews(content) {
     const kind = previewKindForPath(rawDest);
     if (!kind) continue;
     if (kind === "html" && !isEmbed) continue;
-    if ((kind === "video" || kind === "audio") && !isEmbed) continue;
+    if (mediaCards[kind] && !isEmbed) continue;
     seen.add(rawDest);
     const title = alt || rawDest.split("/").pop() || rawDest;
-    found.push({ kind, title, src: rawDest });
+    found.push({ kind, title, src: rawDest, markup: match[0] });
     if (found.length >= 4) break;
   }
   return found;
@@ -524,16 +522,38 @@ function inlineSurfaceForTool(item) {
   return null;
 }
 
-function renderMediaChip(preview, key, cwd) {
+const mediaCards = {
+  video: { symbol: "play", title: "Video" },
+  audio: { symbol: "audio", title: "Audio" },
+  pdf: { symbol: "file", title: "PDF" },
+};
+
+const symbolOf = (name) => mediaCards[mediaKind(name)]?.symbol ?? "file";
+
+function renderMediaChip(preview, key, links) {
+  const cwd = links?.cwd;
+  const isUrl = /^https?:/i.test(preview.src);
+  const { symbol, title } = mediaCards[preview.kind];
   const isAbsolute = preview.src.startsWith("/") || preview.src.startsWith("file://");
-  const fullPath = isAbsolute
-    ? preview.src.replace(/^file:\/\//, "")
-    : cwd
-      ? cwd.replace(/\/$/, "") + "/" + preview.src.replace(/^\.\//, "")
-      : null;
+  const fullPath = isUrl
+    ? null
+    : isAbsolute
+      ? preview.src.replace(/^file:\/\//, "")
+      : cwd
+        ? cwd.replace(/\/$/, "") + "/" + preview.src.replace(/^\.\//, "")
+        : null;
+  const shows = fullPath && links.previewFile && links.here;
   const card = row(
     {
       key,
+      ...(shows
+        ? {
+            role: "button",
+            label: "Open " + preview.title,
+            focusable: true,
+            onPress: () => links.previewFile(entryAt(fullPath), key),
+          }
+        : {}),
       w: "full",
       px: 12,
       py: 10,
@@ -543,7 +563,7 @@ function renderMediaChip(preview, key, cwd) {
       border: "border-base",
       borderWidth: 0.5,
       radius: radius.panel,
-      hover: fullPath ? "surface-hover" : undefined,
+      hover: fullPath || isUrl ? "surface-hover" : undefined,
     },
     [
       row(
@@ -555,19 +575,20 @@ function renderMediaChip(preview, key, cwd) {
           center: true,
           shrink: false,
         },
-        [icon("play", "text-interactive", 13)],
+        [icon(symbol, "text-interactive", 13)],
       ),
       col({ grow: 1, minW: 0, gap: 2 }, [
         label(preview.title, "control", { color: "text-strong", weight: 500, truncate: true }),
-        label((preview.kind === "video" ? "Video" : "Audio") + " · " + preview.src, "reference", {
+        label(title + " · " + preview.src, "reference", {
           color: "text-weaker",
           truncate: true,
         }),
       ]),
-      fullPath ? icon("open-file", "icon-weak", 14) : null,
+      (fullPath && !shows) || isUrl ? icon("open-file", "icon-weak", 14) : null,
     ],
   );
-  return fullPath ? openFolder({ folder: fullPath }, [card]) : card;
+  if (isUrl) return openUrl({ url: preview.src }, [card]);
+  return fullPath && !shows ? openFolder({ folder: fullPath }, [card]) : card;
 }
 
 function hasToolDetail(item) {
@@ -1536,9 +1557,14 @@ function renderMarkdown(
   onSelect = undefined,
 ) {
   const activeHit = hit ?? (links?.hit?.item.id === id ? links.hit : null);
+  const embeds = streaming ? [] : extractMarkdownPreviews(content);
+  const text = embeds.reduce(
+    (rest, { kind, markup }) => (mediaCards[kind] ? rest.replace(markup, "") : rest),
+    content ?? "",
+  );
   const mdNode = markdown({
     id,
-    text: content ?? "",
+    text,
     cwd: links?.cwd,
     streaming: !!streaming,
     selectable: true,
@@ -1571,6 +1597,10 @@ function renderMarkdown(
           if (openPanel) patch(links.threadId, { openPanel });
         }
       : undefined,
+    onMedia:
+      links?.previewFile && links.here
+        ? ({ path }) => links.previewFile(entryAt(path), null)
+        : undefined,
     onPreviewHtml: onToggle
       ? ({ index, language, source }) => {
           const cur = previewedHtml.get(id);
@@ -1581,7 +1611,6 @@ function renderMarkdown(
       : undefined,
   });
   const htmlPreview = previewedHtml.get(id);
-  const embeds = streaming ? [] : extractMarkdownPreviews(content);
   if (!htmlPreview && embeds.length === 0) return mdNode;
   const surfaceW = Math.max(280, Math.min(maxWidth, column));
   return col({ w: "full", gap: 12 }, [
@@ -1599,8 +1628,8 @@ function renderMarkdown(
         })
       : null,
     ...embeds.map((embed, idx) =>
-      embed.kind === "video" || embed.kind === "audio"
-        ? renderMediaChip(embed, "media-" + id + "-" + idx, links?.cwd)
+      mediaCards[embed.kind]
+        ? renderMediaChip(embed, "media-" + id + "-" + idx, links)
         : webSurface({
             id: "embed-" + id + "-" + idx,
             kind: embed.kind,
@@ -2486,9 +2515,21 @@ function drawRow(entry, first, last, threadId, links) {
           },
           fileAttachments.map((a, idx) => {
             const sizeLabel = formatBytes(a.sizeBytes);
+            const stored = links.detail?.files?.get(a.id)?.entry;
+            const opens = stored && links.previewFile && opensHere(stored, links.here);
+            const key = "user-att-file-" + msgKey + "-" + idx;
             return row(
               {
-                key: "user-att-file-" + msgKey + "-" + idx,
+                key,
+                ...(opens
+                  ? {
+                      role: "button",
+                      label: "Open " + a.name,
+                      hover: "surface-hover",
+                      focusable: true,
+                      onPress: () => links.previewFile(stored, key),
+                    }
+                  : {}),
                 gap: 6,
                 align: "center",
                 px: 10,
@@ -2499,7 +2540,7 @@ function drawRow(entry, first, last, threadId, links) {
                 borderWidth: 0.5,
               },
               [
-                icon(a.isImg ? "image" : "file", "icon-weak", 13),
+                icon(a.isImg ? "image" : symbolOf(a.name), "icon-weak", 13),
                 label(a.name ?? "File", "reference", {
                   color: "text-strong",
                   truncate: true,
@@ -3856,18 +3897,47 @@ function commentChips(threadId) {
 
 const thumbnail = 64;
 
-function attachmentTile({ name, path, type, mimeType }, index, remove) {
-  const kind = type === "image" || isImagePath(name, mimeType) ? "image" : previewKindForPath(name);
-  const symbols = { image: "image", video: "play", audio: "audio" };
+const entryKinds = { blender: "model", "3d": "model", pdf: "file" };
+
+/** An attached file as the gallery lists it. */
+function attachedEntry({ name, path, type, mimeType, sizeBytes }) {
+  const kind = previewKindForPath(name);
+  return {
+    name,
+    path,
+    kind:
+      type === "image" || isImagePath(name, mimeType)
+        ? "image"
+        : (entryKinds[kind] ?? kind ?? "file"),
+    sizeBytes: sizeBytes ?? 0,
+    modifiedAt: 0,
+  };
+}
+
+const entryAt = (path) => attachedEntry({ name: path.split("/").pop(), path });
+
+function attachmentTile(file, index, { remove, here, previewFile }) {
+  const { name, path } = file;
+  const entry = attachedEntry(file);
+  const { kind } = entry;
+  const opens = path && opensHere(entry, here);
   const named = col({ w: "full", h: "full", center: true, gap: 4, px: 6 }, [
-    icon(symbols[kind] ?? "file", "icon-weak", 16),
+    icon(kind === "image" ? "image" : symbolOf(name), "icon-weak", 16),
     label(name, "meta", { w: "full", truncate: true, textAlign: "center" }),
   ]);
-  const opens = ["video", "audio"].includes(previewKindForPath(path)) || /\.pdf$/i.test(path ?? "");
+  const key = "attachment-preview-" + index;
   const face = row(
     {
-      key: "attachment-preview-" + index,
-      ...(opens ? { role: "button", label: "Open " + name, hover: "surface-hover" } : {}),
+      key,
+      ...(opens
+        ? {
+            role: "button",
+            label: "Open " + name,
+            hover: "surface-hover",
+            focusable: true,
+            onPress: () => previewFile(entry, key),
+          }
+        : {}),
       w: thumbnail,
       h: thumbnail,
       radius: radius.lg,
@@ -3877,7 +3947,7 @@ function attachmentTile({ name, path, type, mimeType }, index, remove) {
       clip: true,
     },
     [
-      path && kind === "image"
+      here && path && kind === "image"
         ? image(
             {
               ...sourceOf({ path }),
@@ -3894,7 +3964,7 @@ function attachmentTile({ name, path, type, mimeType }, index, remove) {
     ],
   );
   return box({ key: "attachment-" + index, w: thumbnail, h: thumbnail, shrink: false }, [
-    tooltip({ text: name }, [opens ? openMedia({ path }, [face]) : face]),
+    tooltip({ text: name }, [face]),
     box({ pin: { top: 4, right: 4 } }, [
       iconButton({
         key: "remove-attachment-" + index,
@@ -3913,7 +3983,7 @@ function attachmentTile({ name, path, type, mimeType }, index, remove) {
   ]);
 }
 
-function attachmentTiles(attachments, remove, here) {
+function attachmentTiles(attachments, options) {
   if (!attachments?.length) return null;
   return row(
     {
@@ -3924,9 +3994,7 @@ function attachmentTiles(attachments, remove, here) {
       wrap: true,
       gap: 8,
     },
-    attachments.map((file, index) =>
-      attachmentTile(here ? file : { ...file, path: undefined }, index, remove),
-    ),
+    attachments.map((file, index) => attachmentTile(file, index, options)),
   );
 }
 
@@ -4596,7 +4664,11 @@ function composer(thread, request, providers, actions, draftControls, failure, i
     [
       bot ? composerMentions(state) : null,
       commentChips(threadId),
-      attachmentTiles(actions?.attachments, actions?.removeAttachment, !thread.machine),
+      attachmentTiles(actions?.attachments, {
+        remove: actions?.removeAttachment,
+        here: !thread.machine,
+        previewFile: actions?.previewFile,
+      }),
       box({
         key: "prompt-" + nextLaunch(threadId),
         matched: actions?.unavailable ? undefined : "prompt-" + nextLaunch(threadId),
@@ -4972,6 +5044,8 @@ module.exports = {
                   forking: actions?.forking,
                   unavailable: actions?.unavailable,
                   rewind: actions?.rewind,
+                  previewFile: actions?.previewFile,
+                  here: !thread.machine,
                   drawChange: actions?.drawChange,
                   detail: transcripts[threadId],
                 },

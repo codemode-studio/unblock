@@ -1,4 +1,3 @@
-mod audio;
 mod canvas;
 mod extension_views;
 mod files;
@@ -9,7 +8,9 @@ mod kernel;
 mod keymap;
 mod markdown;
 pub mod notifications;
+mod pdf;
 mod persistent;
+mod player;
 mod theme;
 mod video_decoder;
 mod video_surface;

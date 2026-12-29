@@ -130,6 +130,14 @@ function codeRows(doc, key, line) {
   );
 }
 
+/** The video, recording or PDF this tab shows, which only opens from its place on this machine. */
+function mediaOf(input, file) {
+  const root = input.cwd ?? input.project?.workspaceRoot;
+  const rel = file?.relativePath ?? input.tab.path ?? "";
+  const kind = file?.binary && root ? ui.mediaKind(rel) : null;
+  return kind && { kind, path: rel.startsWith("/") ? rel : root.replace(/\/$/, "") + "/" + rel };
+}
+
 function content(input, doc, file, line, find) {
   if (!file) return label("File unavailable", "body", { pad: 16 });
   const root = input.cwd ?? input.project?.workspaceRoot;
@@ -159,6 +167,16 @@ function content(input, doc, file, line, find) {
     const isImage = /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i.test(rel);
     const maxW = Math.max(240, panelW - 32);
     const maxH = Math.max(220, panelH - 64);
+    const media = mediaOf(input, file);
+    if (media)
+      return ui.mediaViewer({
+        id: "code-" + doc.key,
+        ...media,
+        name: rel.split("/").pop(),
+        revision: doc.revision ?? 0,
+        width: panelW,
+        height: panelH,
+      });
     if (!isImage)
       return ui.emptyState({
         key: "binary-preview",
@@ -243,6 +261,7 @@ module.exports = (input) => {
   const preview = canTogglePreview && !doc.source;
   const webPreview = (doc.html && !doc.source) || (isModel && (file?.binary || !doc.source));
   const line = find?.query ? find.matches[find.index] : doc.line;
+  const media = mediaOf(input, file);
   if (input.bare)
     return col({ key: "code-view", exit: "none", w: "full", grow: 1, minH: 0 }, [
       file?.truncated ? label("Showing the first 1 MiB", "meta", { px: 14, pb: 8 }) : null,
@@ -267,6 +286,7 @@ module.exports = (input) => {
       file?.loading
         ? null
         : ui.toolbarActions([
+            media ? ui.openMediaButton({ key: "code-open", ...media }) : null,
             webPreview
               ? iconButton({
                   key: "code-reload",

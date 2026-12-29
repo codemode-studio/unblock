@@ -5348,6 +5348,73 @@ fn finish_upload(
     );
 }
 
+#[test]
+fn a_sent_file_opens_over_the_thread() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let sent = |id: &str, name: &str| json!({"type":"file","id":id,"name":name,"mimeType":"application/octet-stream","sizeBytes":12});
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":[
+            {"position":1,"visibility":"local","sourceThreadId":"t","sourceItemId":"u","item":{
+                "id":"u","type":"user_message","messageId":"m","text":"Look","ordinal":1,
+                "attachments":[sent("log", "trace.log"), sent("doc", "plan.pdf"), sent("zip", "all.zip")]}}]}}),
+    );
+    let list = rx
+        .try_iter()
+        .find(|call| call["params"]["id"] == "threads.media")
+        .expect("sent files are located");
+    let stored = |id: &str, name: &str, path: &str| {
+        json!({"name":name,"kind":"file","path":path,"attachmentId":id,"from":"user","itemId":"u",
+            "at":"2026-12-18T10:00:00.000Z","sizeBytes":12,"modifiedAt":1})
+    };
+    reply(
+        &mut rt,
+        &list,
+        json!({"hasMore":false,"media":[
+            stored("log", "trace.log", "/files/a1.log"),
+            stored("doc", "plan.pdf", "/files/b2.pdf"),
+            stored("zip", "all.zip", "/files/c3.zip"),
+        ]}),
+    );
+    rt.frame(0.3);
+
+    rt.click("user-att-file-u-0");
+    rt.frame(0.1);
+    let read = rx
+        .try_iter()
+        .find(|call| call["params"]["id"] == "projects.readFile")
+        .unwrap();
+    assert_eq!(
+        read["params"]["input"],
+        json!({"cwd":"/files","relativePath":"a1.log"})
+    );
+    reply(
+        &mut rt,
+        &read,
+        json!({"relativePath":"a1.log","contents":"it broke here\n","byteLength":14,"truncated":false}),
+    );
+    rt.frame(0.3);
+    assert!(rt.find("file-preview").is_some() && shows(&rt, "it broke here"));
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.3);
+    assert!(rt.find("file-preview").is_none());
+    assert!(element(&rt, "user-att-file-u-0").focused);
+
+    rt.click("user-att-file-u-1");
+    rt.frame(0.3);
+    assert!(rt.find("pdf-view").is_some());
+    rt.click("file-preview-open");
+    assert_eq!(
+        rt.take_path_requests()[0].path,
+        std::path::Path::new("/files/b2.pdf")
+    );
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.3);
+    assert!(!element(&rt, "user-att-file-u-2").focusable);
+}
+
 const UPLOADED: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/fixtures/project-icons/monodrive.png"
@@ -5439,6 +5506,40 @@ fn live_pasted_files_and_images_upload_from_focused_and_unfocused_composer() {
     rt.frame(0.1);
     assert!(rt.find("image-lightbox").is_some());
     rt.click("lightbox-close");
+    rt.frame(0.1);
+
+    let notes = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust-toolchain.toml");
+    let notes_bytes = std::fs::read(&notes).unwrap();
+    rt.click("composer-t");
+    rt.paste_content(rune::ClipboardContent::new("").with_files([notes]));
+    rt.frame(0.1);
+    finish_upload(
+        &mut rt,
+        &rx,
+        &ready,
+        "att-notes",
+        "rust-toolchain.toml",
+        "application/octet-stream",
+        &notes_bytes,
+    );
+    rt.click("attachment-preview-2");
+    rt.frame(0.1);
+    let read = rx
+        .try_iter()
+        .find(|call| call["params"]["id"] == "projects.readFile")
+        .expect("a text file opens over the composer");
+    assert_eq!(read["params"]["input"]["relativePath"], "monodrive.png");
+    reply(
+        &mut rt,
+        &read,
+        json!({"relativePath":"monodrive.png","contents":"channel\n","byteLength":8,"truncated":false}),
+    );
+    rt.frame(0.3);
+    assert!(rt.find("file-preview").is_some() && shows(&rt, "channel"));
+    rt.click("file-preview-close");
+    rt.frame(0.3);
+    assert!(rt.find("file-preview").is_none());
+    rt.click("remove-attachment-2");
     rt.frame(0.1);
     rt.click("composer-t");
 

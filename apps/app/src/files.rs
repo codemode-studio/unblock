@@ -53,17 +53,20 @@ const OPENABLE: [&str; 21] = [
     "webm-audio",
 ];
 
+/// Whether `path` is named as a video, a recording or a PDF.
+pub fn is_media(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| OPENABLE.contains(&extension.to_ascii_lowercase().as_str()))
+}
+
 pub fn open_media() -> HostNode {
     HostNode::new("openMedia", |args| {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
             .try_into()
             .map_err(|_| "Expected one child")?;
         let path = PathBuf::from(args.string("path").ok_or("Missing path")?);
-        let openable = path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| OPENABLE.contains(&extension.to_ascii_lowercase().as_str()));
-        if !path.is_absolute() || path.as_os_str().as_encoded_bytes().contains(&0) || !openable {
+        if !path.is_absolute() || path.as_os_str().as_encoded_bytes().contains(&0) || !is_media(&path) {
             return Err("Expected the absolute path of a recording or PDF".into());
         }
         Ok(child.disabled(false).focusable(true).on_press(

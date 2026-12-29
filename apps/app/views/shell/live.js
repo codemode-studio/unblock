@@ -96,6 +96,9 @@ function machineOf(threadId) {
   return snapshot.threads.get(threadId)?.machine ?? placed.get(threadId);
 }
 
+/** `size` in steps, so resizing the window only redraws the conversation now and then. */
+const stepped = (size) => Math.floor(size / 80) * 80;
+
 function listedProjects(frame) {
   if (frame.error) {
     revealProject = null;
@@ -1232,6 +1235,7 @@ module.exports = {
       : null;
     const conversation = {
       thread: contentThread,
+      room: { width: stepped(chrome.width), height: stepped(chrome.height) },
       connected,
       cwd: thread?.worktreePath ?? project?.workspaceRoot,
       hiddenModels: preferences["threads.hiddenModels"],

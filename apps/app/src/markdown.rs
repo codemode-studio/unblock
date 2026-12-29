@@ -563,6 +563,7 @@ pub fn node(
             .unwrap_or(true);
         let max_width = args.number("maxWidth").map(|n| n as f32);
         let on_link = args.press_later("onLink");
+        let on_media = args.press_later("onMedia");
         let on_preview_html = args.press_later("onPreviewHtml");
         let on_select = args.press_later("onSelect");
         let highlight_query = args
@@ -693,7 +694,12 @@ pub fn node(
             if let Some(path) = images::resolve_local_path(stripped, link_cwd.as_deref())
                 && path.exists()
             {
-                let _ = tx.open_path(&path);
+                if let Some(handler) = on_media.as_ref().filter(|_| crate::files::is_media(&path)) {
+                    let path = path.to_string_lossy().into_owned();
+                    handler.run(window, tx, vec![("path", Data::String(path))]);
+                } else {
+                    let _ = tx.open_path(&path);
+                }
                 return;
             }
             if let Some(handler) = &on_link {
@@ -1013,6 +1019,7 @@ pub fn node(
                 | "highlightOccurrence"
                 | "highlightKey"
                 | "onLink"
+                | "onMedia"
                 | "onPreviewHtml"
                 | "onSelect"
         )

@@ -2548,24 +2548,24 @@ fn gallery_plays_a_recording_in_place_and_stops_it_when_left() {
     open_gallery(&mut rt, &rx, json!([entry]));
     let tile = format!("gallery-{}", path.display());
     let text = |rt: &Runtime<Window>, key: &str| element(rt, key).text.unwrap_or_default();
-    let button = |rt: &Runtime<Window>| element(rt, "audio-toggle").label.unwrap_or_default();
+    let button = |rt: &Runtime<Window>| element(rt, "player-toggle").label.unwrap_or_default();
 
     rt.click(&tile);
     rt.frame(0.3);
-    assert_eq!(text(&rt, "audio-length"), "0:20");
-    rt.click("audio-seek");
+    assert_eq!(text(&rt, "player-length"), "0:20");
+    rt.click("player-seek");
     rt.frame(0.3);
-    assert_eq!(text(&rt, "audio-elapsed"), "0:10");
+    assert_eq!(text(&rt, "player-elapsed"), "0:10");
     press(&mut rt, rune::Key::Right);
     rt.frame(0.3);
-    assert_eq!(text(&rt, "audio-elapsed"), "0:15");
+    assert_eq!(text(&rt, "player-elapsed"), "0:15");
     press(&mut rt, rune::Key::Left);
     rt.frame(0.3);
-    assert_eq!(text(&rt, "audio-elapsed"), "0:10");
-    rt.click("audio-toggle");
+    assert_eq!(text(&rt, "player-elapsed"), "0:10");
+    rt.click("player-toggle");
     rt.frame(0.3);
     assert_eq!(button(&rt), "Pause");
-    assert!(element(&rt, "audio-toggle").focused);
+    assert!(element(&rt, "player-toggle").focused);
 
     deliver(
         &mut rt,
@@ -2590,13 +2590,104 @@ fn gallery_plays_a_recording_in_place_and_stops_it_when_left() {
         rt.frame(0.6);
         rt.frame(0.1);
         assert_eq!(button(&rt), "Play", "{leave} must stop it");
-        assert_eq!(text(&rt, "audio-elapsed"), "0:00");
-        assert_eq!(text(&rt, "audio-length"), "0:20");
-        rt.click("audio-toggle");
+        assert_eq!(text(&rt, "player-elapsed"), "0:00");
+        assert_eq!(text(&rt, "player-length"), "0:20");
+        rt.click("player-toggle");
         rt.frame(0.3);
         assert_eq!(button(&rt), "Pause");
     }
     std::fs::remove_file(path).unwrap();
+}
+
+fn temp_file(name: &str, bytes: impl AsRef<[u8]>) -> std::path::PathBuf {
+    let path = std::env::temp_dir().join(format!("unblock-{}-{name}", std::process::id()));
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
+/// A PDF of `count` pages, each a black square 100 points wide.
+fn black_pages(count: usize) -> String {
+    let kids = (0..count).map(|page| format!("{} 0 R ", page + 4));
+    let mut objects = vec![
+        "<</Type/Catalog/Pages 2 0 R>>".to_owned(),
+        format!(
+            "<</Type/Pages/Count {count}/MediaBox[0 0 100 100]/Kids[{}]>>",
+            kids.collect::<String>()
+        ),
+        "<</Length 16>>stream\n0 0 100 100 re f\nendstream".to_owned(),
+    ];
+    objects.extend((0..count).map(|_| "<</Type/Page/Parent 2 0 R/Contents 3 0 R>>".to_owned()));
+    let mut pdf = "%PDF-1.4\n".to_owned();
+    let mut table = format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
+    for (index, object) in objects.iter().enumerate() {
+        table += &format!("{:010} 00000 n \n", pdf.len());
+        pdf += &format!("{} 0 obj\n{object}\nendobj\n", index + 1);
+    }
+    let (start, size) = (pdf.len(), objects.len() + 1);
+    format!("{pdf}{table}trailer<</Root 1 0 R/Size {size}>>\nstartxref\n{start}\n%%EOF")
+}
+
+#[test]
+fn gallery_shows_a_pdf_and_offers_to_open_what_it_cannot() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":[]}}),
+    );
+    let files = [
+        ("torn.webm", "video", temp_file("torn.webm", "")),
+        ("plan.pdf", "file", temp_file("plan.pdf", black_pages(12))),
+        ("torn.pdf", "file", temp_file("torn.pdf", "%PDF-1.4\n")),
+    ];
+    let listed = files.each_ref().map(|(name, kind, path)| {
+        let mut entry = shown_file(name, kind, "i1", json!(64));
+        entry["path"] = json!(path);
+        entry
+    });
+    open_gallery(&mut rt, &rx, json!(listed));
+    let tiles = files
+        .each_ref()
+        .map(|(.., path)| format!("gallery-{}", path.display()));
+    let middle = |rt: &mut Runtime<Window>, key: &str| {
+        let (w, h, pixels) = rt.capture_subtree_pixels(key).unwrap().to_rgba().unwrap();
+        let at = (h / 2 * w + w / 2) as usize * 4;
+        [pixels[at], pixels[at + 1], pixels[at + 2]]
+    };
+
+    rt.click(&tiles[0]);
+    rt.frame(0.3);
+    rt.frame(0.1);
+    rt.click("media-open");
+    assert_eq!(rt.take_path_requests()[0].path, files[0].2);
+    rt.click("gallery-back");
+    rt.frame(0.6);
+
+    rt.click("files");
+    rt.frame(0.3);
+    rt.click(&tiles[1]);
+    rt.frame(0.3);
+    rt.frame(0.1);
+    let page = element(&rt, "pdf-page-1");
+    assert_eq!(page.label.as_deref(), Some("Page 1 of 12"));
+    assert_eq!(page.rect[2], page.rect[3]);
+    assert_eq!(middle(&mut rt, "pdf-page-1"), [0, 0, 0]);
+    let [x, y, w, h] = element(&rt, "pdf-view").rect;
+    rt.wheel(x + w / 2., y + h / 2., -100_000.);
+    rt.frame(0.3);
+    rt.frame(0.1);
+    assert_eq!(middle(&mut rt, "pdf-page-12"), [0, 0, 0]);
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.6);
+
+    rt.click(&tiles[2]);
+    rt.frame(0.3);
+    rt.click("media-open");
+    assert_eq!(rt.take_path_requests()[0].path, files[2].2);
+    for (.., path) in files {
+        std::fs::remove_file(path).unwrap();
+    }
 }
 
 fn open_gallery(rt: &mut Runtime<Window>, rx: &Receiver<Value>, listed: Value) {

@@ -71,6 +71,8 @@ const lists: Record<string, ReadonlyArray<string>> = {
   optdepends: [
     "bubblewrap: stronger sandbox for extensions added from Git",
     "github-cli: sign in to GitHub",
+    "gst-libav: play videos",
+    "gst-plugins-good: play videos",
     "libnotify: say when a restart to update goes wrong",
     "libx11: run without Wayland",
     "libxkbcommon-x11: run without Wayland",

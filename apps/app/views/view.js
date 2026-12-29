@@ -974,6 +974,68 @@ function emptyState({ key, symbol, title, detail, action: controlNode, grow = 1 
   );
 }
 
+const mediaKinds = [
+  ["video", /\.(mp4|m4v|mov|webm|mkv|avi|ogv|m2ts?)$/i],
+  ["audio", /\.(mp3|wav|ogg|oga|opus|m4a|aac|flac|aiff|weba|webm-audio)$/i],
+  ["pdf", /\.pdf$/i],
+];
+
+/** Whether the file at `path` is a video, a recording or a PDF, which the app shows itself. */
+const mediaKind = (path) => mediaKinds.find(([, matches]) => matches.test(path))?.[0] ?? null;
+
+const openMediaTitles = { video: "Open video", audio: "Open audio", pdf: "Open PDF" };
+
+/** Opens a video, a recording or a PDF in the app the system has for it. */
+const openMediaButton = ({ key, path, kind }) =>
+  ui.openMedia({ path }, [iconButton({ key, title: openMediaTitles[kind], symbol: "open-file" })]);
+
+const mediaSymbols = { video: "play", audio: "audio", pdf: "file" };
+
+const playerTime = (key) => label("0:00", "meta", { key, shrink: false, tabular: true });
+const playerButton = (key, title, symbol) => button({ key, title, symbol, tooltip: false });
+
+/** A video, a recording or a PDF shown in place. `path` is absolute and on this machine. */
+function mediaViewer({ id, path, kind, name, revision = 0, width, height }) {
+  const inset = 12;
+  const fallback = (detail) =>
+    emptyState({
+      symbol: mediaSymbols[kind],
+      title: name,
+      detail,
+      action: ui.openMedia({ path }, [button({ key: "media-open", title: openMediaTitles[kind] })]),
+    });
+  const file = { id, path, revision };
+  if (kind === "pdf")
+    return ui.col({ key: "pdf-view", w: "full", grow: 1, minH: 0, scrollY: true, py: inset }, [
+      ui.pdfPages({ ...file, width: width - 2 * inset }, [
+        ui.box({ border: "border-base", borderWidth: 0.5 }),
+        fallback(),
+      ]),
+    ]);
+  const toggles = [
+    playerButton("player-toggle", "Play", "play"),
+    playerButton("player-toggle", "Pause", "pause"),
+  ];
+  const times = [playerTime("player-elapsed"), playerTime("player-length")];
+  if (kind === "audio")
+    return ui.col({ w: "full", grow: 1, minH: 0, center: true, px: 24 }, [
+      ui.box({ w: "full", maxW: 560 }, [ui.audioPlayer(file, [...toggles, ...times, fallback()])]),
+    ]);
+  return ui.col({ w: "full", grow: 1, minH: 0, center: true }, [
+    ui.videoPlayer(
+      { ...file, width: width - 2 * inset, height: height - 2 * inset, radius: radius.lg },
+      [
+        ...toggles,
+        playerButton("player-mute", "Mute", "volume"),
+        playerButton("player-mute", "Unmute", "mute"),
+        ...times,
+        fallback(),
+        fallback("Install GStreamer’s libav plugin to play this video here."),
+      ],
+    ),
+  ]);
+}
+
 function sectionHeading({ key, title, detail, action: trailing, variant = "default" }) {
   const settings = variant === "settings";
   return ui.row(
@@ -2523,6 +2585,9 @@ module.exports = {
   pickFolder: ui.pickFolder,
   openFolder: ui.openFolder,
   openMedia: ui.openMedia,
+  openMediaButton,
+  mediaKind,
+  mediaViewer,
   audioPlayer: ui.audioPlayer,
   audioKeys: ui.audioKeys,
   openUrl: ui.openUrl,

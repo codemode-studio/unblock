@@ -8,11 +8,15 @@ const toolbarHeight = 44;
 const footerHeight = 56;
 const states = new Map();
 const isMedia = (entry) => entry.kind !== "file";
-const isText = (entry) => /\.(md|txt|csv|tsv|patch|diff)$/i.test(entry.path);
-const isOpenable = (entry) =>
-  entry.kind === "video" || entry.kind === "audio" || /\.pdf$/i.test(entry.path);
-const openTitle = (entry) =>
-  entry.kind === "video" ? "Open video" : entry.kind === "audio" ? "Open audio" : "Open PDF";
+const isText = (entry) =>
+  entry.kind === "file" &&
+  !/\.(pdf|xlsx?|docx?|pptx?|od[tsp]|rtf|epub|zip|tar|gz|tgz|7z)$/i.test(entry.path);
+const mediaOf = (entry) =>
+  entry.kind === "video" || entry.kind === "audio"
+    ? entry.kind
+    : entry.kind === "file" && ui.mediaKind(entry.path) === "pdf"
+      ? "pdf"
+      : null;
 const symbols = { image: "image", video: "play", audio: "audio", html: "globe", model: "grid" };
 const symbolOf = (entry) => symbols[entry.kind] ?? "file";
 const folderOf = (path) => path.slice(0, Math.max(1, path.lastIndexOf("/")));
@@ -159,33 +163,39 @@ function list(input, state, entries) {
   return left < 0 ? drawn : focusOnOpen("gallery-" + state.left, drawn);
 }
 
-const opener = (entry) =>
-  ui.emptyState({
-    symbol: symbolOf(entry),
-    title: entry.name,
-    action: isOpenable(entry)
-      ? ui.openMedia({ path: entry.path }, [
-          ui.button({ key: "gallery-open", title: openTitle(entry) }),
-        ])
-      : ui.openFolder({ folder: folderOf(entry.path) }, [
-          ui.button({ key: "gallery-folder", title: "Open folder" }),
+const openButton = (key, entry) => {
+  const kind = mediaOf(entry);
+  return kind ? ui.openMediaButton({ key, path: entry.path, kind }) : null;
+};
+
+/** Whether an attachment opens over the thread. Only text is read from another machine. */
+const opensHere = (entry, here) =>
+  isText(entry) || (here && (["html", "model"].includes(entry.kind) || !!mediaOf(entry)));
+
+function modal({ entry, room, readText, focusReturn, close }) {
+  const audio = entry.kind === "audio";
+  const width = audio ? 560 : Math.min(1120, room.width - 80);
+  const height = audio ? 180 : Math.min(800, room.height - 80);
+  return ui.dialog(
+    {
+      key: "file-preview",
+      title: entry.name,
+      width,
+      height,
+      headerDivider: true,
+      flush: true,
+      trailingHeader: openButton("file-preview-open", entry),
+      focusReturn,
+      onDismiss: close,
+    },
+    [
+      ui.audioKeys({}, [
+        col({ w: "full", grow: 1, minH: 0 }, [
+          content({ threadId: "preview", readText }, entry, width, height - 53),
         ]),
-  });
-
-const audioTime = (key) => label("0:00", "meta", { key, shrink: false, tabular: true });
-const audioButton = (symbol, title) =>
-  ui.button({ key: "audio-toggle", title, symbol, tooltip: false });
-
-function player(entry) {
-  return box({ w: "full", maxW: 560 }, [
-    ui.audioPlayer({ path: entry.path, revision: entry.modifiedAt ?? 0 }, [
-      audioButton("play", "Play"),
-      audioButton("pause", "Pause"),
-      audioTime("audio-elapsed"),
-      audioTime("audio-length"),
-      opener(entry),
-    ]),
-  ]);
+      ]),
+    ],
+  );
 }
 
 function content(input, entry, width, height) {
@@ -224,11 +234,26 @@ function content(input, entry, width, height) {
         revision: entry.modifiedAt,
       }),
     ]);
-  if (entry.kind === "audio")
-    return col({ w: "full", grow: 1, minH: 0, center: true, px: 24 }, [player(entry)]);
+  const kind = mediaOf(entry);
+  if (kind)
+    return ui.mediaViewer({
+      id: input.threadId,
+      path: entry.path,
+      kind,
+      name: entry.name,
+      revision: entry.modifiedAt ?? 0,
+      width,
+      height,
+    });
   const text = isText(entry) ? input.readText?.(entry, { width, height }) : null;
   if (text) return text;
-  return opener(entry);
+  return ui.emptyState({
+    symbol: symbolOf(entry),
+    title: entry.name,
+    action: ui.openFolder({ folder: folderOf(entry.path) }, [
+      ui.button({ key: "gallery-folder", title: "Open folder" }),
+    ]),
+  });
 }
 
 function preview(input, state, entries, entry) {
@@ -273,6 +298,7 @@ function preview(input, state, entries, entry) {
               }),
               box({ grow: 1 }),
               ui.toolbarActions([
+                entry.sizeBytes == null ? null : openButton("gallery-open", entry),
                 step(-1, "Previous", "gallery-previous"),
                 step(1, "Next", "gallery-next"),
               ]),
@@ -354,4 +380,6 @@ module.exports = (input) => {
       : null,
   ]);
 };
+module.exports.opensHere = opensHere;
+module.exports.modal = modal;
 module.exports.sourceOf = (entry) => ({ src: source(entry), cwd: folderOf(entry.path) });

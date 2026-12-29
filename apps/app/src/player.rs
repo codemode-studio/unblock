@@ -1,0 +1,635 @@
+use crate::window::Window;
+use rune::{
+    AudioClip, AudioClipPlayer, AudioOutputSpec, Color, El, Key, KeyEvent, Phase, Player,
+    PlayerState, RetainedRegion, SampleFormat, SurfaceFit, Tx, WaveformConfig, WaveformMipmap,
+};
+use rune_psychoscript::{HostNode, NodeArgs, spawn_blocking};
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::mpsc::{Receiver, TryRecvError, channel},
+    time::Duration,
+};
+
+const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
+const REDRAW: Duration = Duration::from_millis(33);
+const BAR: f32 = 2.;
+const BAR_PITCH: f32 = 4.;
+const TRACK: f32 = 48.;
+const VIDEO_TRACK: f32 = 28.;
+const VIDEO_KNOB: f32 = 10.;
+const VIDEO_CONTROLS: f32 = 44.;
+const KEY_STEP: f64 = 5.;
+/// The plugin Rune names when GStreamer can't decode a video.
+const MISSING_PLUGIN: &str = "gst-libav";
+
+type Decoded = (AudioClip, WaveformMipmap);
+
+enum Media {
+    Loading(Receiver<Option<Decoded>>),
+    Audio {
+        clip: AudioClip,
+        waveform: WaveformMipmap,
+        peak: f32,
+        player: Option<AudioClipPlayer>,
+    },
+    Video(Player),
+    Failed(String),
+}
+
+/// A recording on screen. Dropping it stops its sound.
+struct Recording {
+    key: String,
+    path: PathBuf,
+    region: Rc<RetainedRegion>,
+    media: Media,
+    dragged: Option<f64>,
+    playing: bool,
+}
+
+thread_local! {
+    static OPEN: RefCell<Vec<Recording>> = const { RefCell::new(Vec::new()) };
+}
+
+fn decode(path: &Path) -> Option<Decoded> {
+    if std::fs::metadata(path).ok()?.len() > MAX_FILE_BYTES {
+        return None;
+    }
+    let clip = AudioClip::from_file(path).ok()?;
+    let waveform = WaveformMipmap::from_pcm_f32(
+        clip.sample_rate(),
+        clip.channels(),
+        clip.samples(),
+        WaveformConfig::new(),
+    )
+    .ok()?;
+    Some((clip, waveform))
+}
+
+fn load(path: PathBuf) -> Media {
+    let (done, loaded) = channel();
+    spawn_blocking(move || {
+        let _ = done.send(decode(&path));
+    });
+    Media::Loading(loaded)
+}
+
+fn load_video(path: &Path) -> Media {
+    if !path.is_file() {
+        return Media::Failed(String::new());
+    }
+    let video = Player::file(path);
+    video.set_muted(false);
+    video.preload();
+    Media::Video(video)
+}
+
+fn ready((clip, waveform): Decoded) -> Media {
+    let peak = waveform
+        .levels()
+        .last()
+        .into_iter()
+        .flat_map(|level| level.bins())
+        .fold(0_f32, |peak, bin| peak.max(bin.peak()));
+    Media::Audio {
+        clip,
+        waveform,
+        peak,
+        player: None,
+    }
+}
+
+impl Recording {
+    fn is_playing(&self) -> bool {
+        match &self.media {
+            Media::Audio { player, .. } => player.as_ref().is_some_and(AudioClipPlayer::is_playing),
+            Media::Video(video) => video.is_playing(),
+            _ => false,
+        }
+    }
+
+    /// The sound, opened the first time it is needed: an open one holds the machine's output.
+    fn sound(&mut self) -> Option<&AudioClipPlayer> {
+        if let Media::Audio {
+            clip,
+            player: player @ None,
+            ..
+        } = &mut self.media
+        {
+            let name = self.path.file_name().unwrap_or_default().to_string_lossy();
+            let spec = AudioOutputSpec::new(SampleFormat::F32, clip.sample_rate(), clip.channels())
+                .app_name("Unblock")
+                .stream_name(name);
+            let open = if cfg!(test) {
+                AudioClipPlayer::open_silent_with_spec
+            } else {
+                AudioClipPlayer::open_with_spec
+            };
+            match open(clip.clone(), spec) {
+                Ok(opened) => *player = Some(opened),
+                Err(_) => self.media = Media::Failed(String::new()),
+            }
+        }
+        match &self.media {
+            Media::Audio { player, .. } => player.as_ref(),
+            _ => None,
+        }
+    }
+
+    fn length(&self) -> f64 {
+        match &self.media {
+            Media::Audio { clip, .. } => clip.duration().as_secs_f64(),
+            Media::Video(video) => video.duration().unwrap_or_default(),
+            _ => 0.,
+        }
+    }
+
+    fn at(&self) -> f64 {
+        self.dragged.unwrap_or_else(|| match &self.media {
+            Media::Audio {
+                player: Some(player),
+                ..
+            } => player.frame_position() as f64 / f64::from(player.sample_rate()),
+            Media::Video(video) => video.time(),
+            _ => 0.,
+        })
+    }
+
+    fn seek(&mut self, seconds: f64) {
+        let to = seconds.clamp(0., self.length());
+        if let Media::Video(video) = &self.media {
+            video.seek(to);
+        } else if let Some(sound) = self.sound() {
+            sound.seek(Duration::from_secs_f64(to));
+        }
+    }
+
+    fn drag(&mut self, to: f64) {
+        self.dragged = Some(to);
+        if let Media::Video(video) = &self.media
+            && !video.is_seeking()
+        {
+            video.seek_fast(to);
+        }
+    }
+
+    fn pause(&self) {
+        match &self.media {
+            Media::Audio {
+                player: Some(player),
+                ..
+            } => player.pause(),
+            Media::Video(video) => video.pause(),
+            _ => {}
+        }
+    }
+
+    fn play(&mut self) {
+        if let Media::Video(video) = &self.media {
+            if video.state() == PlayerState::Ended {
+                video.seek(0.);
+            }
+            video.play();
+        } else if let Some(sound) = self.sound() {
+            sound.play();
+        }
+    }
+
+    fn redraw(&self, tx: &mut Tx) {
+        tx.retained_only(self.region.token());
+        tx.wake_after(REDRAW);
+    }
+}
+
+fn with_open(key: &str, tx: &mut Tx, change: impl FnOnce(&mut Recording)) {
+    OPEN.with_borrow_mut(|open| {
+        if let Some(open) = open.iter_mut().find(|open| open.key == key) {
+            change(open);
+            open.redraw(tx);
+        }
+    });
+}
+
+/// Plays or pauses the recording with `key`. Only one plays at a time.
+fn toggle(key: &str, tx: &mut Tx) {
+    OPEN.with_borrow_mut(|open| {
+        let play = open
+            .iter()
+            .any(|open| open.key == key && !open.is_playing());
+        for open in open.iter_mut() {
+            if play && open.key == key {
+                open.play();
+            } else {
+                open.pause();
+            }
+            open.redraw(tx);
+        }
+    });
+}
+
+fn is_space(event: &KeyEvent) -> bool {
+    matches!(&event.key, Key::Text(text) if text == " ")
+}
+
+fn poll_one(open: &mut Recording, tx: &mut Tx) {
+    if let Media::Loading(loaded) = &open.media {
+        let loaded = if cfg!(test) {
+            loaded.recv().map_err(|_| TryRecvError::Disconnected)
+        } else {
+            loaded.try_recv()
+        };
+        open.media = match loaded {
+            Err(TryRecvError::Empty) => return tx.wake_after(REDRAW),
+            Ok(Some(decoded)) => ready(decoded),
+            Ok(None) | Err(TryRecvError::Disconnected) => Media::Failed(String::new()),
+        };
+        tx.invalidate_region(open.region.token());
+    }
+    let mut changing = open.is_playing();
+    if let Media::Video(video) = &open.media {
+        match video.state() {
+            PlayerState::Failed(reason) => {
+                open.media = Media::Failed(reason);
+                tx.invalidate_region(open.region.token());
+            }
+            state => changing |= state == PlayerState::Loading || video.is_seeking(),
+        }
+    }
+    if changing || open.playing {
+        tx.invalidate_region(open.region.token());
+    }
+    if changing {
+        tx.wake_after(REDRAW);
+    }
+    open.playing = changing;
+}
+
+pub fn poll(tx: &mut Tx) {
+    OPEN.with_borrow_mut(|open| {
+        for open in open {
+            poll_one(open, tx);
+        }
+    });
+}
+
+fn clock(seconds: f64) -> String {
+    let seconds = seconds as u64;
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
+}
+
+fn bars(waveform: Option<(WaveformMipmap, f32)>, played: f32, done: Color, left: Color) -> El {
+    rune::canvas_with(move |[w, h], _| {
+        let count = ((w + BAR_PITCH - BAR) / BAR_PITCH).max(1.) as usize;
+        let levels = waveform.as_ref().map(|(waveform, peak)| {
+            let bins = waveform.query_range(0, waveform.total_frames(), count);
+            bins.into_iter()
+                .map(|bin| bin.peak() / peak.max(f32::EPSILON))
+                .collect::<Vec<_>>()
+        });
+        (0..count).fold(rune::Shape::new(), |shape, index| {
+            let level = levels.as_ref().map_or(0., |levels| levels[index]);
+            let tall = (level * h).clamp(BAR, h);
+            let x = index as f32 * BAR_PITCH;
+            let color = if (x + BAR / 2.) / w < played {
+                done
+            } else {
+                left
+            };
+            shape.rounded_rect([x, (h - tall) / 2., BAR, tall], BAR / 2., color)
+        })
+    })
+}
+
+fn line(played: f32, done: Color, left: Color) -> El {
+    rune::canvas_with(move |[w, h], _| {
+        let at = VIDEO_KNOB / 2. + (w - VIDEO_KNOB) * played;
+        let y = (h - BAR_PITCH) / 2.;
+        rune::Shape::new()
+            .rounded_rect([0., y, w, BAR_PITCH], BAR_PITCH / 2., left)
+            .rounded_rect([0., y, at, BAR_PITCH], BAR_PITCH / 2., done)
+            .rounded_rect(
+                [
+                    at - VIDEO_KNOB / 2.,
+                    (h - VIDEO_KNOB) / 2.,
+                    VIDEO_KNOB,
+                    VIDEO_KNOB,
+                ],
+                VIDEO_KNOB / 2.,
+                done,
+            )
+    })
+}
+
+fn track(key: &str, drawn: El, at: f64, total: f64, height: f32) -> El {
+    let track = rune::el()
+        .key("player-seek")
+        .w_full()
+        .h(height)
+        .child(drawn.w_full().h(height));
+    if total <= 0. {
+        return track;
+    }
+    let (dragged, pressed) = (key.to_owned(), key.to_owned());
+    track
+        .role("slider")
+        .label("Position")
+        .range_value(at, 0., total)
+        .focusable(true)
+        .cursor(rune::Cursor::Pointer)
+        .on_drag(move |_: &mut Window, drag, tx| {
+            let to = f64::from((drag.x / drag.w).clamp(0., 1.)) * total;
+            with_open(&dragged, tx, |open| match drag.phase {
+                Phase::Up => {
+                    open.dragged = None;
+                    if !drag.cancelled() {
+                        open.seek(to);
+                    } else if matches!(open.media, Media::Video(_)) {
+                        open.seek(f64::from(drag.data));
+                    }
+                }
+                phase => {
+                    if phase == Phase::Down {
+                        drag.data = open.at() as f32;
+                    }
+                    open.drag(to);
+                }
+            });
+        })
+        .on_key(move |_: &mut Window, event, tx| {
+            if is_space(event) && !tx.key_repeat() {
+                toggle(&pressed, tx);
+                return true;
+            }
+            let by = match event.key {
+                Key::Left => -KEY_STEP,
+                Key::Right => KEY_STEP,
+                _ => return false,
+            };
+            with_open(&pressed, tx, |open| open.seek(open.at() + by));
+            true
+        })
+}
+
+/// The recording a node draws, opened while it is on screen.
+struct Shown {
+    key: String,
+    path: PathBuf,
+    region: Rc<RetainedRegion>,
+    done: Color,
+    left: Color,
+}
+
+impl Shown {
+    fn new(args: &NodeArgs) -> Result<Self, String> {
+        let path = PathBuf::from(args.string("path").ok_or("Missing path")?);
+        if !path.is_absolute() || path.as_os_str().as_encoded_bytes().contains(&0) {
+            return Err("Expected the absolute path of a recording".into());
+        }
+        let revision = args.number("revision").unwrap_or_default();
+        let id = args.string("id").unwrap_or_default();
+        let key = format!("player-{id}-{revision}-{}", path.display());
+        let region = Rc::new(RetainedRegion::new());
+        OPEN.with_borrow_mut(|open| {
+            if let Some(open) = open.iter_mut().find(|open| open.key == key) {
+                open.region = region.clone();
+            }
+        });
+        Ok(Self {
+            key,
+            path,
+            region,
+            done: args.palette("icon-strong").ok_or("Missing played color")?,
+            left: args
+                .palette("icon-weaker")
+                .ok_or("Missing unplayed color")?,
+        })
+    }
+
+    fn button(&self, button: El) -> El {
+        let key = self.key.clone();
+        button
+            .disabled(false)
+            .focusable(true)
+            .on_press(move |_: &mut Window, tx: &mut Tx| toggle(&key, tx))
+    }
+
+    fn open(
+        self,
+        load: impl Fn(&Path) -> Media + 'static,
+        draw: impl Fn(Option<&Recording>, &str) -> El + 'static,
+    ) -> El {
+        let Self {
+            key, path, region, ..
+        } = self;
+        let (mounted, unmounted, host) = (key.clone(), key.clone(), region.clone());
+        rune::col()
+            .key(key.clone())
+            .w_full()
+            .on_mount(move |_: &mut Window, tx: &mut Tx| {
+                OPEN.with_borrow_mut(|open| {
+                    open.retain(|open| open.key != mounted);
+                    open.push(Recording {
+                        key: mounted.clone(),
+                        path: path.clone(),
+                        region: host.clone(),
+                        media: load(&path),
+                        dragged: None,
+                        playing: false,
+                    });
+                });
+                tx.wake_after(Duration::ZERO);
+                tx.live_only();
+            })
+            .on_unmount(move |_: &mut Window, tx: &mut Tx| {
+                OPEN.with_borrow_mut(|open| open.retain(|open| open.key != unmounted));
+                tx.live_only();
+            })
+            .retained(&region, move |_: &Window, _| {
+                OPEN.with_borrow(|open| draw(open.iter().find(|open| open.key == key), &key))
+            })
+    }
+}
+
+/// A player for the recording at `path`, made of its children: the play and pause buttons, the
+/// labels for the time played and the length, and what to show when it can't be played here.
+pub fn audio() -> HostNode {
+    HostNode::new("audioPlayer", |args| {
+        let [play, pause, elapsed, length, fallback]: [El; 5] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected play, pause, elapsed, length and fallback")?;
+        let shown = Shown::new(args)?;
+        let (play, pause) = (shown.button(play), shown.button(pause));
+        let (done, left) = (shown.done, shown.left);
+        let draw = move |open: Option<&Recording>, key: &str| {
+            let waveform = match open.map(|open| &open.media) {
+                Some(Media::Failed(_)) => return fallback.clone(),
+                Some(Media::Audio { waveform, peak, .. }) => Some((waveform.clone(), *peak)),
+                _ => None,
+            };
+            let loaded = waveform.is_some();
+            let total = open.map_or(0., Recording::length);
+            let at = open.map_or(0., Recording::at).min(total);
+            let played = if total > 0. { at / total } else { 0. };
+            let (mut elapsed, mut length) = (elapsed.clone(), length.clone());
+            elapsed.set_content(clock(at));
+            length.set_content(if loaded { clock(total) } else { String::new() });
+            let playing = open.is_some_and(Recording::is_playing);
+            rune::row().w_full().gap(12.).items_start().children([
+                rune::row().h(TRACK).items_center().child(if playing {
+                    pause.clone()
+                } else {
+                    play.clone()
+                }),
+                rune::col().grow(1.).min_w(0.).gap(4.).children([
+                    track(
+                        key,
+                        bars(waveform, played as f32, done, left),
+                        at,
+                        total,
+                        TRACK,
+                    ),
+                    rune::row()
+                        .w_full()
+                        .justify_between()
+                        .children([elapsed, length]),
+                ]),
+            ])
+        };
+        Ok(shown.open(|path| load(path.to_owned()), draw))
+    })
+    .props(|p| matches!(p, "id" | "path" | "revision"))
+}
+
+/// The size of a picture of `natural` size in the space left above the controls.
+fn fitted(natural: (u32, u32), width: f32, height: f32) -> (f32, f32) {
+    let (w, h) = (natural.0.max(1) as f32, natural.1.max(1) as f32);
+    let scale = (width / w).min((height - VIDEO_CONTROLS).max(1.) / h);
+    ((w * scale).round(), (h * scale).round())
+}
+
+/// The video at `path` fitted in `width` by `height`, over its controls. The children are the
+/// play, pause, mute and unmute buttons, the labels for the time played and the length, and what
+/// to show when it can't be played here, the last one when the system lacks its decoder.
+pub fn video() -> HostNode {
+    HostNode::new("videoPlayer", |args| {
+        let [
+            play,
+            pause,
+            mute,
+            unmute,
+            elapsed,
+            length,
+            fallback,
+            needs_plugin,
+        ]: [El; 8] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected four buttons, two labels and two fallbacks")?;
+        let width = args.number("width").ok_or("Missing width")? as f32;
+        let height = args.number("height").ok_or("Missing height")? as f32;
+        let radius = args.number("radius").unwrap_or_default() as f32;
+        let shown = Shown::new(args)?;
+        let (play, pause) = (shown.button(play), shown.button(pause));
+        let (done, left) = (shown.done, shown.left);
+        let draw = move |open: Option<&Recording>, key: &str| {
+            let video = match open.map(|open| &open.media) {
+                Some(Media::Failed(reason)) if reason.contains(MISSING_PLUGIN) => {
+                    return needs_plugin.clone();
+                }
+                Some(Media::Failed(_)) => return fallback.clone(),
+                Some(Media::Video(video)) => Some(video),
+                _ => None,
+            };
+            let total = open.map_or(0., Recording::length);
+            let at = open.map_or(0., Recording::at).clamp(0., total.max(0.));
+            let played = if total > 0. { at / total } else { 0. };
+            let (mut elapsed, mut length) = (elapsed.clone(), length.clone());
+            elapsed.set_content(clock(at));
+            length.set_content(if total > 0. {
+                clock(total)
+            } else {
+                String::new()
+            });
+            let natural = video.and_then(Player::natural_size).unwrap_or((16, 9));
+            let (w, h) = fitted(natural, width, height);
+            let mut picture = rune::el().w(w).h(h).radius(radius);
+            if let Some(video) = video {
+                let pressed = key.to_owned();
+                picture = picture
+                    .video(video, SurfaceFit::Fit)
+                    .on_press(move |_: &mut Window, tx: &mut Tx| toggle(&pressed, tx))
+                    .focusable(false);
+            }
+            let sound = video
+                .filter(|video| video.has_sound() != Some(false))
+                .map(|video| {
+                    let silent = video.muted();
+                    let key = key.to_owned();
+                    if silent { &unmute } else { &mute }
+                        .clone()
+                        .disabled(false)
+                        .focusable(true)
+                        .on_press(move |_: &mut Window, tx: &mut Tx| {
+                            with_open(&key, tx, |open| {
+                                if let Media::Video(video) = &open.media {
+                                    video.set_muted(!silent);
+                                }
+                            });
+                        })
+                });
+            let playing = open.is_some_and(Recording::is_playing);
+            rune::col().w_full().items_center().children([
+                picture,
+                rune::row()
+                    .w(w.max(width.min(320.)))
+                    .h(VIDEO_CONTROLS)
+                    .gap(10.)
+                    .items_center()
+                    .child(if playing { pause.clone() } else { play.clone() })
+                    .child(elapsed)
+                    .child(rune::col().grow(1.).min_w(0.).child(track(
+                        key,
+                        line(played as f32, done, left),
+                        at,
+                        total,
+                        VIDEO_TRACK,
+                    )))
+                    .child(length)
+                    .children(sound),
+            ])
+        };
+        Ok(shown.open(load_video, draw))
+    })
+    .props(|p| {
+        matches!(
+            p,
+            "id" | "path" | "revision" | "width" | "height" | "radius"
+        )
+    })
+}
+
+/// Lets Space play and pause the last recording opened while its child has the focus.
+pub fn keys() -> HostNode {
+    HostNode::new("audioKeys", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        Ok(child.chain_on_key(|_: &mut Window, event, tx| {
+            if !is_space(event) || !tx.key_on_focused() || tx.key_repeat() {
+                return false;
+            }
+            let Some(key) = OPEN.with_borrow(|open| open.last().map(|open| open.key.clone()))
+            else {
+                return false;
+            };
+            toggle(&key, tx);
+            true
+        }))
+    })
+    .props(|_| false)
+}

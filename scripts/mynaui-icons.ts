@@ -81,6 +81,7 @@ export const MYNAUI_ICONS = {
   mode: "leaf",
   more: "dots",
   move: "arrow-left-right",
+  mute: "volume-x",
   "open-file": "external-link",
   palette: "swatches",
   panel: "panel-right",
@@ -126,6 +127,7 @@ export const MYNAUI_ICONS = {
   update: "download",
   usage: "chart-no-axes-column",
   workflows: "path",
+  volume: "volume-high",
   working: "circle",
 } as const satisfies Record<string, string>;
 

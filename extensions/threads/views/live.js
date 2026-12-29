@@ -44,6 +44,8 @@ let browser;
 let device;
 let linked;
 let media = null;
+let previewed = null;
+let room = { width: 820, height: 480 };
 let jump = null;
 let issue;
 let stream;
@@ -771,7 +773,7 @@ function refresh() {
     !!recovery?.canonical &&
     (previewResolved(recovery.canonical) || (outsideHistory && !!recovery.recorded));
   if (jump?.drawn) jump = null;
-  if (loaded) locateImages();
+  if (loaded) locateAttachments();
   const list = Array.from(items.values());
   let preview = received ? null : recovery?.preview;
   const submission = submissions.get(current);
@@ -1073,21 +1075,21 @@ function listedMedia({ result, error }) {
     media.files = new Map(
       result.media
         .filter((entry) => entry.attachmentId && entry.sizeBytes != null)
-        .map((entry) => [entry.attachmentId, galleryView.sourceOf(entry)]),
+        .map((entry) => [entry.attachmentId, { ...galleryView.sourceOf(entry), entry }]),
     );
   }
   if (media.stale) listMedia();
   if (loaded) return refresh();
 }
 
-function locateImages() {
-  const images = new Set();
+function locateAttachments() {
+  const attached = new Set();
   for (const list of [items, older?.items])
     for (const item of list?.values() ?? [])
-      for (const file of item.attachments ?? []) if (file.type === "image") images.add(file.id);
-  if (images.values().every((id) => media?.asked?.has(id))) return;
+      for (const file of item.attachments ?? []) attached.add(file.id);
+  if (attached.values().every((id) => media?.asked?.has(id))) return;
   listMedia();
-  media.asked = images;
+  media.asked = attached;
 }
 
 function showsFile(item) {
@@ -1117,6 +1119,40 @@ function resolveJump() {
   else jump = null;
 }
 
+/** The text of `entry`, read on the machine of `threadId` and kept in `last` while it shows. */
+function fileText(last, threadId, entry) {
+  const slash = entry.path.lastIndexOf("/");
+  const id = entry.path + "?" + entry.modifiedAt;
+  if (last?.id === id) return last;
+  const tab = { kind: "code", id, path: entry.path.slice(slash + 1) };
+  const cwd = entry.path.slice(0, slash) || "/";
+  const text = checkout({ threadId, cwd, tab }, callFor(threadId));
+  const draw = text.render;
+  text.render = (input) => draw({ ...input, threadId, tab, cwd, bare: true }, () => {});
+  return text;
+}
+
+function previewFile(entry, focusReturn) {
+  previewed = { entry, focusReturn, threadId: active ?? draftId, reader: null };
+}
+
+function filePreview() {
+  if (!previewed) return null;
+  const { entry, focusReturn, threadId } = previewed;
+  return galleryView.modal({
+    entry,
+    room,
+    focusReturn,
+    readText(_, size) {
+      previewed.reader = fileText(previewed.reader, threadId, entry);
+      return previewed.reader.render(size);
+    },
+    close() {
+      previewed = null;
+    },
+  });
+}
+
 function gallery(input) {
   if (!media || ((media.stale || !media.open) && !media.key)) listMedia();
   media.open = true;
@@ -1126,18 +1162,8 @@ function gallery(input) {
     media: { ...media, retry: listMedia },
     show: jumpTo,
     readText(entry, size) {
-      const slash = entry.path.lastIndexOf("/");
-      const id = entry.path + "?" + entry.modifiedAt;
-      const tab = { kind: "code", id, path: entry.path.slice(slash + 1) };
-      const cwd = entry.path.slice(0, slash) || "/";
-      if (reader?.id !== id)
-        reader = Object.assign(
-          checkout({ threadId: input.threadId, cwd, tab }, callFor(input.threadId)),
-          {
-            gallery: true,
-          },
-        );
-      return reader.render({ ...input, ...size, tab, cwd, bare: true }, () => {});
+      reader = Object.assign(fileText(reader, input.threadId, entry), { gallery: true });
+      return reader.render({ ...input, ...size });
     },
   });
 }
@@ -1752,7 +1778,7 @@ function receive(answer) {
   if (device?.receive(frame)) return;
   if (issueView.receiveComment(frame, issue) || issue?.receive(frame) || linked?.receive(frame))
     return;
-  if (reader?.receive(frame)) return;
+  if (reader?.receive(frame) || previewed?.reader?.receive(frame)) return;
   if (media?.key && frame.id === media.key) return listedMedia(frame);
   if (pullRequestSession.receivePost(frame) || pullRequest?.receive(frame)) return;
   if (comparison?.turnKey && frame.id === comparison.turnKey) {
@@ -2017,6 +2043,7 @@ function offline() {
   device = null;
   linked = null;
   reader = null;
+  previewed = null;
   if (media) Object.assign(media, { key: null, stale: true, asked: null });
   comparison = null;
   issue?.detach();
@@ -2239,6 +2266,7 @@ function draftComposer(view, input) {
     },
     draftId,
     ...attachments.controls(draftId, call, pendings.has("new") || !projectReady),
+    previewFile,
     template(selected) {
       const key = draftChoiceKey(selected.id, base.group?.id);
       activeChoiceKey = key;
@@ -2548,6 +2576,7 @@ function content(view, input, drawing) {
       callFor(threadId),
       !!pending || !!awaitingRun || unavailable,
     ),
+    previewFile,
     running,
     older: older?.cursor && !holdingSnapshot ? older : null,
     steering,
@@ -3150,7 +3179,8 @@ module.exports = {
   },
   thread(view, input, drawing) {
     const frame = { w: "full", minH: 0, grow: 1 };
-    if (drawnThread && drawnThread.drawing === drawing) return col(frame, [drawnThread.draw(view)]);
+    if (drawnThread && drawnThread.drawing === drawing)
+      return col(frame, [drawnThread.draw(view), filePreview()]);
     drawnThread = null;
     const { thread, connected, draft } = input;
     if (thread?.machine) placed.set(thread.threadId, thread.machine);
@@ -3234,6 +3264,8 @@ module.exports = {
       if (key !== draftId) attachments.dismiss(draftId);
       draftId = key;
     }
+    room = input.room;
+    if (previewed && previewed.threadId !== (thread?.threadId ?? draftId)) previewed = null;
     if (connected && thread && !details && !draft && !input.bot && !input.sideChatOf) {
       machine ??= { key: call("command.invoke", "machines.status", {}) };
       folderApps ??= { key: call("command.invoke", "projects.apps", {}) };
@@ -3243,6 +3275,6 @@ module.exports = {
     if (connected && thread && !draft) changeCards.follow();
     if (!draft) timeline.resetDraft();
     if (connected) reconnected();
-    return col(frame, [content(view, input, drawing)]);
+    return col(frame, [content(view, input, drawing), filePreview()]);
   },
 };
