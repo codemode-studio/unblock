@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { ignoreInput, ignoreOutput } from "@voidzero-dev/vite-task-client";
 import { defineConfig } from "vite-plus";
 
+import { TEAR_FILES } from "./scripts/affected.ts";
 import { GIT_ENV, SCRATCH, TEST_HOME_ENV, writeGitConfig } from "./scripts/git-isolation.ts";
 import { TEST_SETUP_FILES } from "./scripts/port-test-triggers.ts";
 
@@ -71,6 +72,24 @@ export default defineConfig({
       },
     },
   ],
+  // It names its inputs because the runner doesn't see what Bun imports.
+  run: {
+    tasks: {
+      tear: {
+        command: [
+          "tear test packages/kernel/test/devices.tear.ts --runs 300 --schedule random",
+          "tear test packages/kernel/test/links.tear.ts --runs 300 --schedule random",
+          "tear test packages/orchestration/test/thread-moves.tear.ts --runs 300 --schedule random",
+          "tear test extensions/sync/test/engine.tear.ts --runs 300 --schedule random",
+          "tear test extensions/sync/test/engine.tear.ts --test sync --replay tpbt1_VFBCVAEB0SnaKoWh3o8GABgaAAUAAQAAAwAAAgAABAAAKQACAAAFAwABAQACAAAAGgAKAAEAAAMAAAIAAAQAACkAAAEAAAMAAAIAAAQAACkABAAABQMAAQAFBQMFAQIBAgALGgAAGBoABQABAAADAAACAAAEAAApAAIAAAUDAAEBAAIAABkaAAUAAQAAAwAAAgAABAAAKQACAAAFAwABAQACAAAAGgAKAAEAAAMAAAIAAAQAACkAAAEAAQMAAAIAAAQAACkABAAABQMAAQAFBQMFAQIBAgALGgAAGRoABQABAAADAAACAAAEAAApAAIAAAUDAAEBAAIA3V_vSA",
+        ],
+        cache: {
+          input: TEAR_FILES.map((pattern) => ({ pattern, base: "workspace" as const })),
+          output: [],
+        },
+      },
+    },
+  },
   // Tests list the other packages' folders, so a cache in each would be an input of theirs.
   cacheDir: path.join(
     import.meta.dirname,

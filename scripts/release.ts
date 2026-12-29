@@ -2,7 +2,14 @@ import { spawnSync } from "node:child_process";
 import * as path from "node:path";
 import { parseArgs } from "node:util";
 
-import { type Decision, nextNightly, PromotionRefused, promote, releases } from "./release-tags.ts";
+import {
+  type Decision,
+  nextNightly,
+  passedOnMain,
+  PromotionRefused,
+  promote,
+  releases,
+} from "./release-tags.ts";
 
 const REPO = path.join(import.meta.dirname, "..");
 const REPOSITORY = process.env.GITHUB_REPOSITORY || "codemode-studio/unblock";
@@ -44,35 +51,16 @@ const tagged = () =>
       .filter(({ commit }) => isAncestor(commit, "HEAD")),
   );
 
-const passedOnMain = () => {
-  const [latest] = JSON.parse(
-    run("gh", [
-      "run",
-      "list",
-      "--repo",
-      REPOSITORY,
-      "--workflow",
-      "CI",
-      "--branch",
-      "main",
-      "--event",
-      "push",
-      "--status",
-      "success",
-      "--limit",
-      "1",
-      "--json",
-      "headSha",
-    ]),
-  ) as ReadonlyArray<{ headSha: string }>;
-  if (latest === undefined) throw new ReleaseError("No CI run on main has passed yet.");
-  return latest.headSha;
+const newestPassed = () => {
+  const commit = passedOnMain(REPOSITORY);
+  if (commit === undefined) throw new ReleaseError("No CI run on main has passed yet.");
+  return commit;
 };
 
 const decide = (track: string, version: string | undefined): Decision => {
   if (track === "nightly") {
     if (version !== undefined) throw new ReleaseError("--version is for a stable release.");
-    return nextNightly(tagged(), passedOnMain(), isAncestor);
+    return nextNightly(tagged(), newestPassed(), isAncestor);
   }
   if (track === "stable") {
     const { tag, commit } = promote(tagged(), version);

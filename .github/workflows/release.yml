@@ -72,6 +72,18 @@ jobs:
           path: notes/notes.md
           retention-days: 3
 
+  # A push to main ran only what it could break, on one platform.
+  tests:
+    name: Tests
+    needs: tag
+    if: needs.tag.outputs.tag != ''
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
+
   # Nothing is public until a person sets the repository variable PUBLISH_DOWNLOADS to true.
   build:
     name: Build
@@ -168,7 +180,7 @@ jobs:
   # An installed Unblock runs only what this file signed on main, so renaming it strands every copy.
   publish:
     name: Publish
-    needs: [tag, build]
+    needs: [tag, build, tests]
     if: vars.PUBLISH_DOWNLOADS == 'true'
     runs-on: nscloud-ubuntu-24.04-amd64-2x4
     timeout-minutes: 150

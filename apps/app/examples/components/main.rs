@@ -133,7 +133,7 @@ mod tests {
     #[test]
     fn all_icons_render_visible_pixels() {
         let spec = spec();
-        let mut rt = Runtime::new((spec.init)(), spec.view, (1200., 2800.), Env::new(true, 1.));
+        let mut rt = Runtime::new((spec.init)(), spec.view, (1200., 3200.), Env::new(true, 1.));
         rt.poll = spec.poll;
         rt.on_key = spec.on_key;
         rt.frame(0.);

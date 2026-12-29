@@ -240,6 +240,9 @@ The [Release workflow](.github/workflows/release.yml) makes the tags:
 `node scripts/release.ts nightly|stable` prints the tag a run would make
 without pushing it.
 
+A push to `main` runs only the tests it can break, on x86_64 Linux. The whole suite runs
+on every platform for the tag, and nothing is published until it passes.
+
 A tag publishes nothing until the repository variable `PUBLISH_DOWNLOADS` is
 `true` (Settings → Secrets and variables → Actions → Variables). From then on each
 new tag also [builds the download](.github/workflows/download.yml) for both

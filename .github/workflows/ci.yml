@@ -1,24 +1,60 @@
 name: CI
 
+# A push to main runs what it can break. Everything runs for a pull request, and for a release,
+# which release.yml publishes only once this passes on its tag.
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ inputs.tag || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
+  plan:
+    name: What to run
+    runs-on: nscloud-ubuntu-24.04-amd64-2x4
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      base: ${{ steps.plan.outputs.base }}
+      linux: ${{ steps.plan.outputs.linux }}
+      desktop: ${{ steps.plan.outputs.desktop }}
+      macos: ${{ steps.plan.outputs.macos }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) }}
+          # The commits that changed a file's tests with it tell which tests it can break.
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+      - id: plan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci-plan.ts | tee -a "$GITHUB_OUTPUT"
+
   # These read the source and give the same answer on every platform, so they run on one.
   source:
     name: Source
     runs-on: nscloud-ubuntu-24.04-amd64-8x16
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) }}
       - uses: oven-sh/setup-bun@v2
       - uses: ./.github/actions/setup
         with:
@@ -57,33 +93,21 @@ jobs:
   # Bubblewrap makes namespaces of its own, which a Namespace runner allows only when it is privileged.
   linux:
     name: Linux (${{ matrix.arch }}, ${{ matrix.suite }})
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        arch: [x86_64, arm64]
-        suite: [cli 1, cli 2, cli 3, cli 4, packages]
-        include:
-          - { arch: arm64, suite: cli 5 }
-          - { arch: arm64, suite: cli 6 }
-          - { arch: arm64, suite: cli 7 }
-          - { arch: arm64, suite: cli 8 }
-          - { arch: arm64, suite: cli 9 }
-          - { arch: arm64, suite: cli 10 }
-          - { arch: arm64, suite: cli 11 }
-          - { arch: arm64, suite: cli 12 }
-          - { arch: arm64, suite: cli 13 }
-          - { arch: arm64, suite: cli 14 }
-          - { arch: arm64, suite: cli 15 }
-          - { arch: arm64, suite: cli 16 }
+        include: ${{ fromJSON(needs.plan.outputs.linux) }}
     runs-on:
       - nscloud-ubuntu-24.04-${{ matrix.arch == 'arm64' && 'arm64-4x8' || 'amd64-8x16' }}-with-features
       - namespace-features:container.privileged=true
     timeout-minutes: 30
     env:
-      CLI_SHARDS: ${{ matrix.arch == 'arm64' && 16 || 4 }}
       UNBLOCK_TEST_WORKERS: ${{ matrix.arch == 'arm64' && 4 || '' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) }}
       - uses: ./.github/actions/setup
         with:
           task-cache: ${{ matrix.suite }}
@@ -93,23 +117,25 @@ jobs:
         run: sudo apt-get install -y -qq bubblewrap || (sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap)
       - name: Tests
         env:
-          SUITE: ${{ matrix.suite }}
+          TESTS: ${{ matrix.tests }}
         run: |
-          case "$SUITE" in
-            cli*) tests=(@unblock/cli#test "--shard=${SUITE#cli }/$CLI_SHARDS") ;;
-            *) tests=(--filter '!@unblock/cli' --filter '!@unblock/monorepo' test) ;;
-          esac
-          vp run --cache --parallel --concurrency-limit 2 "${tests[@]}"
+          if [ -n "$TESTS" ]; then
+            vp run --cache @unblock/cli#test $TESTS
+          else
+            vp run --cache --parallel --concurrency-limit 2 --filter '!@unblock/cli' --filter '!@unblock/monorepo' test
+          fi
       - name: Port-only tests
         if: matrix.suite == 'packages'
         env:
-          PORT_TESTS_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PORT_TESTS_BASE: ${{ needs.plan.outputs.base || github.event.pull_request.base.sha }}
         run: |
           git fetch -q --no-tags --depth=1 origin "$PORT_TESTS_BASE" || true
           node scripts/port-tests.ts
 
   desktop:
     name: Desktop (Rust)
+    needs: plan
+    if: needs.plan.outputs.desktop == 'true'
     runs-on: nscloud-ubuntu-24.04-amd64-16x32
     timeout-minutes: 45
     defaults:
@@ -119,6 +145,8 @@ jobs:
       CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) }}
       - name: Restore cargo cache
         uses: actions/cache@v4
         with:
@@ -140,6 +168,8 @@ jobs:
   # Four of these are all that Namespace's plan runs at once, so a fifth job would wait for one to end.
   macos:
     name: macOS tests (${{ matrix.shard }})
+    needs: plan
+    if: needs.plan.outputs.macos == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -147,6 +177,8 @@ jobs:
     runs-on: namespace-profile-mac
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) }}
       - uses: ./.github/actions/setup
         with:
           task-cache: macos ${{ matrix.shard }}
@@ -163,7 +195,7 @@ jobs:
       - name: Port-only tests
         if: matrix.shard == 1
         env:
-          PORT_TESTS_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PORT_TESTS_BASE: ${{ needs.plan.outputs.base || github.event.pull_request.base.sha }}
         run: |
           git fetch -q --no-tags --depth=1 origin "$PORT_TESTS_BASE" || true
           node scripts/port-tests.ts
@@ -173,7 +205,7 @@ jobs:
   required:
     name: ${{ matrix.name }}
     if: always()
-    needs: [source, linux, desktop, macos]
+    needs: [plan, source, linux, desktop, macos]
     strategy:
       matrix:
         name: [Checks, macOS]
@@ -185,4 +217,4 @@ jobs:
           JOBS: ${{ toJSON(needs) }}
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$JOBS"
-          jq -e 'all(.[]; .result == "success")' <<<"$JOBS"
+          jq -e '.plan.result == "success" and all(.[]; .result == "success" or .result == "skipped")' <<<"$JOBS"

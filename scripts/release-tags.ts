@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+
 // The nightly version, the rule that a nightly ships only a commit ahead of the last one and the
 // promotion of the latest nightly's commit to stable follow T3 Code
 // (https://github.com/pingdotgg/t3code), .github/scripts/check-nightly-release.cjs and
@@ -145,4 +147,33 @@ export const promote = (list: ReadonlyArray<Release>, override?: string) => {
     throw new PromotionRefused(`${format(version)} is not newer than ${latest.tag}.`);
   }
   return { tag: `v${format(version)}`, commit: nightly.commit, from: nightly.tag };
+};
+
+/** The newest commit on main whose push passed CI. */
+export const passedOnMain = (repository: string) => {
+  const runs: ReadonlyArray<{ headSha: string }> = JSON.parse(
+    execFileSync(
+      "gh",
+      [
+        "run",
+        "list",
+        "--repo",
+        repository,
+        "--workflow",
+        "CI",
+        "--branch",
+        "main",
+        "--event",
+        "push",
+        "--status",
+        "success",
+        "--limit",
+        "1",
+        "--json",
+        "headSha",
+      ],
+      { encoding: "utf8" },
+    ),
+  );
+  return runs[0]?.headSha;
 };
