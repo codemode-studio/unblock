@@ -67,7 +67,7 @@ describe.skipIf(process.platform !== "linux")("the queue for heavy jobs", () => 
 
   afterEach(() => {
     for (const job of jobs) {
-      job.stdin.end("\n");
+      job.stdin.destroy();
       job.kill();
     }
     fs.rmSync(folder, { recursive: true, force: true });
@@ -109,7 +109,7 @@ describe.skipIf(process.platform !== "linux")("the queue for heavy jobs", () => 
   it("frees its place when the command leaves a process behind, and exits as it did", async () => {
     const leaves = start(
       "rust",
-      'sleep 60 >/dev/null 2>&1 & echo $! > "$XDG_RUNTIME_DIR/pid"; echo running; exit 3',
+      'sleep 60 >/dev/null 2>&1 & echo $! > "$XDG_RUNTIME_DIR/pid"; echo running; read -r _; exit 3',
     );
     await leaves.running;
     expect(await leaves.finish()).toBe(3);
