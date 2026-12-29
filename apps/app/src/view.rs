@@ -2640,6 +2640,7 @@ struct ComposerMarkdownTheme {
     heading: rune::Color,
     strong: rune::Color,
     quote: rune::Color,
+    quote_bar: rune::Color,
     code: rune::Color,
     inline_code_bg: rune::Color,
     code_block_bg: rune::Color,
@@ -2671,6 +2672,7 @@ impl ComposerMarkdownTheme {
             heading: get("markdown-heading", text_strong),
             strong: get("markdown-strong", text_strong),
             quote: get("markdown-quote", text_weak),
+            quote_bar: get("border-strong", text_weaker),
             code: get("markdown-code", text_interactive),
             inline_code_bg: get("surface-press", surface_2),
             floating: get("surface-floating", bg_base),
@@ -2698,12 +2700,49 @@ const COMPOSER_H2_SIZE: f32 = 16.0;
 const COMPOSER_H3_SIZE: f32 = 15.0;
 const COMPOSER_HEADING_WEIGHT: f32 = 600.0;
 const MAX_INLINE_DEPTH: usize = 4;
+const QUOTE_INDENT: &str = "\u{2003}";
 
 #[derive(Clone, Default)]
 struct MarkdownDecorations {
     block: Option<CodeBlock>,
     spans: Vec<rune::Span>,
     line_fills: Vec<rune::LineFill>,
+    strikes: Vec<(usize, usize, Option<rune::Color>)>,
+    drawn_as: Vec<DrawnAs>,
+}
+
+/// Syntax the composer draws as something else, or not at all, until the caret is `within` it.
+#[derive(Clone)]
+struct DrawnAs {
+    syntax: std::ops::Range<usize>,
+    shown: &'static str,
+    within: Option<std::ops::Range<usize>>,
+}
+
+impl MarkdownDecorations {
+    fn hide(&mut self, syntax: std::ops::Range<usize>, within: std::ops::Range<usize>) {
+        self.drawn_as.push(DrawnAs {
+            syntax,
+            shown: "",
+            within: Some(within),
+        });
+    }
+
+    fn replacements(
+        &self,
+        anchor: usize,
+        focus: usize,
+    ) -> impl Iterator<Item = (std::ops::Range<usize>, &'static str)> {
+        let (from, to) = (anchor.min(focus), anchor.max(focus));
+        self.drawn_as
+            .iter()
+            .filter(move |each| {
+                each.within
+                    .as_ref()
+                    .is_none_or(|within| to < within.start || from > within.end)
+            })
+            .map(|each| (each.syntax.clone(), each.shown))
+    }
 }
 
 #[derive(Default)]
@@ -2937,7 +2976,7 @@ fn parse_markdown_decorations(text: &str, theme: &ComposerMarkdownTheme) -> Mark
         if line_start == line_end {
             return;
         }
-        parse_block_line(text, line_start, line_end, theme, &mut out.spans);
+        parse_block_line(text, line_start, line_end, theme, &mut out);
     });
     if let Some(fence) = open_fence.as_ref() {
         emit_code_fence(text, fence, text.len(), text.len(), None, theme, &mut out);
@@ -2950,7 +2989,7 @@ fn parse_block_line(
     line_start: usize,
     line_end: usize,
     theme: &ComposerMarkdownTheme,
-    spans: &mut Vec<rune::Span>,
+    out: &mut MarkdownDecorations,
 ) {
     let bytes = &text.as_bytes()[line_start..line_end];
     let indent = bytes.iter().take_while(|&&b| b == b' ').count();
@@ -2967,47 +3006,45 @@ fn parse_block_line(
             let marker_start = line_start + indent;
             let marker_end = marker_start + level;
             let content_start = marker_end + 1;
-            spans.push(
+            out.spans.push(
                 rune::Span::new(line_start, line_end)
                     .size(size)
                     .weight(COMPOSER_HEADING_WEIGHT)
                     .color(theme.heading),
             );
-            spans.push(rune::Span::new(marker_start, marker_end).color(theme.marker));
+            out.spans
+                .push(rune::Span::new(marker_start, marker_end).color(theme.marker));
             if content_start < line_end {
+                out.hide(line_start..content_start, line_start..line_end);
                 let code_size = (size - 1.0).max(COMPOSER_CODE_SIZE);
-                parse_inline(text, content_start, line_end, theme, spans, code_size, 0);
+                parse_inline(text, content_start, line_end, theme, out, code_size, 0);
             }
             return;
         }
     }
 
-    if indent <= 3 && bytes.get(indent) == Some(&b'>') {
-        let mut rel = indent;
-        let mut last_gt = indent;
-        while rel < bytes.len() {
-            if bytes[rel] == b'>' {
-                rel += 1;
-                last_gt = rel;
-                if matches!(bytes.get(rel), Some(b' ' | b'\t')) {
-                    rel += 1;
-                }
-            } else {
-                break;
-            }
-        }
-        let marker_start = line_start + indent;
-        let marker_end = line_start + last_gt;
-        let content_start = line_start + rel;
-        spans.push(rune::Span::new(marker_start, marker_end).color(theme.marker));
+    if let Some((marker, content)) = parse_quote_marker(bytes) {
+        let content_start = line_start + content;
+        out.spans
+            .push(rune::Span::new(line_start + indent, line_start + marker).color(theme.marker));
+        out.line_fills.push(
+            rune::LineFill::new(line_start, line_end)
+                .left_bar(2.5, theme.quote_bar),
+        );
+        out.drawn_as.push(DrawnAs {
+            syntax: line_start..content_start,
+            shown: QUOTE_INDENT,
+            within: None,
+        });
         if content_start < line_end {
-            spans.push(rune::Span::new(content_start, line_end).color(theme.quote));
+            out.spans
+                .push(rune::Span::new(content_start, line_end).color(theme.quote));
             parse_inline(
                 text,
                 content_start,
                 line_end,
                 theme,
-                spans,
+                out,
                 COMPOSER_CODE_SIZE,
                 0,
             );
@@ -3023,18 +3060,30 @@ fn parse_block_line(
         let marker_start = line_start + ws;
         let marker_end = marker_start + marker_len;
         let content_start = line_start + ws + content_rel;
-        spans.push(
+        out.spans.push(
             rune::Span::new(marker_start, marker_end)
                 .color(theme.list_marker)
                 .weight(600.0),
         );
+        if marker_len == 1 {
+            let task = parse_task(&text[content_start..line_end]);
+            out.drawn_as.push(DrawnAs {
+                syntax: marker_start..task.map_or(marker_end, |_| content_start + 3),
+                shown: match task {
+                    Some(true) => "☑",
+                    Some(false) => "☐",
+                    None => "•",
+                },
+                within: None,
+            });
+        }
         if content_start < line_end {
             parse_inline(
                 text,
                 content_start,
                 line_end,
                 theme,
-                spans,
+                out,
                 COMPOSER_CODE_SIZE,
                 0,
             );
@@ -3047,10 +3096,32 @@ fn parse_block_line(
         line_start,
         line_end,
         theme,
-        spans,
+        out,
         COMPOSER_CODE_SIZE,
         0,
     );
+}
+
+/// Where the last `>` of a quoted line ends and where its text starts.
+fn parse_quote_marker(line: &[u8]) -> Option<(usize, usize)> {
+    let indent = line.iter().take_while(|&&b| b == b' ').count();
+    if indent > 3 || line.get(indent) != Some(&b'>') {
+        return None;
+    }
+    let (mut marker, mut content) = (indent, indent);
+    while line.get(content) == Some(&b'>') {
+        marker = content + 1;
+        content = marker + usize::from(matches!(line.get(marker), Some(b' ' | b'\t')));
+    }
+    Some((marker, content))
+}
+
+/// Whether the task an item starts with is done, when it starts with one.
+fn parse_task(item: &str) -> Option<bool> {
+    ["[ ] ", "[x] ", "[X] "]
+        .iter()
+        .position(|task| item.starts_with(task))
+        .map(|at| at > 0)
 }
 
 fn parse_list_marker(bytes: &[u8]) -> Option<(usize, usize)> {
@@ -3206,7 +3277,7 @@ fn parse_inline(
     start: usize,
     end: usize,
     theme: &ComposerMarkdownTheme,
-    spans: &mut Vec<rune::Span>,
+    out: &mut MarkdownDecorations,
     code_size: f32,
     depth: usize,
 ) {
@@ -3225,7 +3296,9 @@ fn parse_inline(
                 let ticks = bytes[i..end].iter().take_while(|&&b| b == b'`').count();
                 if let Some(close) = find_closing_backticks(bytes, i + ticks, end, ticks) {
                     let close_end = close + ticks;
-                    spans.push(
+                    out.hide(i..i + ticks, i..close_end);
+                    out.hide(close..close_end, i..close_end);
+                    out.spans.push(
                         rune::Span::new(i, i + ticks)
                             .mono()
                             .size(code_size)
@@ -3233,7 +3306,7 @@ fn parse_inline(
                             .bg(theme.inline_code_bg, 2.0),
                     );
                     if i + ticks < close {
-                        spans.push(
+                        out.spans.push(
                             rune::Span::new(i + ticks, close)
                                 .mono()
                                 .size(code_size)
@@ -3241,7 +3314,7 @@ fn parse_inline(
                                 .bg(theme.inline_code_bg, 2.0),
                         );
                     }
-                    spans.push(
+                    out.spans.push(
                         rune::Span::new(close, close_end)
                             .mono()
                             .size(code_size)
@@ -3258,20 +3331,41 @@ fn parse_inline(
             }
             b'[' if !exhausted.bracket => {
                 if let Some((rb, rp)) = find_inline_link(bytes, i, end) {
-                    spans.push(rune::Span::new(i, i + 1).color(theme.marker));
-                    spans.push(
+                    out.hide(i..i + 1, i..rp + 1);
+                    out.hide(rb..rp + 1, i..rp + 1);
+                    out.spans
+                        .push(rune::Span::new(i, i + 1).color(theme.marker));
+                    out.spans.push(
                         rune::Span::new(i + 1, rb)
                             .color(theme.link)
                             .underline(theme.link_underline),
                     );
-                    parse_inline(text, i + 1, rb, theme, spans, code_size, depth + 1);
-                    spans.push(rune::Span::new(rb, rp + 1).color(theme.marker));
+                    parse_inline(text, i + 1, rb, theme, out, code_size, depth + 1);
+                    out.spans
+                        .push(rune::Span::new(rb, rp + 1).color(theme.marker));
                     i = rp + 1;
                 } else {
                     if !bytes[i + 1..end].contains(&b']') {
                         exhausted.bracket = true;
                     }
                     i += 1;
+                }
+            }
+            b'~' if bytes[i..end].starts_with(b"~~") => {
+                let close = text[i + 2..end].find("~~").map(|at| i + 2 + at);
+                if let Some(close) = close.filter(|close| !text[i + 2..*close].trim().is_empty()) {
+                    let whole = i..close + 2;
+                    out.hide(i..i + 2, whole.clone());
+                    out.hide(close..close + 2, whole.clone());
+                    out.spans
+                        .push(rune::Span::new(i, i + 2).color(theme.marker));
+                    out.spans
+                        .push(rune::Span::new(close, close + 2).color(theme.marker));
+                    out.strikes.push((i + 2, close, None));
+                    parse_inline(text, i + 2, close, theme, out, code_size, depth + 1);
+                    i = whole.end;
+                } else {
+                    i += 2;
                 }
             }
             ch @ (b'*' | b'_') => {
@@ -3297,7 +3391,10 @@ fn parse_inline(
                             continue;
                         }
                         if let Some(close) = find_closing_emphasis(text, i + d, end, ch, d) {
-                            spans.push(rune::Span::new(i, i + d).color(theme.marker));
+                            out.hide(i..i + d, i..close + d);
+                            out.hide(close..close + d, i..close + d);
+                            out.spans
+                                .push(rune::Span::new(i, i + d).color(theme.marker));
                             let body = match d {
                                 3 => rune::Span::new(i + d, close)
                                     .bold()
@@ -3306,9 +3403,10 @@ fn parse_inline(
                                 2 => rune::Span::new(i + d, close).bold().color(theme.strong),
                                 _ => rune::Span::new(i + d, close).italic(),
                             };
-                            spans.push(body);
-                            parse_inline(text, i + d, close, theme, spans, code_size, depth + 1);
-                            spans.push(rune::Span::new(close, close + d).color(theme.marker));
+                            out.spans.push(body);
+                            parse_inline(text, i + d, close, theme, out, code_size, depth + 1);
+                            out.spans
+                                .push(rune::Span::new(close, close + d).color(theme.marker));
                             i = close + d;
                             matched = true;
                             break;
@@ -3483,9 +3581,7 @@ fn edit_code_block(
     if !key.mods.shift || key.mods.primary() || key.mods.alt || edit.anchor != edit.focus {
         return false;
     }
-    if block.is_none()
-        && !cursor_in_unclosed_fence(&edit.text, edit.focus)
-        && continue_list(edit)
+    if block.is_none() && !cursor_in_unclosed_fence(&edit.text, edit.focus) && continue_block(edit)
     {
         return true;
     }
@@ -3508,41 +3604,44 @@ fn edit_code_block(
     true
 }
 
-/// Starts the next item of the list the caret is in, or ends the list on an empty item.
-fn continue_list(edit: &mut rune::TextEdit) -> bool {
+/// Starts the next item of the list or line of the quote the caret is in, or ends it on an empty one.
+fn continue_block(edit: &mut rune::TextEdit) -> bool {
     let caret = edit.focus;
     let start = edit.text[..caret].rfind('\n').map_or(0, |at| at + 1);
     let end = edit.text[caret..]
         .find('\n')
         .map_or(edit.text.len(), |at| caret + at);
     let line = &edit.text[start..end];
-    let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
-    let Some((marker, content)) = parse_list_marker(&line.as_bytes()[indent..]) else {
-        return false;
+    let (content, next) = if let Some((_, content)) = parse_quote_marker(line.as_bytes()) {
+        (content, format!("{} ", line[..content].trim_end()))
+    } else {
+        let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+        let Some((marker, content)) = parse_list_marker(&line.as_bytes()[indent..]) else {
+            return false;
+        };
+        let task = parse_task(&line[indent + content..]).is_some();
+        let (number, sign) = line[indent..indent + marker].split_at(marker - 1);
+        let number = number
+            .parse::<u32>()
+            .map_or(String::new(), |number| (number + 1).to_string());
+        (
+            indent + content + if task { 4 } else { 0 },
+            format!(
+                "{}{number}{sign} {}",
+                &line[..indent],
+                if task { "[ ] " } else { "" }
+            ),
+        )
     };
-    let item = &line[indent + content..];
-    let task = ["[ ] ", "[x] ", "[X] "]
-        .iter()
-        .any(|task| item.starts_with(task));
-    let item = &item[if task { 4 } else { 0 }..];
-    if caret < end - item.len() {
+    if caret < start + content {
         return false;
     }
-    if item.trim().is_empty() {
+    if line[content..].trim().is_empty() {
         edit.set_selection(start, end);
         edit.insert("");
-        return true;
+    } else {
+        edit.insert(&format!("\n{next}"));
     }
-    let (number, sign) = line[indent..indent + marker].split_at(marker - 1);
-    let number = number
-        .parse::<u32>()
-        .map_or(String::new(), |number| (number + 1).to_string());
-    let next = format!(
-        "\n{}{number}{sign} {}",
-        &line[..indent],
-        if task { "[ ] " } else { "" }
-    );
-    edit.insert(&next);
     true
 }
 
@@ -3961,8 +4060,11 @@ fn text_field(
                             (0..block.body.start, ""),
                             (block.body.end..edit.text.len(), "\u{200b}"),
                         ]);
-                    } else if !decorations.line_fills.is_empty() {
-                        input = input.line_fills(decorations.line_fills.clone());
+                    } else {
+                        input = input
+                            .line_fills(decorations.line_fills.clone())
+                            .strikes(decorations.strikes.iter().copied())
+                            .replace_ranges(decorations.replacements(edit.anchor, edit.focus));
                     }
                 }
                 let input = match max_lines {
@@ -4924,6 +5026,40 @@ mod tests {
     }
 
     #[test]
+    fn syntax_is_drawn_as_what_it_means_until_the_caret_is_in_it() {
+        let theme = test_theme();
+        let shown = |text: &str| {
+            let caret = text.find('|').unwrap();
+            let text = text.replacen('|', "", 1);
+            let dec = parse_markdown_decorations(&text, &theme);
+            let mut out = text.clone();
+            let mut replaced = dec.replacements(caret, caret).collect::<Vec<_>>();
+            replaced.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
+            for (range, with) in replaced {
+                out.replace_range(range, with);
+            }
+            out
+        };
+        for (typed, expected) in [
+            ("- milk|", "• milk"),
+            ("  * milk|", "  • milk"),
+            ("1. first|", "1. first"),
+            ("- [ ] milk\n- [x] eggs|", "☐ milk\n☑ eggs"),
+            ("> said|", "\u{2003}said"),
+            ("> |", "\u{2003}"),
+            ("# Title\n|", "Title\n"),
+            ("# Tit|le", "# Title"),
+            ("**bold** *it* `code` ~~old~~ |", "bold it code old "),
+            ("**bold|**", "**bold**"),
+            ("[Unblock](https://unblock.dev) |", "Unblock "),
+            ("2 * 3 * 4 a ~~ b|", "2 * 3 * 4 a ~~ b"),
+            ("```\n- raw|", "```\n- raw"),
+        ] {
+            assert_eq!(shown(typed), expected, "{typed}");
+        }
+    }
+
+    #[test]
     fn fenced_code_blocks_apply_line_fills_mono_and_syntax_highlighting() {
         let theme = test_theme();
         let text =
@@ -4998,7 +5134,7 @@ mod tests {
     }
 
     #[test]
-    fn shift_enter_continues_a_list_until_an_empty_item() {
+    fn shift_enter_continues_a_list_or_a_quote_until_an_empty_line() {
         let shift_enter = rune::KeyEvent {
             key: rune::Key::Enter,
             mods: rune::Mods {
@@ -5026,6 +5162,8 @@ mod tests {
             ("- [x] done|", "- [x] done\n- [ ] |"),
             ("- milk\n- |", "- milk\n|"),
             ("1. a\n2. |\nb", "1. a\n|\nb"),
+            ("> said|", "> said\n> |"),
+            ("> said\n> |", "> said\n|"),
         ] {
             assert_eq!(after(before).as_deref(), Some(expected), "{before}");
         }

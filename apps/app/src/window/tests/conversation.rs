@@ -3485,7 +3485,7 @@ fn composer_live_markdown_styles_and_submits_cleanly() {
         .field_markdown_stats("composer-t")
         .expect("composer-t should build live markdown decorations");
     assert!(spans > 8, "expected styled markdown spans, got {spans}");
-    assert_eq!(fills, 1, "expected one LineFill for the fenced code block");
+    assert_eq!(fills, 2, "expected the bar of the quote and the code block");
     assert_eq!(
         rt.state
             .text_fields
@@ -4022,7 +4022,7 @@ fn composer_shift_enter_turns_a_plain_fence_into_an_editable_code_block() {
 }
 
 #[test]
-fn composer_shift_enter_continues_a_list_and_enter_sends_it() {
+fn composer_formats_a_list_as_it_grows_and_sends_what_was_typed() {
     let (mut rt, rx) = live_runtime();
     let stream = connect(&mut rt, &rx);
     deliver(
@@ -4048,11 +4048,16 @@ fn composer_shift_enter_continues_a_list_and_enter_sends_it() {
     rt.paste("Try it");
     next_line(&mut rt);
     next_line(&mut rt);
-    rt.paste("Then stop");
+    rt.paste("- **Then** stop");
+    rt.frame(0.016);
+    assert_eq!(
+        element(&rt, "composer-t").text.as_deref(),
+        Some("1. Build it\n2. Try it\n• Then stop")
+    );
     press(&mut rt, rune::Key::Enter);
     assert_send(
         &rx.try_recv().expect("the list is sent once"),
-        json!({"threadId":"t","text":"1. Build it\n2. Try it\nThen stop"}),
+        json!({"threadId":"t","text":"1. Build it\n2. Try it\n- **Then** stop"}),
     );
 }
 
