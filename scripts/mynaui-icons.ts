@@ -126,6 +126,7 @@ export const MYNAUI_ICONS = {
   up: "chevron-up",
   update: "download",
   usage: "chart-no-axes-column",
+  waiting: "circle-dashed",
   workflows: "path",
   volume: "volume-high",
   working: "circle",

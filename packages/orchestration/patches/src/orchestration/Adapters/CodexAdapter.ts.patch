@@ -1,6 +1,6 @@
 --- a/src/orchestration/Adapters/CodexAdapter.ts
 +++ b/src/orchestration/Adapters/CodexAdapter.ts
-@@ -1962,7 +1962,7 @@ function codexThreadRuntimeParams(input: {
+@@ -2011,7 +2011,7 @@ function codexThreadRuntimeParams(input: {
              ...unblockServer,
              http_headers: {
                ...unblockServer.http_headers,
@@ -9,7 +9,7 @@
              },
              enabled_tools: CODEX_DIRECT_ONLY_UNBLOCK_TOOLS,
              omit_tools_from: ["code_mode", "deferred"],
-@@ -1986,6 +1986,11 @@ function codexThreadRuntimeParams(input: {
+@@ -2036,6 +2036,11 @@ function codexThreadRuntimeParams(input: {
          ? {}
          : {
              [`shell_environment_policy.set.${PortScanner.AGENT_THREAD_ENV}`]: threadId,
@@ -21,3 +21,38 @@
              // The workspace's own variables, such as the GitHub login for its repository. Protocol
              // logging redacts keys that end in a secret's name, as `GH_TOKEN` does.
              ...Object.fromEntries(
+@@ -10828,6 +10833,34 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
+                 ),
+               ),
+           ),
++          stopTask: Effect.fn("CodexAdapter.stopTask")(
++            function* ({ providerThread, taskId }) {
++              const nativeThreadId = yield* getNativeThreadId(providerThread);
++              const command = [...(yield* Ref.get(runningCommandItemsByTurn)).values()]
++                .map((items) => items.get(taskId))
++                .find((item) => item !== undefined);
++              if (command?.processId === undefined) {
++                return yield* toProtocolError(`No running command ${taskId} belongs to this thread.`);
++              }
++              yield* Ref.update(userStoppedCommandItemIds, (current) =>
++                new Set(current).add(taskId),
++              );
++              yield* terminateBackgroundTerminal(nativeThreadId, command.processId).pipe(
++                Effect.onError(() =>
++                  Ref.update(userStoppedCommandItemIds, (current) => {
++                    const updated = new Set(current);
++                    updated.delete(taskId);
++                    return updated;
++                  }),
++                ),
++              );
++            },
++            Effect.mapError((cause) =>
++              Schema.is(ProviderAdapter.ProviderAdapterProtocolError)(cause)
++                ? cause
++                : toProtocolError("Codex did not stop the command.", cause),
++            ),
++          ),
+           interruptTurn: Effect.fn("CodexAdapter.interruptTurn")(
+             function* (requestedInput) {
+               const nativeThreadId = requestedInput.providerThread.nativeThreadRef?.nativeId;

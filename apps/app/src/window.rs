@@ -1172,6 +1172,7 @@ pub fn live(path: PathBuf) -> Window {
 fn live_thread_sources() -> ViewSources {
     thread_sources(extension_view!("threads/views/live.js"))
         .with("queue.js", extension_view!("threads/views/queue.js"))
+        .with("background.js", extension_view!("threads/views/background.js"))
         .with("context.js", extension_view!("threads/views/context.js"))
         .with(
             "change-card.js",
@@ -2765,6 +2766,7 @@ mod tests {
     use tear_pbt::prelude::*;
 
     mod automations;
+    mod background;
     mod composer_motion;
     mod conversation;
     mod design;
@@ -5231,6 +5233,12 @@ mod tests {
         let after = times(&rt);
         assert_ne!(before, after);
         assert!(after.iter().all(|time| time == &after[0]));
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"event","event":{"type":"turn-item.updated",
+            "payload":{"id":"cmd","runId":"run","type":"command_execution","status":"completed","input":"git status"}}}),
+        );
         deliver(
             &mut rt,
             &stream,

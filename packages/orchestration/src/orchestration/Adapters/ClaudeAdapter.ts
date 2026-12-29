@@ -3110,6 +3110,14 @@ function splitClaudeSleepTimerSteps(tail: string): string[] | undefined {
 
 const LISTED_BACKGROUND_TASK_IDS_MAX = 256;
 
+// Claude Code defers most MCP tools behind ToolSearch, and the system prompt tells it when
+// to reach for threads_awaitBackground.
+const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `
+### Background work you wait on
+
+To wait for a background command or Monitor, call \`threads_awaitBackground\` with \`taskIds: ["<id>"]\` before ending your turn. If only the user can end it (a sign-in), add \`needsUserAction: true\`. Do not mark work you leave running, such as a dev server.
+`;
+
 // Claude Code words every `Query.backgroundTasks` move as the user's, and only Unblock calls it.
 const CLAUDE_BACKGROUND_MOVE_INSTRUCTIONS = `
 
@@ -3329,6 +3337,7 @@ export function makeClaudeQueryOptions(input: {
           (input.mcpServers?.[CLAUDE_UNBLOCK_MCP_SERVER] === undefined
             ? ""
             : UNBLOCK_ORCHESTRATION_INSTRUCTIONS +
+              CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
               (browserInstructions ? `\n${CLAUDE_BROWSER_INSTRUCTIONS}\n` : "") +
               (deviceInstructions
                 ? `\n${UNBLOCK_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
@@ -9061,6 +9070,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
         });
 
+        // Tasks a person stopped. Claude may start no turn for one, so none waits for its wake.
+        const userStoppedTaskIds = new Set<string>();
         // Untraced with roster emission: this runs for each streamed roster update.
         const owedWakeTasksForNativeThread = Effect.fnUntraced(function* (nativeThreadId: string) {
           const previous = (yield* Ref.get(lastProviderThreadByNativeThread)).get(nativeThreadId);
@@ -9077,6 +9088,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (
               !tasks.some((owed) => owed.taskId === task.taskId) &&
               !roster.has(task.taskId) &&
+              !userStoppedTaskIds.has(task.taskId) &&
               (yield* isKnownOpaqueBackgroundTaskOnNativeThread(nativeThreadId, task.taskId))
             ) {
               // The work ended, so only its wake is owed; nobody has to act any more.
@@ -19927,6 +19939,27 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               yield* liveQueryForThread(providerThread).pipe(Effect.option),
             );
             const task = (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId);
+            if (
+              liveQuery !== undefined &&
+              task === undefined &&
+              rosterForNativeThread(
+                yield* Ref.get(pendingBackgroundTasksByNativeThread),
+                liveQuery.nativeThreadId,
+              ).has(taskId)
+            ) {
+              userStoppedTaskIds.add(taskId);
+              return yield* liveQuery.query.stopTask(taskId).pipe(
+                Effect.onError(() => Effect.sync(() => userStoppedTaskIds.delete(taskId))),
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderAdapter.ProviderAdapterProtocolError({
+                      driver: CLAUDE_PROVIDER,
+                      detail: "Background task stop request failed",
+                      cause,
+                    }),
+                ),
+              );
+            }
             if (
               liveQuery === undefined ||
               task === undefined ||

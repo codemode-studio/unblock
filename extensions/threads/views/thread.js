@@ -4268,25 +4268,6 @@ function errorRow({ key, symbol = "failed", reason, copy, copyKey, copyTitle, ac
   };
 }
 
-function backgroundRow(tasks) {
-  if (!tasks?.length) return null;
-  const forUser = tasks.filter((task) => task.needsUserAction);
-  const shown = forUser.length ? forUser : tasks;
-  return {
-    key: "background-work",
-    tone: forUser.length ? "warning" : "neutral",
-    symbol: forUser.length
-      ? "attention"
-      : shown.every((task) => task.kind === "subagent")
-        ? "agent"
-        : "terminal",
-    message: forUser.length ? "Waiting on you" : "Running in the background",
-    detail: shown
-      .map((task) => firstLine(task.description ?? task.command ?? "Background task"))
-      .join(", "),
-  };
-}
-
 function planStep(detail, runId) {
   const items = detail.items ?? [];
   const plan = items.findLast((item) => item.type === "todo_list" && item.runId === runId);
@@ -4371,7 +4352,7 @@ function aboveComposer(threadId, actions, failure, { list = null, request = null
     failure.failure?.class !== "usage_limit" &&
     state.dismissedFailure !== failure.id;
   const runDetail = failure?.failure?.message ?? failure?.title ?? null;
-  const background = backgroundRow(actions?.background);
+  const background = actions?.background?.(state.islandOpened) ?? null;
   const states = [
     recovery
       ? errorRow({

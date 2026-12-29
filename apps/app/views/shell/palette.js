@@ -128,6 +128,9 @@ function trailing(item, running) {
     item.status === "working"
       ? tooltip({ text: "Working" }, [icon("working", "text-interactive", 11)])
       : null,
+    item.status === "waiting"
+      ? tooltip({ text: "Waiting on background work" }, [icon("waiting", "icon-weaker", 13)])
+      : null,
     item.pin
       ? box({ shrink: false, ...(item.pin.on ? {} : { revealOnHover: true }) }, [
           iconButton({
@@ -492,7 +495,13 @@ module.exports = function createPalette({
           .join(" · ") ||
           undefined),
       project,
-      status: thread.needsYou ? "attention" : thread.working ? "working" : null,
+      status: thread.needsYou
+        ? "attention"
+        : thread.working
+          ? "working"
+          : thread.waitingSince
+            ? "waiting"
+            : null,
       age: ageOf(at ? { updatedAt: at } : thread, ctx.now),
       current,
       run: () => selectThread(threadId),

@@ -117,7 +117,7 @@ fn work_left_in_the_background_shows_once_the_run_ends() {
             "visibleTurnItems":[{"item":{"id":"m","type":"assistant_message","text":"Started","status":"completed","runId":"r"}}]
         }}),
     );
-    assert!(shows(&rt, "Running in the background") && shows(&rt, "Run the suite"));
+    assert!(shows(&rt, "Running in the background"));
     deliver(
         &mut rt,
         &stream,

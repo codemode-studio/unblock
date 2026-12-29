@@ -787,10 +787,10 @@ function contextActions(runCommand, openSubmenu, confirm) {
 
   if (thread && ctx.connected) {
     const threadId = thread.threadId;
-    if (thread.working) {
+    if (thread.working || thread.waitingSince) {
       actions.push({
         id: "threads.interrupt",
-        title: "Stop current run",
+        title: thread.working ? "Stop current run" : "Stop background work",
         detail: thread.title,
         symbol: "stop",
         run: () => runCommand("threads.interrupt", { threadId }),

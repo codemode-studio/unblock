@@ -1896,7 +1896,7 @@ fn selection_toolbar() -> HostNode {
 }
 
 /// A shape above the composer that springs to the size of what it shows. A lone `cap` is `line` high. Its first child is its edge,
-/// drawn behind it. Then come a `cap` line, a `body` over it and, while `list` is scrolled up,
+/// which holds it, so a shadow never tints it. Then come a `cap` line, a `body` over it and, while `list` is scrolled up,
 /// the way back to the end, which is shown alone. A new
 /// `cap` or `body` fades in as the one it replaces leaves. Any other change of size, such as a second
 /// passing, lands at once. Scrolling up keeps the room it had, so the text being read stays put. The body stays `room` shorter than the window and must scroll.
@@ -2040,20 +2040,20 @@ fn island(motion: Rc<Motion>) -> HostNode {
             .instant_changes()
             .clip_rounded(radius)
             .children(content);
-        let surface = rune::col()
+        let surface = rune::col().radius(radius).instant_changes().child(clipped);
+        let surface = if motion.opaque.get() {
+            surface.fill(tint)
+        } else {
+            surface.backdrop_blur(12.).fill(tint.alpha(0.78))
+        };
+        let surface = edge
             .key("island")
             .radius(radius)
             .live_opacity(island.shown.smooth(SWAP_SPRING))
             .instant_changes()
             .hit()
             .wheel_passes_below()
-            .child(edge.pin(Some(0.), Some(0.), Some(0.), Some(0.)))
-            .child(clipped);
-        let surface = if motion.opaque.get() {
-            surface.fill(tint)
-        } else {
-            surface.backdrop_blur(12.).fill(tint.alpha(0.78))
-        };
+            .child(surface);
         let widest = island.widest.clone();
         let width = island.width.clone();
         let redraw = motion.clone();

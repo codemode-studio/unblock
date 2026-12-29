@@ -90,6 +90,11 @@ export const Row = Schema.Struct({
   woke: Schema.Boolean,
   working: Schema.Boolean,
   workingSince: Schema.NullOr(IsoDateTime),
+  waitingSince: Schema.optional(
+    IsoDateTime.annotate({
+      description: "Present while the agent waits on background work, a subagent or a thread.",
+    }),
+  ),
   updatedAt: IsoDateTime,
   wakesAt: Schema.NullOr(IsoDateTime),
   settledAt: Schema.NullOr(IsoDateTime),
@@ -389,6 +394,10 @@ const woke = (thread: EnvironmentThreadShell, now: string) => {
   return !Number.isNaN(wokeAtMs) && (Number.isNaN(lastVisitedAtMs) || lastVisitedAtMs < wokeAtMs);
 };
 
+/** A finished run waits since it ended; one held by a thread it waits for, since it started. */
+const waitingSince = (thread: EnvironmentThreadShell) =>
+  thread.latestRun?.completedAt ?? resolveThreadWorkingStartedAt(thread) ?? thread.updatedAt;
+
 const rowOf = (
   thread: EnvironmentThreadShell,
   section: Section,
@@ -415,6 +424,7 @@ const rowOf = (
     woke: woke(thread, now),
     working,
     workingSince: working ? resolveThreadWorkingStartedAt(thread) : null,
+    ...(status === "waiting" ? { waitingSince: waitingSince(thread) } : {}),
     updatedAt: thread.updatedAt,
     wakesAt: section === "snoozed" ? thread.snoozedUntil : null,
     settledAt: section === "settled" ? thread.settledAt : null,

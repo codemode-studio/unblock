@@ -2,6 +2,7 @@
 
 import {
   MessageId,
+  type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2TurnItem,
@@ -87,6 +88,10 @@ export interface ScriptedTurn {
     nativeRequestId: string,
     details?: { readonly question?: string; readonly prompt?: string },
   ) => Effect.Effect<RuntimeRequestId>;
+  /** What the turn's process now runs in the background, which outlives the turn. */
+  readonly background: (
+    tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+  ) => Effect.Effect<void>;
   readonly complete: Effect.Effect<void>;
   /** From now on an interrupt returns without ending the turn, as when its terminal is lost. */
   readonly ignoreInterrupts: Effect.Effect<void>;
@@ -143,6 +148,26 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
         const sessionNow = yield* DateTime.now;
         const running = new Map<ProviderTurnId, TurnInput>();
         const ignoringInterrupts = new Set<ProviderTurnId>();
+        const background = new Map<
+          ProviderThreadId,
+          ReadonlyArray<OrchestrationV2PendingBackgroundTask>
+        >();
+        const setBackground = (
+          providerThread: OrchestrationV2ProviderThread,
+          tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+        ) =>
+          Effect.gen(function* () {
+            background.set(providerThread.id, tasks);
+            yield* emit({
+              type: "provider_thread.updated",
+              driver,
+              providerThread: {
+                ...providerThread,
+                pendingBackgroundTasks: tasks,
+                updatedAt: yield* DateTime.now,
+              },
+            });
+          });
 
         const turnUpdated = (turn: TurnInput, status: "running" | "completed" | "interrupted") =>
           Effect.gen(function* () {
@@ -378,6 +403,7 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
                 });
                 return requestId;
               }),
+            background: (tasks) => setBackground(turn.providerThread, tasks),
             complete: finish(turn, "completed"),
             ignoreInterrupts: Effect.sync(() => {
               ignoringInterrupts.add(providerTurnId);
@@ -452,8 +478,32 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
               );
             }),
           steerTurn: (steer) => Queue.offer(steers, steer).pipe(Effect.asVoid),
-          interruptTurn: ({ providerTurnId }) =>
+          awaitBackgroundTasks: ({ providerThread, taskIds, awaited, needsUserAction }) =>
             Effect.gen(function* () {
+              const tasks = background.get(providerThread.id) ?? [];
+              const matched = tasks.flatMap(({ taskId }) =>
+                taskIds.includes(taskId) ? [taskId] : [],
+              );
+              yield* setBackground(
+                providerThread,
+                tasks.map(({ awaited: _awaited, needsUserAction: _action, ...task }) =>
+                  matched.includes(task.taskId) && awaited
+                    ? { ...task, awaited, ...(needsUserAction ? { needsUserAction } : {}) }
+                    : task,
+                ),
+              );
+              return { matched };
+            }),
+          stopTask: ({ providerThread, taskId }) =>
+            setBackground(
+              providerThread,
+              (background.get(providerThread.id) ?? []).filter((task) => task.taskId !== taskId),
+            ),
+          interruptTurn: ({ providerThread, providerTurnId, requestRuntimeRestart }) =>
+            Effect.gen(function* () {
+              if (requestRuntimeRestart && background.get(providerThread.id)?.length) {
+                yield* setBackground(providerThread, []);
+              }
               const turn = running.get(providerTurnId);
               if (turn !== undefined && !ignoringInterrupts.has(providerTurnId)) {
                 yield* finish(turn, "interrupted");

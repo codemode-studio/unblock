@@ -143,6 +143,7 @@ export interface Payload {
   readonly appRunOrdinal?: number | null;
   readonly checkpointId?: string | null;
   readonly files?: ReadonlyArray<{ readonly path: string }>;
+  readonly pendingBackgroundTasks?: ReadonlyArray<{ readonly taskId: string }>;
 }
 
 /** The parts of `threads.thread` and `threads.shell` items these tests read. */
@@ -196,6 +197,7 @@ export interface SidebarRow {
   readonly needsYou: string | null;
   readonly working: boolean;
   readonly workingSince: string | null;
+  readonly waitingSince?: string;
   readonly wakesAt: string | null;
   readonly settledAt: string | null;
 }

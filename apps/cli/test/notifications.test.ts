@@ -123,6 +123,27 @@ describe("threads.notifications", () => {
           yield* invoke("threads.wait", { threadId, runId: first.runId, timeoutSeconds: 30 });
           const completed = yield* next;
 
+          const waits = yield* invoke<{ runId: string }>("threads.send", {
+            threadId,
+            text: "Wait",
+          });
+          const waiting = yield* invoke<{ turn: number }>("scripted.next-turn", { threadId });
+          yield* invoke("scripted.background", {
+            turn: waiting.turn,
+            tasks: [{ taskId: "suite", kind: "command", awaited: true }],
+          });
+          yield* invoke("scripted.complete", { turn: waiting.turn });
+          yield* invoke("threads.wait", { threadId, runId: waits.runId, timeoutSeconds: 30 });
+          const woken = yield* invoke<{ runId: string }>("threads.send", {
+            threadId,
+            text: "Go on",
+          });
+          const wokenTurn = yield* invoke<{ turn: number }>("scripted.next-turn", { threadId });
+          yield* invoke("scripted.background", { turn: wokenTurn.turn, tasks: [] });
+          yield* invoke("scripted.complete", { turn: wokenTurn.turn });
+          yield* invoke("threads.wait", { threadId, runId: woken.runId, timeoutSeconds: 30 });
+          const afterWaiting = yield* next;
+
           // Disable completed-run notifications and verify no completed alert is emitted.
           yield* invoke("settings.set", { id: "threads.notifyCompleted", value: false });
           const second = yield* invoke<{ runId: string }>("threads.send", {
@@ -155,7 +176,15 @@ describe("threads.notifications", () => {
           yield* invoke("settings.set", { id: "threads.notifyCompleted", value: true });
 
           yield* Fiber.interrupt(reader);
-          return { threadId, approval, dismissed, completed, afterQuiet };
+          return {
+            threadId,
+            approval,
+            dismissed,
+            completed,
+            afterWaiting,
+            wokenRunId: woken.runId,
+            afterQuiet,
+          };
         }),
       );
 
@@ -184,6 +213,10 @@ describe("threads.notifications", () => {
         urgency: "normal",
         sound: true,
         onlyWhenUnfocused: true,
+      });
+      expect(events.afterWaiting).toMatchObject({
+        category: "completed",
+        id: `run:${events.threadId}:${events.wokenRunId}`,
       });
       expect(events.afterQuiet).toMatchObject({
         kind: "notify",

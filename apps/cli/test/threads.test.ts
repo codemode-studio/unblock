@@ -40,6 +40,7 @@ import {
   type Payload,
   type Item,
   type ShellThread,
+  type SidebarRow,
   type Seen,
   follow,
   watchThread,
@@ -1158,6 +1159,7 @@ describe("the threads extension", IN_ORDER, () => {
           author: { createdBy: written?.createdBy, creationSource: written?.creationSource },
         }).toEqual({
           tools: [
+            "threads_awaitBackground",
             "threads_branches",
             "threads_browse",
             "threads_cancelQueued",
@@ -1214,6 +1216,7 @@ describe("the threads extension", IN_ORDER, () => {
             "threads_snooze",
             "threads_startQueued",
             "threads_steerQueued",
+            "threads_stopBackground",
             "threads_submitOutput",
             "threads_taskCancel",
             "threads_taskStatus",
@@ -1637,7 +1640,7 @@ describe("the threads extension", IN_ORDER, () => {
           ),
         },
       }).toEqual({
-        tools: { threads: 67, search: [] },
+        tools: { threads: 69, search: [] },
         shortTools: [
           "callTool",
           "mcp-servers_tools",
@@ -2316,6 +2319,154 @@ const turnWith = (text: string, outputSchema?: object) =>
       return { threadId, ...(yield* nextTurn(threadId)) };
     }),
   );
+
+describe("work an agent leaves in the background", () => {
+  const SUITE = { taskId: "suite", kind: "command", description: "Run the suite" };
+  const SERVER = { taskId: "server", kind: "command", description: "Dev server" };
+
+  it(
+    "keeps the thread in Working only while its agent waits on it, and ends when the thread is stopped",
+    SLOW,
+    async () => {
+      const { threadId, turn, runId, mcp } = await turnWith("Check it");
+      if (mcp === undefined) throw new Error("No MCP session.");
+      const agent = await connect(mcp.url, mcp.authorization);
+      await run(invoke("scripted.background", { turn, tasks: [SUITE, SERVER] }));
+      const unknown = await agent.call("threads_awaitBackground", { taskIds: ["gone"] });
+      const marked = await agent.call("threads_awaitBackground", { taskIds: ["suite"] });
+      const person = await run(
+        refusalOf(invoke("threads.awaitBackground", { taskIds: ["suite"] })),
+      );
+      const result = await run(
+        Effect.gen(function* () {
+          const sidebar = yield* follow("threads.sidebar", {});
+          const row = (is: (row: SidebarRow) => boolean) =>
+            sidebar
+              .waitFor((item) => item.row?.threadId === threadId && is(item.row))
+              .pipe(Effect.map(({ item }) => item.row));
+          yield* complete(turn);
+          const waiting = yield* row(({ working }) => !working);
+          const stopped = yield* invoke("threads.interrupt", { threadId });
+          const after = yield* row(({ section }) => section === "active");
+          return {
+            waiting,
+            stopped,
+            after,
+            again: yield* invoke("threads.interrupt", { threadId }),
+          };
+        }),
+      );
+
+      expect(unknown.text).toContain("None of these IDs is running background work");
+      expect(JSON.parse(marked.text)).toEqual({ matched: ["suite"], unmatched: [] });
+      expect(person).toContain("Only a thread's own agent says what it waits on.");
+      expect(result.waiting).toMatchObject({
+        section: "working",
+        needsYou: null,
+        waitingSince: expect.any(String),
+      });
+      expect(result.stopped).toEqual({ threadId, runId, status: "interrupt_requested" });
+      expect(result.after?.waitingSince).toBeUndefined();
+      expect(result.again).toEqual({ threadId, runId: null, status: "no_active_run" });
+    },
+  );
+
+  it("ends one task and leaves the rest running", SLOW, async () => {
+    const { threadId, turn } = await turnWith("Check it");
+    const left = await run(
+      Effect.gen(function* () {
+        const thread = yield* watchThread(threadId);
+        const tasksLeft = (count: number) =>
+          thread
+            .waitFor(
+              event(
+                "provider-thread.updated",
+                ({ pendingBackgroundTasks }) => pendingBackgroundTasks?.length === count,
+              ),
+            )
+            .pipe(
+              Effect.map(({ item }) =>
+                item.event?.payload.pendingBackgroundTasks?.map(({ taskId }) => taskId),
+              ),
+            );
+        const shell = yield* follow("threads.shell", {});
+        yield* invoke("scripted.background", { turn, tasks: [SUITE, SERVER] });
+        yield* complete(turn);
+        yield* shell.waitFor(threadStatus(threadId, "completed"));
+        yield* invoke("threads.stopBackground", { threadId, taskId: "server" });
+        return yield* tasksLeft(1);
+      }),
+    );
+    const gone = await run(
+      refusalOf(invoke("threads.stopBackground", { threadId, taskId: "server" })),
+    );
+
+    expect(left).toEqual(["suite"]);
+    expect(gone).toContain("It is no longer running.");
+  });
+
+  it("shows the last lines a running command printed, until it ends", SLOW, async () => {
+    const { threadId, turn } = await turnWith("Check it");
+    const print = (lines: number, completed = false) =>
+      invoke("scripted.tool", {
+        turn,
+        itemId: "suite",
+        command: "vp test",
+        output: Array.from({ length: lines }, (_, at) => `\u001b[32mok ${at + 1}\u001b[0m\n`).join(
+          "",
+        ),
+        completed,
+      });
+    const result = await run(
+      Effect.gen(function* () {
+        const thread = yield* watchThread(threadId);
+        yield* print(2);
+        const itemId = (yield* thread.waitFor(
+          event("turn-item.updated", ({ type }) => type === "command_execution"),
+        )).item.event?.payload.id;
+        const output = yield* follow("threads.commandOutput", { threadId, itemId });
+        const first = (yield* output.next).item;
+        yield* print(12);
+        const more = (yield* output.next).item;
+        yield* print(12, true);
+        return { first, more, ended: (yield* output.next).item };
+      }),
+    );
+
+    const tail = "ok 5\nok 6\nok 7\nok 8\nok 9\nok 10\nok 11\nok 12";
+    expect(result).toEqual({
+      first: { text: "ok 1\nok 2", running: true },
+      more: { text: tail, running: true },
+      ended: { text: tail, running: false },
+    });
+  });
+
+  it("leaves the thread done when its agent waits on nothing, and still stops", SLOW, async () => {
+    const { threadId, turn, runId } = await turnWith("Start it");
+    const result = await run(
+      Effect.gen(function* () {
+        const shell = yield* follow("threads.shell", {});
+        const thread = yield* watchThread(threadId);
+        yield* invoke("scripted.background", { turn, tasks: [SERVER] });
+        yield* complete(turn);
+        const done = yield* shell.waitFor(threadStatus(threadId, "completed"));
+        const stopped = yield* invoke("threads.interrupt", { threadId });
+        yield* thread.waitFor(
+          event(
+            "provider-thread.updated",
+            ({ pendingBackgroundTasks }) => pendingBackgroundTasks?.length === 0,
+          ),
+        );
+        return { done: done.item.thread?.status, stopped };
+      }),
+    );
+
+    expect(result).toEqual({
+      done: "completed",
+      stopped: { threadId, runId, status: "interrupt_requested" },
+    });
+  });
+});
 
 describe("a message that asks for a result", () => {
   const COUNT = {

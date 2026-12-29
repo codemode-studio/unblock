@@ -13,6 +13,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   TextGenerationError,
+  TurnItemId,
 } from "@unblock/orchestration-contracts";
 import * as TextGenerationOperations from "@unblock/provider-core/server/textGenerationOperations";
 import { Calls, Command, Extension, ExtensionPoint } from "@unblock/sdk";
@@ -72,6 +73,15 @@ const ItemSpec = Schema.Union([
   }),
 ]);
 type ItemSpec = typeof ItemSpec.Type;
+
+const BackgroundTask = Schema.Struct({
+  taskId: Schema.String,
+  kind: Schema.Literal("command"),
+  description: Schema.optionalKey(Schema.String),
+  command: Schema.optionalKey(Schema.String),
+  itemId: Schema.optionalKey(TurnItemId),
+  awaited: Schema.optionalKey(Schema.Literal(true)),
+});
 
 interface TurnOf {
   readonly threadId?: string | undefined;
@@ -539,6 +549,18 @@ export default Extension.make({
         Effect.flatMap(turnOf(input), (turn) =>
           Effect.forEach(items, (spec) => playItem(turn, spec), { discard: true }),
         ).pipe(Effect.as({})),
+    );
+    yield* Command.handle(
+      command(
+        "background",
+        Schema.Struct({
+          ...Turn.fields,
+          tasks: Schema.Array(BackgroundTask),
+        }),
+        Schema.Struct({}),
+      ),
+      ({ tasks, ...input }) =>
+        Effect.flatMap(turnOf(input), (turn) => turn.background(tasks)).pipe(Effect.as({})),
     );
     yield* Command.handle(
       command(

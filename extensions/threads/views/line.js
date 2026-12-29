@@ -24,17 +24,28 @@ module.exports = function render(
           ]),
         ]),
       )
-    : live && thread.working && thread.workingSince
-      ? elapsed("elapsed-" + thread.threadId, thread.workingSince, "meta", {
-          color: "text-interactive",
-        })
-      : age
-        ? label(age, "meta", {
-            shrink: false,
-            tabular: true,
-            color: thread.working ? "text-interactive" : "text-weaker",
+    : thread.waitingSince
+      ? tooltip({ text: "Waiting on background work", side: "right" }, [
+          row({ key: "waiting-" + thread.threadId, gap: 4, align: "center", shrink: false }, [
+            icon("waiting", "icon-weaker", 13),
+            live
+              ? elapsed("elapsed-" + thread.threadId, thread.waitingSince, "meta", {
+                  color: "text-weaker",
+                })
+              : label(age, "meta", { shrink: false, tabular: true, color: "text-weaker" }),
+          ]),
+        ])
+      : live && thread.working && thread.workingSince
+        ? elapsed("elapsed-" + thread.threadId, thread.workingSince, "meta", {
+            color: "text-interactive",
           })
-        : null;
+        : age
+          ? label(age, "meta", {
+              shrink: false,
+              tabular: true,
+              color: thread.working ? "text-interactive" : "text-weaker",
+            })
+          : null;
   const leadTip = byProject
     ? (thread.providerName ?? thread.provider ?? driver ?? null)
     : (project?.title ?? null);

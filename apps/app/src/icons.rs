@@ -191,6 +191,7 @@ static ICONS: &[IconEntry] = &[
     myna_icon!("snoozed"),
     myna_icon!("snooze"),
     myna_icon!("spinner"),
+    myna_icon!("waiting"),
     myna_icon!("update"),
     myna_icon!("usage"),
     myna_icon!("gauge"),

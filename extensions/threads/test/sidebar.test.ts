@@ -435,6 +435,22 @@ describe("a row", () => {
     assert.isFalse(all.get("never-visited")?.unread);
   });
 
+  it("waits in the Working section since its run ended, unless nothing it runs is waited on", () => {
+    const run = completedRun("2026-06-01T10:00:00.000Z");
+    const suite = { taskId: "suite", kind: "command" as const };
+    const all = placed([
+      shell("waits", { ...run, pendingBackgroundTasks: [{ ...suite, awaited: true }] }),
+      shell("serves", { ...run, pendingBackgroundTasks: [suite] }),
+    ]);
+    const { section, working, waitingSince } = all.get("waits")!;
+    assert.deepStrictEqual(
+      { section, working, waitingSince },
+      { section: "working", working: false, waitingSince: "2026-06-01T10:00:00.000Z" },
+    );
+    assert.strictEqual(all.get("serves")?.section, "active");
+    assert.isUndefined(all.get("serves")?.waitingSince);
+  });
+
   it("is working since its run started, and in the Working section", () => {
     const row = placed([
       shell("busy", {

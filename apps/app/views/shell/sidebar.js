@@ -98,6 +98,7 @@ function threadInClosedShelf(snapshot, layout, selection) {
 function ageOf(thread, now) {
   const since =
     (thread.working && thread.workingSince) ||
+    thread.waitingSince ||
     (thread.section === "settled" && thread.settledAt) ||
     thread.updatedAt;
   const ms = Date.parse(since);
@@ -1037,7 +1038,9 @@ function rowList(model, drawRow, drawBot, switching, expanding, live) {
 function header(key, members, project) {
   const needsYou = members.some((t) => t.needsYou);
   const working = members.some((t) => t.working);
-  return { key, members, project, needsYou, working, open: isOpen(key, needsYou || working) };
+  const waiting = members.some((t) => t.waitingSince);
+  const open = isOpen(key, needsYou || working || waiting);
+  return { key, members, project, needsYou, working, waiting, open };
 }
 
 function threadsOf(entries, scope) {
@@ -1550,7 +1553,7 @@ function render(
       : botAvatar(bot, index, selected, onPress);
   }
   function drawRow(entry, options) {
-    const { key, thread, project, members, needsYou, working, open } = entry;
+    const { key, thread, project, members, needsYou, working, waiting, open } = entry;
     if (entry.more) {
       const title = live.settledError ? "Retry" : "Show older threads";
       return item(
@@ -1671,7 +1674,11 @@ function render(
         ])
       : working
         ? tooltip({ text: "Working", side: "right" }, [icon("working", "text-interactive", 11)])
-        : null;
+        : waiting
+          ? tooltip({ text: "Waiting on background work", side: "right" }, [
+              icon("waiting", "icon-weaker", 13),
+            ])
+          : null;
     const actions = (menuOpen, toggleMenu) => (held) =>
       live && (!live.connected || (project && !project.noProject && !live.listed(project)))
         ? [urgent, label(String(members.length), "meta", { tabular: true })]

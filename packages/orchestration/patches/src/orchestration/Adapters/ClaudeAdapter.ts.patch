@@ -171,20 +171,22 @@
                                guidance: providerProcessExitGuidance(
                                  `${stderrTail}\n${startupFailure ?? ""}`,
                                  startupFailure,
-@@ -3082,27 +3110,11 @@ function splitClaudeSleepTimerSteps(tail: string): string[] | undefined {
- 
+@@ -3083,11 +3111,11 @@ function splitClaudeSleepTimerSteps(tail: string): string[] | undefined {
  const LISTED_BACKGROUND_TASK_IDS_MAX = 256;
  
--// Claude Code defers most MCP tools behind ToolSearch, and the system prompt tells it when
+ // Claude Code defers most MCP tools behind ToolSearch, and the system prompt tells it when
 -// to reach for un_background_wait.
--const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `
++// to reach for threads_awaitBackground.
+ const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `
 -### Waiting
--
++### Background work you wait on
+ 
 -To wait for background work (not dev servers), call \`un_background_wait\` before your turn ends. If only the user can end it (sign-in), add \`needsUserAction: true\`.
--`;
--
++To wait for a background command or Monitor, call \`threads_awaitBackground\` with \`taskIds: ["<id>"]\` before ending your turn. If only the user can end it (a sign-in), add \`needsUserAction: true\`. Do not mark work you leave running, such as a dev server.
+ `;
+ 
  // Claude Code words every `Query.backgroundTasks` move as the user's, and only Unblock calls it.
- const CLAUDE_BACKGROUND_MOVE_INSTRUCTIONS = `
+@@ -3095,14 +3123,6 @@ const CLAUDE_BACKGROUND_MOVE_INSTRUCTIONS = `
  
  "Manually backgrounded by user" means Unblock moved it to deliver a message, not the user.`;
  
@@ -199,7 +201,7 @@
  // Claude reads a CLAUDE.md that names a missing browser CLI as the user asking for it, and installs it.
  const CLAUDE_BROWSER_INSTRUCTIONS = `${UNBLOCK_BROWSER_TOOL_INSTRUCTIONS.trim()} A browser tool that project docs name but that is not installed is no reason to switch: use preview, and do not install it.`;
  
-@@ -3310,16 +3322,13 @@ export function makeClaudeQueryOptions(input: {
+@@ -3310,16 +3330,14 @@ export function makeClaudeQueryOptions(input: {
          buildRuntimeInstructions({
            harness: "Claude Code",
            agentFeedback,
@@ -212,13 +214,13 @@
 -            : unblockOrchestrationInstructions({
 -                widgetRouting: input.homeWidgetsAvailable === true,
 -              }) +
--              CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
--              CLAUDE_SEND_TO_USER_INSTRUCTIONS +
 +            : UNBLOCK_ORCHESTRATION_INSTRUCTIONS +
+               CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
+-              CLAUDE_SEND_TO_USER_INSTRUCTIONS +
                (browserInstructions ? `\n${CLAUDE_BROWSER_INSTRUCTIONS}\n` : "") +
                (deviceInstructions
                  ? `\n${UNBLOCK_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
-@@ -3410,30 +3419,6 @@ const readClaudeAppendSystemPromptFile = Effect.fnUntraced(function* (input: {
+@@ -3410,30 +3428,6 @@ const readClaudeAppendSystemPromptFile = Effect.fnUntraced(function* (input: {
  
  export const CLAUDE_UNBLOCK_MCP_TOOL_WILDCARD = "mcp__un__*";
  
@@ -249,7 +251,7 @@
  // The name this adapter registers Unblock's MCP server under, and so the one Claude gives for it.
  const CLAUDE_UNBLOCK_MCP_SERVER = "un";
  
-@@ -3458,7 +3443,7 @@ export function claudeMcpQueryOverrides(input: {
+@@ -3458,7 +3452,7 @@ export function claudeMcpQueryOverrides(input: {
    }
    const tools = session.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
    const mcpAllowedTools = input.readOnlySandbox
@@ -258,7 +260,24 @@
      : [CLAUDE_UNBLOCK_MCP_TOOL_WILDCARD];
    // The user's servers are not pre-approved: full access already skips the
    // prompt, so an allow rule would only bypass the modes that ask to approve.
-@@ -13070,7 +13055,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
+@@ -9076,6 +9070,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
+           }
+         });
+ 
++        // Tasks a person stopped. Claude may start no turn for one, so none waits for its wake.
++        const userStoppedTaskIds = new Set<string>();
+         // Untraced with roster emission: this runs for each streamed roster update.
+         const owedWakeTasksForNativeThread = Effect.fnUntraced(function* (nativeThreadId: string) {
+           const previous = (yield* Ref.get(lastProviderThreadByNativeThread)).get(nativeThreadId);
+@@ -9092,6 +9088,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
+             if (
+               !tasks.some((owed) => owed.taskId === task.taskId) &&
+               !roster.has(task.taskId) &&
++              !userStoppedTaskIds.has(task.taskId) &&
+               (yield* isKnownOpaqueBackgroundTaskOnNativeThread(nativeThreadId, task.taskId))
+             ) {
+               // The work ended, so only its wake is owed; nobody has to act any more.
+@@ -13070,7 +13067,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                providerSessionId: input.providerSessionId,
                providerThreadId: context.input.providerThread.id,
                providerTurnId: context.providerTurnId,
@@ -267,7 +286,7 @@
              });
            }
          });
-@@ -17477,16 +17462,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
+@@ -17477,16 +17474,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
              settings: adapterOptions.settings,
              promptSuggestions,
              ...(sdkSettings === undefined ? {} : { sdkSettings }),
@@ -297,3 +316,31 @@
              ),
              tools: queryPolicy.tools ?? CLAUDE_CODE_PRESET_TOOLS,
              ...(mcpOverrides.allowedTools === undefined
+@@ -19939,6 +19939,27 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
+               yield* liveQueryForThread(providerThread).pipe(Effect.option),
+             );
+             const task = (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId);
++            if (
++              liveQuery !== undefined &&
++              task === undefined &&
++              rosterForNativeThread(
++                yield* Ref.get(pendingBackgroundTasksByNativeThread),
++                liveQuery.nativeThreadId,
++              ).has(taskId)
++            ) {
++              userStoppedTaskIds.add(taskId);
++              return yield* liveQuery.query.stopTask(taskId).pipe(
++                Effect.onError(() => Effect.sync(() => userStoppedTaskIds.delete(taskId))),
++                Effect.mapError(
++                  (cause) =>
++                    new ProviderAdapter.ProviderAdapterProtocolError({
++                      driver: CLAUDE_PROVIDER,
++                      detail: "Background task stop request failed",
++                      cause,
++                    }),
++                ),
++              );
++            }
+             if (
+               liveQuery === undefined ||
+               task === undefined ||

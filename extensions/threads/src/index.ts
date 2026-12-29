@@ -48,6 +48,7 @@ import * as Scope from "effect/Scope";
 import * as EffectStream from "effect/Stream";
 
 import * as Attachments from "./attachments.ts";
+import * as Background from "./background.ts";
 import { register } from "./commands.ts";
 import * as Delegation from "./delegation.ts";
 import * as Environment from "./environment.ts";
@@ -807,7 +808,8 @@ export default Extension.make({
     yield* Presets.register;
     yield* Queue.register(drive).pipe(Effect.provideContext(services));
     yield* Search.register(drive).pipe(Effect.provideContext(services));
-    yield* Delegation.register(drive).pipe(Effect.provideContext(services));
+    const tasks = yield* Delegation.register(drive).pipe(Effect.provideContext(services));
+    yield* Background.register(drive, tasks).pipe(Effect.provideContext(services));
     yield* Fork.register(drive).pipe(Effect.provideContext(services));
     const folders = yield* GitFolders.register(isPrivate).pipe(Effect.provideContext(services));
     yield* Media.register(drive, folders).pipe(Effect.provideContext(services));

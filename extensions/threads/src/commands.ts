@@ -357,7 +357,7 @@ const SubmitOutput = Command.make("threads.submitOutput", {
 const Interrupt = Command.make("threads.interrupt", {
   title: "Stop a run",
   description:
-    "Stops the active run or the one named by runId. With followRestart, stops that run's continuation. Holds a pending send until threads.startQueued. Returns no_active_run if idle. With holdQueue, also holds queued messages. Omit threadId for this thread.",
+    "Stops the active run or the one named by runId, or the background work an ended run left. With followRestart, stops that run's continuation. Holds a pending send until threads.startQueued. Returns no_active_run if idle. With holdQueue, also holds queued messages. Omit threadId for this thread.",
   access: "write",
   expose: ["cli", "agent"],
   acceptsLinks: true,
@@ -978,6 +978,9 @@ export const register = Effect.fnUntraced(function* (
       if (!underParent || lineage.parentThreadId === null) return [own];
       return [own, ...(yield* answersTo(caller, yield* threadRecord(lineage.parentThreadId)))];
     });
+  /** Stopping work takes no access of the thread's own, as it only ends what runs. */
+  const mayStop = (caller: Caller, threadId: ThreadId) =>
+    Effect.andThen(ownThreadOrTask(caller, threadId), changeable(caller, threadId));
   /**
    * Driving a thread's agent takes at least the access the thread gives it, and that of whatever
    * takes its answer. With `tasks`, a thread's agent may also drive the tasks it delegated, as
@@ -1432,30 +1435,33 @@ export const register = Effect.fnUntraced(function* (
 
   /**
    * A message sent to an idle thread waits as a queued run until the queue starts it, so a Stop
-   * that finds nothing running yet holds that run, as upstream's Stop (`thread.stop`) does.
+   * that finds nothing running yet holds that run, as upstream's Stop (`thread.stop`) does. It
+   * also ends the commands and monitors the last run left in the background.
    */
-  const holdStarting = (projectId: ProjectId, threadId: ThreadId) =>
+  const stopIdle = (projectId: ProjectId, threadId: ThreadId, reason: string | undefined) =>
     Effect.gen(function* () {
+      const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(failure));
       const { runs } = yield* threads
         .getProjectThreadRecords({ projectId, threadId }, ["runs"], { runStatuses: ["queued"] })
         .pipe(Effect.mapError(failure));
       const starting = runs.find((run) => run.status === "queued" && run.queueHeld !== true);
-      if (starting === undefined)
-        return { threadId, runId: null, status: "no_active_run" } as const;
+      const stopped =
+        starting?.id ?? (shell?.pendingBackgroundTasks?.length ? shell.latestRunId : null);
+      if (stopped === null) return { threadId, runId: null, status: "no_active_run" } as const;
       yield* dispatch({
         type: "thread.stop",
         commandId: CommandId.make(newId("command")),
         threadId,
+        ...(reason === undefined ? {} : { reason }),
         stopDelegatedTasks: false,
       });
-      return { threadId, runId: starting.id, status: "interrupt_requested" } as const;
+      return { threadId, runId: stopped, status: "interrupt_requested" } as const;
     });
 
   yield* Command.handle(Interrupt, (input, caller) =>
     Effect.gen(function* () {
       const threadId = yield* threadOf(caller, input.threadId);
-      yield* ownThreadOrTask(caller, threadId);
-      const thread = yield* changeable(caller, threadId);
+      const thread = yield* mayStop(caller, threadId);
       if (input.reason !== undefined) {
         yield* mayDrive(caller, threadId, "giving its agent a reason", true);
       }
@@ -1473,7 +1479,7 @@ export const register = Effect.fnUntraced(function* (
             ThreadManagementService.isActiveRun(run) &&
             (input.runId === undefined || run.id === input.runId),
         );
-        if (active === undefined) return yield* holdStarting(thread.projectId, threadId);
+        if (active === undefined) return yield* stopIdle(thread.projectId, threadId, input.reason);
         yield* dispatch({
           type: "run.interrupt",
           commandId: CommandId.make(newId("command")),
@@ -1498,7 +1504,7 @@ export const register = Effect.fnUntraced(function* (
       switch (result.type) {
         case "no_active_run":
           return input.runId === undefined
-            ? yield* holdStarting(thread.projectId, threadId)
+            ? yield* stopIdle(thread.projectId, threadId, input.reason)
             : ({ threadId, runId: null, status: "no_active_run" } as const);
         case "already_terminal":
           return { threadId, runId: result.run.id, status: result.run.status };
@@ -2155,6 +2161,7 @@ export const register = Effect.fnUntraced(function* (
     deliver,
     threadRecord,
     mayDrive,
+    mayStop,
     dispatch,
     failure,
     checkModel,

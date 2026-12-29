@@ -10833,6 +10833,34 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ),
               ),
           ),
+          stopTask: Effect.fn("CodexAdapter.stopTask")(
+            function* ({ providerThread, taskId }) {
+              const nativeThreadId = yield* getNativeThreadId(providerThread);
+              const command = [...(yield* Ref.get(runningCommandItemsByTurn)).values()]
+                .map((items) => items.get(taskId))
+                .find((item) => item !== undefined);
+              if (command?.processId === undefined) {
+                return yield* toProtocolError(`No running command ${taskId} belongs to this thread.`);
+              }
+              yield* Ref.update(userStoppedCommandItemIds, (current) =>
+                new Set(current).add(taskId),
+              );
+              yield* terminateBackgroundTerminal(nativeThreadId, command.processId).pipe(
+                Effect.onError(() =>
+                  Ref.update(userStoppedCommandItemIds, (current) => {
+                    const updated = new Set(current);
+                    updated.delete(taskId);
+                    return updated;
+                  }),
+                ),
+              );
+            },
+            Effect.mapError((cause) =>
+              Schema.is(ProviderAdapter.ProviderAdapterProtocolError)(cause)
+                ? cause
+                : toProtocolError("Codex did not stop the command.", cause),
+            ),
+          ),
           interruptTurn: Effect.fn("CodexAdapter.interruptTurn")(
             function* (requestedInput) {
               const nativeThreadId = requestedInput.providerThread.nativeThreadRef?.nativeId;

@@ -250,6 +250,7 @@ function restoreThread(threadId) {
 
 function resetThread(threadId) {
   find = null;
+  backgroundWork.close();
   const resume = threadId && threadId === active;
   if (!resume) {
     keepThread();
@@ -298,6 +299,13 @@ const changeCards = require("./change-card")({
   invoke: (id, input) => call("command.invoke", id, input),
   changed: timeline.setChanges,
   open: (change) => timeline.patch(active, { openChange: change.id }),
+});
+
+const backgroundWork = require("./background")({
+  call,
+  interrupt,
+  failed: (threadId, reason) => commandErrors.set(threadId, { reason }),
+  openThread: (threadId) => timeline.patch(active, { openThread: threadId }),
 });
 
 function subscribe(threadId) {
@@ -548,6 +556,7 @@ function apply(item) {
         after.some(
           (task, index) =>
             task.taskId !== before[index].taskId ||
+            task.awaited !== before[index].awaited ||
             task.needsUserAction !== before[index].needsUserAction,
         )
       );
@@ -1611,7 +1620,7 @@ function receive(answer) {
     else away.set(active, frame.away);
     if (!frame.result.length) return;
   }
-  if (changeCards.receive(frame)) return;
+  if (changeCards.receive(frame) || backgroundWork.receive(frame)) return;
   for (const known of catalogs.values()) {
     if (!known.key || known.key !== frame.id) continue;
     known.key = null;
@@ -1877,6 +1886,7 @@ function receive(answer) {
         full = true;
         if (
           !work ||
+          !activeRun() ||
           botAnswered() !== drawnAnswered ||
           meter?.usage !== usage ||
           selectedThread !== thread ||
@@ -2050,6 +2060,7 @@ function offline() {
   issue = null;
   issueView.offline();
   pullRequestSession.offline();
+  backgroundWork.offline();
   attachments.offline();
   for (const [id, edit] of edits) {
     if (edit.key) finishEdit(id, edit, unknownOutcome, true);
@@ -2548,7 +2559,20 @@ function content(view, input, drawing) {
     fallbackNotice: bot
       ? null
       : liveFallback(threadId, modelSelection, input.defaultModel, input.fallbackModel),
-    background: running || unavailable || bot ? [] : [...background.values()].flat(),
+    background: (opened) =>
+      backgroundWork.state(
+        threadId,
+        running || unavailable || bot
+          ? []
+          : backgroundWork.running({
+              thread: selectedThread,
+              agents: background,
+              items,
+              runs,
+              since: run?.completedAt,
+            }),
+        opened,
+      ),
     failedRun: run?.status === "failed" && !submission ? run.id : null,
     limited: !run?.modelSelection || run.modelSelection.instanceId === modelSelection?.instanceId,
     limitRecovery:

@@ -6,6 +6,7 @@ import {
   ThreadId,
 } from "@unblock/orchestration-contracts";
 import { presentThreadShell } from "@unblock/orchestration-client-runtime/state/models";
+import { backgroundWorkHoldsCompletion } from "@unblock/orchestration-shared/orchestrationV2PendingBackgroundWork";
 import { Setting, Stream as UnblockStream } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -283,7 +284,12 @@ export const subscribe = (environmentId: EnvironmentId, settings: Setting.Settin
                   onlyWhenUnfocused: prefs.onlyWhenUnfocused,
                 }),
               );
-            } else if (shell.status === "completed" && prefs.enabled && prefs.completed) {
+            } else if (
+              shell.status === "completed" &&
+              !backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks ?? []) &&
+              prefs.enabled &&
+              prefs.completed
+            ) {
               out.push(
                 emit({
                   kind: "notify",

@@ -733,7 +733,7 @@ export default Extension.make({
       remote:
         "A paired device cannot stop this machine's kernel; run `un stop` on the machine itself.",
       stillRunning: 0,
-      mcp: { stopTools: [], called: "refused" },
+      mcp: { stopTools: ["threads_stopBackground"], called: "refused" },
     });
   });
 });
