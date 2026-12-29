@@ -22,6 +22,7 @@ export const RepositoryDefaults = Setting.make("source-control.projectMergeMetho
   sync: true,
   schema: Schema.Record(Schema.String, PullRequestMergeMethod),
   default: {},
+  mergesKeys: true,
   ui: { page: "source-control", scopes: ["user", "space", "project"], hidden: true },
 });
 

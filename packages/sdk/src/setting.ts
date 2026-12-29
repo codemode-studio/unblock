@@ -143,12 +143,18 @@ export interface Setting<A> {
    * Refused on a setting with secrets or with `machine` among its scopes.
    */
   readonly sync?: boolean | undefined;
+  /**
+   * For a record whose extension reads both layers and lets the space's keys win one by one. The
+   * layers become one when a single space is left, and the keys only one of them has are all kept.
+   */
+  readonly mergesKeys?: boolean | undefined;
   readonly ui?: SettingUiInput | undefined;
 }
 
 export interface Implementation {
   /** Checks a JSON value against the setting's Schema and returns it in its stored form. */
   readonly normalize: (value: unknown) => Effect.Effect<unknown, SettingInvalid>;
+  readonly mergesKeys?: boolean | undefined;
 }
 
 export const point = ExtensionPoint.make<SettingDescriptor, Implementation>("setting");
@@ -475,6 +481,7 @@ export const declare = Effect.fnUntraced(function* <A>(
       ...(ui === undefined ? {} : { ui }),
     },
     implementation: {
+      mergesKeys: setting.mergesKeys,
       normalize: (value) =>
         decode(value).pipe(
           Effect.flatMap(encode),

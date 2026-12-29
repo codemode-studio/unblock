@@ -330,6 +330,7 @@ describe("keyboard shortcuts", () => {
     async () => {
       const result = await kernel.run(
         Effect.gen(function* () {
+          yield* invoke("spaces.create", { id: "work" });
           yield* invoke("shortcuts.set", {
             command: "sidebar.toggle",
             key: "mod+e",
@@ -376,7 +377,7 @@ describe("keyboard shortcuts", () => {
             builtin,
             inherited,
           };
-        }),
+        }).pipe(Effect.ensuring(Effect.ignore(invoke("spaces.remove", { id: "work" })))),
       );
 
       expect(result.userFile).toEqual([{ key: "mod+alt+f", command: "chat.find" }]);

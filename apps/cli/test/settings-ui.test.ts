@@ -749,6 +749,7 @@ export default Extension.make({
     const id = "threads.autoSettleAfterDays";
     const [defaults, resolved] = await kernel.run(
       Effect.gen(function* () {
+        yield* invoke("spaces.create", { id: "work" });
         yield* invoke("settings.set", { id, layer: "user", value: 7 });
         yield* invoke("settings.set", { id, layer: "space", value: 14 });
         const shared = yield* invoke("settings.list", { layer: "user" });
@@ -758,6 +759,7 @@ export default Extension.make({
         Effect.ensuring(
           Effect.ignore(invoke("settings.reset", { id, layer: "space" })).pipe(
             Effect.andThen(Effect.ignore(invoke("settings.reset", { id, layer: "user" }))),
+            Effect.andThen(Effect.ignore(invoke("spaces.remove", { id: "work" }))),
           ),
         ),
       ),

@@ -498,6 +498,7 @@ describe("source control", () => {
 
     await kernel.run(
       Effect.gen(function* () {
+        yield* invoke("spaces.create", { id: "work" });
         yield* choose("user", personal);
         yield* choose("space", work);
         expect(yield* accounts()).toMatchObject(check(work, "host", true));
@@ -544,7 +545,7 @@ describe("source control", () => {
           Effect.orDie(
             Effect.forEach(["source-control.accounts", "source-control.projectAccounts"], (id) =>
               Effect.all(["user", "space"].map((layer) => invoke("settings.reset", { id, layer }))),
-            ),
+            ).pipe(Effect.andThen(invoke("spaces.remove", { id: "work" }))),
           ),
         ),
       ),

@@ -2636,6 +2636,7 @@ fn settings_all_machines_shows_mixed_and_machine_diff_popover_and_isolates_page_
 fn source_control_github_accounts_stay_cached_across_unrelated_settings_and_scope_switches() {
     let (mut rt, rx) = live_header();
     let local = json!({"current":true,"id":"personal","name":"Personal","running":true});
+    let other = json!({"id":"lab","name":"Lab","running":true,"path":"/home/spaces/lab"});
     workspace_action(&mut rt, "open-settings");
     rt.frame(0.2);
     let list = next_page_rpc(&rx, "settings.list");
@@ -2707,7 +2708,7 @@ fn source_control_github_accounts_stay_cached_across_unrelated_settings_and_scop
 
     // Switching space to Personal and back to All spaces must reuse cached GitHub data without flashing empty.
     setup_click(&mut rt, "settings-space");
-    reply(&mut rt, &next_page_rpc(&rx, "spaces.list"), json!({"current":"personal","spaces":[local.clone()]}));
+    reply(&mut rt, &next_page_rpc(&rx, "spaces.list"), json!({"current":"personal","spaces":[local.clone(), other.clone()]}));
     setup_click(&mut rt, "settings-space-personal");
     // Prior data stays rendered while Personal loads (no flash).
     assert!(rt.find("github-account-select").is_some());
@@ -2725,7 +2726,7 @@ fn source_control_github_accounts_stay_cached_across_unrelated_settings_and_scop
         }),
     );
     setup_click(&mut rt, "settings-space");
-    reply(&mut rt, &next_page_rpc(&rx, "spaces.list"), json!({"current":"personal","spaces":[local]}));
+    reply(&mut rt, &next_page_rpc(&rx, "spaces.list"), json!({"current":"personal","spaces":[local, other]}));
     setup_click(&mut rt, "settings-machine-defaults");
     let list_user = next_page_rpc(&rx, "settings.list");
     reply(&mut rt, &list_user, json!([]));

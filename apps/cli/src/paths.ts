@@ -5,7 +5,7 @@ import * as NodeURL from "node:url";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { DEFAULT_SPACE, homeFolder, selectedSpace } from "./home.ts";
+import { DEFAULT_SPACE, homeFolder, isSpaceId, selectedSpace } from "./home.ts";
 import { SOCKET_PATH_MOST, socketFitsPath, socketPaths } from "./local-kernel.ts";
 
 export { socketPaths };
@@ -22,6 +22,27 @@ export class SocketPathTooLong extends Schema.TaggedError<SocketPathTooLong>()(
 /** Fails when `socket` is too long for this system to open. */
 export const socketFits = (socket: string) =>
   socketFitsPath(socket) ? Effect.void : Effect.fail(new SocketPathTooLong({ socket }));
+
+/** Every space in `home`, whether it is listed or only has a folder. */
+export const spacesIn = (home: string): ReadonlySet<string> => {
+  const spaces = new Set<string>([DEFAULT_SPACE]);
+  try {
+    const parsed = JSON.parse(NodeFS.readFileSync(NodePath.join(home, "spaces.json"), "utf8")) as {
+      readonly spaces?: ReadonlyArray<{ readonly id?: unknown }>;
+    };
+    for (const entry of parsed.spaces ?? []) {
+      if (typeof entry.id === "string" && isSpaceId(entry.id)) spaces.add(entry.id);
+    }
+  } catch {}
+  try {
+    for (const entry of NodeFS.readdirSync(NodePath.join(home, "spaces"), {
+      withFileTypes: true,
+    })) {
+      if (entry.isDirectory() && isSpaceId(entry.name)) spaces.add(entry.name);
+    }
+  } catch {}
+  return spaces;
+};
 
 /** Where this kernel keeps its state, in the home `homeFolder` names and the chosen space. */
 export const resolvePaths = (spaceOverride?: string) => {

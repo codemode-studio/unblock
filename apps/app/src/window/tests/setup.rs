@@ -688,6 +688,27 @@ fn open_provider_settings() -> (Runtime<Window>, Receiver<Value>) {
 }
 
 #[test]
+fn the_only_space_edits_the_shared_values_without_a_space_to_pick() {
+    let (mut rt, rx) = open_provider_settings();
+    let personal = json!({"id":"default","name":"Personal","running":true,"current":true,"path":"/home/spaces/default"});
+    let lab = json!({"id":"lab","name":"Lab","running":true,"path":"/home/spaces/lab"});
+    setup_click(&mut rt, "settings-space");
+    reply(&mut rt, &next_page_rpc(&rx, "spaces.list"), json!({"current":"default","spaces":[personal]}));
+    rt.frame(0.3);
+    reply(&mut rt, &next_page_rpc(&rx, "threads.providers"), setup_catalog());
+    assert!(rt.find("settings-space").is_none() && rt.find("settings-space-menu").is_none());
+    assert!(rt.find("provider-reveal-account").is_some(), "the account stays, as in its space");
+
+    rt.click("provider-model-toggle-mini");
+    assert_eq!(next_page_rpc(&rx, "settings.set")["params"]["input"]["layer"], "user");
+
+    setup_click(&mut rt, "settings-nav-spaces");
+    reply(&mut rt, &next_page_rpc(&rx, "spaces.list"), json!({"current":"default","spaces":[personal, lab]}));
+    setup_click(&mut rt, "settings-nav-providers");
+    assert_eq!(element(&rt, "settings-space").label.as_deref(), Some("Space: Personal"));
+}
+
+#[test]
 fn provider_accounts_require_a_specific_space() {
     let (mut rt, rx) = open_provider_settings();
     assert!(rt.find("provider-reveal-account").is_some());

@@ -136,6 +136,7 @@ it.each([true, false])(
     try {
       const { home, run } = source;
       const setting = "automations.maxRunning";
+      await run(invoke("spaces.create", { id: "work" }));
       await run(invoke("settings.set", { id: setting, layer: "user", value: 7 }));
       await run(
         invoke("settings.set", { id: "threads.autoSettleAfterDays", layer: "space", value: 14 }),

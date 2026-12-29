@@ -594,8 +594,16 @@ module.exports = function createView({
     return settings.scope ? settings.scope.space : ctx.space;
   }
 
+  function isOnlySpace() {
+    return !!spaceManager?.switcher().isOnly;
+  }
+
+  function isInSpace(setting) {
+    return !!selectedSpace()?.id && !!setting.ui?.scopes?.includes("space");
+  }
+
   function settingLayer(setting) {
-    return selectedSpace()?.id && setting.ui?.scopes?.includes("space") ? "space" : "user";
+    return isInSpace(setting) && !isOnlySpace() ? "space" : "user";
   }
 
   function scopeUnavailable() {
@@ -630,7 +638,7 @@ module.exports = function createView({
     }
     settings.writeKey = key;
     settings.writeInput = input;
-    if (!isAppOnly && settings.target === null && writeLayer === "user") {
+    if (!isAppOnly && settings.target === null && !isInSpace(setting)) {
       writeAllMachinesSetting?.(reset, input);
     }
   }
@@ -1316,7 +1324,6 @@ module.exports = function createView({
 
   function decorateMultiMachine(rawItems) {
     if (settings.target !== null) return rawItems;
-    const spaceSelected = !!selectedSpace()?.id;
     const remotes = [];
     for (const link of settings.links) {
       const items = settings.remoteCache.get(link.machine)?.items;
@@ -1333,7 +1340,7 @@ module.exports = function createView({
     const localId = ctx.localMachine?.machine ?? "local";
     return rawItems.map((entry) => {
       if (MACHINE_LOCAL_SETTINGS.has(entry.id)) return entry;
-      if (spaceSelected && entry.ui?.scopes?.includes("space")) return entry;
+      if (isInSpace(entry)) return entry;
       const machineValues = [
         { machine: localId, name: localName, value: entry.value, layer: entry.layer, local: true },
       ];
@@ -1725,7 +1732,7 @@ module.exports = function createView({
     const activeView = !searching && registeredViews.get(activePage?.view);
     const space = selectedSpace();
     const spaceMenu = openSelect === "space";
-    const canPickSpace = !!ctx.space?.id && !remote && !spaces && !appOnly;
+    const canPickSpace = !!ctx.space?.id && !isOnlySpace() && !remote && !spaces && !appOnly;
     const spaceName = space?.name ?? "All spaces";
     const nameWidth = Math.min(152, (dialogW - 630) / 2);
     const headerName = (name) =>
@@ -1751,7 +1758,7 @@ module.exports = function createView({
       spaceName: space?.name ?? null,
       activeSpaceName: ctx.space?.name ?? null,
       activeSpace: ctx.space ?? null,
-      spaceLayer: space?.id ? "space" : "user",
+      spaceLayer: space?.id && !isOnlySpace() ? "space" : "user",
       otherSpace: !!scope?.space,
       machineDefaults: !!remote || scope?.space === null,
       allMachines: currentMachine === null,

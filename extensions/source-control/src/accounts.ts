@@ -15,6 +15,7 @@ export const HostAccounts = Setting.make("source-control.accounts", {
     'The login Unblock acts as on each host, such as {"github.com": "donnes-personal"}. Spaces inherit omitted hosts. An empty login uses the active account.',
   schema: Schema.Record(Schema.String, Schema.String),
   default: {},
+  mergesKeys: true,
   ui: {
     page: "source-control",
     sectionKey: "section.sourceControl",
@@ -37,6 +38,7 @@ export const ProjectAccounts = Setting.make("source-control.projectAccounts", {
     'The login Unblock acts as for one repository, keyed by its identity, such as {"github.com/donnes/monodrive": "donnes-work"}. An empty login follows the host.',
   schema: Schema.Record(Schema.String, Schema.String),
   default: {},
+  mergesKeys: true,
   ui: {
     page: "source-control",
     sectionKey: "section.sourceControl",

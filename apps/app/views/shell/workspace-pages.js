@@ -1513,7 +1513,11 @@ function defaultPageScope(pageId) {
 }
 
 function pageScopeOf(pageId) {
-  return settings.pageScopes.get(pageId) ?? defaultPageScope(pageId);
+  const saved = settings.pageScopes.get(pageId);
+  if (!saved) return defaultPageScope(pageId);
+  return spaceManager.switcher().isOnly
+    ? { ...saved, space: defaultPageScope(pageId).space }
+    : saved;
 }
 
 function stopOtherSpaceStream(keepSpaceId = null) {
@@ -1921,6 +1925,7 @@ function open(page, target) {
     resetSettingsSession();
     settingsView.onOpen();
     applyPageScope(pageId);
+    if (spaceManager.switcher().isOnly) spaceManager.refresh();
     fetchSettings();
     return;
   }

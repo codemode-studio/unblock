@@ -20,7 +20,7 @@ import { DEFAULT_SPACE, InvalidSpaceId, isSpaceId } from "./home.ts";
 import * as Identity from "./identity.ts";
 import * as KnownMachines from "./known-machines.ts";
 import { KERNEL_NOT_RUNNING } from "./local-kernel.ts";
-import { resolvePaths, runDirectoryExists, socketFits, socketPaths } from "./paths.ts";
+import { resolvePaths, runDirectoryExists, socketFits, socketPaths, spacesIn } from "./paths.ts";
 import { printable } from "./printable.ts";
 
 export class KernelNotRunning extends Schema.TaggedError<KernelNotRunning>()(
@@ -93,23 +93,7 @@ const threadMatchesHome = (home: string, issuingSocket: string): boolean => {
     if (canonicalPath(issuingHome) === canonicalPath(home)) return true;
   }
   const issuingBase = NodePath.basename(issuingSocket);
-  const spaces = new Set<string>([DEFAULT_SPACE]);
-  try {
-    const parsed = JSON.parse(NodeFS.readFileSync(NodePath.join(home, "spaces.json"), "utf8")) as {
-      readonly spaces?: ReadonlyArray<{ readonly id?: unknown }>;
-    };
-    for (const entry of parsed.spaces ?? []) {
-      if (typeof entry.id === "string" && isSpaceId(entry.id)) spaces.add(entry.id);
-    }
-  } catch {}
-  try {
-    for (const entry of NodeFS.readdirSync(NodePath.join(home, "spaces"), {
-      withFileTypes: true,
-    })) {
-      if (entry.isDirectory() && isSpaceId(entry.name)) spaces.add(entry.name);
-    }
-  } catch {}
-  for (const id of spaces) {
+  for (const id of spacesIn(home)) {
     if (NodePath.basename(socketPaths(home, id).socket) === issuingBase) return true;
   }
   return false;

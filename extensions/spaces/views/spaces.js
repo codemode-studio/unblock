@@ -251,6 +251,7 @@ module.exports = function spaces({ ctx, invoke, open }) {
   function switcher() {
     return {
       current: ctx.space?.id,
+      isOnly: entries.length === 1,
       spaces:
         entries.length === 0 && ctx.space
           ? [ctx.space]

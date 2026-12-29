@@ -171,11 +171,13 @@ describe("model presets and ordering", () => {
         expect(removed.presets.map((preset) => preset.id)).toEqual([first.preset.id]);
 
         const reset = await kernel.run(
-          invoke<{ readonly presets: ReadonlyArray<Preset> }>("threads.resetPresets", {}),
+          invoke<{ readonly presets: ReadonlyArray<Preset> }>("threads.resetPresets", {
+            layer: "user",
+          }),
         );
         expect(reset.presets).toEqual([]);
       } finally {
-        await kernel.run(Effect.ignore(invoke("threads.resetPresets", {})));
+        await kernel.run(Effect.ignore(invoke("threads.resetPresets", { layer: "user" })));
       }
     },
   );
@@ -296,7 +298,7 @@ describe("model presets and ordering", () => {
           "cli-preset",
         ]);
       } finally {
-        await kernel.run(Effect.ignore(invoke("threads.resetPresets", {})));
+        await kernel.run(Effect.ignore(invoke("threads.resetPresets", { layer: "user" })));
       }
     },
   );

@@ -1167,6 +1167,7 @@ describe("secrets and other extensions' settings", () => {
         });
         const afterEmpty = yield* read;
         const spareFile = NodeFS.existsSync(NodePath.join(home, "secrets", "vault.keys.spare"));
+        yield* invoke("spaces.create", { id: "work" });
         const storedWithoutSecret = yield* Effect.flip(
           settings("set", {
             id: "vault.keys",
@@ -1174,6 +1175,7 @@ describe("secrets and other extensions' settings", () => {
             layer: "space",
           }),
         );
+        yield* invoke("spaces.remove", { id: "work" });
 
         const file = JSON.parse(NodeFS.readFileSync(userFile, "utf8")) as Record<string, unknown>;
         NodeFS.writeFileSync(

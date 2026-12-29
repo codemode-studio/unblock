@@ -193,7 +193,7 @@ Keep the gap when space runs out. Move actions to a second row before they clip.
 ### Settings
 
 - The Settings container owns the 36px side insets and the 36px below the last item at the end of the scroll. Keep the first and last rows’ rings visible on every page.
-- The space and machine selectors in the header affect the current Settings page. Stay on that page and leave the workspace alone. “All spaces” edits shared values. “All machines” shows “Mixed” when values differ and lets the user inspect each machine’s value.
+- The space and machine selectors in the header affect the current Settings page. Stay on that page and leave the workspace alone. “All spaces” edits shared values. With a single space, leave out the space selector: every page and the composer edit one set of values. “All machines” shows “Mixed” when values differ and lets the user inspect each machine’s value.
 - When saving or resetting a value on all machines, keep the selection visible and the row steady as replies arrive. Show “Mixed” if the saved values differ.
 - Show the reset arrow only when the selected scope has an override to clear. Reset restores inheritance and removes the arrow. An explicit choice of None can override an inherited fallback.
 - On a two-line row, align the avatar or logo with the first line. Keep the trailing action centered on the row.

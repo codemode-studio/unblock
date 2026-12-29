@@ -53,6 +53,11 @@ export class SettingsConfig extends Context.Service<
     ) => Effect.Effect<A, E | SettingsUnavailable, R>;
     /** Optional stream notifying that a layer's file changed outside this kernel. */
     readonly externalChanges?: EffectStream.Stream<SettingLayer>;
+    /**
+     * Whether this is the only space. It and the user layer then keep one set of values: what the
+     * space saves moves to the user layer, which takes every later change too.
+     */
+    readonly isOnlySpace?: Effect.Effect<boolean>;
   }
 >()("unblock/kernel/SettingsConfig") {}
 
@@ -152,7 +157,12 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const secrets = yield* SecretStore;
-  const { layers, withLayerLock, externalChanges } = yield* SettingsConfig;
+  const {
+    layers,
+    withLayerLock = <A, E, R>(_: SettingLayer, effect: Effect.Effect<A, E, R>) => effect,
+    externalChanges,
+    isOnlySpace = Effect.succeed(false),
+  } = yield* SettingsConfig;
 
   const writes = yield* Semaphore.make(1);
   const events = Feeds.make<Event>();
@@ -282,12 +292,16 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
       ),
     );
 
-  const layered = Effect.flatMap(Effect.all([declared, readAll]), ([all, files]) =>
-    Effect.forEach(
-      files.flatMap((file) => all.map((setting) => ({ file, setting }))),
-      ({ file, setting }) =>
-        Effect.map(stateOf(setting, [file]), (state) => ({ layer: file.layer, state })),
-    ),
+  const layered = Effect.flatMap(
+    Effect.all([declared, readAll, isOnlySpace]),
+    ([all, files, isOnly]) =>
+      Effect.forEach(
+        files
+          .filter((file) => !isOnly || file.layer !== "space")
+          .flatMap((file) => all.map((setting) => ({ file, setting }))),
+        ({ file, setting }) =>
+          Effect.map(stateOf(setting, [file]), (state) => ({ layer: file.layer, state })),
+      ),
   );
 
   const readSnapshot = Effect.flatMap(Effect.all([declared, readAll]), ([all, files]) =>
@@ -353,9 +367,65 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
       }
     });
 
-  const changing = <A, E, R>(layer: SettingLayer, change: Effect.Effect<A, E, R>) =>
+  /** Moves what the only space saves for `settings` to the user layer. An invalid value stays. */
+  const share = Effect.fnUntraced(function* (settings: ReadonlyArray<Declared>) {
+    const [user, space] = yield* Effect.all([layerFile("user"), layerFile("space")]);
+    const own = yield* readLayer(space.file);
+    const saved = yield* Effect.filter(settings, ({ descriptor: { id }, implementation }) =>
+      Object.hasOwn(own, id)
+        ? Effect.isSuccess(implementation.normalize(own[id]))
+        : Effect.succeed(false),
+    );
+    if (saved.length === 0) return;
+    yield* withLayerLock(
+      "user",
+      Effect.gen(function* () {
+        const shared = yield* readLayer(user.file);
+        const emptied: Array<string> = [];
+        for (const { descriptor, implementation } of saved) {
+          const { id } = descriptor;
+          for (const field of descriptor.secrets) {
+            const [from, to] = yield* Effect.all([
+              secretPath(space, id, field),
+              secretPath(user, id, field),
+            ]);
+            const secret =
+              fields(own[id])[field] === STORED ? yield* secrets.read(from) : undefined;
+            yield* secret === undefined ? secrets.remove(to) : secrets.write(to, secret);
+            emptied.push(from);
+          }
+          shared[id] = implementation.mergesKeys
+            ? { ...fields(shared[id]), ...fields(own[id]) }
+            : own[id];
+          delete own[id];
+        }
+        yield* writeLayer(user.file, shared);
+        yield* writeLayer(space.file, own);
+        yield* Effect.forEach(emptied, secrets.remove, { discard: true });
+      }),
+    );
+  });
+
+  const shareIfOnly = (settings: ReadonlyArray<Declared>) =>
+    Effect.flatMap(isOnlySpace, (isOnly) => (isOnly ? share(settings) : Effect.void)).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning(`The only space keeps settings of its own for now. ${error.message}`),
+      ),
+    );
+
+  const changing = <A, E, R>(
+    id: string,
+    layer: SettingLayer,
+    change: (isOnly: boolean) => Effect.Effect<A, E, R>,
+  ) =>
     writable
-      ? writes.withPermit(withLayerLock === undefined ? change : withLayerLock(layer, change))
+      ? writes.withPermit(
+          Effect.gen(function* () {
+            const isOnly = yield* isOnlySpace;
+            if (isOnly) yield* share([yield* find(id)]);
+            return yield* withLayerLock(isOnly ? "user" : layer, change(isOnly));
+          }),
+        )
       : Effect.fail(unchangeable);
 
   const publishChange = (id: string) =>
@@ -425,10 +495,10 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
     });
 
   const setEntry = (id: string, layer: SettingLayer, key: string, value: unknown) =>
-    changing(
-      layer,
+    changing(id, layer, (isOnly) =>
       Effect.gen(function* () {
-        const state = yield* inspect(id, layer);
+        const target = isOnly && value !== undefined ? "user" : layer;
+        const state = yield* inspect(id, target);
         if (state.issue || state.secrets.length || !Predicate.isObject(state.value)) {
           return yield* new SettingInvalid({
             id,
@@ -437,15 +507,15 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
         }
         const { [key]: _removed, ...rest } = state.value;
         if (value === undefined && Object.keys(rest).length === 0)
-          return yield* resetLocked(id, layer);
-        return yield* setLocked(id, value === undefined ? rest : { ...rest, [key]: value }, layer);
+          return yield* resetLocked(id, target);
+        return yield* setLocked(id, value === undefined ? rest : { ...rest, [key]: value }, target);
       }),
     );
 
   const replace = (id: string, layer: SettingLayer, expected: unknown, value: unknown) =>
-    changing(
-      layer,
+    changing(id, layer, (isOnly) =>
       Effect.gen(function* () {
+        if (isOnly && layer === "space") return "changed" as const;
         const setting = yield* find(id);
         if (value !== undefined) {
           const read = yield* Effect.option(setting.implementation.normalize(value));
@@ -523,6 +593,7 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
           const touched = owners.has(id) || now.has(id);
           owners = now;
           if (!touched) return;
+          yield* shareIfOnly(allSettings.filter((setting) => setting.extensionId === id));
           const [current, ui] = yield* Effect.all([readSnapshot, uiSnapshot]);
           const { settings, shared } = current;
           if (lastPublished !== undefined) {
@@ -587,8 +658,15 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
       layered: Effect.map(layered, (all) => all.filter(({ state }) => mayReach(state.extensionId))),
       inspect: (id, layer) => Effect.andThen(reachable(id), inspect(id, layer)),
       set: (id, value, layer) =>
-        Effect.andThen(reachable(id), changing(layer, setLocked(id, value, layer))),
-      reset: (id, layer) => Effect.andThen(reachable(id), changing(layer, resetLocked(id, layer))),
+        Effect.andThen(
+          reachable(id),
+          changing(id, layer, (isOnly) => setLocked(id, value, isOnly ? "user" : layer)),
+        ),
+      reset: (id, layer) =>
+        Effect.andThen(
+          reachable(id),
+          changing(id, layer, () => resetLocked(id, layer)),
+        ),
       setEntry: (id, layer, key, value) =>
         Effect.andThen(reachable(id), setEntry(id, layer, key, value)),
       replace: (id, layer, expected, value) =>
@@ -649,10 +727,8 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
     writes
       .withPermit(
         Effect.gen(function* () {
-          const read =
-            withLayerLock === undefined ? readSnapshot : withLayerLock(layer, readSnapshot);
-          const settings = yield* read;
-          yield* reconcilePublished(settings);
+          yield* shareIfOnly(yield* declared);
+          yield* reconcilePublished(yield* withLayerLock(layer, readSnapshot));
         }),
       )
       .pipe(Effect.ignore);

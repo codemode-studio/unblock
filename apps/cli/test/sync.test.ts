@@ -88,6 +88,29 @@ describe("syncing a space's setup between two computers", () => {
   );
 
   it(
+    "leaves the other computer its space's values when this one is down to one space",
+    SLOW,
+    async () => {
+      const { pc, mac } = await synced();
+      const id = "threads.projectOrder";
+      const ofSpace = () =>
+        JSON.parse(
+          NodeFS.readFileSync(NodePath.join(mac.home, "spaces/default/settings.json"), "utf8"),
+        );
+      await Promise.all([pc, mac].map((each) => each.run(invoke("spaces.create", { id: "work" }))));
+      await pc.run(invoke("settings.set", { id, value: "name", layer: "space" }));
+      await until(mac, arrived(`settings/space/${id}`, "name"));
+
+      await pc.run(invoke("spaces.remove", { id: "work" }));
+      await until(mac, arrived(SORT, "name"));
+      await set(pc, "themes.selected", theme("themes.graphite"));
+      await until(mac, arrived(THEME, theme("themes.graphite")));
+      expect(ofSpace()).toEqual({ [id]: "name" });
+      expect(saved(mac)[id]).toBe("name");
+    },
+  );
+
+  it(
     "keeps edits both made while apart, through a kill, and settles and undoes them on both",
     SLOW,
     async () => {

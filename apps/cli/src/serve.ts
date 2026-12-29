@@ -23,14 +23,14 @@ import * as Stream from "effect/Stream";
 import * as RpcServer from "effect/rpc/RpcServer";
 
 import * as FileSecretStore from "./file-secret-store.ts";
-import { InvalidSpaceId, isSpaceId, SPACE_ENV } from "./home.ts";
+import { DEFAULT_SPACE, InvalidSpaceId, isSpaceId, SPACE_ENV } from "./home.ts";
 import * as Identity from "./identity.ts";
 import * as LocalSocketServer from "./local-socket-server.ts";
 import { fileLogger, type Level, toLogLevel } from "./log-file.ts";
 import * as NodeExtensionLoader from "./node-extension-loader.ts";
 import * as NodeRemoteDialer from "./node-remote-dialer.ts";
 import * as NodeRemoteListener from "./node-remote-listener.ts";
-import { resolvePaths, runDirectoryExists, socketFits } from "./paths.ts";
+import { resolvePaths, runDirectoryExists, socketFits, spacesIn } from "./paths.ts";
 import * as RecursiveWatch from "./recursive-watch.ts";
 import * as StallWatchdog from "./stall-watchdog.ts";
 import {
@@ -197,7 +197,7 @@ export { SpaceNotFound };
 
 const watchUserSettings = (fs: FileSystem.FileSystem, home: string): Stream.Stream<SettingLayer> =>
   fs.watch(home).pipe(
-    Stream.filter(({ path }) => path === "settings.json"),
+    Stream.filter(({ path }) => path === "settings.json" || path === "spaces.json"),
     Stream.map(() => "user" as const),
     Stream.catch(() => Stream.empty),
   );
@@ -361,6 +361,9 @@ export const serve = (options: {
                   )
                 : effect,
             externalChanges: watchUserSettings(fs, paths.home),
+            isOnlySpace: Effect.sync(
+              () => paths.space === DEFAULT_SPACE && spacesIn(paths.home).size === 1,
+            ),
           }),
         ),
         Layer.provide(FileSecretStore.layer),

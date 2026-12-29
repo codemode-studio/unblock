@@ -118,7 +118,7 @@ export default Extension.make({
 });
 ```
 
-Today, settings resolve across `default` → `user` → `space` layers and are served through `settings.list`, `settings.get`, `settings.set`, `settings.reset`, and the `settings.changes` stream.
+Today, settings resolve across `default` → `user` → `space` layers. While there is only one space, the last two are one: what it saves goes to `user`, and what its `space` layer held moves there. Set `mergesKeys` on a record whose keys you read from both layers. Settings are served through `settings.list`, `settings.get`, `settings.set`, `settings.reset`, and the `settings.changes` stream.
 
 A saved value stays on its computer. Add `sync: true` when a person would want the same value on their other computers, as for a color or a sort order. The value is sent and shown as it is, so such a setting must have no place for a secret. Leave it out for programs, folders, addresses, accounts, limits and permissions. The kernel refuses it on a setting with a secret or with `machine` among its `ui.scopes`.
 
