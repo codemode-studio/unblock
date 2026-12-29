@@ -9,7 +9,7 @@ fn picker_runtime() -> (Runtime<Window>, Receiver<Value>) {
     (rt, rx)
 }
 
-fn press_primary(rt: &mut Runtime<Window>, key: rune::Key) {
+pub(super) fn press_primary(rt: &mut Runtime<Window>, key: rune::Key) {
     let event = rune::KeyEvent {
         key,
         mods: rune::Mods {

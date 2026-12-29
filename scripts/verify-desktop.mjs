@@ -8,6 +8,7 @@ import { credentialHelper, privateGitServer } from "../apps/cli/test/private-git
 import { SCRATCH, gitEnvWith } from "./git-isolation.ts";
 import { verification } from "./verification.ts";
 import { checkAutomations, checkGitHubTriggers } from "./verify-automations.mjs";
+import { checkCitations } from "./verify-citations.mjs";
 import { checkPairing } from "./verify-pairing.mjs";
 import { checkSideChats } from "./verify-side-chats.mjs";
 import { checkWorkflows } from "./verify-workflows.mjs";
@@ -1176,6 +1177,7 @@ await verify(async (socket) => {
       await checkPairing({ call, run, passed, wait, gone, tap, input, capture, out });
 
       const page = { run, nextTurn, finish, passed, modelSelection, wait, tap, input, capture };
+      await checkCitations({ ...page, repo, gone, type });
       await checkSideChats({ ...page, repo, gone, type });
       await checkAutomations({ ...page, repo, project });
       await checkGitHubTriggers({ ...page, home, env, repo });

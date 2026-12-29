@@ -479,3 +479,102 @@ fn a_file_attached_to_an_unsent_side_chat_message_comes_back_after_a_restart() {
     drop(rt);
     std::fs::remove_dir_all(folder).unwrap();
 }
+
+/// Selects the thread's answer and gives where it is.
+fn select_answer(rt: &mut Runtime<Window>) -> [f32; 4] {
+    let answer = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.text.as_deref() == Some("The answer of Live."))
+        .unwrap()
+        .rect;
+    let [x, y, _, h] = answer;
+    rt.pointer_down(x + 1., y + h / 2.);
+    rt.frame(0.016);
+    rt.pointer_move(x + 300., y + h / 2.);
+    rt.frame(0.016);
+    rt.pointer_up(x + 300., y + h / 2.);
+    rt.frame(0.1);
+    answer
+}
+
+/// Fails unless what floats under `key` sits right above or below the text at `text`.
+fn beside(rt: &Runtime<Window>, key: &str, text: [f32; 4]) {
+    let [x, y, _, h] = rect(rt, key);
+    let gap = (text[1] - y - h).max(y - text[1] - text[3]);
+    assert!(
+        (x - text[0]).abs() < 4. && (0. ..12.).contains(&gap),
+        "{key} is at {x}, {y}, {gap} away"
+    );
+}
+
+#[test]
+fn a_cited_passage_waits_in_the_composer_with_its_comment_and_goes_out_above_the_message() {
+    let (mut rt, rx) = parent();
+    rt.click("composer-t");
+    rt.paste("Then ship it.");
+
+    let answer = select_answer(&mut rt);
+    beside(&rt, "passage-toolbar", answer);
+    rt.click("cite");
+    rt.frame(0.1);
+    beside(&rt, "citation-editor", answer);
+    assert_eq!(focused(&rt).as_deref(), Some("citation-comment-t"));
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.1);
+    assert!(rt.find("citation-editor").is_none());
+    assert!(rt.find("citation-0").is_none(), "Escape cites nothing");
+
+    select_answer(&mut rt);
+    rt.click("cite");
+    rt.frame(0.1);
+    rt.paste("Why this one?");
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.1);
+    assert!(rt.find("citation-editor").is_none());
+    assert!(shows(&rt, "Why this one?"));
+    assert_eq!(focused(&rt).as_deref(), Some("composer-t"));
+    assert!(
+        sent(&rx)
+            .iter()
+            .all(|frame| frame["params"]["id"] != "threads.send"),
+        "saving sends nothing"
+    );
+
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.3);
+    assert_eq!(
+        command(&sent(&rx), "threads.send")["params"]["input"]["text"],
+        "> The answer of Live.\n\nWhy this one?\n\nThen ship it."
+    );
+    assert!(rt.find("citation-0").is_none());
+}
+
+#[test]
+fn sending_from_the_citation_takes_what_the_composer_holds_along() {
+    for (typed, send) in [
+        (
+            "",
+            (|rt| rt.click("citation-send")) as fn(&mut Runtime<Window>),
+        ),
+        ("Then ship it.", |rt| {
+            super::projects::press_primary(rt, rune::Key::Enter)
+        }),
+    ] {
+        let (mut rt, rx) = parent();
+        rt.click("composer-t");
+        rt.paste(typed);
+        select_answer(&mut rt);
+        rt.click("cite");
+        rt.frame(0.1);
+        send(&mut rt);
+        rt.frame(0.1);
+        rt.frame(0.3);
+        let message = ["> The answer of Live.", typed].join("\n\n");
+        assert_eq!(
+            command(&sent(&rx), "threads.send")["params"]["input"]["text"],
+            message.trim_end()
+        );
+        assert_eq!(rt.state.text_fields["composer-t"].text, "");
+    }
+}

@@ -92,6 +92,7 @@ static ICONS: &[IconEntry] = &[
     myna_icon!("recents"),
     myna_icon!("power"),
     myna_icon!("comment"),
+    brand_icon!("quote", "../../../assets/icons/quote.svg"),
     myna_icon!("chat"),
     myna_icon!("commit"),
     myna_icon!("copy"),

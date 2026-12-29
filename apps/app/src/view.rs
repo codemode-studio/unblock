@@ -1,7 +1,7 @@
 use crate::{
     extension_views::ExtensionViews,
     icons, images,
-    markdown::{self, LightboxImage, MarkdownState},
+    markdown::{self, LightboxImage, MarkdownState, PassagePlace},
     theme::{Palette, Radius, Theme},
     views::app_view,
     web_surface,
@@ -1858,41 +1858,84 @@ fn image() -> HostNode {
 }
 
 /// Floats its child over the selected text, under it when there is no room above, and hides it while
-/// the selection is scrolled out of sight.
-fn selection_toolbar() -> HostNode {
-    const HEIGHT: f32 = 36.;
+/// the selection is scrolled out of sight. With `onDismiss` the child is a dialog about that text: it
+/// can take the focus, which clears the selection, so the text stays marked and the dialog in view.
+fn selection_toolbar(state: Rc<MarkdownState>) -> HostNode {
     const GAP: f32 = 6.;
     const HEADER: f32 = 57.;
     const COMPOSER: f32 = 120.;
-    const WIDEST: f32 = 180.;
-    HostNode::new("selectionToolbar", |args| {
+    HostNode::new("selectionToolbar", move |args| {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
             .try_into()
             .map_err(|_| "Expected one child")?;
+        let widest = args.number("width").unwrap_or(180.) as f32;
+        let tallest = args.number("height").unwrap_or(36.) as f32;
+        let cancel = args.press_later("onCancel");
+        let dialog = args.press_later("onDismiss");
+        let is_dialog = dialog.is_some();
+        let child = match dialog {
+            Some(dismiss) => child
+                .raise()
+                .modal_tx(true, move |window: &mut Window, tx: &mut rune::Tx| {
+                    dismiss.run(window, tx, vec![]);
+                })
+                .chain_on_key_preview(move |window: &mut Window, event, tx| {
+                    let Some(cancel) = cancel
+                        .as_ref()
+                        .filter(|_| event.key == rune::Key::Escape && !tx.key_repeat())
+                    else {
+                        return false;
+                    };
+                    cancel.run(window, tx, vec![]);
+                    true
+                }),
+            None => child.keeps_text_selection(),
+        };
+        let state = state.clone();
         let region = rune::RetainedRegion::new();
         Ok(el()
             .absolute(0., 0.)
             .retained(&region, move |_: &Window, cx| {
-                let lines = cx.selection_rects();
-                let (Some(first), Some(last)) = (lines.first(), lines.last()) else {
-                    return el();
-                };
-                let (width, height) = cx.window_size();
-                let over = first[1] - HEIGHT - GAP;
-                let top = if over > HEADER {
-                    over
+                let mut passage = state.passage.borrow_mut();
+                let root = cx.layout(&passage.root);
+                if is_dialog {
+                    cx.mark_texts(passage.marks.iter().cloned());
                 } else {
-                    last[1] + last[3] + GAP
-                };
-                if top < HEADER || top + HEIGHT > height - COMPOSER {
-                    return el();
+                    passage.place = match cx.selection_rects()[..] {
+                        [first, .., last] => Some(PassagePlace { first, last, root }),
+                        [only] => Some(PassagePlace {
+                            first: only,
+                            last: only,
+                            root,
+                        }),
+                        [] => None,
+                    };
                 }
-                let left = first[0].min(width - WIDEST).max(GAP);
-                let toolbar = child.clone().absolute(left, top).keeps_text_selection();
-                el().absolute(0., 0.).portal(FLOATING, toolbar)
+                let Some(place) = passage.place else {
+                    return el();
+                };
+                let moved = root
+                    .zip(place.root)
+                    .map_or(0., |(now, then)| now[1] - then[1]);
+                let above = place.first[1] + moved - GAP;
+                let below = place.last[1] + place.last[3] + moved + GAP;
+                let (width, height) = cx.window_size();
+                let left = place.first[0].min(width - widest - GAP).max(GAP);
+                let over = above - tallest;
+                let (top, frame) = if over > HEADER && above < height {
+                    (over, rune::col().justify_end())
+                } else if is_dialog {
+                    (below.min(height - tallest - GAP).max(HEADER), rune::col())
+                } else if below < HEADER || below + tallest > height - COMPOSER {
+                    return el();
+                } else {
+                    (below, rune::col())
+                };
+                let floating = frame.absolute(left, top).h(tallest).child(child.clone());
+                el().absolute(0., 0.).portal(FLOATING, floating)
             }))
     })
-    .props(|_| false)
+    .props(|p| matches!(p, "width" | "height" | "onCancel" | "onDismiss"))
 }
 
 /// A shape above the composer that springs to the size of what it shows. A lone `cap` is `line` high. Its first child is its edge,
@@ -3450,6 +3493,7 @@ struct TextField {
     keep_text: bool,
     backspace_boundary: bool,
     focus_request: Option<f64>,
+    submit_request: Option<f64>,
     focus_id: Option<String>,
     value_version: Option<f64>,
     transient: bool,
@@ -3846,6 +3890,9 @@ fn text_field(
         let request = args.number("focusRequest");
         let refocus = field.region.is_mounted() && field.focus_request != request;
         field.focus_request = request;
+        let submit_request = args.number("submitRequest");
+        let resubmit = field.region.is_mounted() && field.submit_request != submit_request;
+        field.submit_request = submit_request;
         field.focus_id = args.string("focusId").map(str::to_owned);
         let focus_id = field.focus_id.clone().unwrap_or_else(|| id.clone());
         let value_version = args.number("valueVersion");
@@ -4088,14 +4135,14 @@ fn text_field(
                         block,
                         &id,
                         md_theme,
-                        editor_fields,
+                        editor_fields.clone(),
                         language_menu.clone(),
                     )
                 } else {
                     language_menu.set(false);
                     input
                 };
-                if request.is_none() && !replace_value {
+                if request.is_none() && submit_request.is_none() && !replace_value {
                     return input;
                 }
                 let mut field = rune::col().w_full().child(input);
@@ -4117,12 +4164,24 @@ fn text_field(
                     );
                 }
                 if refocus && let Some(request) = request {
-                    let target = id.clone();
+                    let target = focus_id.clone();
                     field = field.child(
                         el().key(format!("{id}-focus-{request}"))
                             .pin(Some(0.), Some(0.), None, None)
                             .size(0., 0.)
                             .on_mount(move |_: &mut Window, tx| tx.focus(target.clone(), false)),
+                    );
+                }
+                if resubmit && let Some(request) = submit_request {
+                    let target = id.clone();
+                    let fields = editor_fields.clone();
+                    field = field.child(
+                        el().key(format!("{id}-submit-{request}"))
+                            .pin(Some(0.), Some(0.), None, None)
+                            .size(0., 0.)
+                            .on_mount(move |window: &mut Window, tx| {
+                                submit(&fields, &target, false, window, tx);
+                            }),
                     );
                 }
                 field
@@ -4152,6 +4211,7 @@ fn text_field(
                 | "onEscape"
                 | "autoFocus"
                 | "focusRequest"
+                | "submitRequest"
                 | "focusId"
                 | "selectAll"
                 | "maxLines"
@@ -4381,7 +4441,7 @@ impl View {
             .node(window_overlay())
             .node(window_drag())
             .node(image())
-            .node(selection_toolbar())
+            .node(selection_toolbar(markdown_state.clone()))
             .node(crate::canvas::node(canvases.clone()))
             .node(crate::canvas::action(canvases))
             .node(slide_width(animations.clone()))

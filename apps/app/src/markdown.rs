@@ -27,6 +27,23 @@ pub struct MarkdownState {
     blocks: RefCell<HashMap<String, BlockStarts>>,
     epochs: Cell<u64>,
     palettes: Cell<u64>,
+    pub(crate) passage: RefCell<Passage>,
+}
+
+/// The text last selected in a document that listens for it, which a field that takes the focus
+/// clears. Its marks and place let it stay in view while something is written about it.
+#[derive(Default)]
+pub(crate) struct Passage {
+    pub root: String,
+    pub marks: Vec<rune::TextMark>,
+    pub place: Option<PassagePlace>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct PassagePlace {
+    pub first: [f32; 4],
+    pub last: [f32; 4],
+    pub root: Option<[f32; 4]>,
 }
 
 struct BlockStarts {
@@ -990,14 +1007,23 @@ pub fn node(
                 )
         });
 
+        let root_key = format!("md-root-{doc_id}");
+        let selected = state.clone();
         let root = col()
-            .key(format!("md-root-{doc_id}"))
+            .key(root_key.clone())
             .w_full()
             .child(md.render_str(&style, &src));
         Ok(match on_select {
             Some(on_select) => root.on_selection_change(move |window: &mut Window, change, tx| {
                 if change.dragging() {
                     return tx.live_only();
+                }
+                if let Some(selection) = change.selection() {
+                    *selected.passage.borrow_mut() = Passage {
+                        root: root_key.clone(),
+                        marks: selection.texts().iter().map(|t| t.mark()).collect(),
+                        place: None,
+                    };
                 }
                 let text = change.selection().map(|s| s.text().to_owned());
                 let text = Data::String(text.unwrap_or_default());

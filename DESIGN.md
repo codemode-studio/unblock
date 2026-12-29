@@ -21,15 +21,15 @@ A person who works through coding agents, with several threads running at once a
 
 ## Where the truth lives
 
-| What                                | Where                                                                                                                                                         |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Token names, fallbacks and types    | `packages/contracts/src/theme.ts`                                                                                                                             |
-| The colors                          | `themes.unblock` in `extensions/themes/src/palettes.ts`, its dark side equal to the Paper file's tokens; `dark.ts` beside it fills in what a theme leaves out |
-| Components and exact measurements   | Paper, Components page                                                                                                                                        |
-| Screens                             | Paper pages Setup, Spaces, Threads, Bots, Inbox, Automations, Machines, Extensions, Settings and Project entry points                                         |
-| Icons                               | MynaUI (`@mynaui/icons` synced via `scripts/mynaui-icons.ts` into `apps/app/icons/`); brand files in `assets/brands/`; agent files in `assets/providers/`     |
-| How views, slots and themes work    | `ARCHITECTURE.md`, Views and Themes                                                                                                                           |
-| Judgment, decisions, what to refuse | this file                                                                                                                                                     |
+| What                                | Where                                                                                                                                                                                                                |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Token names, fallbacks and types    | `packages/contracts/src/theme.ts`                                                                                                                                                                                    |
+| The colors                          | `themes.unblock` in `extensions/themes/src/palettes.ts`, its dark side equal to the Paper file's tokens; `dark.ts` beside it fills in what a theme leaves out                                                        |
+| Components and exact measurements   | Paper, Components page                                                                                                                                                                                               |
+| Screens                             | Paper pages Setup, Spaces, Threads, Bots, Inbox, Automations, Machines, Extensions, Settings and Project entry points                                                                                                |
+| Icons                               | MynaUI (`@mynaui/icons` synced via `scripts/mynaui-icons.ts` into `apps/app/icons/`); brand files in `assets/brands/`; agent files in `assets/providers/`; our own glyphs, for what MynaUI lacks, in `assets/icons/` |
+| How views, slots and themes work    | `ARCHITECTURE.md`, Views and Themes                                                                                                                                                                                  |
+| Judgment, decisions, what to refuse | this file                                                                                                                                                                                                            |
 
 When two of them disagree:
 
@@ -217,7 +217,7 @@ Keep the gap when space runs out. Move actions to a second row before they clip.
 - Let a preview or player fill the pane. Keep it on the panel background and align the first toolbar target with the tabs above. Play supported media in place.
 - Panel tabs keep their width and scroll horizontally with a wheel or trackpad. Fade the clipped edges and hide the scrollbar. Keep the new tab, expand and collapse buttons fixed. Reveal the active tab and its close button on selection, rename and resize.
 - Disable Pull request and Linked items along with their shortcuts when the thread has no corresponding link. Keep the list tab open when a detail opens. Reuse an open tab for the same URL. Different repositories can have the same issue or pull request number.
-- A side chat is the thread's own conversation and composer in a tab, titled as the chat is. A tab that isn't open shows its chat's status in place of its icon. It never appears in the sidebar: its thread's details list it, newest first. “Ask in side chat” floats over a passage selected in a reply, 6px above it. “Quote in thread” puts an answer in the thread's composer as a “From side chat” row of the dock.
+- A side chat is the thread's own conversation and composer in a tab, titled as the chat is. A tab that isn't open shows its chat's status in place of its icon. It never appears in the sidebar: its thread's details list it, newest first. “Ask in side chat” floats beside “Cite” over a passage selected in a reply, 6px above it. “Quote in thread” puts an answer in the thread's composer as a “From side chat” row of the dock.
 - Issue and pull request headers keep one primary action (Start thread or View diff) beside the same trailing ellipsis menu, even at the minimum panel width. Put composer actions, tracker links and copy shortcuts in that menu.
 
 ## Sidebar
@@ -286,6 +286,7 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
   - Commands, subagents and pull request watches that outlive a run show once it ends. One alone is “Waiting” while its agent waits on it, otherwise “Running in the background”, with its time. More are “{n} running in the background”. The dashed circle means the agent waits on at least one. Stop, or “Stop all”, sits at the right of the line.
   - The card gives each task a 30px row: its icon, name and time, then Stop on hover or focus. A row opens in place to its command and the last 8 lines it printed, one at a time; a task alone is always open. The pill's line holds still while rows open, close and leave.
   - The usage limit goes away when the thread moves to another agent.
+- “Cite” turns the toolbar over a selected passage into a 320px box for an optional comment, while the passage stays highlighted. Save (Return) puts the citation in the composer as a 32px row with the quote, its comment and a remove button. Send (Ctrl or ⌘ Return) also sends the message. A click outside saves, Escape and Cancel cite nothing. The message carries each citation above its text, as a Markdown quote with the comment under it.
 - “Replying to” belongs to the message being written, so it stays docked to the composer's top edge: a 30px row on `surface-1`, 1px above it and 20px in from each side.
 - Once a machine is linked, a new thread names where it runs beside its project and workspace. The menu lists Auto, This machine and each linked machine, each with how busy it is or why it can't take the thread, asked while the draft is written so the menu opens with the answers and never changes height. Attached files keep the thread on this machine.
 - While a thread's machine is away, its conversation stays and the island says that machine isn't answering. When this machine's kernel stays away for 5 seconds, a toast says so until it answers.

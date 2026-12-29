@@ -35,6 +35,7 @@ const {
   toolbarActions,
   selectionToolbar,
   shimmer,
+  keymap,
   submitField,
   swap,
   textField,
@@ -178,13 +179,21 @@ function replyQuote(text) {
   return clipped.split("\n").slice(0, 6).join("\n");
 }
 
-function formatReplyPrefix(reply) {
-  if (!reply?.quote) return "";
-  const quote = reply.quote
+function blockquote(text) {
+  return text
     .split("\n")
     .map((line) => "> " + line)
     .join("\n");
+}
+
+function formatReplyPrefix(reply) {
+  if (!reply?.quote) return "";
+  const quote = blockquote(reply.quote);
   return reply.sideChat ? "From a side chat:\n\n" + quote : quote;
+}
+
+function formatCitation({ quote, comment }) {
+  return comment ? blockquote(quote) + "\n\n" + comment : blockquote(quote);
 }
 
 /** The question behind `/side` or `/btw`, or null for any other message. */
@@ -225,32 +234,119 @@ function selectPassage(threadId, text) {
   stateOf(threadId).passage = quote ? { preview: replyPreview(quote), quote } : null;
 }
 
-/** Offers to ask about the passage selected in a reply, over the selection. */
-function passageToolbar(state, sideChat) {
+const passageSurface = {
+  radius: radius.panel,
+  fill: "surface-floating",
+  shadow: "floating",
+};
+
+/** Offers what can be done with the passage selected in a reply, over the selection. */
+function passageToolbar(threadId, state, { sideChat, canSend }) {
+  if (state.citing) return citationEditor(threadId, state, canSend);
   if (!state.passage) return null;
-  return selectionToolbar({}, [
-    row(
+  return selectionToolbar({ width: sideChat ? 240 : 80, height: 36 }, [
+    row({ key: "passage-toolbar", pad: 4, gap: toolbarLayout.gap, ...passageSurface }, [
+      button({
+        key: "cite",
+        title: "Cite",
+        showTitle: true,
+        symbol: "quote",
+        compact: true,
+        quiet: true,
+        onPress() {
+          state.citing = { ...state.passage, comment: "" };
+          state.passage = null;
+        },
+      }),
+      sideChat
+        ? button({
+            key: "ask-in-side-chat",
+            title: "Ask in side chat",
+            showTitle: true,
+            symbol: "comment",
+            compact: true,
+            quiet: true,
+            onPress() {
+              const quote = state.passage;
+              state.passage = null;
+              sideChat({ quote });
+            },
+          })
+        : null,
+    ]),
+  ]);
+}
+
+/** Takes the comment on a passage, then puts both in the composer or sends them with it. */
+function citationEditor(threadId, state, canSend) {
+  const cancel = () => {
+    state.citing = null;
+    state.replyFocus++;
+  };
+  const save = () => {
+    state.citations.push({ ...state.citing, comment: state.citing.comment.trim() });
+    cancel();
+  };
+  const saveAndSend = () => {
+    save();
+    state.sendRequest++;
+  };
+  const submit = ({ primary }) => (primary && canSend ? saveAndSend() : save());
+  return selectionToolbar({ width: 320, height: 184, onCancel: cancel, onDismiss: save }, [
+    col(
       {
-        key: "passage-toolbar",
-        pad: 4,
-        radius: radius.panel,
-        fill: "surface-floating",
-        shadow: "floating",
+        key: "citation-editor",
+        role: "dialog",
+        label: "Cite",
+        w: 320,
+        pad: 12,
+        gap: 12,
+        ...passageSurface,
       },
       [
-        button({
-          key: "ask-in-side-chat",
-          title: "Ask in side chat",
-          showTitle: true,
-          symbol: "comment",
-          compact: true,
-          quiet: true,
-          onPress() {
-            const quote = state.passage;
-            state.passage = null;
-            sideChat({ quote });
-          },
-        }),
+        box({ w: "full", minH: 44 }, [
+          textField({
+            id: "citation-comment-" + threadId,
+            placeholder: "Add an optional comment",
+            maxLines: 5,
+            autoFocus: true,
+            transient: true,
+            initial: state.citing.comment,
+            quiet: true,
+            keepText: true,
+            onChange: ({ text }) => {
+              if (state.citing) state.citing.comment = text;
+            },
+            onSubmit: submit,
+            onSubmitBlank: submit,
+          }),
+        ]),
+        dialogActions([
+          button({
+            key: "citation-cancel",
+            title: "Cancel",
+            compact: true,
+            quiet: true,
+            onPress: cancel,
+          }),
+          button({
+            key: "citation-save",
+            title: "Save",
+            compact: true,
+            primary: true,
+            keys: keymap.text({ key: "enter" }),
+            onPress: save,
+          }),
+          canSend
+            ? button({
+                key: "citation-send",
+                title: "Send",
+                compact: true,
+                keys: keymap.text({ key: "enter", modKey: true }),
+                onPress: saveAndSend,
+              })
+            : null,
+        ]),
       ],
     ),
   ]);
@@ -286,6 +382,9 @@ function stateOf(threadId) {
   if (!state) {
     state = {
       comments: [],
+      citations: [],
+      citing: null,
+      sendRequest: 0,
       mentions: [],
       mentionOpen: false,
       mentionQuery: "",
@@ -1762,6 +1861,7 @@ function drawBlock(block, links, onToggle) {
       column,
       null,
       onToggle,
+      (picked) => selectPassage(links.threadId, picked.text),
     ),
   ]);
 }
@@ -2867,6 +2967,7 @@ function drawRow(entry, first, last, threadId, links) {
                         452,
                         null,
                         bumpRow,
+                        (picked) => selectPassage(threadId, picked.text),
                       ),
                     ],
                   ),
@@ -2896,7 +2997,7 @@ function drawRow(entry, first, last, threadId, links) {
               column,
               null,
               bumpRow,
-              links.sideChat ? (picked) => selectPassage(threadId, picked.text) : undefined,
+              (picked) => selectPassage(threadId, picked.text),
             ),
             assistantFooter,
           ],
@@ -3855,44 +3956,69 @@ function draft(view, input, providers, actions) {
     : root;
 }
 
-function commentChips(threadId) {
-  const { comments } = stateOf(threadId);
-  if (!comments.length) return null;
-  return col(
-    { key: "review-comments", w: "full", maxH: 108, scrollY: true, gap: 4 },
-    comments.map(({ path, number, text: note, title, symbol }, index) =>
-      row(
-        {
-          key: "review-comment-" + index,
-          w: "full",
-          h: 32,
-          shrink: false,
-          align: "center",
-          px: 6,
-          gap: 8,
-          radius: radius.lg,
-          fill: "surface-hover",
-          shadow: "button",
-        },
-        [
-          icon(symbol || "comment", symbol === "failed" ? "status-danger" : "text-weak", 14),
-          label(title || path.split("/").pop() + ":" + number, "reference", {
-            color: "text-strong",
-            maxW: 152,
-            truncate: true,
-          }),
-          label(firstLine(note), "control", { grow: 1, minW: 0, truncate: true }),
-          iconButton({
-            key: "remove-comment-" + index,
-            title: title ? "Remove from composer" : "Remove comment",
-            symbol: "close",
-            size: 20,
-            onPress: () => comments.splice(index, 1),
-          }),
-        ],
-      ),
-    ),
+function noteChip({ key, symbol, color = "text-weak", title, style, maxW, note, remove }) {
+  return row(
+    {
+      key,
+      w: "full",
+      h: 32,
+      shrink: false,
+      align: "center",
+      px: 6,
+      gap: 8,
+      radius: radius.lg,
+      fill: "surface-hover",
+      shadow: "button",
+    },
+    [
+      icon(symbol, color, 14),
+      label(title, style, {
+        color: "text-strong",
+        truncate: true,
+        ...(note ? { maxW } : { grow: 1, minW: 0 }),
+      }),
+      note ? label(firstLine(note), "control", { grow: 1, minW: 0, truncate: true }) : null,
+      iconButton({ symbol: "close", size: 20, ...remove }),
+    ],
   );
+}
+
+function commentChips(threadId) {
+  const { comments, citations } = stateOf(threadId);
+  if (!comments.length && !citations.length) return null;
+  return col({ key: "review-comments", w: "full", maxH: 108, scrollY: true, gap: 4 }, [
+    ...citations.map(({ preview, comment }, index) =>
+      noteChip({
+        key: "citation-" + index,
+        symbol: "quote",
+        title: preview,
+        style: "control",
+        maxW: 280,
+        note: comment,
+        remove: {
+          key: "remove-citation-" + index,
+          title: "Remove citation",
+          onPress: () => citations.splice(index, 1),
+        },
+      }),
+    ),
+    ...comments.map(({ path, number, text: note, title, symbol }, index) =>
+      noteChip({
+        key: "review-comment-" + index,
+        symbol: symbol || "comment",
+        color: symbol === "failed" ? "status-danger" : "text-weak",
+        title: title || path.split("/").pop() + ":" + number,
+        style: "reference",
+        maxW: 152,
+        note,
+        remove: {
+          key: "remove-comment-" + index,
+          title: title ? "Remove from composer" : "Remove comment",
+          onPress: () => comments.splice(index, 1),
+        },
+      }),
+    ),
+  ]);
 }
 
 const thumbnail = 64;
@@ -4472,6 +4598,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
     color: actions?.uploading ? "icon-weaker" : "text-weak",
   });
   const hasFiles = !!actions?.attachments.length;
+  const notes = state.comments.length + state.citations.length;
   const recovery = actions?.recovery;
   const canSubmit =
     !actions ||
@@ -4517,7 +4644,8 @@ function composer(thread, request, providers, actions, draftControls, failure, i
         )
       : [];
     if (actions && attachedNotes.length) state.comments.length = 0;
-    const body = [message, ...attachedNotes].filter(Boolean).join("\n\n");
+    const cited = state.citations.splice(0).map(formatCitation);
+    const body = [...cited, message, ...attachedNotes].filter(Boolean).join("\n\n");
     const outgoing = quoted ? (body.trim() ? quoted + "\n\n" + body : quoted) : body;
     if (bot) {
       state.mentions = [];
@@ -4528,7 +4656,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
     if (asked) actions.sideChat({ text: outgoing });
     else if (draftControls) draftControls.submit(outgoing, picked.selection());
     else if (actions)
-      actions.send(outgoing, primary, mentions, reply && { target: reply, text: message });
+      actions.send(outgoing, primary, mentions, reply && { target: reply, text: body });
     else send(thread, outgoing, picked.selection());
   };
 
@@ -4639,7 +4767,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
     threadId,
     {
       key: "composer-body",
-      size: [state.mentions.length, state.comments.length, actions?.attachments.length],
+      size: [state.mentions.length, notes, actions?.attachments.length],
       maxW: bot ? botColumn : column,
     },
     [
@@ -4660,6 +4788,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
         focusId: bot ? composerId : actions?.draftId ? "composer-new" : undefined,
         markdown: true,
         ...(state.replyFocus ? { focusRequest: state.replyFocus } : {}),
+        ...(state.sendRequest ? { submitRequest: state.sendRequest } : {}),
         ...(bot
           ? {
               ...(state.composerVersion > 0
@@ -4721,7 +4850,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
         onPasteFiles: !bot ? actions?.pick : undefined,
         onSubmit: canSubmit ? submit : undefined,
         onSubmitBlank:
-          canSubmit && (hasFiles || state.comments.length > 0)
+          canSubmit && (hasFiles || notes > 0)
             ? ({ primary }) => submit({ text: "", primary })
             : undefined,
       }),
@@ -4734,12 +4863,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
         bot ? null : picked.access,
         box({ grow: 1 }),
         picked.model,
-        composerAction(
-          field,
-          bot ? null : actions,
-          canSubmit,
-          hasFiles || state.comments.length > 0,
-        ),
+        composerAction(field, bot ? null : actions, canSubmit, hasFiles || notes > 0),
       ]),
       picked.overlay,
       picked.floating,
@@ -5019,7 +5143,6 @@ module.exports = {
                   bot: actions?.bot,
                   match,
                   hit,
-                  sideChat: !!actions?.sideChat,
                   addToChat: actions?.addToChat,
                   fork: actions?.fork,
                   forking: actions?.forking,
@@ -5057,7 +5180,12 @@ module.exports = {
     const root = col({ key: "thread-" + threadId, w: "full", grow: 1, minH: 0 }, [
       body,
       dropOver ? fileDropOverlay() : null,
-      actions?.sideChat ? passageToolbar(state, actions.sideChat) : null,
+      thread.move?.state === "departed"
+        ? null
+        : passageToolbar(threadId, state, {
+            sideChat: actions?.sideChat,
+            canSend: !activeRequest,
+          }),
       find
         ? anchored({ anchor: "options-anchor", side: "bottom", align: "start", gap: 6 }, [
             findBar("thread", find, null, find.dismiss),

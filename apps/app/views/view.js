@@ -556,6 +556,7 @@ function button({
   tooltip: tip,
   tooltipSide,
   tooltipKeys,
+  keys,
   onPress,
 }) {
   const ghost = quiet || danger;
@@ -599,6 +600,7 @@ function button({
         ? label(title, "control", { weight: quiet ? 400 : 500, color: ink })
         : null,
       trailingSymbol ? icon(trailingSymbol, ink, 12) : null,
+      keys ? label(keys, "hint", { color: emphasized ? ink : "text-weaker" }) : null,
     ],
   );
   const tipText = tip === false ? null : (tip ?? title);
