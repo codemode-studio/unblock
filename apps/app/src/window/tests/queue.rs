@@ -96,6 +96,31 @@ fn queued_messages_wait_in_order_at_the_end_of_the_conversation() {
 }
 
 #[test]
+fn a_queued_image_shows_before_its_message_runs() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let mut thread = running_thread(1);
+    thread["projection"]["messages"][1]["attachments"] = json!([{"type": "image", "id": "shot",
+        "name": "screen.png", "mimeType": "image/png", "sizeBytes": 12}]);
+    deliver(&mut rt, &stream, thread);
+    rt.frame(0.3);
+    assert!(rt.find("user-att-file-queued-m2-0").is_some());
+    let list = rx
+        .try_iter()
+        .find(|call| call["params"]["id"] == "threads.media")
+        .expect("queued files are located");
+    reply(
+        &mut rt,
+        &list,
+        json!({"hasMore": false, "media": [], "queued": [{"name": "screen.png", "kind": "image",
+            "path": "/files/shot.png", "attachmentId": "shot", "sizeBytes": 12, "modifiedAt": 1}]}),
+    );
+    rt.frame(0.3);
+    assert!(rt.find("user-att-img-queued-m2-0").is_some());
+    assert!(rt.find("user-att-file-queued-m2-0").is_none());
+}
+
+#[test]
 fn a_message_sent_to_the_queue_holds_its_place_until_it_runs() {
     let (mut rt, rx, stream) = open_thread(0);
     rt.click("composer-t");

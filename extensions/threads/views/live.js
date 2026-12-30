@@ -1247,7 +1247,7 @@ function listedMedia({ result, error }) {
     media.entries = result.media;
     media.hasMore = result.hasMore;
     media.files = new Map(
-      result.media
+      [...result.media, ...(result.queued ?? [])]
         .filter((entry) => entry.attachmentId && entry.sizeBytes != null)
         .map((entry) => [entry.attachmentId, { ...galleryView.sourceOf(entry), entry }]),
     );
@@ -1258,9 +1258,11 @@ function listedMedia({ result, error }) {
 
 function locateAttachments() {
   const attached = new Set();
+  const note = (files) => files?.forEach(({ id }) => attached.add(id));
   for (const list of [items, older?.items])
-    for (const item of list?.values() ?? [])
-      for (const file of item.attachments ?? []) attached.add(file.id);
+    for (const item of list?.values() ?? []) note(item.attachments);
+  for (const { status, userMessageId } of runs.values())
+    if (status === "queued") note(messages.get(userMessageId)?.attachments);
   if (attached.values().every((id) => media?.asked?.has(id))) return;
   listMedia();
   media.asked = attached;

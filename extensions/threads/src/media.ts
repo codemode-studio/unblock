@@ -29,6 +29,7 @@ import * as VcsProcess from "@unblock/orchestration/vcs/VcsProcess";
 import { Command } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { type Drive, linkedPerson, refuse, threadOf } from "./commands.ts";
@@ -53,6 +54,10 @@ const Entry = Schema.Struct({
 });
 type Entry = typeof Entry.Type;
 
+const Queued = Entry.mapFields(
+  Struct.pick(["name", "kind", "path", "attachmentId", "sizeBytes", "modifiedAt"]),
+);
+
 const List = Command.make("threads.media", {
   title: "List a thread's media and files",
   description: `The images, videos, pages and documents attached to a thread or shown in it by its agent, newest first, each once with the path it was shown from; at most limit (default ${DEFAULT_LIMIT}, max ${MAX_LIMIT}). A deleted file stays listed with sizeBytes null. Files Git tracks are left out unless they were attached or linked as media.`,
@@ -63,7 +68,13 @@ const List = Command.make("threads.media", {
     threadId: Schema.optional(ThreadId.annotate({ description: "Omit for your own thread." })),
     limit: Schema.optional(PositiveInt.check(Schema.isLessThanOrEqualTo(MAX_LIMIT))),
   }),
-  output: Schema.Struct({ media: Schema.Array(Entry), hasMore: Schema.Boolean }),
+  output: Schema.Struct({
+    media: Schema.Array(Entry),
+    hasMore: Schema.Boolean,
+    queued: Schema.optionalKey(Schema.Array(Queued)).annotate({
+      description: "What is attached to messages still waiting for their turn.",
+    }),
+  }),
 });
 
 const DOCUMENT =
@@ -139,7 +150,20 @@ const rowsOf = Effect.fnUntraced(function* (threadId: ThreadId) {
   `;
 });
 
-const attachmentsOf = Schema.decodeUnknownEffect(
+/** The attachments of the messages in the thread's queue, which have no item until they run. */
+const queuedOf = Effect.fnUntraced(function* (threadId: ThreadId) {
+  const sql = yield* SqlClient.SqlClient;
+  return yield* sql<{ readonly attachments: string | null }>`
+    SELECT json_extract(message.payload_json, '$.attachments') AS attachments
+    FROM orchestration_v2_projection_runs AS run
+    JOIN orchestration_v2_projection_messages AS message
+      ON message.message_id = json_extract(run.payload_json, '$.userMessageId')
+    WHERE run.thread_id = ${threadId} AND run.status = 'queued'
+    ORDER BY run.ordinal
+  `;
+});
+
+const decodeAttachments = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Array(ChatAttachment)),
 );
 
@@ -175,21 +199,25 @@ const viewedPath = (viewed: string, folder: string) => {
   }
 };
 
+const attachedIn = Effect.fnUntraced(function* (attachments: string | null, folder: string) {
+  const files =
+    attachments === null
+      ? []
+      : yield* decodeAttachments(attachments).pipe(Effect.orElseSucceed(() => []));
+  return files.flatMap((attachment): ReadonlyArray<Shown> => {
+    const path = resolveAttachmentPath({ attachmentsDir: folder, attachment });
+    const kind = attachment.type === "image" ? "image" : (kindOf(attachment.name) ?? "file");
+    return path === null
+      ? []
+      : [{ path, name: attachment.name, kind, attachmentId: attachment.id, how: "attached" }];
+  });
+});
+
 const shownBy = Effect.fnUntraced(function* (row: Row, folder: string, attachmentsDir: string) {
   if (row.viewed !== null) return named(viewedPath(row.viewed, folder), "viewed");
-  const attachments =
-    row.attachments === null
-      ? []
-      : yield* attachmentsOf(row.attachments).pipe(Effect.orElseSucceed(() => []));
   const text = row.text ?? "";
   return [
-    ...attachments.flatMap((attachment): ReadonlyArray<Shown> => {
-      const path = resolveAttachmentPath({ attachmentsDir, attachment });
-      const kind = attachment.type === "image" ? "image" : (kindOf(attachment.name) ?? "file");
-      return path === null
-        ? []
-        : [{ path, name: attachment.name, kind, attachmentId: attachment.id, how: "attached" }];
-    }),
+    ...(yield* attachedIn(row.attachments, attachmentsDir)),
     ...extractMarkdownLinkHrefs(text).flatMap((href) => named(pathIn(href, folder), "linked")),
     ...extractInlineCodeSpans(text).flatMap((code) => named(pathIn(code, folder), "mentioned")),
     ...absoluteFilePathMatches(text, false).flatMap(({ path }) =>
@@ -216,6 +244,11 @@ const statIn = (path: string, reached: "any" | ReadonlyArray<string>) =>
       return null;
     }
   });
+
+const sizeOf = (stat: NodeFS.Stats | null) =>
+  stat?.isFile() === true
+    ? { sizeBytes: stat.size, modifiedAt: Math.trunc(stat.mtimeMs) }
+    : { sizeBytes: null, modifiedAt: null };
 
 export const register = Effect.fnUntraced(function* (
   { failure }: Drive,
@@ -258,6 +291,10 @@ export const register = Effect.fnUntraced(function* (
         return yield* refuse(`There is no thread ${threadId}.`);
       }
       const folder = yield* workspaces.agentFolder(shell).pipe(Effect.mapError(failure));
+      const waiting = yield* queuedOf(threadId).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+        Effect.mapError(failure),
+      );
       const rows = yield* rowsOf(threadId).pipe(
         Effect.provideService(SqlClient.SqlClient, sql),
         Effect.mapError(failure),
@@ -306,16 +343,28 @@ export const register = Effect.fnUntraced(function* (
                 : [
                     {
                       ...shown,
-                      sizeBytes: there ? stat.size : null,
-                      modifiedAt: there ? Math.trunc(stat.mtimeMs) : null,
+                      ...sizeOf(stat),
                     },
                   ];
             },
           ),
         { concurrency: 16 },
       ).pipe(Effect.map((entries) => entries.flat()));
+      const attached = yield* Effect.forEach(waiting, ({ attachments }) =>
+        attachedIn(attachments, attachmentsDir),
+      );
+      const queued = yield* Effect.forEach(
+        attached.flat(),
+        ({ how: _, ...file }) =>
+          Effect.map(statIn(file.path, "any"), (stat) => ({ ...file, ...sizeOf(stat) })),
+        { concurrency: 16 },
+      );
       const limit = input.limit ?? DEFAULT_LIMIT;
-      return { media: media.slice(0, limit), hasMore: media.length > limit };
+      return {
+        media: media.slice(0, limit),
+        hasMore: media.length > limit,
+        ...(queued.length > 0 ? { queued } : {}),
+      };
     }),
   );
 });

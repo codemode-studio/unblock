@@ -34,6 +34,7 @@ interface Media {
     readonly modifiedAt: number | null;
   }>;
   readonly hasMore: boolean;
+  readonly queued?: ReadonlyArray<object>;
 }
 
 const attach = (name: string, bytes: Buffer) =>
@@ -304,6 +305,34 @@ it(
     });
   },
 );
+
+it("lists what a queued message carries apart, until it runs", SLOW, async () => {
+  const folder = repository(NodePath.join(kernel.home, "queued"));
+  const listed = await kernel.run(
+    Effect.gen(function* () {
+      const { threadId } = yield* create(folder, "folder");
+      yield* invoke("threads.send", { threadId, text: "Start" });
+      const first = yield* invoke<{ turn: number }>("scripted.next-turn", { threadId });
+      const attachmentId = yield* attach("screen.png", Buffer.from("png"));
+      yield* invoke("threads.send", {
+        threadId,
+        text: "Match this",
+        mode: "queue",
+        attachments: [attachmentId],
+      });
+      const before = yield* invoke<Media>("threads.media", { threadId });
+      yield* invoke("scripted.complete", { turn: first.turn });
+      const next = yield* invoke<{ turn: number }>("scripted.next-turn", { threadId });
+      const after = yield* invoke<Media>("threads.media", { threadId });
+      yield* invoke("scripted.complete", { turn: next.turn });
+      return { before, after };
+    }),
+  );
+  expect(listed.before.media).toEqual([]);
+  expect(listed.before.queued).toMatchObject([{ name: "screen.png", kind: "image", sizeBytes: 3 }]);
+  expect(names(listed.after)).toEqual(["screen.png"]);
+  expect(listed.after.queued).toBeUndefined();
+});
 
 interface Place {
   readonly path: string;
