@@ -781,14 +781,14 @@ impl Motion {
         }
         let screen = ((self.height.get() / estimate) as usize).max(1);
         let previous = self.lists.borrow_mut().remove(&id);
-        let offset = previous
-            .as_ref()
-            .map(|s| s.offset.clone())
-            .unwrap_or_default();
-        let at_bottom = previous
-            .as_ref()
-            .map(|s| s.at_bottom.clone())
-            .unwrap_or_else(|| Rc::new(Cell::new(true)));
+        let saved = self.offsets.borrow_mut().remove(&id);
+        let (offset, at_bottom) = match &previous {
+            Some(s) => (s.offset.clone(), s.at_bottom.clone()),
+            None => (
+                Rc::new(Cell::new(saved.unwrap_or_default())),
+                Rc::new(Cell::new(saved.is_none())),
+            ),
+        };
         let (heights, known) = match &previous {
             Some(s) => (s.heights.clone(), s.known.clone()),
             None => {
@@ -1052,17 +1052,16 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
                         redraw.invalidate();
                     }
                 });
-            if let Some(saved) = motion.offsets.borrow_mut().remove(id).filter(|y| *y > 0.) {
-                let away = motion.scroll_away(id);
-                let restore = Cell::new(true);
-                viewport = viewport.on_layout_tx(move |_: &mut Window, _, tx| {
-                    if restore.replace(false) {
-                        away.set(1.0);
-                        tx.scroll_to_instant(key.clone(), 0., saved);
-                    }
-                    tx.live_only();
-                });
-            }
+            let away = motion.scroll_away(id);
+            let offset = state.offset.clone();
+            let at_bottom = state.at_bottom.clone();
+            viewport = viewport.on_mount(move |_: &mut Window, tx| {
+                if !at_bottom.get() && offset.get() > 0. {
+                    away.set(1.0);
+                    tx.scroll_to_instant(key.clone(), 0., offset.get());
+                }
+                tx.live_only();
+            });
             let mounted = Arc::new(());
             state.mounted = Arc::downgrade(&mounted);
             list = list.data(mounted);

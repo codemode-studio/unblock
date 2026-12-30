@@ -5816,10 +5816,11 @@ mod tests {
         rt.wheel(800., 400., 720.);
         settle(&mut rt);
         assert!(!at_end(&rt));
-        let position = element(&rt, "transcript-t-viewport").scrolled[1];
+        let position = element(&rt, "transcript-t").scrolled[1];
+        assert!(position > 0.);
         update(&mut rt, 41);
         settle(&mut rt);
-        assert!((element(&rt, "transcript-t-viewport").scrolled[1] - position).abs() < 2.);
+        assert!((element(&rt, "transcript-t").scrolled[1] - position).abs() < 2.);
         rt.click("composer-t");
         rt.paste("new message");
         press(&mut rt, rune::Key::Enter);

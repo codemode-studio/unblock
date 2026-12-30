@@ -3915,12 +3915,13 @@ fn switching_away_from_a_following_thread_and_returning_stays_at_the_bottom() {
     rt.wheel(800., 400., 900.);
     rt.frame(0.05);
     rt.frame(0.5);
-    let scrolled_y = element(&rt, "transcript-t-viewport").scrolled[1];
+    let scrolled_y = element(&rt, "transcript-t").scrolled[1];
+    assert!(scrolled_y > 0.);
     assert!(rt.find("scroll-to-end").is_some());
-    rt.click("t2");
+    motion_audit::tap(&mut rt, "t2");
     rt.frame(0.1);
     rt.frame(0.1);
-    rt.click("t");
+    motion_audit::tap(&mut rt, "t");
     rt.frame(0.1);
     let stream1_third = rx
         .try_iter()
@@ -3935,7 +3936,7 @@ fn switching_away_from_a_following_thread_and_returning_stays_at_the_bottom() {
         json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":make_items(30)}}),
     );
     rt.frame(0.3);
-    let restored_y = element(&rt, "transcript-t-viewport").scrolled[1];
+    let restored_y = element(&rt, "transcript-t").scrolled[1];
     assert!(
         (restored_y - scrolled_y).abs() < 4.,
         "returning to a scrolled-up thread must preserve its offset (was {scrolled_y}, got {restored_y})"

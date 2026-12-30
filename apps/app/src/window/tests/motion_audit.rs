@@ -7,7 +7,8 @@ fn rect_of(rt: &Runtime<Window>, key: &str) -> Option<[f32; 4]> {
         .map(|e| e.rect)
 }
 
-fn tap(rt: &mut Runtime<Window>, key: &str) {
+/// Presses without `Runtime::click`, which first moves a list that follows its end back there.
+pub(super) fn tap(rt: &mut Runtime<Window>, key: &str) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("tap missing {key}"));
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
