@@ -208,6 +208,43 @@ describe("signing in to an MCP server", () => {
     expect(forum.seen.filter(({ at }) => at === "token")).toEqual([]);
   });
 
+  it("signs in as an app a person registered, keeping its secret", SLOW, async () => {
+    const files = await fake();
+    Object.assign(files.options, { service: { registration_endpoint: undefined } });
+    const clientSecret = files.register("unblock-app");
+    const said = await kernel.run(
+      Effect.gen(function* () {
+        yield* add("files", files.url);
+        const unregistered = yield* why(page("files"));
+        yield* add("files", files.url, {
+          clientId: "unblock-app",
+          clientSecret: { secret: clientSecret },
+        });
+        const signedIn = yield* signIn("files");
+        yield* add("files", files.url, {
+          clientId: "unblock-app",
+          clientSecret: { secret: "stored" },
+          readOnlyTools: ["search"],
+        });
+        const kept = yield* listTools("files");
+        const all = yield* invoke<All>("mcp-servers.list", {});
+        return { unregistered, signedIn, kept, all };
+      }),
+    );
+
+    expect(said.unregistered).toContain("give its client ID in Settings under Tools & MCP");
+    expect(said.signedIn).toMatchObject({
+      auth: "signed-in",
+      client: { id: "unblock-app", issuer: files.issuer, secret: "stored" },
+    });
+    expect(said.kept).toMatchObject({ toolCount: 2 });
+    expect(JSON.stringify(said)).not.toContain(clientSecret);
+    expect(holding([clientSecret]).filter((file) => !file.startsWith(secretsFolder()))).toEqual([]);
+
+    await kernel.run(invoke("mcp-servers.remove", { name: "files" }));
+    expect(holding([clientSecret])).toEqual([]);
+  });
+
   it("starts at no service it can't trust, and for nobody but a person here", SLOW, async () => {
     const tasks = await fake();
     const told = (service: object, resource: object = {}) =>

@@ -1,10 +1,23 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 
 import * as FakeOAuth from "../apps/cli/test/fake-mcp-oauth.ts";
 
 const PROGRAM = join(import.meta.dirname, "../apps/cli/test/fixtures/fake-mcp/server.mjs");
+
+/** What an agent of the person's has in its own file. */
+const CLAUDE = {
+  mcpServers: {
+    linear: { type: "http", url: "https://mcp.linear.app/mcp" },
+    recorder: {
+      command: "no-such-recorder",
+      args: ["--stdio"],
+      env: { RECORDER_TOKEN: "hidden-recorder-token" },
+    },
+    events: { type: "sse", url: "https://events.example.com/sse" },
+  },
+};
 
 const browserIn = (home) => join(home, "../mcp-browser");
 
@@ -24,6 +37,11 @@ export async function checkMcpServers(tools) {
   const notes = await FakeOAuth.start();
   const state = join(home, "../mcp-files");
   mkdirSync(state, { recursive: true });
+  const folder = join(home, "../claude");
+  mkdirSync(folder, { recursive: true });
+  const claude = join(folder, ".claude.json");
+  assert.ok(!existsSync(claude), "the journey's own home has no agent's file yet");
+  writeFileSync(claude, JSON.stringify(CLAUDE));
   const elsewhere = {
     sentry: "https://mcp.sentry.dev/mcp",
     cloudflare: "https://docs.mcp.cloudflare.com/mcp",
@@ -89,8 +107,68 @@ export async function checkMcpServers(tools) {
     await run("mcp-servers.remove", { name: "github" });
     await gone("mcp-server-github");
     passed("The row's switch and menu change the server, and the page follows the CLI");
+
+    const fill = async (key, text) => {
+      await tap(key);
+      await input({ type: "type", text, every: 0 });
+    };
+    await tap("mcp-server-add");
+    await wait({ key: "mcp-server-form" });
+    await tap("mcp-form-save");
+    await wait({ key: "mcp-form-name-error" });
+    await fill("mcp-form-name", "tracker");
+    await fill("mcp-form-command", process.execPath);
+    for (const [index, argument] of [PROGRAM, state].entries()) {
+      await tap("mcp-form-add-argument");
+      await fill("mcp-form-arg-" + (index + 1), argument);
+    }
+    await tap("mcp-form-add-variable");
+    await fill("mcp-form-name-3", "TRACKER_TOKEN");
+    await fill("mcp-form-secret-value-3", "hidden-tracker-token");
+    await capture("mcp-servers-add-command");
+    await tap("mcp-form-kind-url");
+    await tap("mcp-form-add-header");
+    await tap("mcp-form-registration-manual");
+    await fill("mcp-form-client-id", "unblock-desktop");
+    await capture("mcp-servers-add-url");
+    await tap("mcp-form-kind-command");
+    await tap("mcp-form-save");
+    await gone("mcp-server-form");
+    await wait({ key: "mcp-server-tools-tracker" });
+    passed("A server added in the form starts and lists its tools");
+
+    await tap("mcp-server-options-tracker");
+    await tap("mcp-server-edit");
+    await wait({ key: "mcp-form-save" });
+    await capture("mcp-servers-edit");
+    await tap("mcp-form-add-variable");
+    await fill("mcp-form-name-8", "TRACKER_MODE");
+    await tap("mcp-form-secret-8");
+    await fill("mcp-form-value-8", "fast");
+    await tap("mcp-form-save");
+    await gone("mcp-server-form");
+    const kept = (await run("mcp-servers.list", {})).servers.find(({ name }) => name === "tracker");
+    assert.deepEqual(kept.env, {
+      TRACKER_TOKEN: { secret: "stored" },
+      TRACKER_MODE: { value: "fast" },
+    });
+    assert.equal(kept.needs, undefined);
+    passed("An edit keeps the secret nobody typed again");
+
+    await wait({ key: "mcp-found-0-import" });
+    await capture("mcp-servers-found");
+    await tap("mcp-found-1-import");
+    await wait({ key: "mcp-found-1-imported" });
+    await capture("mcp-servers-imported");
+    const recorder = (await run("mcp-servers.list", {})).servers.find(
+      ({ name }) => name === "recorder",
+    );
+    assert.deepEqual(recorder.env, { RECORDER_TOKEN: { secret: "stored" } });
+    assert.deepEqual(JSON.parse(readFileSync(claude, "utf8")), CLAUDE);
+    passed("A server from Claude Code's own file is imported with its token as a secret");
     await input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
   } finally {
     notes.stop();
+    rmSync(claude, { force: true });
   }
 }

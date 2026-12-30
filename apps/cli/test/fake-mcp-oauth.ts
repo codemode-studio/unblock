@@ -46,6 +46,8 @@ const json = (
   response.end(JSON.stringify(body));
 };
 
+const ANY_PORT = "http://127.0.0.1/callback";
+
 const token = (kind: string) => `${kind}-${NodeCrypto.randomBytes(12).toString("hex")}`;
 
 /** An MCP server that takes only its own tokens, and the service that gives them out. */
@@ -112,7 +114,10 @@ export const start = async () => {
       const fields = Object.fromEntries(url.searchParams);
       seen.push({ at: "authorize", fields });
       const client = clients.get(fields.client_id ?? "");
-      if (client?.redirect !== fields.redirect_uri) return json(response, 400, {});
+      const redirect = new URL(fields.redirect_uri ?? "");
+      // A program's redirect comes back at any port, whatever the one it registered.
+      if (client?.redirect === ANY_PORT) redirect.port = "";
+      if (client?.redirect !== redirect.href) return json(response, 400, {});
       const code = token("code");
       issued.push(code);
       codes.set(code, fields);
@@ -211,6 +216,13 @@ export const start = async () => {
     options,
     seen,
     issued,
+    /** An app a person registered here by hand. */
+    register: (id: string) => {
+      const secret = token("client-secret");
+      issued.push(secret);
+      clients.set(id, { redirect: ANY_PORT, secret });
+      return secret;
+    },
     /** Ends the tokens given out, as when they expire early. */
     expire: () => valid.clear(),
     stop: () => {

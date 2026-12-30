@@ -1521,7 +1521,7 @@ describe("mcp servers", () => {
         unauthorized: {
           isError: true,
           text: expect.stringContaining(
-            "flaky-remote refused the headers it was sent (401). A person can send new ones with mcp-servers.set",
+            "flaky-remote refused the headers it was sent (401). A person can give new ones in Settings under Tools & MCP",
           ),
         },
         again: { isError: false, text: JSON.stringify({ isError: false, text: "still here" }) },

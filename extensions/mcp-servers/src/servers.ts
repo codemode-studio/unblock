@@ -68,6 +68,8 @@ const headerValueProblem = (name: string, value: string) =>
     ? undefined
     : `${name}'s value holds a character a header cannot carry`;
 
+export const isSendable = (header: string) => !UNSENDABLE_HEADERS.has(header.toLowerCase());
+
 const UNSENDABLE_HEADERS = new Set([
   "accept",
   "content-type",
@@ -102,6 +104,8 @@ const Headers = Schema.Record(Schema.String, HeaderInput).check(
 /** A client ID a person got by registering Unblock where an HTTP server signs in. It is no secret. */
 const ClientId = Schema.String.check(Schema.isPattern(/^[\x21-\x7e]{1,2048}$/));
 
+const ClientSecret = Schema.String.check(Schema.isPattern(/^[\x20-\x7e]{1,2048}$/));
+
 /** The tools a thread below the auto access mode may run, as the person chose them. */
 const ReadOnlyTools = Schema.Array(Schema.String.check(Schema.isMaxLength(128))).check(
   Schema.isMaxLength(500),
@@ -115,6 +119,7 @@ export const ServerInput = Schema.Struct({
   url: Schema.optional(Schema.Union([Url, Schema.Struct({ secret: Url })])),
   headers: Schema.optional(Headers),
   clientId: Schema.optional(ClientId),
+  clientSecret: Schema.optional(Schema.Struct({ secret: ClientSecret })),
   readOnlyTools: Schema.optional(ReadOnlyTools),
   /** Offered to every thread unless a project or thread says otherwise. */
   enabled: Schema.optional(Schema.Boolean),
@@ -140,7 +145,13 @@ export const Server = Schema.Struct({
   ),
   headers: Schema.optional(Schema.Record(Schema.String, StoredHeader)),
   /** The client it signs in as, and the service that is for once it did. */
-  client: Schema.optional(Schema.Struct({ id: ClientId, issuer: Schema.optional(Schema.String) })),
+  client: Schema.optional(
+    Schema.Struct({
+      id: ClientId,
+      issuer: Schema.optional(Schema.String),
+      secret: Schema.optional(Schema.Literal(STORED)),
+    }),
+  ),
   readOnlyTools: ReadOnlyTools,
   enabled: Schema.Boolean,
   /** Each project's own switch, by project id. */
@@ -191,6 +202,7 @@ const credentialOf = (headerValue: string) => {
 const secretName = (server: string, variable: string) => `${server}.env.${variable}`;
 const headerSecretName = (server: string, header: string) => `${server}.header.${header}`;
 const urlSecretName = (server: string) => `${server}.url`;
+const clientSecretName = (server: string) => `${server}.client`;
 
 const droppedSecrets = (before: Server | undefined, after: Server) => [
   ...Object.entries(before?.env ?? {})
@@ -204,6 +216,9 @@ const droppedSecrets = (before: Server | undefined, after: Server) => [
     .map(([header]) => headerSecretName(after.name, header)),
   ...(typeof before?.url === "object" && typeof after.url !== "object"
     ? [urlSecretName(after.name)]
+    : []),
+  ...(before?.client?.secret !== undefined && after.client?.secret === undefined
+    ? [clientSecretName(after.name)]
     : []),
 ];
 
@@ -261,6 +276,9 @@ const kindProblem = (input: typeof ServerInput.Type) => {
   if (input.command !== undefined && input.clientId !== undefined) {
     return "A program takes env, not a clientId.";
   }
+  if (input.clientSecret !== undefined && input.clientId === undefined) {
+    return "Send the clientId its clientSecret is for.";
+  }
   if (input.url === undefined) return undefined;
   if (typeof input.url === "string") return urlProblem(input.url);
   return input.url.secret === STORED ? undefined : urlProblem(input.url.secret, true);
@@ -293,6 +311,7 @@ export const make = Effect.gen(function* () {
     given: Readonly<Record<string, string | { readonly secret: string }>>,
     nameOf: (server: string, key: string) => string,
     what: string,
+    mayMiss: boolean,
   ) {
     const kept: Record<string, string | { readonly secret: typeof STORED }> = {};
     const writes: Array<Effect.Effect<void, Command.Failure>> = [];
@@ -304,7 +323,7 @@ export const make = Effect.gen(function* () {
       const name = nameOf(server, key);
       if (value.secret === STORED) {
         const found = yield* Effect.mapError(secrets.get(name), secretFailed);
-        if (found === undefined) {
+        if (found === undefined && !mayMiss) {
           return yield* fail(
             `${key} has no stored secret for ${server}. Send its value as { "secret": "…" }.`,
           );
@@ -348,7 +367,32 @@ export const make = Effect.gen(function* () {
     return { kept: before.url, writes: [] };
   });
 
-  const save = (input: typeof ServerInput.Type) =>
+  const keptClient = Effect.fnUntraced(function* (
+    { name, clientId, clientSecret }: typeof ServerInput.Type,
+    url: Server["url"],
+    before: Server | undefined,
+  ) {
+    if (clientId === undefined) return { client: undefined, writes: [] };
+    const known = before?.client?.id === clientId ? before.client : undefined;
+    const client: Server["client"] = {
+      id: clientId,
+      ...(known?.issuer !== undefined && Equal.equals(before?.url, url)
+        ? { issuer: known.issuer }
+        : {}),
+      ...(clientSecret === undefined ? {} : { secret: STORED }),
+    };
+    if (clientSecret === undefined) return { client, writes: [] };
+    if (clientSecret.secret === STORED) {
+      return known?.secret === undefined
+        ? yield* fail(`${name} has no stored clientSecret. Send it as { "secret": "…" }.`)
+        : { client, writes: [] };
+    }
+    const secret = secrets.set(clientSecretName(name), clientSecret.secret);
+    return { client, writes: [Effect.mapError(secret, secretFailed)] };
+  });
+
+  /** With `mayMiss`, a value kept as stored that this computer doesn't have is left to be given. */
+  const save = (input: typeof ServerInput.Type, mayMiss = false) =>
     Effect.gen(function* () {
       const problem = kindProblem(input);
       if (problem !== undefined) return yield* fail(problem);
@@ -368,6 +412,7 @@ export const make = Effect.gen(function* () {
         ),
         secretName,
         "variable",
+        mayMiss,
       );
       const headers = yield* storeSecrets(
         input.name,
@@ -379,6 +424,7 @@ export const make = Effect.gen(function* () {
         ),
         headerSecretName,
         "header",
+        mayMiss,
       );
       const url = yield* keptUrl(input, before);
       const env = Object.fromEntries(
@@ -387,10 +433,7 @@ export const make = Effect.gen(function* () {
           typeof value === "string" ? { value } : value,
         ]),
       );
-      const { clientId } = input;
-      const isSameClient = before?.client?.id === clientId && Equal.equals(before?.url, url.kept);
-      const client =
-        clientId === undefined ? undefined : isSameClient ? before?.client : { id: clientId };
+      const { client, writes } = yield* keptClient(input, url.kept, before);
       const server: Server = {
         name: input.name,
         ...(input.url === undefined
@@ -401,7 +444,7 @@ export const make = Effect.gen(function* () {
         enabled: input.enabled ?? before?.enabled ?? false,
         projects: before?.projects ?? {},
       };
-      yield* Effect.all([...variables.writes, ...headers.writes, ...url.writes], {
+      yield* Effect.all([...variables.writes, ...headers.writes, ...url.writes, ...writes], {
         discard: true,
       });
       yield* Effect.forEach(
@@ -417,7 +460,13 @@ export const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const server = yield* get(name);
       yield* Effect.forEach(
-        droppedSecrets(server, { ...server, env: {}, headers: {}, url: undefined }),
+        droppedSecrets(server, {
+          ...server,
+          env: {},
+          headers: {},
+          url: undefined,
+          client: undefined,
+        }),
         (secret) => Effect.mapError(secrets.remove(secret), secretFailed),
         { discard: true },
       );
@@ -583,6 +632,12 @@ export const make = Effect.gen(function* () {
           };
         });
 
+  /** The secret of the client a person registered, if it has one. */
+  const clientSecret = (server: Server) =>
+    server.client?.secret === undefined
+      ? Effect.undefined
+      : revealSecret(server.name, clientSecretName(server.name), "clientSecret");
+
   /** The variables and headers whose values aren't on this computer. */
   const missing = (server: Server) =>
     Effect.filter(secretsOf(server), ([, name]) =>
@@ -695,6 +750,7 @@ export const make = Effect.gen(function* () {
     plainSecrets,
     giveValues,
     bindClient,
+    clientSecret,
     missing,
     arrive,
     watch: servers.watch({ changesOnly: true }),

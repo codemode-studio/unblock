@@ -545,15 +545,22 @@ export const make = Effect.fnUntraced(function* (options: {
   ): Effect.fn.Return<Client, Command.Failure> {
     const named = server.client;
     if (named !== undefined) {
-      return named.issuer === undefined || named.issuer === service.issuer
-        ? { id: named.id, auth: "none", secret: undefined }
-        : yield* fail(
-            `${server.name} now signs in at another service than its client ID is for. A person can set a new clientId with mcp-servers.set.`,
-          );
+      if (named.issuer !== undefined && named.issuer !== service.issuer) {
+        return yield* fail(
+          `${server.name} now signs in at another service than its client ID is for. A person can change its client in Settings under Tools & MCP.`,
+        );
+      }
+      const secret = yield* store.clientSecret(server);
+      remember(server.name, secret);
+      const takes = service.token_endpoint_auth_methods_supported;
+      const isPosted =
+        takes?.includes("client_secret_post") && !takes.includes("client_secret_basic");
+      const auth = isPosted ? "client_secret_post" : "client_secret_basic";
+      return { id: named.id, auth: secret === undefined ? "none" : auth, secret };
     }
     if (service.registration_endpoint === undefined) {
       return yield* fail(
-        `${server.name} signs in only apps registered with it. A person can register Unblock there and send its clientId with mcp-servers.set.`,
+        `${server.name} signs in only apps registered with it. A person can register Unblock there and give its client ID in Settings under Tools & MCP.`,
       );
     }
     const offered = service.token_endpoint_auth_methods_supported;
@@ -583,7 +590,7 @@ export const make = Effect.fnUntraced(function* (options: {
     const client = answer.status === 201 || answer.status === 200 ? registered(answer) : undefined;
     if (client === undefined) {
       return yield* fail(
-        `${server.name}'s sign-in service didn't register Unblock (HTTP status ${answer.status}). A person can register it there and send its clientId with mcp-servers.set.`,
+        `${server.name}'s sign-in service didn't register Unblock (HTTP status ${answer.status}). A person can register it there and give its client ID in Settings under Tools & MCP.`,
       );
     }
     const chosen = client.token_endpoint_auth_method ?? method;

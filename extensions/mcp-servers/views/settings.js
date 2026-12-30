@@ -1,4 +1,5 @@
 const rpc = require("./rpc");
+const { draftOf, serverForm } = require("./mcp-server-form");
 const {
   anchored,
   button,
@@ -9,6 +10,7 @@ const {
   feedback,
   icon,
   iconButton,
+  iconTextButton,
   label,
   menu,
   menuItem,
@@ -32,7 +34,7 @@ const BRANDS = [
 ];
 
 /** The address of a server over HTTP, of which a secret one keeps only its origin. */
-const urlOf = ({ url }) => (typeof url === "string" ? url : url?.origin);
+const urlOf = ({ url, origin }) => origin ?? (typeof url === "string" ? url : url?.origin);
 
 function brandOf(server) {
   const host = /^https?:\/\/([^/:?#]+)/i.exec(urlOf(server) ?? "")?.[1] ?? "";
@@ -41,7 +43,7 @@ function brandOf(server) {
 
 const whereOf = (server) =>
   urlOf(server)?.replace(/^https?:\/\/([^/?#]+).*$/i, "$1") ??
-  [server.command, ...server.args].join(" ");
+  [server.command, ...(server.args ?? [])].join(" ");
 
 const counted = (count) => count + (count === 1 ? " tool" : " tools");
 
@@ -52,6 +54,47 @@ function status(server, state) {
   if (server.needs?.length) return ["Missing " + server.needs.join(", "), "status-warning"];
   return server.error ? [server.error, "status-danger"] : null;
 }
+
+/** The servers of each agent, in the order they were found. */
+function byAgent(found) {
+  const agents = new Map();
+  for (const server of found) {
+    agents.set(server.agent, [...(agents.get(server.agent) ?? []), server]);
+  }
+  return [...agents];
+}
+
+function lineOf(key, server, notes, controls) {
+  const where = whereOf(server);
+  return row(
+    {
+      key,
+      w: "full",
+      minH: 60,
+      py: 11,
+      gap: GAP,
+      align: "center",
+      shrink: false,
+    },
+    [
+      row({ h: "full", align: "start", shrink: false }, [
+        icon(brandOf(server), "icon-strong", ICON),
+      ]),
+      col({ grow: 1, minW: 0, gap: 2 }, [
+        label(server.name, "setting", { weight: 500, truncate: true }),
+        where ? label(where, "hint", { lineHeight: 16, truncate: true }) : null,
+        ...notes,
+      ]),
+      row({ gap: settingsControlGap, align: "center", shrink: false }, controls),
+    ],
+  );
+}
+
+const heading = (title, action) =>
+  row({ w: "full", h: 44, gap: 8, align: "center", shrink: false }, [
+    label(title, "settingGroup", { grow: 1, minW: 0, truncate: true }),
+    action,
+  ]);
 
 /** Each space has its own servers, so all of them together have none to list. */
 const isEverySpace = (state) => state.machineDefaults && !state.target?.remote;
@@ -75,10 +118,18 @@ module.exports = function createMcpServersSettingsViews(host) {
   /** The page each sign-in opens in the browser, once it is known. */
   let pages = new Map();
   let opened = new Set();
+  /** The server someone is adding or changing. */
+  let form = null;
+  /** Whether the servers are another computer's. */
+  let isElsewhere = false;
+  /** The servers in other agents' own files, and ours when they were looked for. */
+  let found = [];
+  let foundBeside = null;
 
   function clear() {
     if (stream) host.unsubscribe(stream);
-    servers = stream = followed = error = confirming = null;
+    servers = stream = followed = error = confirming = form = foundBeside = null;
+    found = [];
     away = false;
     asked = new Map();
     busy = new Set();
@@ -111,8 +162,8 @@ module.exports = function createMcpServersSettingsViews(host) {
   function listTools({ name, version }) {
     const isAsked = ask("tools", { server: name }, (result) => {
       listing.delete(name);
-      const [found] = result?.servers ?? [];
-      if (found && !found.error) tools.set(name, { version, tools: found.tools });
+      const [listed] = result?.servers ?? [];
+      if (listed && !listed.error) tools.set(name, { version, tools: listed.tools });
       else unlisted.add(name);
       countTools();
     });
@@ -150,12 +201,48 @@ module.exports = function createMcpServersSettingsViews(host) {
     });
   }
 
+  function open(server) {
+    error = null;
+    form = draftOf(server);
+  }
+
+  function save(input) {
+    const draft = form;
+    draft.error = null;
+    draft.isSaving = ask("set", input, (_, reason) => {
+      draft.isSaving = false;
+      draft.error = reason;
+      if (form === draft && !reason) form = null;
+    });
+  }
+
+  /** Looks in the agents' files again once our servers are others than when it last did. */
+  function find() {
+    const beside = servers.map(({ name, version }) => name + version).join("\n");
+    if (isElsewhere || foundBeside === beside) return;
+    foundBeside = beside;
+    ask("found", {}, (result) => {
+      if (foundBeside === beside && result) found = result.servers;
+    });
+  }
+
+  function importServer({ id }) {
+    error = null;
+    const isAsked = ask("import", { id }, (_, reason) => {
+      busy.delete(id);
+      error = reason;
+      if (reason) foundBeside = null;
+    });
+    if (isAsked) busy.add(id);
+  }
+
   function follow(item) {
     servers = item.servers;
     unlisted = new Set();
     for (const { name, auth } of servers) if (auth !== "signing-in") pages.delete(name);
     if (confirming && !servers.some(({ name }) => name === confirming.name)) confirming = null;
     countTools();
+    find();
   }
 
   function signInControls(server, state, disabled) {
@@ -253,10 +340,17 @@ module.exports = function createMcpServersSettingsViews(host) {
             },
             [
               menu({ key: key + "-menu", width: 180, label: name }, [
+                menuItem({
+                  key: "mcp-server-edit",
+                  title: "Edit",
+                  symbol: "edit",
+                  onPress: choose(() => open(server)),
+                }),
                 server.auth === "signed-in" && !state.target?.remote
                   ? menuItem({
                       key: "mcp-server-sign-out",
                       title: "Sign out",
+                      symbol: "account",
                       onPress: choose(() => change(name, "signOut", {})),
                     })
                   : null,
@@ -280,43 +374,54 @@ module.exports = function createMcpServersSettingsViews(host) {
     const { name } = server;
     const disabled = state.disabled || away || busy.has(name);
     const note = status(server, state);
-    return row(
-      {
-        key: "mcp-server-" + name,
-        w: "full",
-        minH: 60,
-        py: 11,
-        gap: GAP,
-        align: "center",
-        shrink: false,
-      },
+    return lineOf(
+      "mcp-server-" + name,
+      server,
       [
-        row({ h: "full", align: "start", shrink: false }, [
-          icon(brandOf(server), "icon-strong", ICON),
-        ]),
-        col({ grow: 1, minW: 0, gap: 2 }, [
-          label(name, "setting", { weight: 500, truncate: true }),
-          label(whereOf(server), "hint", { lineHeight: 16, truncate: true }),
-          note
-            ? label(note[0], "hint", {
-                key: "mcp-server-status-" + name,
-                color: note[1],
-                wrap: true,
-              })
-            : null,
-        ]),
-        row({ gap: settingsControlGap, align: "center", shrink: false }, [
-          ...signInControls(server, state, disabled),
-          toolCount(server),
-          ...options(server, state, disabled),
-          settingsSwitch({
-            key: "mcp-server-switch-" + name,
-            title: name,
-            checked: server.enabled,
-            disabled,
-            onPress: () => change(name, "offer", { on: !server.enabled }),
-          }),
-        ]),
+        note
+          ? label(note[0], "hint", {
+              key: "mcp-server-status-" + name,
+              color: note[1],
+              wrap: true,
+            })
+          : null,
+      ],
+      [
+        ...signInControls(server, state, disabled),
+        toolCount(server),
+        ...options(server, state, disabled),
+        settingsSwitch({
+          key: "mcp-server-switch-" + name,
+          title: name,
+          checked: server.enabled,
+          disabled,
+          onPress: () => change(name, "offer", { on: !server.enabled }),
+        }),
+      ],
+    );
+  }
+
+  function foundRow(server, index, state) {
+    const key = "mcp-found-" + index;
+    const { problem, folder, imported } = server;
+    return lineOf(
+      key,
+      server,
+      [
+        folder ? label("Only for " + folder, "hint", { truncate: true }) : null,
+        problem ? label(problem, "hint", { color: "status-warning", wrap: true }) : null,
+      ],
+      [
+        imported
+          ? label("Imported", "hint", { key: key + "-imported", shrink: false })
+          : problem
+            ? null
+            : button({
+                key: key + "-import",
+                title: "Import",
+                disabled: state.disabled || busy.has(server.id),
+                onPress: () => importServer(server),
+              }),
       ],
     );
   }
@@ -376,6 +481,7 @@ module.exports = function createMcpServersSettingsViews(host) {
         if (!state.connected || isEverySpace(state) || followed === state.scopeKey) return;
         clear();
         followed = state.scopeKey;
+        isElsewhere = !!state.target?.remote;
         stream = host.subscribe("mcp-servers.all", {}, state.target?.machine);
       },
       pending: (state) => !isEverySpace(state) && !servers && !error && !!stream,
@@ -384,8 +490,15 @@ module.exports = function createMcpServersSettingsViews(host) {
       onHide: clear,
       disconnect() {
         const wasBusy = busy.size > 0;
+        const draft = form;
         stream = null;
         clear();
+        if (draft) {
+          form = draft;
+          if (draft.isSaving)
+            draft.error = "Connection lost. Check the server before saving again.";
+          draft.isSaving = false;
+        }
         if (wasBusy) error = "Connection lost. Check the server before trying again.";
       },
       receive(frame, unwrap) {
@@ -417,16 +530,42 @@ module.exports = function createMcpServersSettingsViews(host) {
                 },
               })
             : null,
-          servers?.length === 0 ? emptyState({ symbol: "mcp", title: "No MCP servers" }) : null,
-          servers?.length
+          servers
             ? col({ key: "mcp-servers-configured", w: "full", shrink: false }, [
-                row({ w: "full", h: 44, align: "center", shrink: false }, [
-                  label("Configured", "settingGroup"),
-                ]),
+                heading(
+                  "Configured",
+                  iconTextButton({
+                    key: "mcp-server-add",
+                    title: "Add server",
+                    symbol: "plus",
+                    disabled: state.disabled || away,
+                    onPress: () => open(),
+                  }),
+                ),
                 ...servers.flatMap((server) => [serverRow(server, state), toolRows(server)]),
+                servers.length ? null : emptyState({ symbol: "mcp", title: "No MCP servers" }),
               ])
             : null,
+          ...byAgent(found).map(([agent, theirs]) =>
+            col({ key: "mcp-found-in-" + agent, w: "full", shrink: false }, [
+              heading("Discovered in " + agent),
+              ...theirs.map((server) => foundRow(server, found.indexOf(server), state)),
+            ]),
+          ),
           confirming ? removeDialog(state) : null,
+          form
+            ? serverForm(form, {
+                names: (servers ?? []).map(({ name }) => name),
+                isGone:
+                  !!form.of && !!servers && !servers.some(({ name }) => name === form.of.name),
+                height: state.height,
+                disabled: state.disabled || away || !servers,
+                close: () => {
+                  form = null;
+                },
+                save,
+              })
+            : null,
         ];
       },
     },

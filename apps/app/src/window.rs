@@ -1410,6 +1410,10 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
             extension_view!("mcp-servers/views/settings.js"),
         )
         .with(
+            "mcp-server-form.js",
+            extension_view!("mcp-servers/views/server-form.js"),
+        )
+        .with(
             "shortcuts-settings.js",
             extension_view!("shortcuts/views/settings.js"),
         )

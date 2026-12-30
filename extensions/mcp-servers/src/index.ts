@@ -89,7 +89,7 @@ const List = Command.make("mcp-servers.list", {
 const Save = Command.make("mcp-servers.set", {
   title: "Add or change an MCP server",
   description:
-    'Saves an MCP server for the threads you offer it to: a program (command, args, env) or an HTTP server (url, headers). Each variable is { "value" } or { "secret" }, each header a string or { "secret" }, the url too; { "secret": "stored" } keeps the saved one. Send a url that carries a token as a secret. readOnlyTools run below auto; enabled offers it to every thread; clientId signs in as an app you registered with the server.',
+    'Saves an MCP server for the threads you offer it to: a program (command, args, env) or an HTTP server (url, headers). Each variable is { "value" } or { "secret" }, each header a string or { "secret" }, the url too; { "secret": "stored" } keeps the saved one. Send a url that carries a token as a secret. readOnlyTools run below auto; enabled offers it to every thread; clientId, with its clientSecret if it has one, signs in as an app you registered with the server.',
   input: Servers.ServerInput,
   output: Listed,
   access: "admin",
@@ -106,6 +106,41 @@ const GiveValues = Command.make("mcp-servers.giveValues", {
     values: Schema.Record(Schema.String, Schema.String),
   }),
   output: Schema.Struct({ needs: Schema.Array(Schema.String) }),
+  access: "admin",
+  expose: ["palette", "cli"],
+});
+
+const FoundServer = Schema.Struct({
+  id: Schema.String,
+  /** The agent whose file it is in. */
+  agent: Schema.String,
+  name: Schema.String,
+  command: Schema.optional(Schema.String),
+  origin: Schema.optional(Schema.String),
+  /** The project it is for, when that is only one. */
+  folder: Schema.optional(Schema.String),
+  /** The server of yours that is reached the same way. */
+  imported: Schema.optional(Schema.String),
+  /** Why it can't be imported. */
+  problem: Schema.optional(Schema.String),
+});
+
+const FoundServers = Command.make("mcp-servers.found", {
+  title: "Find the MCP servers of your agents",
+  description:
+    "The MCP servers your agents keep in config files of their own, for mcp-servers.import. Reads the files and answers no value in them. Only a person at this computer looks.",
+  input: Schema.Struct({}),
+  output: Schema.Struct({ servers: Schema.Array(FoundServer) }),
+  access: "admin",
+  expose: ["palette", "cli"],
+});
+
+const Import = Command.make("mcp-servers.import", {
+  title: "Import an MCP server from an agent",
+  description:
+    "Adds one that mcp-servers.found lists, by its id, and keeps every value it is given as a secret. The agent's own file stays as it is. A server for one project, or one that is off in the agent, is added switched off.",
+  input: Schema.Struct({ id: Schema.String }),
+  output: Listed,
   access: "admin",
   expose: ["palette", "cli"],
 });
@@ -565,6 +600,37 @@ export default Extension.make({
           yield* configured(name);
         }
         return { needs: yield* store.missing(server) };
+      }).pipe(alone),
+    );
+
+    const lookFor = Effect.fnUntraced(function* (caller: Caller) {
+      if (!isPersonHere(caller)) {
+        return yield* fail("Only a person at this computer can look in its agents' own files.");
+      }
+      const { list } = yield* Effect.promise(() => import("./found.ts"));
+      return yield* Effect.provideService(list(store), Registry, registry);
+    });
+
+    yield* Command.handle(FoundServers, (_, caller) =>
+      Effect.map(lookFor(caller), (all) => ({
+        servers: all.map(({ input: _input, ...server }) => server),
+      })),
+    );
+
+    yield* Command.handle(Import, ({ id }, caller) =>
+      Effect.gen(function* () {
+        const wanted = (yield* lookFor(caller)).find((each) => each.id === id);
+        if (wanted === undefined) {
+          return yield* fail("That server is gone from the agent's file, or changed. Look again.");
+        }
+        if (wanted.input === undefined) return yield* fail(`${wanted.problem}.`);
+        if (wanted.imported !== undefined) {
+          return yield* fail(`You already have this server, as ${wanted.imported}.`);
+        }
+        const server = yield* store.save(wanted.input, true);
+        yield* configured(server.name);
+        yield* Effect.mapError(shared.allow(server), ({ message }) => fail(message));
+        return yield* listed(server);
       }).pipe(alone),
     );
 

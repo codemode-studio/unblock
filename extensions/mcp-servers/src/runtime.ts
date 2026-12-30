@@ -138,12 +138,12 @@ const causeOf = (cause: unknown) =>
 const why = (server: string, error: McpClientError.McpClientError) => {
   const reason = error.reason;
   if (reason._tag === "TransportError" && reason.description === "Cannot spawn MCP server") {
-    return `${server} could not start: ${cut(causeOf(reason.cause), 300)}. A person can fix its command with mcp-servers.set.`;
+    return `${server} could not start: ${cut(causeOf(reason.cause), 300)}. A person can fix its command in Settings under Tools & MCP.`;
   }
   const halted = reason._tag === "TransportError" ? haltedBy(reason.cause) : undefined;
   if (halted !== undefined) return halted;
   if (reason._tag === "HttpError" && (reason.status === 401 || reason.status === 403)) {
-    return `${server} refused the headers it was sent (${reason.status}). A person can send new ones with mcp-servers.set.`;
+    return `${server} refused the headers it was sent (${reason.status}). A person can give new ones in Settings under Tools & MCP.`;
   }
   switch (reason._tag) {
     case "LimitError":
