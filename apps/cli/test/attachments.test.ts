@@ -296,6 +296,60 @@ describe("attachments on threads.send", () => {
     },
   );
 
+  it("adds files to a queued message and takes others off before it is sent", SLOW, async () => {
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const { threadId } = yield* createThread("queued-files");
+        yield* invoke("threads.send", { threadId, text: "Start" });
+        const first = yield* invoke<{ turn: number }>("scripted.next-turn", { threadId });
+        const [kept, dropped, added] = yield* Effect.forEach(["kept", "dropped", "added"], (name) =>
+          upload(`${name}.txt`, "text/plain", Buffer.from(name)),
+        );
+        const { runId } = yield* invoke<{ runId: string }>("threads.send", {
+          threadId,
+          text: "Read these",
+          attachments: [kept?.attachment.id, dropped?.attachment.id],
+          mode: "queue",
+        });
+        const queued = Effect.map(
+          invoke<{
+            messages: ReadonlyArray<{
+              text: string;
+              attachments: ReadonlyArray<{ id: string; name: string }>;
+            }>;
+          }>("threads.queue", { threadId }),
+          ({ messages }) => messages[0],
+        );
+        const files = (yield* queued)?.attachments ?? [];
+        const edit = (text: string, attachments: ReadonlyArray<string | undefined>) =>
+          invoke("threads.editQueued", { threadId, runId, text, attachments });
+        const unknown = yield* why(edit("Read these", ["thread-other-file"]));
+        const empty = yield* why(edit("", []));
+        yield* edit("", [files[0]?.id, added?.attachment.id]);
+        const edited = yield* queued;
+        yield* invoke("scripted.complete", { turn: first.turn });
+        const { turn, attachments } = yield* invoke<{
+          turn: number;
+          attachments: ReadonlyArray<{ name: string; sha256: string | null }>;
+        }>("scripted.next-turn", { threadId });
+        yield* invoke("scripted.complete", { turn });
+        return { files, unknown, empty, edited, attachments, dropped: files[1]?.id };
+      }),
+    );
+    expect(result.files.map(({ name }) => name)).toEqual(["kept.txt", "dropped.txt"]);
+    expect(result.unknown).toContain("There is no upload");
+    expect(result.empty).toContain("empty message");
+    expect(result.edited).toMatchObject({
+      text: "",
+      attachments: [{ id: result.files[0]?.id, name: "kept.txt" }, { name: "added.txt" }],
+    });
+    expect(result.attachments).toMatchObject([
+      { name: "kept.txt", sha256: sha256(Buffer.from("kept")) },
+      { name: "added.txt", sha256: sha256(Buffer.from("added")) },
+    ]);
+    await goneFrom(attachmentsDir(), result.dropped ?? "");
+  });
+
   it("starts a thread with only files and names it after them", SLOW, async () => {
     await kernel.run(invoke("scripted.hold-titles", { held: true }));
     expect(await kernel.run(sendAlone("image-alone", "screen.png", "image/png"))).toEqual({

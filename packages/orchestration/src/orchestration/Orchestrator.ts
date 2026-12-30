@@ -15588,13 +15588,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
-    if (command.text.trim().length === 0) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: `Queued run ${command.runId} cannot be edited to an empty message.`,
-      });
-    }
     const {
       runs: [queuedRun],
     } = yield* loadProjectionForCommand(command, ["runs"], { runIds: [command.runId] });
@@ -15618,6 +15611,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         cause: `Queued run ${queuedRun.id} has no user message.`,
+      });
+    }
+    if (
+      command.text.trim().length === 0 &&
+      (command.attachments ?? queuedMessage.attachments).length === 0
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Queued run ${command.runId} cannot be edited to an empty message.`,
       });
     }
     if (

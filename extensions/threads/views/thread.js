@@ -374,6 +374,7 @@ function stateOf(threadId) {
       composerText: "",
       composerVersion: 0,
       replyTo: null,
+      parked: null,
       islandOpened: new Set(),
       reopens: 0,
       ran: null,
@@ -3934,12 +3935,12 @@ function stopButton(onPress) {
   });
 }
 
-function sendButton(field, name = "Send") {
+function sendButton(field, name = "Send", symbol = name.toLowerCase()) {
   return submitField({ field }, [
     primaryButton(
       name,
-      icon(name.toLowerCase(), "text-on-inverse", 14),
-      name === "Send"
+      icon(symbol, "text-on-inverse", 14),
+      name === "Send" || name === "Save"
         ? {
             fill: "surface-inverse",
             hover: "surface-inverse-hover",
@@ -3948,6 +3949,13 @@ function sendButton(field, name = "Send") {
         : { fill: "status-info" },
     ),
   ]);
+}
+
+function saveAction(field, canSubmit, filled) {
+  const disabled = disabledPrimary("Save", "check");
+  if (!canSubmit) return disabled;
+  const save = () => sendButton(field, "Save", "check");
+  return fieldAction({ key: "save-action", field, filled }, [disabled, save(), save()]);
 }
 
 function disabledPrimary(name, symbol = name.toLowerCase(), key = "send-disabled") {
@@ -4375,8 +4383,9 @@ function attachedEntry({ name, path, type, mimeType, sizeBytes }) {
 const entryAt = (path) => attachedEntry({ name: path.split("/").pop(), path });
 
 function attachmentTile(file, index, { remove, retry, links, previewFile }) {
-  const { name, path, failed, sent } = file;
-  const entry = attachedEntry(file);
+  const { name, failed, sent } = file;
+  const path = file.path ?? links.detail?.files?.get(file.id)?.entry.path;
+  const entry = attachedEntry({ ...file, path });
   const { kind } = entry;
   const opens = path && opensOver(entry);
   const named = col({ w: "full", h: "full", center: true, gap: 4, px: 6 }, [
@@ -4846,6 +4855,7 @@ function aboveComposer(threadId, actions, failure, { list = null, request = null
   const runDetail = failure?.failure?.message ?? failure?.title ?? null;
   const background = actions?.background?.(state.islandOpened) ?? null;
   const kept = state.secrets.find(({ link }) => link === state.keptSecret?.link);
+  const editing = actions?.editing;
   const states = [
     kept
       ? secrets.kept({
@@ -4939,6 +4949,20 @@ function aboveComposer(threadId, actions, failure, { list = null, request = null
         dismissTitle: "Cancel reply",
       })
     : null;
+  const edited = editing
+    ? dock.item({
+        key: "queued-edit-bar",
+        tone: editing.left || editing.changed ? "warning" : "neutral",
+        symbol: "rename",
+        message: editing.left
+          ? "No longer in the queue"
+          : editing.changed
+            ? "Changed while you were editing"
+            : "Editing queued message",
+        dismiss: editing.cancel,
+        dismissTitle: editing.left ? "Discard" : "Cancel edit",
+      })
+    : null;
   return col({ w: "full", maxW, shrink: false }, [
     island({
       threadId,
@@ -4963,7 +4987,7 @@ function aboveComposer(threadId, actions, failure, { list = null, request = null
       maxW,
       room: aroundComposer,
     }),
-    dock.dock(threadId, [reply], maxW),
+    dock.dock(threadId, [edited, reply], maxW),
   ]);
 }
 
@@ -4980,12 +5004,15 @@ function composer(thread, request, providers, actions, draftControls, failure, i
     );
   if (request)
     return requestComposer(threadId, request, actions, actions?.answer(request), failure);
-  const bot = actions?.bot;
+  const editing = actions?.editing;
+  const bot = editing ? null : actions?.bot;
+  const maxW = actions?.bot ? botColumn : column;
   const state = stateOf(threadId);
-  const baseField = "composer-" + (actions?.draftId ?? bot?.id ?? threadId);
+  const baseField = "composer-" + (actions?.draftId ?? actions?.bot?.id ?? threadId);
   const composerId =
     bot && state.composerVersion > 0 ? baseField + "-" + state.composerVersion : baseField;
-  const field = bot ? "bot-" + composerId : composerId;
+  const field = editing ? editing.field : bot ? "bot-" + composerId : composerId;
+  const saves = !!editing && !editing.left;
   const picked = controls(thread, providers, actions);
   const attach = iconButton({
     key: "attach",
@@ -5031,12 +5058,12 @@ function composer(thread, request, providers, actions, draftControls, failure, i
 
   const submit = ({ text: typed, primary }) => {
     references.leave();
-    const asked = actions?.sideChat && !draftControls ? sideQuestion(typed) : null;
+    const asked = actions?.sideChat && !draftControls && !editing ? sideQuestion(typed) : null;
     if (asked === "") return actions.sideChat({});
     const message = asked ?? typed;
     const mentions = bot && state.mentions.length ? [...state.mentions] : undefined;
     const reply = state.replyTo;
-    if (reply) state.replyTo = null;
+    if (reply && !editing) state.replyTo = null;
     const quoted = formatReplyPrefix(reply);
     const attachedNotes = actions
       ? state.comments.map(({ path, number, side, source, text: note, title, url }) =>
@@ -5045,9 +5072,10 @@ function composer(thread, request, providers, actions, draftControls, failure, i
             : path + ":" + number + " (" + side + ", " + source + ") — " + note,
         )
       : [];
-    if (actions && attachedNotes.length) state.comments.length = 0;
+    if (actions && !editing && attachedNotes.length) state.comments.length = 0;
     const body = [message, ...attachedNotes].filter(Boolean).join("\n\n");
     const outgoing = quoted ? (body.trim() ? quoted + "\n\n" + body : quoted) : body;
+    if (editing) return editing.submit(outgoing.trim(), primary);
     if (bot) {
       state.mentions = [];
       state.mentionOpen = false;
@@ -5180,8 +5208,8 @@ function composer(thread, request, providers, actions, draftControls, failure, i
     threadId,
     {
       key: "composer-body",
-      size: [state.mentions.length, state.comments.length, actions?.attachments.length],
-      maxW: bot ? botColumn : column,
+      size: [state.mentions.length, state.comments.length, actions?.attachments.length, field],
+      maxW,
     },
     [
       bot ? composerMentions(state) : null,
@@ -5199,7 +5227,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       }),
       textField({
         id: field,
-        focusId: bot ? composerId : actions?.draftId ? "composer-new" : undefined,
+        focusId: bot || editing ? composerId : actions?.draftId ? "composer-new" : undefined,
         markdown: true,
         ...(state.replyFocus ? { focusRequest: state.replyFocus } : {}),
         onCitation: ({ at, link, anchor }) => {
@@ -5268,8 +5296,17 @@ function composer(thread, request, providers, actions, draftControls, failure, i
             }
           : {
               onChange: recovery?.onChange,
+              ...(editing
+                ? {
+                    initial: editing.text,
+                    transient: true,
+                    keepText: true,
+                    onChange: editing.onChange,
+                  }
+                : {}),
               onEscape:
                 pointing?.dismiss ??
+                editing?.cancel ??
                 (state.replyTo
                   ? () => {
                       state.replyTo = null;
@@ -5293,12 +5330,13 @@ function composer(thread, request, providers, actions, draftControls, failure, i
         autoFocus:
           focusNow ||
           !!draftControls ||
+          !!editing ||
           state.draft !== undefined ||
           (bot && state.composerVersion > 0),
         follow: actions && !draftControls ? "transcript-" + threadId + "-viewport" : undefined,
         maxLines: 8,
-        pasteFiles: !bot && !!actions,
-        onPasteFiles: !bot ? actions?.pick : undefined,
+        pasteFiles: !actions?.bot && !!actions,
+        onPasteFiles: !actions?.bot ? actions?.pick : undefined,
         onSubmit: canSubmit ? submit : undefined,
         onSubmitBlank:
           canSubmit && (hasFiles || state.comments.length > 0)
@@ -5312,18 +5350,22 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       row({ key: "composer-controls", w: "full", align: "center", gap: toolbarLayout.gap }, [
         bot
           ? mentionButton
-          : actions && !actions.uploading
-            ? pickFiles({ onPick: actions.pick }, [attach])
-            : attach,
-        bot ? null : picked.access,
+          : actions?.bot
+            ? null
+            : actions && !actions.uploading
+              ? pickFiles({ onPick: actions.pick }, [attach])
+              : attach,
+        actions?.bot || saves ? null : picked.access,
         box({ grow: 1 }),
-        picked.model,
-        composerAction(
-          field,
-          bot ? null : actions,
-          canSubmit,
-          hasFiles || state.comments.length > 0,
-        ),
+        saves ? null : picked.model,
+        saves
+          ? saveAction(field, canSubmit, hasFiles || state.comments.length > 0)
+          : composerAction(
+              field,
+              actions?.bot ? null : actions,
+              canSubmit,
+              hasFiles || state.comments.length > 0,
+            ),
       ]),
       picked.overlay,
       picked.floating,
@@ -5337,9 +5379,9 @@ function composer(thread, request, providers, actions, draftControls, failure, i
     }),
     isCentered,
     launch,
-    bot
+    actions?.bot
       ? botStatus(
-          bot,
+          actions.bot,
           launch,
           isCentered,
           isCentered || actions.answered ? null : transcripts[threadId]?.working,
@@ -5413,6 +5455,24 @@ module.exports = {
     const state = stateOf(threadId);
     state.replyTo = target;
     state.replyFocus++;
+  },
+  /** Sets aside what the thread's draft carries besides its text while its composer edits. */
+  parkDraft(threadId) {
+    const state = stateOf(threadId);
+    state.parked = { comments: state.comments.splice(0), replyTo: state.replyTo };
+    state.replyTo = null;
+    state.pageNotes = [];
+    state.secrets = [];
+  },
+  /** Brings it back, without what the edit took with it when it was `saved`. */
+  unparkDraft(threadId, saved) {
+    const state = stateOf(threadId);
+    if (saved) state.comments.length = 0;
+    state.comments.unshift(...(state.parked?.comments ?? []));
+    state.replyTo = state.parked?.replyTo ?? (saved ? null : state.replyTo);
+    state.parked = null;
+    state.pageNotes = [];
+    state.secrets = [];
   },
   /** Puts the caret in the thread's composer once it is on screen. */
   focusComposer(threadId) {

@@ -108,7 +108,38 @@
            startedAt: existing?.startedAt ?? now,
            completedAt: pending ? null : now,
            updatedAt: now,
-@@ -16257,7 +16289,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -15556,13 +15588,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+   ) {
+-    if (command.text.trim().length === 0) {
+-      return yield* new OrchestratorDispatchError({
+-        commandId: command.commandId,
+-        commandType: command.type,
+-        cause: `Queued run ${command.runId} cannot be edited to an empty message.`,
+-      });
+-    }
+     const {
+       runs: [queuedRun],
+     } = yield* loadProjectionForCommand(command, ["runs"], { runIds: [command.runId] });
+@@ -15588,6 +15613,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+         cause: `Queued run ${queuedRun.id} has no user message.`,
+       });
+     }
++    if (
++      command.text.trim().length === 0 &&
++      (command.attachments ?? queuedMessage.attachments).length === 0
++    ) {
++      return yield* new OrchestratorDispatchError({
++        commandId: command.commandId,
++        commandType: command.type,
++        cause: `Queued run ${command.runId} cannot be edited to an empty message.`,
++      });
++    }
+     if (
+       queuedMessage.delegatedCompletion !== undefined ||
+       queuedMessage.notification !== undefined
+@@ -16257,7 +16292,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
            emitted: yield* Ref.get(input.events),
            allocateEventId,
          }).pipe(mapDispatchError(input.command));
@@ -120,7 +151,7 @@
          for (const nested of child.turnItems) {
            if (nested.type === "subagent") dying.push({ projection: child, subagent: nested });
          }
-@@ -16542,7 +16577,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -16542,7 +16580,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          ...base,
          ...(message.nodeId === null ? {} : { nodeId: message.nodeId }),
          type: "message.updated",
@@ -129,7 +160,7 @@
        });
      }
      const delegatedNodeIds = new Set(
-@@ -16592,7 +16627,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -16592,7 +16630,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          linkedChildThreadIds: new Set([run.threadId]),
        },
      }).pipe(mapDispatchError(input.command));
@@ -138,7 +169,7 @@
      for (const request of input.projection.runtimeRequests) {
        if (
          request.status !== "pending" ||
-@@ -17071,7 +17106,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -17071,7 +17109,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                emitted: yield* Ref.get(events),
                allocateEventId,
              }).pipe(mapDispatchError(command));
@@ -150,7 +181,7 @@
            }
          }
          return;
-@@ -17653,7 +17691,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -17653,7 +17694,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      if (providerTurn === undefined) {
        // Force stop picked this run before it settled; one that ended meanwhile has nothing to stop.
        if (
@@ -159,7 +190,7 @@
          !hasBackgroundWork &&
          !isActiveRun(run) &&
          run.status !== "queued"
-@@ -20780,7 +20818,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -20780,7 +20821,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
            command.type === "thread.pull-request.watch" ||
            command.type === "thread.interrupt.unresponsive" ||
            command.type === "thread.stop" ||
@@ -169,7 +200,7 @@
            command.type === "subagent.stop" ||
            // Closing a share again, or after it ended, is not an error.
            command.type === "thread.guest-share.close" ||
-@@ -21344,7 +21383,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -21344,7 +21386,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                  ) {
                    return { run };
                  }
