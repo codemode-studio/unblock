@@ -132,13 +132,17 @@ export async function checkModels(tools) {
       { maxBuffer: 64 * 1024 * 1024 },
     );
   };
-  const drawn = (id) =>
-    until(`${id} never drew itself`, async () => {
+  const drawn = (id) => {
+    let last;
+    return until(`${id} never drew itself`, async () => {
       const frame = await frameOf(id);
       if (!frame) return null;
       const image = await pixels(frame.rect);
-      return drawnIn(image) > 0.08 && { rect: frame.rect, image };
+      const settled = last?.equals(image);
+      last = image;
+      return settled && drawnIn(image) > 0.08 && { rect: frame.rect, image };
     });
+  };
 
   await answer("Show me the crate", "alone", `Here it is:\n\n![The crate](${at("crate.gltf")})`);
   const alone = await drawn("alone");
@@ -181,7 +185,10 @@ export async function checkModels(tools) {
   const sides = greys.filter((count) => count * 3 > first.image.length * 0.03);
   assert.ok(sides.length > 2, "The STL's sides all have one shade");
   const green = second.image.filter((_, index) => index % 3 === 1);
-  assert.ok(Math.max(...green) > 120, "The OBJ lost its material");
+  assert.ok(
+    green.some((value) => value > 120),
+    "The OBJ lost its material",
+  );
   await wait({ text: "lost.gltf needs gone.bin, which isn't there." });
   await nap(600);
   await capture("models-beside");
