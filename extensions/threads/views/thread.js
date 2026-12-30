@@ -5645,7 +5645,8 @@ module.exports = {
             rowKey: (index) => "row-" + rows[index].key,
             renderRow(index) {
               const shown = transcripts[threadId]?.shownFiles;
-              const asked = shown?.asked;
+              const asks = () => (shown?.asked ?? 0) + references.asks();
+              const asked = asks();
               const drawn = drawRow(
                 rows[index],
                 index === 0 && !older,
@@ -5672,7 +5673,7 @@ module.exports = {
                   detail: transcripts[threadId],
                 },
               );
-              const child = shown?.asked === asked ? drawn : rowWithCalls({}, [drawn]);
+              const child = asks() === asked ? drawn : rowWithCalls({}, [drawn]);
               return index === selected && rows[index].fold && opened.has(rows[index].key)
                 ? reveal({ target: "thread-match" }, [child])
                 : child;

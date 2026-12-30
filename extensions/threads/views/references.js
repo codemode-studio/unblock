@@ -214,6 +214,9 @@ function skillsAt(place) {
   return null;
 }
 
+/** How many skill lists were asked for, so a row that asks for one sends its call. */
+const asks = () => askedLists.size;
+
 /** Changes when a message drawn before its agent's skills were known can link them. */
 const skillsVersion = () => ":" + listsRead;
 
@@ -476,6 +479,7 @@ const hrefOf = (source) =>
     : source.slice(source.lastIndexOf("](") + 2, -1);
 
 module.exports = {
+  asks,
   follow,
   hrefOf,
   leave,

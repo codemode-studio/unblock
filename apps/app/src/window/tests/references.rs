@@ -275,8 +275,14 @@ fn a_skill_with_a_file_opens_it_and_a_command_stays_text() {
             item("one", "/goal with $verify, $release: and $unread"),
             item("two", "$release it")]}}),
     );
-    rt.frame(0.3);
-    let asked = next_call(&rx, "threads.skills");
+    let mut asked = None;
+    until(&mut rt, "the skills are asked for", |_| {
+        asked = rx
+            .try_iter()
+            .find(|call| call["params"]["id"] == "threads.skills");
+        asked.is_some()
+    });
+    let asked = asked.unwrap();
     let drawn = |rt: &Runtime<Window>| {
         rt.elements()
             .into_iter()
