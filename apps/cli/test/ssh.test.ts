@@ -5,6 +5,7 @@ import * as NodeURL from "node:url";
 
 import * as KernelClient from "@unblock/client";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
@@ -93,6 +94,24 @@ const awake = (since: number) => (record: Woken | undefined) =>
   record.problem === undefined &&
   record.updatedAt >= since;
 
+/** The first set-up machine `ssh.hosts` tells of that `wanted` accepts. */
+const firstWhere = (wanted: (record: Woken) => boolean) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    return yield* client["stream.subscribe"]({ id: "ssh.hosts", input: {} }).pipe(
+      Stream.flatMap(({ item }) => {
+        // `ssh.hosts` declares this item's Schema.
+        const change = item as { documents?: ReadonlyArray<Woken>; document?: Woken };
+        return Stream.fromIterable(
+          change.documents ?? (change.document === undefined ? [] : [change.document]),
+        );
+      }),
+      Stream.filter(wanted),
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+    );
+  });
+
 interface Provisioned {
   readonly link: string;
   readonly machine: string;
@@ -159,32 +178,31 @@ describe("setting up a machine over SSH", () => {
           invoke("machines.call", { machine: "vps", command: "machines.status", input: {} }),
         ),
       );
-      await here.run(
-        Effect.gen(function* () {
-          const client = yield* KernelClient.KernelClient;
-          yield* client["stream.subscribe"]({ id: "ssh.hosts", input: {} }).pipe(
-            Stream.filter(({ item }) =>
-              (
-                item as {
-                  _tag: string;
-                  documents?: ReadonlyArray<Woken>;
-                  document?: Woken;
-                }
-              )._tag === "Snapshot"
-                ? ((item as { documents: ReadonlyArray<Woken> }).documents.some(awake(asked)) ??
-                  false)
-                : awake(asked)((item as { document?: Woken }).document),
-            ),
-            Stream.runHead,
-          );
-        }),
-      );
+      await here.run(firstWhere(awake(asked)));
       const woken = (await here.run(
         invoke("machines.call", { machine: "vps", command: "machines.status", input: {} }),
       )) as { output: { machine: string } };
       expect(woken.output.machine).toBe(first.machine);
 
-      await here.run(invoke("ssh.remove", { host: "vps" }));
+      const refusing = NodePath.join(vps.home, ".refuse-key");
+      NodeFS.writeFileSync(refusing, "");
+      expect(await here.run(why(invoke("ssh.remove", { host: "vps" })))).toContain("refused");
+      NodeFS.rmSync(refusing);
+      const stopped = await here.run(firstWhere(() => true));
+      expect(stopped.step).toBeUndefined();
+      expect(stopped.problem).toMatchObject({
+        step: "remove",
+        message: expect.stringContaining("vps refused your SSH key"),
+      });
+
+      const removing = await here.run(
+        Effect.gen(function* () {
+          const followed = yield* Effect.forkChild(firstWhere(({ step }) => step === "remove"));
+          yield* invoke("ssh.remove", { host: "vps" });
+          return yield* Fiber.join(followed);
+        }),
+      );
+      expect(removing.problem).toBeUndefined();
       const { links } = (await here.run(invoke("machines.links"))) as {
         links: ReadonlyArray<{ name: string }>;
       };

@@ -344,6 +344,15 @@ fn management_machines() -> (Runtime<Window>, Receiver<Value>, String) {
 }
 
 fn management_machines_with(status_result: Value) -> (Runtime<Window>, Receiver<Value>, String) {
+    let (rt, rx, stream, _) = management_machines_set_up(status_result, json!([]));
+    (rt, rx, stream)
+}
+
+/// The Machines page with `hosts` set up over SSH, and the stream they come on.
+fn management_machines_set_up(
+    status_result: Value,
+    hosts: Value,
+) -> (Runtime<Window>, Receiver<Value>, String, String) {
     let (mut rt, rx) = live_header();
     workspace_action(&mut rt, "open-machines");
     rt.frame(0.2);
@@ -351,6 +360,7 @@ fn management_machines_with(status_result: Value) -> (Runtime<Window>, Receiver<
     let links = next_page_rpc(&rx, "machines.links");
     let stream = management_stream(&rx, "machines.access");
     management_stream(&rx, "machines.linked");
+    let set_up = management_stream(&rx, "ssh.hosts");
     no_loading_text(&rt, "opening machines");
     reply(&mut rt, &status, status_result);
     reply(
@@ -366,7 +376,68 @@ fn management_machines_with(status_result: Value) -> (Runtime<Window>, Receiver<
         &stream,
         json!({"_tag":"Snapshot","devices":[{"name":"private-sample-phone","id":"private-sample-device","level":"full-access","pairedBy":"approval","connections":1,"status":"active"}],"requests":[]}),
     );
-    (rt, rx, stream)
+    deliver(&mut rt, &set_up, json!({"_tag":"Snapshot","documents":hosts}));
+    (rt, rx, stream, set_up)
+}
+
+#[test]
+fn management_machines_remove_unblock_only_from_one_set_up_over_ssh_and_follow_it() {
+    let host = |fields: Value| {
+        let mut host = json!({"host":"alex@vps","name":"private-sample-link","machine":"private-sample-remote","level":"full-access","updatedAt":1});
+        host.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        host
+    };
+    let put = |fields: Value| json!({"_tag":"Put","document":host(fields)});
+    let (mut rt, rx, _, set_up) = management_machines_set_up(listening_machine(), json!([]));
+    rt.click("machine-link-0-options");
+    rt.frame(0.2);
+    assert!(rt.find("machine-menu-remove").is_some());
+    assert!(rt.find("machine-menu-uninstall").is_none());
+    deliver(&mut rt, &set_up, put(json!({"provider":"boat"})));
+    assert!(
+        rt.find("machine-menu-uninstall").is_none(),
+        "a cloud machine is removed where it was made"
+    );
+    deliver(&mut rt, &set_up, put(json!({})));
+    rt.click("machine-menu-uninstall");
+    rt.frame(0.2);
+    assert!(shows(&rt, "Remove Unblock from private-sample-label?"));
+    assert!(rx.try_recv().is_err());
+    rt.click("machine-uninstall-confirm");
+    rt.frame(0.2);
+    let remove = next_page_rpc(&rx, "ssh.remove");
+    assert_eq!(remove["params"]["input"], json!({"host":"alex@vps"}));
+    assert!(rt.find("machine-uninstall").is_none());
+
+    deliver(&mut rt, &set_up, put(json!({"step":"remove"})));
+    assert!(shows(&rt, "Removing Unblock"));
+    rt.click("machines-refresh");
+    let check = next_page_rpc(&rx, "machines.links");
+    reply(&mut rt, &check, json!({"links":[]}));
+    assert!(
+        shows(&rt, "Removing Unblock"),
+        "it stays in view once its link is gone"
+    );
+    fail_page_rpc(&mut rt, &remove, "alex@vps didn't answer.");
+    assert!(rt.find("machines-error").is_some());
+    let reason = "Couldn't reach alex@vps.";
+    deliver(
+        &mut rt,
+        &set_up,
+        put(json!({"problem":{"step":"remove","message":reason}})),
+    );
+    assert!(shows(&rt, reason));
+    assert!(rt.find("machines-error").is_none(), "the machine itself says why");
+    rt.click("machine-host-alex@vps-options");
+    rt.frame(0.2);
+    assert!(rt.find("machine-menu-remove").is_none());
+    rt.click("machine-menu-uninstall");
+    rt.frame(0.2);
+    rt.click("machine-uninstall-confirm");
+    let again = next_page_rpc(&rx, "ssh.remove");
+    deliver(&mut rt, &set_up, json!({"_tag":"Deleted","key":"alex@vps"}));
+    reply(&mut rt, &again, json!({"host":"alex@vps","data":false}));
+    assert!(rt.find("machine-host-alex@vps").is_none());
 }
 
 #[test]
@@ -764,7 +835,6 @@ fn management_machines_setup_keeps_the_invitation_out_of_ssh() {
     rt.frame(0.2);
     assert!(rt.find("machines-level").is_none());
     setup_click(&mut rt, "machines-ssh-start");
-    management_stream(&rx, "ssh.hosts");
     let setup = next_page_rpc(&rx, "ssh.provision");
     assert_eq!(setup["params"]["input"], json!({"host":"alex@studio:2222"}));
 }
@@ -841,7 +911,6 @@ fn management_machines_cloud_waits_for_selection_confirmation_and_a_running_mach
     assert!(connect[0] + connect[2] <= dialog[0] + dialog[2]);
     setup_click(&mut rt, "machines-cloud-connect-b");
     setup_click(&mut rt, "machines-cloud-confirm");
-    management_stream(&rx, "ssh.hosts");
     let connect = next_page_rpc(&rx, "ssh.cloud");
     assert_eq!(connect["params"]["input"], json!({"provider":"boat","resource":"b","action":"connect"}));
     assert!(rt.find("machines-ssh-steps").is_some());

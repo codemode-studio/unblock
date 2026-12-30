@@ -262,7 +262,15 @@ export default Extension.make({
     yield* Effect.addFinalizer(() =>
       Effect.forEach([...forwards.keys()], stopForward, { discard: true }),
     );
-    for (const record of yield* Effect.orDie(hosts.query())) {
+    for (const { step, ...found } of yield* Effect.orDie(hosts.query())) {
+      const record: HostRecord =
+        step === "remove"
+          ? {
+              ...found,
+              problem: { step, message: "Unblock closed here before the removal ended." },
+            }
+          : { ...found, ...(step === undefined ? {} : { step }) };
+      if (step === "remove") yield* save(record);
       if (!record.provider) yield* startForward(record, record.host).pipe(Effect.orDie);
     }
 
@@ -629,8 +637,10 @@ export default Extension.make({
         const sent =
           record.machine !== undefined || (record.run ?? []).some((each) => each.step === "send");
         const forget = Effect.as(Effect.orDie(hosts.delete(host)), { host, data: false });
+        const { step: _step, problem: _problem, ...kept } = record;
         busy.add(host);
         return yield* Effect.gen(function* () {
+          yield* save({ ...kept, step: "remove", updatedAt: yield* now });
           const answered = yield* Remote.upload(host).pipe(
             Effect.as(true),
             Effect.catch((failure) => (sent ? Effect.fail(failure) : Effect.succeed(false))),
@@ -660,7 +670,7 @@ export default Extension.make({
           Effect.catch((failure) =>
             Effect.gen(function* () {
               yield* save({
-                ...record,
+                ...kept,
                 problem: { step: "remove", message: said(failure) },
                 updatedAt: yield* now,
               });

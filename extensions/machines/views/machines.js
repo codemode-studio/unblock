@@ -210,12 +210,20 @@ function identity(item, text) {
         ]),
       ]),
     ]),
-    item.expired || text
-      ? label(item.expired ? item.activity : text, "meta", {
-          truncate: true,
-          color: item.expired ? "status-warning" : "text-weaker",
-        })
-      : null,
+    item.notice
+      ? tooltip({ text: item.notice.failed ? item.notice.text : "" }, [
+          label(item.notice.text, "meta", {
+            key: item.key + "-notice",
+            truncate: true,
+            color: item.notice.failed ? "status-danger" : "text-weaker",
+          }),
+        ])
+      : item.expired || text
+        ? label(item.expired ? item.activity : text, "meta", {
+            truncate: true,
+            color: item.expired ? "status-warning" : "text-weaker",
+          })
+        : null,
   ]);
 }
 
@@ -225,6 +233,12 @@ function removalOf({ type, data }) {
     : type === "device"
       ? "Forget device"
       : null;
+}
+
+/** How far taking Unblock off a machine set up over SSH is, or why it stopped. */
+function uninstallNotice(host) {
+  if (host?.step === "remove") return { text: "Removing Unblock" };
+  return host?.problem?.step === "remove" ? { text: host.problem.message, failed: true } : null;
 }
 
 function seconds(ms) {
@@ -326,6 +340,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   let routesKey = null;
   let hostsKey = null;
   const hosts = new Map();
+  const uninstalls = new Map();
   const cancelledSignIns = new Map();
   let pending = null;
   let error = null;
@@ -333,6 +348,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   let panel = null;
   let options = null;
   let removing = null;
+  let uninstalling = null;
   let renewal;
   let shortCode = null;
   let codeKey = null;
@@ -385,7 +401,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     leavePanel();
     panel = null;
     options = null;
-    removing = null;
+    removing = uninstalling = null;
   }
 
   function refresh() {
@@ -397,6 +413,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     checksLinks = true;
     if (!accessKey) accessKey = subscribe("machines.access", {});
     if (!linkedKey) linkedKey = subscribe("machines.linked", {});
+    if (!hostsKey) hostsKey = subscribe("ssh.hosts", {});
   }
 
   let arrived = null;
@@ -437,6 +454,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     codeKey = nearbyKey = shortCode = nearby = null;
     clearTimeout(searching);
     hosts.clear();
+    uninstalls.clear();
     machine = null;
     links = [];
     requests.clear();
@@ -612,6 +630,17 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           } else if (item._tag === "Put") hosts.set(item.document.host, item.document);
           else hosts.delete(item.key);
         }
+      return true;
+    }
+    const uninstall = uninstalls.get(frame.id);
+    if (uninstall) {
+      uninstalls.delete(frame.id);
+      if (frame.error)
+        error = {
+          message: rpc.reason(frame.error, "Couldn’t remove Unblock."),
+          host: uninstall.host,
+        };
+      else if (uninstall.back) run("forget", { device: uninstall.back });
       return true;
     }
     if (frame.id === codeKey) {
@@ -1954,6 +1983,28 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     });
   }
 
+  function uninstallDialog() {
+    if (!uninstalling) return null;
+    const { item, anchor } = uninstalling;
+    const { host } = item.setUp;
+    return confirmDialog({
+      key: "machine-uninstall",
+      title: "Remove Unblock from " + item.data.name + "?",
+      message:
+        "This stops Unblock there, deletes the release and Node that setup installed, and removes the link. Threads and settings there stay.",
+      confirmTitle: "Remove Unblock",
+      confirmDisabled: !ctx.connected,
+      focusReturn: anchor,
+      onCancel: () => {
+        uninstalling = null;
+      },
+      onConfirm: () => {
+        uninstalling = error = null;
+        uninstalls.set(invoke("ssh.remove", { host }), { host, back: item.back?.data.id });
+      },
+    });
+  }
+
   function details(item) {
     const { type, data } = item;
     const device = type === "device";
@@ -2223,6 +2274,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     const routes = !item.expired && !!item.data.addresses?.length;
     const device = item.type === "device" ? item : item.back;
     const canReduce = device?.data.status === "active" && device.data.level !== "read-only";
+    const { setUp } = item;
     return anchored(
       {
         anchor: key,
@@ -2287,8 +2339,23 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
                 symbol: "close",
                 danger: true,
                 height: 28,
-                disabled: !!pending || !ctx.connected,
+                disabled: !!pending || !ctx.connected || setUp?.step === "remove",
                 onPress: () => askToRemove(item, key),
+              })
+            : null,
+          setUp && remove ? menuDivider() : null,
+          setUp
+            ? menuItem({
+                key: "machine-menu-uninstall",
+                title: "Remove Unblock",
+                symbol: "delete",
+                danger: true,
+                height: 28,
+                disabled: !!pending || !ctx.connected || !!setUp.step,
+                onPress: () => {
+                  dismiss();
+                  uninstalling = { item, anchor: key };
+                },
               })
             : null,
         ]),
@@ -2764,7 +2831,9 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         status: activity,
       };
     });
+    const setUps = [...hosts.values()].filter((host) => host.machine && !host.provider);
     const remote = links.map((link, index) => {
+      const setUp = setUps.find((host) => host.machine === link.machine);
       const expired = link.status === "expired" || !!link.ended;
       const back = paired.find(({ data }) => data.kind === "link" && data.id === link.machine);
       const reachable = !expired && (link.status === "reachable" || !!back?.data.connections);
@@ -2787,6 +2856,8 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         linked: link.level === "full-access" && !expired,
         id: link.machine,
         data: Object.assign({}, link, { name }),
+        setUp,
+        notice: uninstallNotice(setUp),
         icon: iconOf(link.machine),
         expired,
         offline,
@@ -2800,6 +2871,22 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       };
     });
     const clients = paired.filter((client) => !remote.some(({ back }) => back === client));
+    const unlinked = setUps
+      .filter(
+        (host) => uninstallNotice(host) && !links.some((link) => link.machine === host.machine),
+      )
+      .map((setUp) => ({
+        key: "machine-host-" + setUp.host,
+        type: "host",
+        machine: setUp.machine,
+        id: setUp.machine,
+        data: { name: setUp.name },
+        setUp,
+        notice: uninstallNotice(setUp),
+        icon: iconOf(setUp.machine),
+        color: "icon-weaker",
+        subtitle: "Not linked",
+      }));
     const reached = reachedUs(clients);
     const peers = [...remote, ...reached];
     const devicesOnly = clients.filter(
@@ -2879,7 +2966,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           ),
         ]),
         rule(),
-        error
+        error && !uninstallNotice(hosts.get(error.host))?.failed
           ? feedback("machines-error", error.message, {
               action:
                 error.retry && ctx.connected
@@ -2896,10 +2983,11 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
             })
           : null,
         tab === "machines-list"
-          ? list([local, ...peers].filter(Boolean), devicesOnly, width)
+          ? list([local, ...peers, ...unlinked].filter(Boolean), devicesOnly, width)
           : map(local, [...peers, ...devicesOnly], width, chrome.height),
         popover(chrome, peers),
         removal(),
+        uninstallDialog(),
         sync.render(chrome),
       ],
     );
