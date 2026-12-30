@@ -50,7 +50,7 @@ catalog:
   typescript: 7.0.2
   unicode-segmenter: 0.17.3
   unified: 11.0.5
-  vite-plus: 1.9.0
+  vite-plus: 1.12.0
   ws: 8.23.1
   yaml: 2.9.0
 
@@ -59,7 +59,7 @@ allowBuilds:
   koffi: false
 
 overrides:
-  vite: npm:@voidzero-dev/vite-plus-core@8.4.0
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.5000
   micromark-util-types: 2.0.2
   # As in T3 Code: the adapter always passes the user's own Claude executable, so the SDK's bundled native binaries are cut.
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-darwin-arm64": "-"

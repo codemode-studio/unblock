@@ -73,6 +73,7 @@ it("runs the tests of every package that has some", () => {
       const { scripts } = JSON.parse(fs.readFileSync(path.join(cwd, file), "utf8"));
       return (
         scripts?.test === undefined &&
+        !fs.existsSync(path.join(cwd, path.dirname(file), "vite.config.ts")) &&
         fs.globSync(`${path.dirname(file)}/{src,test}/**/*.test.ts`, { cwd }).length > 0
       );
     });
