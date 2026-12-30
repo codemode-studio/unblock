@@ -178,8 +178,7 @@ module.exports = function createPage({
   });
   const nameProject = projectNames(ctx);
 
-  let bots = new Map();
-  let botsKey = null;
+  const botById = (id) => ctx.bots.find((bot) => bot.id === id);
   let providers = null;
   let providersKey = null;
   let providersError = null;
@@ -273,7 +272,6 @@ module.exports = function createPage({
       stream = subscribe("automations.all", {});
     }
     kinds.load();
-    readBots();
     if (area === "workflows") workflowsTab().follow();
     else readWorkflows();
     if (opened) readForDetail();
@@ -291,10 +289,6 @@ module.exports = function createPage({
     if (!ctx.connected || !enabled("machines")) return;
     machineKey = invoke("machines.status", {});
     linksKey = invoke("machines.links", {});
-  }
-
-  function readBots() {
-    if (enabled("bots")) botsKey = invoke("bots.list", {});
   }
 
   function readProviders() {
@@ -331,7 +325,7 @@ module.exports = function createPage({
 
   function disconnect() {
     scheduling.follow(null);
-    stream = botsKey = providersKey = machineKey = linksKey = places = null;
+    stream = providersKey = machineKey = linksKey = places = null;
     kinds.disconnect();
     history.disconnect();
     if (toggles.size || starting || removing?.key) error = lost;
@@ -375,10 +369,8 @@ module.exports = function createPage({
     const before = automations.get(automation.id);
     automations.set(automation.id, automation);
     revisions.set(automation.id, ++revision);
-    const bot = botOf(automation);
     const workflow = workflowOf(automation);
     if (workflow !== undefined && !listed.key && !listed.names?.has(workflow)) readWorkflows();
-    if (bot && !before && !botsKey && !bots.get(bot)?.routines?.includes(automation.id)) readBots();
     const open = forms.get(automation.id);
     if (open && !open.triggers.changed() && !same(before?.triggers, automation.triggers)) {
       open.triggers.set(automation.triggers);
@@ -674,7 +666,7 @@ module.exports = function createPage({
     const { automation } = removing;
     const bot = botOf(automation);
     removing.error = null;
-    removing.key = bots.get(bot)?.routines?.includes(automation.id)
+    removing.key = botById(bot)?.routines?.includes(automation.id)
       ? invoke("bots.removeRoutine", { bot, automationId: automation.id })
       : invoke("automations.remove", { automationId: automation.id });
   }
@@ -733,14 +725,6 @@ module.exports = function createPage({
       }
       if (entry.triggers.receive(frame)) return true;
     }
-    if (botsKey && frame.id === botsKey) {
-      botsKey = null;
-      if (!frame.error) {
-        bots = new Map(frame.result.bots.map((bot) => [bot.id, bot]));
-        revision++;
-      }
-      return true;
-    }
     if (providersKey && frame.id === providersKey) {
       providersKey = null;
       if (frame.error) providersError = rpc.reason(frame.error, "Couldn’t read the models.");
@@ -796,7 +780,7 @@ module.exports = function createPage({
   function where(automation) {
     const action = commandOf(automation);
     if (!action) return projectTitle(automation.projectId);
-    const bot = bots.get(botOf(automation));
+    const bot = botById(botOf(automation));
     if (action.command === "bots.send") return "message " + (bot?.name ?? "a deleted bot");
     if (action.command === "bots.consolidate") {
       return "review the memory of " + (bot?.name ?? "a deleted bot");
@@ -1170,7 +1154,7 @@ module.exports = function createPage({
         contextRow(entry, values, busy),
       ]);
     }
-    const bot = bots.get(botOf(values));
+    const bot = botById(botOf(values));
     if (action.command === "bots.send") {
       return group("Then message " + (bot?.name ?? "a deleted bot"), [
         promptField(entry, action.input.text ?? "", "What to tell it", (text) =>

@@ -241,8 +241,8 @@ fn live_project_script_runs_in_a_new_terminal_tab_and_claims_control_when_done()
     let (mut rt, rx) = shell.runtime();
     let stream = connect_thread(&mut rt, &rx);
     let first = rx.try_recv().expect("project list");
-    let projects = if first["params"]["id"] == "bots.list" {
-        reply(&mut rt, &first, json!({"bots":[]}));
+    let projects = if first["params"]["id"] == "bots.all" {
+        list_bots(&mut rt, first["id"].as_str().unwrap(), json!([]));
         let preferences = rx.try_recv().expect("watch preferences");
         assert_eq!(preferences["params"]["id"], "settings.changes");
         rx.try_recv().expect("project list after settings")

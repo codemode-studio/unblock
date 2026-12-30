@@ -570,7 +570,7 @@ fn empty_workspace_with(extensions: Value) -> (Runtime<Window>, Receiver<Value>)
             continue;
         }
         match call["params"]["id"].as_str() {
-            Some("bots.list") => reply(&mut rt, &call, json!({"bots":[]})),
+            Some("bots.all") => list_bots(&mut rt, call["id"].as_str().unwrap(), json!([])),
             Some("projects.list") => reply(&mut rt, &call, json!({"projects":[]})),
             Some("settings.changes") => deliver(
                 &mut rt,

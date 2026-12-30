@@ -84,6 +84,9 @@ const ctx = {
   generations: new Map(),
   machineKey: null,
   localMachine: null,
+  get bots() {
+    return bots.items;
+  },
   space: null,
   spaceKey: null,
   localSetting,
@@ -152,7 +155,8 @@ const bots = {
   items: [],
   selectedId: null,
   loaded: false,
-  listKey: null,
+  stream: null,
+  generation: undefined,
   getKey: null,
   getBotId: null,
   activityKey: null,
@@ -341,7 +345,6 @@ function openInvitation(link) {
 }
 
 function extensionChanges(events) {
-  const hadBots = enabled("bots");
   const hadMachines = enabled("machines");
   const hadShortcuts = enabled("shortcuts");
   for (const event of events) {
@@ -402,7 +405,7 @@ function extensionChanges(events) {
     currentPage = null;
     inbox.follow = false;
   }
-  if (!hadBots && enabled("bots")) fetchBots();
+  followBots();
   updates.follow();
   followInboxUnread();
   followInboxAll();
@@ -1225,10 +1228,37 @@ function runInboxAction(command, input, meta = null) {
   inbox.actionKey = invoke(command, input);
 }
 
-function fetchBots() {
-  if (bots.listKey) return;
+/** Runs from the first connection on, before the shell hears which extensions are loaded. */
+function followBots() {
+  const generation = ctx.generations.get("bots");
+  const reloaded = bots.generation !== undefined && bots.generation !== generation;
+  bots.generation = generation;
+  if (bots.stream && (reloaded || !enabled("bots"))) {
+    unsubscribe(bots.stream);
+    bots.stream = null;
+  }
+  if (bots.stream || !enabled("bots")) return;
   bots.error = null;
-  bots.listKey = invoke("bots.list", {});
+  bots.stream = subscribe("bots.all", {});
+}
+
+function botChange(item) {
+  if (item._tag === "Deleted") return removeBotLocal(item.key);
+  if (item._tag === "Put") return putBotLocal(item.document);
+  bots.error = null;
+  bots.loaded = true;
+  bots.items = item.documents.toSorted(byAge);
+  followBotRoutines();
+  selectListedBot(true);
+}
+
+const byAge = (a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1);
+
+function selectListedBot(reread = false) {
+  const listed = bots.items.some((entry) => entry.id === bots.selectedId);
+  if (!listed) bots.selectedId = bots.items[0]?.id ?? null;
+  if ((reread || !listed) && currentPage === "bots" && bots.selectedId)
+    fetchBotDetail(bots.selectedId);
 }
 
 function fetchBotActivity(botId) {
@@ -2246,19 +2276,12 @@ function receive(frame) {
     return true;
   }
 
-  if (frame.id === bots.listKey) {
-    bots.listKey = null;
-    if (frame.error) {
-      bots.error = rpc.reason(frame.error, "Unable to load bots.");
-    } else {
-      bots.error = null;
-      bots.loaded = true;
-      bots.items = frame.result?.bots ?? [];
-      followBotRoutines();
-      if (!bots.items.some((entry) => entry.id === bots.selectedId)) {
-        bots.selectedId = bots.items[0]?.id ?? null;
-      }
-      if (currentPage === "bots" && bots.selectedId) fetchBotDetail(bots.selectedId);
+  if (bots.stream && frame.id === bots.stream) {
+    if (frame.chunk) for (const { item } of frame.result) botChange(item);
+    else {
+      bots.stream = null;
+      if (frame.error && !rpc.interrupted(frame.error))
+        bots.error = rpc.reason(frame.error, "Unable to load bots.");
     }
     return true;
   }
@@ -2638,7 +2661,7 @@ function disconnect() {
   ctx.localMachine = null;
   ctx.spaceKey = null;
   ctx.space = null;
-  bots.listKey = null;
+  bots.stream = null;
   bots.getKey = null;
   bots.getBotId = null;
   bots.activityKey = null;
@@ -2742,10 +2765,14 @@ function removeBotLocal(botId) {
   bots.items = bots.items.filter((entry) => entry.id !== botId);
   bots.details.delete(botId);
   followBotRoutines();
-  if (bots.selectedId === botId) {
-    bots.selectedId = bots.items[0]?.id ?? null;
-    if (currentPage === "bots" && bots.selectedId) fetchBotDetail(bots.selectedId);
-  }
+  selectListedBot();
+}
+
+function putBotLocal(bot) {
+  if (bots.items.some((entry) => entry.id === bot.id)) updateBotLocal(bot);
+  else bots.items = [...bots.items, bot].toSorted(byAge);
+  followBotRoutines();
+  selectListedBot();
 }
 
 function updateBotLocal(bot) {
@@ -2760,8 +2787,8 @@ const newBotModal = require("./new-bot")({
   onCreated(bot) {
     lastBotStyle = bot.avatar?.face?.style ?? lastBotStyle;
     bots.error = null;
-    bots.items = [...bots.items, bot];
     chooseBot(bot.id);
+    putBotLocal(bot);
   },
 });
 
@@ -3579,7 +3606,7 @@ module.exports = {
   chooseBot,
   newBot,
   botInspector,
-  fetchBots,
+  followBots,
   watchSettings,
   preferences: () => settings.local,
   localSetting,

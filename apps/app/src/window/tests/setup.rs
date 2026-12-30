@@ -407,11 +407,9 @@ fn setup_offers_to_link_only_other_machines_that_run_unblock() {
 fn setup_keeps_model_choices_in_the_space_that_overrode_them() {
     let (mut rt, rx) = live_runtime();
     let _stream = connect_thread(&mut rt, &rx);
-    reply(
-        &mut rt,
-        &next_page_rpc(&rx, "bots.list"),
-        json!({"bots":[]}),
-    );
+    let bots = rx.try_recv().unwrap();
+    assert_eq!(bots["params"]["id"], "bots.all");
+    list_bots(&mut rt, bots["id"].as_str().unwrap(), json!([]));
     let prefs = rx.try_recv().unwrap();
     assert_eq!(prefs["params"]["id"], "settings.changes");
     answer_projects(&mut rt, &rx);

@@ -430,20 +430,41 @@ fn palette_finds_threads_and_projects_and_opens_the_pick_on_enter() {
 include!("inbox.rs");
 
 #[test]
+fn a_bot_that_syncs_in_shows_changes_and_leaves_the_open_section_by_itself() {
+    let (mut rt, _rx) = live_header();
+    let bot = |name: &str| {
+        json!({"id":"radar", "name":name, "accessMode":"auto", "avatar":{"color":"blue"}, "createdAt":1})
+    };
+    deliver(
+        &mut rt,
+        BOTS_STREAM,
+        json!({"_tag":"Put","document":bot("Radar")}),
+    );
+    rt.frame(0.4);
+    assert!(rt.find("radar").is_some());
+    assert!(shows(&rt, "Radar"));
+    deliver(
+        &mut rt,
+        BOTS_STREAM,
+        json!({"_tag":"Put","document":bot("Lookout")}),
+    );
+    rt.frame(0.4);
+    assert!(shows(&rt, "Lookout") && !shows(&rt, "Radar"));
+    deliver(&mut rt, BOTS_STREAM, json!({"_tag":"Deleted","key":"radar"}));
+    rt.frame(0.4);
+    assert!(!shows(&rt, "Lookout"));
+}
+
+#[test]
 fn stacked_bot_avatars_switch_bots_without_expanding_the_sidebar_section() {
     let (mut rt, rx) = live_header();
-    rt.click("Bots");
-    rt.frame(0.2);
-    rt.click("Bots");
-    rt.frame(0.2);
-    let list = next_page_rpc(&rx, "bots.list");
-    reply(
+    list_bots(
         &mut rt,
-        &list,
-        json!({"bots": [
+        BOTS_STREAM,
+        json!([
             {"id":"alpha", "name":"Alpha", "accessMode":"approval-required", "avatar":{"color":"blue"}},
             {"id":"beta", "name":"Beta", "accessMode":"approval-required", "avatar":{"color":"green"}}
-        ]}),
+        ]),
     );
     rt.frame(0.3);
     rt.click("Bots");
@@ -484,11 +505,6 @@ fn stacked_bot_avatars_switch_bots_without_expanding_the_sidebar_section() {
 fn live_bots_lists_inspects_memory_sends_and_manages_bots_without_showing_model() {
     let (mut rt, rx) = live_header();
 
-    rt.click("Bots");
-    rt.frame(0.2);
-    rt.click("Bots");
-    rt.frame(0.2);
-    let list = next_page_rpc(&rx, "bots.list");
     no_loading_text(&rt, "bots list read");
 
     let bot = json!({
@@ -510,7 +526,7 @@ fn live_bots_lists_inspects_memory_sends_and_manages_bots_without_showing_model(
     second["id"] = json!("bot-checks");
     second["name"] = json!("Checks");
     second["machine"] = json!("ed25519:another-machine-key");
-    reply(&mut rt, &list, json!({"bots": [bot, second]}));
+    list_bots(&mut rt, BOTS_STREAM, json!([bot, second]));
     rt.click("bot-radar");
     rt.frame(0.2);
     assert!(rt.find("page-bots").is_some());
@@ -702,15 +718,10 @@ fn a_message_to_a_bot_shows_with_its_work_at_once_and_lands_in_place() {
             "modelSelection":{"instanceId":"scripted","model":"scripted-model"},"threadId":thread})
     };
     let (mut rt, rx) = live_header();
-    for _ in 0..2 {
-        rt.click("Bots");
-        rt.frame(0.2);
-    }
-    let list = next_page_rpc(&rx, "bots.list");
-    reply(
+    list_bots(
         &mut rt,
-        &list,
-        json!({"bots":[bot("radar", json!("t-radar")), bot("fresh", Value::Null)]}),
+        BOTS_STREAM,
+        json!([bot("radar", json!("t-radar")), bot("fresh", Value::Null)]),
     );
     let bubbles = |rt: &Runtime<Window>| {
         rt.elements()
@@ -1195,11 +1206,6 @@ fn new_bot_modal_creates_bot_without_leaving_the_current_view() {
 #[test]
 fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
     let (mut rt, rx) = live_header();
-    rt.click("Bots");
-    rt.frame(0.2);
-    rt.click("Bots");
-    rt.frame(0.2);
-    let list = next_page_rpc(&rx, "bots.list");
     let bot = json!({
         "id": "bot-chief",
         "name": "Chief of Staff",
@@ -1215,7 +1221,7 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
         "createdAt": 1,
         "updatedAt": 1
     });
-    reply(&mut rt, &list, json!({"bots": [bot]}));
+    list_bots(&mut rt, BOTS_STREAM, json!([bot]));
     rt.click("bot-chief");
     rt.frame(0.2);
 
@@ -1588,11 +1594,6 @@ fn bot_mentions_pair_chat_and_event_topic_routine_work_end_to_end() {
     );
     rt.frame(0.1);
 
-    rt.click("Bots");
-    rt.frame(0.2);
-    rt.click("Bots");
-    rt.frame(0.2);
-    let list = next_page_rpc(&rx, "bots.list");
     let chief = json!({
         "id": "bot-chief",
         "name": "Chief of Staff",
@@ -1623,7 +1624,7 @@ fn bot_mentions_pair_chat_and_event_topic_routine_work_end_to_end() {
         "createdAt": 2,
         "updatedAt": 2
     });
-    reply(&mut rt, &list, json!({"bots": [chief, shipwright]}));
+    list_bots(&mut rt, BOTS_STREAM, json!([chief, shipwright]));
     rt.click("bot-chief");
     rt.frame(0.2);
 
@@ -2017,16 +2018,11 @@ include!("extension_views.rs");
 
 #[test]
 fn settings_and_search_keep_the_selected_bot_and_its_draft_mounted() {
-    let (mut rt, rx) = live_header();
-    rt.click("Bots");
-    rt.frame(0.2);
-    rt.click("Bots");
-    rt.frame(0.2);
-    let list = next_page_rpc(&rx, "bots.list");
-    reply(
+    let (mut rt, _rx) = live_header();
+    list_bots(
         &mut rt,
-        &list,
-        json!({"bots": [{
+        BOTS_STREAM,
+        json!([{
             "id": "bot-radar",
             "name": "Radar",
             "accessMode": "auto",
@@ -2034,7 +2030,7 @@ fn settings_and_search_keep_the_selected_bot_and_its_draft_mounted() {
             "instructions": "Watch CI.",
             "avatar": {"color": "cyan"},
             "modelSelection": {"instanceId": "scripted", "model": "mini"}
-        }]}),
+        }]),
     );
     rt.click("bot-radar");
     rt.frame(0.2);
@@ -2110,15 +2106,10 @@ include!("project_settings.rs");
 #[test]
 fn bot_composer_docks_its_errors_at_the_narrower_width() {
     let (mut rt, rx) = live_header();
-    rt.click("Bots");
-    rt.frame(0.2);
-    rt.click("Bots");
-    rt.frame(0.2);
-    let list = next_page_rpc(&rx, "bots.list");
-    reply(
+    list_bots(
         &mut rt,
-        &list,
-        json!({"bots": [{"id": "bot-radar", "name": "Radar", "avatar": {"color": "cyan"}, "accessMode": "approval-required", "threadId": "t-radar"}]}),
+        BOTS_STREAM,
+        json!([{"id": "bot-radar", "name": "Radar", "avatar": {"color": "cyan"}, "accessMode": "approval-required", "threadId": "t-radar"}]),
     );
     rt.click("bot-radar");
     rt.frame(0.2);
@@ -2179,17 +2170,12 @@ fn bot_composer_docks_its_errors_at_the_narrower_width() {
 
 #[test]
 fn bot_inspector_resizes_within_its_limits_and_keeps_its_width() {
-    let (mut rt, rx) = live_header();
+    let (mut rt, _rx) = live_header();
     rt.set_viewport((1440., 900.), 1.);
-    rt.click("Bots");
-    rt.frame(0.2);
-    rt.click("Bots");
-    rt.frame(0.2);
-    let list = next_page_rpc(&rx, "bots.list");
-    reply(
+    list_bots(
         &mut rt,
-        &list,
-        json!({"bots": [{"id": "bot-radar", "name": "Radar", "avatar": {"color": "cyan"}, "accessMode": "auto", "threadId": "t-radar"}]}),
+        BOTS_STREAM,
+        json!([{"id": "bot-radar", "name": "Radar", "avatar": {"color": "cyan"}, "accessMode": "auto", "threadId": "t-radar"}]),
     );
     rt.click("bot-radar");
     rt.frame(0.3);

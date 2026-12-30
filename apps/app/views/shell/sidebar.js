@@ -981,10 +981,7 @@ function rowList(model, drawRow, drawBot, switching, expanding, live) {
             focusReturn: "sidebar-rows",
             fill: "bg-weak",
             order,
-            onPress: () => {
-              toggle("bots", open);
-              if (liveBots && !open && live.connected) live.pages.fetchBots();
-            },
+            onPress: () => toggle("bots", open),
             keepOnScreen: liveBots ? "Bots" : "bots",
             fadeContents: true,
             enter,

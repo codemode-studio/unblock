@@ -107,7 +107,6 @@ fn enter(rt: &mut Runtime<Window>, rx: &Receiver<Value>) -> (String, Value) {
             .unwrap_or_else(|| panic!("expected {id}"))
             .clone()
     };
-    reply(rt, &asked("bots.list"), json!({"bots": []}));
     let stream = asked("automations.all")["id"].as_str().unwrap().to_owned();
     (stream, asked("automations.triggers"))
 }

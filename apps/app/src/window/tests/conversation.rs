@@ -694,7 +694,7 @@ fn save_current_as_preset_shows_only_when_no_preset_has_the_same_effort_and_spee
     let mut prefs = None;
     for call in rx.try_iter().collect::<Vec<_>>() {
         match call["params"]["id"].as_str() {
-            Some("bots.list") => reply(&mut rt, &call, json!({"bots":[]})),
+            Some("bots.all") => list_bots(&mut rt, call["id"].as_str().unwrap(), json!([])),
             Some("projects.list") => reply(
                 &mut rt,
                 &call,
@@ -767,7 +767,7 @@ fn live_presets_follow_settings_and_save_pick_reorder_and_remove_through_command
     let mut prefs = None;
     for call in rx.try_iter().collect::<Vec<_>>() {
         match call["params"]["id"].as_str() {
-            Some("bots.list") => reply(&mut rt, &call, json!({"bots":[]})),
+            Some("bots.all") => list_bots(&mut rt, call["id"].as_str().unwrap(), json!([])),
             Some("projects.list") => reply(
                 &mut rt,
                 &call,
@@ -929,7 +929,7 @@ fn hiding_models_updates_composer_picker_and_presets_editor_model_dropdown_in_re
     let mut prefs = None;
     for call in rx.try_iter().collect::<Vec<_>>() {
         match call["params"]["id"].as_str() {
-            Some("bots.list") => reply(&mut rt, &call, json!({"bots":[]})),
+            Some("bots.all") => list_bots(&mut rt, call["id"].as_str().unwrap(), json!([])),
             Some("projects.list") => reply(
                 &mut rt,
                 &call,
@@ -4437,20 +4437,12 @@ fn bot_composer_stays_out_of_persistent_thread_drafts() {
     };
     let root = workspace.home.join("spaces/test");
     std::fs::create_dir_all(&root).unwrap();
-    let (mut rt, rx) = live_header();
+    let (mut rt, _rx) = live_header();
     rt.update(|s, _| s.restore_session(workspace.session()).unwrap());
-    rt.click("Bots");
-    rt.frame(0.2);
-    rt.click("Bots");
-    rt.frame(0.2);
-    let list = rx
-        .try_iter()
-        .find(|f| f["params"]["id"] == "bots.list")
-        .unwrap();
-    reply(
+    list_bots(
         &mut rt,
-        &list,
-        json!({"bots":[{"id":"bot-radar","name":"Radar","accessMode":"auto","machine":"local","instructions":"Watch CI.","avatar":{"color":"cyan"},"modelSelection":{"instanceId":"scripted","model":"mini"}}]}),
+        BOTS_STREAM,
+        json!([{"id":"bot-radar","name":"Radar","accessMode":"auto","machine":"local","instructions":"Watch CI.","avatar":{"color":"cyan"},"modelSelection":{"instanceId":"scripted","model":"mini"}}]),
     );
     rt.click("bot-radar");
     rt.frame(0.2);

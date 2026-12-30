@@ -1260,7 +1260,7 @@ module.exports = {
           }
           if (!connected) {
             connected = true;
-            pages.fetchBots();
+            pages.followBots();
             outgoing.push(pages.watchSettings());
             refreshProjects();
           }

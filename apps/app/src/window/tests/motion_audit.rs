@@ -878,11 +878,6 @@ fn cross_app_elevation_geometry_and_composer_spacing() {
     //    - bot composer @ trigger matches 28px model/send height
     {
         let (mut rt, rx) = live_header();
-        rt.click("Bots");
-        rt.frame(0.2);
-        rt.click("Bots");
-        rt.frame(0.2);
-        let bots_req = next_rpc(&rx, "bots.list");
         let bot_id = "bot-chief";
         let bot_obj = json!({
             "id": bot_id,
@@ -894,7 +889,7 @@ fn cross_app_elevation_geometry_and_composer_spacing() {
             "routines": [],
             "machine": "local"
         });
-        reply(&mut rt, &bots_req, json!({"bots": [bot_obj]}));
+        list_bots(&mut rt, BOTS_STREAM, json!([bot_obj]));
         rt.frame(0.3);
 
         rt.click("bot-chief");

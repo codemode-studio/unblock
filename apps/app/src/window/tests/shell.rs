@@ -1227,24 +1227,14 @@ fn a_selected_bot_row_draws_its_whole_outline() {
 #[test]
 fn sidebar_bots_and_settled_collapse_and_expand_smoothly_without_jumping() {
     let (mut rt, rx) = live_header();
-    rt.click("Bots");
-    rt.frame(0.2);
-    rt.click("Bots");
-    rt.frame(0.2);
-    let bots_list = rx
-        .try_iter()
-        .find(|f| f["params"]["id"] == "bots.list")
-        .unwrap();
-    reply(
+    list_bots(
         &mut rt,
-        &bots_list,
-        json!({
-            "bots": [
-                {"id": "b1", "name": "Chief of Staff", "avatar": {"color": "blue"}},
-                {"id": "b2", "name": "Shipwright", "avatar": {"color": "green"}},
-                {"id": "b3", "name": "Courier", "avatar": {"color": "purple"}}
-            ]
-        }),
+        BOTS_STREAM,
+        json!([
+            {"id": "b1", "name": "Chief of Staff", "avatar": {"color": "blue"}},
+            {"id": "b2", "name": "Shipwright", "avatar": {"color": "green"}},
+            {"id": "b3", "name": "Courier", "avatar": {"color": "purple"}}
+        ]),
     );
     sidebar_change(
         &mut rt,
@@ -1825,23 +1815,13 @@ fn native_notifications_gate_on_focus_post_dismiss_and_select_thread_on_click() 
 
 #[test]
 fn sidebar_bot_avatar_does_not_jump_when_navigating_between_pages() {
-    let (mut rt, rx) = live_header();
-    rt.click("Bots");
-    rt.frame(0.2);
-    rt.click("Bots");
-    rt.frame(0.2);
-    let bots_list = rx
-        .try_iter()
-        .find(|f| f["params"]["id"] == "bots.list")
-        .unwrap();
-    reply(
+    let (mut rt, _rx) = live_header();
+    list_bots(
         &mut rt,
-        &bots_list,
-        json!({
-            "bots": [
-                {"id": "b1", "name": "Sentinel", "accessMode": "auto", "avatar": {"color": "green"}}
-            ]
-        }),
+        BOTS_STREAM,
+        json!([
+            {"id": "b1", "name": "Sentinel", "accessMode": "auto", "avatar": {"color": "green"}}
+        ]),
     );
     rt.frame(0.5);
 

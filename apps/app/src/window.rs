@@ -3089,8 +3089,8 @@ mod tests {
 
     fn answer_projects(rt: &mut Runtime<Window>, rx: &Receiver<Value>) {
         let first = rx.try_recv().expect("project list");
-        let projects = if first["params"]["id"] == "bots.list" {
-            reply(rt, &first, json!({"bots":[]}));
+        let projects = if first["params"]["id"] == "bots.all" {
+            list_bots(rt, first["id"].as_str().unwrap(), json!([]));
             let preferences = rx.try_recv().expect("watch preferences");
             assert_eq!(preferences["params"]["id"], "settings.changes");
             rx.try_recv().expect("project list after settings")
@@ -3150,6 +3150,13 @@ mod tests {
         rt.update(|s, _| s.offline().unwrap());
         rt.frame(0.2);
     }
+    /// The stream of bots that the shell of `live_header` follows.
+    const BOTS_STREAM: &str = "pages:1";
+
+    fn list_bots(rt: &mut Runtime<Window>, stream: &str, bots: Value) {
+        deliver(rt, stream, json!({"_tag":"Snapshot","documents":bots}));
+    }
+
 
     /// Waits for `src` to finish decoding on Rune's decode threads, then draws the frame its wake
     /// asks for, so the view shows the image instead of its placeholder.
@@ -3831,7 +3838,7 @@ mod tests {
                 continue;
             }
             match call["params"]["id"].as_str().unwrap() {
-                "bots.list" => reply(&mut rt, &call, json!({"bots":[]})),
+                "bots.all" => list_bots(&mut rt, call["id"].as_str().unwrap(), json!([])),
                 "settings.changes" => deliver(
                     &mut rt,
                     call["id"].as_str().unwrap(),
@@ -9998,7 +10005,7 @@ diff --git a/unresolved "b/\377"
         assert!(rx.try_iter().all(|r| r["method"] == "@effect/rpc/Interrupt"
             || matches!(
                 r["params"]["id"].as_str(),
-                Some("threads.providers" | "projects.list" | "bots.list")
+                Some("threads.providers" | "projects.list" | "bots.all")
             )));
     }
 
