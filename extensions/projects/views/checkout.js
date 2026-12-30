@@ -4,10 +4,15 @@ const code = require("./code");
 const readFile = require("./file-parts");
 const { col, label, button } = require("./view");
 
+/** What Files last listed and found in each thread's checkout, to show while it is read again. */
+const listed = new Map();
+
 module.exports = function checkout({ threadId, cwd, tab }, call) {
   const requests = new Map();
-  const directories = new Map();
-  let search;
+  const shown = { directories: new Map(), search: null };
+  const { directories } = shown;
+  const before = tab.kind === "files" ? listed.get(threadId + "@" + cwd) : undefined;
+  if (tab.kind === "files") listed.set(threadId + "@" + cwd, shown);
   let file;
 
   function dropRequest(result) {
@@ -27,18 +32,26 @@ module.exports = function checkout({ threadId, cwd, tab }, call) {
     workspace.revision++;
   }
 
-  /** Entries a page at a time: `more` asks for the next, unless there is none or it was asked for. */
-  function list(id, fields) {
-    const result = { entries: [] };
-    ask(result, id, fields, (page) => Object.assign(result, page));
+  /**
+   * Entries a page at a time: `more` asks for the next, unless there is none or it was asked for.
+   * Shows what `last` had until as many are read again.
+   */
+  function list(id, fields, last) {
+    const result = {
+      entries: [],
+      ...(last?.loaded ? { entries: last.entries, loaded: true } : {}),
+    };
+    const after = (entries, until) => (page) => {
+      const known = new Set(entries.map(({ path }) => path));
+      const all = entries.concat(page.entries.filter(({ path }) => !known.has(path)));
+      if (page.nextCursor && all.length < until)
+        return ask(result, id, { ...fields, cursor: page.nextCursor }, after(all, until));
+      Object.assign(result, { nextCursor: undefined }, page, { entries: all });
+    };
+    ask(result, id, fields, after([], result.entries.length));
     result.more = () => {
       if (result.requestId || result.error || !result.nextCursor) return false;
-      ask(result, id, { ...fields, cursor: result.nextCursor }, ({ entries, ...page }) => {
-        const listed = new Set(result.entries.map(({ path }) => path));
-        result.entries = result.entries.concat(entries.filter(({ path }) => !listed.has(path)));
-        result.nextCursor = undefined;
-        Object.assign(result, page);
-      });
+      ask(result, id, { ...fields, cursor: result.nextCursor }, after(result.entries, 0));
       return true;
     };
     return result;
@@ -54,17 +67,26 @@ module.exports = function checkout({ threadId, cwd, tab }, call) {
       if (!directories.has(directoryPath))
         directories.set(
           directoryPath,
-          list("projects.listEntries", directoryPath ? { directoryPath } : {}),
+          list(
+            "projects.listEntries",
+            directoryPath ? { directoryPath } : {},
+            before?.directories.get(directoryPath),
+          ),
         );
       return directories.get(directoryPath);
     },
     searchEntries(text) {
       const query = text.trim();
       if (query.length > 256) return { entries: [], error: "Search is limited to 256 characters." };
-      if (search?.query === query) return search.result;
-      if (search?.result.loading) dropRequest(search.result);
-      const result = list("projects.searchEntries", { query });
-      search = { query, result };
+      if (shown.search?.query === query) return shown.search.result;
+      const last = shown.search ?? before?.search;
+      dropRequest(shown.search?.result);
+      const result = list(
+        "projects.searchEntries",
+        { query },
+        last?.query === query ? last.result : undefined,
+      );
+      shown.search = { query, result };
       return result;
     },
     readFile() {

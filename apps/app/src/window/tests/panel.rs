@@ -2662,6 +2662,125 @@ fn a_file_that_grows_while_it_is_read_goes_on_to_its_next_part() {
 }
 
 #[test]
+fn files_keep_their_place_while_a_return_reads_the_folders_again() {
+    let (mut rt, rx) = live_header();
+    open_surface(&mut rt, "surface-folder");
+    let answer = |rt: &mut Runtime<Window>, calls: Vec<Value>| {
+        for call in calls {
+            let input = &call["params"]["input"];
+            let part = |from: usize, to: usize| -> Vec<Value> {
+                (from..to)
+                    .map(|index| json!({"path":format!("wide/part_{index:03}.txt"),"kind":"file"}))
+                    .collect()
+            };
+            let page = if input["directoryPath"].is_null() {
+                json!({"entries":[{"path":"wide","kind":"directory"},{"path":"notes.txt","kind":"file"}],"truncated":false})
+            } else if input["cursor"].is_null() {
+                json!({"entries":part(0, 120),"truncated":true,"nextCursor":"c1"})
+            } else {
+                json!({"entries":part(120, 200),"truncated":false})
+            };
+            reply(rt, &call, page);
+            rt.frame(0.1);
+        }
+    };
+    let to_end = |rt: &mut Runtime<Window>| {
+        let [x, y, w, h] = element(rt, "files-view").rect;
+        rt.wheel(x + w / 2., y + h / 2., -1_000_000.);
+        rt.frame(0.3);
+        rt.frame(0.1);
+    };
+    answer(&mut rt, rx.try_iter().collect());
+    rt.click("entry-wide");
+    rt.frame(0.3);
+    answer(&mut rt, rx.try_iter().collect());
+    to_end(&mut rt);
+    answer(&mut rt, rx.try_iter().collect());
+    to_end(&mut rt);
+    assert!(rt.find("entry-wide/part_199.txt").is_some());
+    let place = element(&rt, "entry-notes.txt").rect;
+
+    rt.click("entry-notes.txt");
+    rt.frame(0.3);
+    let _ = next_call(&rx, "projects.readFile");
+    rt.click("panel-tab-files");
+    rt.frame(0.3);
+    let stays = |rt: &Runtime<Window>, when: &str| {
+        let notes = rt.find("entry-notes.txt").map(|_| element(rt, "entry-notes.txt").rect);
+        assert_eq!(notes, Some(place), "{when}");
+    };
+    stays(&rt, "before the folders are read again");
+    for _ in 0..2 {
+        let again: Vec<Value> = rx.try_iter().collect();
+        assert!(!again.is_empty(), "the folders are read again");
+        answer(&mut rt, again);
+        rt.frame(0.3);
+        stays(&rt, "while the folders are read again");
+    }
+    assert!(rx.try_recv().is_err(), "it reads on past where it had come");
+
+    rt.click("files-query-t-0");
+    rt.paste("part");
+    rt.frame(0.3);
+    let found: Vec<Value> = (0..100)
+        .map(|index| json!({"path":format!("wide/part_{index:03}.txt"),"kind":"file"}))
+        .collect();
+    let search = next_call(&rx, "projects.searchEntries");
+    reply(&mut rt, &search, json!({"entries":found,"truncated":false}));
+    to_end(&mut rt);
+    let place = element(&rt, "entry-wide/part_099.txt").rect;
+    rt.click("entry-wide/part_099.txt");
+    rt.frame(0.3);
+    rt.click("panel-tab-files");
+    rt.frame(0.3);
+    let last = rt.find("entry-wide/part_099.txt");
+    assert!(last.is_some(), "before the search is read again");
+    let search = next_call(&rx, "projects.searchEntries");
+    reply(&mut rt, &search, json!({"entries":found,"truncated":false}));
+    rt.frame(0.3);
+    assert_eq!(element(&rt, "entry-wide/part_099.txt").rect, place);
+}
+
+#[test]
+fn files_reveal_a_file_made_since_they_were_last_listed() {
+    let (mut rt, rx) = live_header();
+    open_surface(&mut rt, "surface-folder");
+    let list = next_call(&rx, "projects.listEntries");
+    let old = json!({"path":"old.txt","kind":"file"});
+    reply(&mut rt, &list, json!({"entries":[old],"truncated":false}));
+    rt.paste("new");
+    rt.frame(0.3);
+    let search = next_call(&rx, "projects.searchEntries");
+    reply(
+        &mut rt,
+        &search,
+        json!({"entries":[{"path":"made/new.txt","kind":"file"}],"truncated":false}),
+    );
+    rt.click("entry-made/new.txt");
+    rt.frame(0.3);
+    let _ = next_call(&rx, "projects.readFile");
+    rt.click("code-reveal");
+    rt.frame(0.3);
+    let list = next_call(&rx, "projects.listEntries");
+    reply(
+        &mut rt,
+        &list,
+        json!({"entries":[{"path":"made","kind":"directory"},old],"truncated":false}),
+    );
+    rt.frame(0.3);
+    let list = next_call(&rx, "projects.listEntries");
+    assert_eq!(list["params"]["input"]["directoryPath"], "made");
+    let mut made: Vec<Value> = (0..200)
+        .map(|index| json!({"path":format!("made/a_{index:03}.txt"),"kind":"file"}))
+        .collect();
+    made.push(json!({"path":"made/new.txt","kind":"file"}));
+    reply(&mut rt, &list, json!({"entries":made,"truncated":false}));
+    rt.frame(0.3);
+    rt.frame(0.3);
+    assert!(rt.find("entry-made/new.txt").is_some());
+}
+
+#[test]
 fn gallery_lists_again_when_a_streamed_answer_ends_and_when_it_is_reopened() {
     let (mut rt, rx) = live_runtime();
     let stream = connect(&mut rt, &rx);

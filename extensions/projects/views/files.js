@@ -76,8 +76,9 @@ function computeVisible(state, workspace, trimmed) {
     for (const item of result.entries)
       if (state.ignored || !item.ignored) shown.push({ ...item, depth });
     const step = state.revealing && stepTo(state.revealing, directory);
-    if (step && result.nextCursor && !result.entries.some(({ path }) => path === step)) {
-      result.more();
+    const unread = result.nextCursor || result.requestId;
+    if (step && unread && !result.entries.some(({ path }) => path === step)) {
+      result.more?.();
       seeking = !result.error;
       pending ??= result;
     } else if (!shown.length) result.more?.();

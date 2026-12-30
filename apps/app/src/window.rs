@@ -8199,7 +8199,7 @@ mod tests {
         );
         rt.click("entry-uploads.ts");
         rt.frame(0.2);
-        let pending = rx.try_recv().unwrap();
+        let pending = panel::next_call(&rx, "projects.readFile");
         offline(&mut rt);
         reply(
             &mut rt,
