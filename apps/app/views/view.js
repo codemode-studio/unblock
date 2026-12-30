@@ -1,6 +1,7 @@
 const ui = require("./ui");
 const prepareRows = require("@unblock/prepareRows");
 const radius = require("./radius");
+const { fileKind } = require("./file-kinds");
 const platform = require("./platform");
 const { dateNumber, dayNames, monthNames, movedDate, region, weekdayOf } = require("./time");
 
@@ -1037,16 +1038,13 @@ function emptyState({ key, symbol, title, detail, action: controlNode, grow = 1 
   );
 }
 
-const mediaKinds = [
-  ["video", /\.(mp4|m4v|mov|webm|mkv|avi|ogv|m2ts?)$/i],
-  ["audio", /\.(mp3|wav|ogg|oga|opus|m4a|aac|flac|aiff|weba|webm-audio)$/i],
-  ["pdf", /\.pdf$/i],
-];
+const openMediaTitles = { video: "Open video", audio: "Open audio", pdf: "Open PDF" };
 
 /** Whether the file at `path` is a video, a recording or a PDF, which the app shows itself. */
-const mediaKind = (path) => mediaKinds.find(([, matches]) => matches.test(path))?.[0] ?? null;
-
-const openMediaTitles = { video: "Open video", audio: "Open audio", pdf: "Open PDF" };
+const mediaKind = (path) => {
+  const kind = fileKind(path);
+  return mediaSymbols[kind] ? kind : null;
+};
 
 /** Opens a video, a recording or a PDF in the app the system has for it. */
 const openMediaButton = ({ key, path, kind }) =>
@@ -3121,6 +3119,7 @@ module.exports = {
   audioPlayer: ui.audioPlayer,
   audioKeys: ui.audioKeys,
   openUrl: ui.openUrl,
+  fileKind,
   shortcuts: ui.shortcuts,
   onLeave: ui.onLeave,
   recordShortcut: ui.recordShortcut,

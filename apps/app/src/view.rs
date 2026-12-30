@@ -1867,6 +1867,7 @@ fn image() -> HostNode {
         let radius = args.number("radius").unwrap_or(0.) as f32;
         let zoomable = args.flag("zoomable");
         let cover = args.flag("cover");
+        let frame = (args.flag("framed").then(|| args.palette("border-base"))).flatten();
         let alt = args.string("alt").unwrap_or_default().to_owned();
         if let Some(size) = size
             && let Some(pixels) = images::get(src)
@@ -1898,11 +1899,14 @@ fn image() -> HostNode {
                 _ => (max_w.unwrap_or(160.0), max_h.unwrap_or(120.0)),
             }
         };
-        let frame = el().size(w, h).radius(radius);
-        let mut node = if cover {
-            frame.pixels_fit(img.pixels(), rune::SurfaceFit::Fill)
+        let mut node = el().size(w, h).radius(radius);
+        if let Some(color) = frame {
+            node = node.border(0.5, color);
+        }
+        node = if cover {
+            node.pixels_fit(img.pixels(), rune::SurfaceFit::Fill)
         } else {
-            frame.pixels(img.pixels())
+            node.pixels(img.pixels())
         };
         if zoomable {
             let src_owned = src.to_owned();
@@ -1928,7 +1932,15 @@ fn image() -> HostNode {
     .props(|p| {
         matches!(
             p,
-            "src" | "cwd" | "size" | "maxW" | "maxH" | "radius" | "cover" | "zoomable" | "alt"
+            "src" | "cwd"
+                | "size"
+                | "maxW"
+                | "maxH"
+                | "radius"
+                | "cover"
+                | "zoomable"
+                | "framed"
+                | "alt"
         )
     })
 }
@@ -5071,6 +5083,7 @@ impl View {
             .or_with("ui.js", "module.exports = require('@rune/ui');")
             .with("view.js", app_view!("view.js"))
             .with("bot-avatar.js", app_view!("bot-avatar.js"))
+            .with("file-kinds.js", app_view!("file-kinds.js"))
             .with("time.js", app_view!("time.js"))
             .with("snooze.js", app_view!("snooze.js"))
             .load(name);

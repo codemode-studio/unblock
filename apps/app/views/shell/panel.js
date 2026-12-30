@@ -573,9 +573,7 @@ function layout(
   const gallery = active?.kind === "gallery";
   const codeNeedsSize =
     active?.kind === "code" &&
-    /\.(md|html?|glb|gltf|stl|obj|blend|png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i.test(
-      active.path ?? "",
-    );
+    (ui.fileKind(active.path ?? "") !== null || /\.md$/i.test(active.path ?? ""));
   const slotInput =
     active && active.kind !== "picker" && active.kind !== "side-chat"
       ? {

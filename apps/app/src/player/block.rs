@@ -9,6 +9,8 @@ const CAPTION_GAP: f32 = 6.;
 /// Under this width the controls are play, the seek bar and opening it larger.
 const ROOMY: f32 = 300.;
 const UNKNOWN: (u32, u32) = (16, 9);
+/// How wide an image on its own is when it can't be drawn.
+const BROKEN_WIDTH: f32 = 240.;
 
 enum Source {
     Image(Option<rune::Image>),
@@ -60,6 +62,13 @@ impl Tile {
         match &self.source {
             Source::Image(image) => image.as_ref().filter(|image| image.is_ready()),
             _ => None,
+        }
+    }
+
+    fn broken(&self) -> bool {
+        match &self.source {
+            Source::Image(image) => image.as_ref().is_none_or(|image| image.error().is_some()),
+            _ => false,
         }
     }
 
@@ -133,6 +142,17 @@ impl Block {
                     .children(name.map(|name| self.chip(name).group_opacity(0., 1.))),
             )
             .children(length.map(|length| self.chip(clock(length))))
+    }
+
+    /// A file that can't be drawn, with its name unless that is beneath it.
+    fn broken(&self, picture: El, tile: &Tile, named: bool) -> El {
+        let name = (named || !self.captions).then(|| with_text(&self.parts.caption, &tile.name));
+        picture
+            .center()
+            .gap(CAPTION_GAP)
+            .padding(INSET)
+            .child(self.parts.broken.clone())
+            .children(name)
     }
 
     fn opens(&self, on: El, tile: &Tile, media: Option<&str>) -> El {
@@ -218,15 +238,11 @@ impl Block {
                 return host.child(self.opens(picture.child(self.foot(named, None)), tile, None));
             }
             Source::Coming => return host.child(picture.child(self.foot(named, None))),
-            Source::Image(image) => {
-                let failed = match image {
-                    Some(image) => image.error().is_some(),
-                    None => true,
-                };
+            Source::Image(_) => {
                 let picture = match tile.image() {
-                    Some(image) if !failed => picture.pixels_fit(image.pixels(), fit),
-                    _ if failed => picture.center().child(parts.broken.clone()),
-                    _ => picture,
+                    _ if tile.broken() => self.broken(picture, tile, named.is_some()),
+                    Some(image) => picture.pixels_fit(image.pixels(), fit),
+                    None => picture,
                 };
                 if over > 0 {
                     return covered(host, picture);
@@ -271,9 +287,8 @@ impl Block {
                         .child(self.controls(tile, key, open, video, w))
                 }
                 Some((_, Media::Failed)) => {
-                    let picture = picture.center().child(parts.broken.clone());
+                    let picture = self.broken(picture, tile, named.is_some());
                     let picture = button(picture, format!("Open {}", tile.name));
-                    let picture = picture.child(self.foot(named, None));
                     host.child(self.opens(picture, tile, None))
                 }
                 _ => {
@@ -296,6 +311,7 @@ impl Block {
         if let [tile] = &self.tiles[..] {
             let (natural_w, natural_h) = tile.size();
             let most = match tile.source {
+                Source::Image(_) if tile.broken() => BROKEN_WIDTH,
                 Source::Image(_) => natural_w,
                 _ => f32::INFINITY,
             };

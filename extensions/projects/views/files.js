@@ -9,7 +9,7 @@ let changedFiles = new Set();
 let changedDirs = new Set();
 
 function symbol(path) {
-  if (/\.(png|jpe?g|gif|webp)$/i.test(path)) return "image";
+  if (ui.fileKind(path) === "image") return "image";
   if (/\.md$/i.test(path)) return "markdown";
   if (/\.(tsx?|jsx?|rs|css|sh|toml|json)$/.test(path)) return "code";
   return "file";

@@ -28,13 +28,13 @@ function pdf() {
 }
 
 const shapes = {
-  one: "1200x800",
-  two: "800x800",
-  three: "600x900",
-  four: "1600x500",
-  five: "900x700",
-  six: "1000x800",
-  seven: "700x700",
+  one: ["1200x800", ".jpg"],
+  two: ["800x800", ".webp"],
+  three: ["600x900", ".gif"],
+  four: ["1600x500", ".bmp"],
+  five: ["900x700", ".png"],
+  six: ["1000x800", ".jpg"],
+  seven: ["700x700", ".png"],
 };
 
 const times = [
@@ -57,9 +57,10 @@ export async function checkMedia(tools) {
   ffmpeg(`testsrc2=size=1280x720:rate=30 -f lavfi -i sine=frequency=330 ${moving}`, at("wide.mp4"));
   ffmpeg(`testsrc2=size=540x960:rate=30 ${moving}`, at("tall.mp4"));
   ffmpeg("aevalsrc=0.5*sin(660*t)*abs(sin(2*t)):d=4", at("chime.wav"));
-  Object.entries(shapes).forEach(([name, size], seed) =>
-    ffmpeg(`gradients=size=${size}:seed=${seed} -frames:v 1`, at(name + ".png")),
+  Object.entries(shapes).forEach(([name, [size, format]], seed) =>
+    ffmpeg(`gradients=size=${size}:seed=${seed} -frames:v 1`, at(name + format)),
   );
+  ffmpeg("gradients=size=900x600 -frames:v 1", at("scan.tif"));
   writeFileSync(at("plan.pdf"), pdf());
   writeFileSync(at("frame-times.csv"), times);
   writeFileSync(at("notes.md"), notes);
@@ -137,8 +138,8 @@ export async function checkMedia(tools) {
   await answer(
     "And every screen",
     "many",
-    Object.keys(shapes)
-      .map((name) => `![Screen ${name}](${at(name + ".png")})`)
+    Object.entries(shapes)
+      .map(([name, [, format]]) => `![Screen ${name}](${at(name + format)})`)
       .join("\n") + `\n\nThe same goes for [the notes](${at("notes.md")}).`,
   );
   await until("The last tile never stood for the rest", labelled("Open Screen six and 1 more"));
@@ -170,6 +171,7 @@ export async function checkMedia(tools) {
       `![Plan](${at("plan.pdf")})`,
       `[Frame times](${at("frame-times.csv")})`,
       `[Moving the queue](${at("notes.md")})`,
+      `![The scan](${at("scan.tif")})`,
       `![The old recording](${at("gone.mp4")})`,
     ].join("\n\n"),
   );
@@ -181,6 +183,13 @@ export async function checkMedia(tools) {
       drawn.some((e) => e.text === text),
       `No ${text} in the documents`,
     );
+  await press("Open The scan");
+  await wait({ key: "media-open", text: "Open image" });
+  await capture("media-undrawable");
+  await escape();
+  await gone("file-preview");
+  const scan = labelled("Open The scan")(await shown()).rect;
+  assert.ok(scan[2] >= 200, `An image that can't be drawn is ${scan[2]} px wide`);
   await tap("player-toggle");
   await until("The recording never played", (elements) =>
     elements.some((e) => e.key === "player-elapsed" && e.text === "0:01"),

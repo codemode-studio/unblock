@@ -12,11 +12,18 @@ path = "src/main.rs"
 [dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "f4b57769e33ae019f507fc18e286bfff37be8b25", default-features = false, features = [
   "accessibility",
+  "animated",
   "audio-decode",
+  "avif",
+  "bmp",
   "cpu-boot",
   "dbus",
   "embedded-fonts",
+  "gif",
+  "heif",
+  "icc",
   "ico",
+  "jpeg",
   "layer-effects",
   "metal-backend",
   "native-file-dialog",
@@ -27,6 +34,7 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "f4b57769e33ae019f507f
   "svg",
   "tooling",
   "uber-shaders",
+  "webp",
   "wayland-csd-frame",
   "x11",
 ] }

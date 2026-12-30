@@ -232,9 +232,6 @@ function codeRows(doc, file, key, line) {
   );
 }
 
-const isModelPath = (path) => /\.(blend|glb|gltf|stl|obj)$/i.test(path);
-const isImagePath = (path) => /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i.test(path);
-
 const nameOf = (path) => path.split("/").pop() || path;
 const within = (root, rel) => (rel.startsWith("/") ? rel : root.replace(/\/$/, "") + "/" + rel);
 
@@ -288,8 +285,8 @@ function content(input, doc, file, line, find) {
   if (!file) return label("File unavailable", "body", { pad: 16 });
   const named = file.relativePath ?? input.tab.path ?? "";
   const isBlend = /\.blend$/i.test(named);
-  const isModel = isModelPath(named) && (file.binary || !doc.source);
-  const isImage = file.binary && isImagePath(named);
+  const isModel = ui.fileKind(named) === "model" && (file.binary || !doc.source);
+  const isImage = file.binary && ui.fileKind(named) === "image";
   const drawn = isModel || isImage || (file.binary && ui.mediaKind(named));
   const { root, rel, node } = drawn ? placeOf(input, file) : {};
   if (node) return node;
@@ -400,7 +397,7 @@ module.exports = (input) => {
     if (doc.line || !file?.nextOffset || file.error) doc.seeking = null;
   }
   const find = doc.find;
-  const isModel = isModelPath(file?.relativePath ?? path);
+  const isModel = ui.fileKind(file?.relativePath ?? path) === "model";
   const canTogglePreview = doc.markdown || doc.html || (isModel && !file?.binary);
   const preview = canTogglePreview && !doc.source;
   const webPreview = isPage(doc) || (isModel && (file?.binary || !doc.source));

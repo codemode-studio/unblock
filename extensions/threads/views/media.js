@@ -1,5 +1,6 @@
 const {
   audioStrip,
+  fileKind,
   mediaBlock,
   mediaKind,
   pdfCover,
@@ -15,12 +16,11 @@ const {
 const REMOTE = /^(?:(?!file:)[a-z][a-z\d+.-]+:|\/\/)/i;
 const LINK =
   /!?\[([^\]\n]*)\]\(\s*(?:<([^>\n]+)>|([^\s()]+(?:\([^\s()]*\)[^\s()]*)*))(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/g;
-const PICTURE = /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i;
 const TEXT = /\.(md|markdown|txt|csv|tsv)$/i;
 const DEFINITION = /^ {0,3}\[[^\]]+\]:\s*\S/;
 
 const kindOf = (path) =>
-  PICTURE.test(path) ? "image" : (mediaKind(path) ?? (TEXT.test(path) ? "text" : null));
+  fileKind(path) === "image" ? "image" : (mediaKind(path) ?? (TEXT.test(path) ? "text" : null));
 
 const COMMAS = /,(?:"((?:[^"]|"")*)"|([^,]*))/g;
 const TABS = /\t(?:"((?:[^"]|"")*)"|([^\t]*))/g;

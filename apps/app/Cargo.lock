@@ -1779,6 +1779,11 @@ version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=f4b57769e33ae019f507fc18e286bfff37be8b25#f4b57769e33ae019f507fc18e286bfff37be8b25"
 
 [[package]]
+name = "rune-avif-parse"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=f4b57769e33ae019f507fc18e286bfff37be8b25#f4b57769e33ae019f507fc18e286bfff37be8b25"
+
+[[package]]
 name = "rune-codecs"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=f4b57769e33ae019f507fc18e286bfff37be8b25#f4b57769e33ae019f507fc18e286bfff37be8b25"
@@ -1984,15 +1989,24 @@ name = "rune-image"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=f4b57769e33ae019f507fc18e286bfff37be8b25#f4b57769e33ae019f507fc18e286bfff37be8b25"
 dependencies = [
+ "libc",
  "procwatch",
+ "rune-avif-parse",
  "rune-codecs",
  "rune-core",
  "rune-deflate",
+ "rune-jpeg",
  "rune-objc",
  "rune-svg",
  "rune-vector",
+ "rune-webp",
  "rune-win32",
 ]
+
+[[package]]
+name = "rune-jpeg"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=f4b57769e33ae019f507fc18e286bfff37be8b25#f4b57769e33ae019f507fc18e286bfff37be8b25"
 
 [[package]]
 name = "rune-json"
@@ -2458,6 +2472,11 @@ source = "git+https://github.com/anomalyco/rune?rev=f4b57769e33ae019f507fc18e286
 dependencies = [
  "libc",
 ]
+
+[[package]]
+name = "rune-webp"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=f4b57769e33ae019f507fc18e286bfff37be8b25#f4b57769e33ae019f507fc18e286bfff37be8b25"
 
 [[package]]
 name = "rune-win-com"

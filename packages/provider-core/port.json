@@ -268,7 +268,8 @@
     {
       "upstream": "packages/provider-core/src/server/runtimeInstructions.ts",
       "local": "src/server/runtimeInstructions.ts",
-      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
+      "patch": "Agents are told every kind of file the thread shows in place"
     },
     {
       "upstream": "packages/provider-core/src/server/selectionTransition.ts",

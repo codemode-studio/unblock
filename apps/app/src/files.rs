@@ -31,7 +31,11 @@ pub fn open_folder() -> HostNode {
     .props(|p| p == "folder")
 }
 
-const OPENABLE: [&str; 21] = [
+const IMAGES: [&str; 15] = [
+    "apng", "avif", "bmp", "gif", "heic", "heif", "ico", "jfif", "jpeg", "jpg", "png", "svg",
+    "tif", "tiff", "webp",
+];
+const RECORDED: [&str; 24] = [
     "aac",
     "aiff",
     "avi",
@@ -39,6 +43,8 @@ const OPENABLE: [&str; 21] = [
     "m2t",
     "m2ts",
     "m4a",
+    "m4b",
+    "m4r",
     "m4v",
     "mkv",
     "mov",
@@ -50,6 +56,7 @@ const OPENABLE: [&str; 21] = [
     "opus",
     "pdf",
     "wav",
+    "wave",
     "weba",
     "webm",
     "webm-audio",
@@ -57,9 +64,13 @@ const OPENABLE: [&str; 21] = [
 
 /// Whether `path` is named as a video, a recording or a PDF.
 pub fn is_media(path: &Path) -> bool {
+    named_as(path, &RECORDED)
+}
+
+fn named_as(path: &Path, extensions: &[&str]) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| OPENABLE.contains(&extension.to_ascii_lowercase().as_str()))
+        .is_some_and(|extension| extensions.contains(&extension.to_ascii_lowercase().as_str()))
 }
 
 pub fn open_media() -> HostNode {
@@ -68,8 +79,9 @@ pub fn open_media() -> HostNode {
             .try_into()
             .map_err(|_| "Expected one child")?;
         let path = PathBuf::from(args.string("path").ok_or("Missing path")?);
-        if !path.is_absolute() || path.as_os_str().as_encoded_bytes().contains(&0) || !is_media(&path) {
-            return Err("Expected the absolute path of a recording or PDF".into());
+        let shown = is_media(&path) || named_as(&path, &IMAGES);
+        if !path.is_absolute() || path.as_os_str().as_encoded_bytes().contains(&0) || !shown {
+            return Err("Expected the absolute path of an image, a recording or a PDF".into());
         }
         Ok(child.disabled(false).focusable(true).on_press(
             move |_: &mut Window, tx: &mut rune::Tx| {
@@ -554,6 +566,23 @@ fn read_file(path: &Path) -> Result<(Data, Vec<u8>), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn everything_the_views_show_as_media_opens_in_its_own_app() {
+        let kinds = include_str!("../views/file-kinds.js");
+        for kind in ["image", "video", "audio", "pdf"] {
+            let names = kinds.split(&format!("  {kind}: \"")).nth(1).unwrap();
+            for name in names.split('"').next().unwrap().split(' ') {
+                let path = PathBuf::from(format!("/shown.{name}"));
+                let opens = if kind == "image" {
+                    named_as(&path, &IMAGES)
+                } else {
+                    is_media(&path)
+                };
+                assert!(opens, "{name}");
+            }
+        }
+    }
 
     #[cfg(unix)]
     #[test]

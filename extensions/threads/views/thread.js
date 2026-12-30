@@ -17,6 +17,7 @@ const {
   image,
   markdown,
   motion,
+  fileKind,
   mediaKind,
   openUrl,
   pickFiles,
@@ -480,16 +481,16 @@ function formatToolJson(value) {
 function isImagePath(path, mimeType) {
   if (mimeType && /^image\//i.test(mimeType)) return true;
   if (!path || typeof path !== "string") return false;
-  return /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i.test(path.split(/[?#]/)[0]);
+  return fileKind(path.split(/[?#]/)[0]) === "image";
 }
 
 function previewKindForPath(path) {
   if (!path || typeof path !== "string") return null;
   const clean = path.split(/[?#]/)[0].toLowerCase();
   if (clean.endsWith(".blend")) return "blender";
-  if (/\.(glb|gltf|stl|obj)$/.test(clean)) return "3d";
-  if (/\.(html?|htm)$/.test(clean)) return "html";
-  return mediaKind(clean);
+  const kind = fileKind(clean);
+  if (kind === "model") return "3d";
+  return kind === "page" ? "html" : mediaKind(clean);
 }
 
 function stripFencedCode(content) {
