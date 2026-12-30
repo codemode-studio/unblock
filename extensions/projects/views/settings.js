@@ -709,7 +709,7 @@ module.exports = function createProjectSettingsViews(host) {
         onPress: state.disabled ? undefined : () => selectGroup(g, state),
       },
       [
-        tile(p),
+        tile({ ...p, look: host.lookOf(p, g.instances[0].target) }),
         label(p.title, "setting", { ...body, grow: 1, weight: 500 }),
         pinned ? tooltip({ text: "Pinned" }, [icon("pin", "icon-base", 14)]) : null,
         state.allMachines
@@ -1007,7 +1007,7 @@ module.exports = function createProjectSettingsViews(host) {
             state,
           )
         : null,
-      tile(project, 26),
+      tile({ ...project, look: host.lookOf(project, projectTarget) }, 26),
       button({
         key,
         title: "Choose icon",

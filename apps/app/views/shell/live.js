@@ -25,6 +25,7 @@ const pages = require("./workspace-pages");
 const sidebar = require("./sidebar");
 const panels = require("./panel");
 const drafts = require("./drafts");
+const icons = require("./project-icons");
 
 const lostGroupEdit = "Connection lost. Check the group before trying again.";
 const lostProjectEdit = "Connection lost. Check the project before trying again.";
@@ -370,7 +371,7 @@ function closeSideChat(threadId, chat) {
 
 function follow(name) {
   const key = "shell:" + ++serial;
-  machines.set(name, { rows: [], projects: [], ...machines.get(name), key });
+  machines.set(name, { rows: [], projects: [], images: new Map(), ...machines.get(name), key });
   outgoing.push(
     remote.to(name, {
       id: key,
@@ -383,6 +384,7 @@ function follow(name) {
 function unfollow(name) {
   const { key } = machines.get(name);
   machines.delete(name);
+  icons.forget(name);
   if (key) outgoing.push({ method: "@effect/rpc/Interrupt", params: { requestId: key } });
 }
 
@@ -431,8 +433,10 @@ function projectFrom(name, project) {
   };
 }
 
-function listProjectsOf(name, machine) {
+/** Asks `machine` again which repositories its projects are of, and for their images. */
+function rereadProjectsOf(name, machine) {
   machine.listing = invoke("projects.list", {}, name);
+  machine.images = new Map();
 }
 
 function linkedProjectsListed(name, machine, frame) {
@@ -447,15 +451,25 @@ function linkedProjectsListed(name, machine, frame) {
   return true;
 }
 
-const hasIcon = ({ projectIcon, faviconPath }) => !!(projectIcon || faviconPath);
-
-/** A project of `machine`, looking as the one of the same repository does here. */
-function asHere(machine, project) {
-  const here = projectsByRepository.get(machine.repositories?.get(project.id));
-  if (!here) return project;
-  const look =
-    hasIcon(here) || !hasIcon(project) ? here : { ...project, workspaceRoot: here.workspaceRoot };
-  return { ...project, look };
+/** Gives each project the look its tile draws, which those of one repository share. */
+function dressProjects() {
+  const repositories = new Map();
+  for (const [repository, { id }] of projectsByRepository) repositories.set(id, repository);
+  const groups = new Map([...projectsByRepository].map(([key, project]) => [key, [project]]));
+  const everyProject = [...data.projects, ...(projects?.values() ?? [])];
+  for (const machine of machines.values()) {
+    for (const project of machine.projects) {
+      icons.ask(project, machine.rows, machine.images, invoke);
+      everyProject.push(project);
+      const repository = machine.repositories?.get(project.id);
+      if (!repository) continue;
+      repositories.set(project.id, repository);
+      if (!groups.has(repository)) groups.set(repository, []);
+      groups.get(repository).push(project);
+    }
+  }
+  for (const project of everyProject)
+    project.look = icons.lookOf(project, groups.get(repositories.get(project.id)) ?? []);
 }
 
 function linkedSidebar(name, machine, frame) {
@@ -466,6 +480,7 @@ function linkedSidebar(name, machine, frame) {
     reindex();
     return true;
   }
+  if (machine.away && !frame.away) rereadProjectsOf(name, machine);
   machine.away = frame.away;
   for (const { item } of frame.result) {
     switch (item.kind) {
@@ -473,7 +488,7 @@ function linkedSidebar(name, machine, frame) {
         machine.rows = item.rows.map((each) => fromMachine(name, each));
         machine.projects = item.projects.map((each) => projectFrom(name, each));
         for (const each of machine.rows) placed.delete(each.threadId);
-        listProjectsOf(name, machine);
+        rereadProjectsOf(name, machine);
         break;
       case "row.updated":
         placed.delete(item.row.threadId);
@@ -491,7 +506,7 @@ function linkedSidebar(name, machine, frame) {
           name + "/" + item.project.id,
           projectFrom(name, item.project),
         );
-        listProjectsOf(name, machine);
+        rereadProjectsOf(name, machine);
         break;
       case "project.removed":
         update(machine.projects, "id", name + "/" + item.projectId);
@@ -515,6 +530,10 @@ function receive(answer) {
   for (const [name, machine] of machines)
     if (machine.key === frame.id) return linkedSidebar(name, machine, frame);
     else if (machine.listing === frame.id) return linkedProjectsListed(name, machine, frame);
+    else if (icons.receive(machine.images, frame)) {
+      reindex();
+      return true;
+    }
   if (frame.id.startsWith("devtools:")) return developer?.receive?.(frame) ?? false;
   if (frame.id.startsWith("project-picker:")) return picker.receive(frame);
   if (notificationsWatch && frame.id === notificationsWatch) {
@@ -671,6 +690,7 @@ function everyRow() {
 }
 
 function reindex() {
+  dressProjects();
   const listedRows = everyRow();
   const visibleRows =
     preferences["threads.separateWorking"] === false && layout === "by-status"
@@ -685,11 +705,7 @@ function reindex() {
     {
       ...data,
       rows: staying,
-      projects: data.projects.concat(
-        ...machines
-          .values()
-          .map((machine) => machine.projects.map((project) => asHere(machine, project))),
-      ),
+      projects: data.projects.concat(...machines.values().map((machine) => machine.projects)),
     },
     [],
     null,
@@ -1091,6 +1107,7 @@ module.exports = {
   restore(saved) {
     restoring = saved ?? {};
     drafts.restore(saved?.drafts);
+    icons.restore(saved?.projectImages);
     panels.restore(saved);
   },
   session() {
@@ -1107,6 +1124,7 @@ module.exports = {
       draftDetached: (group && draftDetached) || undefined,
       draft: selection === "new" ? drafts.current() : undefined,
       drafts: drafts.snapshot(),
+      projectImages: icons.snapshot(),
       ...panels.session(),
       ...pages.session(),
     });

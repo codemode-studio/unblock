@@ -98,6 +98,23 @@ await there.verify(async () => {
     modelSelection: model,
     accessMode: "auto-accept-edits",
   });
+  const onlyThere = join(there.home, "..", "unblock");
+  mkdirSync(join(onlyThere, "public"), { recursive: true });
+  copyFileSync("apps/app/fixtures/project-icons/unblock.png", join(onlyThere, "public/icon.png"));
+  const { project: unblockThere } = await there.run("projects.add", {
+    folder: onlyThere,
+    title: "Unblock",
+  });
+  await there.run("projects.update", {
+    projectId: unblockThere.id,
+    faviconPath: "public/icon.png",
+  });
+  const onlyThereThread = await there.run("threads.create", {
+    folder: onlyThere,
+    title: "Fix the update dialog",
+    modelSelection: model,
+    accessMode: "auto-accept-edits",
+  });
   await here.verify(
     async (socket) => {
       await here.run("settings.set", { id: "machines.name", value: "macbook" });
@@ -270,13 +287,25 @@ await there.verify(async () => {
           const { link } = await there.run("machines.pair", { kind: "link", level: "full-access" });
           await here.run("machines.link", { link, name: "studio" });
           await timed("listed after linking", () => wait({ text: "Benchmark startup on Linux" }));
-          const lettered = async () => {
+          const lettered = (threadId, letter) => async () => {
             const seen = await elements();
-            const [, top, , height] = seen.find((e) => e.key === old.threadId).rect;
-            return seen.some((e) => e.text === "M" && e.rect[1] >= top && e.rect[1] < top + height);
+            const [, top, , height] = seen.find((e) => e.key === threadId).rect;
+            return seen.some(
+              (e) => e.text === letter && e.rect[1] >= top && e.rect[1] < top + height,
+            );
           };
-          await settles(lettered, false, "the project there lacks the icon it has here");
+          await settles(
+            lettered(old.threadId, "M"),
+            false,
+            "the project there lacks the icon it has here",
+          );
+          await settles(
+            lettered(onlyThereThread.threadId, "U"),
+            false,
+            "the icon of a project only there never came",
+          );
           await shot("1-sidebar");
+          await here.run("projects.update", { projectId: monodriveHere.id, faviconPath: null });
 
           await tap(old.threadId);
           await wait({ key: "thread-empty-" + old.threadId });

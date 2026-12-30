@@ -828,6 +828,12 @@ module.exports = function createView({
     editInSpace: (space) => selectSettingsSpace(space),
     canOpenSpace: (space) => space.current || space.running || !!ctx.canStartSpaces,
     navigate: (pageId, options) => navigateById(pageId, options),
+    /** The look the window gives `project`, unless its own icon can be drawn as it is. */
+    lookOf: (project, target) => {
+      if (project.projectIcon || (project.faviconPath && !target?.remote)) return undefined;
+      if (!target?.remote) return ctx.projects.get(project.id)?.look;
+      return ctx.projectById.values().find(({ id }) => id?.endsWith("/" + project.id))?.look;
+    },
     consumeInitialProject: () => {
       const id = settings.initialProjectId;
       settings.initialProjectId = settings.initialProjectTab = null;

@@ -169,22 +169,48 @@ fn threads_of_a_linked_machine_are_listed_and_everything_they_ask_goes_there() {
     assert!(rt.find("far").is_none() && rt.find("t").is_some());
 }
 
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures");
+const ICON: &str = "project-icons/monodrive.png";
+
+/// The text in the row of the thread on `studio`, where a letter stands for a missing icon.
+fn far_says(rt: &Runtime<Window>, text: &str) -> bool {
+    let [_, top, _, height] = rect(rt, "far");
+    rt.elements()
+        .iter()
+        .any(|e| e.text.as_deref() == Some(text) && (top..top + height).contains(&e.rect[1]))
+}
+
+fn draw_icon(rt: &mut Runtime<Window>) {
+    rt.frame(0.1);
+    let image = crate::images::resolve_image(ICON, Some(FIXTURES)).expect("an image source");
+    while !image.is_ready() {
+        std::thread::yield_now();
+    }
+    rt.frame(0.1);
+    rt.frame(0.1);
+}
+
+fn project_there(rt: &mut Runtime<Window>, sidebar: &str, icon: Value) {
+    let mut project = json!({"id":"p","title":"Project","workspaceRoot":"/there/repo"});
+    project
+        .as_object_mut()
+        .unwrap()
+        .extend(icon.as_object().unwrap().clone());
+    deliver(
+        rt,
+        sidebar,
+        json!({"item":{"kind":"project.updated","project":project}}),
+    );
+}
+
 #[test]
-fn a_project_on_two_machines_shows_the_icon_it_has_here() {
-    let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures");
-    let icon = "project-icons/monodrive.png";
+fn a_project_on_two_machines_shows_its_own_icon_or_the_one_it_has_here() {
     let repository = json!({"canonicalKey":"github.com/example/monodrive"});
-    let (mut rt, rx, _) = linked_beside(json!({
-        "id":"p","title":"Project","workspaceRoot":fixtures,"faviconPath":icon,
+    let (mut rt, rx, sidebar) = linked_beside(json!({
+        "id":"p","title":"Project","workspaceRoot":FIXTURES,"faviconPath":ICON,
         "repositoryIdentity":repository
     }));
-    let has_letter = |rt: &Runtime<Window>| {
-        let [_, top, _, height] = rect(rt, "far");
-        rt.elements().iter().any(|e| {
-            e.text.as_deref() == Some("P") && (top..top + height).contains(&e.rect[1])
-        })
-    };
-    assert!(has_letter(&rt), "nothing says yet which repository it is");
+    assert!(far_says(&rt, "P"), "nothing says yet which repository it is");
 
     let list = there(&rx, "projects.list");
     assert_eq!(list["params"]["input"]["machine"], "studio");
@@ -195,14 +221,57 @@ fn a_project_on_two_machines_shows_the_icon_it_has_here() {
             {"id":"p","title":"Project","workspaceRoot":"/there/repo","repositoryIdentity":repository}
         ]}}),
     );
+    draw_icon(&mut rt);
+    assert!(!far_says(&rt, "P"));
+
+    project_there(
+        &mut rt,
+        &sidebar,
+        json!({"projectIcon":{"kind":"emoji","emoji":"🌿"}}),
+    );
     rt.frame(0.1);
-    let image = crate::images::resolve_image(icon, Some(fixtures)).expect("an image source");
-    while !image.is_ready() {
-        std::thread::yield_now();
-    }
+    assert!(far_says(&rt, "🌿"));
+}
+
+#[test]
+fn an_image_only_another_machine_has_is_fetched_and_kept_for_when_it_is_away() {
+    let (mut rt, rx, sidebar) = linked();
+    let _ = rx.try_iter().count();
+    project_there(&mut rt, &sidebar, json!({"faviconPath":"public/icon.png"}));
+    let asked = files_asked(&rx);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(
+        asked[0]["params"]["input"],
+        json!({"threadId":"far","path":"/there/repo/public/icon.png","machine":"studio"})
+    );
     rt.frame(0.1);
+    assert!(far_says(&rt, "P"));
+    reply(
+        &mut rt,
+        &asked[0],
+        json!({"path":format!("{FIXTURES}/{ICON}"),"sizeBytes":9,"modifiedAt":1}),
+    );
+    draw_icon(&mut rt);
+    assert!(!far_says(&rt, "P"));
+
+    let mut saved = Data::Nil;
+    rt.update(|s, _| {
+        if let Some(Ok(Data::String(session))) = s.shell.eval("session", &[]) {
+            saved = Data::from_json(&serde_json::from_str(&session).unwrap());
+        }
+    });
+    drop(rt);
+    let (mut rt, rx, sidebar) = linked();
+    rt.update(|s, _| s.shell.script.call("restore", [saved.clone()]).unwrap());
+    let _ = rx.try_iter().count();
+    project_there(&mut rt, &sidebar, json!({"faviconPath":"public/icon.png"}));
+    receive(&mut rt, interrupted_there(&files_asked(&rx)[0]));
+    draw_icon(&mut rt);
+    assert!(!far_says(&rt, "P"), "the copy outlives the window");
+
+    project_there(&mut rt, &sidebar, json!({"faviconPath":"public/new.png"}));
     rt.frame(0.1);
-    assert!(!has_letter(&rt));
+    assert!(far_says(&rt, "P"), "the old image is not the new one");
 }
 
 #[test]
