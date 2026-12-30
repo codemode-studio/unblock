@@ -632,15 +632,14 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         }
       return true;
     }
-    const uninstall = uninstalls.get(frame.id);
-    if (uninstall) {
+    if (uninstalls.has(frame.id)) {
+      const host = uninstalls.get(frame.id);
       uninstalls.delete(frame.id);
       if (frame.error)
         error = {
           message: rpc.reason(frame.error, "Couldn’t remove Unblock."),
-          host: uninstall.host,
+          host,
         };
-      else if (uninstall.back) run("forget", { device: uninstall.back });
       return true;
     }
     if (frame.id === codeKey) {
@@ -2000,7 +1999,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       },
       onConfirm: () => {
         uninstalling = error = null;
-        uninstalls.set(invoke("ssh.remove", { host }), { host, back: item.back?.data.id });
+        uninstalls.set(invoke("ssh.remove", { host }), host);
       },
     });
   }

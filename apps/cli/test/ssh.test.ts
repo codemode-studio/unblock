@@ -11,7 +11,15 @@ import * as Stream from "effect/Stream";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { connect } from "./http-mcp.ts";
-import { invoke, newHome, startKernel, status, un } from "./machines-kernel.ts";
+import {
+  connectWith,
+  invoke,
+  listenOn,
+  newHome,
+  startKernel,
+  status,
+  un,
+} from "./machines-kernel.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
@@ -67,12 +75,15 @@ const host = (name: string, { release = true, node = process.execPath } = {}) =>
   return { home, root, kernelHome: NodePath.join(home, ".un") };
 };
 
-/** `un` there, in the bare environment its SSH sessions have. */
-const unThere = (home: string, ...args: ReadonlyArray<string>) =>
+/** `un` there with `input` typed in, in the bare environment its SSH sessions have. */
+const typeThere = (home: string, input: string, ...args: ReadonlyArray<string>) =>
   NodeChildProcess.spawnSync(process.execPath, [MAIN, ...args], {
+    input,
     env: { HOME: home, PATH: process.env.PATH ?? "", UNBLOCK_HOME: NodePath.join(home, ".un") },
     encoding: "utf8",
   });
+
+const unThere = (home: string, ...args: ReadonlyArray<string>) => typeThere(home, "", ...args);
 
 const started: Array<string> = [];
 
@@ -218,6 +229,62 @@ describe("setting up a machine over SSH", () => {
       expect(back).toMatchObject({ machine: first.machine, linked: true });
       await here.run(invoke("ssh.remove", { host: "vps", data: true }));
       expect(NodeFS.existsSync(vps.kernelHome)).toBe(false);
+    },
+  );
+
+  it(
+    "ends a link both ways even when the removal stops after unlinking and is run again",
+    SLOW,
+    async () => {
+      const vps = host("vps");
+      started.push(vps.home);
+      const here = await startKernel("both-ways");
+      const { machine } = (await here.run(
+        invoke("ssh.provision", { host: "vps", level: "full-access" }),
+      )) as Provisioned;
+      await here.run(listenOn(0));
+      const { listen } = await here.run(status);
+      if (listen._tag !== "Listening") throw new Error("It isn't listening.");
+      const code = async (kind: "client" | "link") =>
+        (
+          (await here.run(invoke("machines.pair", { kind, level: "full-access" }))) as {
+            code: string;
+          }
+        ).code;
+      const paired = async () => {
+        const { devices } = (await here.run(invoke("machines.devices"))) as {
+          devices: ReadonlyArray<{ id: string; kind?: string }>;
+        };
+        return devices.map(({ id, kind }) => ({ link: kind === "link", vps: id === machine }));
+      };
+      const phone = await connectWith(newHome("phone"), listen.url, await code("client"));
+      expect(phone.code, phone.stderr).toBe(0);
+      const back = typeThere(
+        vps.home,
+        `${await code("link")}\n`,
+        "link",
+        listen.url,
+        "--as",
+        "here",
+      );
+      expect(back.status, back.stderr).toBe(0);
+      expect(await paired()).toContainEqual({ link: true, vps: true });
+
+      const stuck = `${vps.root}.removing/stuck`;
+      NodeFS.mkdirSync(stuck, { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(stuck, "file"), "");
+      NodeFS.chmodSync(stuck, 0o500);
+      try {
+        await here.run(why(invoke("ssh.remove", { host: "vps" })));
+      } finally {
+        NodeFS.chmodSync(stuck, 0o700);
+      }
+      expect(NodeFS.existsSync(vps.root)).toBe(true);
+      expect(await here.run(invoke("machines.links"))).toEqual({ links: [] });
+
+      await here.run(invoke("ssh.remove", { host: "vps" }));
+      expect(NodeFS.existsSync(vps.root)).toBe(false);
+      expect(await paired()).toEqual([{ link: false, vps: false }]);
     },
   );
 

@@ -658,7 +658,16 @@ export default Extension.make({
             });
           }
           const linked = (yield* links.list).find((each) => each.machine === record.machine);
-          if (record.machine !== undefined && linked !== undefined) {
+          if (linked !== undefined) {
+            const key: string = linked.machine;
+            const back = (yield* machine.devices).find(
+              (each) => each.kind === "link" && each.id === key,
+            );
+            if (back !== undefined) {
+              yield* machine
+                .forget(back.id, caller)
+                .pipe(Effect.catchTag("DeviceNotFound", () => Effect.void));
+            }
             yield* links.unlink(linked.name, caller);
           }
           yield* Remote.remove(host, expected, data === true);
