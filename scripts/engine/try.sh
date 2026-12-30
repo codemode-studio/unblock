@@ -1,6 +1,6 @@
 #!/bin/bash
-# try.sh FOLDER: joins the two archives in FOLDER as the app does and opens a page in the engine, which
-# must sandbox it.
+# try.sh FOLDER: unpacks the engine in FOLDER as the app does and opens a page in it, which it must
+# sandbox.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 archives=$(cd "$1" && pwd)
@@ -10,10 +10,10 @@ trap 'rm -rf "$work"' EXIT
 probe="$work/source/.github/release/opencode-rune-verify-engine-sandbox.py"
 
 if [ "$(uname -s)" = Darwin ]; then
-  ditto -x -k "$archives"/Unblock-Browser-Engine-Wrapper-*.zip "$work"
+  ditto -x -k "$archives"/Unblock-Browser-Engine-*.zip "$work"
   app="$work/Unblock Browser Engine.app"
+  codesign --verify --deep --strict "$app"
   spctl --assess --type execute --verbose "$app"
-  ditto -x -k "$archives"/Unblock-Browser-CEF-*.zip "$app/Contents/Frameworks"
   python3 "$probe" macos "$app/Contents/MacOS/unblock-browser-engine" --require-sandbox
 else
   for archive in "$archives"/Unblock-Browser-*.tar.zst; do

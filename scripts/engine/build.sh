@@ -1,6 +1,7 @@
 #!/bin/bash
-# build.sh OUT: builds the browser engine for this machine: Chromium in one archive, the engine around it
-# in another. Linux ones are ready to publish. A Mac's still need sign-mac.sh.
+# build.sh OUT: builds the browser engine for this machine. On Linux that is Chromium in one archive and
+# the engine around it in another. macOS runs an app only when its signature covers all of it, so a Mac's
+# is one archive, which sign-mac.sh still has to sign.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$1"
@@ -14,9 +15,7 @@ cd "$work/source"
 export CEF_PATH="$work/cef" CARGO_TARGET_DIR="$work/target"
 
 if [ "$(uname -s)" = Darwin ]; then
-  for component in cef wrapper; do
-    apps/browser-engine/scripts/package-release.sh --component "$component" --assemble-only "$out/$component.zip"
-  done
+  apps/browser-engine/scripts/package-release.sh --assemble-only "$out/engine.zip"
   exit
 fi
 

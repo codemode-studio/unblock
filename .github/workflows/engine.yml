@@ -139,7 +139,7 @@ jobs:
           TAG: ${{ inputs.release }}
         run: |
           [[ "$TAG" == browser-engine-* ]]
-          test "$(find out -type f | wc -l)" -eq 6
+          test "$(find out -type f | wc -l)" -eq 5
           (cd out && sha256sum -- * >SHA256SUMS && stat -c '%s %n' -- *)
           cat out/SHA256SUMS
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --latest=false --title "Browser engine ${TAG#browser-engine-}" \
