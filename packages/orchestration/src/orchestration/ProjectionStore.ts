@@ -281,7 +281,7 @@ type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & { readonly latestRunM
 export type ProjectionThreadPullRequests = Pick<
   OrchestrationV2AppThread,
   "id" | "projectId" | "lineage" | "settledOverride" | "settledAt" | "pullRequests" | "handoff"
->;
+> & { readonly linkOrigin: OrchestrationV2AppThread["linkOrigin"] };
 
 export type ProjectionSettlementCandidate = Pick<
   OrchestrationV2ThreadShell,
@@ -293,6 +293,7 @@ export type ProjectionSettlementCandidate = Pick<
   | "pullRequests"
   | "linkedPullRequest"
   | "branchPullRequest"
+  | "linkOrigin"
   | "createdAt"
   | "updatedAt"
   | "archivedAt"
@@ -2097,6 +2098,7 @@ const PullRequestThread = OrchestrationV2AppThreadJsonSchema.mapFields(
     linkedPullRequest,
     branchPullRequest,
     pullRequests,
+    linkOrigin,
   }) => ({
     id,
     projectId,
@@ -2111,6 +2113,7 @@ const PullRequestThread = OrchestrationV2AppThreadJsonSchema.mapFields(
     linkedPullRequest,
     branchPullRequest,
     pullRequests,
+    linkOrigin,
   }),
 );
 const decodePullRequestThread = Schema.decodeUnknownEffect(
@@ -14220,6 +14223,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   settledOverride: thread.settledOverride,
                   settledAt: thread.settledAt,
                   ...(thread.handoff === undefined ? {} : { handoff: thread.handoff }),
+                  linkOrigin: thread.linkOrigin,
                   pullRequests: thread.pullRequests ?? [],
                 })),
                 Effect.tap((thread) =>

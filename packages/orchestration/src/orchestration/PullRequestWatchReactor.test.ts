@@ -107,6 +107,7 @@ const sweep = (answers: ReadonlyArray<Answer>) =>
               id: threadId,
               projectId,
               lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+              linkOrigin: undefined,
               settledOverride: null,
               settledAt: null,
               pullRequests: [watching ? link : { ...link, watch: undefined }],

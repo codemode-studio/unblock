@@ -49,7 +49,7 @@ export class PullRequestSyncReactor extends Context.Service<
 
 type LinkedThread = Pick<
   OrchestrationV2AppThread,
-  "id" | "projectId" | "settledOverride" | "settledAt" | "pullRequests"
+  "id" | "projectId" | "settledOverride" | "settledAt" | "pullRequests" | "linkOrigin"
 >;
 
 const settled = (thread: LinkedThread) =>
@@ -104,6 +104,7 @@ export const make = Effect.gen(function* () {
         cwd: project.workspaceRoot,
         repository: link.repository,
         number: link.number,
+        linkOrigin: thread.linkOrigin,
         fresh,
       });
       const next = {

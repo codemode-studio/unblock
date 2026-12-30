@@ -1,7 +1,6 @@
 import * as PullRequestHost from "@unblock/orchestration/host/pull-request-host";
 import { ExtensionPoint, Registry } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -22,7 +21,7 @@ export type Descriptor = typeof Descriptor.Type;
  * folders its threads work in, and the implementation decides how often a
  * read reaches the host; `fresh` says the caller has reason to read now.
  */
-export type Implementation = PullRequestHost.PullRequestHost["Service"] & {
+export type Implementation = PullRequestHost.CodeHost & {
   /**
    * The pull requests a finished tool call of a thread working in `cwd` opened, or was told its
    * branch already has, as their host names them.
@@ -49,7 +48,7 @@ export const layer = (registry: Registry["Service"]) => {
     Effect.map((all) => all.map((each) => each.implementation)),
     Effect.provideService(Registry, registry),
   );
-  return Layer.succeed(PullRequestHost.PullRequestHost, {
+  return PullRequestHost.layer({
     branch: (input) =>
       Effect.gen(function* () {
         for (const each of yield* implementations) {

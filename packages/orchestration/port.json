@@ -494,7 +494,7 @@
       "upstream": "apps/server/src/orchestration-v2/ProjectionStore.ts",
       "local": "src/orchestration/ProjectionStore.ts",
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
-      "patch": "Settlement candidates leave out a thread whose handoff is departing, so auto-settle cannot settle a thread while it moves to another machine; threads.settle is refused then too."
+      "patch": "Settlement candidates leave out a thread whose handoff is departing, so auto-settle cannot settle a thread while it moves to another machine; threads.settle is refused then too. The threads read for pull request lookups, sync and settlement carry the link they came from, which the host needs to refuse a read for one from a link below full access."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ProviderAdapterRegistry.ts",
@@ -654,7 +654,7 @@
       "upstream": "apps/server/src/orchestration-v2/ThreadPullRequestService.ts",
       "local": "src/orchestration/ThreadPullRequestService.ts",
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
-      "patch": "A kernel reads no code host as it starts: the backfill and the sweeps begin a minute after start. A thread's created, unarchived and metadata events look up nothing for a thread with no branch, or one no agent has run in yet and with no pull request known: a branch Unblock just made has none, and a thread's first run or the sweep finds one an existing branch has."
+      "patch": "A kernel reads no code host as it starts: the backfill and the sweeps begin a minute after start. A thread's created, unarchived and metadata events look up nothing for a thread with no branch, or one no agent has run in yet and with no pull request known: a branch Unblock just made has none, and a thread's first run or the sweep finds one an existing branch has. A thread from a link below full access reads code hosts as no account until a person here adopts it, so each pull request read says where its thread came from and the host decides, and such a thread shares no lookup with others."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ThreadSearch.ts",
@@ -665,7 +665,8 @@
     {
       "upstream": "apps/server/src/orchestration-v2/ThreadSettlementService.ts",
       "local": "src/orchestration/ThreadSettlementService.ts",
-      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
+      "patch": "A thread from a link below full access reads code hosts as no account until a person here adopts it, so each pull request read says where its thread came from and the host decides, and such a thread shares no lookup with others."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ThreadStream.ts",

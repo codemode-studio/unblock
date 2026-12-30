@@ -158,6 +158,7 @@ export const make = Effect.gen(function* () {
         cwd: project.workspaceRoot,
         repository: first.link.repository,
         number: first.link.number,
+        linkOrigin: first.thread.linkOrigin,
         fresh,
       }),
     );
@@ -251,7 +252,7 @@ export const make = Effect.gen(function* () {
           if (target.thread.handoff?.state === "departing") continue;
           const pullRequest = threadPullRequestKeyOf(target.link);
           if (only !== undefined && pullRequest !== only) continue;
-          const key = `${target.thread.projectId} ${pullRequest}`;
+          const key = `${target.thread.projectId} ${pullRequest} ${PullRequestHost.readsSignedOut(target.thread)}`;
           groups.set(key, [...(groups.get(key) ?? []), target]);
         }
         if (only === undefined) {

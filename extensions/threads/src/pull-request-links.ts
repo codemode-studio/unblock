@@ -1,7 +1,5 @@
 import {
   CommandId,
-  linkOriginIsFenced,
-  type OrchestrationV2AppThread,
   PullRequestState,
   PullRequestWatchUntil,
   ThreadId,
@@ -15,6 +13,7 @@ import {
   threadPullRequestsOf,
   visibleThreadPullRequests,
 } from "@unblock/orchestration/sourceControl/threadPullRequests";
+import { readsSignedOut } from "@unblock/orchestration/host/pull-request-host";
 import * as ThreadFolders from "@unblock/orchestration/host/thread-folders";
 import type { Caller } from "@unblock/contracts/caller";
 import { Command, ExtensionPoint, Registry } from "@unblock/sdk";
@@ -143,10 +142,6 @@ const namedOf = (link: Pick<ThreadPullRequestLink, "host" | "repository" | "numb
   ...normalizeThreadPullRequestKey(link),
   url: link.url,
 });
-
-/** A thread from a link below full access reads as no account until a person here adopts it. */
-export const signedOut = ({ linkOrigin }: Pick<OrchestrationV2AppThread, "linkOrigin">) =>
-  linkOrigin !== undefined && linkOriginIsFenced(linkOrigin);
 
 const sourceOf = (caller: Caller): ThreadPullRequestLinkSource =>
   caller.who === "agent" && !linkedPerson(caller) ? "agent" : "manual";
@@ -314,7 +309,7 @@ export const register = Effect.fnUntraced(function* ({ threadRecord, mayDrive, d
           wasWatching: linked.watch !== undefined,
         };
       }
-      if (signedOut(thread)) {
+      if (readsSignedOut(thread)) {
         return yield* refuse(
           `Thread ${threadId} was started through a link and reads code hosts as no account until a person here adopts it with threads.adopt, so it cannot watch a pull request yet.`,
         );

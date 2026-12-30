@@ -17,6 +17,7 @@ import {
   type GitManagerServiceError,
   type GitRunStackedActionInput,
   type GitRunStackedActionResult,
+  type OrchestrationV2LinkOrigin,
   type VcsCreateWorktreeInput,
   type VcsCreateWorktreeResult,
   type VcsStatusInput,
@@ -100,7 +101,11 @@ export class GitManager extends Context.Service<
       options?: GitRunStackedActionOptions,
     ) => Effect.Effect<GitRunStackedActionResult, GitManagerServiceError>;
     readonly branchPullRequest: (
-      input: { readonly cwd: string; readonly branch: string },
+      input: {
+        readonly cwd: string;
+        readonly branch: string;
+        readonly linkOrigin: OrchestrationV2LinkOrigin | undefined;
+      },
       options?: {
         readonly refresh?: boolean;
         readonly retryFailure?: boolean;
@@ -451,6 +456,7 @@ export const layer = Layer.effect(
               .branch({
                 cwd: input.cwd,
                 branch: input.branch,
+                linkOrigin: input.linkOrigin,
                 fresh: options?.refresh === true || options?.freshGitState === true,
               })
               .pipe(

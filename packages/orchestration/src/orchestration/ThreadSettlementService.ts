@@ -35,6 +35,7 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as GitManager from "../git/GitManager.ts";
+import { readsSignedOut } from "../host/pull-request-host.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
@@ -632,12 +633,15 @@ export const make = Effect.gen(function* () {
           reference.number,
           lookupCwdByThreadId.get(thread.id),
           thread.branch,
+          readsSignedOut(thread),
         ]);
       }
       if (thread.branch === null) return JSON.stringify(["none", thread.id]);
       const cwd = lookupCwdByThreadId.get(thread.id);
       return JSON.stringify(
-        cwd === undefined ? ["missing-project", thread.id] : ["branch", cwd, thread.branch],
+        cwd === undefined
+          ? ["missing-project", thread.id]
+          : ["branch", cwd, thread.branch, readsSignedOut(thread)],
       );
     };
     const groups = Map.groupBy(lookupCandidates, lookupKey);
@@ -721,6 +725,7 @@ export const make = Effect.gen(function* () {
                 projectId: reference.projectId,
                 repository: reference.repository,
                 number: reference.number,
+                linkOrigin: thread.linkOrigin,
               },
               { recoverTransientFailure: false, bypassCache: shellClosed },
             );
@@ -741,7 +746,7 @@ export const make = Effect.gen(function* () {
         if (summary.state !== "open" && thread.branch !== null && cwd !== undefined) {
           if (!(yield* wouldSettle(group, terminal))) return undefined;
           const current = yield* git.branchPullRequest(
-            { cwd, branch: thread.branch },
+            { cwd, branch: thread.branch, linkOrigin: thread.linkOrigin },
             { refresh: true },
           );
           const project = projects.get(thread.projectId);
@@ -771,7 +776,7 @@ export const make = Effect.gen(function* () {
       // Remembered git state is enough to rule a thread out; only an answer
       // that would settle it is confirmed against fresh git state.
       const remembered = yield* git.branchPullRequest(
-        { cwd, branch: thread.branch },
+        { cwd, branch: thread.branch, linkOrigin: thread.linkOrigin },
         { refresh, confirmTerminal: false },
       );
       noPullRequestRechecks.record(key, nowMs, remembered !== null);
@@ -782,7 +787,7 @@ export const make = Effect.gen(function* () {
         return undefined;
       }
       const fresh = yield* git.branchPullRequest(
-        { cwd, branch: thread.branch },
+        { cwd, branch: thread.branch, linkOrigin: thread.linkOrigin },
         { freshGitState: true },
       );
       return yield* branchSettlementResult(fresh, explicitlyLinked);

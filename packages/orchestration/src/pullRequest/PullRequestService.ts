@@ -5,6 +5,7 @@
 // linked threads through the pull request sync instead.
 
 import {
+  type OrchestrationV2LinkOrigin,
   type ProjectId,
   PullRequestOperationError,
   type PullRequestRef,
@@ -30,7 +31,7 @@ export class PullRequestService extends Context.Service<
   PullRequestService,
   {
     readonly summary: (
-      input: PullRequestRef,
+      input: PullRequestRef & { readonly linkOrigin: OrchestrationV2LinkOrigin | undefined },
       options?: {
         readonly recoverTransientFailure?: boolean;
         readonly bypassCache?: boolean;
@@ -70,6 +71,7 @@ export const layer = Layer.effect(
               cwd: project.workspaceRoot,
               repository: input.repository,
               number: input.number,
+              linkOrigin: input.linkOrigin,
               fresh: options?.bypassCache === true,
             })
             .pipe(Effect.mapError((error) => failed(error.detail)));

@@ -26,6 +26,7 @@ import * as Stream from "effect/Stream";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as GitManager from "../git/GitManager.ts";
+import { readsSignedOut } from "../host/pull-request-host.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -174,7 +175,13 @@ export const make = Effect.gen(function* () {
   )(function* (
     thread: Pick<
       OrchestrationV2ThreadShell,
-      "id" | "worktreePath" | "branch" | "archivedAt" | "pullRequests" | "linkedPullRequest"
+      | "id"
+      | "worktreePath"
+      | "branch"
+      | "archivedAt"
+      | "pullRequests"
+      | "linkedPullRequest"
+      | "linkOrigin"
     >,
     project: OrchestrationProjectShell,
     refresh: boolean,
@@ -202,7 +209,7 @@ export const make = Effect.gen(function* () {
           // A worktree thread's repositories follow its branch; skip checkouts switched elsewhere.
           if (thread.worktreePath !== null && branch !== thread.branch) return;
           const detected = yield* git.branchPullRequest(
-            { cwd, branch },
+            { cwd, branch, linkOrigin: thread.linkOrigin },
             { refresh, confirmTerminal: false },
           );
           if (detected === null || detected.state !== "open") return;
@@ -303,7 +310,12 @@ export const make = Effect.gen(function* () {
       { concurrency: 32, discard: true },
     );
     const groups = Map.groupBy(threads, (thread) =>
-      JSON.stringify([thread.projectId, lookupCwds.get(thread.id), thread.branch]),
+      JSON.stringify([
+        thread.projectId,
+        lookupCwds.get(thread.id),
+        thread.branch,
+        readsSignedOut(thread),
+      ]),
     );
 
     // A thread's own events and a backfill read at once; only scheduled sweeps wait.
@@ -345,7 +357,7 @@ export const make = Effect.gen(function* () {
             first.branch === null
               ? null
               : yield* git.branchPullRequest(
-                  { cwd, branch: first.branch },
+                  { cwd, branch: first.branch, linkOrigin: first.linkOrigin },
                   { refresh: request.refresh, confirmTerminal: false },
                 );
           if (first.branch !== null) noPullRequestRechecks.record(key, nowMs, detected !== null);
@@ -384,9 +396,10 @@ export const make = Effect.gen(function* () {
                 thread.worktreePath === null &&
                 thread.branchPullRequest != null
               ) {
-                const previous = yield* pullRequests.summary(thread.branchPullRequest, {
-                  recoverTransientFailure: false,
-                });
+                const previous = yield* pullRequests.summary(
+                  { ...thread.branchPullRequest, linkOrigin: thread.linkOrigin },
+                  { recoverTransientFailure: false },
+                );
                 if (
                   previous.headBranch === thread.branch &&
                   (previous.state === "merged" || previous.state === "closed")
@@ -403,9 +416,10 @@ export const make = Effect.gen(function* () {
                 detectedReference !== null &&
                 !samePullRequest(thread.linkedPullRequest, detectedReference)
               ) {
-                const linked = yield* pullRequests.summary(thread.linkedPullRequest, {
-                  recoverTransientFailure: false,
-                });
+                const linked = yield* pullRequests.summary(
+                  { ...thread.linkedPullRequest, linkOrigin: thread.linkOrigin },
+                  { recoverTransientFailure: false },
+                );
                 if (linked.state === "merged" || linked.state === "closed") {
                   replacement = detectedReference;
                 }
@@ -437,7 +451,7 @@ export const make = Effect.gen(function* () {
 
           if (detected !== null && first.branch !== null) {
             const current = yield* git.branchPullRequest(
-              { cwd, branch: first.branch },
+              { cwd, branch: first.branch, linkOrigin: first.linkOrigin },
               { freshGitState: true },
             );
             const currentIdentity = yield* repositoryIdentities

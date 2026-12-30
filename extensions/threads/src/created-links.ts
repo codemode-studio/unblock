@@ -14,6 +14,7 @@ import {
   visibleThreadPullRequests,
 } from "@unblock/orchestration/sourceControl/threadPullRequests";
 import * as ThreadFolders from "@unblock/orchestration/host/thread-folders";
+import { readsSignedOut } from "@unblock/orchestration/host/pull-request-host";
 import * as Orchestrator from "@unblock/orchestration/orchestration/Orchestrator";
 import { Command, ExtensionPoint, Registry } from "@unblock/sdk";
 import * as Cause from "effect/Cause";
@@ -27,7 +28,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { type Drive, newId } from "./commands.ts";
 import { MAX_ISSUES } from "./issue-links.ts";
 import * as Issues from "./issues.ts";
-import { MAX_PULL_REQUESTS, signedOut } from "./pull-request-links.ts";
+import { MAX_PULL_REQUESTS } from "./pull-request-links.ts";
 import * as PullRequests from "./pull-requests.ts";
 import type { ToolCall } from "./tool-calls.ts";
 
@@ -81,7 +82,7 @@ export const register = Effect.fnUntraced(function* ({ threadRecord, mayDrive, d
     let next: ThreadId | null = threadId;
     while (next !== null && !showing.some(({ id }) => id === next)) {
       const thread: OrchestrationV2AppThread = yield* threadRecord(next);
-      if (signedOut(thread)) return [];
+      if (readsSignedOut(thread)) return [];
       if (thread.deletedAt === null && !isProviderNativeSubagentThread(thread)) {
         showing.push(thread);
       }
