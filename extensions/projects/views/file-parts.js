@@ -16,7 +16,7 @@ module.exports = function readFile(ask) {
 
   /** Reads on from `read`, all there is of the file so far, and shows it once it reaches `until`. */
   function grow(read, until) {
-    if (read.nextOffset && read.nextOffset < until) return next(read, until);
+    if (read.nextOffset && read.nextOffset <= until) return next(read, until);
     changes = 0;
     Object.assign(file, { nextOffset: undefined, contents: undefined }, read);
     file.inParts ||= read.truncated;

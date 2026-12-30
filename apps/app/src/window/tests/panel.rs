@@ -2619,6 +2619,49 @@ fn files_read_a_large_folder_and_a_long_file_as_they_scroll() {
 }
 
 #[test]
+fn a_file_that_grows_while_it_is_read_goes_on_to_its_next_part() {
+    let (mut rt, rx) = live_header();
+    open_surface(&mut rt, "surface-folder");
+    let list = rx.try_recv().unwrap();
+    reply(
+        &mut rt,
+        &list,
+        json!({"entries":[{"path":"live.log","kind":"file"}],"truncated":false}),
+    );
+    rt.click("entry-live.log");
+    rt.frame(0.3);
+    let to_end = |rt: &mut Runtime<Window>| {
+        let [x, y, w, h] = element(rt, "code-view").rect;
+        rt.wheel(x + w / 2., y + h / 2., -1_000_000.);
+        rt.frame(0.3);
+        rt.frame(0.1);
+    };
+    let part = |from: usize, to: usize, size: u32, next: u32| {
+        let contents: String = (from..to).map(|index| format!("line {index}\n")).collect();
+        json!({"relativePath":"live.log","binary":false,"byteLength":size,"modifiedAt":size,
+            "truncated":true,"nextOffset":next,"contents":contents})
+    };
+    let read = next_call(&rx, "projects.readFile");
+    reply(&mut rt, &read, part(0, 500, 3_000_000, 1_048_576));
+    to_end(&mut rt);
+    let read = next_call(&rx, "projects.readFile");
+    assert_eq!(read["params"]["input"]["offset"], 1_048_576);
+
+    reply(&mut rt, &read, part(500, 900, 3_000_100, 2_097_152));
+    let again = next_call(&rx, "projects.readFile");
+    assert!(again["params"]["input"]["offset"].is_null());
+    reply(&mut rt, &again, part(0, 500, 3_000_100, 1_048_576));
+    to_end(&mut rt);
+    let read = rx
+        .try_recv()
+        .expect("a file that grew is read past the part it had come to");
+    assert_eq!(read["params"]["input"]["offset"], 1_048_576);
+    reply(&mut rt, &read, part(500, 900, 3_000_100, 2_097_152));
+    to_end(&mut rt);
+    assert!(shows(&rt, "line 899") && shows(&rt, "Showing the first 2 MiB"));
+}
+
+#[test]
 fn gallery_lists_again_when_a_streamed_answer_ends_and_when_it_is_reopened() {
     let (mut rt, rx) = live_runtime();
     let stream = connect(&mut rt, &rx);
