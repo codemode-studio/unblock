@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
+import { appendFileSync } from "node:fs";
+import { join } from "node:path";
+
+const CLAUDE = join(import.meta.dirname, "../apps/cli/test/fixtures/fake-claude-tasks/claude");
 
 /** Follows two tasks an agent delegates, beside their thread and in its place, as a person does. */
 export async function checkSubagents(tools) {
   const { run, nextTurn, passed, modelSelection, repo, wait, gone, tap, input, capture } = tools;
+  const over = (key) => input({ type: "move", key });
   const answer = async (turn, itemId, text) => {
     await run("scripted.text", { turn: turn.turn, itemId, text, completed: true });
     await run("scripted.complete", { turn: turn.turn });
@@ -15,7 +20,8 @@ export async function checkSubagents(tools) {
   });
   await run("threads.send", { threadId, text: "Split this up and check both halves" });
   const turn = await nextTurn(threadId);
-  const delegate = (title, task) => turn.run("threads.delegate", { title, task });
+  const delegate = (title, task, isolation) =>
+    turn.run("threads.delegate", { title, task, isolation });
   await run("scripted.text", {
     turn: turn.turn,
     itemId: "split",
@@ -29,9 +35,10 @@ export async function checkSubagents(tools) {
   const merge = await delegate(
     "Check how two devices merge edits to the same file while both were offline for a week",
     "Compare the merge with the spec.",
+    "worktree",
   );
   const queueTurn = await nextTurn(queue.childThreadId);
-  await nextTurn(merge.childThreadId);
+  const mergeTurn = await nextTurn(merge.childThreadId);
   await tap(threadId);
   const [queueRow, mergeRow] = (await subagentItems(run, threadId)).map((id) => "subagent-" + id);
   await wait({ key: queueRow });
@@ -59,10 +66,40 @@ export async function checkSubagents(tools) {
   await tap("subagent-back");
   await wait({ key: "subagents" });
   await wait({ key: "subagents-" + queue.taskId, text: "Check the offline queue" });
-  await turn.run("threads.taskCancel", { taskId: merge.taskId });
-  await wait({ key: "subagents-" + merge.taskId, text: "Stopped" });
+  const nested = await queueTurn.run("threads.delegate", {
+    title: "Profile the writes",
+    task: "Time each write.",
+  });
+  await nextTurn(nested.childThreadId);
+  await wait({ key: "subagents-" + nested.taskId, text: "Profile the writes" });
+  await over("subagents-" + nested.taskId);
+  await capture("subagents-nested");
+  await tap("subagents-" + nested.taskId + "-stop");
+  await wait({ key: "subagents-" + nested.taskId, text: "Stopped" });
   await capture("subagents-listed");
-  passed("The list showed one at work and one that ended, as it happened");
+  passed("A subagent of a subagent showed under it at once, and Stop ended it alone");
+
+  appendFileSync(join(mergeTurn.cwd, "README.md"), "\nMerged only in this worktree.\n");
+  await tap("subagents-" + merge.taskId);
+  await run("scripted.text", {
+    turn: mergeTurn.turn,
+    itemId: "spec",
+    text: "[The spec](" + join(mergeTurn.cwd, "README.md") + ") covers it.",
+    completed: true,
+  });
+  await wait({ text: "The spec" });
+  const linked = await capture("subagent-in-its-worktree");
+  const [x, y, , height] = linked.find(({ text }) => text === "The spec").rect;
+  await input({ type: "tap", x: x + 8, y: y + height / 2 });
+  await wait({ text: "Merged only in this worktree." });
+  await capture("subagent-file-from-its-worktree");
+  await tap("panel-tab-subagents");
+  await tap("subagent-strip-stop");
+  await gone("subagent-strip-stop");
+  await capture("subagent-stopped");
+  await tap("subagent-back");
+  await wait({ key: "subagents-" + merge.taskId, text: "Stopped" });
+  passed("A subagent's link opened the file of its own worktree, and its line stopped it");
 
   await tap("subagents-" + queue.taskId);
   await tap("subagent-open-main");
@@ -89,6 +126,43 @@ export async function checkSubagents(tools) {
   await capture("subagents-in-the-details");
   await input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
   passed("Its result came back to the thread, whose details list both");
+
+  await checkOneClaudeRuns(tools);
+}
+
+/** A subagent Claude Code runs itself takes no messages, and still says what it is and stops. */
+async function checkOneClaudeRuns({ run, passed, repo, wait, gone, tap, capture }) {
+  await run("settings.set", { id: "agent-claude.program", value: CLAUDE });
+  await run("agent-claude.refresh");
+  const { threadId } = await run("threads.create", {
+    folder: repo,
+    title: "Tidy the parser",
+    modelSelection: { instanceId: "claudeAgent", model: "claude-sonnet-4-6" },
+    accessMode: "full-access",
+  });
+  await run("threads.send", { threadId, text: "Ask a subagent" });
+  await tap(threadId);
+  await wait({ text: "Audit the parser" });
+  const [item] = await subagentItems(run, threadId);
+  await tap("subagent-" + item);
+  await wait({ text: "Runs on its own" });
+  await capture("subagent-claude-runs");
+  await tap("subagent-back");
+  await wait({ text: "Check the lexer" });
+  await capture("subagents-claude-nested");
+  await tap("subagent-" + item);
+  await wait({ text: "Runs on its own" });
+  await tap("subagent-open-main");
+  await wait({ key: "subagent-bar-parent" });
+  await capture("subagent-claude-runs-in-the-main-view");
+  await tap("subagent-bar-stop");
+  await gone("subagent-bar-stop");
+  await tap("subagent-bar-parent");
+  await wait({ text: "The audit was stopped." });
+  await capture("subagent-claude-stopped");
+  passed(
+    "A subagent Claude runs said so, listed the one it started under it, stopped alone and led back to its parent",
+  );
 }
 
 const itemsOf = async (run, threadId, type) =>

@@ -80,6 +80,7 @@ import * as ShownFiles from "./shown-files.ts";
 import * as Sidebar from "./sidebar.ts";
 import * as SignIns from "./sign-ins.ts";
 import * as Storage from "./storage.ts";
+import * as Subagents from "./subagents.ts";
 import * as ThreadStream from "./thread-stream.ts";
 import { agentCaller, register as offerWorkspaces } from "./workspace-offer.ts";
 import { AgentModelSelection } from "./workspaces.ts";
@@ -810,6 +811,7 @@ export default Extension.make({
     yield* Queue.register(drive).pipe(Effect.provideContext(services));
     yield* Search.register(drive).pipe(Effect.provideContext(services));
     const tasks = yield* Delegation.register(drive).pipe(Effect.provideContext(services));
+    yield* Subagents.register(drive).pipe(Effect.provideContext(services));
     yield* Background.register(drive, tasks).pipe(Effect.provideContext(services));
     yield* Fork.register(drive).pipe(Effect.provideContext(services));
     const folders = yield* GitFolders.register(isPrivate).pipe(Effect.provideContext(services));

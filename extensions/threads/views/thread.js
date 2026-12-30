@@ -4689,7 +4689,14 @@ function aboveComposer(threadId, actions, failure, { list = null, request = null
 function composer(thread, request, providers, actions, draftControls, failure, isCentered = false) {
   const threadId = thread.threadId;
   if (thread.move?.state === "departed") return movedNotice(thread);
-  if (actions?.readOnly && !request) return box({ h: 8, shrink: false });
+  if (actions?.readOnly && !request)
+    return composerFrame(
+      threadId,
+      { key: "subagent-bar", pb: 14 },
+      [subagents.bar(actions.readOnly)],
+      null,
+      aboveComposer(threadId, actions, failure, { list: "transcript-" + threadId }),
+    );
   if (request)
     return requestComposer(threadId, request, actions, actions?.answer(request), failure);
   const bot = actions?.bot;

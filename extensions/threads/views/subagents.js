@@ -7,6 +7,7 @@ const {
   divider,
   elapsed,
   emptyState,
+  hoverActions,
   hoverIntent,
   icon,
   iconButton,
@@ -16,6 +17,7 @@ const {
   radius,
   row,
   spin,
+  stopMark,
   toolbarActions,
 } = require("./view");
 const { displayName, effortLabel, effortOf, entryOf } = require("./pickers");
@@ -23,6 +25,10 @@ const { ago, duration, seconds } = require("./time");
 
 const LIVE = new Set(["pending", "running", "waiting"]);
 const MENU_MOST = 5;
+const DEEPEST_INDENT = 3;
+const INDENT = 28;
+const PREVIEW_CHARS = 280;
+const NO_RESULT = /^Child task ended with status\b/;
 const ended = { cancelled: "Stopped", interrupted: "Stopped", failed: "Failed" };
 
 const isLive = ({ status, parked }) => LIVE.has(status) || !!parked;
@@ -52,14 +58,23 @@ function time(key, subagent) {
   const { startedAt, completedAt } = subagent;
   if (!startedAt || !completedAt) return null;
   const text = duration(seconds(startedAt, completedAt));
-  return label(text, "control", { ...style, tabular: true, shrink: false });
+  return label(text, "control", {
+    key: key + "-took",
+    ...style,
+    tabular: true,
+    shrink: false,
+  });
 }
 
 /** Text only where the mark beside it can't say it: a check and a spinner speak for themselves. */
-function outcome(subagent) {
+function outcome(key, subagent) {
   const text = statusOf(subagent);
   if (text === "Running" || text === "Done") return null;
-  return label(text, "control", { color: toneOf(subagent), shrink: false });
+  return label(text, "control", {
+    key: key + "-outcome",
+    color: toneOf(subagent),
+    shrink: false,
+  });
 }
 
 function mark(key, subagent) {
@@ -75,7 +90,7 @@ function mark(key, subagent) {
           : ended[status]
             ? "stop"
             : "check";
-  return box({ w: 14, h: 14, center: true, shrink: false }, [
+  return box({ key: key + "-mark", w: 14, h: 14, center: true, shrink: false }, [
     isLive(subagent) && symbol === "check"
       ? spin({ id: key + "-spin", active: true }, [icon("spinner", "icon-base", 14)])
       : icon(symbol, tone, 14),
@@ -83,8 +98,8 @@ function mark(key, subagent) {
 }
 
 function trailing(key, subagent) {
-  return row({ gap: 8, align: "center", shrink: false }, [
-    outcome(subagent),
+  return row({ key: key + "-status", gap: 8, align: "center", shrink: false }, [
+    outcome(key, subagent),
     time(key, subagent),
     mark(key, subagent),
   ]);
@@ -112,10 +127,20 @@ function modelOf(subagent, providers) {
   return [displayName(known, slug), effort].filter(Boolean).join(" · ");
 }
 
+/** The first line of an agent's Markdown without its marks. */
+function plainLine(text) {
+  return firstLine(text)
+    .slice(0, PREVIEW_CHARS)
+    .replace(/^(?:#{1,6}|>|[-*+])\s+/, "")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\*\*|`/g, "");
+}
+
 /** The line a subagent last wrote: what it is doing, or how it ended unless someone stopped it. */
 function said(subagent) {
-  if (isLive(subagent)) return firstLine(subagent.progress);
-  return statusOf(subagent) === "Stopped" ? "" : firstLine(subagent.result);
+  if (isLive(subagent)) return plainLine(subagent.progress);
+  if (statusOf(subagent) === "Stopped" || NO_RESULT.test(subagent.result ?? "")) return "";
+  return plainLine(subagent.result);
 }
 
 /** A turn item of a subagent with what its record knows besides, such as its model. */
@@ -164,6 +189,7 @@ function rowOf(item, { providers, records, open, onHover }) {
 function card(item, { providers, records }) {
   const subagent = joined(item, records);
   const model = modelOf(subagent, providers);
+  const preview = said(subagent);
   return anchored(
     { key: "subagent-card", anchor: "subagent-" + item.id, side: "top", align: "start", gap: 6 },
     [
@@ -180,6 +206,9 @@ function card(item, { providers, records }) {
           label(statusOf(subagent), "control", { color: toneOf(subagent) }),
           time("subagent-card", subagent),
         ]),
+        preview
+          ? label(preview, "control", { w: "full", color: "text-weaker", truncate: true })
+          : null,
       ]),
     ],
   );
@@ -194,22 +223,59 @@ function ordered(records) {
   );
 }
 
-function listed(subagent, providers, open) {
+const hasWork = (rows) => rows.some(({ subagent }) => isLive(subagent));
+
+/**
+ * The subagents as rows, each followed by those it started, which are one deeper. One a provider
+ * runs names its starter, any other is in its starter's thread. One whose starter isn't known
+ * stands at the top, and one with a subagent still at work counts as at work.
+ */
+function tree(records) {
+  const all = ordered(records);
+  const idOfThread = new Map(all.toReversed().map(({ childThreadId, id }) => [childThreadId, id]));
+  const under = Map.groupBy(all, ({ parentNodeId, threadId }) =>
+    records.has(parentNodeId) ? parentNodeId : (idOfThread.get(threadId) ?? null),
+  );
+  const rowsUnder = (id, depth) =>
+    (under.get(id) ?? [])
+      .map((subagent) => [{ subagent, depth }, ...rowsUnder(subagent.id, depth + 1)])
+      .toSorted((a, b) => Number(hasWork(b)) - Number(hasWork(a)))
+      .flat();
+  return rowsUnder(null, 0);
+}
+
+function stopButton(key, subagent, stop, size) {
+  const busy = stop.busy(subagent);
+  return iconButton({
+    key: key + "-stop",
+    title: busy ? "Stopping" : "Stop",
+    ...(busy ? { symbol: "spinner", spinning: true } : { drawn: stopMark("icon-base") }),
+    ...(size && { size }),
+    onPress: busy ? undefined : () => stop.run(subagent),
+  });
+}
+
+const canStop = (subagent, stop) => !!stop && isLive(subagent) && !!subagent.stoppable;
+
+function listed({ subagent, depth }, { providers, open, stop }) {
   const key = "subagents-" + subagent.id;
   const title = titleOf(subagent);
   const press = subagent.childThreadId ? () => open(subagent) : undefined;
   const about = [modelOf(subagent, providers), said(subagent)].filter(Boolean).join(" · ");
   const at = !isLive(subagent) && Date.parse(subagent.completedAt ?? subagent.updatedAt);
+  const status = trailing(key, subagent);
   return row(
     {
       key,
       w: "full",
       minH: 52,
-      px: 10,
+      pl: 10 + INDENT * Math.min(depth, DEEPEST_INDENT),
+      pr: 10,
       gap: 10,
       align: "center",
       shrink: false,
       radius: radius.lg,
+      hoverGroup: true,
       role: press ? "button" : undefined,
       focusable: !!press,
       label: title + ", " + statusOf(subagent),
@@ -223,15 +289,23 @@ function listed(subagent, providers, open) {
         about ? label(about, "meta", { w: "full", color: "text-weaker", truncate: true }) : null,
       ]),
       col({ align: "end", gap: 2, shrink: false }, [
-        trailing(key, subagent),
-        at ? label(ago(at), "meta", { color: "text-weaker" }) : null,
+        canStop(subagent, stop)
+          ? row({ key: key + "-actions", shrink: false }, [
+              hoverActions(
+                [status],
+                () => [stopButton(key, subagent, stop, 22)],
+                stop.busy(subagent),
+              ),
+            ])
+          : status,
+        at ? label(ago(at), "meta", { key: key + "-ago", color: "text-weaker" }) : null,
       ]),
     ],
   );
 }
 
-/** Every subagent of a thread, for its side panel. */
-function list(records, { providers, open, loading, error, retry }) {
+/** Every subagent under a thread, for its side panel. */
+function list(records, { loading, error, retry, ...actions }) {
   if (!records.size) {
     if (loading) return box({ grow: 1 });
     return emptyState({
@@ -245,12 +319,12 @@ function list(records, { providers, open, loading, error, retry }) {
   }
   return col(
     { key: "subagents", w: "full", grow: 1, minH: 0, scrollY: true, pad: 8, gap: 2 },
-    ordered(records).map((subagent) => listed(subagent, providers, open)),
+    tree(records).map((entry) => listed(entry, actions)),
   );
 }
 
 /** The line over a subagent's own thread in the side panel. */
-function strip({ title, subagent, providers, back, openMain }) {
+function strip({ title, subagent, providers, back, openMain, stop }) {
   return col({ key: "subagent-strip", w: "full", shrink: false }, [
     row({ w: "full", h: 40, pl: 8, pr: 8, gap: 8, align: "center", shrink: false }, [
       iconButton({ key: "subagent-back", title: back.title, symbol: "left", onPress: back.run }),
@@ -265,6 +339,7 @@ function strip({ title, subagent, providers, back, openMain }) {
       }),
       subagent ? trailing("subagent-strip", subagent) : null,
       toolbarActions([
+        subagent && canStop(subagent, stop) ? stopButton("subagent-strip", subagent, stop) : null,
         iconButton({
           key: "subagent-open-main",
           title: "Open in main view",
@@ -277,11 +352,39 @@ function strip({ title, subagent, providers, back, openMain }) {
   ]);
 }
 
-/** The first few subagents as entries of a menu, and one that shows the rest. */
+/** What a thread its provider runs shows in the composer's place. */
+function bar({ subagent, providers, openParent, stop }) {
+  const model = modelOf(subagent, providers);
+  return row({ w: "full", h: 28, gap: 10, align: "center" }, [
+    logo(subagent, providers, 16),
+    model
+      ? label(model, "control", { color: "text-strong", weight: 500, minW: 0, truncate: true })
+      : null,
+    openParent && subagent.status ? trailing("subagent-bar", subagent) : null,
+    box({ grow: 1 }),
+    label("Runs on its own", "control", { color: "text-weaker", minW: 0, truncate: true }),
+    openParent
+      ? toolbarActions([
+          canStop(subagent, stop) ? stopButton("subagent-bar", subagent, stop) : null,
+          button({
+            key: "subagent-bar-parent",
+            title: "Open parent",
+            showTitle: true,
+            compact: true,
+            quiet: true,
+            onPress: openParent,
+          }),
+        ])
+      : null,
+  ]);
+}
+
+/** The first few subagents a thread started as entries of a menu, and one that shows them all. */
 function menuItems(records, { providers, open, openList }) {
-  const all = ordered(records);
+  const started = tree(records).filter(({ depth }) => !depth);
+  const shown = started.slice(0, MENU_MOST);
   return [
-    ...all.slice(0, MENU_MOST).map((subagent) => {
+    ...shown.map(({ subagent }) => {
       const key = "details-subagent-" + subagent.id;
       return menuItem({
         key,
@@ -293,10 +396,10 @@ function menuItems(records, { providers, open, openList }) {
         onPress: subagent.childThreadId ? () => open(subagent) : undefined,
       });
     }),
-    all.length > MENU_MOST
+    records.size > shown.length
       ? menuItem({
           key: "details-subagents",
-          title: "Show all " + all.length,
+          title: "Show all " + records.size,
           height: 34,
           onPress: openList,
         })
@@ -304,4 +407,4 @@ function menuItems(records, { providers, open, openList }) {
   ];
 }
 
-module.exports = { card, isLive, list, logo, menuItems, ordered, rowOf, strip, titleOf };
+module.exports = { bar, card, isLive, list, logo, menuItems, ordered, rowOf, strip, titleOf };

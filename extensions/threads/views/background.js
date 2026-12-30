@@ -112,7 +112,7 @@ function output(text) {
 }
 
 /** The background work of one open thread at a time, with the output of the command it shows. */
-module.exports = function background({ call, interrupt, failed, openSubagent }) {
+module.exports = function background({ call, callFor, interrupt, failed, openSubagent }) {
   const opened = new Map();
   const stopping = new Set();
   let printed = null;
@@ -127,9 +127,10 @@ module.exports = function background({ call, interrupt, failed, openSubagent }) 
     };
   };
 
-  const stop = (threadId, taskId) => {
+  /** Stops one task of `owner`, a thread under `threadId`, or with no task all of them. */
+  const stop = (threadId, taskId, owner = threadId) => {
     const key = taskId
-      ? call("command.invoke", "threads.stopBackground", { threadId, taskId })
+      ? callFor(threadId)("command.invoke", "threads.stopBackground", { threadId: owner, taskId })
       : call("command.invoke", "threads.interrupt", { threadId });
     const asked = { key, threadId, taskId };
     stopping.add(asked);
@@ -237,6 +238,11 @@ module.exports = function background({ call, interrupt, failed, openSubagent }) 
 
   return {
     running,
+    /** How a subagent under `threadId` is stopped, and whether that was just asked. */
+    stopSubagent: (threadId) => ({
+      busy: ({ id }) => [...stopping].some(({ taskId }) => taskId === id),
+      run: ({ id, threadId: owner }) => stop(threadId, id, owner),
+    }),
     close: () => watch(null),
     offline() {
       printed = null;

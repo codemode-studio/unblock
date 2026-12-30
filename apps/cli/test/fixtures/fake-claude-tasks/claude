@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // A `claude` that leaves two shells running after each answer and, as Claude Code does, ends the one
-// it is asked to stop.
+// it is asked to stop. Asked for a subagent, it starts one, which starts another, and answers once
+// they end.
 import * as readline from "node:readline";
 
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -18,6 +19,83 @@ const listed = () =>
       description,
     })),
   });
+
+const subagents = [
+  { task_id: "audit", description: "Audit the parser" },
+  { task_id: "lexer", description: "Check the lexer", startedBy: "audit" },
+];
+
+const launch = ({ task_id, description, startedBy }) => {
+  const tool_use_id = `call-${task_id}`;
+  send({
+    type: "assistant",
+    session_id: session,
+    uuid: crypto.randomUUID(),
+    parent_tool_use_id: startedBy ? `call-${startedBy}` : null,
+    message: {
+      id: `msg_${crypto.randomUUID()}`,
+      type: "message",
+      role: "assistant",
+      model: "claude-sonnet-4-6",
+      content: [
+        {
+          type: "tool_use",
+          id: tool_use_id,
+          name: "Agent",
+          input: { description, prompt: description, subagent_type: "general-purpose" },
+        },
+      ],
+      stop_reason: "tool_use",
+      stop_sequence: null,
+      usage: { input_tokens: 1, output_tokens: 1 },
+    },
+  });
+  system("task_started", {
+    task_id,
+    tool_use_id,
+    task_type: "local_agent",
+    description,
+    prompt: description,
+  });
+};
+
+const stopped = (task_id) =>
+  system("task_notification", { task_id, status: "stopped", output_file: "", summary: "Stopped" });
+
+const answer = (text) => {
+  const base = { session_id: session, parent_tool_use_id: null };
+  send({
+    ...base,
+    type: "assistant",
+    uuid: crypto.randomUUID(),
+    message: {
+      id: `msg_${crypto.randomUUID()}`,
+      type: "message",
+      role: "assistant",
+      model: "claude-sonnet-4-6",
+      content: [{ type: "text", text }],
+      stop_reason: "end_turn",
+      stop_sequence: null,
+      usage: { input_tokens: 1, output_tokens: 1 },
+    },
+  });
+  send({
+    ...base,
+    type: "result",
+    subtype: "success",
+    uuid: crypto.randomUUID(),
+    is_error: false,
+    duration_ms: 1,
+    duration_api_ms: 1,
+    num_turns: 1,
+    result: text,
+    stop_reason: "end_turn",
+    total_cost_usd: 0,
+    usage: { input_tokens: 1, output_tokens: 1 },
+    modelUsage: {},
+    permission_denials: [],
+  });
+};
 
 switch (process.argv[2]) {
   case "--version":
@@ -46,56 +124,26 @@ switch (process.argv[2]) {
               response: { added: [], removed: [], errors: {}, mcpServers: [] },
             },
           });
-          if (subtype === "stop_task" && running.delete(task_id)) {
+          if (subtype === "stop_task" && (task_id === "audit" || running.delete(task_id))) {
             listed();
-            system("task_notification", {
-              task_id,
-              status: "stopped",
-              output_file: "",
-              summary: "Stopped",
-            });
+            if (task_id === "audit") stopped("lexer");
+            stopped(task_id);
+            if (task_id === "audit") answer("The audit was stopped.");
           }
           return;
         }
         if (message.type !== "user") return;
         session = message.session_id || session;
+        if (JSON.stringify(message.message).includes("subagent")) {
+          subagents.forEach(launch);
+          return;
+        }
         running.set("suite", "Run the suite").set("server", "Dev server");
         for (const [task_id, description] of running) {
           system("task_started", { task_id, task_type: "local_bash", description });
         }
         listed();
-        const base = { session_id: session, parent_tool_use_id: null };
-        send({
-          ...base,
-          type: "assistant",
-          uuid: crypto.randomUUID(),
-          message: {
-            id: `msg_${crypto.randomUUID()}`,
-            type: "message",
-            role: "assistant",
-            model: "claude-sonnet-4-6",
-            content: [{ type: "text", text: "Started both." }],
-            stop_reason: "end_turn",
-            stop_sequence: null,
-            usage: { input_tokens: 1, output_tokens: 1 },
-          },
-        });
-        send({
-          ...base,
-          type: "result",
-          subtype: "success",
-          uuid: crypto.randomUUID(),
-          is_error: false,
-          duration_ms: 1,
-          duration_api_ms: 1,
-          num_turns: 1,
-          result: "Started both.",
-          stop_reason: "end_turn",
-          total_cost_usd: 0,
-          usage: { input_tokens: 1, output_tokens: 1 },
-          modelUsage: {},
-          permission_denials: [],
-        });
+        answer("Started both.");
       })
       .on("close", () => process.exit(0));
 }

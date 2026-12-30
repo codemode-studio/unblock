@@ -78,15 +78,28 @@ function interruptDivider(item) {
   );
 }
 
-/** The subagents a wake is about, once their records are known. */
-function wokenBy({ source }, records) {
-  if (!records?.size || wakeSymbols[source.work ?? source.kind] !== "agent") return [];
-  const tasks = source.taskIds?.map((id) => records.get(id));
-  if (tasks?.length) return tasks.every(Boolean) ? tasks : [];
-  const child =
-    source.childThreadId &&
-    [...records.values()].find(({ childThreadId }) => childThreadId === source.childThreadId);
-  return child ? [child] : [];
+const isAboutAgents = (item) =>
+  item.type === "subagent" ||
+  (item.type === "notification" && wakeSymbols[item.source.work ?? item.source.kind] === "agent");
+
+/** The subagents a wake is about, or none unless each of them can be named. */
+function wokenBy(item, records) {
+  if (!isAboutAgents(item)) return [];
+  const { source, outcome } = item;
+  const known = [...(records?.values() ?? [])];
+  const tasks = source.taskIds?.map((id) => records?.get(id));
+  if (tasks?.length && tasks.every(Boolean)) return tasks;
+  const threads =
+    item.threads ?? (source.childThreadId ? [{ threadId: source.childThreadId }] : []);
+  const named = threads.map(({ threadId, environmentId, title }) => {
+    if (environmentId) return null;
+    const record = known.find(({ childThreadId }) => childThreadId === threadId);
+    if (record) return record;
+    return title && outcome === "completed"
+      ? { id: threadId, childThreadId: threadId, title, status: outcome }
+      : null;
+  });
+  return named.every(Boolean) ? named : [];
 }
 
 function wake(item, woken, providers, openSubagent) {
@@ -304,4 +317,4 @@ function names(item, providers, records) {
     .join("\0");
 }
 
-module.exports = { draw, isEvent, names, pendingHandoff };
+module.exports = { draw, isAboutAgents, isEvent, names, pendingHandoff };

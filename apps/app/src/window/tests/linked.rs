@@ -182,7 +182,36 @@ fn a_subagent_on_another_machine_opens_its_own_files_in_the_main_view() {
         }}}}),
     );
     rt.frame(0.3);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"item":{"kind":"event","event":{"type":"subagent.updated","payload":{
+            "id":"audit","threadId":"far","childThreadId":"far-child","title":"Audit the parser",
+            "status":"running","driver":"codex","startedAt":"2026-12-15T10:10:00Z","updatedAt":"2026-12-15T10:10:00Z"
+        }}}}),
+    );
+    let family = there(&rx, "threads.subagents");
+    deliver(
+        &mut rt,
+        family["id"].as_str().unwrap(),
+        json!({"item":{"subagents":[{
+            "id":"lexer","threadId":"far-child","childThreadId":"far-lexer","title":"Check the lexer",
+            "status":"running","stoppable":true,"driver":"codex","startedAt":"2026-12-15T10:10:00Z","updatedAt":"2026-12-15T10:10:00Z"
+        }]}}),
+    );
     rt.click("subagent-task");
+    rt.frame(0.5);
+    rt.click("subagent-back");
+    rt.frame(0.5);
+    let _ = rx.try_iter().count();
+    rt.click("subagents-lexer-stop");
+    let stop = there(&rx, "threads.stopBackground");
+    assert_eq!(stop["params"]["input"]["machine"], "studio");
+    assert_eq!(
+        stop["params"]["input"]["input"],
+        json!({"threadId":"far-child","taskId":"lexer"})
+    );
+    rt.click("subagents-audit");
     rt.frame(0.5);
     let _ = rx.try_iter().count();
     rt.click("subagent-open-main");

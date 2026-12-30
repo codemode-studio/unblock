@@ -50,7 +50,7 @@ const Await = Command.make("threads.awaitBackground", {
 const Stop = Command.make("threads.stopBackground", {
   title: "Stop a background task",
   description:
-    "Stops one task a thread left running after its run ended. threads.interrupt stops all of them.",
+    "Stops one subagent, or one task a thread left running. threads.interrupt stops them all.",
   access: "write",
   expose: ["cli", "agent"],
   acceptsLinks: true,
@@ -118,6 +118,7 @@ export const register = Effect.fnUntraced(function* (
           tasks.cancel({
             parentThreadId: threadId,
             taskId,
+            byPerson: caller.thread === undefined,
             limits: { runtimeMode, interactionMode },
           }),
       }).pipe(

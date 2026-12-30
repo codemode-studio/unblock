@@ -108,6 +108,9 @@ function sideChatTab(target) {
   return { ...target, side, id: "side-chat-" + (side.chat ?? side.requestId) };
 }
 
+/** Surfaces a subagent opens on its own checkout when that isn't its thread's. */
+const IN_CHECKOUT = new Set(["code", "files", "diff"]);
+
 const holdsThread = ({ kind }) => kind === "side-chat" || kind === "subagents";
 
 const showing = (panel, chat) =>
@@ -115,7 +118,7 @@ const showing = (panel, chat) =>
 
 function activate(panel, target) {
   const asked = typeof target === "string" ? { kind: target } : target;
-  const request = asked.kind === "side-chat" ? sideChatTab(asked) : asked;
+  const { checkout = null, ...request } = asked.kind === "side-chat" ? sideChatTab(asked) : asked;
   const { kind, path } = request;
   const info = kinds.get(kind);
   if (!info) return;
@@ -125,7 +128,7 @@ function activate(panel, target) {
   const id =
     request.id ??
     (path
-      ? "code-" + path
+      ? "code-" + (checkout ? checkout.cwd + "/" : "") + path
       : session
         ? "terminal-" + session
         : kind === "browser"
@@ -138,6 +141,7 @@ function activate(panel, target) {
     tab = { id, kind, title, symbol: info.symbol };
     panel.tabs.push(tab);
   }
+  if (IN_CHECKOUT.has(kind)) tab.checkout = checkout;
   if (kind === "code") Object.assign(tab, { line: null, side: null });
   if (kind === "subagents") Object.assign(tab, { side: null, title: info.title });
   if (kind === "files") tab.reveal = null;
@@ -151,6 +155,8 @@ function activate(panel, target) {
   }
   select(panel, tab);
 }
+
+const cwdOf = (thread, project) => thread.worktreePath ?? project?.workspaceRoot;
 
 function toggle(panel) {
   if (panel.visible) {
@@ -534,8 +540,8 @@ function layout(
                 },
               }
             : {}),
-          cwd: thread.worktreePath ?? project?.workspaceRoot,
-          branch: thread.branch,
+          cwd: active.checkout?.cwd ?? cwdOf(thread, project),
+          branch: active.checkout ? active.checkout.branch : thread.branch,
           tab: active,
           ...(active.kind === "pull-request" && thread.pullRequest
             ? { pullRequest: thread.pullRequest }
@@ -882,6 +888,7 @@ module.exports = {
         if (tab.named) saved.named = true;
         if (tab.link) saved.link = tab.link;
         if (tab.side) saved.side = tab.side;
+        if (tab.checkout) saved.checkout = tab.checkout;
         savedTabs.push(saved);
       }
       if (!savedTabs.length) continue;
@@ -947,6 +954,7 @@ module.exports = {
             ...(Number.isInteger(raw.terminalId) ? { terminalId: raw.terminalId } : {}),
             ...(raw.named === true ? { named: true } : {}),
             ...(raw.link && typeof raw.link === "object" ? { link: raw.link } : {}),
+            ...(typeof raw.checkout?.cwd === "string" ? { checkout: raw.checkout } : {}),
             ...(raw.kind === "side-chat" ? { side: raw.side } : {}),
             ...(raw.kind === "subagents"
               ? { side: typeof raw.side?.chat === "string" ? raw.side : null }

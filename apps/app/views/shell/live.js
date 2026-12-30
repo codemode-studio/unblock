@@ -136,6 +136,8 @@ let linkedWatch = null;
 const machines = new Map();
 /** The machine of a thread its sidebar has not listed yet. */
 const placed = new Map();
+/** The worktree of each subagent shown beside its thread. */
+const worktrees = new Map();
 let windowFocused = true;
 const notificationQueue = [];
 let addingFrom = null;
@@ -212,7 +214,13 @@ function initialWorkspace() {
   }
 }
 
-function openPanel(threadId, request, from) {
+/** Opens a surface in the panel of `threadId`, on the worktree of the subagent `from` if it has one. */
+function openPanel(threadId, asked, from) {
+  const checkout = worktrees.get(from);
+  const request =
+    checkout && checkout.cwd !== snapshot.threads.get(threadId)?.worktreePath
+      ? { ...(typeof asked === "string" ? { kind: asked } : asked), checkout }
+      : asked;
   if (request.kind !== "browser" || pages.enabled("browser")) panels.open(threadId, request, from);
   else if (request.url) pages.openExternal(request.url);
 }
@@ -1167,6 +1175,8 @@ module.exports = {
       if (patch.held !== undefined) drafts.hold(id, patch.held);
       if (patch.sideChat && !panels.sideChatStarted(id, patch.sideChat))
         closeSideChat(id, patch.sideChat.chat);
+      if (patch.opened?.parents && patch.opened.worktreePath)
+        worktrees.set(id, { cwd: patch.opened.worktreePath, branch: patch.opened.branch });
       const host = patch.openPanel && id !== selection && panels.hostOf(id);
       if (host) for (const request of [patch.openPanel].flat()) openPanel(host, request, id);
       if (patch.botThread) pages.botThread(id, patch.botThread);

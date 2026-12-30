@@ -782,6 +782,7 @@ export const make = Effect.gen(function* () {
     readonly parentThreadId: ThreadId;
     readonly taskId: NodeId;
     readonly reason?: string | undefined;
+    readonly byPerson?: boolean;
     readonly limits: {
       readonly runtimeMode: RuntimeMode;
       readonly interactionMode: ProviderInteractionMode;
@@ -814,10 +815,11 @@ export const make = Effect.gen(function* () {
                   }),
               ),
             );
-    const reason =
+    const byParent =
       input.reason === undefined
         ? "Cancelled by its parent."
         : `Cancelled by its parent: ${input.reason}`;
+    const reason = input.byPerson ? undefined : byParent;
     const stopChild = Effect.gen(function* () {
       const commandId = commandIdFor(parentThreadId, key, "cancel");
       yield* threads

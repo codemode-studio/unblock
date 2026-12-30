@@ -3,8 +3,11 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } from "@unblock/orchestration-contracts";
+import * as KernelClient from "@unblock/client";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vite-plus/test";
 
 import { connect } from "./http-mcp.ts";
@@ -566,6 +569,102 @@ describe("delegation", () => {
     expect(result.ended.subagents).toMatchObject([
       { childThreadId: result.subtask.childThreadId, status: "completed", result: "x".repeat(280) },
     ]);
+  });
+
+  it("follows every subagent under a thread, and stops one from there", SLOW, async () => {
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        interface Subagent {
+          readonly id: string;
+          readonly threadId: string;
+          readonly childThreadId: string;
+          readonly status: string;
+          readonly stoppable: boolean;
+        }
+        interface Item {
+          readonly parents?: ReadonlyArray<{ readonly threadId: string }>;
+          readonly subagents: ReadonlyArray<Subagent>;
+        }
+        const client = yield* KernelClient.KernelClient;
+        const follow = (threadId: string) =>
+          Effect.gen(function* () {
+            const items = yield* Queue.unbounded<Item>();
+            yield* client["stream.subscribe"]({
+              id: "threads.subagents",
+              input: { threadId },
+            }).pipe(
+              Stream.runForEach(({ item }) =>
+                // `threads.subagents` declares this item's Schema.
+                Queue.offer(items, item as Item),
+              ),
+              Effect.forkScoped,
+            );
+            const first = yield* Queue.take(items);
+            const changed = (childThreadId: string, status: string) =>
+              Queue.take(items).pipe(
+                Effect.map(({ subagents }) =>
+                  subagents.find(
+                    (each) => each.childThreadId === childThreadId && each.status === status,
+                  ),
+                ),
+                Effect.repeat({ until: (found) => found !== undefined }),
+              );
+            return { first, changed };
+          });
+        const parent = yield* parentAt();
+        const top = yield* follow(parent.threadId);
+        const task = yield* parent.agent.json<Task>("threads_delegate", { task: "Audit it" });
+        const started = yield* top.changed(task.childThreadId, "running");
+        const child = yield* nextTurn(task.childThreadId);
+        const subtask = yield* (yield* agentOf(child)).json<Task>("threads_delegate", {
+          task: "Audit the tests",
+        });
+        yield* nextTurn(subtask.childThreadId);
+        const nested = yield* top.changed(subtask.childThreadId, "running");
+        const again = yield* follow(parent.threadId);
+        const deepest = yield* follow(subtask.childThreadId);
+        yield* invoke("threads.stopBackground", {
+          threadId: task.childThreadId,
+          taskId: subtask.taskId,
+        });
+        const stopped = yield* top.changed(subtask.childThreadId, "interrupted");
+        const own = yield* deepest.changed(subtask.childThreadId, "interrupted");
+        const read = yield* invoke("threads.read", {
+          threadId: subtask.childThreadId,
+          view: "activity",
+        });
+        yield* invoke("threads.interrupt", { threadId: parent.threadId });
+        yield* wait(parent.threadId);
+        yield* wait(task.childThreadId);
+        const ids = ({ subagents }: typeof top.first) => subagents.map(({ id }) => id).toSorted();
+        return {
+          empty: top.first.subagents,
+          started,
+          nested,
+          again: ids(again.first),
+          deepest: ids(deepest.first),
+          parents: deepest.first.parents?.map(({ threadId }) => threadId),
+          stopped,
+          own,
+          why: JSON.stringify(read),
+          parent: parent.threadId,
+          task,
+          subtask,
+        };
+      }),
+    );
+    const { parent, task, subtask } = result;
+    expect(result).toMatchObject({
+      empty: [],
+      started: { id: task.taskId, threadId: parent, stoppable: true },
+      nested: { id: subtask.taskId, threadId: task.childThreadId, stoppable: true },
+      again: [task.taskId, subtask.taskId].toSorted(),
+      deepest: [subtask.taskId],
+      parents: [parent, task.childThreadId],
+      stopped: { id: subtask.taskId, stoppable: false },
+      own: { id: subtask.taskId },
+      why: expect.stringContaining("Stopped by user"),
+    });
   });
 
   it("lowers a parent's tasks with it, and raises none", SLOW, async () => {
