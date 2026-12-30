@@ -1,8 +1,8 @@
 import { expect, it } from "vite-plus/test";
 
-import { assistantCitationsToPlainText } from "./assistantCitations.ts";
-import { projectComposerContextForProvider } from "./composerContextReferences.ts";
-import { linkNamesToPlainText } from "./threadReferences.ts";
+import { assistantCitationsToPlainText } from "@unblock/orchestration-shared/assistantCitations";
+import { projectComposerContextForProvider } from "@unblock/orchestration-shared/composerContextReferences";
+import { linkNamesToPlainText } from "@unblock/orchestration-shared/threadReferences";
 
 const link = (fields: Record<string, string>) =>
   `[Page note](un-page://v1/k3x9?${Object.entries(fields)

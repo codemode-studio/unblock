@@ -1368,9 +1368,14 @@ function gallery(input) {
   });
 }
 
-/** The composer of the thread for its browser to put comments on pages in, or null without one. */
+/**
+ * The composer of the thread for its browser to put comments on pages in, or null without one: a
+ * request stands in its place, or the thread went on elsewhere.
+ */
 function composerBeside(threadId) {
   if (selectedThread?.id !== threadId || isSubagent(selectedThread)) return null;
+  if (selectedThread.handoff?.state === "departed") return null;
+  if (requestCard.pending([...items.values()], decisions, runtimeRequests)) return null;
   const { put, ...held } = timeline.pageNotes(threadId);
   return {
     ...held,

@@ -119,6 +119,8 @@ impl Engine {
 }
 
 struct Browsing {
+    /// The stream the conversation follows its thread on.
+    thread: String,
     rt: Runtime<Window>,
     rx: Receiver<Value>,
     kernel: Shell,
@@ -200,6 +202,7 @@ fn browsing() -> Browsing {
             "title":"Monodrive","error":null,"canGoBack":false,"canGoForward":false})
     );
     Browsing {
+        thread: stream,
         rt,
         rx,
         kernel,
@@ -315,6 +318,7 @@ fn a_page_another_window_has_is_offered_and_its_questions_are_asked_here() {
         engine,
         tabs,
         window,
+        ..
     } = browsing();
     // Closing the last page would end the engine.
     rt.state.browser.host.set_keep_engine(true);
@@ -463,4 +467,30 @@ fn comments_on_a_page_go_into_the_message_and_only_those_left_in_it_are_sent() {
     let text = input["text"].as_str().unwrap();
     assert!(text.contains("name=Pricing%20heading") && !text.contains("Upgrade"));
     assert_eq!(input["attachments"], json!(["two"]));
+}
+
+#[test]
+fn a_page_takes_no_comments_while_a_request_stands_in_for_the_composer() {
+    let Browsing {
+        mut rt,
+        rx: _rx,
+        thread,
+        ..
+    } = browsing();
+    rt.state.browser.host.set_keep_engine(true);
+    until(&mut rt, "the button", |rt| {
+        rt.find("browser-comment").is_some()
+    });
+    deliver(
+        &mut rt,
+        &thread,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},
+            "runs":[{"id":"r","status":"waiting"}],"visibleTurnItems":[{"item":{
+            "id":"ask","runId":"r","type":"approval_request","status":"waiting",
+            "requestId":"req","requestKind":"command","prompt":"Run `git status`?"}}]}}),
+    );
+    until(&mut rt, "the request", |rt| {
+        rt.find("decide-accept").is_some()
+    });
+    assert!(rt.find("browser-comment").is_none());
 }

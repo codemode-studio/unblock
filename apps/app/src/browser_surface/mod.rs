@@ -901,7 +901,7 @@ impl Browser {
                 self.host.dismiss_blocked_popup(id);
             }
             "picture" => {
-                let zoom = self.host.tab(id).map_or(1., |tab| f64::from(tab.zoom));
+                let zoom = self.host.tab(id).map_or(1., |tab| tab.zoom);
                 let take = page::picture(&value["clip"], zoom);
                 let taken = self.host.send_cdp(id, "Page.captureScreenshot", take, None);
                 if let (Ok(call), Some(page)) = (taken, self.pages.get_mut(&name)) {
