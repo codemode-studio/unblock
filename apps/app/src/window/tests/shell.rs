@@ -1178,22 +1178,14 @@ fn sidebar_project_card_header_and_rows_have_symmetrical_left_and_right_padding(
 
 #[test]
 fn a_selected_bot_row_draws_its_whole_outline() {
-    let (mut rt, rx) = live_header();
-    rt.click("Bots");
-    rt.frame(0.2);
-    rt.click("Bots");
-    rt.frame(0.2);
-    let bots_list = rx
-        .try_iter()
-        .find(|f| f["params"]["id"] == "bots.list")
-        .unwrap();
-    reply(
+    let (mut rt, _rx) = live_header();
+    list_bots(
         &mut rt,
-        &bots_list,
-        json!({"bots": [
+        BOTS_STREAM,
+        json!([
             {"id": "b1", "name": "Chief of Staff", "avatar": {"color": "blue"}, "accessMode": "full-access"},
             {"id": "b2", "name": "Shipwright", "avatar": {"color": "green"}, "accessMode": "full-access"}
-        ]}),
+        ]),
     );
     rt.frame(0.5);
 
