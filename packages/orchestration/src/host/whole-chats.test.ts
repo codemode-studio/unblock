@@ -328,6 +328,7 @@ it.live("takes the answers to an agent's questions along, each once", () =>
         requestId: RuntimeRequestId,
         text: string,
         files: ReadonlyArray<typeof plan> = [],
+        as?: "user",
       ) =>
         orchestrator.dispatch({
           type: "runtime-request.respond",
@@ -335,9 +336,11 @@ it.live("takes the answers to an agent's questions along, each once", () =>
           threadId,
           requestId,
           answers: { question: text },
+          ...(as === undefined ? {} : { createdBy: as }),
           attachmentsByQuestionId: { question: files },
         });
       yield* answer(yield* asked("Which channel?", "live"), "The stable one", [plan]);
+      yield* answer(yield* asked("Which plan?", "live"), "This one", [plan], "user");
       yield* answer(yield* asked("Which day?", "message"), "Monday");
       yield* turn.complete;
       yield* seen((event) => event.type === "run.updated" && event.payload.status === "completed");
@@ -362,6 +365,7 @@ it.live("takes the answers to an agent's questions along, each once", () =>
           ["message 1", 0],
           ["release it", 0],
           ["Which channel?\nThe stable one", 1],
+          ["Which plan?\nThis one", 1],
           ["Which day?\nMonday", 0],
         ],
       );

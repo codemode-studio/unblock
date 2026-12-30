@@ -13,7 +13,6 @@ import {
   TrimmedNonEmptyString,
 } from "@unblock/orchestration-contracts";
 import { OrchestrationMessageContext } from "@unblock/orchestration-contracts/composerContext";
-import { questionAnswerEntries } from "@unblock/orchestration-shared/questionAnswers";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -29,6 +28,7 @@ import * as ImportedHistory from "../orchestration/importedHistory.ts";
 import * as ThreadCommandExecutor from "../orchestration/ThreadCommandExecutor.ts";
 import * as ThreadImportService from "../orchestration/ThreadImportService.ts";
 import * as ThreadManagementService from "../orchestration/ThreadManagementService.ts";
+import { answerMessageId, answerTo } from "./answered-questions.ts";
 import * as Parcel from "./parcel.ts";
 import { withAttachmentNames } from "./thread-moves.ts";
 import { importedThreadId } from "./thread-arrivals.ts";
@@ -86,7 +86,9 @@ const threadIdOf = (origin: Origin) => {
 /** The words of an item that is part of a conversation, when it has any or carries files. */
 const said = (
   item: OrchestrationV2TurnItem,
-): Pick<Line, "role" | "text" | "attachments" | "context"> | undefined => {
+):
+  | (Pick<Line, "role" | "text" | "attachments" | "context"> & { readonly at?: DateTime.Utc })
+  | undefined => {
   switch (item.type) {
     case "user_message":
       return {
@@ -100,20 +102,8 @@ const said = (
     case "proposed_plan":
       return { role: "assistant", text: item.markdown, attachments: [] };
     case "user_input_request": {
-      if (item.questionAnswer === undefined) return undefined;
-      const answered = questionAnswerEntries(item.questionAnswer, item.questions).flatMap(
-        ({ question, text, noneSelected, attachments }) => {
-          const answer = noneSelected ? "None selected" : text;
-          return answer === "" && attachments.length === 0
-            ? []
-            : [{ text: [question, answer].filter(Boolean).join("\n"), attachments }];
-        },
-      );
-      return {
-        role: "user",
-        text: answered.map(({ text }) => text).join("\n\n"),
-        attachments: answered.flatMap(({ attachments }) => attachments),
-      };
+      const answer = answerTo(item);
+      return answer && { role: "user", ...answer };
     }
     default:
       return undefined;
@@ -182,26 +172,30 @@ export const make = Effect.gen(function* () {
     Effect.gen(function* () {
       yield* idle(threadId);
       const files: Array<Parcel.Item> = [];
+      const answerFiles = new Map<string, Line["attachments"]>();
       const sentAnswers = new Set<string>();
       const messages = yield* pagesOf(threadId, "activity", (position, item) => {
-        if (item.type === "user_message") sentAnswers.add(item.messageId);
         const message = said(item);
         if (message === undefined) return undefined;
-        const at =
-          (item.type === "user_input_request" ? item.completedAt : item.startedAt) ??
-          item.updatedAt;
+        const answerId = item.type === "user_input_request" ? answerMessageId(item) : undefined;
+        if (answerId !== undefined) answerFiles.set(answerId, message.attachments);
+        if (item.type === "user_message") sentAnswers.add(item.messageId);
         return {
           position,
           message,
-          at,
-          sentAs: item.type === "user_input_request" ? `async-answer:${item.requestId}` : undefined,
+          at: message.at ?? item.startedAt ?? item.updatedAt,
+          answerId,
+          files:
+            item.type === "user_message" && item.attachments.length === 0
+              ? answerFiles.get(item.messageId)
+              : message.attachments,
         };
       });
-      const lines = messages.flatMap(({ position, message, at, sentAs }) => {
-        if (sentAs !== undefined && sentAnswers.has(sentAs)) return [];
+      const lines = messages.flatMap(({ position, message, at, answerId, files: attachments }) => {
+        if (answerId !== undefined && sentAnswers.has(answerId)) return [];
         const gone: Array<ChatAttachment> = [];
         const sent: Array<ChatAttachment> = [];
-        for (const attachment of message.attachments ?? []) {
+        for (const attachment of attachments ?? []) {
           const file = fileOf(attachment);
           if (file === undefined) {
             gone.push(attachment);

@@ -146,6 +146,18 @@ describe("moving a thread between two real kernels", () => {
             text: "I cached the index.",
             completed: true,
           });
+          const { requestId } = yield* invoke<{ requestId: string }>("scripted.approval", {
+            turn,
+            nativeId: "ask-release",
+            question: "Which channel?",
+          });
+          yield* invoke("threads.wait", { threadId, timeoutSeconds: 60 });
+          yield* invoke("threads.respond", {
+            threadId,
+            requestId,
+            answers: { question: "The stable one" },
+          });
+          yield* invoke("scripted.next-response", {});
           yield* complete(turn);
           yield* invoke("threads.wait", { threadId, timeoutSeconds: 60 });
         }),
@@ -242,7 +254,7 @@ describe("moving a thread between two real kernels", () => {
           usable: true,
           targets: [target],
           sends:
-            "Moving sends bot-box this thread's conversation (2 messages) and its work in donnes/monodrive: 2 commits origin doesn't have, staged changes to 1 file, unstaged changes to 1 file, 1 file Git doesn't track or ignore. bot-box's owner can read all of it.",
+            "Moving sends bot-box this thread's conversation (3 messages) and its work in donnes/monodrive: 2 commits origin doesn't have, staged changes to 1 file, unstaged changes to 1 file, 1 file Git doesn't track or ignore. bot-box's owner can read all of it.",
           stays:
             "Stays here: untracked files Git ignores, such as .env and node_modules, and the thread's checkpoints.",
         },
@@ -260,6 +272,7 @@ describe("moving a thread between two real kernels", () => {
       expect(NodeFS.existsSync(NodePath.join(worktree, ".env"))).toBe(true);
       expect(arrived.history).toContain("Make search faster.");
       expect(arrived.history).toContain("I cached the index.");
+      expect(arrived.history).toContain("The stable one");
       expect(arrived.turn).toMatchObject({
         accessMode: "auto-accept-edits",
         cwd: arrived.worktree,

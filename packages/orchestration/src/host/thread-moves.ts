@@ -16,7 +16,9 @@ import {
   CommandId,
   EnvironmentId,
   linkOriginIsFenced,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2ThreadHandoff,
+  type OrchestrationV2TurnItem,
   OrchestratorMcpImportedMessage,
   type OrchestratorMcpThreadImportInput,
   type ProjectId,
@@ -44,6 +46,7 @@ import type * as ProcessRunner from "../processRunner.ts";
 import type * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import { answerMessageId, answerTo } from "./answered-questions.ts";
 import { attachmentRecord, MOVE_ATTACHMENTS_MAX } from "./attachment-record.ts";
 import type * as ThreadWorkspaces from "./thread-workspaces.ts";
 
@@ -550,6 +553,35 @@ export const staysLine = (carried: Carried) =>
   carried.left.length === 0
     ? STAYS
     : `${STAYS.slice(0, -1)}, and ${carried.left.length === 1 ? "this attachment" : `these ${carried.left.length} attachments`}, named in their messages there: ${carried.left.join(", ")}.`;
+
+/**
+ * What the two said, in order, with each answer to a question once, as the question holds it.
+ * `since` leaves out the answers older than the messages that move.
+ */
+const withAnswers = (
+  messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
+  items: ReadonlyArray<OrchestrationV2TurnItem>,
+  since: DateTime.Utc | undefined,
+) => {
+  const answers = items.flatMap((item) => {
+    const answer = item.type === "user_input_request" ? answerTo(item) : undefined;
+    return item.type !== "user_input_request" ||
+      answer === undefined ||
+      (since !== undefined && DateTime.isLessThan(answer.at, since))
+      ? []
+      : [{ ...answer, id: answerMessageId(item), role: "user" as const, createdAt: answer.at }];
+  });
+  const answered = new Set<string>(answers.map(({ id }) => id));
+  const said = messages.filter(
+    (message) =>
+      !message.streaming &&
+      message.notification === undefined &&
+      message.delegatedCompletion === undefined &&
+      message.text.trim() !== "" &&
+      !answered.has(message.id),
+  );
+  return [...said, ...answers].toSorted((a, b) => DateTime.Order(a.createdAt, b.createdAt));
+};
 
 /** A moved message names the files it carried that do not move with it. */
 export const withAttachmentNames = (
@@ -1787,9 +1819,11 @@ export const threadsFrom = (services: {
     disclose: (place) => discloseAt(place.cwd),
     conversation: (threadId) =>
       threads
-        .getThreadRecords(threadId, ["messages", "runs"], {
+        .getThreadRecords(threadId, ["messages", "runs", "turnItems"], {
           messageRoles: ["user", "assistant"],
           recentMessageLimit: HISTORY_MESSAGES_MAX,
+          turnItemTypes: ["user_input_request"],
+          turnItemStatuses: ["completed"],
         })
         .pipe(
           Effect.map((records) => {
@@ -1798,16 +1832,14 @@ export const threadsFrom = (services: {
               readonly files: ReadonlyArray<{ readonly path: string; readonly size: number }>;
             }> = [];
             let bytes = 2;
-            let cut = records.messages.length >= HISTORY_MESSAGES_MAX;
-            for (const message of records.messages.toReversed()) {
-              if (
-                message.streaming ||
-                message.notification !== undefined ||
-                message.delegatedCompletion !== undefined ||
-                message.text.trim() === ""
-              ) {
-                continue;
-              }
+            const wasCut = records.messages.length >= HISTORY_MESSAGES_MAX;
+            const said = withAnswers(
+              records.messages,
+              records.turnItems,
+              wasCut ? records.messages[0]?.createdAt : undefined,
+            );
+            let cut = wasCut || said.length > HISTORY_MESSAGES_MAX;
+            for (const message of said.slice(-HISTORY_MESSAGES_MAX).toReversed()) {
               const found = message.attachments.map((attachment) => ({
                 attachment,
                 file: fileOf(attachment),
@@ -1836,7 +1868,7 @@ export const threadsFrom = (services: {
               messages.push({ message: imported, files: moving.map((each) => each.file) });
             }
             const inOrder = messages.toReversed();
-            const lastAsked = records.messages.findLast((message) => message.role === "user");
+            const lastAsked = said.findLast((message) => message.role === "user");
             const lastRun = records.runs.reduce<(typeof records.runs)[number] | undefined>(
               (latest, run) =>
                 latest === undefined || run.ordinal > latest.ordinal ? run : latest,
