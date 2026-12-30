@@ -2142,9 +2142,30 @@ fn shown_file(name: &str, kind: &str, item: &str, size: Value) -> Value {
         "at":"2026-12-18T10:00:00.000Z","sizeBytes":size,"modifiedAt":if size.is_null() { Value::Null } else { json!(1) }})
 }
 
-fn media_call(rx: &Receiver<Value>) -> Option<Value> {
+fn media_calls(rx: &Receiver<Value>) -> Vec<Value> {
     rx.try_iter()
-        .find(|call| call["params"]["id"] == "threads.media")
+        .filter(|call| call["params"]["id"] == "threads.media")
+        .collect()
+}
+
+fn media_call(rx: &Receiver<Value>) -> Option<Value> {
+    media_calls(rx).into_iter().next()
+}
+
+/// Answers each of the gallery's `calls` with those of `listed` its tab has.
+fn list_media(rt: &mut Runtime<Window>, calls: &[Value], listed: &[Value]) {
+    for call in calls {
+        let files = call["params"]["input"]["only"] == "files";
+        let media: Vec<_> = listed
+            .iter()
+            .filter(|entry| (entry["kind"] == "file") == files)
+            .collect();
+        reply(
+            rt,
+            call,
+            json!({"media":media,"hasMore":false,"nextCursor":null}),
+        );
+    }
 }
 
 #[test]
@@ -2157,16 +2178,17 @@ fn gallery_browses_a_threads_files_and_follows_new_ones() {
         json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":[]}}),
     );
     open_surface(&mut rt, "surface-image");
-    let call = media_call(&rx).expect("opening the gallery lists the thread's files");
-    assert_eq!(call["params"]["input"]["threadId"], "t");
-    let listed = json!([
+    let calls = media_calls(&rx);
+    assert_eq!(calls.len(), 2, "opening the gallery lists both its tabs");
+    assert_eq!(calls[0]["params"]["input"]["threadId"], "t");
+    let listed = [
         shown_file("memo.webm-audio", "audio", "i5", json!(64)),
         shown_file("clip.mp4", "video", "i3", json!(2048)),
         shown_file("gone.png", "image", "i2", Value::Null),
         shown_file("sizes.csv", "file", "i1", json!(12)),
         shown_file("gone.pdf", "file", "i0", Value::Null),
-    ]);
-    reply(&mut rt, &call, json!({"media":listed,"hasMore":false}));
+    ];
+    list_media(&mut rt, &calls, &listed);
     rt.frame(0.3);
     assert!(shows(&rt, "Unavailable") && rt.find("gallery-/shots/sizes.csv").is_none());
 
@@ -2235,7 +2257,7 @@ fn gallery_browses_a_threads_files_and_follows_new_ones() {
     );
     rt.frame(0.3);
     assert!(
-        media_call(&rx).is_some(),
+        !media_calls(&rx).is_empty(),
         "an image the agent views while the gallery is open must appear in it"
     );
 }
@@ -2270,7 +2292,7 @@ fn gallery_plays_a_recording_in_place_and_stops_it_when_left() {
     let path = recording("tone.wav", 20);
     let mut entry = shown_file("tone.wav", "audio", "i1", json!(160_044));
     entry["path"] = json!(path);
-    open_gallery(&mut rt, &rx, json!([entry]));
+    open_gallery(&mut rt, &rx, &[entry]);
     let tile = format!("gallery-{}", path.display());
     let text = |rt: &Runtime<Window>, key: &str| element(rt, key).text.unwrap_or_default();
     let button = |rt: &Runtime<Window>| element(rt, "player-toggle").label.unwrap_or_default();
@@ -2371,7 +2393,7 @@ fn gallery_shows_a_pdf_and_offers_to_open_what_it_cannot() {
         entry["path"] = json!(path);
         entry
     });
-    open_gallery(&mut rt, &rx, json!(listed));
+    open_gallery(&mut rt, &rx, &listed);
     let tiles = files
         .each_ref()
         .map(|(.., path)| format!("gallery-{}", path.display()));
@@ -2418,11 +2440,182 @@ fn gallery_shows_a_pdf_and_offers_to_open_what_it_cannot() {
     }
 }
 
-fn open_gallery(rt: &mut Runtime<Window>, rx: &Receiver<Value>, listed: Value) {
+fn open_gallery(rt: &mut Runtime<Window>, rx: &Receiver<Value>, listed: &[Value]) {
     open_surface(rt, "surface-image");
-    let call = media_call(rx).unwrap();
-    reply(rt, &call, json!({"media":listed,"hasMore":false}));
+    list_media(rt, &media_calls(rx), listed);
     rt.frame(0.3);
+}
+
+#[test]
+fn gallery_reads_on_as_it_scrolls_and_comes_back_there_after_a_search() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":[]}}),
+    );
+    open_surface(&mut rt, "surface-image");
+    let page = |from: usize, to: usize| -> Vec<Value> {
+        (from..to)
+            .map(|index| shown_file(&format!("{index}.pdf"), "file", "i", json!(64)))
+            .collect()
+    };
+    let more = |media: Vec<Value>, next: Value| json!({"media":media,"hasMore":!next.is_null(),"nextCursor":next});
+    for call in media_calls(&rx) {
+        let files = call["params"]["input"]["only"] == "files";
+        let answer = if files {
+            more(page(0, 200), json!("c1"))
+        } else {
+            more(vec![], Value::Null)
+        };
+        reply(&mut rt, &call, answer);
+    }
+    rt.frame(0.3);
+    rt.click("files");
+    rt.frame(0.3);
+    assert!(media_calls(&rx).is_empty(), "it reads on before it is scrolled");
+    let to_end = |rt: &mut Runtime<Window>| {
+        let [x, y, w, h] = element(rt, "gallery-view").rect;
+        rt.wheel(x + w / 2., y + h / 2., -100_000.);
+        rt.frame(0.3);
+        rt.frame(0.1);
+    };
+    to_end(&mut rt);
+    let calls = media_calls(&rx);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["params"]["input"]["cursor"], "c1");
+    assert_eq!(calls[0]["params"]["input"]["only"], "files");
+    let edge = element(&rt, "gallery-/shots/199.pdf").rect;
+    reply(&mut rt, &calls[0], more(page(200, 260), Value::Null));
+    rt.frame(0.3);
+    assert_eq!(element(&rt, "gallery-/shots/199.pdf").rect, edge);
+    to_end(&mut rt);
+    assert!(rt.find("gallery-/shots/259.pdf").is_some());
+    let last = element(&rt, "gallery-/shots/259.pdf").rect;
+
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"event","event":{"type":"turn-item.updated","payload":{
+            "id":"i4","runId":"r","ordinal":4,"type":"dynamic_tool","toolName":"Read","status":"completed",
+            "viewedImagePath":"/shots/new.png","input":{}}}}),
+    );
+    let calls = media_calls(&rx);
+    let again = calls
+        .iter()
+        .find(|call| call["params"]["input"]["only"] == "files")
+        .unwrap();
+    assert_eq!(again["params"]["input"]["limit"], 260);
+    assert!(again["params"]["input"]["cursor"].is_null());
+    reply(&mut rt, again, more(page(0, 260), Value::Null));
+    rt.frame(0.3);
+    assert_eq!(element(&rt, "gallery-/shots/259.pdf").rect, last);
+
+    rt.click("gallery-query-t-0");
+    rt.paste("7");
+    rt.frame(0.1);
+    let calls = media_calls(&rx);
+    assert_eq!(calls[0]["params"]["input"]["query"], "7");
+    rt.paste("7");
+    rt.frame(0.1);
+    assert!(
+        media_calls(&rx).is_empty(),
+        "one search is on its way at a time"
+    );
+    reply(&mut rt, &calls[0], more(page(7, 8), Value::Null));
+    rt.frame(0.1);
+    assert!(
+        rt.find("gallery-/shots/7.pdf").is_none(),
+        "an answer to an earlier search shows"
+    );
+    let calls = media_calls(&rx);
+    assert_eq!(calls[0]["params"]["input"]["query"], "77");
+    reply(&mut rt, &calls[0], more(page(77, 78), Value::Null));
+    rt.frame(0.3);
+    assert!(rt.find("gallery-/shots/77.pdf").is_some());
+    assert!(rt.find("gallery-/shots/259.pdf").is_none());
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.3);
+    rt.frame(0.1);
+    assert_eq!(element(&rt, "gallery-/shots/259.pdf").rect, last);
+}
+
+#[test]
+fn files_read_a_large_folder_and_a_long_file_as_they_scroll() {
+    let (mut rt, rx) = live_header();
+    open_surface(&mut rt, "surface-folder");
+    let list = rx.try_recv().unwrap();
+    let page = |from: usize, to: usize| -> Vec<Value> {
+        (from..to)
+            .map(|index| json!({"path":format!("log_{index:03}.txt"),"kind":"file"}))
+            .collect()
+    };
+    reply(
+        &mut rt,
+        &list,
+        json!({"entries":page(0, 200),"truncated":true,"nextCursor":"c1"}),
+    );
+    assert!(rx.try_recv().is_err(), "it reads on before it is scrolled");
+    let to_end = |rt: &mut Runtime<Window>, view: &str| {
+        let [x, y, w, h] = element(rt, view).rect;
+        rt.wheel(x + w / 2., y + h / 2., -1_000_000.);
+        rt.frame(0.3);
+        rt.frame(0.1);
+    };
+    to_end(&mut rt, "files-view");
+    let next = rx.try_recv().unwrap();
+    assert_eq!(next["params"]["input"]["cursor"], "c1");
+    reply(
+        &mut rt,
+        &next,
+        json!({"entries":page(200, 260),"truncated":false}),
+    );
+    to_end(&mut rt, "files-view");
+    rt.click("entry-log_259.txt");
+    rt.frame(0.3);
+
+    let lines = |from: usize, to: usize| -> String {
+        (from..to).map(|index| format!("line {index}\n")).collect()
+    };
+    let part = |contents: String, at: u32, next: Value| json!({"relativePath":"log_259.txt","binary":false,"byteLength":3_000_000,
+        "modifiedAt":at,"truncated":!next.is_null(),"nextOffset":next,"contents":contents});
+    let read = next_call(&rx, "projects.readFile");
+    assert!(read["params"]["input"]["offset"].is_null());
+    reply(
+        &mut rt,
+        &read,
+        part(lines(0, 500) + "li", 1, json!(1_048_576)),
+    );
+    rt.frame(0.3);
+    assert!(rx.try_recv().is_err(), "it reads on before it is scrolled");
+    to_end(&mut rt, "code-view");
+    let read = next_call(&rx, "projects.readFile");
+    assert_eq!(read["params"]["input"]["offset"], 1_048_576);
+    reply(
+        &mut rt,
+        &read,
+        part("ne 500\n".to_owned() + &lines(501, 900), 1, json!(2_097_152)),
+    );
+    to_end(&mut rt, "code-view");
+    assert!(shows(&rt, "line 899") && shows(&rt, "Showing the first 2 MiB"));
+
+    let read = next_call(&rx, "projects.readFile");
+    reply(&mut rt, &read, part("mixed".to_owned(), 2, Value::Null));
+    assert!(!shows(&rt, "mixed") && shows(&rt, "line 899"));
+    let again = next_call(&rx, "projects.readFile");
+    assert!(
+        again["params"]["input"]["offset"].is_null(),
+        "a changed file is read from its start"
+    );
+    reply(&mut rt, &again, part(lines(0, 1000), 2, json!(1_048_576)));
+    assert!(shows(&rt, "line 899"));
+    let read = next_call(&rx, "projects.readFile");
+    assert_eq!(read["params"]["input"]["offset"], 1_048_576);
+    reply(&mut rt, &read, part("the end".to_owned(), 2, Value::Null));
+    to_end(&mut rt, "code-view");
+    assert!(shows(&rt, "the end") && !shows(&rt, "Showing the first"));
+    assert!(rt.find("line-number-1001").is_some());
 }
 
 #[test]
@@ -2436,25 +2629,26 @@ fn gallery_lists_again_when_a_streamed_answer_ends_and_when_it_is_reopened() {
             {"position":1,"visibility":"local","sourceThreadId":"t","sourceItemId":"a","item":{
                 "id":"a","type":"assistant_message","messageId":"m","text":"See ","ordinal":1,"streaming":true}}]}}),
     );
-    open_gallery(&mut rt, &rx, json!([]));
+    open_gallery(&mut rt, &rx, &[]);
     deliver(
         &mut rt,
         &stream,
         json!({"kind":"text-delta","target":"turn-item","id":"a","offset":4,"chunk":"[it](/shots/a.png)","done":true}),
     );
-    let call = media_call(&rx).expect("a finished answer can link a file");
-    reply(&mut rt, &call, json!({"media":[],"hasMore":false}));
+    let calls = media_calls(&rx);
+    assert!(!calls.is_empty(), "a finished answer can link a file");
+    list_media(&mut rt, &calls, &[]);
     rt.frame(0.3);
 
     rt.click("panel-new");
     rt.frame(0.3);
     rt.click("surface-folder");
     rt.frame(0.3);
-    assert!(media_call(&rx).is_none());
+    assert!(media_calls(&rx).is_empty());
     rt.click("panel-tab-gallery");
     rt.frame(0.3);
     assert!(
-        media_call(&rx).is_some(),
+        !media_calls(&rx).is_empty(),
         "a file can change while another surface shows"
     );
 }

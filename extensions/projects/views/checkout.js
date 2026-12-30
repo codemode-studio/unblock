@@ -1,6 +1,7 @@
 const rpc = require("./rpc");
 const files = require("./files");
 const code = require("./code");
+const readFile = require("./file-parts");
 const { col, label, button } = require("./view");
 
 module.exports = function checkout({ threadId, cwd, tab }, call) {
@@ -15,19 +16,31 @@ module.exports = function checkout({ threadId, cwd, tab }, call) {
     result.requestId = null;
   }
 
-  function read(id, fields) {
-    const result = { entries: [], loading: true, requestId: null };
-    function start() {
-      dropRequest(result);
-      result.loading = true;
-      result.error = null;
-      const requestId = call("command.invoke", id, { cwd, ...fields });
-      result.requestId = requestId;
-      requests.set(requestId, result);
-      workspace.revision++;
-    }
-    result.retry = start;
-    start();
+  /** Asks `id` for `result`, which `landed` puts the answer in. */
+  function ask(result, id, input, landed) {
+    dropRequest(result);
+    result.error = null;
+    result.loading = !result.loaded;
+    result.retry = () => ask(result, id, input, landed);
+    result.requestId = call("command.invoke", id, { cwd, ...input });
+    requests.set(result.requestId, { result, landed });
+    workspace.revision++;
+  }
+
+  /** Entries a page at a time: `more` asks for the next, unless there is none or it was asked for. */
+  function list(id, fields) {
+    const result = { entries: [] };
+    ask(result, id, fields, (page) => Object.assign(result, page));
+    result.more = () => {
+      if (result.requestId || result.error || !result.nextCursor) return false;
+      ask(result, id, { ...fields, cursor: result.nextCursor }, ({ entries, ...page }) => {
+        const listed = new Set(result.entries.map(({ path }) => path));
+        result.entries = result.entries.concat(entries.filter(({ path }) => !listed.has(path)));
+        result.nextCursor = undefined;
+        Object.assign(result, page);
+      });
+      return true;
+    };
     return result;
   }
 
@@ -41,7 +54,7 @@ module.exports = function checkout({ threadId, cwd, tab }, call) {
       if (!directories.has(directoryPath))
         directories.set(
           directoryPath,
-          read("projects.listEntries", directoryPath ? { directoryPath } : {}),
+          list("projects.listEntries", directoryPath ? { directoryPath } : {}),
         );
       return directories.get(directoryPath);
     },
@@ -50,7 +63,7 @@ module.exports = function checkout({ threadId, cwd, tab }, call) {
       if (query.length > 256) return { entries: [], error: "Search is limited to 256 characters." };
       if (search?.query === query) return search.result;
       if (search?.result.loading) dropRequest(search.result);
-      const result = read("projects.searchEntries", { query });
+      const result = list("projects.searchEntries", { query });
       search = { query, result };
       return result;
     },
@@ -64,21 +77,27 @@ module.exports = function checkout({ threadId, cwd, tab }, call) {
     cwd,
     id: tab.id,
     receive(frame) {
-      const result = requests.get(frame.id);
-      if (!result) return false;
+      const request = requests.get(frame.id);
+      if (!request) return false;
+      const { result, landed } = request;
       requests.delete(frame.id);
       result.requestId = null;
       result.loading = false;
       if (frame.error) result.error = rpc.reason(frame.error, "Could not read this checkout.");
-      else Object.assign(result, frame.result);
+      else {
+        result.loaded = true;
+        landed(frame.result);
+      }
       workspace.revision++;
       return true;
     },
     render(input, open) {
       const context = { ...input, workspace, open };
       if (tab.kind === "files") return files(context);
-      file ??= read("projects.readFile", { relativePath: tab.path });
-      if (file.error)
+      file ??= readFile((result, input, landed) =>
+        ask(result, "projects.readFile", { relativePath: tab.path, ...input }, landed),
+      );
+      if (file.error && !file.loaded)
         return col({ w: "full", pad: 16, gap: 10 }, [
           label(file.error, "body", { key: "file-error", wrap: true, color: "status-danger" }),
           button({ key: "file-retry", title: "Try again", compact: true, onPress: file.retry }),

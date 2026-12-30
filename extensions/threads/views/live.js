@@ -21,6 +21,7 @@ const issueView = require("./issue");
 const subagentsView = require("./subagents");
 const events = require("./events");
 const galleryView = require("./gallery");
+const galleryLists = require("./gallery-lists");
 const edits = new Map();
 const references = require("./references");
 const attachments = require("./attachments");
@@ -112,7 +113,7 @@ const recoveries = new Map();
 /** Lost sends still being settled, or refused, that a newer send took the recovery's place of. */
 const overtaken = [];
 const RESENDS_MOST = 2;
-const MEDIA_MOST = 500;
+const LOCATED_MOST = 500;
 const kept = new Map();
 const KEPT_THREADS_MOST = 8;
 /** How long after a thread reopens its first updates are what it missed, not something new. */
@@ -1279,32 +1280,24 @@ function startIssueThread(project, issueDetail) {
   };
 }
 
-function listMedia() {
-  if (media?.key) {
-    media.stale = true;
-    return;
-  }
-  media ??= { entries: null, version: 0, files: new Map(), open: false };
-  media.stale = false;
-  media.key = call("command.invoke", "threads.media", { threadId: active, limit: MEDIA_MOST });
+function askMedia(input) {
+  return call("command.invoke", "threads.media", { threadId: active, ...input });
 }
 
-function listedMedia({ result, error }) {
-  media.key = null;
-  media.version++;
-  if (error) media.error = rpc.reason(error, "Could not list this thread's media and files.");
-  else {
-    media.error = null;
-    media.entries = result.media;
-    media.hasMore = result.hasMore;
-    media.files = new Map(
-      [...result.media, ...(result.queued ?? [])]
-        .filter((entry) => entry.attachmentId && entry.sizeBytes != null)
-        .map((entry) => [entry.attachmentId, { ...galleryView.sourceOf(entry), entry }]),
-    );
-  }
-  if (media.stale) listMedia();
-  if (loaded) return refresh();
+/** The gallery's lists, and in `files` where the attachments the thread shows are, by their id. */
+const newMedia = () => ({
+  lists: galleryLists(askMedia),
+  open: false,
+  stale: false,
+  files: new Map(),
+  asked: new Set(),
+  locating: new Set(),
+});
+
+function listMedia() {
+  media ??= newMedia();
+  media.stale = false;
+  media.lists.refresh();
 }
 
 function locateAttachments() {
@@ -1314,9 +1307,27 @@ function locateAttachments() {
     for (const item of list?.values() ?? []) note(item.attachments);
   for (const { status, userMessageId } of runs.values())
     if (status === "queued") note(messages.get(userMessageId)?.attachments);
-  if (attached.values().every((id) => media?.asked?.has(id))) return;
-  listMedia();
+  if (attached.values().every((id) => media?.asked.has(id))) return;
+  media ??= newMedia();
+  const missing = [...attached].filter((id) => !media.files.has(id));
+  for (let next = 0; next < missing.length; next += LOCATED_MOST) {
+    const attachments = missing.slice(next, next + LOCATED_MOST);
+    media.locating.add(askMedia({ attachments, limit: LOCATED_MOST }));
+  }
   media.asked = attached;
+}
+
+function locatedAttachments({ id, result, error }) {
+  media.locating.delete(id);
+  if (error) return;
+  const there = [...result.media, ...(result.queued ?? [])].filter(
+    (entry) => entry.attachmentId && entry.sizeBytes != null,
+  );
+  media.files = new Map([
+    ...media.files,
+    ...there.map((entry) => [entry.attachmentId, { ...galleryView.sourceOf(entry), entry }]),
+  ]);
+  if (loaded) return refresh();
 }
 
 function showsFile(item) {
@@ -1401,12 +1412,12 @@ function filePreview() {
 }
 
 function gallery(input) {
-  if (!media || ((media.stale || !media.open) && !media.key)) listMedia();
+  if (!media?.open || media.stale) listMedia();
   media.open = true;
   if (reader && !reader.gallery) reader = null;
   return galleryView({
     ...input,
-    media: { ...media, retry: listMedia },
+    lists: media.lists,
     linked: shownFiles.linked(input.threadId),
     readText(entry, size) {
       reader = Object.assign(fileText(reader, input.threadId, entry), { gallery: true });
@@ -2163,7 +2174,8 @@ function receive(answer) {
   if (issueView.receiveComment(frame, issue) || issue?.receive(frame) || linked?.receive(frame))
     return;
   if (reader?.receive(frame) || previewed?.reader?.receive(frame)) return;
-  if (media?.key && frame.id === media.key) return listedMedia(frame);
+  if (media?.lists.receive(frame)) return;
+  if (media?.locating.has(frame.id)) return locatedAttachments(frame);
   if (pullRequestSession.receivePost(frame) || pullRequest?.receive(frame)) return;
   if (comparison?.turnKey && frame.id === comparison.turnKey) {
     comparison.turnKey = null;
@@ -2279,7 +2291,7 @@ function receive(answer) {
       )
         sameStructure = false;
     }
-    if (media?.stale && media.open && !media.key) listMedia();
+    if (media?.stale && media.open) listMedia();
     if (full || deltas) streamRevision++;
     if (rewinding?.threadId === active && rewound(rewinding)) {
       const restore = finishRewind();
@@ -2433,7 +2445,11 @@ function offline() {
   linked = null;
   reader = null;
   previewed = null;
-  if (media) Object.assign(media, { key: null, stale: true, asked: null });
+  if (media) {
+    media.lists.disconnect();
+    media.locating.clear();
+    Object.assign(media, { stale: true, asked: new Set() });
+  }
   comparison = null;
   issue?.detach();
   issue = null;

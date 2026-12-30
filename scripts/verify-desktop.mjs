@@ -12,6 +12,7 @@ import { checkBrowser, forgetBrowsers, withFirefox } from "./verify-browser.mjs"
 import { checkCitations } from "./verify-citations.mjs";
 import { checkReferences } from "./verify-references.mjs";
 import { checkPageComments } from "./verify-page-comments.mjs";
+import { checkGallery } from "./verify-gallery.mjs";
 import { checkMedia } from "./verify-media.mjs";
 import { checkPages } from "./verify-pages.mjs";
 import { checkPairing } from "./verify-pairing.mjs";
@@ -29,6 +30,7 @@ const JOURNEYS = [
   "page-comments",
   "pages",
   "media",
+  "gallery",
   "extensions",
   "machines",
   "pairing",
@@ -1355,6 +1357,7 @@ const check = async (socket) => {
       "page-comments": () => checkPageComments({ ...page, repo, gone, type }),
       pages: () => checkPages({ ...page, call, repo, gone, type }),
       media: () => checkMedia({ ...page, call, repo, gone, type }),
+      gallery: () => checkGallery({ ...page, call, repo, gone, type }),
       extensions,
       machines,
       pairing,

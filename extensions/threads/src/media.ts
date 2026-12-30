@@ -36,6 +36,8 @@ import { type Drive, linkedPerson, refuse, threadOf } from "./commands.ts";
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 500;
+/** How many files are looked up at once, with one call of Git for each folder they are in. */
+const LOOKED_UP = 500;
 
 const Kind = Schema.Literals(["image", "video", "audio", "html", "model", "file"]);
 
@@ -60,17 +62,30 @@ const Queued = Entry.mapFields(
 
 const List = Command.make("threads.media", {
   title: "List a thread's media and files",
-  description: `The images, videos, pages and documents attached to a thread or shown in it by its agent, newest first, each once with the path it was shown from; at most limit (default ${DEFAULT_LIMIT}, max ${MAX_LIMIT}). A deleted file stays listed with sizeBytes null. Files Git tracks are left out unless they were attached or linked as media.`,
+  description: `The images, videos, pages and documents attached to a thread or shown in it by its agent, newest first, each once with the path it was shown from; at most limit (default ${DEFAULT_LIMIT}, max ${MAX_LIMIT}), then page with cursor. A deleted file stays listed with sizeBytes null. Files Git tracks are left out unless they were attached or linked as media.`,
   access: "read",
   expose: ["cli", "agent"],
   acceptsLinks: true,
   input: Schema.Struct({
     threadId: Schema.optional(ThreadId.annotate({ description: "Omit for your own thread." })),
     limit: Schema.optional(PositiveInt.check(Schema.isLessThanOrEqualTo(MAX_LIMIT))),
+    cursor: Schema.optional(
+      Schema.String.annotate({ description: "nextCursor of the last page." }),
+    ),
+    only: Schema.optional(Schema.Literals(["media", "files"])).annotate({
+      description: "files are those of kind file, media all others.",
+    }),
+    query: Schema.optional(Schema.String.check(Schema.isMaxLength(256))).annotate({
+      description: "Part of the name.",
+    }),
+    attachments: Schema.optional(
+      Schema.Array(ChatAttachmentId).check(Schema.isMaxLength(MAX_LIMIT)),
+    ),
   }),
   output: Schema.Struct({
     media: Schema.Array(Entry),
     hasMore: Schema.Boolean,
+    nextCursor: Schema.NullOr(Schema.String),
     queued: Schema.optionalKey(Schema.Array(Queued)).annotate({
       description: "What is attached to messages still waiting for their turn.",
     }),
@@ -87,7 +102,37 @@ export const kindOf = (path: string): Entry["kind"] | null => {
   return mediaKindFromPath(path) ?? (DOCUMENT.test(path) ? "file" : null);
 };
 
+/** Where a thread shows a file: how many forks up, the item, and which of the item's files it is. */
+const Position = Schema.Struct({
+  depth: Schema.Int,
+  ordinal: Schema.Int,
+  itemId: Schema.String,
+  index: Schema.Int,
+});
+type Position = typeof Position.Type;
+
+const Cursor = Schema.fromJsonString(Position);
+const encodeCursor = (position: Position) =>
+  Buffer.from(Schema.encodeSync(Cursor)(position)).toString("base64url");
+const decodeCursor = (cursor: string) =>
+  Schema.decodeUnknownEffect(Cursor)(Buffer.from(cursor, "base64url").toString("utf8")).pipe(
+    Effect.catch(() => refuse("That cursor is not one threads.media gave.")),
+  );
+
+const isAfter = (a: Position, b: Position) =>
+  a.depth !== b.depth
+    ? a.depth > b.depth
+    : a.ordinal !== b.ordinal
+      ? a.ordinal < b.ordinal
+      : a.itemId !== b.itemId
+        ? a.itemId > b.itemId
+        : a.index > b.index;
+
+const folded = (text: string) => text.normalize("NFC").toLowerCase();
+
 interface Row {
+  readonly depth: number;
+  readonly ordinal: number;
   readonly itemId: string;
   readonly type: "user_message" | "assistant_message" | "dynamic_tool";
   readonly createdBy: string | null;
@@ -119,6 +164,8 @@ const rowsOf = Effect.fnUntraced(function* (threadId: ThreadId) {
       WHERE json_extract(thread.payload_json, '$.forkedFrom.type') = 'run' AND sources.depth < 64
     )
     SELECT
+      sources.depth AS depth,
+      item.ordinal AS ordinal,
       item.turn_item_id AS "itemId",
       item.type AS type,
       json_extract(item.payload_json, '$.createdBy') AS "createdBy",
@@ -146,7 +193,7 @@ const rowsOf = Effect.fnUntraced(function* (threadId: ThreadId) {
         AND json_extract(run.payload_json, '$.startedAt') IS NULL
       )
       AND COALESCE(json_extract(item.payload_json, '$.streaming'), 0) = 0
-    ORDER BY sources.depth, item.ordinal DESC
+    ORDER BY sources.depth, item.ordinal DESC, item.turn_item_id
   `;
 });
 
@@ -173,6 +220,10 @@ type How = (typeof HOW)[number];
 
 interface Shown extends Pick<Entry, "name" | "kind" | "path" | "attachmentId"> {
   readonly how: How;
+}
+
+interface Found extends Shown, Pick<Entry, "from" | "itemId" | "at"> {
+  readonly position: Position;
 }
 
 const named = (path: string | null, how: How): ReadonlyArray<Shown> => {
@@ -286,6 +337,7 @@ export const register = Effect.fnUntraced(function* (
   yield* Command.handle(List, (input, caller) =>
     Effect.gen(function* () {
       const threadId = yield* threadOf(caller, input.threadId);
+      const after = input.cursor === undefined ? undefined : yield* decodeCursor(input.cursor);
       const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(failure));
       if (shell === null || shell.deletedAt !== null) {
         return yield* refuse(`There is no thread ${threadId}.`);
@@ -305,10 +357,10 @@ export const register = Effect.fnUntraced(function* (
         const itsOwn = yield* workspaces.agentFolder(row).pipe(Effect.orElseSucceed(() => folder));
         worksIn.set(row.threadId, NodeFS.existsSync(itsOwn) ? itsOwn : folder);
       }
-      const found = new Map<string, Shown & Pick<Entry, "from" | "itemId" | "at">>();
+      const found = new Map<string, Found>();
       for (const row of rows) {
         const base = worksIn.get(row.threadId) ?? folder;
-        for (const shown of yield* shownBy(row, base, attachmentsDir)) {
+        for (const [index, shown] of (yield* shownBy(row, base, attachmentsDir)).entries()) {
           const newer = found.get(shown.path);
           if (newer === undefined) {
             found.set(shown.path, {
@@ -316,53 +368,65 @@ export const register = Effect.fnUntraced(function* (
               from: row.createdBy === "user" ? "user" : "agent",
               itemId: TurnItemId.make(row.itemId),
               at: row.at,
+              position: { depth: row.depth, ordinal: row.ordinal, itemId: row.itemId, index },
             });
           } else if (HOW.indexOf(shown.how) < HOW.indexOf(newer.how)) {
             found.set(shown.path, { ...newer, how: shown.how });
           }
         }
       }
-      const droppable = [...found.values()]
-        .filter(({ how, kind }) => how !== "attached" && (how !== "linked" || kind === "file"))
-        .map(({ path }) => path);
-      const tracked = new Set(
-        (yield* Effect.forEach(new Set(worksIn.values()), (each) =>
-          trackedIn(each, droppable),
-        )).flat(),
+      const { only, attachments } = input;
+      const query = folded(input.query?.trim() ?? "");
+      const isAsked = (id: ChatAttachmentId | undefined) =>
+        attachments === undefined || (id !== undefined && attachments.includes(id));
+      const wanted = [...found.values()].filter(
+        ({ kind, name, attachmentId, position }) =>
+          (only === undefined || (kind === "file") === (only === "files")) &&
+          folded(name).includes(query) &&
+          isAsked(attachmentId) &&
+          (after === undefined || isAfter(position, after)),
       );
       const reached = yield* reachedBy(caller, folders);
-      const media = yield* Effect.forEach(
-        [...found.values()].filter(({ path }) => !tracked.has(path)),
-        ({ how, ...shown }) =>
-          Effect.map(
-            statIn(shown.path, how === "attached" ? "any" : reached),
-            (stat): ReadonlyArray<Entry> => {
-              const there = stat?.isFile() === true;
-              return !there && (how === "mentioned" || stat !== null)
+      const limit = input.limit ?? DEFAULT_LIMIT;
+      const listed: Array<{ readonly entry: Entry; readonly position: Position }> = [];
+      for (let next = 0; next < wanted.length && listed.length <= limit; next += LOOKED_UP) {
+        const files = wanted.slice(next, next + LOOKED_UP);
+        const droppable = files
+          .filter(({ how, kind }) => how !== "attached" && (how !== "linked" || kind === "file"))
+          .map(({ path }) => path);
+        const tracked = new Set(
+          (yield* Effect.forEach(new Set(worksIn.values()), (each) =>
+            trackedIn(each, droppable),
+          )).flat(),
+        );
+        const there = yield* Effect.forEach(
+          files.filter(({ path }) => !tracked.has(path)),
+          ({ how, position, ...shown }) =>
+            Effect.map(statIn(shown.path, how === "attached" ? "any" : reached), (stat) =>
+              stat?.isFile() !== true && (how === "mentioned" || stat !== null)
                 ? []
-                : [
-                    {
-                      ...shown,
-                      ...sizeOf(stat),
-                    },
-                  ];
-            },
-          ),
-        { concurrency: 16 },
-      ).pipe(Effect.map((entries) => entries.flat()));
+                : [{ entry: { ...shown, ...sizeOf(stat) }, position }],
+            ),
+          { concurrency: 16 },
+        );
+        listed.push(...there.flat());
+      }
+      const page = listed.slice(0, limit);
+      const last = page.at(-1);
       const attached = yield* Effect.forEach(waiting, ({ attachments }) =>
         attachedIn(attachments, attachmentsDir),
       );
       const queued = yield* Effect.forEach(
-        attached.flat(),
+        attached.flat().filter(({ attachmentId }) => isAsked(attachmentId)),
         ({ how: _, ...file }) =>
           Effect.map(statIn(file.path, "any"), (stat) => ({ ...file, ...sizeOf(stat) })),
         { concurrency: 16 },
       );
-      const limit = input.limit ?? DEFAULT_LIMIT;
+      const hasMore = listed.length > limit;
       return {
-        media: media.slice(0, limit),
-        hasMore: media.length > limit,
+        media: page.map(({ entry }) => entry),
+        hasMore,
+        nextCursor: hasMore && last !== undefined ? encodeCursor(last.position) : null,
         ...(queued.length > 0 ? { queued } : {}),
       };
     }),

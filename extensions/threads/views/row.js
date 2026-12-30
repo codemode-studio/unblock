@@ -16,6 +16,7 @@ const surfaces = {
   code: require("./code"),
   diff: review.render,
 };
+const galleryLists = require("./gallery-lists");
 let snapshots;
 let diffs;
 const header = require("./header");
@@ -57,7 +58,7 @@ module.exports = {
       page: (target) => page(target, snapshots.reviews),
       git,
       comments: threadView.comments(threadId),
-      media: { version: 0, entries: snapshots.media[threadId] ?? [] },
+      lists: galleryLists.fixed(snapshots.media[threadId] ?? []),
       show: () => threadView.patch(threadId, { openPanel: { uncoverThread: true } }),
       buildIssue(project, issue) {
         const title = issue.displayKey + " · " + issue.title;

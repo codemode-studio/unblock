@@ -6,8 +6,9 @@ const inset = 12;
 const gap = 8;
 const toolbarHeight = 44;
 const footerHeight = 56;
+/** How many entries before the last one shown the next ones are asked for. */
+const ahead = 40;
 const states = new Map();
-const isMedia = (entry) => entry.kind !== "file";
 const isText = (entry) =>
   entry.kind === "file" &&
   !/\.(pdf|xlsx?|docx?|pptx?|od[tsp]|rtf|epub|zip|tar|gz|tgz|7z)$/i.test(entry.path);
@@ -44,7 +45,8 @@ function detail(entry, now) {
 const focusOnOpen = (key, child) => ui.shortcuts({ keys: [], focus: key, onPress() {} }, [child]);
 
 function stateOf(threadId) {
-  if (!states.has(threadId)) states.set(threadId, { tab: "media", path: null, left: null });
+  if (!states.has(threadId))
+    states.set(threadId, { tab: "media", path: null, left: null, query: "", field: 0, focus: 0 });
   return states.get(threadId);
 }
 
@@ -130,8 +132,16 @@ function fileRow(entry, now, choose) {
   );
 }
 
-function list(input, state, entries) {
+function tryAgain(message, retry, key) {
+  return col({ w: "full", pad: 16, gap: 10, shrink: false }, [
+    label(message, "body", { key: key + "-error", wrap: true, color: "status-danger" }),
+    ui.button({ key: key + "-retry", title: "Try again", compact: true, onPress: retry }),
+  ]);
+}
+
+function list(input, state, listed) {
   const { threadId, now } = input;
+  const { entries } = listed;
   const choose = (entry) => {
     state.path = entry.path;
   };
@@ -141,29 +151,33 @@ function list(input, state, entries) {
   const width = Math.floor((available - (columns - 1) * gap) / columns);
   const height = Math.round(width * 0.75);
   const rows = Math.ceil(entries.length / columns);
+  const count = rows + (listed.moreError ? 1 : 0);
   const left = entries.findIndex(({ path }) => path === state.left);
   const drawn = ui.virtualRows(
     { instantHeight: true },
     {
-      key: "gallery-" + state.tab + "-" + threadId,
+      key: "gallery-" + state.tab + "-" + (listed.query && "find-" + listed.query + "-") + threadId,
       scrollY: false,
       shrink: false,
-      count: rows,
+      count,
       estimatedRowHeight: files ? 44 : height + gap,
-      version: [input.media.version, input.linked?.version ?? 0, columns, width, files ? now : ""],
+      version: [listed.version, input.linked?.version ?? 0, columns, width, files ? now : ""],
       ...(left >= 0 ? { scrollToIndex: Math.floor(left / columns) } : {}),
-      rowKey: (index) => "gallery-row-" + entries[index * columns].path,
+      rowKey: (index) =>
+        index < rows ? "gallery-row-" + entries[index * columns].path : "gallery-more",
       renderRow(index) {
-        if (files)
-          return box({ w: "full", px: 4, shrink: false }, [fileRow(entries[index], now, choose)]);
+        if (index === rows) return tryAgain(listed.moreError, listed.retry, "gallery-more");
         const asked = input.linked?.asked;
-        const tiles = row(
-          { w: "full", px: inset, pb: index === rows - 1 ? inset : gap, gap, shrink: false },
-          entries
-            .slice(index * columns, (index + 1) * columns)
-            .map((entry) => tile(input, entry, width, height, choose)),
-        );
-        return input.linked?.asked === asked ? tiles : ui.rowWithCalls({}, [tiles]);
+        const asksMore = (index + 1) * columns > entries.length - ahead && listed.more();
+        const drawn = files
+          ? box({ w: "full", px: 4, shrink: false }, [fileRow(entries[index], now, choose)])
+          : row(
+              { w: "full", px: inset, pb: index === rows - 1 ? inset : gap, gap, shrink: false },
+              entries
+                .slice(index * columns, (index + 1) * columns)
+                .map((entry) => tile(input, entry, width, height, choose)),
+            );
+        return asksMore || input.linked?.asked !== asked ? ui.rowWithCalls({}, [drawn]) : drawn;
       },
     },
   );
@@ -367,25 +381,44 @@ function preview(input, state, entries, entry) {
 }
 
 module.exports = (input) => {
-  const { threadId, media } = input;
+  const { threadId, lists } = input;
   const state = stateOf(threadId);
-  if (media.error)
-    return col({ w: "full", pad: 16, gap: 10 }, [
-      label(media.error, "body", { key: "gallery-error", wrap: true, color: "status-danger" }),
-      ui.button({
-        key: "gallery-retry",
-        title: "Try again",
-        compact: true,
-        onPress: media.retry,
-      }),
-    ]);
-  if (!media.entries) return null;
-  const entries = media.entries.filter(state.tab === "files" ? (e) => !isMedia(e) : isMedia);
-  const chosen = state.path && entries.find(({ path }) => path === state.path);
-  if (chosen) return preview(input, state, entries, chosen);
-  if (!media.entries.length) return ui.emptyState({ symbol: "image", title: "No media or files" });
+  if (!lists.isReady()) return null;
+  const query = state.query.trim();
+  const listed = lists.shown(state.tab, query);
+  const { entries } = listed;
+  const at = state.path && entries ? entries.findIndex(({ path }) => path === state.path) : -1;
+  if (at >= 0) {
+    if (at >= entries.length - ahead) listed.more();
+    return preview(input, state, entries, entries[at]);
+  }
+  if (!query && lists.isEmpty())
+    return ui.emptyState({ symbol: "image", title: "No media or files" });
+  const files = state.tab === "files";
+  function clear() {
+    if (state.query) {
+      state.query = "";
+      state.field++;
+      state.left = null;
+    } else state.focus++;
+  }
+  function body() {
+    if (listed.error) return tryAgain(listed.error, listed.refresh, "gallery");
+    if (!entries) return null;
+    if (entries.length) return list(input, state, listed);
+    if (listed.query)
+      return ui.emptyState({
+        key: "gallery-empty",
+        symbol: "find",
+        title: files ? "No matching files" : "No matching media",
+      });
+    return ui.emptyState({
+      symbol: files ? "file" : "image",
+      title: files ? "No files" : "No media",
+    });
+  }
   return col({ key: "gallery-view", exit: "none", w: "full", grow: 1, minH: 0 }, [
-    row({ w: "full", h: 48, px: inset, align: "center", shrink: false }, [
+    row({ w: "full", h: 48, px: inset, gap, align: "center", shrink: false }, [
       ui.segments(
         [
           { key: "media", title: "Media" },
@@ -398,16 +431,26 @@ module.exports = (input) => {
           state.left = null;
         },
       ),
+      ui.searchField(
+        {
+          id: "gallery-query-" + threadId + "-" + state.field,
+          focusRequest: state.focus,
+          placeholder: files ? "Find files" : "Find media",
+          autoFocus: state.field > 0,
+          initial: state.query,
+          downTo: entries?.length ? "gallery-" + entries[0].path : undefined,
+          onChange: ({ text }) => {
+            state.query = text;
+            state.left = null;
+          },
+          onEscape: clear,
+        },
+        state.query ? clear : null,
+        false,
+        true,
+      ),
     ]),
-    entries.length
-      ? list(input, state, entries)
-      : ui.emptyState({
-          symbol: state.tab === "files" ? "file" : "image",
-          title: state.tab === "files" ? "No files" : "No media",
-        }),
-    media.hasMore
-      ? label("Showing the newest " + media.entries.length, "meta", { px: inset, py: 8 })
-      : null,
+    body(),
   ]);
 };
 module.exports.opensOver = opensOver;

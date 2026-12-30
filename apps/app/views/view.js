@@ -2735,8 +2735,9 @@ function grip({ key, title, onMove, h = 28, color = "text-weaker", ...along }) {
 }
 
 function virtualRows(props, source, before = [], footer) {
-  const { rowHeights, ...list } = source;
+  const { rowHeights, growsAtEnd, ...list } = source;
   const gap = prepareRows(list, props.switching || props.instantHeight);
+  if (growsAtEnd) delete list.rowKey;
   let heights = rowHeights;
   if (gap) {
     const { rowKey, renderRow } = list;

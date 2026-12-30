@@ -2,6 +2,8 @@ const ui = require("./view");
 const { row, col, box, fileIcon, label, icon, iconButton, radius } = ui;
 
 const states = new Map();
+/** How many rows before the last one read of a folder or a search the next ones are asked for. */
+const AHEAD = 40;
 let changedRef;
 let changedFiles = new Set();
 let changedDirs = new Set();
@@ -33,15 +35,34 @@ function modifiedSets(changed) {
   return { files: changedFiles, dirs: changedDirs };
 }
 
+/** Has the last of `shown`, which `result` has so far, ask for more of it when they are drawn. */
+function askingMore(result, shown) {
+  if (result.nextCursor)
+    for (let index = Math.max(0, shown.length - AHEAD); index < shown.length; index++)
+      shown[index] = { ...shown[index], more: result.more };
+  return shown;
+}
+
+/** The entry of `directory` on the way to `path`, or null when it isn't in there. */
+function stepTo(path, directory) {
+  if (directory && !path.startsWith(directory + "/")) return null;
+  const slash = path.indexOf("/", directory ? directory.length + 1 : 0);
+  return slash < 0 ? path : path.slice(0, slash);
+}
+
 function computeVisible(state, workspace, trimmed) {
-  if (trimmed) return workspace.searchEntries(state.query);
+  if (trimmed) {
+    const result = workspace.searchEntries(state.query);
+    return { ...result, entries: askingMore(result, [...result.entries]) };
+  }
   const entries = [];
   let truncated = false;
   let pending;
+  let seeking = false;
   function visit(directory, depth) {
     const result = workspace.listEntries(directory);
     if (result.error || (result.loading && !pending)) pending = result;
-    if (result.truncated) truncated = true;
+    if (result.truncated && !result.nextCursor) truncated = true;
     if (
       state.revealing &&
       result.entries.some(
@@ -51,9 +72,17 @@ function computeVisible(state, workspace, trimmed) {
       )
     )
       state.ignored = true;
-    for (const item of result.entries) {
-      if (item.ignored && !state.ignored) continue;
-      entries.push({ ...item, depth });
+    const shown = [];
+    for (const item of result.entries)
+      if (state.ignored || !item.ignored) shown.push({ ...item, depth });
+    const step = state.revealing && stepTo(state.revealing, directory);
+    if (step && result.nextCursor && !result.entries.some(({ path }) => path === step)) {
+      result.more();
+      seeking = !result.error;
+      pending ??= result;
+    } else if (!shown.length) result.more?.();
+    for (const item of askingMore(result, shown)) {
+      entries.push(item);
       if (item.kind === "directory" && state.expanded.has(item.path)) visit(item.path, depth + 1);
     }
   }
@@ -62,7 +91,7 @@ function computeVisible(state, workspace, trimmed) {
   return {
     entries,
     truncated,
-    loading: pending?.loading,
+    loading: pending?.loading || seeking,
     error: pending?.error,
     retry: pending?.retry,
   };
@@ -88,8 +117,8 @@ function visibleSnapshot(state, workspace) {
   const tail = [];
   if (result.error) tail.push({ kind: "error", error: result.error, retry: result.retry });
   else if (!result.loading && !result.entries.length) tail.push({ kind: "empty" });
-  if (result.truncated)
-    tail.push({ kind: "truncated", text: "Refine your search to see more files." });
+  if (result.truncated && !result.nextCursor)
+    tail.push({ kind: "truncated", text: "Some files were not searched." });
   const next = {
     id: (cached?.id ?? 0) + 1,
     query: trimmed,
@@ -223,6 +252,7 @@ function files({ threadId, tab, workspace, open }) {
         reveal(state.expanded, path);
         state.expanded.add(path);
         state.expandedVersion++;
+        state.revealing = path;
         state.scrollTo = path;
         clear();
         return;
@@ -314,11 +344,13 @@ function files({ threadId, tab, workspace, open }) {
                 : "file-tail-" + tail[i - entries.length].kind,
             renderRow(i) {
               const isLast = i === totalCount - 1;
+              const asksMore = entries[i]?.more?.();
               const inner =
                 i < entries.length
                   ? entryRow(entries[i], state, modified, choose)
                   : tailRow(tail[i - entries.length]);
-              return box({ w: "full", px: 8, pb: isLast ? 10 : 0, shrink: false }, [inner]);
+              const drawn = box({ w: "full", px: 8, pb: isLast ? 10 : 0, shrink: false }, [inner]);
+              return asksMore ? ui.rowWithCalls({}, [drawn]) : drawn;
             },
           },
           [box({ h: 4, shrink: false })],

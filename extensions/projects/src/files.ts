@@ -103,6 +103,28 @@ export const isIn = (path: string, folder: string) =>
 export const entryPathOf = (root: string, folder: string) =>
   isWithin(folder, root) ? toEntryPath(NodePath.relative(root, folder)) : undefined;
 
+const names = new Intl.Collator();
+
+/** The order a folder is listed in: folders first, then by name. */
+const byName = (a: Listed, b: Listed) =>
+  Number(b.kind === "directory") - Number(a.kind === "directory") ||
+  names.compare(a.name, b.name) ||
+  (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+
+interface Listed {
+  readonly kind: EntryKind;
+  readonly name: string;
+}
+
+const isEntryKind = Schema.is(EntryKind);
+
+const cursorOf = ({ kind, name }: Listed) => `${kind}/${name}`;
+const listedAt = (cursor: string): Listed | null => {
+  const slash = cursor.indexOf("/");
+  const kind = cursor.slice(0, slash);
+  return isEntryKind(kind) ? { kind, name: cursor.slice(slash + 1) } : null;
+};
+
 const isUnder = (path: string, hidden: string | undefined) =>
   hidden !== undefined && (hidden === "" || path === hidden || path.startsWith(`${hidden}/`));
 
@@ -266,6 +288,7 @@ const ranked = (built: Built, input: SearchInput) => {
   const query = normalizeSearchQuery(input.query, {
     trimLeadingPattern: PATH_QUERY_PREFIX_PATTERN,
   });
+  const end = input.offset + input.limit;
   const best: Array<RankedSearchResult<Entry>> = [];
   let matched = 0;
   for (const entry of built.entries) {
@@ -274,11 +297,12 @@ const ranked = (built: Built, input: SearchInput) => {
     const score = scoreOf(entry, query);
     if (score === null) continue;
     matched += 1;
-    insertRankedSearchResult(best, { item: entry, score, tieBreaker: entry.path }, input.limit);
+    insertRankedSearchResult(best, { item: entry, score, tieBreaker: entry.path }, end);
   }
   return {
-    entries: best.map((result) => result.item),
-    truncated: built.truncated || matched > input.limit,
+    entries: best.slice(input.offset).map((result) => result.item),
+    truncated: built.truncated || matched > end,
+    ...(matched > end ? { nextCursor: String(end) } : {}),
   };
 };
 
@@ -286,6 +310,8 @@ export interface SearchInput {
   readonly root: string;
   readonly query: string;
   readonly limit: number;
+  /** How many of the best matches to leave out, as those of earlier pages. */
+  readonly offset: number;
   readonly kind?: EntryKind | undefined;
   /** An entry path left out with everything inside it. */
   readonly hidden?: string | undefined;
@@ -367,39 +393,57 @@ function readFailure(kind: "folder" | "file", name: string, error: unknown) {
 
 /**
  * The entries of one folder inside `root`, folders first, each marked when Git ignores it,
- * leaving out the entry path `hidden`.
+ * leaving out the entry path `hidden`: LIST_MAX_ENTRIES of them, from the one after `cursor`.
  */
-export const list = (root: string, folder: string, hidden?: string) =>
+export const list = (root: string, folder: string, hidden?: string, cursor?: string) =>
   Effect.gen(function* () {
+    const after = cursor === undefined ? undefined : listedAt(cursor);
+    if (after === null) return yield* refused("That cursor is not one projects.listEntries gave.");
+    const pathOf = (name: string) =>
+      toEntryPath(NodePath.relative(root, NodePath.join(folder, name)));
     const children = (yield* Effect.tryPromise({
       try: () => NodeFS.promises.readdir(folder, { withFileTypes: true }),
       catch: (error) => readFailure("folder", toEntryPath(NodePath.relative(root, folder)), error),
     }))
+      .map((child): Listed => ({
+        kind: child.isDirectory() ? "directory" : "file",
+        name: child.name,
+      }))
       .filter(
         (child) =>
           child.name !== ".git" &&
-          !isUnder(toEntryPath(NodePath.relative(root, NodePath.join(folder, child.name))), hidden),
+          !isUnder(pathOf(child.name), hidden) &&
+          (after === undefined || byName(after, child) < 0),
       )
-      .toSorted(
-        (a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name),
-      );
+      .toSorted(byName);
     const shown = children.slice(0, LIST_MAX_ENTRIES);
-    const paths = shown.map((child) =>
-      toEntryPath(NodePath.relative(root, NodePath.join(folder, child.name))),
-    );
+    const last = shown.at(-1);
+    const paths = shown.map(({ name }) => pathOf(name));
     const ignored = yield* ignoredOf(root, paths);
+    const truncated = children.length > LIST_MAX_ENTRIES;
     return {
-      entries: shown.map((child, index): Entry => {
+      entries: shown.map(({ kind }, index): Entry => {
         const path = paths[index]!;
-        const kind = child.isDirectory() ? "directory" : "file";
         return ignored.has(path) ? { path, kind, ignored: true } : { path, kind };
       }),
-      truncated: children.length > LIST_MAX_ENTRIES,
+      truncated,
+      ...(truncated && last !== undefined ? { nextCursor: cursorOf(last) } : {}),
     };
   });
 
-/** A text file's contents up to READ_MAX_BYTES, or only its size when it is binary. */
-export const read = (path: string, relativePath: string) =>
+/** How many bytes at the end of `bytes` begin a UTF-8 character that is cut off there. */
+const cutOff = (bytes: Uint8Array) => {
+  for (let back = 1; back <= Math.min(3, bytes.length); back += 1) {
+    const byte = bytes[bytes.length - back]!;
+    if ((byte & 0b1100_0000) === 0b1000_0000) continue;
+    const length = byte >= 0xf0 ? 4 : byte >= 0xe0 ? 3 : byte >= 0xc0 ? 2 : 1;
+    return length > back ? back : 0;
+  }
+  return 0;
+};
+
+/** READ_MAX_BYTES of a text file's contents from `offset` on, or only its size when it is binary. */
+export const read = (path: string, relativePath: string, offset = 0) =>
   Effect.tryPromise({
     try: async () => {
       if (!(await NodeFS.promises.stat(path)).isFile()) return "not a file" as const;
@@ -407,19 +451,31 @@ export const read = (path: string, relativePath: string) =>
         path,
         NodeFS.constants.O_RDONLY | NodeFS.constants.O_NONBLOCK,
       );
+      const bytesAt = async (from: number, most: number) => {
+        const { buffer, bytesRead } = await handle.read(Buffer.alloc(most), 0, most, from);
+        return buffer.subarray(0, bytesRead);
+      };
       try {
         const stat = await handle.stat();
         if (!stat.isFile()) return "not a file" as const;
-        const length = Math.min(stat.size, READ_MAX_BYTES);
-        const buffer = Buffer.alloc(length);
-        const { bytesRead } = await handle.read(buffer, 0, length, 0);
-        const bytes = buffer.subarray(0, bytesRead);
-        const binary = bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0);
+        const file = { byteLength: stat.size, modifiedAt: Math.trunc(stat.mtimeMs) };
+        const part = await bytesAt(
+          offset,
+          Math.min(Math.max(0, stat.size - offset), READ_MAX_BYTES),
+        );
+        const start =
+          offset === 0 ? part : await bytesAt(0, Math.min(stat.size, BINARY_SNIFF_BYTES));
+        if (start.subarray(0, BINARY_SNIFF_BYTES).includes(0)) {
+          return { ...file, binary: true, truncated: false };
+        }
+        const isLast = offset + part.length >= stat.size;
+        const whole = isLast ? part : part.subarray(0, part.length - cutOff(part));
         return {
-          byteLength: stat.size,
-          binary,
-          truncated: !binary && stat.size > READ_MAX_BYTES,
-          ...(binary ? {} : { contents: bytes.toString("utf8") }),
+          ...file,
+          binary: false,
+          truncated: !isLast,
+          ...(isLast ? {} : { nextOffset: offset + whole.length }),
+          contents: whole.toString("utf8"),
         };
       } finally {
         await handle.close();

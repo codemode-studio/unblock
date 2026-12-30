@@ -34,6 +34,7 @@ interface Media {
     readonly modifiedAt: number | null;
   }>;
   readonly hasMore: boolean;
+  readonly nextCursor: string | null;
   readonly queued?: ReadonlyArray<object>;
 }
 
@@ -166,7 +167,7 @@ it(
     expect(NodeFS.readFileSync(byName.get("before.png")!.path, "utf8")).toBe("png");
     expect(all.media.at(-1)?.name).toBe("before.png");
     expect(all.hasMore).toBe(false);
-    expect(two).toEqual({ media: all.media.slice(0, 2), hasMore: true });
+    expect(two).toMatchObject({ media: all.media.slice(0, 2), hasMore: true });
     expect(missing).toContain("There is no thread thread:none");
   },
 );
@@ -303,6 +304,58 @@ it(
       "own.pdf": 3,
       "given.png": 3,
     });
+  },
+);
+
+it(
+  "reaches a document older than 500 pictures by its kind, its name, its attachment and page by page",
+  SLOW,
+  async () => {
+    const folder = repository(NodePath.join(kernel.home, "gallery-pages"));
+    const shots = NodePath.join(kernel.home, "many-shots");
+    NodeFS.mkdirSync(shots);
+    const picture = (name: string) => {
+      NodeFS.writeFileSync(NodePath.join(shots, name), "png");
+      return `![${name}](${shots}/${name})`;
+    };
+    const plan = NodePath.join(shots, "Launch Plan.pdf");
+    NodeFS.writeFileSync(plan, "pdf");
+    const read = await kernel.run(
+      Effect.gen(function* () {
+        const { threadId } = yield* create(folder, "folder");
+        const attachmentId = yield* attach("oldest.png", Buffer.from("png"));
+        yield* turn(threadId, [said(`See [the plan](<${plan}>).`)], [attachmentId]);
+        yield* turn(threadId, [
+          said(Array.from({ length: 501 }, (_, index) => picture(`${index}.png`)).join("\n")),
+        ]);
+        const media = (input: object) => invoke<Media>("threads.media", { threadId, ...input });
+        const first = yield* media({ limit: 200 });
+        yield* turn(threadId, [said(picture("newer.png"))]);
+        const pages = [first];
+        for (let cursor = first.nextCursor; cursor !== null; cursor = pages.at(-1)!.nextCursor) {
+          pages.push(yield* media({ limit: 200, cursor }));
+        }
+        const oldest = pages.at(-1)!.media.find(({ name }) => name === "oldest.png");
+        return {
+          pages,
+          files: yield* media({ only: "files" }),
+          named: yield* media({ query: " launch PLAN" }),
+          pictures: yield* media({ only: "media", query: "plan" }),
+          attached: yield* media({ attachments: [oldest?.attachmentId] }),
+          refused: yield* why(media({ cursor: "elsewhere" })),
+        };
+      }),
+    );
+    const paged = read.pages.flatMap(names);
+    expect(read.pages.map(({ media }) => media.length)).toEqual([200, 200, 103]);
+    expect(new Set(paged).size).toBe(503);
+    expect(paged).not.toContain("newer.png");
+    expect(paged.slice(-2).toSorted()).toEqual(["Launch Plan.pdf", "oldest.png"]);
+    expect(names(read.files)).toEqual(["Launch Plan.pdf"]);
+    expect(names(read.named)).toEqual(["Launch Plan.pdf"]);
+    expect(names(read.pictures)).toEqual([]);
+    expect(names(read.attached)).toEqual(["oldest.png"]);
+    expect(read.refused).toContain("That cursor is not one threads.media gave");
   },
 );
 

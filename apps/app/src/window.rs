@@ -655,6 +655,10 @@ fn thread_sources(entry: Source) -> ViewSources {
         .with("preview.js", extension_view!("threads/views/preview.js"))
         .with("header.js", extension_view!("threads/views/header.js"))
         .with("gallery.js", extension_view!("threads/views/gallery.js"))
+        .with(
+            "gallery-lists.js",
+            extension_view!("threads/views/gallery-lists.js"),
+        )
         .with("media.js", extension_view!("threads/views/media.js"))
         .with(
             "shown-files.js",
@@ -1252,6 +1256,10 @@ fn live_thread_sources() -> ViewSources {
             extension_view!("source-control/views/linked.js"),
         )
         .with("checkout.js", extension_view!("projects/views/checkout.js"))
+        .with(
+            "file-parts.js",
+            extension_view!("projects/views/file-parts.js"),
+        )
         .with(
             "pull-request-live.js",
             extension_view!("source-control/views/pull-request-live.js"),

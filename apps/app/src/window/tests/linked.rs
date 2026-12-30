@@ -602,7 +602,10 @@ fn the_gallery_of_a_thread_elsewhere_draws_copies_of_its_images() {
     rt.frame(0.4);
     rt.click("surface-image");
     rt.frame(0.4);
-    let list = there(&rx, "threads.media");
+    let lists: Vec<Value> = rx
+        .try_iter()
+        .filter(|call| call["params"]["input"]["command"] == "threads.media")
+        .collect();
     let here = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/fixtures/project-icons/monodrive.png"
@@ -611,11 +614,18 @@ fn the_gallery_of_a_thread_elsewhere_draws_copies_of_its_images() {
         json!({"name":path.rsplit('/').next(),"kind":kind,"path":path,"from":"agent","itemId":"a",
             "at":"2026-12-18T10:00:00.000Z","sizeBytes":9,"modifiedAt":1})
     };
-    reply(
-        &mut rt,
-        &list,
-        json!({"machine":"key","output":{"media":[entry(here,"image"),entry("/files/demo.mp4","video")],"hasMore":false}}),
-    );
+    for list in lists {
+        let media = if list["params"]["input"]["input"]["only"] == "media" {
+            json!([entry(here, "image"), entry("/files/demo.mp4", "video")])
+        } else {
+            json!([])
+        };
+        reply(
+            &mut rt,
+            &list,
+            json!({"machine":"key","output":{"media":media,"hasMore":false}}),
+        );
+    }
     rt.frame(0.3);
     let asked = files_asked(&rx);
     assert_eq!(

@@ -12,7 +12,7 @@ function highlight(text) {
   if (text.length > 2048) return [text];
   const pieces =
     text.match(
-      /\/\/.*|# .*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[a-zA-Z_][a-zA-Z_0-9]*|[\d.]+|[ \t]+|./g,
+      /\/\/.*|# .*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[a-zA-Z_][a-zA-Z_0-9]*|[\d.]+|[ \t]+|./gu,
     ) ?? [];
   if (pieces.length > 384) return [text];
   return pieces.map((token, index) => {
@@ -65,26 +65,123 @@ function markdown(input, doc) {
   );
 }
 
-function codeRows(doc, key, line) {
+/** The longest piece of a line one row holds. A longer line goes on in the rows after it. */
+const ROW_MOST = 10_000;
+/** How many rows before the last one read the next part of the file is asked for. */
+const ROWS_AHEAD = 100;
+
+function linesOf(text) {
+  const lines = text.split("\n");
+  if (lines.length > 1 && !lines.at(-1)) lines.pop();
+  return text.includes("\r\n")
+    ? lines.map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line))
+    : lines;
+}
+
+const matchesIn = (lines, query, from = 0) => {
+  const needle = query.toLowerCase();
+  return lines.flatMap((line, index) =>
+    index >= from && line.toLowerCase().includes(needle) ? [index + 1] : [],
+  );
+};
+
+/** Puts `body` in `doc`, keeping what was made of it when it only goes on from what it had. */
+function write(doc, body) {
+  const before = doc.body;
+  doc.body = body;
+  if (!before || !body?.startsWith(before)) {
+    doc.lines = linesOf(body ?? "");
+    doc.long = longIn(doc.lines);
+    doc.highlighted = [];
+    doc.find = null;
+    return;
+  }
+  const open = before.endsWith("\n") ? "" : doc.lines.pop();
+  const from = doc.lines.length;
+  doc.lines = doc.lines.concat(linesOf(open + body.slice(before.length)));
+  doc.long = doc.long.filter(({ line }) => line < from).concat(longIn(doc.lines, from));
+  doc.highlighted.length = Math.min(doc.highlighted.length, from);
+  const { find } = doc;
+  if (find?.query)
+    find.matches = find.matches
+      .filter((line) => line <= from)
+      .concat(matchesIn(doc.lines, find.query, from));
+}
+
+/** The lines from `from` on that are too long for one row, and where the piece of each row starts. */
+function longIn(lines, from = 0) {
+  const long = [];
+  for (let line = from; line < lines.length; line++) {
+    const text = lines[line];
+    if (text.length <= ROW_MOST) continue;
+    const starts = [0];
+    while (text.length - starts.at(-1) > ROW_MOST) {
+      const next = starts.at(-1) + ROW_MOST;
+      const splits = /[\ud800-\udbff]/.test(text[next - 1]);
+      starts.push(splits ? next - 1 : next);
+    }
+    long.push({ line, starts });
+  }
+  return long;
+}
+
+/** The line the row `index` draws and, of one too long for a row, which piece. */
+function rowAt({ lines, long }, index) {
+  let extra = 0;
+  for (const { line, starts } of long) {
+    const piece = index - extra - line;
+    if (piece < 0) break;
+    if (piece < starts.length)
+      return {
+        line,
+        from: starts[piece],
+        text: lines[line].slice(starts[piece], starts[piece + 1]),
+      };
+    extra += starts.length - 1;
+  }
+  return { line: index - extra, from: 0, text: lines[index - extra] };
+}
+
+/** The first row of `line`. */
+const rowOf = ({ long }, line) =>
+  long.reduce((row, each) => (each.line < line ? row + each.starts.length - 1 : row), line);
+
+function codeRows(doc, file, key, line) {
   const { lines } = doc;
-  doc.highlighted ??= [];
+  const rows = rowOf(doc, lines.length);
   const gutterWidth = Math.max(40, 16 + String(lines.length).length * 8);
   return ui.virtualRows(
     { instantHeight: true },
     {
       key,
       scrollY: false,
-      count: lines.length,
+      rowKey: String,
+      growsAtEnd: true,
+      count: rows + (file.error ? 1 : 0),
       estimatedRowHeight: 21,
-      version: [key, line ?? 0, doc.revision ?? 0],
-      ...(line ? { scrollToIndex: line - 1 } : {}),
-      rowKey: (i) => "line-" + key + "-" + (i + 1),
+      version: [key, line ?? 0, doc.revision ?? 0, doc.body?.length ?? 0],
+      ...(line ? { scrollToIndex: rowOf(doc, line - 1) } : {}),
       renderRow(i) {
-        const active = i + 1 === line;
-        const spans = (doc.highlighted[i] ??= highlight(lines[i]));
-        return row(
+        if (i === rows)
+          return row({ w: "full", pad: 12, gap: 8, align: "center", shrink: false }, [
+            label(file.error, "control", { color: "status-danger", grow: 1, wrap: true }),
+            ui.button({
+              key: "code-retry",
+              title: "Try again",
+              compact: true,
+              onPress: file.retry,
+            }),
+          ]);
+        const asksMore = i >= rows - ROWS_AHEAD && file.more?.();
+        const { line: index, from, text } = rowAt(doc, i);
+        const active = index + 1 === line;
+        const spans =
+          text.length === lines[index].length
+            ? (doc.highlighted[index] ??= highlight(text))
+            : [text];
+        const drawn = row(
           {
-            key: "code-line-" + (i + 1),
+            key: "code-line-" + (index + 1) + (from ? "-" + from : ""),
             w: "full",
             align: "start",
             shrink: false,
@@ -93,28 +190,30 @@ function codeRows(doc, key, line) {
             fill: active ? "surface-selected" : undefined,
           },
           [
-            row(
-              {
-                key: "line-number-" + (i + 1),
-                w: gutterWidth,
-                h: 21,
-                shrink: false,
-                align: "center",
-                justify: "end",
-                role: "button",
-                label: "Select line " + (i + 1),
-                hover: "surface-hover",
-                onPress: () => {
-                  doc.line = active ? null : i + 1;
-                  doc.find = null;
-                },
-              },
-              [
-                label(String(i + 1), "reference", {
-                  color: active ? "text-interactive" : "text-weaker",
-                }),
-              ],
-            ),
+            from
+              ? box({ w: gutterWidth, shrink: false })
+              : row(
+                  {
+                    key: "line-number-" + (index + 1),
+                    w: gutterWidth,
+                    h: 21,
+                    shrink: false,
+                    align: "center",
+                    justify: "end",
+                    role: "button",
+                    label: "Select line " + (index + 1),
+                    hover: "surface-hover",
+                    onPress: () => {
+                      doc.line = active ? null : index + 1;
+                      doc.find = null;
+                    },
+                  },
+                  [
+                    label(String(index + 1), "reference", {
+                      color: active ? "text-interactive" : "text-weaker",
+                    }),
+                  ],
+                ),
             rich(spans, {
               grow: 1,
               minW: 0,
@@ -127,6 +226,7 @@ function codeRows(doc, key, line) {
             }),
           ],
         );
+        return asksMore ? ui.rowWithCalls({}, [drawn]) : drawn;
       },
     },
   );
@@ -161,10 +261,20 @@ const isPage = (doc) => doc.html && !doc.source;
 /** Whether the start of a file is all this tab shows. A page is drawn from the file itself. */
 const isCut = (doc, file) => Boolean(file?.truncated) && !isPage(doc);
 
-/** What a page is drawn from: the file when its text was too long to read, else that text. */
+/** How much of a file that is read a part at a time shows so far. */
+const cutLabel = ({ nextOffset, contents }) =>
+  label(
+    "Showing the first " +
+      Math.max(1, Math.round((nextOffset ?? contents.length) / 1024 / 1024)) +
+      " MiB",
+    "meta",
+    { px: 14, pb: 8 },
+  );
+
+/** What a page is drawn from: the file when its text is read in parts, else that text. */
 function pageOf(input, doc, file) {
   const folder = input.cwd ?? input.project?.workspaceRoot;
-  if (!file.truncated || input.tab.side === "old")
+  if (!(file.inParts ?? file.truncated) || input.tab.side === "old")
     return { html: doc.body ?? doc.lines.join("\n"), cwd: input.linked ? undefined : folder };
   const { root, rel, node } = placeOf(input, file);
   if (node) return { node };
@@ -256,7 +366,7 @@ function content(input, doc, file, line, find) {
       }),
     ]);
   }
-  return codeRows(doc, doc.key, line);
+  return codeRows(doc, file, doc.key, line);
 }
 
 module.exports = (input) => {
@@ -268,31 +378,26 @@ module.exports = (input) => {
   const body = tab.side === "old" ? workspace.fileContents(path)?.oldContents : file?.contents;
   let doc = cache.get(key);
   if (!file?.loading && (!doc || doc.body !== body)) {
-    const lines = (body ?? "").replace(/\r?\n$/, "").split(/\r?\n/);
-    if (doc) {
-      doc.lines = lines;
-      doc.body = body;
-      doc.highlighted = [];
-      doc.find = null;
-    } else {
-      doc = {
-        key,
-        lines,
-        body,
-        markdown: /\.md$/i.test(path),
-        html: /\.html?$/i.test(path),
-      };
+    if (!doc) {
+      doc = { key, markdown: /\.md$/i.test(path), html: /\.html?$/i.test(path) };
       cache.set(key, doc);
     }
+    write(doc, body);
   }
-  doc ??= { lines: [] };
+  doc ??= { lines: [], long: [] };
   if (doc.serial !== tab.serial) {
     doc.serial = tab.serial;
     if (tab.line) {
-      doc.line = tab.line <= doc.lines.length ? tab.line : null;
+      doc.line = null;
+      doc.seeking = tab.line;
       doc.source = true;
       doc.find = null;
     }
+  }
+  if (doc.seeking) {
+    if (doc.seeking <= doc.lines.length) doc.line = doc.seeking;
+    else file?.more?.();
+    if (doc.line || !file?.nextOffset || file.error) doc.seeking = null;
   }
   const find = doc.find;
   const isModel = isModelPath(file?.relativePath ?? path);
@@ -301,9 +406,10 @@ module.exports = (input) => {
   const webPreview = isPage(doc) || (isModel && (file?.binary || !doc.source));
   const line = find?.query ? find.matches[find.index] : doc.line;
   const media = mediaOf(input, file);
+  const copiesPath = doc.body === undefined || Boolean(file?.truncated);
   if (input.bare)
     return col({ key: "code-view", exit: "none", w: "full", grow: 1, minH: 0 }, [
-      isCut(doc, file) ? label("Showing the first 1 MiB", "meta", { px: 14, pb: 8 }) : null,
+      isCut(doc, file) ? cutLabel(file) : null,
       file?.loading ? null : content(input, doc, file, line, null),
     ]);
   return col({ key: "code-view", exit: "none", w: "full", grow: 1, minH: 0 }, [
@@ -333,7 +439,7 @@ module.exports = (input) => {
                   symbol: "reload",
                   onPress: () => {
                     doc.revision = (doc.revision ?? 0) + 1;
-                    if (doc.html) file?.retry?.();
+                    if (doc.html) file?.reload?.();
                   },
                 })
               : null,
@@ -360,10 +466,10 @@ module.exports = (input) => {
                   doc.find = next;
                 })
               : null,
-            ui.copyText({ text: doc.body ?? path }, [
+            ui.copyText({ text: copiesPath ? path : doc.body }, [
               iconButton({
                 key: "code-copy",
-                title: doc.body === undefined ? "Copy path" : "Copy file contents",
+                title: copiesPath ? "Copy path" : "Copy file contents",
                 symbol: "copy",
                 onPress: () => {},
               }),
@@ -375,7 +481,7 @@ module.exports = (input) => {
           doc.find = null;
         })
       : null,
-    isCut(doc, file) ? label("Showing the first 1 MiB", "meta", { px: 14, pb: 8 }) : null,
+    isCut(doc, file) ? cutLabel(file) : null,
     file?.loading ? null : content(input, doc, file, line, find),
   ]);
 };

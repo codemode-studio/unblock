@@ -3,6 +3,7 @@ import * as NodePath from "node:path";
 
 import {
   ModelSelection,
+  NonNegativeInt,
   PROJECT_TRACKED_FOLDERS_MAX,
   ProjectAddedFolders,
   ProjectFaviconPath,
@@ -169,21 +170,32 @@ const Cwd = TrimmedNonEmptyString.annotate({
 const RelativePath = Schema.NonEmptyString.check(Schema.isMaxLength(4096)).annotate({
   description: "A path relative to cwd.",
 });
-const Entries = Schema.Struct({ entries: Schema.Array(Files.Entry), truncated: Schema.Boolean });
+const Entries = Schema.Struct({
+  entries: Schema.Array(Files.Entry),
+  truncated: Schema.Boolean,
+  nextCursor: Schema.optional(Schema.String),
+});
+const PageCursor = Schema.optional(
+  Schema.String.annotate({ description: "nextCursor of the last page." }),
+);
 
 const ListEntries = Command.make("projects.listEntries", {
   title: "List a folder's files",
-  description: `The files and folders in cwd, or in directoryPath inside it, folders first, up to ${Files.LIST_MAX_ENTRIES}, each marked ignored when Git ignores it.`,
+  description: `The files and folders in cwd, or in directoryPath inside it, folders first, ${Files.LIST_MAX_ENTRIES} to a page, each marked ignored when Git ignores it.`,
   access: "read",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
-  input: Schema.Struct({ cwd: Cwd, directoryPath: Schema.optional(RelativePath) }),
+  input: Schema.Struct({
+    cwd: Cwd,
+    directoryPath: Schema.optional(RelativePath),
+    cursor: PageCursor,
+  }),
   output: Entries,
 });
 
 const SearchEntries = Command.make("projects.searchEntries", {
   title: "Find files",
-  description: `The files and folders in cwd whose path best matches query, best first, at most limit (default 50, up to ${Files.SEARCH_MAX_LIMIT}). Files Git ignores are left out, and the first ${Files.INDEX_MAX_ENTRIES} entries are searched.`,
+  description: `The files and folders in cwd whose path best matches query, best first, limit to a page (default 50, up to ${Files.SEARCH_MAX_LIMIT}). Files Git ignores are left out, and the first ${Files.INDEX_MAX_ENTRIES} entries are searched.`,
   access: "read",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
@@ -194,22 +206,29 @@ const SearchEntries = Command.make("projects.searchEntries", {
       Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Files.SEARCH_MAX_LIMIT })),
     ),
     kind: Schema.optional(Files.EntryKind),
+    cursor: PageCursor,
   }),
   output: Entries,
 });
 
 const ReadFile = Command.make("projects.readFile", {
   title: "Read a file",
-  description: `A file's text, its first ${Files.READ_MAX_BYTES / 1024 / 1024} MiB with truncated when it is longer; a binary file gives only its size, with binary true.`,
+  description: `A file's text, ${Files.READ_MAX_BYTES / 1024 / 1024} MiB from byte offset on, with nextOffset when there is more; a modifiedAt unlike the last part's means the file changed. A binary file gives only its size, with binary true.`,
   access: "read",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
-  input: Schema.Struct({ cwd: Cwd, relativePath: RelativePath }),
+  input: Schema.Struct({
+    cwd: Cwd,
+    relativePath: RelativePath,
+    offset: Schema.optional(NonNegativeInt),
+  }),
   output: Schema.Struct({
     relativePath: Schema.String,
     byteLength: Schema.Number,
+    modifiedAt: Schema.Number,
     binary: Schema.Boolean,
     truncated: Schema.Boolean,
+    nextOffset: Schema.optional(NonNegativeInt),
     contents: Schema.optional(Schema.String),
   }),
 });
@@ -672,35 +691,40 @@ export default Extension.make({
           };
         }),
     );
-    yield* Command.handle(ListEntries, ({ cwd, directoryPath }, caller) =>
+    yield* Command.handle(ListEntries, ({ cwd, directoryPath, cursor }, caller) =>
       Effect.gen(function* () {
         const reached = yield* rootFor(cwd, caller, "read");
         const { root } = reached;
         const folder = directoryPath === undefined ? root : yield* inside(root, directoryPath);
         yield* outsideGitFolder(folder, caller, "read");
         yield* outsideHome(reached, folder, caller);
-        return yield* Files.list(root, folder, hiddenIn(reached, caller)).pipe(
+        return yield* Files.list(root, folder, hiddenIn(reached, caller), cursor).pipe(
           Effect.mapError(explain),
         );
       }),
     );
 
-    yield* Command.handle(SearchEntries, ({ cwd, query, limit = 50, kind }, caller) =>
+    yield* Command.handle(SearchEntries, ({ cwd, query, limit = 50, kind, cursor = "0" }, caller) =>
       Effect.gen(function* () {
         const reached = yield* rootFor(cwd, caller, "read");
         const { root } = reached;
         yield* outsideHome(reached, root, caller);
+        const offset = Number(cursor);
+        if (!Number.isInteger(offset) || offset < 0 || offset > Files.INDEX_MAX_ENTRIES) {
+          return yield* refuse("That cursor is not one projects.searchEntries gave.");
+        }
         return yield* indexes.search({
           root,
           query,
           limit,
+          offset,
           kind,
           hidden: hiddenIn(reached, caller),
         });
       }),
     );
 
-    yield* Command.handle(ReadFile, ({ cwd, relativePath }, caller) =>
+    yield* Command.handle(ReadFile, ({ cwd, relativePath, offset }, caller) =>
       Effect.gen(function* () {
         const reached = yield* rootFor(cwd, caller, "read");
         const { root } = reached;
@@ -708,7 +732,7 @@ export default Extension.make({
         yield* outsideGitFolder(path, caller, "read");
         yield* outsideHome(reached, path, caller);
         const name = relativeTo(root, path);
-        const read = yield* Files.read(path, name).pipe(Effect.mapError(explain));
+        const read = yield* Files.read(path, name, offset).pipe(Effect.mapError(explain));
         return { relativePath: name, ...read };
       }),
     );

@@ -15,11 +15,14 @@ import { SLOW, type Project, kernel, at } from "./projects-kernel.ts";
 interface Entries {
   readonly entries: ReadonlyArray<{ path: string; kind: string; ignored?: boolean }>;
   readonly truncated: boolean;
+  readonly nextCursor?: string;
 }
 
 interface Read {
   readonly relativePath: string;
   readonly byteLength: number;
+  readonly modifiedAt: number;
+  readonly nextOffset?: number;
   readonly binary: boolean;
   readonly truncated: boolean;
   readonly contents?: string;
@@ -138,6 +141,7 @@ describe("a project's files", () => {
       expect(result.text).toEqual({
         relativePath: "src/main.ts",
         byteLength: 23,
+        modifiedAt: expect.any(Number),
         binary: false,
         truncated: false,
         contents: "export const main = 1;\n",
@@ -145,6 +149,7 @@ describe("a project's files", () => {
       expect(result.binary).toEqual({
         relativePath: "logo.png",
         byteLength: 4,
+        modifiedAt: expect.any(Number),
         binary: true,
         truncated: false,
       });
@@ -160,6 +165,78 @@ describe("a project's files", () => {
       );
     },
   );
+
+  it("pages through a folder and a search longer than one answer", SLOW, async () => {
+    const root = repository(at("wide-folder"));
+    NodeFS.mkdirSync(NodePath.join(root, "shots"));
+    const files = Array.from({ length: 2_050 }, (_, index) => `shots/shot-${index}.txt`);
+    for (const file of files) NodeFS.writeFileSync(NodePath.join(root, file), "");
+    NodeFS.mkdirSync(NodePath.join(root, "shots", "zoom"));
+    const { listed, found, refused } = await kernel.run(
+      Effect.gen(function* () {
+        yield* invoke("projects.add", { folder: root });
+        const every = (command: string, input: object) =>
+          Effect.gen(function* () {
+            const pages = [yield* invoke<Entries>(command, { cwd: root, ...input })];
+            for (let cursor = pages[0]!.nextCursor; cursor; cursor = pages.at(-1)!.nextCursor) {
+              pages.push(yield* invoke<Entries>(command, { cwd: root, ...input, cursor }));
+            }
+            return pages;
+          });
+        const folder = { directoryPath: "shots" };
+        return {
+          listed: yield* every("projects.listEntries", folder),
+          found: yield* every("projects.searchEntries", { query: "shot-20", limit: 40 }),
+          refused: yield* Effect.all([
+            why(invoke("projects.listEntries", { cwd: root, ...folder, cursor: "2000" })),
+            why(invoke("projects.searchEntries", { cwd: root, query: "a", cursor: "file/a" })),
+          ]),
+        };
+      }),
+    );
+    const paths = (pages: ReadonlyArray<Entries>) =>
+      pages.flatMap(({ entries }) => entries.map(({ path }) => path));
+    expect(listed.map(({ entries }) => entries.length)).toEqual([2_000, 51]);
+    expect(listed.map(({ truncated }) => truncated)).toEqual([true, false]);
+    expect(paths(listed)[0]).toBe("shots/zoom");
+    expect(paths(listed).toSorted()).toEqual([...files, "shots/zoom"].toSorted());
+    const matches = files.filter((path) => path.includes("shot-20"));
+    expect(found.length).toBeGreaterThan(1);
+    expect(
+      paths(found)
+        .filter((path) => path.includes("shot-20"))
+        .toSorted(),
+    ).toEqual(matches.toSorted());
+    for (const reason of refused) expect(reason).toContain("That cursor is not one");
+  });
+
+  it("reads a long file in parts that cut no character", SLOW, async () => {
+    const root = repository(at("long-file"));
+    const text = `a${"é—🦀\n".repeat(300_000)}the last line`;
+    NodeFS.writeFileSync(NodePath.join(root, "long.txt"), text);
+    const parts = await kernel.run(
+      Effect.gen(function* () {
+        yield* invoke("projects.add", { folder: root });
+        const read = (offset?: number) =>
+          invoke<Read>("projects.readFile", {
+            cwd: root,
+            relativePath: "long.txt",
+            ...(offset && { offset }),
+          });
+        const all = [yield* read()];
+        for (let offset = all[0]!.nextOffset; offset; offset = all.at(-1)!.nextOffset) {
+          all.push(yield* read(offset));
+        }
+        return all;
+      }),
+    );
+    expect(parts).toHaveLength(3);
+    for (const { contents, modifiedAt } of parts) {
+      expect(Buffer.byteLength(contents!)).toBeLessThanOrEqual(1024 * 1024);
+      expect(modifiedAt).toBe(parts[0]!.modifiedAt);
+    }
+    expect(parts.map(({ contents }) => contents).join("") === text).toBe(true);
+  });
 
   it("stops walking a folder outside a repository after 10,000 folders", SLOW, async () => {
     const root = at("configs-wide");
