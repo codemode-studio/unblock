@@ -2148,12 +2148,13 @@
       "upstream": "apps/server/src/vcs/GitVcsDriver.ts",
       "local": "src/vcs/GitVcsDriver.ts",
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
-      "patch": "Cut edge: inlines isMissingExecutable from source-control-core (code hosts are not in this build). Names: checkpoint commits are by Unblock <unblock@localhost>, not a GitHub noreply address the renames would give to someone else's account."
+      "patch": "Cut edge: inlines isMissingExecutable from source-control-core (code hosts are not in this build). Names: checkpoint commits are by Unblock <unblock@localhost>, not a GitHub noreply address the renames would give to someone else's account. Adds CommitGuard, which checks what a commit staged before Git records it."
     },
     {
       "upstream": "apps/server/src/vcs/GitVcsDriverCore.ts",
       "local": "src/vcs/GitVcsDriverCore.ts",
-      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
+      "patch": "Runs GitVcsDriver.CommitGuard on what is staged just before git commit, so a commit made from a diff takes only what it showed."
     },
     {
       "upstream": "apps/server/src/vcs/VcsAutomaticFetchInterval.ts",

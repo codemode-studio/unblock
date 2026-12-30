@@ -226,12 +226,12 @@ const linkAs = (name: string, level: AccessLevel, kind: "link" | "client" = "lin
       }),
     );
     const client = Context.get(linked.client, KernelClient.KernelClient);
-    const call = <A>(id: string, input: object, asLevel?: AccessLevel) =>
+    const call = <A>(id: string, input: object, asLevel?: AccessLevel, who?: "agent") =>
       // The command's output Schema decided this shape on the kernel's side.
       client["command.invoke"]({
         id,
         input,
-        ...(asLevel === undefined ? {} : { caller: { level: asLevel } }),
+        ...(asLevel === undefined ? {} : { caller: { level: asLevel, ...(who && { who }) } }),
       }) as Effect.Effect<A, Effect.Error<ReturnType<(typeof client)["command.invoke"]>>>;
     const subscribe = (id: string, input: object) => client["stream.subscribe"]({ id, input });
     const firstOf = (id: string, input: object) => subscribe(id, input).pipe(Stream.runHead);
@@ -600,27 +600,31 @@ describe("work from a link", () => {
   );
 
   it(
-    "keeps a link below full access from having this machine's agents write commit messages, pull requests or branch names",
+    "has this machine's agents write commit messages for a person on a full-access link, and nothing for its agents or a link below",
     SLOW,
     async () => {
       const reasons = await run(
         Effect.gen(function* () {
           const below = yield* linkAs("writers-below", "auto-accept-edits");
+          const full = yield* linkAs("writers-full", "full-access");
+          const commit = ["git.writeCommitMessage", { folder: folder() }] as const;
           return yield* Effect.all([
-            why(below.call("git.writeCommitMessage", { folder: folder() })),
+            why(full.call(...commit)),
+            why(below.call(...commit)),
+            why(full.call(...commit, "full-access", "agent")),
             why(below.call("source-control.writePullRequest", { folder: folder() })),
             why(below.call("threads.writeBranchName", { threadId: "thread-of-writers-below" })),
           ]);
         }),
       );
 
-      expect(reasons).toEqual(
-        [
-          "git.writeCommitMessage",
-          "source-control.writePullRequest",
-          "threads.writeBranchName",
-        ].map((id) => `${id} is not available to agents.`),
-      );
+      expect(reasons).toEqual([
+        expect.stringContaining("Git commands cannot run there"),
+        expect.stringContaining("through a link below full access"),
+        "git.writeCommitMessage is not available to agents.",
+        "source-control.writePullRequest is not available to agents.",
+        "threads.writeBranchName is not available to agents.",
+      ]);
     },
   );
 

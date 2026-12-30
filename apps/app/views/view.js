@@ -889,8 +889,9 @@ function recoveryToasts(
 }
 
 /** The mark of a choice: a box where several can be taken, else a ring. */
-function optionIndicator(multi, selected) {
+function optionIndicator(multi, selected, some = false) {
   if (multi) {
+    const filled = selected || some;
     return ui.row({ w: 14, h: 22, align: "center", shrink: false }, [
       ui.row(
         {
@@ -898,11 +899,11 @@ function optionIndicator(multi, selected) {
           h: 14,
           radius: radius.sm,
           center: true,
-          fill: selected ? "accent" : undefined,
-          border: selected ? "accent" : "icon-weak",
+          fill: filled ? "accent" : undefined,
+          border: filled ? "accent" : "icon-weak",
           borderWidth: 1.3,
         },
-        [selected ? icon("check", "text-on-accent", 10) : null],
+        [filled ? icon(selected ? "check" : "minus", "text-on-accent", 10) : null],
       ),
     ]);
   }
@@ -1963,9 +1964,12 @@ function splitButton({
             hover: disabled ? undefined : hover,
             press: disabled ? undefined : press,
           },
-          [icon(symbol, ink, 13), label(title, "control", { weight: 500, color: ink })],
+          [
+            symbol ? icon(symbol, ink, 13) : null,
+            label(title, "control", { weight: 500, color: ink }),
+          ],
         ),
-        reason ?? name,
+        reason ?? (name === title ? null : name),
         { side: "bottom" },
       ),
       ui.box({

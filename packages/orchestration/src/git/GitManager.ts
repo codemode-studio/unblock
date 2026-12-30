@@ -5,12 +5,15 @@
 // follows upstream's local and remote reads and their one-second caches; a branch's pull request is what
 // the host's PullRequestHost finds, and none without one, and no pull request is known to have been
 // checked out by the user. The stacked action commits with the message it is given and pushes; it writes
-// no message, makes no feature branch, opens no pull request and reports no progress.
+// no message, makes no feature branch, opens no pull request and reports no progress. A failed commit
+// says what Git and its hooks printed, which upstream reports as progress.
+
+import * as NodeUtil from "node:util";
 
 import {
   GitManagerError,
   type GitActionProgressEvent,
-  type GitCommandError,
+  GitCommandError,
   type GitManagerServiceError,
   type GitRunStackedActionInput,
   type GitRunStackedActionResult,
@@ -115,9 +118,35 @@ export class GitManager extends Context.Service<
 >()("un/git/GitManager") {}
 
 const COMMIT_TIMEOUT_MS = 10 * 60_000;
+const COMMIT_OUTPUT_LIMIT = 8_000;
 const SHORT_SHA_LENGTH = 7;
 const STATUS_RESULT_CACHE_TTL = Duration.seconds(1);
 const STATUS_RESULT_CACHE_CAPACITY = 2_048;
+
+/** Fails a commit with the end of what Git and its hooks printed, where they said why. */
+const explainedCommit = <A, E, R>(
+  commit: (progress: GitVcsDriver.GitCommitProgress) => Effect.Effect<A, E | GitCommandError, R>,
+) =>
+  Effect.suspend(() => {
+    const lines: Array<string> = [];
+    let size = 0;
+    return commit({
+      onOutputLine: ({ text }) =>
+        Effect.sync(() => {
+          const line = NodeUtil.stripVTControlCharacters(text).trimEnd();
+          lines.push(line);
+          size += line.length + 1;
+          while (size > COMMIT_OUTPUT_LIMIT && lines.length > 1) size -= lines.shift()!.length + 1;
+        }),
+    }).pipe(
+      Effect.mapError((error) => {
+        const detail = lines.join("\n").trim().slice(-COMMIT_OUTPUT_LIMIT);
+        return error instanceof GitCommandError && error.exitCode !== undefined && detail !== ""
+          ? new GitCommandError({ ...error, detail })
+          : error;
+      }),
+    );
+  });
 
 function isNotGitRepositoryError(error: GitCommandError): boolean {
   return isNonRepositoryGitStderr(error.message);
@@ -316,9 +345,10 @@ export const layer = Layer.effect(
 
           const commit =
             wantsCommit && customCommit !== null
-              ? yield* git
-                  .commit(input.cwd, customCommit.subject, customCommit.body, {
+              ? yield* explainedCommit((progress) =>
+                  git.commit(input.cwd, customCommit.subject, customCommit.body, {
                     timeoutMs: COMMIT_TIMEOUT_MS,
+                    progress,
                     ...(input.expectedBranch !== undefined
                       ? { expectedBranch: input.expectedBranch }
                       : {}),
@@ -326,18 +356,18 @@ export const layer = Layer.effect(
                       ...(input.filePaths ? { filePaths: input.filePaths } : {}),
                       unverified: true,
                     },
-                  })
-                  .pipe(
-                    Effect.map(({ commitSha }) => ({
-                      status: "created" as const,
-                      commitSha,
-                      subject: customCommit.subject,
-                    })),
-                    Effect.catchTags({
-                      GitNothingToCommitError: () =>
-                        Effect.succeed({ status: "skipped_no_changes" as const }),
-                    }),
-                  )
+                  }),
+                ).pipe(
+                  Effect.map(({ commitSha }) => ({
+                    status: "created" as const,
+                    commitSha,
+                    subject: customCommit.subject,
+                  })),
+                  Effect.catchTags({
+                    GitNothingToCommitError: () =>
+                      Effect.succeed({ status: "skipped_no_changes" as const }),
+                  }),
+                )
               : { status: "skipped_not_requested" as const };
           return { initialStatus, commit };
         });

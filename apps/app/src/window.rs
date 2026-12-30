@@ -1260,6 +1260,7 @@ fn live_thread_sources() -> ViewSources {
             extension_view!("source-control/views/linked.js"),
         )
         .with("checkout.js", extension_view!("projects/views/checkout.js"))
+        .with("commit.js", extension_view!("git/views/commit.js"))
         .with(
             "file-parts.js",
             extension_view!("projects/views/file-parts.js"),
@@ -2946,6 +2947,7 @@ mod tests {
     mod automations;
     mod background;
     mod browser;
+    mod commit;
     mod composer_motion;
     mod conversation;
     mod design;
@@ -9214,13 +9216,13 @@ diff --git a/unresolved "b/\377"
         );
         menu_check(&rx, "t");
         let git = checkout_read(&rx, "/worktree");
-        let status = json!({"isRepo":true,"refName":"retry","branchChanges":{"baseRef":"develop","insertions":7,"deletions":2},"workingTree":{"insertions":1,"deletions":0,"files":[]}});
+        let status = json!({"isRepo":true,"refName":"retry","branchChanges":{"baseRef":"develop","insertions":7,"deletions":2},"workingTree":{"insertions":1,"deletions":0,"files":[],"fileCount":2}});
         reply(&mut rt, &git, status.clone());
         assert!(rx.try_recv().is_err());
         open_details(&mut rt);
         let opening = rect(&rt, "thread-details-menu");
         let [x, _, w, _] = rect(&rt, "right-panel");
-        assert_eq!(opening, [x + w - 300., 52., 300., 187.]);
+        assert_eq!(opening, [x + w - 300., 52., 300., 221.]);
         let refresh = checkout_read(&rx, "/worktree");
         assert!(shows(&rt, "+7") && element(&rt, "details-changes").focusable);
         reply(&mut rt, &refresh, status);
@@ -9228,7 +9230,7 @@ diff --git a/unresolved "b/\377"
         assert!(shows(&rt, "Studio") && shows(&rt, "retry"));
         assert!(shows(&rt, "Worktree") && shows(&rt, "Changes"));
         assert!(shows(&rt, "+7") && shows(&rt, "−2"));
-        for key in ["details-script", "details-commit", "pull-request"] {
+        for key in ["details-script", "pull-request"] {
             assert!(rt.find(key).is_none(), "unsupported action {key}");
         }
         assert!(rx.try_recv().is_err());

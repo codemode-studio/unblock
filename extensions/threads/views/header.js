@@ -468,13 +468,14 @@ function detailsMenu({
         })
       : null,
     repo?.pullRequest ? pullRequest(repo.pullRequest, threadId) : null,
-    repo && !live
+    repo
       ? menuItem({
           key: "details-commit",
           symbol: "commit",
           title: "Commit",
           height: 34,
           disabled: !repo.uncommitted,
+          onPress: act(() => patch(threadId, { openPanel: { kind: "diff", uncommitted: true } })),
           trailing: [
             label(
               repo.uncommitted

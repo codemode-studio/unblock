@@ -22,7 +22,19 @@
  import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
  import { quoteGitPatchPath, unquoteGitPatchPath } from "@unblock/orchestration-shared/gitPatchPath";
  import { parseGitfileTarget } from "../project/worktreeContainer.ts";
-@@ -820,6 +820,15 @@ const hasStderrLine = (stderr: string, prefixes: ReadonlyArray<string>) =>
+@@ -460,6 +460,11 @@ export const RepositoryHooks = Context.Reference<RepositoryHooksPolicy>("un/vcs/
+   defaultValue: () => ({ _tag: "all" }),
+ });
+ 
++/** Checks what a commit staged just before Git records it. Failing commits nothing and puts the index back. */
++export const CommitGuard = Context.Reference<
++  (cwd: string) => Effect.Effect<void, GitCommandError>
++>("un/vcs/CommitGuard", { defaultValue: () => () => Effect.void });
++
+ export const BackgroundGitWork = VcsProcess.BackgroundGitWork;
+ 
+ export interface SavedWorktreeHead {
+@@ -820,6 +825,15 @@ const hasStderrLine = (stderr: string, prefixes: ReadonlyArray<string>) =>
  /** Operation of the error raised when Git cannot say whether a cwd is a work tree. */
  export const WORK_TREE_PROBE_OPERATION = "GitVcsDriver.probeWorkTree";
  
@@ -38,7 +50,7 @@
  const gitCommand = Effect.fn("GitVcsDriver.gitCommand")(
    (
      process: VcsProcess.VcsProcess["Service"],
-@@ -1588,9 +1597,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
+@@ -1588,9 +1602,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
  
    const checkpointIdentity: NodeJS.ProcessEnv = {
      GIT_AUTHOR_NAME: "Unblock",
@@ -50,7 +62,7 @@
    };
  
    const captureIndexes = CheckpointCaptureIndex.make(execute, fileSystem, path);
-@@ -2149,9 +2158,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
+@@ -2149,9 +2163,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
            ? quotedObjects
            : `"${quotedObjects}"`,
          GIT_AUTHOR_NAME: "Unblock",

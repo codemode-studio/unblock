@@ -45,7 +45,14 @@ function parse(source) {
     if (line.startsWith("diff --git ")) {
       const header = line.match(/^diff --git (?:"(?:\\.|[^"\\])*"|a\/.*?) ("?b\/.*)$/);
       const path = header && destination(header[1]);
-      file = { path, additions: 0, deletions: 0, firstAddedLine: undefined, lines: [] };
+      file = {
+        path,
+        named: false,
+        additions: 0,
+        deletions: 0,
+        firstAddedLine: undefined,
+        lines: [],
+      };
       files.push(file);
       oldLine = undefined;
       continue;
@@ -54,7 +61,9 @@ function parse(source) {
     if (oldLine === undefined) {
       if (line === "+++ /dev/null" || line.startsWith("deleted file mode ")) file.deleted = true;
       else if (line.startsWith("+++ ")) file.path = destination(line.slice(4).split("\t")[0]);
+      else if (line.startsWith("rename from ")) file.previousPath = gitPath(line.slice(12));
       else if (line.startsWith("rename to ")) file.path = gitPath(line.slice(10));
+      else if (line.startsWith("index ")) file.blob = line.match(/\.\.([0-9a-f]+)/)?.[1];
       else if (line.startsWith("copy to ")) file.path = gitPath(line.slice(8));
     }
     if (line.startsWith("@@ ")) {
@@ -84,6 +93,7 @@ function parse(source) {
     const path = entry.path;
     const resolved = path && path.split("/").every((part) => part && part !== "." && part !== "..");
     entry.canOpen = resolved && !entry.deleted && metadata.get(path)?.changeType !== "deleted";
+    entry.named = !!resolved;
     if (!resolved) entry.path = "Unknown file";
   }
   source.parsed = files;
@@ -313,6 +323,7 @@ function buildRows(state, source, threadId) {
     return cached;
   }
   const rows = [];
+  const headerRows = [];
   const rowIndexByComment = new Map();
   if (source.truncated) rows.push({ kind: "truncated", rowKey: "diff-truncated" });
   const totalFiles = source.parsed.length;
@@ -321,6 +332,7 @@ function buildRows(state, source, threadId) {
     const foldId = source.id + "/" + file.path;
     const folded = state.folded.has(foldId);
     const isLastFile = index === totalFiles - 1;
+    headerRows.push(rows.length);
     rows.push({
       kind: "header",
       rowKey: "diff-file-row-" + index,
@@ -377,6 +389,7 @@ function buildRows(state, source, threadId) {
     foldVersion,
     threadId,
     rows,
+    headerRows,
     rowIndexByComment,
     rowVersions: Array.from({ length: rows.length }, () => 0),
     editing: state.editing ?? null,
@@ -413,7 +426,30 @@ function cardSlice(position, isLastFile, fill, children) {
   ]);
 }
 
-function renderDiffRow(state, entry, input) {
+function commitBox(commit, { path }, index) {
+  const ticked = commit.ticked(path);
+  return row(
+    {
+      key: "commit-file-" + index,
+      role: "checkbox",
+      label: "Commit " + path,
+      selected: ticked,
+      focusable: !!commit.tick,
+      onPress: commit.tick ? () => commit.tick(path) : undefined,
+      w: 24,
+      h: 24,
+      ml: -5,
+      mr: -3,
+      center: true,
+      shrink: false,
+      radius: radius.md,
+      hover: commit.tick ? "surface-press" : undefined,
+    },
+    [ui.optionIndicator(true, ticked)],
+  );
+}
+
+function renderDiffRow(state, entry, input, commit) {
   if (entry.kind === "truncated")
     return col({ w: "full", px: 12, pb: 12, shrink: false }, [
       label("This diff was truncated.", "control", { color: "status-warning" }),
@@ -444,6 +480,7 @@ function renderDiffRow(state, entry, input) {
         corners: cardCorners(position),
       },
       [
+        commit && file.named ? commitBox(commit, file, index) : null,
         icon(folded ? "right" : "down", "icon-base", 12),
         label(file.path.slice(split), "control", {
           color: "text-strong",
@@ -606,17 +643,24 @@ module.exports = {
         }),
       ]);
     }
-    if (input.tab.branchRange && state.serial !== input.tab.serial) {
-      state.source = state.sources.find((source) => source.kind === "branch-range") ?? state.source;
+    const asked = input.tab.branchRange
+      ? "branch-range"
+      : input.tab.uncommitted
+        ? "working-tree"
+        : null;
+    if (asked && state.serial !== input.tab.serial) {
+      state.source = state.sources.find((source) => source.kind === asked) ?? state.source;
     }
     state.serial = input.tab.serial;
     const source = state.source;
     if (!source) return ui.emptyState({ symbol: "diff", title: "No changes" });
     if (!source.parsed) parse(source);
+    const commit = source.kind === "working-tree" ? input.commit?.() : null;
     if (!source.parsed.length && !source.truncated)
       return col({ key: "diff-view", w: "full", grow: 1, minH: 0 }, [
         toolbar(state, refresh),
         ui.emptyState({ key: "diff-empty", symbol: "diff", title: "No changes" }),
+        commit?.bar(),
       ]);
     const cache = buildRows(state, source, threadId);
     if (cache.editing !== state.editing) {
@@ -632,6 +676,14 @@ module.exports = {
       cache.draftVersion = state.draftVersion ?? 0;
     }
     const { rows, rowVersions } = cache;
+    if (commit) {
+      for (const index of cache.headerRows) {
+        const entry = rows[index];
+        const drawn = commit.ticked(entry.file.path) + "/" + !!commit.tick;
+        if (entry.commit !== drawn) rowVersions[index]++;
+        entry.commit = drawn;
+      }
+    }
     return col({ key: "diff-view", w: "full", grow: 1, minH: 0 }, [
       toolbar(state, refresh),
       ui.virtualRows(
@@ -645,9 +697,10 @@ module.exports = {
           version: [threadId, source.id, cache.id, Boolean(input.comments), Boolean(input.open)],
           rowKey: (i) => rows[i].rowKey,
           rowVersions,
-          renderRow: (i) => renderDiffRow(state, rows[i], input),
+          renderRow: (i) => renderDiffRow(state, rows[i], input, commit),
         },
       ),
+      commit?.bar(),
     ]);
   },
 };

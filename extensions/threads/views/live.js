@@ -10,6 +10,7 @@ const header = require("./header");
 const context = require("./context");
 const threadRow = require("./line");
 const threadPreview = require("./preview");
+const commits = require("./commit");
 const diff = require("./diff");
 const checkout = require("./checkout");
 const session = require("./session");
@@ -1245,6 +1246,14 @@ function reloadChanges(threadId, turn) {
   loadDiff(comparison);
 }
 
+function committed(threadId) {
+  if (comparison?.threadId === threadId) loadDiff(comparison);
+  if (details?.threadId === threadId) {
+    details.gitKey = null;
+    refreshDetails();
+  }
+}
+
 function rewound({ turn, rolledBack, failure }) {
   const failed = selectedThread?.rollbackFailure;
   if (failed && failed.requestId !== failure) return true;
@@ -1276,7 +1285,9 @@ function finishRewind() {
 function settleDiff(state) {
   if (state.turnKey || !state.git) return;
   state.key = null;
-  const { sources, error } = state.git;
+  const { sources, error, root } = state.git;
+  state.root = root;
+  state.read = (state.read ?? 0) + 1;
   state.sources = state.turnSource ? [state.turnSource, ...sources] : sources;
   if (!state.sources.length) {
     state.error = error;
@@ -1697,8 +1708,9 @@ function panel(view, input) {
   }
   const state = comparison;
   loadRest(state);
+  const commit = () => commits.session(state, callFor(threadId), () => committed(threadId));
   return motion({ w: "full", grow: 1, minH: 0 }, [
-    diff.render({ ...input, state, open, refresh: () => loadDiff(state) }),
+    diff.render({ ...input, state, open, commit, refresh: () => loadDiff(state) }),
   ]);
 }
 
@@ -2210,6 +2222,7 @@ function receive(answer) {
         base: branchChanges?.baseRef,
         additions: branchChanges?.insertions,
         deletions: branchChanges?.deletions,
+        uncommitted: frame.result.workingTree?.fileCount,
       };
     }
     return;
@@ -2239,10 +2252,10 @@ function receive(answer) {
     comparison.git =
       frame.error || !Array.isArray(sources) || !sources.length
         ? { sources: [], error: rpc.reason(frame.error, "Could not load changes. Try refreshing.") }
-        : { sources };
+        : { sources, root: frame.result.cwd };
     return settleDiff(comparison);
   }
-  if (attachments.receive(frame) || references.receive(frame)) return;
+  if (commits.receive(frame) || attachments.receive(frame) || references.receive(frame)) return;
   if (secrets.keeping.has(frame.id) || answering.has(frame.id)) return receiveSecret(frame);
   if (!frame.chunk && edits.size) {
     for (const [threadId, edit] of edits) {
@@ -2505,6 +2518,7 @@ function offline() {
   issueView.offline();
   pullRequestSession.offline();
   backgroundWork.offline();
+  commits.offline();
   attachments.offline();
   references.offline();
   answering.clear();

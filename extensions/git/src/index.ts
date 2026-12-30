@@ -39,6 +39,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as Access from "./access.ts";
 import * as Checkouts from "./checkouts.ts";
+import * as Shown from "./shown.ts";
 import * as Watch from "./watch.ts";
 import * as Writer from "./writer.ts";
 
@@ -76,6 +77,10 @@ const Folder = TrimmedNonEmptyString.annotate({
 });
 const BranchName = TrimmedNonEmptyString;
 const Files = Schema.Array(Schema.NonEmptyString).check(Schema.isMinLength(1));
+const ShownFiles = Schema.Array(Shown.File).check(Schema.isMinLength(1)).annotate({
+  description:
+    "The changes as git.diff showed them, so nothing else is committed: each file's path from the repository's top folder, the path it was renamed from, and the second id on its patch's index line, left out when there is no such line. When a file has changed since, nothing is committed.",
+});
 const CommitAndPush = Schema.Struct({
   commit: GitRunStackedActionResult.fields.commit,
   push: GitRunStackedActionResult.fields.push,
@@ -186,6 +191,7 @@ const Commit = Command.make("git.commit", {
     folder: Folder,
     message: TrimmedNonEmptyString,
     files: Schema.optional(Files),
+    shown: Schema.optional(ShownFiles),
   }),
   output: CommitAndPush,
 });
@@ -200,6 +206,7 @@ const Push = Command.make("git.push", {
     folder: Folder,
     message: Schema.optional(TrimmedNonEmptyString),
     files: Schema.optional(Files),
+    shown: Schema.optional(ShownFiles),
   }),
   output: CommitAndPush,
 });
@@ -247,7 +254,7 @@ const WriteCommitMessage = Command.make("git.writeCommitMessage", {
   description:
     "Has the agent threads.writer names write a message for committing every change, or only files, as git.commit would. Sends the changes to that agent and commits nothing.",
   access: "write",
-  expose: ["cli"],
+  expose: ["cli", "link"],
   input: Schema.Struct({
     folder: Folder,
     files: Schema.optional(Files),
@@ -515,6 +522,7 @@ export default Extension.make({
       action: "commit" | "push" | "commit_push",
       message: string | undefined,
       files: ReadonlyArray<string> | undefined,
+      shown: ReadonlyArray<Shown.File> | undefined,
     ) =>
       Effect.gen(function* () {
         const { driver, workflow, broadcaster } = yield* git;
@@ -541,19 +549,26 @@ export default Extension.make({
             ...(message === undefined ? {} : { commitMessage: message }),
             ...(filePaths === undefined ? {} : { filePaths }),
           })
-          .pipe(Effect.mapError(explain));
+          .pipe(Shown.only(driver, shown, filePaths), Effect.mapError(explain));
         const result = yield* (
           action === "commit" ? run : run.pipe(Access.withDeadline("Pushing to", remote))
         ).pipe(Effect.ensuring(broadcaster.refreshStatus(root).pipe(Effect.ignore)));
         return { commit: result.commit, push: result.push };
       });
 
-    yield* Command.handle(Commit, ({ folder, message, files }, caller) =>
-      stacked(folder, caller, "commit", message, files),
+    yield* Command.handle(Commit, ({ folder, message, files, shown }, caller) =>
+      stacked(folder, caller, "commit", message, files, shown),
     );
 
-    yield* Command.handle(Push, ({ folder, message, files }, caller) =>
-      stacked(folder, caller, message === undefined ? "push" : "commit_push", message, files),
+    yield* Command.handle(Push, ({ folder, message, files, shown }, caller) =>
+      stacked(
+        folder,
+        caller,
+        message === undefined ? "push" : "commit_push",
+        message,
+        files,
+        shown,
+      ),
     );
 
     yield* Command.handle(WriteCommitMessage, ({ folder, files, timeoutSeconds }, caller) =>

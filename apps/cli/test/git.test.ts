@@ -441,6 +441,95 @@ describe("git", () => {
     expect(rest.length).toBeGreaterThan(1);
   });
 
+  it("commits only the contents its caller was shown, and puts the index back when it refuses", async () => {
+    const { work } = repositories(kernel.home);
+    const write = (path: string, text: string) =>
+      NodeFS.writeFileSync(NodePath.join(work, path), text);
+    git(work, "config", "core.autocrlf", "input");
+    write("old name.md", `${"moved as it is\n".repeat(8)}`);
+    write("gone.md", "gone\n");
+    git(work, "add", ".");
+    git(work, "commit", "-m", "Add notes");
+
+    NodeFS.renameSync(NodePath.join(work, "old name.md"), NodePath.join(work, "Guía.md"));
+    NodeFS.rmSync(NodePath.join(work, "gone.md"));
+    write("README.md", "fsearch\r\nfaster\r\n");
+    write("new.md", "new\r\n");
+    write("logo.bin", "\0\u0001\u0002");
+
+    const uncommitted = Effect.map(invoke("git.diff", { folder: work }), (result) => {
+      const { sources } = result as {
+        readonly sources: ReadonlyArray<{
+          readonly diff: string;
+          readonly files: ReadonlyArray<{ path: string; previousPath: string | null }>;
+        }>;
+      };
+      const { diff, files } = sources[0]!;
+      const patches = diff.split(/^diff --git /m).slice(1);
+      expect(patches).toHaveLength(files.length);
+      return files.map(({ path, previousPath }, index) => {
+        const blob = patches[index]!.match(/^index \w+\.\.(\w+)/m)?.[1];
+        return {
+          path,
+          ...(previousPath === null ? {} : { previousPath }),
+          ...(blob === undefined ? {} : { blob }),
+        };
+      });
+    });
+    const status = () => git(work, "status", "--porcelain");
+    const files = ["README.md"];
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const shown = yield* uncommitted;
+        git(work, "add", "new.md");
+        write("zed.md", "nobody saw this\n");
+        const before = status();
+        const late = yield* refusal("git.commit", { folder: work, message: "All", shown });
+        NodeFS.rmSync(NodePath.join(work, "zed.md"));
+        write("README.md", "fsearch\nchanged again\n");
+        const edited = yield* refusal("git.commit", { folder: work, message: "One", files, shown });
+        const after = status();
+        write("README.md", "fsearch\r\nfaster\r\n");
+        const head = git(work, "log", "-1", "--format=%s");
+        const one = yield* invoke("git.commit", { folder: work, message: "One", files, shown });
+        const rest = yield* invoke("git.push", { folder: work, message: "Rest", shown });
+        const again = yield* invoke("git.commit", { folder: work, message: "Again", shown });
+        return { shown, before, late, edited, after, head, one, rest, again };
+      }),
+    );
+
+    expect(result.shown.map(({ path }) => path).toSorted()).toEqual(
+      ["Guía.md", "README.md", "gone.md", "logo.bin", "new.md"].toSorted(),
+    );
+    const refused = "changed after you were shown the changes, so nothing was committed.";
+    expect(result.late).toContain(`zed.md ${refused}`);
+    expect(result.edited).toContain(`README.md ${refused}`);
+    expect(`${result.after}\n?? zed.md`).toBe(result.before);
+    expect(result.head).toBe("Add notes");
+    expect(result.one).toMatchObject({ commit: { status: "created", subject: "One" } });
+    expect(git(work, "show", "--format=", "--name-only", "HEAD~1")).toBe("README.md");
+    expect(result.rest).toMatchObject({
+      commit: { status: "created", subject: "Rest" },
+      push: { status: "pushed" },
+    });
+    expect(result.again).toMatchObject({ commit: { status: "skipped_no_changes" } });
+    expect(status()).toBe("");
+  });
+
+  it("says what a hook that stopped a commit printed", async () => {
+    const { work } = repositories(kernel.home);
+    NodeFS.writeFileSync(NodePath.join(work, "README.md"), "fsearch\nfaster\n");
+    const hook = NodePath.join(work, ".git/hooks/pre-commit");
+    NodeFS.mkdirSync(NodePath.dirname(hook), { recursive: true });
+    const script = "printf '\\033[31mREADME.md\\033[0m has no title\\n1 problem\\n'\nexit 1";
+    NodeFS.writeFileSync(hook, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+
+    const reason = await kernel.run(refusal("git.commit", { folder: work, message: "Faster" }));
+
+    expect(reason).toBe("git.commit failed: README.md has no title\n1 problem");
+    expect(git(work, "log", "--oneline").split("\n")).toHaveLength(1);
+  });
+
   it("refuses what it must, saying what to do", async () => {
     const { root, work } = repositories(kernel.home);
     const plain = NodePath.join(root, "notes");

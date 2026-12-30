@@ -1,0 +1,276 @@
+use super::{panel::next_call, *};
+
+fn patch(path: &str, blob: &str) -> String {
+    format!(
+        "diff --git a/{path} b/{path}\nindex 1111111..{blob} 100644\n--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-old\n+{blob}\n"
+    )
+}
+
+fn sources(files: &[(&str, &str)]) -> Value {
+    let diff: String = files.iter().map(|(path, blob)| patch(path, blob)).collect();
+    json!({"cwd":"/repo","sources":[
+        {"id":"working-tree","kind":"working-tree","title":"Uncommitted","diff":diff,"truncated":false},
+        {"id":"branch-range","kind":"branch-range","title":"Changes vs main","diff":patch("done.ts","ddddddd"),"truncated":false}
+    ]})
+}
+
+fn ticked(rt: &Runtime<Window>) -> Vec<(String, bool)> {
+    let shown = rt.elements();
+    let boxes = shown.iter().filter(|e| {
+        !e.exiting
+            && e.key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("commit-file-"))
+    });
+    boxes
+        .map(|each| {
+            let path = each
+                .label
+                .as_deref()
+                .unwrap()
+                .strip_prefix("Commit ")
+                .unwrap();
+            let within = format!("{}/", each.path);
+            let marked = shown
+                .iter()
+                .any(|e| e.role == "icon" && e.path.starts_with(&within));
+            (path.to_owned(), marked)
+        })
+        .collect()
+}
+
+fn ticks(files: &[(&str, bool)]) -> Vec<(String, bool)> {
+    files
+        .iter()
+        .map(|(path, on)| (path.to_string(), *on))
+        .collect()
+}
+
+fn typed(rt: &Runtime<Window>) -> String {
+    let key = "commit-message-t\n/repo";
+    rt.state
+        .text_fields
+        .get(key)
+        .map(|edit| edit.text.clone())
+        .unwrap_or_default()
+}
+
+fn review(files: &[(&str, &str)]) -> (Runtime<Window>, Receiver<Value>) {
+    let (mut rt, rx) = live_header();
+    open_surface(&mut rt, "surface-diff");
+    reply(&mut rt, &next_call(&rx, "git.diff"), sources(files));
+    rt.frame(0.3);
+    (rt, rx)
+}
+
+fn write(rt: &mut Runtime<Window>, text: &str) {
+    rt.click("commit-message-t\n/repo");
+    rt.paste(text);
+    rt.frame(0.1);
+}
+
+fn refuse(rt: &mut Runtime<Window>, call: &Value, reason: &str) {
+    receive(
+        rt,
+        Data::from_json(&json!({"id":call["id"],"error":{"message":reason}})),
+    );
+}
+
+const THREE: &[(&str, &str)] = &[
+    ("a.ts", "aaaaaaa"),
+    ("b.ts", "bbbbbbb"),
+    ("c.ts", "ccccccc"),
+];
+
+#[test]
+fn a_commit_takes_the_ticked_files_as_shown_and_keeps_its_message_when_it_is_refused() {
+    let (mut rt, rx) = review(THREE);
+    assert_eq!(
+        ticked(&rt),
+        ticks(&[("a.ts", true), ("b.ts", true), ("c.ts", true)])
+    );
+    assert!(shows(&rt, "Commit 3 files") && !element(&rt, "commit").focusable);
+    rt.click("commit-file-2");
+    write(&mut rt, "fix: keep the order");
+    rt.click("commit");
+    let commit = next_call(&rx, "git.commit");
+    assert_eq!(
+        commit["params"]["input"],
+        json!({"folder":"/repo","message":"fix: keep the order",
+            "files":["/repo/a.ts","/repo/b.ts"],
+            "shown":[{"path":"a.ts","blob":"aaaaaaa"},{"path":"b.ts","blob":"bbbbbbb"}]})
+    );
+    rt.frame(0.1);
+    for key in [
+        "commit",
+        "commit-options",
+        "commit-file-0",
+        "commit-all",
+        "commit-write",
+    ] {
+        assert!(!element(&rt, key).focusable, "{key} while committing");
+    }
+    refuse(
+        &mut rt,
+        &commit,
+        "a.ts changed after you were shown the changes.",
+    );
+    let read = next_call(&rx, "git.diff");
+    reply(
+        &mut rt,
+        &read,
+        sources(&[
+            ("a.ts", "a2a2a2a"),
+            ("b.ts", "bbbbbbb"),
+            ("c.ts", "ccccccc"),
+            ("new.ts", "eeeeeee"),
+        ]),
+    );
+    rt.frame(0.2);
+    assert!(shows(&rt, "a.ts changed after you were shown the changes."));
+    assert_eq!(typed(&rt), "fix: keep the order");
+    assert_eq!(
+        ticked(&rt),
+        ticks(&[
+            ("a.ts", false),
+            ("b.ts", true),
+            ("c.ts", false),
+            ("new.ts", false)
+        ]),
+        "what changed or appeared waits to be looked at"
+    );
+    rt.click("commit-all");
+    rt.frame(0.1);
+    rt.click("commit-options");
+    rt.frame(0.2);
+    rt.click("commit-push");
+    let push = next_call(&rx, "git.push");
+    assert_eq!(
+        push["params"]["input"]["files"],
+        Value::Null,
+        "every change there is"
+    );
+    assert_eq!(
+        push["params"]["input"]["shown"].as_array().unwrap().len(),
+        4
+    );
+    refuse(&mut rt, &push, "The remote refused main.");
+    reply(&mut rt, &next_call(&rx, "git.diff"), sources(&[]));
+    rt.frame(0.3);
+    assert!(shows(&rt, "The remote refused main.") && rt.find("commit").is_none());
+    rt.click("commit-push-again");
+    let again = next_call(&rx, "git.push");
+    assert_eq!(again["params"]["input"], json!({"folder":"/repo"}));
+    reply(
+        &mut rt,
+        &again,
+        json!({"commit":{"status":"skipped_not_requested"},"push":{"status":"pushed"}}),
+    );
+    rt.frame(0.2);
+    assert!(rt.find("commit-bar").is_none());
+}
+
+#[test]
+fn a_commit_whose_answer_was_lost_is_settled_by_the_next_read_and_never_sent_again() {
+    for made in [true, false] {
+        let (mut rt, rx) = review(THREE);
+        rt.click("commit-file-2");
+        write(&mut rt, "fix: keep the order");
+        rt.click("commit");
+        next_call(&rx, "git.commit");
+        offline(&mut rt);
+        restore_sidebar(&mut rt);
+        rt.frame(0.3);
+        let calls = rx.try_iter().collect::<Vec<_>>();
+        assert!(
+            calls
+                .iter()
+                .all(|call| call["params"]["id"] != "git.commit")
+        );
+        let read = calls
+            .iter()
+            .find(|call| call["params"]["id"] == "git.diff")
+            .expect("read again");
+        reply(
+            &mut rt,
+            read,
+            sources(if made { &THREE[2..] } else { THREE }),
+        );
+        rt.frame(0.3);
+        assert_eq!(typed(&rt), if made { "" } else { "fix: keep the order" });
+        assert_eq!(rt.find("commit-error").is_some(), !made);
+        assert!(
+            ticked(&rt).contains(&("c.ts".into(), false)),
+            "left out by hand"
+        );
+    }
+}
+
+#[test]
+fn a_written_message_never_replaces_what_was_typed_since_or_lands_in_another_thread() {
+    let (mut rt, rx) = review(THREE);
+    rt.click("commit-file-1");
+    rt.click("commit-write");
+    let first = next_call(&rx, "git.writeCommitMessage");
+    assert_eq!(
+        first["params"]["input"],
+        json!({"folder":"/repo","files":["/repo/a.ts","/repo/c.ts"]})
+    );
+    reply(&mut rt, &first, json!({"message":"Written"}));
+    assert_eq!(typed(&rt), "Written");
+    rt.click("commit-write");
+    let second = next_call(&rx, "git.writeCommitMessage");
+    write(&mut rt, " by me");
+    let mine = typed(&rt);
+    assert!(mine.contains(" by me"));
+    reply(&mut rt, &second, json!({"message":"Late"}));
+    assert_eq!(typed(&rt), mine);
+
+    rt.click("diff-scope");
+    rt.click("scope-branch-range");
+    rt.frame(0.3);
+    assert!(rt.find("commit-bar").is_none() && ticked(&rt).is_empty());
+
+    let row = json!({"threadId":"other","projectId":"p","worktreePath":"/other","title":"Other","section":"active","orderKey":"b","updatedAt":"2026-12-15T10:10:00Z"});
+    sidebar_change(&mut rt, json!({"kind":"row.updated","row":row}));
+    rt.click("other");
+    rt.frame(0.5);
+    open_surface(&mut rt, "surface-diff");
+    reply(&mut rt, &next_call(&rx, "git.diff"), sources(THREE));
+    rt.frame(0.3);
+    assert!(rt.find("commit-message-other\n/other").is_some());
+    assert!(!shows(&rt, &mine));
+    rt.click("t");
+    rt.frame(0.5);
+    reply(&mut rt, &next_call(&rx, "git.diff"), sources(THREE));
+    rt.frame(0.3);
+    assert_eq!(typed(&rt), mine);
+    assert_eq!(
+        ticked(&rt),
+        ticks(&[("a.ts", true), ("b.ts", false), ("c.ts", true)])
+    );
+}
+
+#[test]
+fn the_commit_row_counts_uncommitted_files_and_opens_them_over_another_comparison() {
+    let (mut rt, rx) = review(THREE);
+    rt.click("diff-scope");
+    rt.click("scope-branch-range");
+    rt.frame(0.3);
+    rx.try_iter().for_each(drop);
+    rt.click("thread-details");
+    rt.frame(0.3);
+    let status = json!({"isRepo":true,"refName":"main","workingTree":{"files":[],"fileCount":3}});
+    reply(&mut rt, &next_call(&rx, "git.refresh"), status);
+    rt.frame(0.2);
+    assert!(shows(&rt, "3 files"));
+    rt.click("details-commit");
+    rt.frame(0.3);
+    reply(&mut rt, &next_call(&rx, "git.diff"), sources(THREE));
+    rt.frame(0.3);
+    assert_eq!(
+        element(&rt, "diff-scope").label.as_deref(),
+        Some("Uncommitted")
+    );
+    assert!(rt.find("commit-bar").is_some());
+}

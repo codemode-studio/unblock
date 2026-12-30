@@ -460,6 +460,11 @@ export const RepositoryHooks = Context.Reference<RepositoryHooksPolicy>("un/vcs/
   defaultValue: () => ({ _tag: "all" }),
 });
 
+/** Checks what a commit staged just before Git records it. Failing commits nothing and puts the index back. */
+export const CommitGuard = Context.Reference<
+  (cwd: string) => Effect.Effect<void, GitCommandError>
+>("un/vcs/CommitGuard", { defaultValue: () => () => Effect.void });
+
 export const BackgroundGitWork = VcsProcess.BackgroundGitWork;
 
 export interface SavedWorktreeHead {
