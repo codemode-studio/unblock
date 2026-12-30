@@ -1879,6 +1879,8 @@ module.exports = {
   controls,
   displayName,
   editPresetRow,
+  effortLabel,
+  effortOf,
   entryOf,
   fit,
   fromKernelPreset,

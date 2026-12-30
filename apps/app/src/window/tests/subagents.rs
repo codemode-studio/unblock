@@ -259,3 +259,22 @@ fn a_follow_up_to_a_finished_subagent_shows_it_at_work_again() {
     assert!(!change("2026-01-01T00:01:00.000Z", "audit", "completed"));
     assert!(change("2026-01-01T00:02:00.000Z", "again", "running"));
 }
+
+#[test]
+fn a_subagent_on_a_model_its_agent_lists_shows_that_models_name_and_effort() {
+    let (mut rt, _rx, stream) = delegated();
+    let mut picked = task("picked", "Pick a model", "thread:picked", "running");
+    picked["providerInstanceId"] = json!("agent");
+    picked["modelSelection"] =
+        json!({"instanceId":"agent","model":"demo","options":[{"id":"effort","value":"high"}]});
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"event","event":{"type":"subagent.updated","payload":picked}}),
+    );
+    rt.click("subagent-item-audit");
+    rt.frame(0.3);
+    rt.click("subagent-back");
+    rt.frame(0.3);
+    assert!(shows(&rt, "Demo model · High"));
+}
