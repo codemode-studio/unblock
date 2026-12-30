@@ -955,15 +955,32 @@ function threadIsland() {
       "One pill over the composer. The most urgent state takes it and opens into what it needs.",
     ),
     section("Work", [
-      islandOver("example-work", [
+      islandOver(
+        "example-work",
+        [
+          {
+            key: "example-working",
+            lead: () => spinner("example"),
+            message: "Working",
+            detail: "1m 12s",
+            children: [label("3 of 5 · Restore the filters", "control", { color: "text-weak" })],
+          },
+        ],
         {
-          key: "example-working",
-          lead: () => spinner("example"),
-          message: "Working",
-          detail: "1m 12s",
-          children: [label("3 of 5 · Restore the filters", "control", { color: "text-weak" })],
+          queue: {
+            count: 2,
+            list: () =>
+              col(
+                { w: "full", pad: 6, shrink: false },
+                ["List the changed folders", "Update the README"].map((text) =>
+                  row({ h: 34, px: 10, align: "center" }, [
+                    label(text, "control", { color: "text-strong" }),
+                  ]),
+                ),
+              ),
+          },
         },
-      ]),
+      ),
     ]),
     section("An approval", [
       islandOver("example-ask", [], {
@@ -1000,7 +1017,7 @@ function threadIsland() {
       ]),
     ]),
     code(
-      "island({ threadId, states: [{ key, tone, symbol, message, detail, actions, dismiss, children }], request, opened, list, maxW, room })",
+      "island({ threadId, states: [{ key, tone, symbol, message, detail, actions, dismiss, children }], request, queue: { count, list }, opened, list, maxW, room })",
     ),
   ];
 }

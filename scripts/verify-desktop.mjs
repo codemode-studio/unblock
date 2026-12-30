@@ -466,6 +466,8 @@ const check = async (socket) => {
         queue.messages.map((m) => m.text),
         [queued],
       );
+      await wait({ key: "island-toggle", text: "1 queued" });
+      await tap("island-toggle");
       await wait({ key: "queue-cancel-" + queue.messages[0].runId, text: queued });
       once(await capture("queued"), queued);
       await tap("interrupt");

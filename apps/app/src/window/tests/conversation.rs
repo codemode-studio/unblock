@@ -2223,6 +2223,7 @@ fn live_queue_visibility_actions_and_paused_stale_safety() {
         rt.find("user-u2").is_none(),
         "pending queued_turn message must not duplicate in transcript"
     );
+    super::queue::unfold(&mut rt);
     assert!(rt.find("queue-cancel-r-auto").is_some());
     assert!(
         rt.find("queue-edit-r-auto").is_none()
@@ -2235,8 +2236,6 @@ fn live_queue_visibility_actions_and_paused_stale_safety() {
         "Send now must stay hidden when the provider can't steer the active run"
     );
 
-    rt.click("queue-expand");
-    rt.frame(0.1);
     assert!(rt.find("queue-cancel-r4").is_some());
 
     rt.click("queue-edit-r2");
@@ -4405,7 +4404,7 @@ fn reconnect_queued_send(status: &str) {
         rt.find("user-pending").is_none(),
         "still showing a preview for a {status} send"
     );
-    assert_eq!(shows(&rt, "Handle this next"), status == "queued");
+    assert_eq!(shows(&rt, "1 queued"), status == "queued");
 }
 
 #[test]

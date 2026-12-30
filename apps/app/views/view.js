@@ -2871,7 +2871,6 @@ module.exports = {
   panZoom: ui.panZoom,
   canvasAction: ui.canvasAction,
   connector: ui.connector,
-  dashedOutline: ui.dashedOutline,
   progressRing: ui.progressRing,
   elapsed,
   fieldAction: ui.fieldAction,

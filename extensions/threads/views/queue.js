@@ -1,16 +1,19 @@
 const {
+  box,
   button,
   col,
-  dashedOutline,
+  fadeScroll,
   fieldAction,
   grip,
   icon,
   iconButton,
+  image,
   keycap,
   keymap,
   label,
   radius,
   row,
+  slideRow,
   submitField,
   textField,
 } = require("./view");
@@ -18,17 +21,27 @@ const citations = require("./citations");
 const references = require("./references");
 const dock = require("./dock");
 
-const MOST_ROWS = 3;
+const rowH = 34;
+const listH = 194;
+const editingH = 320;
+const picture = { w: 28, h: 20, most: 3 };
 const LANES = ["completion", "notification", "message"];
 const edits = new Map();
 const staleNotices = new Map();
 const errors = new Map();
-const expanded = new Set();
 const drags = new Map();
 const moves = new Map();
 
 function firstLine(content) {
   return content.split("\n")[0];
+}
+
+function titleOf(text, attachments) {
+  return (
+    firstLine(references.plain(citations.preview(text))) ||
+    attachments?.map(({ name }) => name).join(", ") ||
+    "Queued message"
+  );
 }
 
 function queueLane(message) {
@@ -145,7 +158,6 @@ function derive({
     const automatic = lane !== "message";
     const guest = message?.context?.guest !== undefined;
     const text = message?.context?.guest?.text ?? message?.text ?? "";
-    const files = message?.attachments?.map(({ name }) => name).join(", ");
     const startsOwnTurn = run.freshContext === true || run.outputSchema !== undefined;
     const canSteer = canSteerAny && !automatic && !startsOwnTurn;
     const canStart = canStartAny && !automatic;
@@ -154,7 +166,7 @@ function derive({
       messageId: run.userMessageId ?? run.id,
       message,
       text,
-      title: firstLine(references.plain(citations.preview(text))) || files || "Queued message",
+      title: titleOf(text, message?.attachments),
       automatic,
       editable: !automatic && !guest,
       send: canSteer ? "steer" : canStart ? "start" : null,
@@ -204,7 +216,6 @@ function clearThread(threadId) {
   edits.delete(threadId);
   staleNotices.delete(threadId);
   errors.delete(threadId);
-  expanded.delete(threadId);
   drags.delete(threadId);
   moves.delete(threadId);
 }
@@ -240,15 +251,6 @@ function slideOf(drag, index) {
   return { y: 0, held: false };
 }
 
-/** The dashed edge of a message that has not been sent. */
-function edge(tint = "icon-weaker") {
-  return dashedOutline({
-    pin: { left: 0, top: 0, right: 0, bottom: 0 },
-    tint,
-    corner: radius.panel,
-  });
-}
-
 function sendNow(entry, first, onPress) {
   return row(
     {
@@ -256,7 +258,7 @@ function sendNow(entry, first, onPress) {
       role: "button",
       label: "Send now",
       ...(onPress ? { focusable: true, onPress } : { disabled: true }),
-      h: 24,
+      h: 26,
       px: 6,
       gap: 4,
       align: "center",
@@ -275,49 +277,131 @@ function sendNow(entry, first, onPress) {
   );
 }
 
-function footer(entry, { first, time, enabled, actions, shown, held, onMove, onEdit }) {
+/** What a row shows of the images in its message, and that it carries other files. */
+function files(entry, pictureOf) {
+  const shown = (entry.message?.attachments ?? []).map((file) => ({ file, ...pictureOf(file) }));
+  const images = shown.filter(({ image: isImage }) => isImage).slice(0, picture.most);
+  return [
+    ...images.map(({ file, source }, index) => {
+      const empty = row(
+        {
+          key: "queue-image-empty-" + entry.runId + "-" + index,
+          w: picture.w,
+          h: picture.h,
+          center: true,
+          fill: "surface-3",
+        },
+        [icon("image", "icon-weak", 12)],
+      );
+      return box(
+        {
+          key: "queue-image-" + entry.runId + "-" + index,
+          w: picture.w,
+          h: picture.h,
+          shrink: false,
+          clip: true,
+          radius: radius.sm,
+          border: "border-base",
+          borderWidth: 0.5,
+        },
+        [
+          source
+            ? image(
+                {
+                  ...source,
+                  maxW: picture.w,
+                  maxH: picture.h,
+                  radius: radius.sm,
+                  cover: true,
+                  alt: file.name,
+                },
+                [empty],
+              )
+            : empty,
+        ],
+      );
+    }),
+    shown.some(({ image: isImage }) => !isImage) ? icon("attach", "icon-weak", 13) : null,
+  ];
+}
+
+function waitingRow(entry, { first, enabled, actions, pictureOf, shown, held, onMove, onEdit }) {
   const control = (key, title, symbol, onPress) =>
     iconButton({
       key: key + "-" + entry.runId,
       title,
       symbol,
-      size: 24,
+      size: 26,
       iconSize: 13,
       color: "icon-weak",
       onPress: enabled ? onPress : undefined,
     });
-  return row({ key: "queue-actions-" + entry.runId, w: "full", justify: "end", shrink: false }, [
-    row(
-      { h: 24, gap: 4, align: "center", ...(held ? { fill: "bg-base", radius: radius.lg } : {}) },
-      [
-        time
-          ? label(time, "meta", {
-              color: "text-weaker",
-              tabular: true,
-              pr: 2,
-              revealOnHover: true,
-              hoverTransition: 0.1,
-            })
+  const send = entry.send
+    ? sendNow(entry, first, enabled ? () => actions[entry.send](entry.runId) : undefined)
+    : null;
+  const more = [
+    entry.editable ? control("queue-edit", "Edit queued message", "rename", onEdit) : null,
+    entry.runId
+      ? control("queue-cancel", "Remove from queue", "close", () => actions.cancel(entry.runId))
+      : null,
+    first ? null : send,
+  ].filter(Boolean);
+  return row(
+    {
+      key: "queue-row-" + (entry.runId ?? "sent"),
+      role: "listitem",
+      label: entry.title,
+      w: "full",
+      h: rowH,
+      pl: entry.canMove ? 2 : 10,
+      pr: 4,
+      gap: 8,
+      align: "center",
+      shrink: false,
+      radius: radius.panel,
+      fill: held ? "surface-3" : undefined,
+      hover: held ? undefined : "surface-2",
+      hoverGroup: true,
+      enter: "none",
+      exit: "none",
+    },
+    [
+      entry.canMove
+        ? grip({
+            key: "queue-grip-" + entry.runId,
+            title: "Reorder",
+            color: "text-weak",
+            rows: shown,
+            row: entry.runId,
+            onMove: enabled ? onMove : undefined,
+          })
+        : null,
+      ...files(entry, pictureOf),
+      row({ grow: 1, minW: 0, h: "full", gap: 8, align: "center" }, [
+        label(entry.title, "control", {
+          color: entry.automatic ? "text-weak" : "text-strong",
+          minW: 0,
+          truncate: true,
+        }),
+        entry.automatic ? label("Auto", "meta", { color: "text-weaker", shrink: false }) : null,
+        more.length && !held
+          ? row(
+              {
+                pin: { right: 0, top: 0, bottom: 0 },
+                pl: 8,
+                gap: 2,
+                align: "center",
+                fill: "surface-2",
+                revealOnHover: true,
+                hoverTransition: 0,
+              },
+              more,
+            )
           : null,
-        entry.canMove
-          ? grip({
-              key: "queue-grip-" + entry.runId,
-              title: "Reorder",
-              h: 24,
-              color: "text-weak",
-              rows: shown,
-              row: entry.runId,
-              onMove: enabled ? onMove : undefined,
-            })
-          : null,
-        entry.send
-          ? sendNow(entry, first, enabled ? () => actions[entry.send](entry.runId) : undefined)
-          : null,
-        entry.editable ? control("queue-edit", "Edit queued message", "rename", onEdit) : null,
-        control("queue-cancel", "Remove from queue", "close", () => actions.cancel(entry.runId)),
-      ],
-    ),
-  ]);
+      ]),
+      first && !held ? send : null,
+    ],
+  );
 }
 
 function editor(threadId, entry, edit, enabled, actions) {
@@ -340,9 +424,24 @@ function editor(threadId, entry, edit, enabled, actions) {
       disabled,
     });
   const submit = () => (enabled ? submitField({ field }, [saveButton(false)]) : saveButton(true));
-  return [
-    col({ key: "queue-editor-" + entry.runId, w: "full", maxW: 460, py: 10, px: 14, gap: 6 }, [
-      edge("border-focus"),
+  return col(
+    {
+      key: "queue-editor-" + entry.runId,
+      w: "full",
+      pt: 8,
+      pb: 6,
+      pl: 10,
+      pr: 6,
+      gap: 6,
+      shrink: false,
+      radius: radius.panel,
+      fill: "bg-base",
+      border: "border-focus",
+      borderWidth: 1,
+      enter: "none",
+      exit: "none",
+    },
+    [
       edit.staleChanged
         ? label("This queued message changed while you were editing.", "meta", {
             key: "queue-edit-stale",
@@ -358,7 +457,7 @@ function editor(threadId, entry, edit, enabled, actions) {
         keepText: true,
         initial: edit.text,
         autoFocus: true,
-        maxLines: 12,
+        maxLines: 8,
         placeholder: "Edit queued message",
         onChange: ({ text }) => {
           edit.text = text;
@@ -367,73 +466,18 @@ function editor(threadId, entry, edit, enabled, actions) {
         onSubmit: enabled ? save : undefined,
         onEscape: cancel,
       }),
-    ]),
-    row({ w: "full", gap: 4, justify: "end", align: "center", shrink: false }, [
-      button({
-        key: "queue-edit-cancel",
-        title: "Cancel",
-        compact: true,
-        quiet: true,
-        onPress: cancel,
-      }),
-      fieldAction({ key: "queue-edit-action", field }, [saveButton(true), submit(), submit()]),
-    ]),
-  ];
-}
-
-function transcriptRow(threadId, entry, { edit, first, enabled, actions, shown, slide, onMove }) {
-  const { runId, automatic, message } = entry;
-  const editing = edit?.runId === runId;
-  return {
-    key: "queued-" + entry.messageId,
-    user: {
-      ...message,
-      id: undefined,
-      runId: undefined,
-      messageId: entry.messageId,
-      text: automatic ? entry.title : entry.text,
-    },
-    queued: {
-      automatic,
-      slide: { row: runId, ...slide },
-      version: JSON.stringify([
-        slide,
-        shown,
-        runId,
-        entry.title,
-        entry.send,
-        entry.editable,
-        entry.canMove,
-        first,
-        enabled,
-        editing && [edit.opened, edit.staleChanged],
-      ]),
-      editor: editing ? () => editor(threadId, entry, edit, enabled, actions) : null,
-      footer: (time) =>
-        footer(entry, {
-          first,
-          time,
-          enabled,
-          actions,
-          shown,
-          held: slide.held,
-          onMove,
-          onEdit: () => {
-            staleNotices.delete(threadId);
-            edits.set(threadId, {
-              runId,
-              baseText: entry.text,
-              text: entry.text,
-              opened: (edit?.opened ?? 0) + 1,
-              dirty: false,
-              staleChanged: false,
-              sent: null,
-              saved: false,
-            });
-          },
+      row({ w: "full", gap: 4, justify: "end", align: "center", shrink: false }, [
+        button({
+          key: "queue-edit-cancel",
+          title: "Cancel",
+          compact: true,
+          quiet: true,
+          onPress: cancel,
         }),
-    },
-  };
+        fieldAction({ key: "queue-edit-action", field }, [saveButton(true), submit(), submit()]),
+      ]),
+    ],
+  );
 }
 
 /** Whether `entry` is `sent`, which learns the id the kernel gave it only with the reply. */
@@ -442,7 +486,7 @@ function isSent({ messageId, text }, sent) {
   return !sent.known?.has(messageId) && text.trim() === sent.text.trim();
 }
 
-/** What waits at the end of the conversation, and what the island says about the queue. */
+/** What the island says about the queue, and `list`, which draws its messages. */
 function render({ threadId, state, sent, running, busy, unavailable, actions }) {
   const { paused, settled, departed } = state;
   const entries = departed ? [] : state.entries;
@@ -453,49 +497,66 @@ function render({ threadId, state, sent, running, busy, unavailable, actions }) 
   const enabled = !unavailable && !settled;
   const next = entries.find(({ send }) => send);
   const pending = !!sent && !entries.some((entry) => isSent(entry, sent));
-  const count = entries.length + (pending ? 1 : 0);
-  const folds = count > MOST_ROWS;
-  const open = expanded.has(threadId);
-  const fits = (index) => !folds || open || index < MOST_ROWS - 1;
-  const drawn = entries.filter(({ runId }, index) => fits(index) || runId === edit?.runId);
-  const shown = drawn.map(({ runId }) => runId);
+  const shown = entries.map(({ runId }) => runId);
   if (drags.get(threadId)?.shown.join() !== shown.join()) drags.delete(threadId);
   const drag = drags.get(threadId);
-  const transcript = drawn.map((entry, index) =>
-    transcriptRow(threadId, entry, {
-      edit,
-      first: entry === next,
-      enabled,
-      actions,
-      shown,
-      slide: slideOf(drag, index),
-      onMove: (gesture) => reorder(threadId, entry.runId, shown, entries, actions, gesture),
-    }),
-  );
-  if (pending && fits(entries.length))
-    transcript.push({
-      key: "queued-sent",
-      user: sent,
-      queued: { automatic: false, version: "sent", editor: null, footer: () => null },
+  const startEdit = ({ runId, text }) => {
+    staleNotices.delete(threadId);
+    edits.set(threadId, {
+      runId,
+      baseText: text,
+      text,
+      dirty: false,
+      staleChanged: false,
+      sent: null,
+      saved: false,
     });
+  };
+  const list = (pictureOf) => {
+    const drawn = entries.map((entry, index) => {
+      const slide = slideOf(drag, index);
+      return slideRow({ row: entry.runId, ...slide }, [
+        entry.runId === edit?.runId
+          ? editor(threadId, entry, edit, enabled, actions)
+          : waitingRow(entry, {
+              first: entry === next,
+              enabled,
+              actions,
+              pictureOf,
+              shown,
+              held: slide.held,
+              onMove: (gesture) => reorder(threadId, entry.runId, shown, entries, actions, gesture),
+              onEdit: () => startEdit(entry),
+            }),
+      ]);
+    });
+    if (pending)
+      drawn.push(
+        waitingRow({ message: sent, title: titleOf(sent.text, sent.attachments) }, { pictureOf }),
+      );
+    return fadeScroll({ fade: 20, fromTop: true }, [
+      col(
+        {
+          key: "queue-list",
+          role: "list",
+          label: "Queued messages",
+          w: "full",
+          maxH: edit ? editingH : listH,
+          pad: 6,
+          shrink: false,
+        },
+        drawn,
+      ),
+    ]);
+  };
   const rows = {
-    transcript,
+    count: entries.length + (pending ? 1 : 0),
+    list,
     sendNext:
       next && enabled && edit?.runId !== next.runId ? () => actions[next.send](next.runId) : null,
     paused: null,
     errors: [],
   };
-  if (folds)
-    rows.transcript.push({
-      key: "queue-expand",
-      expand: {
-        title: open ? "Show fewer" : "Show all " + count + " queued",
-        onPress: () => {
-          if (open) expanded.delete(threadId);
-          else expanded.add(threadId);
-        },
-      },
-    });
   if (paused) {
     const canResume = enabled && !busy && !running;
     rows.paused = {
@@ -540,4 +601,4 @@ function render({ threadId, state, sent, running, busy, unavailable, actions }) 
   return rows;
 }
 
-module.exports = { derive, edge, recordResult, clearThread, render };
+module.exports = { derive, recordResult, clearThread, render };

@@ -43,7 +43,6 @@ const {
   tile,
   toolbarLayout,
   tooltip,
-  slideRow,
   virtualRows,
   rowWithCalls,
   webSurface,
@@ -59,7 +58,6 @@ const citations = require("./citations");
 const pageNotes = require("./page-notes");
 const references = require("./references");
 const dock = require("./dock");
-const queue = require("./queue");
 const { island, spinner } = require("./island");
 const events = require("./events");
 const subagents = require("./subagents");
@@ -2579,13 +2577,20 @@ function renderBotArtifacts(artifacts, threadId) {
   );
 }
 
+/** Whether an attachment is an image, and its `source` once it is on this machine. */
+function attachedImage(file, threadId, detail, isElsewhere) {
+  const stored = detail?.files?.get(file.id);
+  const here =
+    stored && isElsewhere ? detail.shownFiles.image(threadId, stored.entry.path) : stored;
+  const src = file.dataUrl ?? file.url ?? file.path ?? file.filePath ?? here?.src ?? null;
+  return {
+    image: file.type === "image" || isImagePath(src ?? file.name, file.mimeType ?? file.type),
+    source: src && { src, cwd: here?.cwd },
+  };
+}
+
 function changesHeight(entry) {
-  return (
-    !!entry.queued ||
-    !!entry.working ||
-    !!entry.message?.streaming ||
-    entry.message?.status === "running"
-  );
+  return !!entry.working || !!entry.message?.streaming || entry.message?.status === "running";
 }
 
 function heightsOf(rows) {
@@ -2724,36 +2729,6 @@ function drawRow(entry, first, last, threadId, links) {
   if (entry.activity) {
     return fold(frame, [renderActivityRow(entry.activity, threadId, entry.showTime !== false)]);
   }
-  if (entry.expand) {
-    const { title, onPress } = entry.expand;
-    return fold(frame, [
-      place(
-        row({ w: "full", justify: "end" }, [
-          row(
-            {
-              key: entry.key,
-              role: "button",
-              label: title,
-              focusable: true,
-              onPress,
-              h: 24,
-              px: 6,
-              align: "center",
-              radius: radius.lg,
-              hover: "surface-hover",
-              press: "surface-press",
-            },
-            [label(title, "meta", { color: "text-weak" })],
-          ),
-        ]),
-      ),
-    ]);
-  }
-  if (entry.queued?.editor) {
-    return fold(frame, [
-      place(col({ key: entry.key, w: "full", align: "end", gap: 2 }, entry.queued.editor())),
-    ]);
-  }
   if (entry.user) {
     const parsed = botMessage(entry.user.text, links.bot);
     const fromBot = typeof parsed === "object" && parsed ? parsed.fromBot : null;
@@ -2770,15 +2745,10 @@ function drawRow(entry, first, last, threadId, links) {
     const imageAttachments = [];
     const fileAttachments = [];
     for (const a of userAttachments) {
-      const stored = links.detail?.files?.get(a.id);
-      const file =
-        stored && elsewhere(links)
-          ? links.detail.shownFiles.image(threadId, stored.entry.path)
-          : stored;
-      const imgSrc = a.dataUrl ?? a.url ?? a.path ?? a.filePath ?? file?.src ?? null;
-      const isImg = a.type === "image" || isImagePath(imgSrc ?? a.name, a.mimeType ?? a.type);
-      if (noted.has(a.name)) notePictures.set(a.name, imgSrc && { imgSrc, cwd: file?.cwd });
-      else if (isImg && imgSrc) imageAttachments.push({ ...a, imgSrc, cwd: file?.cwd });
+      const { image: isImg, source } = attachedImage(a, threadId, links.detail, elsewhere(links));
+      const shown = source && { imgSrc: source.src, cwd: source.cwd };
+      if (noted.has(a.name)) notePictures.set(a.name, shown);
+      else if (isImg && shown) imageAttachments.push({ ...a, ...shown });
       else fileAttachments.push({ ...a, isImg });
     }
     const imageGrid = imageAttachments.length
@@ -2895,11 +2865,10 @@ function drawRow(entry, first, last, threadId, links) {
           }),
         )
       : null;
-    const waiting = entry.queued;
     const hasBubble = !!(fromBot || mentions?.length || (message && message.trim()));
     const launch = launchOf(threadId, entry.user);
     const userHit = links.hit?.item.id && links.hit.item.id === entry.user.id ? links.hit : null;
-    const folds = !isBotChat && !waiting?.automatic && isAgentPrompt(entry.user);
+    const folds = !isBotChat && isAgentPrompt(entry.user);
     const promptKey = "prompt-" + msgKey;
     const unfolded = !folds || !!userHit || openedTools.has(promptKey);
     const parts = () =>
@@ -2914,37 +2883,18 @@ function drawRow(entry, first, last, threadId, links) {
             py: 10,
             px: 14,
             gap: 8,
-            fill: waiting
-              ? waiting.slide?.held
-                ? "bg-base"
-                : undefined
-              : fromBot
-                ? "surface-hover"
-                : isBotChat
-                  ? "surface-3"
-                  : "surface-1",
+            fill: fromBot ? "surface-hover" : isBotChat ? "surface-3" : "surface-1",
             border: fromBot ? "border-weak" : undefined,
             borderWidth: fromBot ? 1 : 0,
             radius: radius.panel,
           },
           [
-            waiting ? queue.edge() : null,
             fromBot
               ? label("From " + fromBot, "meta", { color: "text-weaker", weight: 500 })
               : null,
             renderInlineMentions(mentions, threadId),
             folds ? promptToggle(promptKey, message, unfolded, bumpRow) : null,
-            waiting?.automatic
-              ? row({ gap: 8, align: "center" }, [
-                  label(message, "control", { color: "text-weak", minW: 0, truncate: true }),
-                  label("Auto", "meta", { color: "text-weaker", shrink: false }),
-                ])
-              : null,
-            ...(waiting && !waiting.automatic && unfolded
-              ? [col({ minW: 0, gap: 8, opacity: 0.7 }, parts())]
-              : unfolded && !waiting
-                ? parts()
-                : []),
+            ...(unfolded ? parts() : []),
           ],
         )
       : null;
@@ -3054,7 +3004,7 @@ function drawRow(entry, first, last, threadId, links) {
             fileChips,
             bubble ? row({ w: "full", justify: fromBot ? "start" : "end" }, [carried]) : null,
             instructionsFold(entry.user, msgKey, bumpRow),
-            waiting ? (waiting.footer(userTime) ?? box({ h: 24, shrink: false })) : userFooter,
+            userFooter,
           ],
         ),
       ),
@@ -4689,6 +4639,7 @@ function aboveComposer(threadId, actions, failure, { list = null, request = null
   const notice = rewind?.notice;
   const recovery = actions?.recovery;
   const commandError = actions?.commandError;
+  const queued = actions?.queue;
   const detail = transcripts[threadId];
   const working = bot || !list ? null : detail?.working;
   const runFailed =
@@ -4721,7 +4672,7 @@ function aboveComposer(threadId, actions, failure, { list = null, request = null
         }
       : null,
     threadError(actions?.threadError),
-    ...(actions?.queue?.errors ?? []),
+    ...(queued?.errors ?? []),
     commandError
       ? errorRow({
           key: commandError.key,
@@ -4741,7 +4692,7 @@ function aboveComposer(threadId, actions, failure, { list = null, request = null
           dismiss: actions.dismissAttachmentError,
         })
       : null,
-    actions?.queue?.paused,
+    queued?.paused,
     limitRow(failure, actions),
     background?.tone === "warning" ? background : null,
     notice
@@ -4785,6 +4736,19 @@ function aboveComposer(threadId, actions, failure, { list = null, request = null
       threadId,
       states: states.filter(Boolean),
       request,
+      queue: queued?.count
+        ? {
+            count: queued.count,
+            list: () => {
+              const shown = detail?.shownFiles;
+              const asked = shown?.asked;
+              const drawn = queued.list((file) =>
+                attachedImage(file, threadId, detail, !!actions.elsewhere),
+              );
+              return shown?.asked === asked ? drawn : rowWithCalls({}, [drawn]);
+            },
+          }
+        : null,
       opened: state.islandOpened,
       reopens: state.reopens,
       list,
@@ -5348,19 +5312,6 @@ module.exports = {
       rows.splice(at, 0, { key: "event-" + upcoming.id, event: upcoming });
       rowVersions.splice(at, 0, "handoff:" + events.names(upcoming, agents) + ":" + (sent < 0));
     }
-    const waiting = derived.history ? [] : (actions?.queue?.transcript ?? []);
-    if (waiting.length && rows.length) rowVersions[rows.length - 1] += ":queue";
-    const detail = transcripts[threadId];
-    for (const [index, entry] of waiting.entries()) {
-      const drawn = entry.expand
-        ? [entry.expand.title]
-        : [
-            entry.queued.version,
-            ...rowDrawn(entry, rows.length, rows.length + waiting.length - index, detail).slice(2),
-          ];
-      rows.push(entry);
-      rowVersions.push(entry.key + "\0" + drawn.join("\0"));
-    }
     const activities = actions?.bot && Array.isArray(actions.activities) ? actions.activities : [];
     if (activities.length > 0) {
       let prevStamp = 0;
@@ -5444,7 +5395,6 @@ module.exports = {
               derived.list,
               !!older,
               state.listVersion,
-              waiting.map(({ key }) => key).join(),
               cwd ?? "",
               hit?.key ?? "",
               actions?.bot?.id ?? "",
@@ -5485,9 +5435,7 @@ module.exports = {
                   detail: transcripts[threadId],
                 },
               );
-              const asking = shown?.asked === asked ? drawn : rowWithCalls({}, [drawn]);
-              const slide = rows[index].queued?.slide;
-              const child = slide ? slideRow(slide, [asking]) : asking;
+              const child = shown?.asked === asked ? drawn : rowWithCalls({}, [drawn]);
               return index === selected && rows[index].fold && opened.has(rows[index].key)
                 ? reveal({ target: "thread-match" }, [child])
                 : child;

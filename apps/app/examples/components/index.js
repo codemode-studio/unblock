@@ -89,7 +89,7 @@ const pages = [
     "Patterns",
     "Thread island",
     "working",
-    "island pill working approval question usage limit error attachment recovery scroll to end",
+    "island pill working approval question queue usage limit error attachment recovery scroll to end",
     examples.threadIsland,
     thread + "island.js",
   ],

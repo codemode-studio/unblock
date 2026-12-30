@@ -2917,7 +2917,8 @@ function content(view, input, drawing) {
     older: older?.cursor && !holdingSnapshot ? older : null,
     steering: waitsForRun ? false : steering,
     queue: queueRows,
-    hasQueue: queueState.entries.length > 0 || queueRows.errors.length > 0,
+    hasQueue: queueRows.count > 0 || queueRows.errors.length > 0,
+    elsewhere: !!current.machine,
     canCenterEmpty: !thread || canCenterEmpty,
     send: bot
       ? (text, _primary, mentions) =>

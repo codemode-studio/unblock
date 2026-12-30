@@ -46,8 +46,10 @@ fn the_most_urgent_state_is_the_pill_and_the_rest_open_above_it() {
     rt.resolve_file_dialog_files(Some(vec!["unused".into(); 101]))
         .unwrap();
     rt.frame(0.3);
-    assert!(shows(&rt, "1 more"));
+    assert!(shows(&rt, "1 queued") && shows(&rt, "1 more"));
     assert!(rt.find("queue-paused").is_none(), "the pill shows one state");
+    rt.click("island-toggle");
+    rt.frame(0.3);
     rt.click("queue-cancel-r2");
     rt.frame(0.1);
     let cancel = rx
@@ -60,8 +62,7 @@ fn the_most_urgent_state_is_the_pill_and_the_rest_open_above_it() {
     );
     rt.frame(0.3);
     assert!(shows(&rt, "Queue locked"), "a new error takes the pill");
-    rt.click("island-toggle");
-    rt.frame(0.5);
+    assert!(rt.find("queue-row-r2").is_some(), "the open queue stays open");
 
     let order = [
         "queue-paused",

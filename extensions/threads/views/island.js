@@ -37,7 +37,7 @@ function leading({ lead, symbol, tone }) {
   return lead ? lead() : icon(symbol, tones[tone], 15);
 }
 
-function cap(state, { asks, open, toggle, alerts }) {
+function cap(state, { asks, open, toggle, alerts, queued, wide }) {
   const { key, tone, message, detail, time, dismiss } = state;
   const actions = (state.actions ?? []).filter(Boolean);
   const trailing = actions.length > 0 || !!dismiss;
@@ -46,6 +46,7 @@ function cap(state, { asks, open, toggle, alerts }) {
       key,
       role: asks || tone === "neutral" ? "status" : "alert",
       label: shownText(state),
+      ...(wide ? { w: listW } : {}),
       h: pillH,
       minW: 0,
       pr: trailing ? 5 : 0,
@@ -67,6 +68,7 @@ function cap(state, { asks, open, toggle, alerts }) {
           h: "full",
           minW: 0,
           shrink: true,
+          ...(wide ? { grow: 1 } : {}),
           pl: 14,
           pr: trailing ? 6 : 14,
           gap: 8,
@@ -95,6 +97,16 @@ function cap(state, { asks, open, toggle, alerts }) {
           alerts
             ? label(alerts + " more", "control", { color: "status-warning", shrink: false })
             : null,
+          wide ? box({ grow: 1 }) : null,
+          queued
+            ? label(queued, "control", {
+                key: "island-queued",
+                pl: 4,
+                color: "text-weaker",
+                shrink: false,
+                tabular: true,
+              })
+            : null,
           toggle
             ? row({ w: 12, h: 12, center: true, shrink: false, rotate: open ? 180 : 0 }, [
                 icon("up", "icon-weak", 12),
@@ -119,18 +131,24 @@ function cap(state, { asks, open, toggle, alerts }) {
   );
 }
 
-function card(width, scrolled, actions, asked) {
+const rule = () => box({ w: "full", h: 1, fill: "border-weak", shrink: false });
+
+function card(width, scrolled, actions, asked, queue) {
   const content = col({ w: "full", minH: 0, shrink: true, pad: inset, gap: 12 }, scrolled);
   return col({ key: "island-body", w: width, minH: 0, shrink: true }, [
-    fadeScroll({ fade: 20, fromTop: true }, [
-      asked
-        ? col({ w: "full", minH: 0, shrink: true }, [
-            swap({ id: asked.key, size: asked.step ?? "", fromTop: true }, [content]),
-          ])
-        : content,
-    ]),
+    scrolled.length
+      ? fadeScroll({ fade: 20, fromTop: true }, [
+          asked
+            ? col({ w: "full", minH: 0, shrink: true }, [
+                swap({ id: asked.key, size: asked.step ?? "", fromTop: true }, [content]),
+              ])
+            : content,
+        ])
+      : null,
+    scrolled.length && queue ? rule() : null,
+    queue,
     actions ? box({ w: "full", px: inset, pb: inset, shrink: false }, [actions]) : null,
-    box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
+    rule(),
   ]);
 }
 
@@ -158,23 +176,34 @@ function wayBack(top) {
 
 /**
  * The most urgent of `states`, which come most urgent first, as one pill over the composer. It opens
- * into its own details with the other states above them. A `request` is always on top and opens itself.
+ * into its own details with the other states above them, then the messages in `queue`. A `request` is
+ * always on top, opens itself and only counts them.
  */
-function island({ threadId, states, request, opened, reopens = 0, list, maxW, room }) {
-  const [top, ...rest] = [request, ...states]
+function island({ threadId, states, request, queue, opened, reopens = 0, list, maxW, room }) {
+  const queued = queue?.count ? queue.count + " queued" : null;
+  const [top, ...rest] = [
+    request,
+    ...states,
+    queued && !request && !states.length
+      ? { key: "queue-tray", symbol: "queue", message: queued }
+      : null,
+  ]
     .filter(Boolean)
     .map((state) => ({ tone: "neutral", ...state }));
   const asks = !!request;
+  const lists = !!queued && !asks;
+  if (!queued) opened.delete("queue");
   const group = top && (asks || top.tone !== "neutral" ? top.key : "work");
+  const groups = lists ? ["queue", group] : [group];
+  const toggled = groups.some((each) => opened.has(each));
   const others = rest.filter((state) => !asks || state.tone !== "neutral");
   const long = top && !asks && shownText(top).length > longLine;
   const own = [
     ...(top?.children ?? []),
     long ? label(shownText(top), "control", { color: "text-weak", wrap: true }) : null,
   ].filter(Boolean);
-  const expandable = !!top && (asks || own.length > 0 || others.length > 0);
-  const open =
-    expandable && ([top, ...rest].some((state) => state.open) || opened.has(group) !== asks);
+  const expandable = !!top && (asks || lists || own.length > 0 || others.length > 0);
+  const open = expandable && ([top, ...rest].some((state) => state.open) || toggled !== asks);
   const drawn = top
     ? [
         cap(top, {
@@ -182,10 +211,12 @@ function island({ threadId, states, request, opened, reopens = 0, list, maxW, ro
           open,
           toggle: expandable
             ? () => {
-                if (opened.has(group)) opened.delete(group);
-                else opened.add(group);
+                if (toggled) for (const each of groups) opened.delete(each);
+                else opened.add(groups[0]);
               }
             : undefined,
+          queued: top.key === "queue-tray" ? null : queued,
+          wide: open && lists,
           alerts: others.filter((state) => state.tone !== "neutral").length,
         }),
       ]
@@ -200,6 +231,7 @@ function island({ threadId, states, request, opened, reopens = 0, list, maxW, ro
         ].filter(Boolean),
         asks ? top.footer : null,
         request,
+        lists ? queue.list() : null,
       ),
     );
   return shape(
@@ -211,7 +243,7 @@ function island({ threadId, states, request, opened, reopens = 0, list, maxW, ro
       most: maxW,
       room,
       cap: top?.key,
-      body: open ? top.key + "-" + others.map(({ key }) => key) : undefined,
+      body: open ? (lists ? "queue" : top.key) + "-" + others.map(({ key }) => key) : undefined,
       list: list ?? undefined,
     },
     [box({ radius: corner(), shadow: "floating" }), ...drawn, ...(list ? [wayBack(top)] : [])],

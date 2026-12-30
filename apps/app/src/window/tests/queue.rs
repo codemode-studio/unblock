@@ -40,7 +40,15 @@ fn open_thread(queued: usize) -> (Runtime<Window>, Receiver<Value>, String) {
     deliver(&mut rt, &stream, running_thread(queued));
     rt.frame(0.3);
     let _ = rx.try_iter().collect::<Vec<_>>();
+    if queued > 0 {
+        unfold(&mut rt);
+    }
     (rt, rx, stream)
+}
+
+pub(super) fn unfold(rt: &mut Runtime<Window>) {
+    rt.click("island-toggle");
+    rt.frame(0.5);
 }
 
 fn send_with_primary(rt: &mut Runtime<Window>) {
@@ -63,36 +71,79 @@ fn count(rt: &Runtime<Window>, text: &str) -> usize {
         .count()
 }
 
-fn listed(rt: &Runtime<Window>, runs: &[&str]) -> Vec<bool> {
-    runs.iter()
-        .map(|run| rt.find(&format!("queue-cancel-{run}")).is_some())
-        .collect()
+#[test]
+fn the_working_pill_counts_the_queue_and_opens_to_it_in_order() {
+    let (mut rt, _rx, stream) = open_thread(0);
+    deliver(&mut rt, &stream, running_thread(6));
+    rt.frame(0.5);
+    assert!(shows(&rt, "Working") && shows(&rt, "6 queued"));
+    assert!(rt.find("queue-list").is_none());
+    assert_eq!(
+        count(&rt, "Queued 2"),
+        0,
+        "nothing waits in the conversation"
+    );
+
+    unfold(&mut rt);
+    let rows = [2, 3, 4, 5, 6, 7].map(|n| rect(&rt, &format!("queue-row-r{n}")));
+    assert!(rows.windows(2).all(|pair| pair[0][1] + 34. == pair[1][1]));
+    let (list, line) = (rect(&rt, "queue-list"), rect(&rt, "working-pill"));
+    assert!(list[3] < rows.len() as f32 * 34., "a long queue scrolls");
+    assert!(list[1] + list[3] <= line[1] && line[2] == 440.);
+
+    for n in 2..8 {
+        event(
+            &mut rt,
+            &stream,
+            "run.updated",
+            json!({"id": format!("r{n}"), "ordinal": n, "status": "cancelled", "userMessageId": format!("m{n}")}),
+        );
+    }
+    rt.frame(0.5);
+    assert!(rt.find("island-body").is_none(), "an empty queue folds");
+    assert_eq!(rect(&rt, "island")[3], 36.);
+    event(
+        &mut rt,
+        &stream,
+        "run.updated",
+        json!({"id": "r2", "ordinal": 2, "status": "queued", "queuePosition": 1, "userMessageId": "m2"}),
+    );
+    rt.frame(0.5);
+    assert!(shows(&rt, "1 queued") && rt.find("queue-list").is_none());
 }
 
 #[test]
-fn queued_messages_wait_in_order_at_the_end_of_the_conversation() {
-    let (mut rt, _rx, _) = open_thread(4);
-    let runs = ["r2", "r3", "r4", "r5"];
-    assert_eq!(listed(&rt, &runs), [true, true, false, false]);
-    assert_eq!(
-        element(&rt, "queue-expand").label.as_deref(),
-        Some("Show all 4 queued")
-    );
-    rt.click("queue-expand");
-    rt.frame(0.3);
-    assert_eq!(listed(&rt, &runs), [true; 4]);
+fn an_approval_hides_the_open_queue_and_gives_it_back() {
+    let (mut rt, _rx, stream) = open_thread(2);
+    let approval = |status: &str| {
+        json!({"id":"ap","runId":"r1","type":"approval_request","status":status,
+            "requestId":"req","requestKind":"command","prompt":"Run `git push`?"})
+    };
+    event(&mut rt, &stream, "turn-item.updated", approval("waiting"));
+    rt.frame(0.5);
+    assert!(rt.find("decide-accept").is_some() && shows(&rt, "2 queued"));
+    assert!(rt.find("queue-list").is_none());
+    event(&mut rt, &stream, "turn-item.updated", approval("completed"));
+    rt.frame(0.5);
+    assert!(rt.find("queue-list").is_some());
+}
 
-    let bubbles = ["m2", "m3", "m4", "m5"].map(|id| rect(&rt, &format!("user-bubble-queued-{id}")));
-    assert!(bubbles.windows(2).all(|pair| pair[0][1] < pair[1][1]));
-    let sent = rect(&rt, "user-bubble-u1");
-    for bubble in bubbles {
-        assert!(bubble[1] > sent[1]);
-        assert_eq!(bubble[0] + bubble[2], sent[0] + sent[2]);
+#[test]
+fn a_row_shows_its_actions_wherever_the_pointer_is() {
+    let (mut rt, _rx, _) = open_thread(2);
+    let [x, y, w, h] = rect(&rt, "queue-row-r3");
+    for at in [0.05, 0.3, 0.6] {
+        rt.pointer_move(1., 1.);
+        rt.frame(0.3);
+        assert_eq!(element(&rt, "queue-cancel-r3").opacity, 0.);
+        rt.pointer_move(x + w * at, y + h / 2.);
+        rt.frame(0.3);
+        assert_eq!(
+            ["queue-cancel-r2", "queue-cancel-r3"].map(|key| element(&rt, key).opacity),
+            [0., 1.],
+            "pointer at {at} of the row"
+        );
     }
-    assert!(
-        element(&rt, "user-bubble-queued-m2").fill.a == 0.
-            && element(&rt, "user-bubble-u1").fill.a > 0.
-    );
 }
 
 pub(super) fn alt_arrow(rt: &mut Runtime<Window>, key: &str, arrow: rune::Key) {
@@ -124,27 +175,20 @@ fn moved(rx: &Receiver<Value>) -> Option<Value> {
 }
 
 fn in_order(rt: &Runtime<Window>, ids: [&str; 3]) -> bool {
-    let tops = ids.map(|id| rect(rt, &format!("user-bubble-queued-{id}"))[1]);
+    let tops = ids.map(|id| rect(rt, &format!("queue-row-{id}"))[1]);
     tops.is_sorted()
 }
 
 #[test]
 fn a_queued_message_drops_where_it_is_dragged() {
-    let (mut rt, rx) = live_runtime();
-    let stream = connect(&mut rt, &rx);
-    let mut thread = running_thread(3);
-    thread["projection"]["messages"][1]["text"] = json!("Tall\n\nmessage\n\nof\n\nmany\n\nlines");
-    deliver(&mut rt, &stream, thread);
-    rt.frame(0.3);
-    let _ = rx.try_iter().collect::<Vec<_>>();
-    let top = |rt: &Runtime<Window>, id: &str| rect(rt, &format!("user-bubble-queued-{id}"))[1];
-    let (tall, short, last) = (top(&rt, "m2"), top(&rt, "m3"), top(&rt, "m4"));
-    assert!(short - tall > 1.5 * (last - short));
+    let (mut rt, rx, stream) = open_thread(3);
+    let top = |rt: &Runtime<Window>, id: &str| rect(rt, &format!("queue-row-{id}"))[1];
+    let (first, second, last) = (top(&rt, "r2"), top(&rt, "r3"), top(&rt, "r4"));
 
-    let [x, y] = drag_by(&mut rt, "queue-grip-r4", short - last - 10.);
-    assert!((top(&rt, "m4") - (short - 10.)).abs() < 2.);
-    assert!((top(&rt, "m3") - last).abs() < 20.);
-    assert!((top(&rt, "m2") - tall).abs() < 1.);
+    let [x, y] = drag_by(&mut rt, "queue-grip-r4", second - last - 10.);
+    assert!((top(&rt, "r4") - (second - 10.)).abs() < 2.);
+    assert!((top(&rt, "r3") - last).abs() < 20.);
+    assert!((top(&rt, "r2") - first).abs() < 1.);
     rt.pointer_up(x, y);
     rt.frame(0.5);
     let call = moved(&rx).expect("dropping moves it");
@@ -152,16 +196,16 @@ fn a_queued_message_drops_where_it_is_dragged() {
         call["params"]["input"],
         json!({"threadId": "t", "runId": "r4", "beforeRunId": "r3"})
     );
-    assert!(in_order(&rt, ["m2", "m4", "m3"]));
+    assert!(in_order(&rt, ["r2", "r4", "r3"]));
     receive(
         &mut rt,
         Data::from_json(&json!({"id": call["id"], "error": {"message": "Refused"}})),
     );
     rt.frame(0.5);
-    assert!(in_order(&rt, ["m2", "m3", "m4"]));
+    assert!(in_order(&rt, ["r2", "r3", "r4"]));
 
     let [x, y] = drag_by(&mut rt, "queue-grip-r2", 2000.);
-    assert!(top(&rt, "m2") < last + 20.);
+    assert!(top(&rt, "r2") < last + 20.);
     rt.pointer_up(x, y);
     rt.frame(0.5);
     let call = moved(&rx).expect("dropping moves it");
@@ -169,10 +213,10 @@ fn a_queued_message_drops_where_it_is_dragged() {
         call["params"]["input"],
         json!({"threadId": "t", "runId": "r2", "beforeRunId": null})
     );
-    assert!(in_order(&rt, ["m3", "m4", "m2"]));
+    assert!(in_order(&rt, ["r3", "r4", "r2"]));
     reply(&mut rt, &call, json!({}));
     rt.frame(0.1);
-    assert!(in_order(&rt, ["m3", "m4", "m2"]));
+    assert!(in_order(&rt, ["r3", "r4", "r2"]));
     for (n, position) in [(3, 1), (4, 2), (2, 3)] {
         event(
             &mut rt,
@@ -183,20 +227,7 @@ fn a_queued_message_drops_where_it_is_dragged() {
         );
     }
     rt.frame(0.5);
-    assert!(in_order(&rt, ["m3", "m4", "m2"]));
-}
-
-#[test]
-fn a_message_dropped_last_of_a_folded_queue_stays_ahead_of_the_hidden_ones() {
-    let (mut rt, rx, _) = open_thread(4);
-    let [x, y] = drag_by(&mut rt, "queue-grip-r2", 300.);
-    rt.pointer_up(x, y);
-    rt.frame(0.5);
-    let call = moved(&rx).expect("dropping moves it");
-    assert_eq!(
-        call["params"]["input"],
-        json!({"threadId": "t", "runId": "r2", "beforeRunId": "r4"})
-    );
+    assert!(in_order(&rt, ["r3", "r4", "r2"]));
 }
 
 #[test]
@@ -214,9 +245,7 @@ fn a_drag_ends_when_the_queue_changes_under_it() {
     rt.pointer_up(x, y - 5.);
     rt.frame(0.3);
     assert!(moved(&rx).is_none());
-    assert!(
-        rect(&rt, "user-bubble-queued-m3")[1] < rect(&rt, "user-bubble-queued-m4")[1]
-    );
+    assert!(rect(&rt, "queue-row-r3")[1] < rect(&rt, "queue-row-r4")[1]);
 }
 
 #[test]
@@ -228,7 +257,11 @@ fn a_queued_image_shows_before_its_message_runs() {
         "name": "screen.png", "mimeType": "image/png", "sizeBytes": 12}]);
     deliver(&mut rt, &stream, thread);
     rt.frame(0.3);
-    assert!(rt.find("user-att-file-queued-m2-0").is_some());
+    unfold(&mut rt);
+    let place = rect(&rt, "queue-image-r2-0");
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/project-icons");
+    let shot = format!("{folder}/monodrive.png");
+    assert!(rt.find("queue-image-empty-r2-0").is_some());
     let list = rx
         .try_iter()
         .find(|call| call["params"]["id"] == "threads.media")
@@ -237,11 +270,19 @@ fn a_queued_image_shows_before_its_message_runs() {
         &mut rt,
         &list,
         json!({"hasMore": false, "media": [], "queued": [{"name": "screen.png", "kind": "image",
-            "path": "/files/shot.png", "attachmentId": "shot", "sizeBytes": 12, "modifiedAt": 1}]}),
+            "path": shot, "attachmentId": "shot", "sizeBytes": 12, "modifiedAt": 1}]}),
     );
-    rt.frame(0.3);
-    assert!(rt.find("user-att-img-queued-m2-0").is_some());
-    assert!(rt.find("user-att-file-queued-m2-0").is_none());
+    rt.frame(0.1);
+    let image =
+        crate::images::resolve_image(&format!("{shot}?1"), Some(folder)).expect("an image source");
+    while !image.is_ready() {
+        std::thread::yield_now();
+    }
+    rt.frame(0.1);
+    rt.frame(0.1);
+    assert!(rt.find("queue-image-empty-r2-0").is_none());
+    assert_eq!(rect(&rt, "queue-image-r2-0"), place);
+    assert!(shows(&rt, "Queued 2"));
 }
 
 #[test]
@@ -252,20 +293,23 @@ fn a_message_sent_to_the_queue_holds_its_place_until_it_runs() {
     send_with_primary(&mut rt);
     let send = rx.try_recv().unwrap();
     let id = "sent:1";
+    rt.frame(0.5);
+    assert!(shows(&rt, "1 queued"));
+    unfold(&mut rt);
     let waiting = |rt: &Runtime<Window>| {
-        let bubbles: Vec<_> = rt
+        let rows: Vec<_> = rt
             .elements()
             .into_iter()
             .filter(|e| {
                 !e.exiting
                     && e.key
                         .as_deref()
-                        .is_some_and(|key| key.starts_with("user-bubble-queued-"))
+                        .is_some_and(|key| key.starts_with("queue-row-"))
             })
             .map(|e| e.rect)
             .collect();
-        assert!(bubbles.len() < 2, "{bubbles:?}");
-        bubbles.first().copied()
+        assert!(rows.len() < 2, "{rows:?}");
+        rows.first().copied()
     };
     let at = waiting(&rt);
     assert!(at.is_some());
@@ -325,6 +369,7 @@ fn the_reply_can_arrive_before_the_queued_run() {
         json!({"messageId": id, "delivery": "queued", "runId": "q"}),
     );
     rt.frame(0.1);
+    unfold(&mut rt);
     assert_eq!(count(&rt, "Then write the tests"), 1);
     event(
         &mut rt,
@@ -378,7 +423,7 @@ fn primary_enter_in_an_empty_composer_sends_the_next_message_now() {
 }
 
 #[test]
-fn an_edit_happens_in_the_bubble_and_keeps_its_text_until_it_is_saved() {
+fn an_edit_happens_in_the_row_and_keeps_its_text_until_it_is_saved() {
     let (mut rt, rx, stream) = open_thread(2);
     rt.click("queue-edit-r2");
     rt.frame(0.1);
@@ -424,6 +469,7 @@ fn a_queued_message_with_only_files_shows_them() {
     ]);
     deliver(&mut rt, &stream, thread);
     rt.frame(0.3);
+    unfold(&mut rt);
     assert!(rt.find("queue-cancel-r2").is_some());
     assert!(shows(&rt, "recording.mp4"));
 }
