@@ -24,7 +24,7 @@
     const next = Math.ceil(
       root.scrollHeight > root.clientHeight ? Math.max(root.scrollHeight, box) : box,
     );
-    if (innerWidth !== width) chases = 0;
+    if (innerWidth !== width || next < height) chases = 0;
     else if (next > height && performance.now() - resizedAt < 100) chases++;
     if (next === height && innerWidth === width) return;
     // A page whose height follows its frame would otherwise grow without end.
@@ -116,6 +116,15 @@
       await Promise.race([settled, new Promise((done) => setTimeout(done, 200))]);
     frames(2, () => say({ drawn: true }));
   };
+  addEventListener(
+    "transitionend",
+    ({ propertyName }) => {
+      if (!/height|block-size|rows/.test(propertyName)) return;
+      chases = 0;
+      measure();
+    },
+    true,
+  );
   addEventListener("load", measure);
   addEventListener("resize", measure);
   if (document.readyState === "loading") addEventListener("DOMContentLoaded", start);

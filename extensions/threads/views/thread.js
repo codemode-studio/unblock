@@ -691,12 +691,13 @@ function pageIn(id, spec, links, width) {
   const source = pageSource(spec, links);
   const { title } = spec;
   const height = Math.max(80, Math.min(2000, measuredHeight(spec, width)));
-  if (source === undefined) return box({ key: "page-" + id, w: width, h: height });
+  const place = { key: "page-" + id, w: "full", maxW: width };
+  if (source === undefined) return box({ ...place, h: height });
   if (source === null)
-    return row({ key: "page-" + id, w: width, h: 80, center: true }, [
+    return row({ ...place, h: 80, center: true }, [
       label("Unable to load " + title, "body", { color: "text-weak" }),
     ]);
-  return box({ key: "page-" + id, w: width, hoverGroup: true, hoverTransition: 0.15 }, [
+  return box({ ...place, hoverGroup: true, hoverTransition: 0.15 }, [
     htmlPage({ id, title, ...source, width, height }),
     links?.threadId
       ? box({ pin: { top: 8, right: 8 }, revealOnHover: true, hoverTransition: 0.15 }, [

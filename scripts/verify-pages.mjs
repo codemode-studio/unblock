@@ -27,6 +27,19 @@ document.querySelector("input").addEventListener("input", (event) => show(event.
 show("");
 </script>`;
 
+const RELEASE = `<style>
+.more { height: 0; overflow: hidden; transition: height 0.3s } .open { height: 240px }
+button { width: 100%; height: 40px; font: inherit }
+</style>
+<button onclick="this.nextElementSibling.classList.toggle('open')">What changed</button>
+<div class="more">Sync retries on its own.</div>`;
+
+const FITTED = `<style>
+body { min-height: 100vh; margin: 0 }
+button { width: 100%; height: 40px; transition: background 0.1s } button:hover { background: teal }
+</style>
+<button>Deploy</button>`;
+
 const small = (at) =>
   `<h3 style="margin:0">Machine ${at}</h3><p style="margin:4px 0;color:var(--muted-foreground)">Synced ${at} minutes ago</p><div style="height:120px;border-radius:var(--radius);background:var(--chart-${(at % 6) + 1})"></div>`;
 
@@ -70,9 +83,9 @@ export async function checkPages(tools) {
     });
     return answer.htmlRender;
   };
-  const shown = async () => {
+  const shown = async (key = "html-page-tool-surface") => {
     const { tree } = await call("tree");
-    return tree.elements.filter((e) => !e.exiting && e.key?.startsWith("html-page-tool-surface"));
+    return tree.elements.filter((e) => !e.exiting && e.key?.startsWith(key));
   };
   const until = async (what, holds) => {
     const deadline = Date.now() + 15_000;
@@ -127,6 +140,66 @@ export async function checkPages(tools) {
   await input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
   await gone("full-page");
   passed("Full screen opens from the page, zooms and closes with Escape");
+
+  await show("release", { title: "Release notes", html: RELEASE, height: 80 });
+  const release = async (tall) =>
+    (await shown()).find(
+      (e) => e.key.endsWith("release") && e.opacity !== 0 && Math.abs(e.rect[3] - tall) < 2,
+    );
+  const closed = await until("The second page never drew itself", async () =>
+    (await shown()).find((e) => e.key.endsWith("release") && e.opacity !== 0 && e.rect[3] < 80),
+  );
+  await nap(400);
+  for (const [tall, what] of [
+    [closed.rect[3] + 240, "open"],
+    [closed.rect[3], "close"],
+  ]) {
+    const { rect } = (await shown()).find((e) => e.key.endsWith("release"));
+    const fold = { x: rect[0] + rect[2] / 2, y: rect[1] + 28 };
+    await input({ type: "move", ...fold }, { type: "down", ...fold }, { type: "up", ...fold });
+    await until(`The page never followed its section to its ${what} height`, () => release(tall));
+  }
+  passed("A page follows a section that opens and closes with an animation");
+
+  await tap("right-panel");
+  await wait({ key: "panel-tabs" });
+  await until("The page runs past the thread beside an open side panel", async () => {
+    const { elements } = (await call("tree")).tree;
+    const [left, , width] = elements.find((e) => e.key === "page-content").rect;
+    const { rect } = (await shown()).find((e) => e.key.endsWith("release"));
+    return width < 800 && Math.abs(rect[0] - left - (left + width - rect[0] - rect[2])) < 2;
+  });
+  await nap(300);
+  await capture("pages-beside-panel");
+  await tap("right-panel");
+  await gone("panel-tabs");
+  passed("A page fits the thread beside an open side panel");
+
+  await run("scripted.text", {
+    turn: agent.turn,
+    itemId: "fitted",
+    text: "```html\n" + FITTED + "\n```",
+    completed: true,
+  });
+  const { rect: button } = await until("The code block never offered its preview", async () =>
+    (await call("tree")).tree.elements.find((e) => e.label === "Preview"),
+  );
+  const press = { x: button[0] + button[2] / 2, y: button[1] + button[3] / 2 };
+  await input({ type: "move", ...press }, { type: "down", ...press }, { type: "up", ...press });
+  const fitted = async () =>
+    (await shown("html-page-fence")).find((e) => e.opacity !== 0 && e.rect[3] !== 320);
+  await until("The previewed page never drew itself", fitted);
+  await nap(600);
+  const rest = (await fitted()).rect;
+  const deploy = { x: rest[0] + rest[2] / 2, y: rest[1] + 28 };
+  for (let at = 0; at < 3; at++) {
+    await input({ type: "move", ...deploy });
+    await nap(250);
+    await input({ type: "move", x: deploy.x, y: deploy.y + 60 });
+    await nap(250);
+  }
+  assert.equal((await fitted()).rect[3], rest[3], "The page grew under the pointer");
+  passed("A page as tall as its frame keeps its height while it is used");
 
   for (let at = 1; at <= 12; at++) {
     // Each page is published after the one before it, as an agent does.

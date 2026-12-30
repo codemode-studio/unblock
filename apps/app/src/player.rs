@@ -238,6 +238,11 @@ fn ready((clip, waveform): Decoded) -> Media {
     }
 }
 
+/// Whether it has been heard to its end. PulseAudio goes on draining for up to two seconds after.
+fn heard_out(sound: &AudioClipPlayer) -> bool {
+    sound.frame_position() >= sound.total_frames()
+}
+
 impl Recording {
     fn new(key: String, path: PathBuf, region: Rc<RetainedRegion>, media: Media) -> Self {
         Self {
@@ -303,7 +308,8 @@ impl Recording {
             return plays;
         }
         match &self.media {
-            Media::Audio { player, .. } => player.as_ref().is_some_and(AudioClipPlayer::is_playing),
+            Media::Audio { player, .. } => (player.as_ref())
+                .is_some_and(|player| player.is_playing() && !heard_out(player)),
             Media::Video(video) => video.is_playing(),
             _ => false,
         }
@@ -400,6 +406,9 @@ impl Recording {
         } else if let Media::Video(video) = &self.media {
             video.play();
         } else if let Some(sound) = self.sound() {
+            if heard_out(sound) {
+                sound.stop();
+            }
             sound.play();
         }
     }

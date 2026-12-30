@@ -56,7 +56,7 @@ export async function checkMedia(tools) {
   const moving = "-t 20 -pix_fmt yuv420p -c:v libx264";
   ffmpeg(`testsrc2=size=1280x720:rate=30 -f lavfi -i sine=frequency=330 ${moving}`, at("wide.mp4"));
   ffmpeg(`testsrc2=size=540x960:rate=30 ${moving}`, at("tall.mp4"));
-  ffmpeg("aevalsrc=0.5*sin(660*t)*abs(sin(2*t)):d=12", at("chime.wav"));
+  ffmpeg("aevalsrc=0.5*sin(660*t)*abs(sin(2*t)):d=4", at("chime.wav"));
   Object.entries(shapes).forEach(([name, size], seed) =>
     ffmpeg(`gradients=size=${size}:seed=${seed} -frames:v 1`, at(name + ".png")),
   );
@@ -185,12 +185,24 @@ export async function checkMedia(tools) {
   await until("The recording never played", (elements) =>
     elements.some((e) => e.key === "player-elapsed" && e.text === "0:01"),
   );
+  const ended = await until(
+    "The recording never ended",
+    (elements) => elements.some((e) => e.key === "player-elapsed" && e.text === "0:04") && elements,
+  );
+  const toggle = ended.find((e) => e.key === "player-toggle");
+  assert.equal(toggle.label, "Play", "A recording heard to its end can't be played again");
+  await tap("player-toggle");
+  await until("The recording never played again", (elements) =>
+    elements.some((e) => e.key === "player-elapsed" && e.text === "0:01"),
+  );
   await press("Open Frame times");
   await wait({ key: "file-preview" });
   await nap(600);
   await capture("media-document-open");
   await escape();
   await gone("file-preview");
-  passed("Recordings play in the reply, documents show how they start, and a lost file says so");
+  passed(
+    "Recordings play in the reply and again from their end, documents show how they start, and a lost file says so",
+  );
   return { threadId };
 }

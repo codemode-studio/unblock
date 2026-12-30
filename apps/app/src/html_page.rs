@@ -698,7 +698,9 @@ pub(crate) fn node(colors: Colors) -> HostNode {
         let page = page.borrow();
         Ok(el()
             .key(format!("html-page-frame-{id}"))
-            .size(w, h)
+            .w_full()
+            .max_w(w)
+            .h(h)
             .retained(&page.region, move |window: &Window, cx| {
                 let missing = PAGES.with_borrow_mut(|pages| match pages.entry(id.clone()) {
                     Entry::Occupied(_) => false,
@@ -717,11 +719,11 @@ pub(crate) fn node(colors: Colors) -> HostNode {
                     false => page.note.clone(),
                 };
                 if let Some(note) = note {
-                    return said(w, h, note, palette["text-weak"]);
+                    return said(h, note, palette["text-weak"]);
                 }
                 SCALE.set(cx.env().scale.max(1.));
                 let Some(tab) = page.tab else {
-                    return el().size(w, h);
+                    return el().w_full().h(h);
                 };
                 let host = &window.browser.host;
                 host.set_color_scheme(
@@ -743,7 +745,8 @@ pub(crate) fn node(colors: Colors) -> HostNode {
                 )
                 .label(page.title.clone())
                 .no_focus_ring()
-                .size(w, h)
+                .w_full()
+                .h(h)
                 .opacity(if page.drawn { 1. } else { 0. })
                 .on_wheel(move |window: &mut Window, event: WheelEvent, tx| {
                     wheeled
@@ -771,8 +774,8 @@ pub(crate) fn node(colors: Colors) -> HostNode {
     })
 }
 
-fn said(w: f32, h: f32, note: String, color: Color) -> El {
-    col().size(w, h).center().child(
+fn said(h: f32, note: String, color: Color) -> El {
+    col().w_full().h(h).center().child(
         text(note)
             .font(TextStyle::new(13., 400.).lh(18.))
             .color(color),
