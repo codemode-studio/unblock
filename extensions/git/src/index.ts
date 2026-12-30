@@ -77,10 +77,7 @@ const Folder = TrimmedNonEmptyString.annotate({
 });
 const BranchName = TrimmedNonEmptyString;
 const Files = Schema.Array(Schema.NonEmptyString).check(Schema.isMinLength(1));
-const ShownFiles = Schema.Array(Shown.File).check(Schema.isMinLength(1)).annotate({
-  description:
-    "The changes as git.diff showed them, so nothing else is committed: each file's path from the repository's top folder, the path it was renamed from, and the second id on its patch's index line, left out when there is no such line. When a file has changed since, nothing is committed.",
-});
+const ShownFiles = Schema.Array(Shown.File).check(Schema.isMinLength(1));
 const CommitAndPush = Schema.Struct({
   commit: GitRunStackedActionResult.fields.commit,
   push: GitRunStackedActionResult.fields.push,
@@ -191,7 +188,10 @@ const Commit = Command.make("git.commit", {
     folder: Folder,
     message: TrimmedNonEmptyString,
     files: Schema.optional(Files),
-    shown: Schema.optional(ShownFiles),
+    shown: Schema.optional(ShownFiles).annotate({
+      description:
+        "Refuses to commit anything but these changes, as git.diff showed them. blob is the second id on a patch's index line, if it has one.",
+    }),
   }),
   output: CommitAndPush,
 });
@@ -206,7 +206,7 @@ const Push = Command.make("git.push", {
     folder: Folder,
     message: Schema.optional(TrimmedNonEmptyString),
     files: Schema.optional(Files),
-    shown: Schema.optional(ShownFiles),
+    shown: Schema.optional(ShownFiles).annotate({ description: "As in git.commit." }),
   }),
   output: CommitAndPush,
 });
