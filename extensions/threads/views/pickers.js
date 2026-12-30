@@ -10,7 +10,6 @@ const {
   button,
   col,
   divider,
-  dragHandle,
   feedback,
   icon,
   iconButton,
@@ -32,6 +31,7 @@ const {
   shortcuts,
   textField,
   tooltip,
+  grip,
 } = require("./view");
 
 const access = [
@@ -1238,32 +1238,12 @@ function editPresetRow({
       align: "center",
     },
     [
-      dragHandle(
-        {
-          pitch: editPitch,
-          onMove: disabled ? undefined : (gesture) => onMove(chosen.id, gesture),
-        },
-        [
-          tooltip({ text: "Reorder " + name }, [
-            row(
-              {
-                key: base + "-grip",
-                role: "button",
-                label: "Reorder " + name,
-                focusable: !disabled,
-                disabled,
-                w: 20,
-                h: 28,
-                center: true,
-                shrink: false,
-                radius: radius.lg,
-                hover: disabled ? undefined : "surface-hover",
-              },
-              [icon("grip", "text-weaker", 15)],
-            ),
-          ]),
-        ],
-      ),
+      grip({
+        key: base + "-grip",
+        title: "Reorder " + name,
+        pitch: editPitch,
+        onMove: disabled ? undefined : (gesture) => onMove(chosen.id, gesture),
+      }),
       row({ w: 44, shrink: false }, [label(shortcutLabel(index), "count", { mono: true })]),
       select(
         keys.model,

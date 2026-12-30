@@ -133,6 +133,8 @@ pub(crate) struct Motion {
     opaque: Cell<bool>,
     revision: Cell<u64>,
     media_revision: Cell<u64>,
+    slide_heights: RefCell<HashMap<String, f32>>,
+    dragged: RefCell<Vec<String>>,
 }
 
 const MOTION_FPS: f64 = 60.;
@@ -2767,18 +2769,78 @@ fn discard_draft() -> HostNode {
     .props(|p| matches!(p, "id" | "undo"))
 }
 
-fn drag_handle() -> HostNode {
-    HostNode::new("dragHandle", |args| {
+/// How far a dragged row goes within its list, and how many rows it passes on the way.
+fn row_travel(heights: &[f32], from: usize, distance: f32) -> (f32, f32) {
+    let (above, rest) = heights.split_at(from);
+    let below = &rest[1..];
+    let distance = distance.clamp(-above.iter().sum::<f32>(), below.iter().sum());
+    let passed = |rows: &mut dyn Iterator<Item = &f32>| {
+        let mut far = 0.;
+        rows.take_while(|height| {
+            let passes = distance.abs() > far + *height / 2.;
+            far += *height;
+            passes
+        })
+        .count() as f32
+    };
+    let steps = if distance < 0. {
+        -passed(&mut above.iter().rev())
+    } else {
+        passed(&mut below.iter())
+    };
+    (distance, steps)
+}
+
+/// A row of a list whose `dragHandle` names its `rows`, drawn `y` from its place during a drag.
+fn slide_row(motion: Rc<Motion>) -> HostNode {
+    HostNode::new("slideRow", move |args| {
+        let row = args.children.pop().ok_or("Expected a row")?;
+        let id = args.string("row").ok_or("Missing row")?.to_owned();
+        let y = args.number("y").unwrap_or_default() as f32;
+        let motion = motion.clone();
+        let row = row
+            .offset(0., y)
+            .chain_on_layout_tx(move |_: &mut Window, [_, _, _, height], tx| {
+                motion.slide_heights.borrow_mut().insert(id.clone(), height);
+                tx.live_only();
+            });
+        Ok(if args.flag("held") {
+            row.raise().offset_motion(rune::Spring::NONE)
+        } else {
+            row
+        })
+    })
+    .props(|p| matches!(p, "row" | "y" | "held"))
+}
+
+/// Drags its child along rows of one `pitch`, or along `rows`, each a `slideRow`, from `row`.
+fn drag_handle(motion: Rc<Motion>) -> HostNode {
+    HostNode::new("dragHandle", move |args| {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
             .try_into()
             .map_err(|_| "Expected one child")?;
+        let Some(on_move) = args.press_later("onMove") else {
+            return Ok(child);
+        };
+        if let Some(Data::List(rows)) = args.data("rows") {
+            let rows: Vec<String> = rows
+                .into_iter()
+                .filter_map(|row| match row {
+                    Data::String(row) => Some(row),
+                    _ => None,
+                })
+                .collect();
+            let row = args.string("row").ok_or("Missing row")?;
+            let from = rows
+                .iter()
+                .position(|each| each == row)
+                .ok_or("The row is not one of the rows")?;
+            return Ok(drag_along_rows(child, motion.clone(), rows, from, on_move));
+        }
         let pitch = args
             .number("pitch")
             .filter(|p| p.is_finite() && *p > 0.)
             .ok_or("Missing pitch")? as f32;
-        let Some(on_move) = args.press_later("onMove") else {
-            return Ok(child);
-        };
         let horizontal = args.flag("horizontal");
         let child = if horizontal {
             child.cursor(rune::Cursor::ResizeColumn)
@@ -2786,14 +2848,7 @@ fn drag_handle() -> HostNode {
             child
         };
         let by_key = on_move.clone();
-        let step = |phase: &'static str, steps: f32| {
-            vec![
-                ("phase", Data::String(phase.into())),
-                ("steps", Data::Number(f64::from(steps))),
-            ]
-        };
-        Ok(child
-            .on_drag(move |window: &mut Window, drag: &mut rune::Drag, tx| {
+        let child = child.on_drag(move |window: &mut Window, drag: &mut rune::Drag, tx| {
                 let fields = match drag.phase {
                     rune::Phase::Down => {
                         drag.data = 0.;
@@ -2812,22 +2867,74 @@ fn drag_handle() -> HostNode {
                     }
                 };
                 on_move.run(window, tx, fields);
-            })
-            .on_key(move |window: &mut Window, event, tx| {
-                let steps = match (horizontal, &event.key) {
-                    (false, rune::Key::Up) | (true, rune::Key::Left) if event.mods.alt => -1.,
-                    (false, rune::Key::Down) | (true, rune::Key::Right) if event.mods.alt => 1.,
-                    _ => return false,
-                };
-                for phase in ["move", "drop"] {
-                    let mut fields = step(phase, steps);
-                    fields.push(("keyboard", Data::Bool(true)));
-                    by_key.run(window, tx, fields);
-                }
-                true
-            }))
+            });
+        Ok(step_by_key(child, horizontal, by_key))
     })
-    .props(|p| matches!(p, "pitch" | "horizontal" | "onMove"))
+    .props(|p| matches!(p, "pitch" | "horizontal" | "onMove" | "rows" | "row"))
+}
+
+fn step(phase: &'static str, steps: f32) -> Vec<(&'static str, Data)> {
+    vec![
+        ("phase", Data::String(phase.into())),
+        ("steps", Data::Number(f64::from(steps))),
+    ]
+}
+
+fn step_by_key(child: El, horizontal: bool, on_move: rune_psychoscript::Press) -> El {
+    child.on_key(move |window: &mut Window, event, tx| {
+        let steps = match (horizontal, &event.key) {
+            (false, rune::Key::Up) | (true, rune::Key::Left) if event.mods.alt => -1.,
+            (false, rune::Key::Down) | (true, rune::Key::Right) if event.mods.alt => 1.,
+            _ => return false,
+        };
+        for phase in ["move", "drop"] {
+            let mut fields = step(phase, steps);
+            fields.push(("keyboard", Data::Bool(true)));
+            on_move.run(window, tx, fields);
+        }
+        true
+    })
+}
+
+fn drag_along_rows(
+    child: El,
+    motion: Rc<Motion>,
+    rows: Vec<String>,
+    from: usize,
+    on_move: rune_psychoscript::Press,
+) -> El {
+    let by_key = on_move.clone();
+    let child = child.on_drag(move |window: &mut Window, drag: &mut rune::Drag, tx| {
+        if drag.phase == rune::Phase::Down {
+            drag.data = 0.;
+            motion.dragged.replace(rows.clone());
+            return tx.live_only();
+        }
+        if *motion.dragged.borrow() != rows {
+            motion.dragged.borrow_mut().clear();
+            return tx.live_only();
+        }
+        let fields = match drag.phase {
+            rune::Phase::Up if drag.cancelled() => step("cancel", 0.),
+            rune::Phase::Up => step("drop", drag.data),
+            _ => {
+                let heights: Vec<f32> = {
+                    let known = motion.slide_heights.borrow();
+                    rows.iter()
+                        .map(|row| known.get(row).copied().unwrap_or_default())
+                        .collect()
+                };
+                let (y, steps) = row_travel(&heights, from, drag.dy);
+                drag.data = steps;
+                let mut fields = step("move", steps);
+                fields.push(("y", Data::Number(f64::from(y))));
+                fields.push(("height", Data::Number(f64::from(heights[from]))));
+                fields
+            }
+        };
+        on_move.run(window, tx, fields);
+    });
+    step_by_key(child, false, by_key)
 }
 
 #[derive(Clone, Copy)]
@@ -4842,7 +4949,8 @@ impl View {
             .node(shortcuts(keys.clone()))
             .node(on_leave())
             .node(record_shortcut())
-            .node(drag_handle())
+            .node(drag_handle(animations.clone()))
+            .node(slide_row(animations.clone()))
             .node(wrap_anywhere())
             .node(copy_text())
             .node(discard_draft())

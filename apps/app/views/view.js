@@ -2597,6 +2597,31 @@ function trail(child) {
   return ui.row({ w, center: true, shrink: false }, [child]);
 }
 
+/** The handle that reorders its row. `along` is the `pitch` of the rows, or the `rows` and this `row`. */
+function grip({ key, title, onMove, h = 28, color = "text-weaker", ...along }) {
+  const disabled = !onMove;
+  return ui.dragHandle({ ...along, onMove }, [
+    ui.tooltip({ text: title }, [
+      ui.row(
+        {
+          key,
+          role: "button",
+          label: title,
+          focusable: !disabled,
+          disabled,
+          w: 20,
+          h,
+          center: true,
+          shrink: false,
+          radius: radius.lg,
+          hover: disabled ? undefined : "surface-hover",
+        },
+        [icon("grip", color, 15)],
+      ),
+    ]),
+  ]);
+}
+
 function virtualRows(props, source, before = [], footer) {
   const { rowHeights, ...list } = source;
   const gap = prepareRows(list, props.switching || props.instantHeight);
@@ -2809,6 +2834,8 @@ module.exports = {
   recordShortcut: ui.recordShortcut,
   keymap: shortcuts,
   dragHandle: ui.dragHandle,
+  grip,
+  slideRow: ui.slideRow,
   col: ui.col,
   backdrop: ui.backdrop,
   box: ui.box,

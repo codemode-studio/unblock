@@ -31,7 +31,6 @@ const {
   copyText,
   dialog,
   divider,
-  dragHandle,
   feedback,
   icon,
   iconButton,
@@ -56,6 +55,7 @@ const {
   toolbarActions,
   emptyState,
   control,
+  grip,
 } = require("./view");
 
 const defaultModel = "threads.defaultModel";
@@ -2770,42 +2770,22 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
           exit: "none",
         },
         [
-          dragHandle(
-            {
-              pitch: 36,
-              onMove: offline()
-                ? undefined
-                : (gesture) =>
-                    reorderModel(
-                      p.id,
-                      shown ? "shown" : "hidden",
-                      model.slug,
-                      baseShown,
-                      baseHidden,
-                      gesture,
-                    ),
-            },
-            [
-              tooltip({ text: "Reorder " + model.name }, [
-                row(
-                  {
-                    key: "provider-model-grip-" + model.slug,
-                    role: "button",
-                    label: "Reorder " + model.name,
-                    focusable: !offline(),
-                    disabled: offline(),
-                    w: 20,
-                    h: 28,
-                    center: true,
-                    shrink: false,
-                    radius: radius.lg,
-                    hover: offline() ? undefined : "surface-hover",
-                  },
-                  [icon("grip", "text-weaker", 15)],
-                ),
-              ]),
-            ],
-          ),
+          grip({
+            key: "provider-model-grip-" + model.slug,
+            title: "Reorder " + model.name,
+            pitch: 36,
+            onMove: offline()
+              ? undefined
+              : (gesture) =>
+                  reorderModel(
+                    p.id,
+                    shown ? "shown" : "hidden",
+                    model.slug,
+                    baseShown,
+                    baseHidden,
+                    gesture,
+                  ),
+          }),
           label(model.name, "body", {
             color: ready(p) && shown ? "text-strong" : "text-weaker",
             truncate: true,

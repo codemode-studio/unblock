@@ -95,6 +95,130 @@ fn queued_messages_wait_in_order_at_the_end_of_the_conversation() {
     );
 }
 
+pub(super) fn alt_arrow(rt: &mut Runtime<Window>, key: &str, arrow: rune::Key) {
+    rt.click(key);
+    rt.key(rune::KeyEvent {
+        key: arrow,
+        mods: rune::Mods {
+            alt: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.1);
+}
+
+fn drag_by(rt: &mut Runtime<Window>, key: &str, distance: f32) -> [f32; 2] {
+    let (x, y) = rt.find(key).unwrap();
+    rt.pointer_down(x, y);
+    for step in 1..=10 {
+        rt.pointer_move(x, y + distance * step as f32 / 10.);
+        rt.frame(0.016);
+    }
+    rt.frame(0.5);
+    [x, y + distance]
+}
+
+fn moved(rx: &Receiver<Value>) -> Option<Value> {
+    rx.try_iter()
+        .find(|call| call["params"]["id"] == "threads.moveQueued")
+}
+
+fn in_order(rt: &Runtime<Window>, ids: [&str; 3]) -> bool {
+    let tops = ids.map(|id| rect(rt, &format!("user-bubble-queued-{id}"))[1]);
+    tops.is_sorted()
+}
+
+#[test]
+fn a_queued_message_drops_where_it_is_dragged() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let mut thread = running_thread(3);
+    thread["projection"]["messages"][1]["text"] = json!("Tall\n\nmessage\n\nof\n\nmany\n\nlines");
+    deliver(&mut rt, &stream, thread);
+    rt.frame(0.3);
+    let _ = rx.try_iter().collect::<Vec<_>>();
+    let top = |rt: &Runtime<Window>, id: &str| rect(rt, &format!("user-bubble-queued-{id}"))[1];
+    let (tall, short, last) = (top(&rt, "m2"), top(&rt, "m3"), top(&rt, "m4"));
+    assert!(short - tall > 1.5 * (last - short));
+
+    let [x, y] = drag_by(&mut rt, "queue-grip-r4", short - last - 10.);
+    assert!((top(&rt, "m4") - (short - 10.)).abs() < 2.);
+    assert!((top(&rt, "m3") - last).abs() < 20.);
+    assert!((top(&rt, "m2") - tall).abs() < 1.);
+    rt.pointer_up(x, y);
+    rt.frame(0.5);
+    let call = moved(&rx).expect("dropping moves it");
+    assert_eq!(
+        call["params"]["input"],
+        json!({"threadId": "t", "runId": "r4", "beforeRunId": "r3"})
+    );
+    assert!(in_order(&rt, ["m2", "m4", "m3"]));
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id": call["id"], "error": {"message": "Refused"}})),
+    );
+    rt.frame(0.5);
+    assert!(in_order(&rt, ["m2", "m3", "m4"]));
+
+    let [x, y] = drag_by(&mut rt, "queue-grip-r2", 2000.);
+    assert!(top(&rt, "m2") < last + 20.);
+    rt.pointer_up(x, y);
+    rt.frame(0.5);
+    let call = moved(&rx).expect("dropping moves it");
+    assert_eq!(
+        call["params"]["input"],
+        json!({"threadId": "t", "runId": "r2", "beforeRunId": null})
+    );
+    assert!(in_order(&rt, ["m3", "m4", "m2"]));
+    reply(&mut rt, &call, json!({}));
+    rt.frame(0.1);
+    assert!(in_order(&rt, ["m3", "m4", "m2"]));
+    for (n, position) in [(3, 1), (4, 2), (2, 3)] {
+        event(
+            &mut rt,
+            &stream,
+            "run.updated",
+            json!({"id": format!("r{n}"), "ordinal": n, "status": "queued", "queuePosition": position,
+                "userMessageId": format!("m{n}"), "requestedAt": format!("2026-12-15T10:00:0{n}Z")}),
+        );
+    }
+    rt.frame(0.5);
+    assert!(in_order(&rt, ["m3", "m4", "m2"]));
+}
+
+#[test]
+fn a_message_dropped_last_of_a_folded_queue_stays_ahead_of_the_hidden_ones() {
+    let (mut rt, rx, _) = open_thread(4);
+    let [x, y] = drag_by(&mut rt, "queue-grip-r2", 300.);
+    rt.pointer_up(x, y);
+    rt.frame(0.5);
+    let call = moved(&rx).expect("dropping moves it");
+    assert_eq!(
+        call["params"]["input"],
+        json!({"threadId": "t", "runId": "r2", "beforeRunId": "r4"})
+    );
+}
+
+#[test]
+fn a_drag_ends_when_the_queue_changes_under_it() {
+    let (mut rt, rx, stream) = open_thread(3);
+    let [x, y] = drag_by(&mut rt, "queue-grip-r4", -60.);
+    event(
+        &mut rt,
+        &stream,
+        "run.updated",
+        json!({"id": "r2", "ordinal": 2, "status": "cancelled", "userMessageId": "m2"}),
+    );
+    rt.pointer_move(x, y - 5.);
+    rt.frame(0.3);
+    rt.pointer_up(x, y - 5.);
+    rt.frame(0.3);
+    assert!(moved(&rx).is_none());
+    assert!(
+        rect(&rt, "user-bubble-queued-m3")[1] < rect(&rt, "user-bubble-queued-m4")[1]
+    );
+}
+
 #[test]
 fn a_queued_image_shows_before_its_message_runs() {
     let (mut rt, rx) = live_runtime();

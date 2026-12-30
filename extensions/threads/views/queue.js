@@ -3,6 +3,7 @@ const {
   col,
   dashedOutline,
   fieldAction,
+  grip,
   icon,
   iconButton,
   keycap,
@@ -23,6 +24,8 @@ const edits = new Map();
 const staleNotices = new Map();
 const errors = new Map();
 const expanded = new Set();
+const drags = new Map();
+const moves = new Map();
 
 function firstLine(content) {
   return content.split("\n")[0];
@@ -45,7 +48,26 @@ function findTurnUserMessage(items, run) {
   return null;
 }
 
-function orderedQueuedRuns(runs, messages, items) {
+/** `queued` in the order a drop left it, until the kernel's own order has changed to match. */
+function withMove(threadId, queued) {
+  const move = moves.get(threadId);
+  if (!move) return queued;
+  const from = queued.findIndex(({ id }) => id === move.runId);
+  const others = queued.toSpliced(from, 1);
+  const to =
+    move.beforeRunId === null
+      ? others.length
+      : others.findIndex(({ id }) => id === move.beforeRunId);
+  const order = queued.map(({ id }) => id).join();
+  move.order ??= order;
+  if (from < 0 || to < 0 || from === to || (move.saved && move.order !== order)) {
+    moves.delete(threadId);
+    return queued;
+  }
+  return others.toSpliced(to, 0, queued[from]);
+}
+
+function orderedQueuedRuns(threadId, runs, messages, items) {
   const queued = [];
   for (const run of runs.values()) {
     if (run.status === "queued") queued.push(run);
@@ -56,13 +78,14 @@ function orderedQueuedRuns(runs, messages, items) {
       (left.queuePosition ?? left.ordinal ?? 0) - (right.queuePosition ?? right.ordinal ?? 0) ||
       (left.ordinal ?? 0) - (right.ordinal ?? 0),
   );
+  const waiting = withMove(threadId, queued);
   const byRun = new Map();
-  for (const run of queued) {
+  for (const run of waiting) {
     const message = messages.get(run.userMessageId) ?? findTurnUserMessage(items, run);
     byRun.set(run.id, { run, message, lane: queueLane(message) });
   }
   const lanes = LANES.map((lane) => ({
-    entries: queued.filter((run) => byRun.get(run.id).lane === lane),
+    entries: waiting.filter((run) => byRun.get(run.id).lane === lane),
     index: 0,
   }));
   const ordered = [];
@@ -83,6 +106,7 @@ function orderedQueuedRuns(runs, messages, items) {
 }
 
 function derive({
+  threadId,
   runs,
   messages,
   items,
@@ -92,7 +116,7 @@ function derive({
   departed,
   hasPendingRequest,
 }) {
-  const ordered = orderedQueuedRuns(runs, messages, items);
+  const ordered = orderedQueuedRuns(threadId, runs, messages, items);
   const paused = ordered.some(({ run }) => run.queueHeld === true);
   const settled = selectedThread?.settledOverride === "settled";
   let stopRequested = false;
@@ -116,19 +140,13 @@ function derive({
     !settled &&
     !departed;
   const canStartAny = !running && !settled && !departed;
-  const reorderable = ordered.filter(({ lane }) => lane === "message");
+  const movable = ordered.filter(({ lane }) => lane === "message").length > 1;
   const entries = ordered.map(({ run, message, lane }) => {
     const automatic = lane !== "message";
     const guest = message?.context?.guest !== undefined;
     const text = message?.context?.guest?.text ?? message?.text ?? "";
     const files = message?.attachments?.map(({ name }) => name).join(", ");
     const startsOwnTurn = run.freshContext === true || run.outputSchema !== undefined;
-    const reorderIndex = automatic ? -1 : reorderable.findIndex((entry) => entry.run.id === run.id);
-    const moveUpBeforeRunId = reorderIndex > 0 ? reorderable[reorderIndex - 1].run.id : undefined;
-    const moveDownBeforeRunId =
-      reorderIndex >= 0 && reorderIndex < reorderable.length - 1
-        ? (reorderable[reorderIndex + 2]?.run.id ?? null)
-        : undefined;
     const canSteer = canSteerAny && !automatic && !startsOwnTurn;
     const canStart = canStartAny && !automatic;
     return {
@@ -140,9 +158,7 @@ function derive({
       automatic,
       editable: !automatic && !guest,
       send: canSteer ? "steer" : canStart ? "start" : null,
-      canMove: !automatic && reorderable.length > 1,
-      moveUpBeforeRunId,
-      moveDownBeforeRunId,
+      canMove: !automatic && movable,
     };
   });
   return { entries, paused, settled, departed };
@@ -169,6 +185,11 @@ function reconcile(threadId, entries) {
 }
 
 function recordResult(threadId, id, error, text) {
+  if (id === "threads.moveQueued") {
+    const move = moves.get(threadId);
+    if (error) moves.delete(threadId);
+    else if (move) move.saved = true;
+  }
   const edit = id === "threads.editQueued" ? edits.get(threadId) : null;
   if (error) {
     if (edit) edit.sent = null;
@@ -184,6 +205,39 @@ function clearThread(threadId) {
   staleNotices.delete(threadId);
   errors.delete(threadId);
   expanded.delete(threadId);
+  drags.delete(threadId);
+  moves.delete(threadId);
+}
+
+/** Follows a drag of `runId` through `shown`, the rows on screen, and moves it where it drops. */
+function reorder(threadId, runId, shown, entries, actions, { phase, steps, y, height }) {
+  if (phase === "move") {
+    drags.set(threadId, { runId, shown, steps, y, height });
+    return;
+  }
+  drags.delete(threadId);
+  if (phase === "cancel" || !steps) return;
+  const from = shown.indexOf(runId);
+  const to = Math.min(shown.length - 1, Math.max(0, from + steps));
+  const movable = entries.filter(({ canMove }) => canMove).map((entry) => entry.runId);
+  const others = movable.filter((id) => id !== runId);
+  const dropped = shown.toSpliced(from, 1).toSpliced(to, 0, runId);
+  const next = dropped.slice(to + 1).find((id) => others.includes(id));
+  const previous = dropped.slice(0, to).findLast((id) => others.includes(id));
+  const beforeRunId = next ?? others[others.indexOf(previous) + 1] ?? null;
+  if (beforeRunId === (movable[movable.indexOf(runId) + 1] ?? null)) return;
+  if (actions.move(runId, beforeRunId)) moves.set(threadId, { runId, beforeRunId, saved: false });
+}
+
+/** Where the row at `index` is drawn from its place while another, or itself, is dragged. */
+function slideOf(drag, index) {
+  if (!drag) return { y: 0, held: false };
+  const from = drag.shown.indexOf(drag.runId);
+  if (index === from) return { y: drag.y, held: true };
+  const to = from + drag.steps;
+  if (index > from && index <= to) return { y: -drag.height, held: false };
+  if (index < from && index >= to) return { y: drag.height, held: false };
+  return { y: 0, held: false };
 }
 
 /** The dashed edge of a message that has not been sent. */
@@ -221,7 +275,7 @@ function sendNow(entry, first, onPress) {
   );
 }
 
-function footer(entry, { first, time, enabled, actions, onEdit }) {
+function footer(entry, { first, time, enabled, actions, shown, held, onMove, onEdit }) {
   const control = (key, title, symbol, onPress) =>
     iconButton({
       key: key + "-" + entry.runId,
@@ -232,35 +286,38 @@ function footer(entry, { first, time, enabled, actions, onEdit }) {
       color: "icon-weak",
       onPress: enabled ? onPress : undefined,
     });
-  const move = (before) =>
-    before === undefined ? undefined : () => actions.move(entry.runId, before);
-  return row(
-    {
-      key: "queue-actions-" + entry.runId,
-      w: "full",
-      h: 24,
-      gap: 4,
-      justify: "end",
-      align: "center",
-      shrink: false,
-    },
-    [
-      row({ gap: 4, align: "center", revealOnHover: true, hoverTransition: 0.1 }, [
-        time ? label(time, "meta", { color: "text-weaker", tabular: true, pr: 2 }) : null,
-        entry.canMove
-          ? control("queue-move-up", "Move up", "up", move(entry.moveUpBeforeRunId))
+  return row({ key: "queue-actions-" + entry.runId, w: "full", justify: "end", shrink: false }, [
+    row(
+      { h: 24, gap: 4, align: "center", ...(held ? { fill: "bg-base", radius: radius.lg } : {}) },
+      [
+        time
+          ? label(time, "meta", {
+              color: "text-weaker",
+              tabular: true,
+              pr: 2,
+              revealOnHover: true,
+              hoverTransition: 0.1,
+            })
           : null,
         entry.canMove
-          ? control("queue-move-down", "Move down", "down", move(entry.moveDownBeforeRunId))
+          ? grip({
+              key: "queue-grip-" + entry.runId,
+              title: "Reorder",
+              h: 24,
+              color: "text-weak",
+              rows: shown,
+              row: entry.runId,
+              onMove: enabled ? onMove : undefined,
+            })
           : null,
-      ]),
-      entry.send
-        ? sendNow(entry, first, enabled ? () => actions[entry.send](entry.runId) : undefined)
-        : null,
-      entry.editable ? control("queue-edit", "Edit queued message", "rename", onEdit) : null,
-      control("queue-cancel", "Remove from queue", "close", () => actions.cancel(entry.runId)),
-    ],
-  );
+        entry.send
+          ? sendNow(entry, first, enabled ? () => actions[entry.send](entry.runId) : undefined)
+          : null,
+        entry.editable ? control("queue-edit", "Edit queued message", "rename", onEdit) : null,
+        control("queue-cancel", "Remove from queue", "close", () => actions.cancel(entry.runId)),
+      ],
+    ),
+  ]);
 }
 
 function editor(threadId, entry, edit, enabled, actions) {
@@ -324,7 +381,7 @@ function editor(threadId, entry, edit, enabled, actions) {
   ];
 }
 
-function transcriptRow(threadId, entry, { edit, first, enabled, actions }) {
+function transcriptRow(threadId, entry, { edit, first, enabled, actions, shown, slide, onMove }) {
   const { runId, automatic, message } = entry;
   const editing = edit?.runId === runId;
   return {
@@ -338,14 +395,15 @@ function transcriptRow(threadId, entry, { edit, first, enabled, actions }) {
     },
     queued: {
       automatic,
+      slide: { row: runId, ...slide },
       version: JSON.stringify([
+        slide,
+        shown,
         runId,
         entry.title,
         entry.send,
         entry.editable,
         entry.canMove,
-        entry.moveUpBeforeRunId,
-        entry.moveDownBeforeRunId,
         first,
         enabled,
         editing && [edit.opened, edit.staleChanged],
@@ -357,6 +415,9 @@ function transcriptRow(threadId, entry, { edit, first, enabled, actions }) {
           time,
           enabled,
           actions,
+          shown,
+          held: slide.held,
+          onMove,
           onEdit: () => {
             staleNotices.delete(threadId);
             edits.set(threadId, {
@@ -391,25 +452,34 @@ function render({ threadId, state, sent, running, busy, unavailable, actions }) 
   const error = errors.get(threadId);
   const enabled = !unavailable && !settled;
   const next = entries.find(({ send }) => send);
-  const waiting = entries.map((entry) => ({
-    editing: entry.runId === edit?.runId,
-    row: transcriptRow(threadId, entry, { edit, first: entry === next, enabled, actions }),
-  }));
-  if (sent && !entries.some((entry) => isSent(entry, sent)))
-    waiting.push({
-      editing: false,
-      row: {
-        key: "queued-sent",
-        user: sent,
-        queued: { automatic: false, version: "sent", editor: null, footer: () => null },
-      },
-    });
-  const folds = waiting.length > MOST_ROWS;
+  const pending = !!sent && !entries.some((entry) => isSent(entry, sent));
+  const count = entries.length + (pending ? 1 : 0);
+  const folds = count > MOST_ROWS;
   const open = expanded.has(threadId);
+  const fits = (index) => !folds || open || index < MOST_ROWS - 1;
+  const drawn = entries.filter(({ runId }, index) => fits(index) || runId === edit?.runId);
+  const shown = drawn.map(({ runId }) => runId);
+  if (drags.get(threadId)?.shown.join() !== shown.join()) drags.delete(threadId);
+  const drag = drags.get(threadId);
+  const transcript = drawn.map((entry, index) =>
+    transcriptRow(threadId, entry, {
+      edit,
+      first: entry === next,
+      enabled,
+      actions,
+      shown,
+      slide: slideOf(drag, index),
+      onMove: (gesture) => reorder(threadId, entry.runId, shown, entries, actions, gesture),
+    }),
+  );
+  if (pending && fits(entries.length))
+    transcript.push({
+      key: "queued-sent",
+      user: sent,
+      queued: { automatic: false, version: "sent", editor: null, footer: () => null },
+    });
   const rows = {
-    transcript: waiting
-      .filter(({ editing }, index) => !folds || open || editing || index < MOST_ROWS - 1)
-      .map((each) => each.row),
+    transcript,
     sendNext:
       next && enabled && edit?.runId !== next.runId ? () => actions[next.send](next.runId) : null,
     paused: null,
@@ -419,7 +489,7 @@ function render({ threadId, state, sent, running, busy, unavailable, actions }) 
     rows.transcript.push({
       key: "queue-expand",
       expand: {
-        title: open ? "Show fewer" : "Show all " + waiting.length + " queued",
+        title: open ? "Show fewer" : "Show all " + count + " queued",
         onPress: () => {
           if (open) expanded.delete(threadId);
           else expanded.add(threadId);

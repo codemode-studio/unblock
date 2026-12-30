@@ -2226,7 +2226,7 @@ fn live_queue_visibility_actions_and_paused_stale_safety() {
     assert!(rt.find("queue-cancel-r-auto").is_some());
     assert!(
         rt.find("queue-edit-r-auto").is_none()
-            && rt.find("queue-move-up-r-auto").is_none()
+            && rt.find("queue-grip-r-auto").is_none()
             && rt.find("queue-send-r-auto").is_none(),
         "automatic completion runs must not expose edit/reorder/steer"
     );
@@ -2274,8 +2274,7 @@ fn live_queue_visibility_actions_and_paused_stale_safety() {
     );
     assert!(rt.find("queue-error").is_none());
 
-    rt.click("queue-move-down-r2");
-    rt.frame(0.1);
+    super::queue::alt_arrow(&mut rt, "queue-grip-r2", rune::Key::Down);
     let move_down = rx.try_recv().expect("threads.moveQueued down");
     assert_eq!(
         move_down["params"],

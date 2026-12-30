@@ -2724,6 +2724,7 @@ function content(view, input, drawing) {
   const hasPendingRequest =
     !unavailable && !!requestCard.pending(Array.from(items.values()), decisions, runtimeRequests);
   const queueState = queue.derive({
+    threadId,
     runs,
     messages,
     items,
@@ -2749,8 +2750,9 @@ function content(view, input, drawing) {
         return true;
       },
       move(runId, beforeRunId) {
-        if (!waits(runId) || (beforeRunId !== null && !waits(beforeRunId))) return;
+        if (!waits(runId) || (beforeRunId !== null && !waits(beforeRunId))) return false;
         command("threads.moveQueued", { threadId, runId, beforeRunId });
+        return true;
       },
       cancel(runId) {
         if (waits(runId)) command("threads.cancelQueued", { threadId, runId });

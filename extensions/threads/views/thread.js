@@ -43,6 +43,7 @@ const {
   tile,
   toolbarLayout,
   tooltip,
+  slideRow,
   virtualRows,
   rowWithCalls,
   webSurface,
@@ -2896,7 +2897,9 @@ function drawRow(entry, first, last, threadId, links) {
             px: 14,
             gap: 8,
             fill: waiting
-              ? undefined
+              ? waiting.slide?.held
+                ? "bg-base"
+                : undefined
               : fromBot
                 ? "surface-hover"
                 : isBotChat
@@ -5399,6 +5402,7 @@ module.exports = {
               derived.list,
               !!older,
               state.listVersion,
+              waiting.map(({ key }) => key).join(),
               cwd ?? "",
               hit?.key ?? "",
               actions?.bot?.id ?? "",
@@ -5439,7 +5443,9 @@ module.exports = {
                   detail: transcripts[threadId],
                 },
               );
-              const child = shown?.asked === asked ? drawn : rowWithCalls({}, [drawn]);
+              const asking = shown?.asked === asked ? drawn : rowWithCalls({}, [drawn]);
+              const slide = rows[index].queued?.slide;
+              const child = slide ? slideRow(slide, [asking]) : asking;
               return index === selected && rows[index].fold && opened.has(rows[index].key)
                 ? reveal({ target: "thread-match" }, [child])
                 : child;
