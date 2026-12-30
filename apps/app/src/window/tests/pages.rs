@@ -601,16 +601,17 @@ fn live_bots_lists_inspects_memory_sends_and_manages_bots() {
     assert!(shows(&rt, "Radar"));
     rt.set_viewport((820., 480.), 1.);
     rt.frame(0.3);
-    assert!(
-        rt.find("bot-inspector").is_none(),
-        "narrow window must keep sidebar accessible"
-    );
+    assert!(rt.find("bot-inspector").is_some() && rt.find("sidebar-resize").is_none());
     rt.click("toggle");
     rt.frame(0.3);
-    assert!(rt.find("bot-inspector").is_some());
-    rt.click("toggle");
+    assert!(
+        rt.find("bot-inspector").is_none() && rt.find("sidebar-resize").is_some(),
+        "a narrow window has room for the sidebar or the panel, as with a thread"
+    );
+    rt.click("right-panel");
     rt.set_viewport((1440., 900.), 1.);
     rt.frame(0.3);
+    assert!(rt.find("bot-inspector").is_some() && rt.find("sidebar-resize").is_some());
     let inspector_rect = rect(&rt, "bot-inspector");
     assert!(
         !rt.elements().iter().any(|e| {
@@ -2206,13 +2207,13 @@ fn bot_inspector_resizes_within_its_limits_and_keeps_its_width() {
     let width = |rt: &Runtime<Window>| rect(rt, "bot-inspector")[2];
     let chat = |rt: &Runtime<Window>| rect(rt, "page")[2];
     assert_eq!(width(&rt), 320.);
-    let handle = rect(&rt, "bot-inspector-resize");
+    let handle = rect(&rt, "panel-resize");
     let page = rect(&rt, "page");
     assert_eq!(handle[0], page[0] + page[2]);
     assert_eq!(handle[2], 8.);
     assert_eq!(rect(&rt, "bot-inspector")[0], handle[0] + 8.);
     let drag = |rt: &mut Runtime<Window>, dx: f32| {
-        let [x, y, w, h] = rect(rt, "bot-inspector-resize");
+        let [x, y, w, h] = rect(rt, "panel-resize");
         let (x, y) = (x + w / 2., y + h / 2.);
         rt.pointer_move(x, y);
         rt.frame(0.1);
@@ -2231,10 +2232,13 @@ fn bot_inspector_resizes_within_its_limits_and_keeps_its_width() {
     assert_eq!(width(&rt), 560., "and at its maximum");
 
     rt.set_viewport((1100., 800.), 1.);
-    rt.frame(0.3);
-    assert_eq!(chat(&rt), 400., "a narrower window keeps room for the chat");
+    rt.frame(0.6);
+    assert!(
+        chat(&rt) >= 400. && width(&rt) < 560.,
+        "a narrower window keeps room for the chat"
+    );
     rt.set_viewport((1440., 900.), 1.);
-    rt.frame(0.3);
+    rt.frame(0.6);
     assert_eq!(width(&rt), 560., "the dragged width returns with the room");
 
     rt.click("t");

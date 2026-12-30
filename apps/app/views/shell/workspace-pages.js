@@ -2904,9 +2904,8 @@ function botState(bot) {
   return routines.length ? "scheduled" : "idle";
 }
 
-function botInspector(chrome, sidebar) {
+function botInspector(chrome) {
   const selected = selectedBot();
-  if (!selected) return null;
   return botInspectorView.render({
     bot: selected,
     detail: bots.details.get(selected.id),
@@ -2926,7 +2925,6 @@ function botInspector(chrome, sidebar) {
     connected: ctx.connected,
     automationsEnabled: enabled("automations"),
     chrome,
-    sidebar,
   });
 }
 
@@ -3072,7 +3070,7 @@ function renderPairChat(chrome, pair) {
           h: 52,
           justify: "center",
           inset: chrome.headerInset,
-          pr: 16,
+          pr: chrome.headerEnd,
         },
         [
           row(
@@ -3142,7 +3140,7 @@ function renderBots(chrome) {
           key: "page-header",
           gap: 10,
           inset: chrome.headerInset,
-          pr: 12,
+          pr: chrome.headerEnd,
         },
         [
           selected
@@ -3238,6 +3236,7 @@ function renderBots(chrome) {
           },
         })
       : null,
+    selected && !chrome.panelShown ? botInspectorView.hidden(selected) : null,
     selected
       ? slot({
           name: "thread.content",
@@ -3601,7 +3600,6 @@ module.exports = {
   active,
   dialog,
   session: () => ({
-    ...botInspectorView.session(),
     lastBotStyle,
     page: currentPage,
     bot: currentPage === "bots" ? bots.selectedId : null,
@@ -3609,7 +3607,6 @@ module.exports = {
   }),
   restore(saved) {
     ctx.canStartSpaces = saved?.canStartSpaces === true;
-    botInspectorView.restore(saved);
     lastBotStyle = saved?.lastBotStyle === "soft-matte" ? "soft-matte" : "dither";
     const kept = saved?.inbox;
     if (typeof kept?.source === "string") inbox.source = kept.source;

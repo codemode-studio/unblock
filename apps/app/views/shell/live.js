@@ -1587,6 +1587,7 @@ module.exports = {
     panels.contribute(pages.viewPanels());
     if (!pages.enabled("browser")) panels.closeTabs((tab) => tab.kind === "browser");
     const panel = panels.layout(inline ? null : known, project, chrome, {
+      bot: pages.selectedBot() && { draw: pages.botInspector },
       drawView: pages.drawViewPanel,
       connected,
       terminal: pages.enabled("terminal"),
@@ -1607,8 +1608,7 @@ module.exports = {
           closeSideChat(threadId, closed.side.chat);
       },
     });
-    if (pages.selectedBot() && (!panel.sidebar || chrome.width >= 1040))
-      panel.frame = pages.botInspector(chrome, panel.sidebarSize);
+    const headerEnd = panel.toggleButton && !panel.visible ? panels.toggleInset : 12;
     const target = !projectsList && panel.sidebar && layout === "by-project" ? revealProject : null;
     if (target) revealProject = null;
     snapshot.activePanel = panel.active;
@@ -1739,6 +1739,8 @@ module.exports = {
         ...chrome,
         memo: view.Memo,
         headerInset: panel.headerInset,
+        headerEnd,
+        panelShown: panel.visible,
         pageWidth: chrome.width - panel.sidebarSize - 8,
       },
       select,
@@ -1777,7 +1779,7 @@ module.exports = {
                 {
                   key: "page-header",
                   inset: panel.headerInset,
-                  pr: known && !panel.visible ? panels.toggleInset : 12,
+                  pr: headerEnd,
                   gap: 10,
                 },
                 [

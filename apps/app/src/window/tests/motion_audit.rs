@@ -916,8 +916,8 @@ fn cross_app_elevation_geometry_and_composer_spacing() {
 
         // Bot inspector panel and cards must not clip their own raised shadows
         assert!(
-            !element(&rt, "bot-inspector").clips,
-            "bot-inspector outer shell must not clip its raised shadow"
+            !element(&rt, "panel").clips,
+            "a bot's panel must not clip its raised shadow"
         );
         assert!(
             !element(&rt, "bot-memory").clips,

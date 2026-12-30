@@ -104,6 +104,9 @@ export async function checkBots(tools) {
   await tap("bot-inspector-model");
   await capture("bot-model");
   await key("Escape");
+  await tap("right-panel");
+  await gone("bot-inspector");
+  await capture("bot-panel-closed");
   await tap(long.id);
   await wait({ key: "composer-" + long.id });
   resize(820, 640);
@@ -116,6 +119,10 @@ export async function checkBots(tools) {
   await capture("bot-narrow");
   await run("settings.set", { id: "themes.selected", value: LIGHT });
   await capture("bot-narrow-light");
+  await tap("right-panel");
+  await wait({ key: "bot-inspector" });
+  await capture("bot-panel-narrow");
+  passed("The bot's panel closes for every bot and opens again beside a narrow chat");
   resize(1280, 800);
   await capture("bot-long-light");
 }

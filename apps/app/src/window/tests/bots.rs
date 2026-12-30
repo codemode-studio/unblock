@@ -217,3 +217,91 @@ fn a_first_message_whose_reply_was_lost_is_looked_for_before_it_is_sent_again() 
     let again = next_call(&rx, "bots.send");
     assert_eq!(again["params"]["input"], send["params"]["input"]);
 }
+
+#[test]
+fn a_bots_panel_collapses_and_reopens_as_it_was_after_a_relaunch() {
+    let workspace = crate::persistent::Workspace {
+        home: crate::scratch_path("bot-panel"),
+        space: "test".into(),
+        socket: "unused".into(),
+    };
+    std::fs::create_dir_all(workspace.home.join("spaces/test")).unwrap();
+    let launch = || {
+        let (mut rt, rx) = live_header();
+        rt.update(|s, _| s.restore_session(workspace.session()).unwrap());
+        rt.set_viewport((1440., 900.), 1.);
+        list_bots(&mut rt, BOTS_STREAM, json!([radar(Some("t-radar"))]));
+        rt.frame(0.5);
+        (rt, rx)
+    };
+    let centered = |rt: &Runtime<Window>| {
+        let [page, composer] = ["page", "composer"].map(|key| rect(rt, key));
+        (page[0] + page[2] / 2. - composer[0] - composer[2] / 2.).abs() < 1.
+    };
+    let toggle = |rt: &mut Runtime<Window>| {
+        rt.click("right-panel");
+        rt.frame(0.5);
+    };
+
+    let (mut rt, _rx) = launch();
+    rt.click("bot-radar");
+    rt.frame(0.5);
+    let [x, y, w, h] = rect(&rt, "panel-resize");
+    rt.pointer_down(x + w / 2., y + h / 2.);
+    rt.pointer_move(x + w / 2. - 100., y + h / 2.);
+    rt.pointer_up(x + w / 2. - 100., y + h / 2.);
+    rt.frame(0.5);
+    assert_eq!(rect(&rt, "bot-inspector")[2], 420.);
+    assert!(centered(&rt));
+    let button = rect(&rt, "right-panel");
+    let name = rect(&rt, "bot-inspector-identity");
+    assert!(
+        name[0] + name[2] <= button[0],
+        "the toggle covers the bot's name"
+    );
+
+    toggle(&mut rt);
+    assert!(rt.find("bot-inspector").is_none() && rt.find("panel-resize").is_none());
+    assert_eq!(rect(&rt, "right-panel"), button);
+    let options = rect(&rt, "bot-options");
+    assert!(options[0] + options[2] <= button[0]);
+    assert!(centered(&rt));
+    drop(rt);
+
+    let (mut rt, _rx) = launch();
+    rt.click("bot-radar");
+    rt.frame(0.5);
+    assert!(rt.find("bot-inspector").is_none());
+    toggle(&mut rt);
+    assert_eq!(rect(&rt, "bot-inspector")[2], 420.);
+    drop(rt);
+
+    let (mut rt, _rx) = launch();
+    rt.click("bot-radar");
+    rt.frame(0.5);
+    assert!(rt.find("bot-inspector").is_some());
+    rt.click("t");
+    rt.frame(0.5);
+    assert!(rt.find("bot-inspector").is_none());
+    drop(rt);
+    std::fs::remove_dir_all(&workspace.home).unwrap();
+}
+
+#[test]
+fn a_change_refused_while_the_panel_is_hidden_is_said_on_the_page() {
+    let (mut rt, rx, _) = open(thread("completed"));
+    rt.click("bot-inspector-permissions");
+    rt.frame(0.3);
+    rt.click("bot-perm-full-access");
+    rt.frame(0.1);
+    let update = next_call(&rx, "bots.update");
+    rt.click("right-panel");
+    rt.frame(0.5);
+    refuse(&mut rt, &update, "Only a person gives full access.");
+    assert!(shows(&rt, "Only a person gives full access."));
+    rt.click("right-panel");
+    rt.frame(0.5);
+    assert!(rt.find("bot-permissions-menu").is_none());
+    assert!(rt.find("bot-inspector-error").is_some());
+    assert!(rt.find("bot-hidden-panel-error").is_none());
+}

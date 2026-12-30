@@ -19,7 +19,6 @@ const {
   dialog,
   dialogActions,
   divider,
-  dragHandle,
   feedback,
   icon,
   iconButton,
@@ -35,10 +34,6 @@ const {
 } = require("./view");
 
 const { picker } = require("./avatar-picker");
-
-const WIDTH = { initial: 320, min: 280, max: 560 };
-const MIN_CHAT_WIDTH = 400;
-const GUTTER = 8;
 
 const ACCESS_ORDER = ["approval-required", "auto-accept-edits", "auto", "full-access"];
 
@@ -97,28 +92,21 @@ module.exports = function createBotInspector({
 
   let error = null;
 
-  let preferredWidth = WIDTH.initial;
-  let dragStart;
-
   function syncBot(bot) {
     if (!bot) {
       activeBotId = null;
       return;
     }
     if (bot.id !== activeBotId) {
+      fold();
       activeBotId = bot.id;
-      identityOpen = false;
       identityKey = null;
       instructionsBase = bot.instructions ?? "";
       instructionsDraft = instructionsBase;
       instructionsVersion++;
       instructionsKey = null;
-      permissionsOpen = false;
       permissionsKey = null;
-      modelOpen = false;
       model = null;
-      routineMenuId = null;
-      confirmDeleteRoutine = null;
       error = null;
     } else if (!instructionsKey && (bot.instructions ?? "") !== instructionsBase) {
       const wasClean = instructionsDraft === instructionsBase;
@@ -158,14 +146,33 @@ module.exports = function createBotInspector({
     } else if (item._tag === "Deleted") routines.delete(item.key);
   }
 
-  function clear() {
-    activeBotId = null;
+  /** Closes the menus and dialogs opened from the panel. */
+  function fold() {
     identityOpen = false;
     permissionsOpen = false;
     modelOpen = false;
     routineMenuId = null;
     confirmDeleteRoutine = null;
+  }
+
+  function clear() {
+    fold();
+    activeBotId = null;
     error = null;
+  }
+
+  const problem = (key) =>
+    feedback(key, error, {
+      dismiss: () => {
+        error = null;
+      },
+    });
+
+  /** What the page of `bot` shows in place of a panel that is hidden: a change that failed. */
+  function hidden(bot) {
+    syncBot(bot);
+    fold();
+    return problem("bot-hidden-panel-error");
   }
 
   function handle(key, frame) {
@@ -236,21 +243,8 @@ module.exports = function createBotInspector({
     return false;
   }
 
-  function render({
-    bot,
-    detail,
-    machine,
-    machineIcon,
-    models,
-    connected,
-    chrome,
-    sidebar,
-    state,
-  }) {
+  function render({ bot, detail, machine, machineIcon, models, connected, chrome, state }) {
     syncBot(bot);
-    const room = chrome.width - sidebar - 2 * GUTTER - MIN_CHAT_WIDTH;
-    const clamp = (value) => Math.max(WIDTH.min, Math.min(WIDTH.max, room, value));
-    const width = clamp(preferredWidth);
     const machineLabel = machineDisplay(bot, machine);
     const machineConnected = connected && !!machine?.machine && machine.machine === bot.machine;
     const botRoutines = (bot.routines ?? []).flatMap((id) => routines.get(id) ?? []);
@@ -300,7 +294,7 @@ module.exports = function createBotInspector({
             weight: 600,
             wrap: true,
             textAlign: "center",
-            maxLines: 2,
+            maxLines: 3,
           }),
         ]),
       ],
@@ -754,94 +748,54 @@ module.exports = function createBotInspector({
             )
           : null;
 
-    const resize = dragHandle(
-      {
-        horizontal: true,
-        pitch: 1,
-        onMove({ phase, steps, keyboard }) {
-          dragStart ??= width;
-          preferredWidth = clamp(dragStart - steps * (keyboard ? 16 : 1));
-          if (phase !== "move") dragStart = undefined;
-        },
-      },
-      [
-        box({
-          key: "bot-inspector-resize",
-          label: "Resize bot inspector",
-          focusable: true,
-          w: GUTTER,
-          h: "full",
-          shrink: false,
-        }),
-      ],
-    );
-
-    const inspector = box(
+    return col(
       {
         key: "bot-inspector",
-        w: width,
+        w: "full",
         h: "full",
-        shrink: false,
-        fill: "bg-base",
-        radius: radius.panel,
-        shadow: "raised",
+        px: 18,
+        pt: 20,
+        pb: 18,
+        gap: 18,
+        scrollY: true,
       },
       [
-        col(
-          {
-            w: "full",
-            h: "full",
-            radius: radius.panel,
-            px: 18,
-            pt: 20,
-            pb: 18,
-            gap: 18,
-            scrollY: true,
-          },
-          [
-            identity,
-            feedback("bot-inspector-error", identityOpen || confirmDeleteRoutine ? null : error, {
-              dismiss: () => {
+        row({ w: "full", px: 32, shrink: false }, [identity]),
+        identityOpen || confirmDeleteRoutine ? null : problem("bot-inspector-error"),
+        instructionsSection,
+        routinesSection,
+        computerSection,
+        memorySection,
+        overlay,
+        modelPicker.overlay,
+        modelPicker.options ?? null,
+        confirmDeleteRoutine
+          ? confirmDialog({
+              key: "bot-inspector-routine-delete-dialog",
+              title: "Delete “" + (confirmDeleteRoutine.name || "routine") + "”?",
+              message: error ?? "This also deletes its run history.",
+              cancelKey: "bot-inspector-routine-delete-cancel",
+              confirmKey: "bot-inspector-routine-delete-confirm",
+              confirmTitle: "Delete",
+              confirmSymbol: "delete",
+              disabled: !!routineActionKey,
+              confirmDisabled: !connected,
+              onCancel: () => {
+                confirmDeleteRoutine = null;
                 error = null;
               },
-            }),
-            instructionsSection,
-            routinesSection,
-            computerSection,
-            memorySection,
-            overlay,
-            modelPicker.overlay,
-            modelPicker.options ?? null,
-            confirmDeleteRoutine
-              ? confirmDialog({
-                  key: "bot-inspector-routine-delete-dialog",
-                  title: "Delete “" + (confirmDeleteRoutine.name || "routine") + "”?",
-                  message: error ?? "This also deletes its run history.",
-                  cancelKey: "bot-inspector-routine-delete-cancel",
-                  confirmKey: "bot-inspector-routine-delete-confirm",
-                  confirmTitle: "Delete",
-                  confirmSymbol: "delete",
-                  disabled: !!routineActionKey,
-                  confirmDisabled: !connected,
-                  onCancel: () => {
-                    confirmDeleteRoutine = null;
-                    error = null;
-                  },
-                  onConfirm: () => {
-                    const id = confirmDeleteRoutine.id;
-                    error = null;
-                    routineActionKey = invoke("bots.removeRoutine", {
-                      bot: bot.id,
-                      automationId: id,
-                    });
-                  },
-                })
-              : null,
-          ],
-        ),
+              onConfirm: () => {
+                const id = confirmDeleteRoutine.id;
+                error = null;
+                routineActionKey = invoke("bots.removeRoutine", {
+                  bot: bot.id,
+                  automationId: id,
+                });
+              },
+            })
+          : null,
       ],
     );
-    return row({ h: "full", shrink: false }, [resize, inspector]);
   }
 
   function disconnect() {
@@ -855,11 +809,6 @@ module.exports = function createBotInspector({
   }
 
   return {
-    session: () => ({ botInspectorWidth: Math.round(dragStart ?? preferredWidth) }),
-    restore(saved) {
-      const width = saved?.botInspectorWidth;
-      if (Number.isFinite(width)) preferredWidth = Math.max(WIDTH.min, Math.min(WIDTH.max, width));
-    },
     followRoutines,
     hide,
     routinesOf: (bot) =>
@@ -879,5 +828,6 @@ module.exports = function createBotInspector({
     receive: (frame) => handle(frame?.id, frame),
     disconnect,
     render,
+    hidden,
   };
 };

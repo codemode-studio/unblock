@@ -5,12 +5,14 @@ const toggleRest = edge + inner + (lead - ui.toolbarLayout.size) / 2;
 const toggleInset = 12 + ui.toolbarLayout.size + ui.toolbarLayout.gap;
 const actionsWidth = toggleInset + ui.toolbarLayout.size + ui.toolbarLayout.groupGap;
 const panels = new Map();
-let preferredWidth = 520;
+const threadWidth = { min: 340, max: Infinity, preferred: 520 };
+const botPanel = { visible: true, full: false, tabs: [], active: { kind: "bot" } };
+const botWidth = { min: 280, max: 560, preferred: 320 };
+const savedWidth = ({ dragStart, preferred }) => Math.round(dragStart ?? preferred);
 const sidebarRange = { min: 220, max: 400 };
 let sidebarWidth = 280;
 let sidebarDrag;
 let showSidebar;
-let dragStart;
 let terminalRequest = null;
 
 const surfaces = [
@@ -484,6 +486,7 @@ function layout(
   project,
   chrome,
   {
+    bot,
     preview,
     projects,
     connected,
@@ -501,7 +504,8 @@ function layout(
 ) {
   const live = connected !== undefined;
   const threadId = thread?.threadId;
-  const panel = threadId && state(threadId);
+  const panel = bot ? botPanel : threadId && state(threadId);
+  const sizes = bot ? botWidth : threadWidth;
   for (const tab of panel?.tabs ?? []) {
     if (tab.kind !== "side-chat") continue;
     tab.status = sideChats.find((chat) => chat.threadId === tab.side.chat);
@@ -521,21 +525,21 @@ function layout(
   let sidebarSize = sidebar ? sidebarWidth : 8;
   let available = Math.max(0, chrome.width - sidebarSize - 16);
   let splitMax = available - 400 - 8;
-  if (visible && !full && sidebar && splitMax < 340) {
+  if (visible && !full && sidebar && splitMax < sizes.min) {
     sidebar = false;
     sidebarSize = 8;
     available = Math.max(0, chrome.width - sidebarSize - 16);
     splitMax = available - 400 - 8;
   }
-  const expanded = full || (visible && splitMax < 340);
+  const expanded = full || (visible && splitMax < sizes.min);
   if (expanded) {
     sidebar = false;
     sidebarSize = 8;
   }
-  if (panel) panel.covers = visible && splitMax < 340;
-  const max = Math.max(340, splitMax);
-  const width = Math.max(340, Math.min(max, preferredWidth));
-  const resizing = dragStart !== undefined;
+  if (panel) panel.covers = visible && splitMax < sizes.min;
+  const max = Math.min(sizes.max, Math.max(sizes.min, splitMax));
+  const width = Math.max(sizes.min, Math.min(max, sizes.preferred));
+  const resizing = sizes.dragStart !== undefined;
   const motion = { moveFrame: true, slide: true, resizing };
   const divider =
     visible && !expanded
@@ -544,12 +548,12 @@ function layout(
             horizontal: true,
             pitch: 1,
             onMove({ phase, steps, keyboard }) {
-              dragStart ??= width;
-              preferredWidth = Math.max(
-                340,
-                Math.min(max, dragStart - steps * (keyboard ? 16 : 1)),
+              sizes.dragStart ??= width;
+              sizes.preferred = Math.max(
+                sizes.min,
+                Math.min(max, sizes.dragStart - steps * (keyboard ? 16 : 1)),
               );
-              if (phase !== "move") dragStart = undefined;
+              if (phase !== "move") sizes.dragStart = undefined;
             },
           },
           [
@@ -575,7 +579,7 @@ function layout(
     active?.kind === "code" &&
     (ui.fileKind(active.path ?? "") !== null || /\.md$/i.test(active.path ?? ""));
   const slotInput =
-    active && active.kind !== "picker" && active.kind !== "side-chat"
+    active && !bot && active.kind !== "picker" && active.kind !== "side-chat"
       ? {
           threadId,
           connected,
@@ -634,21 +638,75 @@ function layout(
     });
   const pullRequestLinked = hasPullRequest ?? Boolean(thread?.pullRequest);
   const linkedItemsPresent = hasLinkedItems ?? Boolean(pullRequestLinked || thread?.issues?.length);
-  const entries = visible
-    ? surfaceChoices(panel, thread, {
-        preview,
-        live,
-        terminal,
-        browser,
-        device,
-        hasPullRequest: pullRequestLinked,
-        hasLinkedItems: linkedItemsPresent,
-      })
-    : [];
+  const entries =
+    visible && !bot
+      ? surfaceChoices(panel, thread, {
+          preview,
+          live,
+          terminal,
+          browser,
+          device,
+          hasPullRequest: pullRequestLinked,
+          hasLinkedItems: linkedItemsPresent,
+        })
+      : [];
   const closeTab = (tab) => {
     if (tab.kind === "terminal" && onEndTerminal) return onEndTerminal(threadId, tab);
     close(panel, tab, onCloseTab && ((closed) => onCloseTab(threadId, closed)));
   };
+  const threadBody = () => [
+    row(
+      {
+        key: "panel-header",
+        w: "full",
+        h: 48,
+        shrink: false,
+        align: "center",
+        pl: inset,
+        pr: toggleInset,
+      },
+      [
+        tabs(panel, panelWidth - inset - actionsWidth, entries, closeTab),
+        box({ grow: 1, minW: ui.toolbarLayout.groupGap }),
+        iconButton({
+          key: "panel-expand",
+          title: full ? "Restore panel" : "Expand panel",
+          symbol: full ? "restore" : "expand",
+          onPress: () => {
+            panel.full = !panel.full;
+          },
+        }),
+      ],
+    ),
+    ui.divider(),
+    ui.motion({ key: "panel-body", w: "full", grow: 1, minH: 0 }, [
+      active.kind === "picker"
+        ? picker(threadId, entries, chrome.height, live)
+        : isView(active.kind)
+          ? drawView(active.kind.slice(5), panelWidth, panelHeight, thread)
+          : active.side && holdsThread(active)
+            ? col({ key: "side-chat", w: "full", grow: 1, minH: 0 }, [
+                active.kind === "subagents"
+                  ? col({ key: "subagent-over", w: "full", h: 41, shrink: false }, [surface])
+                  : null,
+                ui.slot({
+                  name: "thread.side",
+                  id: "side-" + threadId + "-" + active.id,
+                  input: {
+                    ...conversation,
+                    threadId,
+                    tab: {
+                      id: active.id,
+                      kind: active.kind,
+                      title: active.title,
+                      side: active.side,
+                    },
+                  },
+                }),
+              ])
+            : surface,
+    ]),
+  ];
   const content = visible
     ? ui.motion(
         {
@@ -665,59 +723,7 @@ function layout(
         },
         [
           col({ w: "full", h: "full", radius: radius.panel, clip: true }, [
-            row(
-              {
-                key: "panel-header",
-                w: "full",
-                h: 48,
-                shrink: false,
-                align: "center",
-                pl: inset,
-                pr: toggleInset,
-              },
-              [
-                tabs(panel, panelWidth - inset - actionsWidth, entries, closeTab),
-                box({ grow: 1, minW: ui.toolbarLayout.groupGap }),
-                iconButton({
-                  key: "panel-expand",
-                  title: full ? "Restore panel" : "Expand panel",
-                  symbol: full ? "restore" : "expand",
-                  onPress: () => {
-                    panel.full = !panel.full;
-                  },
-                }),
-              ],
-            ),
-            ui.divider(),
-            ui.motion({ key: "panel-body", w: "full", grow: 1, minH: 0 }, [
-              active.kind === "picker"
-                ? picker(threadId, entries, chrome.height, live)
-                : isView(active.kind)
-                  ? drawView(active.kind.slice(5), panelWidth, panelHeight, thread)
-                  : active.side && holdsThread(active)
-                    ? col({ key: "side-chat", w: "full", grow: 1, minH: 0 }, [
-                        active.kind === "subagents"
-                          ? col({ key: "subagent-over", w: "full", h: 41, shrink: false }, [
-                              surface,
-                            ])
-                          : null,
-                        ui.slot({
-                          name: "thread.side",
-                          id: "side-" + threadId + "-" + active.id,
-                          input: {
-                            ...conversation,
-                            threadId,
-                            tab: {
-                              id: active.id,
-                              kind: active.kind,
-                              title: active.title,
-                              side: active.side,
-                            },
-                          },
-                        }),
-                      ])
-                    : surface,
-            ]),
+            ...(bot ? [bot.draw(chrome)] : threadBody()),
           ]),
         ],
       )
@@ -736,8 +742,8 @@ function layout(
             {
               commands: [
                 "rightPanel.toggle",
-                ...(terminal ? ["terminal.toggle"] : []),
-                ...(thread.noProject ? [] : ["diff.toggle"]),
+                ...(terminal && !bot ? ["terminal.toggle"] : []),
+                ...(bot || thread.noProject ? [] : ["diff.toggle"]),
               ],
               onPress: ({ command }) =>
                 command === "rightPanel.toggle"
@@ -965,15 +971,21 @@ module.exports = {
     const savedPanels = Object.fromEntries(savedEntries.slice(-24));
     return {
       showSidebar: showSidebar !== false,
-      preferredWidth: Math.round(dragStart ?? preferredWidth),
+      preferredWidth: savedWidth(threadWidth),
+      botInspectorWidth: savedWidth(botWidth),
+      botInspectorOpen: botPanel.visible,
       sidebarWidth: Math.round(sidebarDrag ?? sidebarWidth),
       ...(Object.keys(savedPanels).length ? { panels: savedPanels } : {}),
     };
   },
   restore(saved) {
     showSidebar ??= saved?.showSidebar !== false;
-    if (Number.isFinite(saved?.preferredWidth) && saved.preferredWidth >= 340)
-      preferredWidth = saved.preferredWidth;
+    for (const [sizes, width] of [
+      [threadWidth, saved?.preferredWidth],
+      [botWidth, saved?.botInspectorWidth],
+    ])
+      if (width >= sizes.min && width <= sizes.max) sizes.preferred = width;
+    botPanel.visible = saved?.botInspectorOpen !== false;
     if (
       Number.isFinite(saved?.sidebarWidth) &&
       saved.sidebarWidth >= sidebarRange.min &&
