@@ -1504,8 +1504,11 @@ function resetSettingsSession() {
   settings.pendingRemoteUi = null;
 }
 
+/** Pages about what each space has of its own, so they open on the space in use. */
+const SPACE_PAGES = new Set(["providers", "browser"]);
+
 function defaultPageScope(pageId) {
-  if (pageId === "providers") {
+  if (SPACE_PAGES.has(pageId)) {
     return { space: ctx.space ?? null, machine: null };
   }
   if (pageId === "machines") {
@@ -2294,11 +2297,11 @@ function receive(frame) {
       else settings.error = rpc.reason(frame.error, "Unable to restore the selected space.");
     } else if (
       currentDialog === "settings" &&
-      settings.group === "providers" &&
-      !settings.pageScopes.has("providers") &&
+      SPACE_PAGES.has(settings.group) &&
+      !settings.pageScopes.has(settings.group) &&
       ctx.space
     ) {
-      applyPageScope("providers");
+      applyPageScope(settings.group);
     }
     return true;
   }

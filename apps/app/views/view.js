@@ -869,6 +869,35 @@ function recoveryToasts(
   );
 }
 
+/** The mark of a choice: a box where several can be taken, else a ring. */
+function optionIndicator(multi, selected) {
+  if (multi) {
+    return ui.row({ w: 14, h: 22, align: "center", shrink: false }, [
+      ui.row(
+        {
+          w: 14,
+          h: 14,
+          radius: radius.sm,
+          center: true,
+          fill: selected ? "accent" : undefined,
+          border: selected ? "accent" : "icon-weak",
+          borderWidth: 1.3,
+        },
+        [selected ? icon("check", "text-on-accent", 10) : null],
+      ),
+    ]);
+  }
+  return ui.row({ w: 14, h: 22, align: "center", shrink: false }, [
+    ui.row({
+      w: 14,
+      h: 14,
+      radius: 7,
+      border: selected ? "text-interactive" : "icon-weak",
+      borderWidth: selected ? 4 : 1.3,
+    }),
+  ]);
+}
+
 function divider({ key, vertical = false } = {}) {
   return ui.box({
     ...(key ? { key } : {}),
@@ -2529,6 +2558,7 @@ function rowPace({ first, next, height }) {
 }
 
 module.exports = {
+  optionIndicator,
   rowPace,
   keycap,
   setExtensionIcons,

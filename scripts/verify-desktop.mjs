@@ -8,7 +8,7 @@ import { credentialHelper, privateGitServer } from "../apps/cli/test/private-git
 import { SCRATCH, gitEnvWith } from "./git-isolation.ts";
 import { verification } from "./verification.ts";
 import { checkAutomations, checkGitHubTriggers } from "./verify-automations.mjs";
-import { checkBrowser, withFirefox } from "./verify-browser.mjs";
+import { checkBrowser, forgetBrowsers, withFirefox } from "./verify-browser.mjs";
 import { checkCitations } from "./verify-citations.mjs";
 import { checkPairing } from "./verify-pairing.mjs";
 import { checkSideChats } from "./verify-side-chats.mjs";
@@ -1290,7 +1290,7 @@ const check = async (socket) => {
     const journeys = {
       threads,
       terminal: () => checkTerminal({ ...page, repo }),
-      browser: () => checkBrowser({ ...page, repo, display: display.env }),
+      browser: () => checkBrowser({ ...page, un, home, repo, socket, display: display.env }),
       extensions,
       machines,
       pairing,
@@ -1318,7 +1318,11 @@ const check = async (socket) => {
   const surroundings = chosen.includes("browser")
     ? withFirefox(display.env, join(home, "../person"))
     : display.env;
-  await withApp(["--kernel-socket", socket], out, drive, surroundings);
+  try {
+    await withApp(["--kernel-socket", socket], out, drive, surroundings);
+  } finally {
+    forgetBrowsers(home, socket);
+  }
 };
 
 await verify(check, () => ({ journeys: chosen }));

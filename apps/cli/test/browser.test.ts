@@ -1104,13 +1104,10 @@ describe("browser extension", () => {
             const window = yield* fakeWindow("window-signs", { draws: false });
             const imported = yield* invoke("browser.importSignIns", chosen);
             const work = yield* Queue.take(window.seen);
-            const on = Effect.map(
-              invoke("browser.importSites", { source: "firefox", profile: "ana" }),
-              (listed) => (listed as { sites: ReadonlyArray<{ imported: boolean }> }).sites,
-            );
-            const during = yield* on;
-            yield* invoke("browser.removeSignIns", { sites: chosen.sites });
-            const after = yield* on;
+            yield* invoke("browser.importSignIns", { source: "firefox", profile: "ana" });
+            const everything = yield* Queue.take(window.seen);
+            yield* invoke("browser.clearData", {});
+            const cleared = yield* Queue.take(window.seen);
             const page = { url: "https://app.monodrive.example/inbox" };
             const offered = yield* invoke("browser.signInOffer", page);
             const nearby = yield* invoke("browser.signInOffer", { url: "http://localhost:4567/" });
@@ -1119,6 +1116,7 @@ describe("browser extension", () => {
             const threadId = yield* newThread;
             const agent: Caller = { who: "agent", level: "full-access", thread: threadId };
             const byAgent = yield* why(invokeAs(agent, "browser.importSignIns", chosen));
+            const clearedByAgent = yield* why(invokeAs(agent, "browser.clearData", {}));
             const tab = tabOf(
               yield* invoke("browser.open", { threadId, url: "http://127.0.0.1:4567/app" }),
             );
@@ -1130,23 +1128,28 @@ describe("browser extension", () => {
               nobody,
               imported,
               work,
-              during,
-              after,
+              everything,
+              cleared,
               offered,
               nearby,
               declined,
               byAgent,
+              clearedByAgent,
               tabs,
             };
           }),
         ),
       );
-      expect(outcome.nobody).toContain("Open the Unblock app");
+      expect(outcome.nobody).toContain("Open this space in the Unblock app");
       expect(outcome.imported).toEqual({ imported: 3, skipped: 1 });
       expect(outcome.work).toMatchObject({ type: "signIns", ask: { do: "import", ...chosen } });
       expect(outcome.byAgent).toContain("not available to agents");
-      expect(outcome.during).toMatchObject([{ imported: true }]);
-      expect(outcome.after).toMatchObject([{ imported: false }]);
+      expect(outcome.everything).toMatchObject({
+        ask: { do: "import", source: "firefox", profile: "ana" },
+      });
+      expect(outcome.everything).not.toHaveProperty("ask.sites");
+      expect(outcome.cleared).toMatchObject({ type: "signIns", ask: { do: "clear" } });
+      expect(outcome.clearedByAgent).toContain("not available to agents");
       expect(outcome.offered).toMatchObject({ offer: { site: "monodrive.example" } });
       expect(outcome.nearby).toEqual({ offer: null });
       expect(outcome.declined).toEqual({ offer: null });

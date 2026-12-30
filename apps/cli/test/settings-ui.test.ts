@@ -184,7 +184,7 @@ const LOCAL = [
   "automations.webhookHost",
   "automations.webhookPort",
   "browser.agentProjects",
-  "browser.signIns",
+  "browser.declinedSignIns",
   ...(process.platform === "linux" ? ["device.openh264"] : []),
   "extensions.autoUpdate",
   "git.fetchInterval",

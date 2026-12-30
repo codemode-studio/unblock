@@ -299,7 +299,7 @@ fn read_rss_kb() -> Option<u64> {
 
 pub struct Window {
     session: Option<crate::persistent::Session>,
-    kernel: Option<Kernel>,
+    pub(crate) kernel: Option<Kernel>,
     shell: View,
     rows: Rc<View>,
     hover: Hover,

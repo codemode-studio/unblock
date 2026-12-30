@@ -8,7 +8,7 @@ mod sign_ins;
 mod tunnel;
 
 use crate::{
-    surface_link::{self, Call, lock},
+    surface_link::{self, Call, Source, lock},
     theme::Colors,
     window::Window,
 };
@@ -20,7 +20,7 @@ use page::{Calls, LEAVES, Name, Page, Place, Surface, Waits};
 use rune::{Ime, KeyEvent, Tx, el, time::Instant};
 use rune_psychoscript::{Data, Host, HostNode, NodeArgs, Press, Val};
 use serde_json::{Map, Value, json};
-use sign_ins::{Found, Job};
+use sign_ins::{Found, Job, Task};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -45,6 +45,8 @@ type Fields = Vec<(&'static str, Data)>;
 /// What a view asked, taken up by the next poll.
 enum Asked {
     Machines(Vec<(String, Spec)>),
+    /// The space whose browser Settings shows, when this window has another one open.
+    Space(Value),
     Surface(String, String, Value),
 }
 
@@ -82,6 +84,10 @@ pub(crate) struct Browser {
     focused: bool,
     kept: HashMap<String, Vec<Value>>,
     jobs: Vec<Job>,
+    /// The kernel it serves, when that isn't the window's own.
+    source: Option<Source>,
+    /// The browser of the space Settings shows, which has no pages here.
+    other: Option<Box<Browser>>,
 }
 
 impl Default for Browser {
@@ -104,6 +110,8 @@ impl Default for Browser {
             focused: false,
             kept: HashMap::new(),
             jobs: Vec::new(),
+            source: None,
+            other: None,
         }
     }
 }
@@ -175,7 +183,48 @@ impl Browser {
         self.host.set_share_sign_ins(true);
     }
 
+    /// Also serves the space at `other`, for Settings, or no other one.
+    fn serve(&mut self, other: Option<(Source, PathBuf)>) {
+        let served = self
+            .other
+            .as_ref()
+            .and_then(|browser| browser.source.as_ref());
+        if served == other.as_ref().map(|(source, _)| source) {
+            return;
+        }
+        self.other = other.map(|(source, folder)| {
+            let mut browser = Self::default();
+            browser.keep_in(&folder);
+            browser.source = Some(source);
+            browser.wanted.extend(
+                self.wanted
+                    .iter()
+                    .find(|(name, _)| name.is_empty())
+                    .cloned(),
+            );
+            browser.follow_machines();
+            Box::new(browser)
+        });
+    }
+
+    /// Works on what Settings asked of a space without pages here.
+    fn work_for_settings(&mut self) {
+        let news: Vec<News> = self.news.try_iter().collect();
+        for News { machine, what } in news {
+            match what {
+                What::Work(item) => self.work(&machine, &item),
+                What::SignIns(id, found) => self.found(id, found),
+                What::Answered(..) | What::Lost | What::Refused(_) => {}
+            }
+        }
+        self.host.poll_slice();
+        self.work_on_jobs();
+    }
+
     pub(crate) fn quit(&mut self) {
+        if let Some(mut other) = self.other.take() {
+            other.host.shutdown_sidecar();
+        }
         self.links.clear();
         self.proxies.clear();
         self.host.shutdown_sidecar();
@@ -214,7 +263,8 @@ impl Browser {
         if self.folder.is_none() || self.window.is_empty() {
             return;
         }
-        let (source, draws) = (surface_link::source(), self.installed);
+        let source = self.source.clone().unwrap_or_else(surface_link::source);
+        let draws = self.installed;
         let wanted = &self.wanted;
         self.links.retain(|machine, link| {
             wanted
@@ -387,6 +437,20 @@ impl Browser {
             });
         if let Err(error) = started {
             self.answer_to(machine, id, Err(error.to_string()));
+        }
+    }
+
+    fn found(&mut self, id: i64, found: Found) {
+        match found {
+            Found::Answer(outcome) => self.answer_to("", id, outcome),
+            // Without an engine no page ever stored anything.
+            Found::Task(Task::Clear) if !self.on_disk() => self.answer_to("", id, Ok(json!({}))),
+            Found::Task(task) => {
+                self.jobs.push(Job::new(id, task));
+                if self.host.status() == EngineStatus::Unchecked {
+                    self.start();
+                }
+            }
         }
     }
 
@@ -981,8 +1045,18 @@ pub(crate) fn poll(window: &mut Window, focused: bool, tx: &mut Tx) -> bool {
                 browser.installed = browser.installed || browser.on_disk();
                 browser.follow_machines();
             }
+            Asked::Space(space) => {
+                let part = |name: &str| space[name].as_str();
+                let other = window.kernel.as_ref().and_then(|kernel| {
+                    kernel.other_browser(part("current")?, part("id")?, part("path")?)
+                });
+                browser.serve(other);
+            }
             Asked::Surface(id, action, value) => acts.push((id, action, value)),
         }
+    }
+    if let Some(other) = &mut browser.other {
+        other.work_for_settings();
     }
     // A panel that comes back can show what it drew before, so a surface stays while its page does.
     SURFACES.with_borrow_mut(|surfaces| {
@@ -1014,13 +1088,7 @@ pub(crate) fn poll(window: &mut Window, focused: bool, tx: &mut Tx) -> bool {
                     surface.borrow_mut().refused = link::failure(&frame);
                 }
             }
-            What::SignIns(id, Found::Answer(outcome)) => browser.answer_to("", id, outcome),
-            What::SignIns(id, Found::Task(task)) => {
-                browser.jobs.push(Job::new(id, task));
-                if browser.host.status() == EngineStatus::Unchecked {
-                    browser.start();
-                }
-            }
+            What::SignIns(id, found) => browser.found(id, found),
             What::Lost => {
                 for surface in &shown {
                     let mut surface = surface.borrow_mut();
@@ -1178,7 +1246,8 @@ fn machine(value: &Value) -> Option<(String, Spec)> {
 }
 
 /// Lets a view act on a page by its surface's id, `browser(id, action, value)`, and say which
-/// kernels this window shows pages for, `browser("", "machines", [...])`.
+/// kernels this window shows pages for, `browser("", "machines", [...])`, and the other space
+/// that Settings shows, `browser("", "space", {...})`.
 pub(crate) fn register(host: &mut Host<'_>) {
     let act = host.ctx().new_local_fn("browser", |ctx, args| {
         let text = |index: usize| ctx.as_str(args.get(index)).map(|text| text.to_string());
@@ -1195,6 +1264,7 @@ pub(crate) fn register(host: &mut Host<'_>) {
                     .filter_map(machine)
                     .collect(),
             ),
+            "space" => Asked::Space(value),
             _ => Asked::Surface(id, action, value),
         };
         ASKED.with_borrow_mut(|all| all.push(asked));

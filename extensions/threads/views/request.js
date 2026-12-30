@@ -1,4 +1,15 @@
-const { box, button, col, icon, label, radius, rich, row, submitField } = require("./view");
+const {
+  box,
+  button,
+  col,
+  icon,
+  label,
+  optionIndicator,
+  radius,
+  rich,
+  row,
+  submitField,
+} = require("./view");
 
 function prose(content, props = {}) {
   const parts = content.split("`");
@@ -199,34 +210,6 @@ function approval(item, respond, runtime) {
       }),
     ),
   };
-}
-
-function optionIndicator(multi, selected) {
-  if (multi) {
-    return row({ w: 14, h: 22, align: "center", shrink: false }, [
-      row(
-        {
-          w: 14,
-          h: 14,
-          radius: radius.sm,
-          center: true,
-          fill: selected ? "accent" : undefined,
-          border: selected ? "accent" : "icon-weak",
-          borderWidth: 1.3,
-        },
-        [selected ? icon("check", "text-on-accent", 10) : null],
-      ),
-    ]);
-  }
-  return row({ w: 14, h: 22, align: "center", shrink: false }, [
-    row({
-      w: 14,
-      h: 14,
-      radius: 7,
-      border: selected ? "text-interactive" : "icon-weak",
-      borderWidth: selected ? 4 : 1.3,
-    }),
-  ]);
 }
 
 function stepBar(questions, state) {

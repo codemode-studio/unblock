@@ -1,24 +1,29 @@
+const act = require("@unblock/browser");
 const rpc = require("./rpc");
 const ui = require("./view");
 const { signInIcon } = require("./browser-sign-in");
 const {
   button,
   col,
+  confirmDialog,
+  dialog,
   divider,
   feedback,
   iconButton,
   label,
+  menuLayout,
+  optionIndicator,
   radius,
   row,
   searchField,
-  selection,
   settingRow,
   settingsSwitch,
   virtualRows,
 } = ui;
 
-const HEIGHT = 440;
-const LIST = 188;
+const ROW = 28;
+/** Half a row at the end shows that there are more. */
+const LIST = 7.5 * ROW + 2 * menuLayout.pad;
 const ICONS = 16;
 
 /** One entry for each profile, which goes by its name where the browser has several. */
@@ -40,124 +45,145 @@ function matching(sites, query) {
     .replace(/^[a-z][a-z0-9+.-]*:\/\//, "")
     .split("/")[0];
   // A browser keeps cookies of every site it ever loaded. Only a search shows them all.
-  if (!wanted) return sites.filter((each) => each.signedIn || each.imported);
+  if (!wanted) return sites.filter((each) => each.signedIn);
   return sites.filter(({ site }) => site.includes(wanted) || wanted.endsWith("." + site));
 }
+
+/** A line someone picks, alone or among several. */
+const choice = (key, title, multi, selected, onPress, before) =>
+  row(
+    {
+      key,
+      role: multi ? "checkbox" : "radio",
+      label: title,
+      selected,
+      focusable: true,
+      onPress,
+      w: "full",
+      h: ROW,
+      px: menuLayout.rowPad,
+      gap: 8,
+      align: "center",
+      shrink: false,
+      radius: menuLayout.rowRadius,
+      hover: "surface-hover",
+    },
+    [
+      optionIndicator(multi, selected),
+      before,
+      label(title, "control", { grow: 1, minW: 0, truncate: true, color: "text-strong" }),
+    ],
+  );
 
 function signIns(host) {
   let icons = "";
   let profiles = null;
-  let selected = null;
-  let sites = new Map();
-  let query = "";
-  let revision = 0;
   let error = null;
   let asked = new Map();
-  let fetched = false;
-  const iconless = new Set();
+  let opened = false;
+  let imported = new Set();
+  /** The browser someone is importing from. */
+  let form = null;
+  let clearing = null;
 
   const ask = (command, input, then) => {
     const id = host.invoke("browser." + command, input);
     if (id) asked.set(id, then);
+    return !!id;
   };
 
-  function read(profile) {
-    ask("importSites", profile.from, (result, reason) => {
-      if (result) {
-        sites.set(profile.key, result.sites);
-        fetchIcons(profile);
-      } else {
-        error = reason;
-        sites.set(profile.key, []);
-      }
-      revision++;
-    });
-  }
-
   /** Fills in the icons the other browser doesn't have, a few at a time. */
-  function fetchIcons(profile) {
-    const missing = matching(sites.get(profile.key) ?? [], "")
-      .filter((each) => !each.icon && !iconless.has(each.site))
+  function fetchIcons(draft) {
+    const missing = matching(draft.sites, "")
+      .filter((each) => !each.icon && !draft.iconless.has(each.site))
       .slice(0, ICONS)
       .map((each) => each.site);
     if (!missing.length) return;
-    for (const site of missing) iconless.add(site);
+    for (const site of missing) draft.iconless.add(site);
     ask("siteIcons", { sites: missing }, (result) => {
+      if (draft !== form) return;
       const found = result?.icons ?? {};
-      sites.set(
-        profile.key,
-        sites
-          .get(profile.key)
-          .map((each) => (found[each.site] ? { ...each, icon: found[each.site] } : each)),
+      draft.sites = draft.sites.map((each) =>
+        found[each.site] ? { ...each, icon: found[each.site] } : each,
       );
-      revision++;
-      fetchIcons(profile);
+      draft.revision++;
+      fetchIcons(draft);
     });
   }
 
-  function select(profile) {
-    selected = profile;
-    query = "";
-    revision++;
-    if (!sites.has(profile.key)) read(profile);
+  function choose() {
+    const draft = form;
+    draft.all = false;
+    if (draft.asked) return;
+    draft.asked = ask("importSites", draft.profile.from, (result, reason) => {
+      draft.sites = result?.sites ?? [];
+      draft.error = reason;
+      draft.revision++;
+      if (draft === form) fetchIcons(draft);
+    });
   }
 
   function open() {
-    if (fetched) return;
-    fetched = true;
-    ask("importSources", {}, (result, reason) => {
-      if (!result) {
-        error = reason;
-        return;
-      }
+    if (opened) return;
+    opened = ask("importSources", {}, (result, reason) => {
+      error = reason;
+      if (!result) return;
       icons = result.icons;
       profiles = profilesOf(result.sources);
-      if (profiles.length) select(profiles[0]);
     });
   }
 
   function close() {
-    profiles = selected = error = null;
-    sites = new Map();
+    act("", "space", null);
+    profiles = error = form = clearing = null;
     asked = new Map();
-    query = "";
-    fetched = false;
-    iconless.clear();
+    imported = new Set();
+    opened = false;
   }
 
-  /** Marks the sites at once. A sign-in comes from one browser, so the others let go of it. */
-  function mark(names, profile, imported) {
-    for (const [key, list] of sites) {
-      sites.set(
-        key,
-        list.map((each) =>
-          names.has(each.site) ? { ...each, imported: imported && key === profile.key } : each,
-        ),
-      );
-    }
-    revision++;
-  }
-
-  function change(names, imported) {
-    const profile = selected;
-    const before = sites;
-    sites = new Map(sites);
+  function start(profile, opener) {
     error = null;
-    mark(new Set(names), profile, imported);
-    const undo = (reason) => {
-      error = reason;
-      const were = new Map(before.get(profile.key).map((each) => [each.site, each.imported]));
-      for (const name of names) mark(new Set([name]), profile, were.get(name) ?? false);
+    form = {
+      profile,
+      opener,
+      all: true,
+      asked: false,
+      sites: null,
+      iconless: new Set(),
+      chosen: new Set(),
+      query: "",
+      revision: 0,
+      busy: false,
+      error: null,
     };
-    if (!imported) {
-      ask("removeSignIns", { sites: names }, (result, reason) => {
-        if (!result) undo(reason);
-      });
-      return;
-    }
-    ask("importSignIns", { ...profile.from, sites: names }, (result, reason) => {
-      if (!result) undo(reason);
-      else if (!result.imported) undo(profile.name + " doesn’t share these sign-ins.");
+  }
+
+  function submit() {
+    const draft = form;
+    const { profile } = draft;
+    draft.error = null;
+    const input = draft.all ? profile.from : { ...profile.from, sites: [...draft.chosen] };
+    draft.busy = ask("importSignIns", input, (result, reason) => {
+      draft.busy = false;
+      const failed =
+        reason ?? (result.imported ? null : profile.name + " doesn’t share these sign-ins.");
+      if (!failed) {
+        imported.add(profile.key);
+        if (draft === form) form = null;
+      } else if (draft === form) draft.error = failed;
+      else error = failed;
+    });
+  }
+
+  function clear() {
+    clearing.error = null;
+    const draft = clearing;
+    draft.busy = ask("clearData", {}, (result, reason) => {
+      draft.busy = false;
+      if (result) {
+        imported = new Set();
+        if (draft === clearing) clearing = null;
+      } else draft.error = reason;
     });
   }
 
@@ -166,166 +192,212 @@ function signIns(host) {
     if (!then) return false;
     asked.delete(frame.id);
     const result = unwrap(frame);
-    then(result, result ? null : rpc.reason(frame.error, "Couldn’t read the other browser."));
+    then(result, result ? null : rpc.reason(frame.error, "The browser didn’t answer. Try again."));
     return true;
   }
 
-  function profileRow(profile) {
-    const chosen = profile === selected;
-    const count = sites.get(profile.key)?.filter((each) => each.imported).length;
-    return row(
+  const profileRow = (profile, i, disabled) =>
+    row(
+      { key: "browser-import-row-" + i, w: "full", h: 48, gap: 12, align: "center", shrink: false },
+      [
+        signInIcon(profile.icon, icons, 20),
+        row({ grow: 1, minW: 0, gap: 6, align: "center" }, [
+          label(profile.name, "setting", { shrink: false }),
+          profile.detail ? label(profile.detail, "meta", { minW: 0, truncate: true }) : null,
+        ]),
+        imported.has(profile.key) ? label("Imported", "meta", { shrink: false }) : null,
+        button({
+          key: "browser-import-" + i,
+          title: "Import sign-ins",
+          disabled,
+          onPress: () => start(profile, "browser-import-" + i),
+        }),
+      ],
+    );
+
+  function siteRow({ site, icon }) {
+    const { chosen } = form;
+    const toggle = () => {
+      if (!chosen.delete(site)) chosen.add(site);
+      form.revision++;
+    };
+    const mark = signInIcon(icon?.file, icons, 16, { site, dark: icon?.dark });
+    return choice("browser-site-" + site, site, true, chosen.has(site), toggle, mark);
+  }
+
+  function siteList() {
+    const draft = form;
+    const shown = draft.sites ? matching(draft.sites, draft.query) : [];
+    const none =
+      draft.sites && !draft.error && !shown.length
+        ? draft.query
+          ? "No matching sites"
+          : "Not signed in to any site"
+        : null;
+    return col({ w: "full", gap: 6, shrink: false }, [
+      row({ w: "full", shrink: false }, [
+        searchField({
+          id: "browser-sites-search",
+          name: "Search sites",
+          placeholder: "Search sites",
+          autoFocus: true,
+          onChange: ({ text }) => {
+            draft.query = text;
+            draft.revision++;
+          },
+        }),
+      ]),
+      col(
+        {
+          key: "browser-sites",
+          w: "full",
+          h: LIST,
+          pad: menuLayout.pad,
+          clip: true,
+          fill: "bg-base",
+          radius: radius.panel,
+          shrink: false,
+        },
+        [
+          none
+            ? row({ key: "browser-sites-none", w: "full", h: "full", center: true }, [
+                label(none, "meta"),
+              ])
+            : virtualRows(
+                { instantHeight: true },
+                {
+                  key: "browser-sites-list",
+                  count: shown.length,
+                  estimatedRowHeight: ROW,
+                  version: [draft.profile.key, draft.query, draft.revision],
+                  rowKey: (i) => "browser-site-" + shown[i].site,
+                  renderRow: (i) => siteRow(shown[i]),
+                },
+              ),
+        ],
+      ),
+    ]);
+  }
+
+  function importDialog(state) {
+    const { profile, all, chosen, busy } = form;
+    const count = all ? 0 : chosen.size;
+    const every = () => {
+      form.all = true;
+    };
+    return dialog(
       {
-        key: "browser-profile-" + profile.key,
-        role: "tab",
-        label: [profile.name, profile.detail].filter(Boolean).join(", "),
-        selected: chosen,
-        focusable: true,
-        onPress: () => select(profile),
-        w: "full",
-        h: profile.detail ? 48 : 36,
-        px: 10,
-        gap: 10,
-        align: "center",
-        shrink: false,
-        radius: radius.lg,
-        hover: chosen ? undefined : "surface-hover",
+        key: "browser-import",
+        title: "Import from " + [profile.name, profile.detail].filter(Boolean).join(" · "),
+        leadingHeader: signInIcon(profile.icon, icons, 18),
+        width: 400,
+        maxH: state.height,
+        scrollY: true,
+        focusReturn: form.opener,
+        onDismiss: () => {
+          form = null;
+        },
+        submit: {
+          title: count ? `Import ${count} site${count > 1 ? "s" : ""}` : "Import",
+          disabled: state.disabled || busy || !(all || count),
+          onPress: submit,
+        },
       },
       [
-        selection("browser-profiles", chosen, radius.lg, false),
-        signInIcon(profile.icon, icons, 18),
-        col({ grow: 1, minW: 0, gap: 2 }, [
-          label(profile.name, "control", { truncate: true, color: "text-strong" }),
-          profile.detail ? label(profile.detail, "meta", { truncate: true }) : null,
-        ]),
-        count ? label(String(count), "meta", { shrink: false }) : null,
+        form.error ? feedback("browser-import-error", form.error) : null,
+        col(
+          {
+            role: "radiogroup",
+            label: "Sites",
+            ml: -menuLayout.rowPad,
+            mr: -menuLayout.rowPad,
+            shrink: false,
+          },
+          [
+            choice("browser-import-all", "All sites", false, all, every),
+            choice("browser-import-some", "Only sites I choose", false, !all, choose),
+          ],
+        ),
+        all ? null : siteList(),
       ],
     );
   }
 
-  const siteRow = ({ site, icon, imported }, disabled) =>
-    row({ w: "full", h: 36, px: 10, gap: 10, align: "center", shrink: false }, [
-      signInIcon(icon?.file, icons, 16, { site, dark: icon?.dark }),
-      label(site, "control", { grow: 1, minW: 0, truncate: true, color: "text-strong" }),
-      settingsSwitch({
-        key: "browser-site-" + site,
-        title: site,
-        checked: imported,
-        disabled,
-        onPress: () => change([site], !imported),
-      }),
-    ]);
-
-  function siteList(disabled) {
-    const known = sites.get(selected.key);
-    const shown = known ? matching(known, query) : [];
-    const all = shown.length > 0 && shown.every((each) => each.imported);
-    const none =
-      known && !shown.length ? (query ? "No matching sites" : "Not signed in to any site") : null;
-    return col({ grow: 1, minW: 0, h: "full" }, [
-      row({ w: "full", h: 48, pl: 10, pr: 10, gap: 8, align: "center", shrink: false }, [
-        searchField(
-          {
-            id: "browser-sites-search-" + selected.key,
-            name: "Search sites",
-            placeholder: "Search sites",
-            onChange: ({ text }) => {
-              query = text;
-              revision++;
-            },
-          },
-          null,
-          true,
-        ),
-        button({
-          key: "browser-sites-all",
-          title: all ? "Turn all off" : "Turn all on",
-          compact: true,
-          disabled: disabled || !shown.length,
-          onPress: () =>
-            change(
-              shown.filter((each) => each.imported === all).map((each) => each.site),
-              !all,
-            ),
-        }),
-      ]),
-      divider(),
-      none
-        ? row({ key: "browser-sites-none", w: "full", grow: 1, center: true }, [
-            label(none, "meta"),
-          ])
-        : col({ key: "browser-sites", w: "full", grow: 1, minH: 0, clip: true }, [
-            virtualRows(
-              { instantHeight: true },
-              {
-                key: "browser-sites-list",
-                count: shown.length,
-                estimatedRowHeight: 36,
-                version: [selected.key, query, revision, disabled],
-                rowKey: (i) => "browser-site-row-" + shown[i].site,
-                renderRow: (i) => siteRow(shown[i], disabled),
-              },
-            ),
-          ]),
-    ]);
-  }
+  const clearDialog = (state) =>
+    confirmDialog({
+      key: "browser-clear",
+      title: "Clear cookies and site data?",
+      message:
+        clearing.error ??
+        (state.spaceLayer === "space"
+          ? `This signs you out of every site in ${state.spaceName}. Other spaces keep their sign-ins.`
+          : "This signs you out of every site in Unblock. Your other browsers keep their sign-ins."),
+      confirmTitle: "Clear",
+      focusReturn: "browser-clear-data",
+      disabled: clearing.busy,
+      confirmDisabled: state.disabled,
+      onCancel: () => {
+        clearing = null;
+      },
+      onConfirm: clear,
+    });
 
   return {
     localOnly: true,
     onShow(state) {
-      if (state.connected) open();
+      // Each space has a browser of its own, so all of them together have none to import into.
+      if (!state.connected || state.machineDefaults || opened) return;
+      const space = state.otherSpace
+        ? host.spaceChoices().find(({ id }) => id === state.spaceId)
+        : null;
+      act("", "space", space && { current: state.activeSpace.id, id: space.id, path: space.path });
+      open();
     },
-    pending: () => !profiles && asked.size > 0,
+    pending: (state) => !state.machineDefaults && !profiles && asked.size > 0,
     onScopeChange: close,
     onTargetChange: close,
     onHide: close,
     receive,
     disconnect: close,
-    render: (state) => [
-      error
-        ? col({ key: "browser-sign-ins-problem", w: "full", pb: 8, shrink: false }, [
-            feedback("browser-sign-ins-error", error, {
-              dismiss: () => {
-                error = null;
-              },
-            }),
-          ])
-        : null,
-      profiles?.length === 0
-        ? label("No other browser on this computer", "meta", { key: "browser-sign-ins-none" })
-        : null,
-      selected
-        ? col(
-            {
-              key: "browser-sign-ins",
-              w: "full",
-              h: HEIGHT,
-              mt: 12,
-              shrink: false,
-              shadow: "raised",
-              fill: "bg-base",
-              radius: radius.panel,
-            },
-            [
-              row({ w: "full", h: "full", radius: radius.panel, clip: true }, [
-                col(
-                  {
-                    key: "browser-profiles",
-                    w: LIST,
-                    h: "full",
-                    shrink: false,
-                    pad: 8,
-                    gap: 2,
-                    scrollY: true,
-                  },
-                  profiles.map(profileRow),
-                ),
-                divider({ vertical: true }),
-                siteList(state.disabled),
+    render: (state) =>
+      state.machineDefaults
+        ? []
+        : [
+            col({ key: "browser-imports", w: "full", pt: 12, shrink: false }, [
+              divider(),
+              col({ w: "full", py: 12, shrink: false }, [
+                error
+                  ? feedback("browser-sign-ins-error", error, {
+                      dismiss: () => {
+                        error = null;
+                      },
+                    })
+                  : null,
+                profiles?.length === 0
+                  ? label("No other browser on this computer", "meta", {
+                      key: "browser-sign-ins-none",
+                    })
+                  : null,
+                ...(profiles ?? []).map((profile, i) => profileRow(profile, i, state.disabled)),
               ]),
-            ],
-          )
-        : null,
-    ],
+              divider(),
+              col({ w: "full", pt: 12, shrink: false }, [
+                settingRow({ title: "Cookies and site data" }, [
+                  button({
+                    key: "browser-clear-data",
+                    title: "Clear",
+                    compact: false,
+                    disabled: state.disabled,
+                    onPress: () => {
+                      clearing = { busy: false, error: null };
+                    },
+                  }),
+                ]),
+              ]),
+            ]),
+            form ? importDialog(state) : null,
+            clearing ? clearDialog(state) : null,
+          ],
   };
 }
 

@@ -56,8 +56,8 @@ const Sites = Schema.Array(Schema.String.check(Schema.isMinLength(1), Schema.isM
 const SignInAsk = Schema.Union([
   Schema.Struct({ do: Schema.Literal("sources") }),
   Schema.Struct({ do: Schema.Literal("sites"), ...Source.fields }),
-  Schema.Struct({ do: Schema.Literal("import"), ...Source.fields, sites: Sites }),
-  Schema.Struct({ do: Schema.Literal("remove"), sites: Sites }),
+  Schema.Struct({ do: Schema.Literal("import"), ...Source.fields, sites: Schema.optional(Sites) }),
+  Schema.Struct({ do: Schema.Literal("clear") }),
   Schema.Struct({ do: Schema.Literal("icons"), sites: Sites }),
   Schema.Struct({ do: Schema.Literal("offer"), host: Schema.String }),
 ]);
@@ -81,7 +81,7 @@ export const Work = Schema.Union([
     }),
     ask: Ask,
   }),
-  /** About the sign-ins of another browser on the window's computer. */
+  /** About the sign-ins of another browser on the window's computer, and what the pages stored. */
   Schema.Struct({ type: Schema.Literal("signIns"), id: Schema.Int, ask: SignInAsk }),
   /** The tab closed, or another window shows it now. */
   Schema.Struct({ type: Schema.Literal("release"), ...TabName.fields }),
@@ -130,6 +130,8 @@ export interface Windows {
   readonly has: (window: string) => boolean;
   /** The attached window a person used last, of those that can draw pages or of all. */
   readonly latest: (drawing?: boolean) => string | undefined;
+  /** The same of all windows, waiting `ms` for one: Settings attaches as it opens a space. */
+  readonly arrival: (ms: number) => Promise<string | undefined>;
   readonly used: (window: string) => boolean;
   readonly answer: (
     window: string,
@@ -148,6 +150,7 @@ const SIGN_INS_TIMEOUT_MS = 600_000;
 /** The desktop windows that can show a tab's page, and what the kernel asks of them. */
 export const make = (epoch: string, navTimeoutMs: number = NAV_TIMEOUT_MS): Windows => {
   const windows = new Map<string, Attached>();
+  const awaited = new Set<() => void>();
   let nextAsk = 0;
   let clock = 0;
 
@@ -187,6 +190,11 @@ export const make = (epoch: string, navTimeoutMs: number = NAV_TIMEOUT_MS): Wind
     );
   };
 
+  const latest = (drawing = true) =>
+    [...windows]
+      .filter(([, { draws }]) => draws || !drawing)
+      .toSorted(([, a], [, b]) => b.usedAt - a.usedAt)[0]?.[0];
+
   return {
     epoch,
     attach: (window, draws, held, detached) =>
@@ -202,6 +210,7 @@ export const make = (epoch: string, navTimeoutMs: number = NAV_TIMEOUT_MS): Wind
             usedAt: windows.get(window)?.usedAt ?? 0,
           };
           windows.set(window, attached);
+          for (const arrived of awaited) arrived();
           attached.offer({ type: "attached", epoch, tabs: held() });
           yield* Effect.addFinalizer(() =>
             Effect.suspend(() => {
@@ -222,10 +231,17 @@ export const make = (epoch: string, navTimeoutMs: number = NAV_TIMEOUT_MS): Wind
         }),
       ),
     has: (window) => windows.has(window),
-    latest: (drawing = true) =>
-      [...windows]
-        .filter(([, { draws }]) => draws || !drawing)
-        .toSorted(([, a], [, b]) => b.usedAt - a.usedAt)[0]?.[0],
+    latest,
+    arrival: (ms) =>
+      new Promise((resolve) => {
+        const done = () => {
+          clearTimeout(late);
+          awaited.delete(done);
+          resolve(latest(false));
+        };
+        const late = setTimeout(done, latest(false) === undefined ? ms : 0);
+        awaited.add(done);
+      }),
     used: (window) => {
       const attached = windows.get(window);
       if (attached === undefined) return false;

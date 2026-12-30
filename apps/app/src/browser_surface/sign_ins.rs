@@ -1,14 +1,14 @@
 //! Sign-ins from the other browsers on this computer: which there are, the sites they are signed in
-//! to, and copying a site's cookies into the space's profile or taking them out again.
+//! to, and copying their cookies into the space's profile. Clearing that profile is here too.
 
 use browser_pane::{
     BrowserHost, EngineStatus,
     cookies::{
         CookieRead, ImportFailure, ProfileEvent, SiteList,
         database::SnapshotScratch,
-        format::{chunk_for_wire, cookie_url, prepare_for_import},
+        format::{chunk_for_wire, prepare_for_import},
         site_icons::{site_own_icon, write_browser_icon, write_site_icons},
-        sites::{cookie_site, signs_in, site_filter},
+        sites::{cookie_site, signs_in},
         sources::{list_source_sites, list_sources, read_source_cookies},
     },
     protocol::WireCookie,
@@ -47,8 +47,8 @@ pub(super) enum Task {
         lines: Vec<Vec<WireCookie>>,
         skipped: u32,
     },
-    /// The sites whose cookies go.
-    Remove(Vec<String>),
+    /// Everything the pages stored goes.
+    Clear,
     /// The answer for a page of `site`, unless someone is signed in to it here already.
     Offer { site: String, offer: Value },
 }
@@ -119,10 +119,6 @@ pub(super) fn find(ask: &Value, folder: &Path) -> Found {
     let icons = folder.join("icons");
     let part = |name: &str| ask[name].as_str().unwrap_or_default();
     let (source, profile) = (part("source"), part("profile"));
-    let sites = || -> Vec<String> {
-        let sites = ask["sites"].as_array().into_iter().flatten();
-        sites.filter_map(Value::as_str).map(str::to_owned).collect()
-    };
     match part("do") {
         "sources" => {
             let sources: Vec<_> = list_sources()
@@ -150,11 +146,17 @@ pub(super) fn find(ask: &Value, folder: &Path) -> Found {
                 .collect();
             Found::Answer(Ok(json!({"sites": sites, "icons": icons})))
         }
-        "import" => match read_source_cookies(source, profile, &scratch, Some(&sites())) {
-            Ok(read) => Found::Task(import(read)),
-            Err(failure) => Found::Answer(Err(why(failure))),
-        },
-        "remove" => Found::Task(Task::Remove(sites())),
+        "import" => {
+            let sites: Option<Vec<_>> = ask["sites"].as_array().map(|sites| {
+                let sites = sites.iter().filter_map(Value::as_str);
+                sites.map(str::to_owned).collect()
+            });
+            match read_source_cookies(source, profile, &scratch, sites.as_deref()) {
+                Ok(read) => Found::Task(import(read)),
+                Err(failure) => Found::Answer(Err(why(failure))),
+            }
+        }
+        "clear" => Found::Task(Task::Clear),
         "offer" => offer(part("host"), &scratch, &icons),
         _ => Found::Answer(Err("This version can’t do that.".to_owned())),
     }
@@ -281,7 +283,7 @@ impl Job {
                 .into_iter()
                 .filter_map(|line| host.import_profile_cookies(None, line))
                 .collect(),
-            Task::Remove(_) | Task::Offer { .. } => {
+            Task::Clear | Task::Offer { .. } => {
                 host.request_profile_cookies(None).into_iter().collect()
             }
         };
@@ -312,15 +314,13 @@ impl Job {
                 self.imported += imported;
                 *skipped += failed;
             }
-            (ProfileEvent::CookiesListed { cookies, .. }, Task::Remove(sites)) => {
-                let mut goes = site_filter(sites);
-                for cookie in cookies.into_iter().filter(|cookie| goes(&cookie.host)) {
-                    let url = cookie_url(&cookie.host, &cookie.path, cookie.secure);
-                    waits.extend(host.delete_profile_cookie(url, cookie.name));
-                }
+            (ProfileEvent::CookiesListed { cookies, .. }, Task::Clear) => {
+                waits.extend(host.clear_profile_data(origins(&cookies)));
             }
             (ProfileEvent::ActionDone { ok: false, .. }, _) => {
-                return Some(Err("The browser couldn’t remove the sign-ins.".to_owned()));
+                return Some(Err(
+                    "The browser couldn’t clear everything. Try again.".to_owned()
+                ));
             }
             (ProfileEvent::CookiesListed { cookies, .. }, Task::Offer { site, offer }) => {
                 let here = cookies.iter().any(|cookie| {
@@ -343,11 +343,28 @@ impl Job {
                 Task::Import { skipped, .. } => {
                     json!({"imported": self.imported, "skipped": skipped})
                 }
-                Task::Remove(_) => json!({}),
+                Task::Clear => json!({}),
                 Task::Offer { offer, .. } => offer.take(),
             })
         })
     }
+}
+
+/// The sites with cookies, which the engine checks for anything left after it cleared them.
+fn origins(cookies: &[WireCookie]) -> Vec<String> {
+    let hosts: HashSet<_> = cookies
+        .iter()
+        .map(|cookie| cookie.host.trim_start_matches('.'))
+        .filter(|host| !host.is_empty())
+        .collect();
+    hosts
+        .into_iter()
+        .map(|host| match host.contains(':') && !host.starts_with('[') {
+            true => format!("[{host}]"),
+            false => host.to_owned(),
+        })
+        .flat_map(|host| [format!("https://{host}"), format!("http://{host}")])
+        .collect()
 }
 
 fn id_of(event: &ProfileEvent) -> u64 {

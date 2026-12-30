@@ -49,12 +49,11 @@ const AgentProjects = Setting.make("browser.agentProjects", {
   ui: { page: "browser", scopes: ["user"], hidden: true },
 });
 
-const SignIns = Setting.make("browser.signIns", {
-  title: "Sites signed in to from another browser",
-  description:
-    "By site, the browser its sign-in came from, or null when the person declined it. Change it with browser.importSignIns and browser.removeSignIns.",
-  schema: Schema.Record(Schema.String, Schema.NullOr(Windows.Source)),
-  default: {},
+const DeclinedSignIns = Setting.make("browser.declinedSignIns", {
+  title: "Sites whose sign-in isn’t offered",
+  description: "Add one with browser.declineSignIn.",
+  schema: Schema.Array(Schema.String),
+  default: [],
   ui: { page: "browser", scopes: ["space"], hidden: true },
 });
 
@@ -310,7 +309,7 @@ const ImportSources = Command.make("browser.importSources", {
 const ImportSites = Command.make("browser.importSites", {
   title: "List the sites a browser knows",
   description:
-    "The sites a profile from browser.importSources keeps cookies for, whether it looks signed in to them, and whether this space's browser has that sign-in. Reads no cookie's value.",
+    "The sites a profile from browser.importSources keeps cookies for and whether it looks signed in to them. Reads no cookie's value.",
   access: "read",
   expose: ["cli"],
   input: Windows.Source,
@@ -321,7 +320,6 @@ const ImportSites = Command.make("browser.importSites", {
         site: Schema.String,
         signedIn: Schema.Boolean,
         icon: Schema.optional(Schema.NullOr(SiteIcon)),
-        imported: Schema.Boolean,
       }),
     ),
   }),
@@ -342,10 +340,10 @@ const SiteIcons = Command.make("browser.siteIcons", {
 const ImportSignIns = Command.make("browser.importSignIns", {
   title: "Import sign-ins from another browser",
   description:
-    "Copies the cookies of sites from browser.importSites into this space's browser, which its agents use too. The other browser keeps its own.",
+    "Copies the cookies of sites from browser.importSites, or of every site, into this space's browser, which its agents use too. The other browser keeps its own.",
   access: "write",
   expose: ["cli"],
-  input: Schema.Struct({ ...Windows.Source.fields, sites: Sites }),
+  input: Schema.Struct({ ...Windows.Source.fields, sites: Schema.optional(Sites) }),
   output: Schema.Struct({
     imported: Schema.Int,
     /** Cookies that were expired, unreadable or locked to the other browser. */
@@ -353,13 +351,13 @@ const ImportSignIns = Command.make("browser.importSignIns", {
   }),
 });
 
-const RemoveSignIns = Command.make("browser.removeSignIns", {
-  title: "Remove imported sign-ins",
+const ClearData = Command.make("browser.clearData", {
+  title: "Clear cookies and site data",
   description:
-    "Deletes the cookies of sites from this space's browser. The other browser keeps its own.",
+    "Signs this space's browser out of every site and deletes what sites stored in it. Other spaces and browsers keep theirs.",
   access: "write",
   expose: ["cli"],
-  input: Schema.Struct({ sites: Sites }),
+  input: Schema.Struct({}),
   output: Schema.Struct({}),
 });
 
@@ -478,16 +476,8 @@ const Exists = Schema.Struct({
 });
 
 const FoundOffer = Schema.NullOr(Offer);
-const FoundSites = Schema.Struct({
-  icons: Schema.String,
-  sites: Schema.Array(
-    Schema.Struct({
-      site: Schema.String,
-      signedIn: Schema.Boolean,
-      icon: Schema.optional(Schema.NullOr(SiteIcon)),
-    }),
-  ),
-});
+/** How long a window that just opened a space may take to attach. */
+const ARRIVES_MS = 2_000;
 
 const isAddress = (host: string) => /^[\d.]+$|:/.test(host);
 /** Whether a site is on the internet, and not something running nearby. */
@@ -562,7 +552,7 @@ export default Extension.make({
     });
     yield* Setting.declare(Agents);
     yield* Setting.declare(AgentProjects);
-    yield* Setting.declare(SignIns);
+    yield* Setting.declare(DeclinedSignIns);
     const calls = yield* Calls.Calls;
     const { path: dataDir } = yield* DataDirectory;
     const sessions = yield* Sessions.make;
@@ -803,110 +793,71 @@ export default Extension.make({
       }).pipe(Effect.catch((error) => Effect.fail(fail(error.message)))),
     );
 
-    /** Another browser's sign-ins stay on the computer of the window that has them. */
-    const askAboutSignIns = <A>(
+    /** Asks a window of this space here: sign-ins stay on the computer that has them. */
+    const askWindow = <A>(
       caller: Caller,
       ask: Parameters<Windows.Windows["signIns"]>[1],
       answer: Schema.ConstraintDecoder<A, never>,
     ) =>
       Effect.gen(function* () {
-        yield* onlyPeople(caller, "import sign-ins");
+        yield* onlyPeople(caller, "change the browser's sign-ins");
         if (linkConnection(caller)) {
-          return yield* fail("Import sign-ins on the computer whose browser has them.");
+          return yield* fail("Change a browser’s sign-ins on its own computer.");
         }
-        const window = windows.latest(false);
+        const window = yield* Effect.promise(() => windows.arrival(ARRIVES_MS));
         if (window === undefined) {
-          return yield* fail("Open the Unblock app on this computer to import sign-ins.");
+          return yield* fail("Open this space in the Unblock app on this computer first.");
         }
         return yield* Effect.tryPromise({
           try: async () => Schema.decodeUnknownSync(answer)(await windows.signIns(window, ask)),
           catch: (error) => fail(error instanceof Error ? error.message : String(error)),
         });
       });
-
+    const declinedSites = Setting.get(DeclinedSignIns).pipe(
+      Effect.mapError((error) => fail(error.message)),
+    );
     const changing = yield* Semaphore.make(1);
-    const remember = (change: Readonly<Record<string, typeof Windows.Source.Type | null>>) =>
-      Setting.get(SignIns).pipe(
-        Effect.flatMap((known) => Setting.set(SignIns.id, { ...known, ...change }, "space")),
-        Effect.mapError((error) => fail(error.message)),
-        changing.withPermits(1),
-      );
-    const forget = (sites: ReadonlyArray<string>) =>
-      Setting.get(SignIns).pipe(
-        Effect.flatMap((known) => {
-          const kept = Object.entries(known).filter(([site]) => !sites.includes(site));
-          return Setting.set(SignIns.id, Object.fromEntries(kept), "space");
-        }),
-        Effect.mapError((error) => fail(error.message)),
-        changing.withPermits(1),
-      );
-    const remembered = Setting.get(SignIns).pipe(Effect.mapError((error) => fail(error.message)));
 
     yield* Command.handle(ImportSources, (_, caller) =>
-      askAboutSignIns(caller, { do: "sources" }, ImportSources.output),
+      askWindow(caller, { do: "sources" }, ImportSources.output),
     );
-    yield* Command.handle(ImportSites, ({ source, profile }, caller) =>
-      Effect.gen(function* () {
-        const { icons, sites } = yield* askAboutSignIns(
-          caller,
-          { do: "sites", source, profile },
-          FoundSites,
-        );
-        const known = yield* remembered;
-        return {
-          icons,
-          sites: sites.map((each) => {
-            const from = Object.hasOwn(known, each.site) ? known[each.site] : undefined;
-            return { ...each, imported: from?.source === source && from.profile === profile };
-          }),
-        };
-      }),
+    yield* Command.handle(ImportSites, (from, caller) =>
+      askWindow(caller, { do: "sites", ...from }, ImportSites.output),
     );
     yield* Command.handle(SiteIcons, ({ sites }, caller) =>
       Effect.gen(function* () {
         const reachable = sites.filter(isPublic);
         if (!reachable.length) return { icons: {} };
         const ask = { do: "icons", sites: reachable } as const;
-        return yield* askAboutSignIns(caller, ask, SiteIcons.output);
+        return yield* askWindow(caller, ask, SiteIcons.output);
       }),
     );
-    yield* Command.handle(ImportSignIns, ({ source, profile, sites }, caller) =>
-      Effect.gen(function* () {
-        const done = yield* askAboutSignIns(
-          caller,
-          { do: "import", source, profile, sites },
-          ImportSignIns.output,
-        );
-        if (done.imported > 0) {
-          yield* remember(Object.fromEntries(sites.map((site) => [site, { source, profile }])));
-        }
-        return done;
-      }),
+    yield* Command.handle(ImportSignIns, (asked, caller) =>
+      askWindow(caller, { do: "import", ...asked }, ImportSignIns.output),
     );
-    yield* Command.handle(RemoveSignIns, ({ sites }, caller) =>
-      Effect.gen(function* () {
-        yield* askAboutSignIns(caller, { do: "remove", sites }, RemoveSignIns.output);
-        yield* forget(sites);
-        return {};
-      }),
+    yield* Command.handle(ClearData, (_, caller) =>
+      askWindow(caller, { do: "clear" }, ClearData.output),
     );
     yield* Command.handle(SignInOffer, ({ url }, caller) =>
       Effect.gen(function* () {
         const host = URL.canParse(url) ? new URL(url).hostname : "";
         if (!host.includes(".") || isAddress(host)) return { offer: null };
-        const offer = yield* askAboutSignIns(caller, { do: "offer", host }, FoundOffer);
-        if (offer === null) return { offer };
-        const known = yield* remembered;
-        const declined = Object.hasOwn(known, offer.site) && known[offer.site] === null;
+        const offer = yield* askWindow(caller, { do: "offer", host }, FoundOffer);
+        const declined = offer !== null && (yield* declinedSites).includes(offer.site);
         return { offer: declined ? null : offer };
       }),
     );
     yield* Command.handle(DeclineSignIn, ({ site }, caller) =>
       Effect.gen(function* () {
         yield* onlyPeople(caller, "decline a sign-in");
-        yield* remember({ [site]: null });
+        const declined = yield* declinedSites;
+        if (declined.includes(site)) return {};
+        yield* Setting.set(DeclinedSignIns.id, [...declined, site], "space");
         return {};
-      }),
+      }).pipe(
+        Effect.catch((error) => Effect.fail(fail(error.message))),
+        changing.withPermits(1),
+      ),
     );
 
     yield* Command.handle(Hold, ({ threadId, tabId, window, take }, caller) =>

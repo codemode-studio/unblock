@@ -144,13 +144,31 @@ impl Kernel {
     /// Where this window's browser keeps what its pages store, apart from other spaces'.
     pub(crate) fn browser_folder(&self) -> Option<PathBuf> {
         match &self.target {
-            Target::Ready(workspace) => {
-                let space = workspace.home.join("spaces").join(&workspace.space);
-                Some(space.join("browser"))
-            }
+            Target::Ready(workspace) => Some(browser_folder_of(&workspace.home, &workspace.space)),
             Target::Socket(path) => Some(path.with_extension("browser")),
             Target::Local(_) => None,
         }
+    }
+
+    /// Where another space's kernel listens, and the folder a window of it keeps its browser in.
+    pub(crate) fn other_browser(
+        &self,
+        current: &str,
+        id: &str,
+        path: &str,
+    ) -> Option<(crate::surface_link::Source, PathBuf)> {
+        let SwitchTarget { home, attach } = self.resolve_switch(current, id, path)?;
+        let (socket, home, folder) = match attach {
+            Attach::Start { home, id, socket } => {
+                let folder = browser_folder_of(&home, &id);
+                (socket, home, folder)
+            }
+            Attach::Running(socket) => {
+                let folder = socket.with_extension("browser");
+                (socket, home, folder)
+            }
+        };
+        Some((crate::surface_link::Source { socket, home }, folder))
     }
 
     pub(crate) fn direct_socket(&self) -> Option<&std::path::Path> {
@@ -772,6 +790,10 @@ fn rejection(reply: &Value) -> Option<String> {
         return Some("Use the local kernel socket for this user.".into());
     }
     None
+}
+
+fn browser_folder_of(home: &std::path::Path, space: &str) -> PathBuf {
+    home.join("spaces").join(space).join("browser")
 }
 
 pub(crate) fn socket_name(home: &std::path::Path, space: &str) -> String {
@@ -1580,6 +1602,12 @@ mod tests {
             .resolve_switch("default", "lab", &scoped.path("lab"))
             .expect("valid sibling space");
         assert!(matches!(target.attach, Attach::Running(_)));
+        let (source, folder) = scoped
+            .kernel
+            .other_browser("default", "lab", &scoped.path("lab"))
+            .unwrap();
+        let opened = Kernel::new(source.socket);
+        assert_eq!(opened.browser_folder(), Some(folder));
         let next = |kernel: &Kernel| kernel.events.recv_timeout(Duration::from_secs(5));
         let stopped = scoped.kernel.start_switch(target, Arc::new(|| {}));
         assert!(matches!(next(&stopped), Ok(Event::Offline)));

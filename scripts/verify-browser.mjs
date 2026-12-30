@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+
+import { socketForSpace } from "../extensions/spaces/src/socket.ts";
 
 const PAGE = `<!doctype html><html><head><title>Try me</title><style>
 body { font: 16px sans-serif; margin: 24px } input, button, a { display: block; margin: 0 0 16px; font: inherit }
@@ -92,9 +94,36 @@ export const withFirefox = (env, folder) => {
   };
 };
 
+/** Where a window that was given a kernel's socket keeps its browser. */
+const profile = (socket) => socket.replace(/\.sock$/, ".browser");
+
+/** The sites the browser in `folder` has a session of. */
+const signedInTo = (folder) => {
+  const copy = join(folder, "read.sqlite");
+  copyFileSync(join(folder, "Default/Cookies"), copy);
+  const cookies = new DatabaseSync(copy);
+  try {
+    const query = "SELECT host_key FROM cookies WHERE name = 'session' ORDER BY host_key";
+    return cookies
+      .prepare(query)
+      .all()
+      .map((row) => row.host_key);
+  } finally {
+    cookies.close();
+    rmSync(copy);
+  }
+};
+
+/** Deletes what the window kept for the spaces here, once it closed. */
+export const forgetBrowsers = (home, socket) => {
+  const lab = join(dirname(socket), basename(socketForSpace(home, "lab")));
+  for (const each of [socket, lab]) rmSync(profile(each), { recursive: true, force: true });
+};
+
 /** Uses a page beside a thread as a person and as an agent, who share it. */
 export async function checkBrowser(tools) {
-  const { run, passed, modelSelection, repo, wait, tap, input, capture, display } = tools;
+  const { run, un, passed, modelSelection, home, repo, socket } = tools;
+  const { wait, tap, input, capture, display } = tools;
   const site = await orders();
   const { threadId } = await run("threads.create", {
     folder: repo,
@@ -262,18 +291,29 @@ export async function checkBrowser(tools) {
     await tap("spaces");
     await tap("open-settings");
     await tap("settings-nav-browser");
-    await wait({ key: "browser-site-row-linear.example" });
-    await tap("browser-site-127.0.0.1");
-    await capture("browser-sign-ins");
-    const imported = async (wanted) => {
-      const { sites } = await run("browser.importSites", { source: "firefox", profile: "ana" });
-      return sites.find((each) => each.site === wanted).imported;
+    /** Imports one site's sign-in into the space Settings shows. */
+    const importSite = async (host, picture) => {
+      // The rows of the space before stay, out of reach, until this one's are in.
+      const opens = async (tries) => {
+        await tap("browser-import-0");
+        const shows = wait({ key: "browser-import-some", timeout: 1 });
+        await (tries ? shows.catch(() => opens(tries - 1)) : shows);
+      };
+      await opens(5);
+      await tap("browser-import-some");
+      await wait({ key: "browser-site-linear.example" });
+      await tap("browser-site-" + host);
+      await capture(picture);
+      await tap("browser-import-submit");
+      await wait({ text: "Imported" });
     };
-    await until(
-      "The sign-in never came over",
-      (is) => is,
-      () => imported("127.0.0.1"),
-    );
+    await wait({ key: "browser-import-0" });
+    await tap("browser-import-0");
+    await wait({ key: "browser-import-all" });
+    await capture("browser-import");
+    await tap("browser-import-cancel");
+    await importSite("127.0.0.1", "browser-import-sites");
+    await capture("browser-imported");
     await tap("settings-nav-projects");
     await tap("project-settings-0");
     await tap("project-browser");
@@ -287,11 +327,49 @@ export async function checkBrowser(tools) {
     passed("A project keeps its agents out of the browser until it is reset");
     await input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
     await session("Signed in as ana");
-    passed("A sign-in turned on from another browser works on the page");
-    await run("browser.removeSignIns", { sites: ["127.0.0.1"] });
-    await session("Signed out");
-    assert.equal(await imported("127.0.0.1"), false);
-    passed("Turning it off signs the page out");
+    passed("A sign-in imported from another browser works on the page");
+
+    await run("spaces.create", { id: "lab", name: "Lab" });
+    await un("serve", "--ensure", "--space", "lab");
+    try {
+      const own = profile(socket);
+      const lab = profile(join(dirname(socket), basename(socketForSpace(home, "lab"))));
+      await tap("spaces");
+      await tap("open-settings");
+      await tap("settings-nav-browser");
+      await tap("settings-space");
+      await tap("settings-space-lab");
+      await importSite("linear.example", "browser-import-lab");
+      assert.deepEqual(signedInTo(lab), [".linear.example"]);
+      assert.ok(!signedInTo(own).includes(".linear.example"));
+      passed("A sign-in imported into another space stays in that space");
+      await tap("settings-space");
+      await tap("settings-machine-defaults");
+      await wait({ key: "setting-row-browser.agents" });
+      const all = await capture("browser-all-spaces");
+      assert.ok(!all.some((each) => /^browser-(import|clear)/.test(each.key ?? "")));
+      await tap("settings-space");
+      await tap("settings-space-default");
+      await wait({ key: "browser-import-0" });
+      await tap("browser-clear-data");
+      await wait({ key: "browser-clear-confirm" });
+      await capture("browser-clear");
+      await tap("browser-clear-confirm");
+      await until(
+        "The sign-ins never went",
+        (hosts) => hosts.length === 0,
+        async () => signedInTo(own),
+      );
+      assert.deepEqual(signedInTo(lab), [".linear.example"]);
+      await input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
+      await session("Signed out");
+      passed("Clearing a space's browser signs its pages out and leaves the other space's alone");
+    } catch (error) {
+      await capture("browser-lab-failure").catch(() => {});
+      throw error;
+    } finally {
+      await un("stop", "--space", "lab");
+    }
     return { site, surface };
   } finally {
     site.close();
