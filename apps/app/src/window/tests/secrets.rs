@@ -81,3 +81,21 @@ fn a_pasted_key_goes_in_a_file_and_only_its_name_in_the_message() {
     rt.frame(0.3);
     assert_eq!(rt.state.text_fields["composer-t"].text.trim(), KEY);
 }
+
+#[test]
+fn a_key_pasted_before_it_can_be_kept_is_refused() {
+    let (mut rt, rx) = live_runtime();
+    connect_thread(&mut rt, &rx);
+    rt.frame(0.3);
+    rt.click("composer-t");
+    rt.frame(0.1);
+    rt.paste(KEY);
+    rt.frame(0.3);
+    assert!(
+        rx.try_iter()
+            .all(|call| call["params"]["id"] != "threads.keepSecret")
+    );
+    let typed = rt.state.text_fields.get("composer-t");
+    assert!(typed.is_none_or(|edit| edit.text.is_empty()));
+    assert!(shows(&rt, "The key wasn’t pasted"));
+}

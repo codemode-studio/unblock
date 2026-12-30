@@ -1862,7 +1862,7 @@ describe("work from a link", () => {
           const { threadId } = yield* invoke<{ threadId: string }>("threads.create", {
             folder: folder(),
             modelSelection: scripted,
-            accessMode: "full-access",
+            accessMode: "approval-required",
           });
           yield* invoke("threads.send", { threadId, text: "Check billing" });
           const turn = yield* nextTurn(threadId);

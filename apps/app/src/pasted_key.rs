@@ -38,7 +38,9 @@ const KNOWN: [(&str, &str); 26] = [
 pub fn name_of(text: &str) -> Option<&'static str> {
     let key = text.trim();
     let shaped = |c: char| c.is_ascii_alphanumeric() || "_-.".contains(c);
-    let random = key.chars().any(|c| c.is_ascii_digit());
+    let random = key
+        .chars()
+        .any(|c| c.is_ascii_digit() || c.is_ascii_uppercase());
     if !(LEAST..=MOST).contains(&key.len()) || !key.chars().all(shaped) || !random {
         return None;
     }
@@ -59,6 +61,10 @@ mod tests {
         assert_eq!(
             name_of("sk-ant-api03-Zm9vYmFyMTIz"),
             Some("ANTHROPIC_API_KEY")
+        );
+        assert_eq!(
+            name_of(&format!("hf_{}", "QwErTyUiOp".repeat(3))),
+            Some("HUGGING_FACE_TOKEN")
         );
         for text in [
             "sk_test_",

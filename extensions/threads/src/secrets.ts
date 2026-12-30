@@ -33,7 +33,7 @@ const Status = Schema.Literals(["saved", "declined", "cancelled", "pending"]);
 const RequestSecret = Command.make("threads.requestSecret", {
   title: "Ask the person for a secret",
   description: `Asks the person for one key, token or password in a private field; never ask for one in chat. Once they save it, file is where it is: use it only inside a command, as in "$(cat <file>)", and never print it. After ${WAIT_SECONDS} seconds without an answer status is pending: call again with requestId to keep waiting.`,
-  access: "write",
+  access: "read",
   expose: ["agent"],
   listedToAgents: true,
   input: Schema.Struct({

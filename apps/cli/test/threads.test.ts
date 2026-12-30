@@ -1202,6 +1202,7 @@ describe("the threads extension", IN_ORDER, () => {
             "threads_reorder",
             "threads_reorderModels",
             "threads_reorderPresets",
+            "threads_requestSecret",
             "threads_resetPresets",
             "threads_respond",
             "threads_rollback",
@@ -1691,7 +1692,7 @@ describe("the threads extension", IN_ORDER, () => {
           ),
         },
       }).toEqual({
-        tools: { threads: 70, search: [] },
+        tools: { threads: 71, search: [] },
         shortTools: [
           "callTool",
           "mcp-servers_tools",
@@ -1699,6 +1700,7 @@ describe("the threads extension", IN_ORDER, () => {
           "threads_create",
           "threads_delegate",
           "threads_read",
+          "threads_requestSecret",
           "threads_send",
           "threads_wait",
         ],

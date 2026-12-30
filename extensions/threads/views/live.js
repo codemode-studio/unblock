@@ -223,8 +223,12 @@ const answering = new Map();
 /** Requests this window answered, until the thread says so itself. */
 const answered = new Set();
 
-/** Puts a pasted key in a file where `threadId` runs, for its message to name. */
-const keepSecret = (threadId) => (secret) => {
+/** Puts a pasted key in a file where `threadId` runs, for its message to name, or refuses it. */
+const keepSecret = (threadId, reachable) => (secret) => {
+  if (!reachable) {
+    const reason = "The key wasn’t pasted. Try again once this thread is connected.";
+    return commandErrors.set(threadId, { reason });
+  }
   const key = callFor(threadId)("command.invoke", "threads.keepSecret", {
     name: secret.name,
     value: secret.value,
@@ -2620,7 +2624,8 @@ function draftComposer(view, input) {
     refer: (selected, selection) =>
       placeOf("new", selected?.noProject ? undefined : selected?.workspaceRoot, selection, []),
     ...files,
-    keepSecret: connected ? keepSecret("new") : undefined,
+    keepSecret: keepSecret("new", connected),
+    commandError: commandErrorFor("new"),
     busy: files.busy || !projectReady,
     choicesLocked: locked || !base.project,
     previewFile,
@@ -2956,7 +2961,7 @@ function content(view, input, drawing) {
       !!pending || !!awaitingRun || unavailable,
       unavailable,
     ),
-    keepSecret: unavailable ? undefined : keepSecret(threadId),
+    keepSecret: keepSecret(threadId, !unavailable),
     secretRequest: bot ? null : secretCard(threadId, unavailable),
     previewFile,
     openHere: input.browser
