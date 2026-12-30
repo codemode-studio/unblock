@@ -85,7 +85,6 @@ static ICONS: &[IconEntry] = &[
     myna_icon!("expand"),
     myna_icon!("restore"),
     myna_icon!("grid"),
-    myna_icon!("point"),
     myna_icon!("globe"),
     myna_icon!("link"),
     myna_icon!("unlink"),

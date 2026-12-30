@@ -94,7 +94,6 @@ export const MYNAUI_ICONS = {
   play: "play",
   plus: "plus",
   preset: "bookmark",
-  point: "crosshair",
   power: "power",
   "pull-request": "git-pull-request",
   queue: "add-queue",
