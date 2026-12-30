@@ -2347,8 +2347,9 @@ fn gallery_shows_a_pdf_and_offers_to_open_what_it_cannot() {
     };
 
     rt.click(&tiles[0]);
-    rt.frame(0.3);
-    rt.frame(0.1);
+    super::terminal::until(&mut rt, "the broken video's way out", |rt| {
+        rt.find("media-open").is_some()
+    });
     rt.click("media-open");
     assert_eq!(rt.take_path_requests()[0].path, files[0].2);
     rt.click("gallery-back");
@@ -2372,7 +2373,9 @@ fn gallery_shows_a_pdf_and_offers_to_open_what_it_cannot() {
     rt.frame(0.6);
 
     rt.click(&tiles[2]);
-    rt.frame(0.3);
+    super::terminal::until(&mut rt, "the broken PDF's way out", |rt| {
+        rt.find("media-open").is_some()
+    });
     rt.click("media-open");
     assert_eq!(rt.take_path_requests()[0].path, files[2].2);
     for (.., path) in files {

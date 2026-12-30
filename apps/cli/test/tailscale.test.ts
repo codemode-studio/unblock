@@ -302,7 +302,7 @@ describe("the tailscale route", () => {
         UserProfile: { ID: USER, LoginName: "owner@example.com" },
       },
     });
-    const port = await steadyPort(22_000);
+    const port = await steadyPort(28_000);
     const requests = await a.run(
       Effect.gen(function* () {
         yield* invoke("settings.set", {

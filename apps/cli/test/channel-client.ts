@@ -25,7 +25,12 @@ export const dial = (url: string, context: SecureContext, protocol = CHANNEL_SUB
       ws.on("close", () => tls.destroy());
       tls.on("error", () => ws.terminate());
       tls.on("close", () => ws.terminate());
-      await once(tls, "secureConnect");
+      await Promise.race([
+        once(tls, "secureConnect"),
+        closed.then(() => {
+          throw new Error("The connection closed before the handshake was done.");
+        }),
+      ]);
       return {
         ws,
         tls,
