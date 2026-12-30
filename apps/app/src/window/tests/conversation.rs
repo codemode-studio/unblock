@@ -3059,7 +3059,7 @@ fn user_message_footer_shows_local_time_copy_and_copy_link_with_feedback() {
 }
 
 #[test]
-fn background_auto_compaction_is_hidden_while_explicit_user_compact_stays_visible() {
+fn a_bare_compact_command_is_hidden_whoever_sent_it_while_one_with_a_focus_stays() {
     let (mut rt, _rx, stream) = active_thread();
     deliver(
         &mut rt,
@@ -3092,7 +3092,15 @@ fn background_auto_compaction_is_hidden_while_explicit_user_compact_stays_visibl
                         "role": "user",
                         "text": "/compact",
                         "createdBy": "user",
-                        "creationSource": "ui",
+                        "creationSource": "web",
+                        "attachments": []
+                    },
+                    {
+                        "id": "m-focus",
+                        "role": "user",
+                        "text": "/compact keep the plan",
+                        "createdBy": "user",
+                        "creationSource": "web",
                         "attachments": []
                     }
                 ],
@@ -3126,7 +3134,18 @@ fn background_auto_compaction_is_hidden_while_explicit_user_compact_stays_visibl
                             "runId": "r3",
                             "text": "/compact",
                             "createdBy": "user",
-                            "creationSource": "ui"
+                            "creationSource": "web"
+                        }
+                    },
+                    {
+                        "item": {
+                            "id": "u-focus",
+                            "messageId": "m-focus",
+                            "type": "user_message",
+                            "runId": "r4",
+                            "text": "/compact keep the plan",
+                            "createdBy": "user",
+                            "creationSource": "web"
                         }
                     }
                 ]
@@ -3144,8 +3163,12 @@ fn background_auto_compaction_is_hidden_while_explicit_user_compact_stays_visibl
         "server/agent auto-compaction /compact message must not render in transcript"
     );
     assert!(
-        rt.find("user-bubble-u-explicit").is_some(),
-        "explicit user /compact message must stay visible in transcript"
+        rt.find("user-bubble-u-explicit").is_none(),
+        "/compact sent by a person must not render in transcript"
+    );
+    assert!(
+        rt.find("user-bubble-u-focus").is_some(),
+        "/compact with a focus must stay visible in transcript"
     );
 }
 

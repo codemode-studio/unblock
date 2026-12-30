@@ -1970,15 +1970,8 @@ function drawBlock(block, links, onToggle) {
   ]);
 }
 
-function isBackgroundCompaction(item, detail) {
-  if (item.type !== "user_message") return false;
-  if (typeof item.text !== "string" || item.text.trim().toLowerCase() !== "/compact") return false;
-  if ((item.attachments?.length ?? 0) > 0) return false;
-  const msg = lookupMessage(detail, item.messageId);
-  if ((item.idleCompaction ?? msg?.idleCompaction) != null) return true;
-  const createdBy = item.createdBy ?? msg?.createdBy;
-  const creationSource = item.creationSource ?? msg?.creationSource;
-  return createdBy === "agent" && creationSource === "server";
+function isCompactCommand({ text, attachments }) {
+  return text?.trim().toLowerCase() === "/compact" && !attachments?.length;
 }
 
 function isMessage(item) {
@@ -2050,7 +2043,7 @@ function timeline(detail, messages, request, bot, changes, settled) {
       const held =
         item.inputIntent === "queued_turn" &&
         (item.status === "pending" || item.status === "cancelled");
-      if (held || status === "queued" || isBackgroundCompaction(item, detail)) continue;
+      if (held || status === "queued" || isCompactCommand(item)) continue;
     }
     current = { runId, items: [item] };
     runs.push(current);
@@ -2175,7 +2168,8 @@ function timeline(detail, messages, request, bot, changes, settled) {
       kept.set(id, { items: run.items, summary, last, rows: rows.slice(from) });
     addChanges(run.runId, last);
   }
-  if (detail.submitted) rows.push({ key: "user-pending", user: detail.submitted });
+  if (detail.submitted && !isCompactCommand(detail.submitted))
+    rows.push({ key: "user-pending", user: detail.submitted });
   if (working) rows.push({ key: "working-" + working.id, working });
   for (const [index, entry] of rows.entries())
     if (entry.working || entry.worked) entry.answered = !!rows[index + 1]?.message;

@@ -9246,6 +9246,7 @@ diff --git a/unresolved "b/\377"
         assert_eq!(sent["params"]["input"]["threadId"], "t");
         assert_eq!(sent["params"]["input"]["text"], "/compact");
         assert!(shows(&rt, "Unsent text"));
+        assert!(rt.find("user-pending").is_none());
         reply(&mut rt, &sent, json!({"runId":"r2"}));
         deliver(&mut rt, &stream, snapshot("running"));
         open_details(&mut rt);
