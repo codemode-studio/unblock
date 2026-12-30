@@ -47,10 +47,19 @@ fn label(rt: &Runtime<Window>, key: &str) -> String {
 
 #[test]
 fn a_reply_plays_its_videos_in_place_one_at_a_time_and_larger_from_the_same_moment() {
+    // macOS reads neither WebM nor an AV1 picture this small, and Linux may have no H.264 decoder.
+    let (before, after) = match cfg!(target_os = "macos") {
+        true => ("turned.mp4", "turned.mp4"),
+        false => ("av1.mp4", "vp8.webm"),
+    };
+    let copy = temp_file(
+        &format!("reply-{after}"),
+        std::fs::read(film(after)).unwrap(),
+    );
     let text = format!(
         "![Before]({})\n\n![After]({})",
-        film("av1.mp4"),
-        film("vp8.webm")
+        film(before),
+        copy.display()
     );
     let (mut rt, _rx) = thread_with(&text);
     let says = |key: &'static str, what: &'static str| {
@@ -73,6 +82,7 @@ fn a_reply_plays_its_videos_in_place_one_at_a_time_and_larger_from_the_same_mome
     press(&mut rt, rune::Key::Escape);
     rt.frame(0.6);
     assert!(rt.find("file-preview").is_none());
+    std::fs::remove_file(copy).unwrap();
 }
 
 #[test]
