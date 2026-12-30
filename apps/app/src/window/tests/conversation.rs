@@ -324,7 +324,7 @@ fn next_upload(rt: &mut Runtime<Window>, rx: &Receiver<Value>, ready: &Receiver<
     }
 }
 
-fn attach_svg(rt: &mut Runtime<Window>, rx: &Receiver<Value>, ready: &Receiver<()>) {
+pub(super) fn attach_svg(rt: &mut Runtime<Window>, rx: &Receiver<Value>, ready: &Receiver<()>) {
     let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../assets/brands/github.svg");
     rt.click("attach");

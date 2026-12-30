@@ -5489,12 +5489,12 @@ module.exports = {
     state.pageNotes = [];
     state.secrets = [];
   },
-  /** Brings it back, without what the edit took with it when it was `saved`. */
-  unparkDraft(threadId, saved) {
+  /** Brings it back, with the comments and reply the edit had if `keepNotes`. */
+  unparkDraft(threadId, keepNotes) {
     const state = stateOf(threadId);
-    if (saved) state.comments.length = 0;
+    if (!keepNotes) state.comments.length = 0;
     state.comments.unshift(...(state.parked?.comments ?? []));
-    state.replyTo = state.parked?.replyTo ?? (saved ? null : state.replyTo);
+    state.replyTo = state.parked?.replyTo ?? (keepNotes ? state.replyTo : null);
     state.parked = null;
     state.pageNotes = [];
     state.secrets = [];

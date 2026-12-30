@@ -1153,10 +1153,10 @@ function sentToBot(bot, result) {
   refresh();
 }
 
-/** Gives the composer back to the thread's own draft. */
-function closeQueuedEdit(threadId, saved) {
+/** Gives the composer back to the thread's own draft, which takes the edit's comments if `keepNotes`. */
+function closeQueuedEdit(threadId, keepNotes = false) {
   queuedEdit.end(threadId);
-  timeline.unparkDraft(threadId, saved);
+  timeline.unparkDraft(threadId, keepNotes);
 }
 
 function submit(threadId, text, primary, reply, waits, filesKey) {
@@ -2960,7 +2960,7 @@ function content(view, input, drawing) {
   const waits = (runId) => !queueBusy() && runs.get(runId)?.status === "queued";
   if (!unavailable) {
     const ended = queuedEdit.follow(threadId, queueState.entries);
-    if (ended) closeQueuedEdit(threadId, ended === "saved");
+    if (ended) closeQueuedEdit(threadId, ended === "gone");
   }
   const queueRows = queue.render({
     threadId,
@@ -3008,7 +3008,7 @@ function content(view, input, drawing) {
       edit.text = text;
     },
     cancel() {
-      closeQueuedEdit(threadId, false);
+      closeQueuedEdit(threadId);
       timeline.focusComposer(threadId);
     },
     submit(text, primary) {
@@ -3016,11 +3016,10 @@ function content(view, input, drawing) {
       if (edit.left) {
         if (bot) sendToBot(text);
         else sendNew(text, primary, undefined, edit.files);
-        return closeQueuedEdit(threadId, true);
+        return closeQueuedEdit(threadId);
       }
-      const changes = queuedEdit.changes(threadId, text);
-      if (!changes) return closeQueuedEdit(threadId, false);
-      queuedEdit.sending(threadId, changes);
+      const changes = queuedEdit.save(threadId, text);
+      if (!changes) return closeQueuedEdit(threadId);
       command("threads.editQueued", { threadId, ...changes });
     },
   };

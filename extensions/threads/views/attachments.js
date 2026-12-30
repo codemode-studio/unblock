@@ -300,6 +300,16 @@ module.exports = {
       list.map((file) => ({ ...file, held: true })),
     );
   },
+  /** Knows the files `sent` by the ids they are `stored` under in the queued message. */
+  settle(key, sent, stored) {
+    files.set(
+      key,
+      listOf(key).map((file) => {
+        const index = sent.indexOf(file);
+        return index < 0 ? file : { ...stored[index], held: true };
+      }),
+    );
+  },
   /** Leaves the files a queued message took with it, and keeps those added to it since. */
   release(key) {
     files.set(
@@ -308,9 +318,9 @@ module.exports = {
     );
   },
   /** The files under `key`, only those that go with `text` when it is given. */
-  ids(key, text) {
+  of(key, text) {
     const list = listOf(key);
-    return (text === undefined ? list : sentWith(list, text)).map((file) => file.id ?? file.pick);
+    return text === undefined ? list : sentWith(list, text);
   },
   restore({ threadId, attachments }) {
     if (attachments?.length) files.set(threadId, [...attachments, ...listOf(threadId)]);

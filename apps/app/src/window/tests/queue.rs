@@ -513,13 +513,18 @@ fn a_file_is_picked_from_the_menu_into_a_queued_message() {
     );
 }
 
-#[test]
-fn files_come_off_a_queued_message_in_the_composer() {
+fn file(id: &str) -> Value {
+    json!({"type": "file", "id": id, "name": format!("{id}.txt"), "mimeType": "text/plain", "sizeBytes": 9})
+}
+
+/// A queued message that says `text`, being edited after the first of its two files came off.
+fn file_taken_off(text: &str) -> (Runtime<Window>, Receiver<Value>, String) {
     let (mut rt, rx) = live_runtime();
     let stream = connect(&mut rt, &rx);
     let mut thread = running_thread(1);
-    let file = |id: &str| json!({"type": "file", "id": id, "name": format!("{id}.txt"), "mimeType": "text/plain", "sizeBytes": 9});
-    thread["projection"]["messages"][1]["attachments"] = json!([file("first"), file("second")]);
+    let message = &mut thread["projection"]["messages"][1];
+    message["text"] = json!(text);
+    message["attachments"] = json!([file("first"), file("second")]);
     deliver(&mut rt, &stream, thread);
     rt.frame(0.3);
     unfold(&mut rt);
@@ -528,6 +533,12 @@ fn files_come_off_a_queued_message_in_the_composer() {
     rt.frame(0.1);
     rt.click("remove-attachment-0");
     rt.frame(0.1);
+    (rt, rx, stream)
+}
+
+#[test]
+fn files_come_off_a_queued_message_in_the_composer() {
+    let (mut rt, rx, _) = file_taken_off("Queued 2");
     assert!(rt.find("attachment-1").is_none() && shows(&rt, "second.txt"));
     rt.click("composer-t");
 
@@ -566,6 +577,58 @@ fn files_come_off_a_queued_message_in_the_composer() {
 }
 
 #[test]
+fn taking_a_file_off_leaves_the_text_as_it_was() {
+    let text = "    let queue = 2;\n\n";
+    let (mut rt, rx, _) = file_taken_off(text);
+    rt.click("composer-t");
+    press(&mut rt, rune::Key::Enter);
+    let edit = panel::next_call(&rx, "threads.editQueued");
+    assert_eq!(
+        edit["params"]["input"],
+        json!({"threadId": "t", "runId": "r2", "text": text, "attachments": ["second"]})
+    );
+}
+
+#[test]
+fn a_refused_edit_stays_when_someone_else_changes_the_files() {
+    let (mut rt, rx, stream) = file_taken_off("Queued 2");
+    rt.click("composer-t");
+    press(&mut rt, rune::Key::Enter);
+    let edit = panel::next_call(&rx, "threads.editQueued");
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id": edit["id"], "error": {"message": "Refused"}})),
+    );
+    event(
+        &mut rt,
+        &stream,
+        "message.updated",
+        json!({"id": "m2", "role": "user", "text": "Queued 2", "attachments": [file("first")]}),
+    );
+    rt.frame(0.1);
+    assert!(shows(&rt, "Changed while you were editing"));
+    assert!(rt.find("attachment-0").is_some() && shows(&rt, "second.txt"));
+}
+
+#[test]
+fn a_reply_picked_during_an_edit_goes_when_it_is_cancelled() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    deliver(&mut rt, &stream, dock::queued_thread(false, 1));
+    rt.frame(0.3);
+    unfold(&mut rt);
+    rt.click("queue-edit-r2");
+    rt.frame(0.1);
+    rt.click("reply-msg-a1");
+    rt.frame(0.3);
+    assert!(rt.find("composer-reply-bar").is_some());
+    rt.click("composer-t");
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.3);
+    assert!(rt.find("queued-edit-bar").is_none() && rt.find("composer-reply-bar").is_none());
+}
+
+#[test]
 fn an_edit_saved_as_the_connection_drops_closes_on_reconnect() {
     let (mut rt, rx, _) = open_thread(1);
     rt.click("queue-edit-r2");
@@ -583,6 +646,50 @@ fn an_edit_saved_as_the_connection_drops_closes_on_reconnect() {
     rt.frame(0.3);
     assert!(rt.find("queued-edit-bar").is_none());
     assert_eq!(count(&rt, "Queued 2 with cookies"), 1);
+}
+
+#[test]
+fn what_is_typed_after_a_save_stays_and_is_saved_next() {
+    let (mut rt, rx) = live_runtime();
+    let (wake, ready) = channel();
+    rt.update(|s, _| {
+        s.rows.script.set_waker(std::sync::Arc::new(move || {
+            let _ = wake.send(());
+        }))
+    });
+    let stream = connect(&mut rt, &rx);
+    deliver(&mut rt, &stream, running_thread(1));
+    rt.frame(0.3);
+    let _ = rx.try_iter().collect::<Vec<_>>();
+    unfold(&mut rt);
+    rt.click("queue-edit-r2");
+    rt.frame(0.1);
+    conversation::attach_svg(&mut rt, &rx, &ready);
+    rt.click("composer-t");
+    rt.paste(" with cookies");
+    press(&mut rt, rune::Key::Enter);
+    let save = panel::next_call(&rx, "threads.editQueued");
+    assert_eq!(save["params"]["input"]["attachments"], json!(["att-1"]));
+    rt.paste(" and tea");
+    rt.frame(0.1);
+    event(
+        &mut rt,
+        &stream,
+        "message.updated",
+        json!({"id": "m2", "role": "user", "text": "Queued 2 with cookies", "attachments": [
+            {"type": "file", "id": "t-att-1", "name": "github.svg", "mimeType": "image/svg+xml", "sizeBytes": 9}
+        ]}),
+    );
+    reply(&mut rt, &save, json!({}));
+    rt.frame(0.1);
+    assert!(shows(&rt, "Editing queued message"));
+    assert_eq!(field_text(&rt), "Queued 2 with cookies and tea");
+    press(&mut rt, rune::Key::Enter);
+    let save = panel::next_call(&rx, "threads.editQueued");
+    assert_eq!(
+        save["params"]["input"],
+        json!({"threadId": "t", "runId": "r2", "text": "Queued 2 with cookies and tea"})
+    );
 }
 
 #[test]

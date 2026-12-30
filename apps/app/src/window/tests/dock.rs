@@ -1,6 +1,6 @@
 use super::*;
 
-fn queued_thread(held: bool, queued: usize) -> Value {
+pub(super) fn queued_thread(held: bool, queued: usize) -> Value {
     let mut runs = vec![
         json!({"id": "r1", "ordinal": 1, "status": "completed", "userMessageId": "m1", "completedAt": "2026-12-15T10:00:00Z"}),
     ];
