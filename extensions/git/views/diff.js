@@ -386,25 +386,26 @@ function buildRows(state, source, threadId) {
   return next;
 }
 
+function cardCorners(position) {
+  const top = position === "single" || position === "top" ? radius.lg : 0;
+  const bottom = position === "single" || position === "bottom" ? radius.lg : 0;
+  return [top, top, bottom, bottom];
+}
+
 function cardSlice(position, isLastFile, fill, children) {
-  const pb = position === "single" || position === "bottom" ? (isLastFile ? 16 : 12) : 0;
-  if (position === "single") {
-    return col({ w: "full", px: 12, pb, shrink: false }, [
-      col({ w: "full", shrink: false, radius: radius.lg, shadow: "ring", fill }, children),
-    ]);
-  }
-  const pin =
-    position === "top"
-      ? { left: 0, right: 0, top: 0, bottom: -radius.lg }
-      : position === "bottom"
-        ? { left: 0, right: 0, top: -radius.lg, bottom: 0 }
-        : { left: 0, right: 0, top: -1, bottom: -1 };
-  return col({ w: "full", px: 12, pb, shrink: false }, [
-    col({ w: "full", shrink: false, clip: true, fill }, [
+  const corners = cardCorners(position);
+  const [top, , bottom] = corners;
+  return col({ w: "full", px: 12, pb: bottom ? (isLastFile ? 16 : 12) : 0, shrink: false }, [
+    col({ w: "full", shrink: false, corners, clip: true, fill }, [
       ...children,
       box({
-        pin,
-        radius: position === "middle" ? 0 : radius.lg,
+        pin: {
+          left: 0,
+          right: 0,
+          top: top ? 0 : -radius.lg,
+          bottom: bottom ? 0 : -radius.lg,
+        },
+        radius: radius.lg,
         border: "border-base",
         borderWidth: 0.5,
       }),
@@ -420,6 +421,7 @@ function renderDiffRow(state, entry, input) {
   if (entry.kind === "header") {
     const { file, index, foldId, folded, isLastFile } = entry;
     const split = file.path.lastIndexOf("/") + 1;
+    const position = folded ? "single" : "top";
     const headerRow = row(
       {
         key: "diff-file-" + index,
@@ -439,6 +441,7 @@ function renderDiffRow(state, entry, input) {
         align: "center",
         hover: "surface-hover",
         fill: "surface-1",
+        corners: cardCorners(position),
       },
       [
         icon(folded ? "right" : "down", "icon-base", 12),
@@ -470,7 +473,7 @@ function renderDiffRow(state, entry, input) {
       ],
     );
     return cardSlice(
-      folded ? "single" : "top",
+      position,
       isLastFile,
       "bg-base",
       folded ? [headerRow] : [headerRow, ui.divider()],
