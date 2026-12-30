@@ -190,7 +190,7 @@ const Commit = Command.make("git.commit", {
     files: Schema.optional(Files),
     shown: Schema.optional(ShownFiles).annotate({
       description:
-        "Refuses to commit anything but these changes, as git.diff showed them. blob is the second id on a patch's index line, if it has one.",
+        "Commits only these changes, and only as git.diff showed them. blob is the second id on a patch's index line, if it has one.",
     }),
   }),
   output: CommitAndPush,
@@ -530,7 +530,11 @@ export default Extension.make({
         const { driver, workflow, broadcaster } = yield* git;
         const { folder: real, root } = yield* Access.repository(driver, folder, caller, "write");
         if (action !== "push") yield* Access.runsHooks(caller, "Committing", "git commit");
-        const filePaths = yield* Access.filesFromRoot(real, root, files);
+        const filePaths =
+          (yield* Access.filesFromRoot(real, root, files)) ??
+          (shown === undefined
+            ? undefined
+            : yield* Shown.paths(driver, root, shown).pipe(Effect.mapError(explain)));
         let remote = "";
         if (action !== "commit") {
           const primary = yield* workflow.resolvePrimaryRemoteName(root).pipe(
@@ -543,11 +547,16 @@ export default Extension.make({
           );
           remote = (yield* upstreamOf(root)) || primary;
         }
+        const unchanged = filePaths?.length === 0;
+        const nothing = { status: "skipped_no_changes" } as const;
+        if (unchanged && action === "commit") {
+          return { commit: nothing, push: { status: "skipped_not_requested" } as const };
+        }
         const run = workflow
           .runStackedAction({
             actionId: NodeCrypto.randomUUID(),
             cwd: root,
-            action,
+            action: unchanged ? "push" : action,
             ...(message === undefined ? {} : { commitMessage: message }),
             ...(filePaths === undefined ? {} : { filePaths }),
             ...(expectedBranch === undefined ? {} : { expectedBranch }),
@@ -556,7 +565,7 @@ export default Extension.make({
         const result = yield* (
           action === "commit" ? run : run.pipe(Access.withDeadline("Pushing to", remote))
         ).pipe(Effect.ensuring(broadcaster.refreshStatus(root).pipe(Effect.ignore)));
-        return { commit: result.commit, push: result.push };
+        return { commit: unchanged ? nothing : result.commit, push: result.push };
       });
 
     yield* Command.handle(Commit, ({ folder, message, files, shown }, caller) =>

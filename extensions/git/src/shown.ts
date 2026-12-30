@@ -1,3 +1,5 @@
+import * as NodeFS from "node:fs";
+
 import * as GitVcsDriver from "@unblock/orchestration/vcs/GitVcsDriver";
 import { GitCommandError } from "@unblock/orchestration-contracts";
 import * as Effect from "effect/Effect";
@@ -46,6 +48,61 @@ export const unseen = (staged: ReadonlyArray<Staged>, shown: ReadonlyArray<File>
     })
     .map(({ path }) => path);
 };
+
+const OPERATION_HEADS = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"];
+const UNMERGED = new Set(["DD", "AU", "UD", "UA", "DU", "AA", "UU"]);
+
+const reader =
+  (driver: Driver, cwd: string) =>
+  (args: ReadonlyArray<string>, allowNonZeroExit = false) =>
+    driver
+      .execute({
+        operation: "git.commit.paths",
+        cwd,
+        args,
+        allowNonZeroExit,
+        maxOutputBytes: Number.POSITIVE_INFINITY,
+      })
+      .pipe(Effect.map(({ stdout }) => stdout));
+
+/**
+ * The paths a commit stages when its caller names no files: the shown ones that still differ, so
+ * whatever else is staged stays so. None when Git needs the whole index to finish a merge,
+ * cherry-pick or revert.
+ */
+export const paths = (driver: Driver, cwd: string, shown: ReadonlyArray<File>) =>
+  Effect.gen(function* () {
+    const git = reader(driver, cwd);
+    const [status, sequencer, heads] = yield* Effect.all(
+      [
+        git([
+          "status",
+          "--porcelain=v1",
+          "-z",
+          "--no-renames",
+          "--untracked-files=all",
+          "--ignore-submodules=none",
+        ]),
+        git(["rev-parse", "--path-format=absolute", "--git-path", "sequencer"]),
+        Effect.forEach(
+          OPERATION_HEADS,
+          (head) => git(["rev-parse", "--verify", "--quiet", head], true),
+          { concurrency: "unbounded" },
+        ),
+      ],
+      { concurrency: "unbounded" },
+    );
+    const changes = status.split("\0").filter((entry) => entry !== "");
+    if (
+      heads.some((head) => head !== "") ||
+      NodeFS.existsSync(sequencer.trim()) ||
+      changes.some((entry) => UNMERGED.has(entry.slice(0, 2)))
+    ) {
+      return undefined;
+    }
+    const known = new Set(shown.flatMap((file) => [file.path, file.previousPath ?? file.path]));
+    return changes.map((entry) => entry.slice(3)).filter((path) => known.has(path));
+  });
 
 /** Has the commits of an effect refuse anything their caller was not shown, just before Git records them. */
 export const only =

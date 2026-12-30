@@ -133,6 +133,28 @@ const invoke = (id: string, input: unknown, caller?: Caller) =>
 const refusal = (id: string, input: unknown, caller?: Caller) =>
   Effect.map(Effect.flip(invoke(id, input, caller)), (error) => error.message);
 
+/** The uncommitted changes as `git.diff` shows them, for `shown`. */
+const uncommitted = (folder: string) =>
+  Effect.map(invoke("git.diff", { folder }), (result) => {
+    const { sources } = result as {
+      readonly sources: ReadonlyArray<{
+        readonly diff: string;
+        readonly files: ReadonlyArray<{ path: string; previousPath: string | null }>;
+      }>;
+    };
+    const { diff, files } = sources[0]!;
+    const patches = diff.split(/^diff --git /m).slice(1);
+    expect(patches).toHaveLength(files.length);
+    return files.map(({ path, previousPath }, index) => {
+      const blob = patches[index]!.match(/^index \w+\.\.(\w+)/m)?.[1];
+      return {
+        path,
+        ...(previousPath === null ? {} : { previousPath }),
+        ...(blob === undefined ? {} : { blob }),
+      };
+    });
+  });
+
 interface LocalStatus {
   readonly refName: string | null;
   readonly hasWorkingTreeChanges: boolean;
@@ -457,35 +479,14 @@ describe("git", () => {
     write("new.md", "new\r\n");
     write("logo.bin", "\0\u0001\u0002");
 
-    const uncommitted = Effect.map(invoke("git.diff", { folder: work }), (result) => {
-      const { sources } = result as {
-        readonly sources: ReadonlyArray<{
-          readonly diff: string;
-          readonly files: ReadonlyArray<{ path: string; previousPath: string | null }>;
-        }>;
-      };
-      const { diff, files } = sources[0]!;
-      const patches = diff.split(/^diff --git /m).slice(1);
-      expect(patches).toHaveLength(files.length);
-      return files.map(({ path, previousPath }, index) => {
-        const blob = patches[index]!.match(/^index \w+\.\.(\w+)/m)?.[1];
-        return {
-          path,
-          ...(previousPath === null ? {} : { previousPath }),
-          ...(blob === undefined ? {} : { blob }),
-        };
-      });
-    });
     const status = () => git(work, "status", "--porcelain");
     const files = ["README.md"];
     const result = await kernel.run(
       Effect.gen(function* () {
-        const shown = yield* uncommitted;
+        const shown = yield* uncommitted(work);
         git(work, "add", "new.md");
         write("zed.md", "nobody saw this\n");
         const before = status();
-        const late = yield* refusal("git.commit", { folder: work, message: "All", shown });
-        NodeFS.rmSync(NodePath.join(work, "zed.md"));
         write("README.md", "fsearch\nchanged again\n");
         const edited = yield* refusal("git.commit", { folder: work, message: "One", files, shown });
         const after = status();
@@ -493,8 +494,8 @@ describe("git", () => {
         const head = git(work, "log", "-1", "--format=%s");
         const one = yield* invoke("git.commit", { folder: work, message: "One", files, shown });
         const rest = yield* invoke("git.push", { folder: work, message: "Rest", shown });
-        const again = yield* invoke("git.commit", { folder: work, message: "Again", shown });
-        return { shown, before, late, edited, after, head, one, rest, again };
+        const again = yield* invoke("git.push", { folder: work, message: "Again", shown });
+        return { shown, before, edited, after, head, one, rest, again };
       }),
     );
 
@@ -502,9 +503,8 @@ describe("git", () => {
       ["Guía.md", "README.md", "gone.md", "logo.bin", "new.md"].toSorted(),
     );
     const refused = "changed after you were shown the changes, so nothing was committed.";
-    expect(result.late).toContain(`zed.md ${refused}`);
     expect(result.edited).toContain(`README.md ${refused}`);
-    expect(`${result.after}\n?? zed.md`).toBe(result.before);
+    expect(result.after).toBe(result.before);
     expect(result.head).toBe("Add notes");
     expect(result.one).toMatchObject({ commit: { status: "created", subject: "One" } });
     expect(git(work, "show", "--format=", "--name-only", "HEAD~1")).toBe("README.md");
@@ -512,8 +512,74 @@ describe("git", () => {
       commit: { status: "created", subject: "Rest" },
       push: { status: "pushed" },
     });
-    expect(result.again).toMatchObject({ commit: { status: "skipped_no_changes" } });
-    expect(status()).toBe("");
+    expect(result.again).toMatchObject({
+      commit: { status: "skipped_no_changes" },
+      push: { status: "skipped_up_to_date" },
+    });
+    expect(status()).toBe("?? zed.md");
+  });
+
+  it("keeps what is staged and not shown out of a commit, and staged", async () => {
+    const { work } = repositories(kernel.home);
+    const write = (path: string, text: string) =>
+      NodeFS.writeFileSync(NodePath.join(work, path), text);
+    write("b.md", "as committed\n");
+    git(work, "add", ".");
+    git(work, "commit", "-m", "Add b");
+    write("b.md", "staged\n");
+    git(work, "add", "b.md");
+    write("b.md", "as committed\n");
+    write("README.md", "fsearch\nfaster\n");
+
+    const shown = await kernel.run(uncommitted(work));
+    await kernel.run(invoke("git.commit", { folder: work, message: "Faster", shown }));
+
+    expect(shown.map(({ path }) => path)).toEqual(["README.md"]);
+    expect(git(work, "show", "--format=", "--name-only", "HEAD")).toBe("README.md");
+    expect(git(work, "show", ":b.md")).toBe("staged");
+    expect(git(work, "status", "--porcelain")).toBe("MM b.md");
+  });
+
+  it.each(["merge", "cherry-pick"])("finishes a %s with the changes shown", async (operation) => {
+    const { work } = repositories(kernel.home);
+    const write = (path: string, text: string) =>
+      NodeFS.writeFileSync(NodePath.join(work, path), text);
+    git(work, "switch", "-c", "other");
+    write("README.md", "fsearch\ntheirs\n");
+    write("clean.md", "only theirs\n");
+    git(work, "add", ".");
+    git(work, "commit", "-m", "Theirs");
+    git(work, "switch", "main");
+    write("README.md", "fsearch\nours\n");
+    git(work, "commit", "-am", "Ours");
+    expect(() => git(work, operation, "other")).toThrow();
+
+    const message = "Finish";
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const unresolved = yield* refusal("git.commit", {
+          folder: work,
+          message,
+          shown: yield* uncommitted(work),
+        });
+        write("README.md", "fsearch\nboth\n");
+        const shown = yield* uncommitted(work);
+        write("late.md", "nobody saw this\n");
+        const late = yield* refusal("git.commit", { folder: work, message, shown });
+        NodeFS.rmSync(NodePath.join(work, "late.md"));
+        yield* invoke("git.commit", { folder: work, message, shown });
+        return { unresolved, late };
+      }),
+    );
+
+    expect(result.unresolved).toContain("unresolved merge conflicts in README.md");
+    expect(result.late).toContain("late.md changed after you were shown the changes");
+    expect(git(work, "show", "-s", "--format=%P", "HEAD").split(" ")).toHaveLength(
+      operation === "merge" ? 2 : 1,
+    );
+    expect(git(work, "show", "HEAD:README.md")).toBe("fsearch\nboth");
+    expect(git(work, "show", "HEAD:clean.md")).toBe("only theirs");
+    expect(git(work, "status")).not.toContain(operation);
   });
 
   it("pushes nothing once the branch the push is for is no longer checked out", async () => {
