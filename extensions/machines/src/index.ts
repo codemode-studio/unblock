@@ -109,6 +109,7 @@ const Icons = Setting.make("machines.icons", {
   schema: Schema.Record(MachineId, Shape.MachineShape),
   default: {},
   sync: true,
+  ui: { page: "machines", hidden: true },
 });
 
 const Status = Command.make("machines.status", {

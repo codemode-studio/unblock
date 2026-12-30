@@ -333,6 +333,7 @@ export default Extension.make({
         "automations.webhookPort",
         "workflows.maxSteps",
         "workflows.maxRunning",
+        "machines.icons",
       ])
         expect(byId.get(id)?.ui?.hidden).toBe(true);
 
