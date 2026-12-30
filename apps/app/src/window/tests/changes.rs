@@ -339,3 +339,44 @@ fn a_cut_review_stays_whole_while_only_its_changed_files_are_read_again() {
     }
     assert!(!shows(&rt, "c one") && reads(&rx).is_empty());
 }
+
+#[test]
+fn a_turn_shows_its_changes_where_the_checkout_may_not_be_read() {
+    let (mut rt, rx, stream) = active_thread();
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{
+            "thread":{"id":"t","worktreePath":"/repo"},
+            "runs":[{"id":"r1","ordinal":1,"status":"completed"}],
+            "visibleTurnItems":[],
+            "checkpointScopes":[{"id":"root","kind":"root_run"}],
+            "checkpoints":[{
+                "id":"c1","scopeId":"root","runId":"r1","ordinalWithinScope":1,"appRunOrdinal":1,"status":"ready",
+                "files":[{"path":"notes.txt","kind":"modified","additions":1,"deletions":1}]
+            }]
+        }}),
+    );
+    rt.frame(0.3);
+    let _ = rx.try_iter().count();
+    rt.click("header-diff");
+    rt.frame(0.3);
+    let calls: Vec<Value> = rx.try_iter().collect();
+    let of = |id: &str| {
+        calls
+            .iter()
+            .find(|call| call["params"]["id"] == id)
+            .unwrap()
+    };
+    let refusal = "Only full access can read this checkout.";
+    refuse(&mut rt, of("git.edits"), refusal);
+    refuse(&mut rt, of("git.diff"), refusal);
+    reply(
+        &mut rt,
+        of("threads.diff"),
+        json!({"diff":file("notes.txt", 1, "from the turn")}),
+    );
+    rt.frame(0.3);
+    assert!(shows(&rt, "from the turn") && !shows(&rt, refusal));
+    assert!(rt.find("diff-refresh").is_some());
+}

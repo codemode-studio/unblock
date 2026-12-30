@@ -147,9 +147,10 @@ module.exports = function session({ threadId, folder, baseRef }, call, interrupt
     const { sources, error, root } = reading.result;
     reading = null;
     if (error) {
-      stale = true;
-      if (state.loading) state.error = error;
+      if (state.loading && state.turnSource) publish({ sources: [], root: state.root });
+      else if (state.loading) state.error = error;
       state.loading = false;
+      stale = true;
     } else {
       const known = new Map(state.sources.map((source) => [source.id, source]));
       next = {
