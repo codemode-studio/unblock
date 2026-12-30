@@ -889,6 +889,38 @@ describe("git", () => {
     expect(items[0]).toEqual({ _tag: "watch", coverage: "partial" });
   });
 
+  it("tells a review of every edit, even one that keeps the counts or lies deep in a new folder", async () => {
+    const { work } = repositories(kernel.home);
+    const write = (path: string, text: string) =>
+      NodeFS.writeFileSync(NodePath.join(work, path), text);
+    write("README.md", "first\n");
+    NodeFS.mkdirSync(NodePath.join(work, "new", "deep", "er"), { recursive: true });
+    write("new/deep/er/note.md", "first\n");
+
+    await kernel.run(
+      Effect.gen(function* () {
+        const client = yield* KernelClient.KernelClient;
+        const items = yield* Queue.unbounded<unknown>();
+        yield* client["stream.subscribe"]({ id: "git.edits", input: { folder: work } }).pipe(
+          Stream.runForEach(({ item }) => Queue.offer(items, item)),
+          Effect.forkScoped,
+        );
+        expect(yield* Queue.take(items)).toEqual({ coverage: "full" });
+        const reads = Effect.gen(function* () {
+          yield* Queue.take(items);
+          const { sources } = (yield* invoke("git.diff", { folder: work })) as {
+            readonly sources: ReadonlyArray<{ readonly diff: string }>;
+          };
+          return sources[0]!.diff;
+        });
+        write("README.md", "other\n");
+        expect(yield* reads).toContain("+other");
+        write("new/deep/er/note.md", "again\n");
+        expect(yield* reads).toContain("+again");
+      }),
+    );
+  });
+
   it("keeps every git command and stream from a link below full access", async () => {
     const result = await kernel.run(
       Effect.gen(function* () {

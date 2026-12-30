@@ -712,11 +712,11 @@ const check = async (socket) => {
       once(patch, relativePath);
       once(patch, before);
       await run("projects.writeFile", { cwd: folder, relativePath, contents: after + "\n" });
-      await tap("diff-refresh");
       await wait({ key: "diff-line-0-new-1", text: after });
-      const refreshed = await capture("diff-refreshed");
-      once(refreshed, after);
-      assert.ok(!refreshed.some((e) => e.text === before));
+      const followed = await capture("diff-followed");
+      once(followed, after);
+      assert.ok(!followed.some((e) => e.text === before || e.key === "diff-refresh"));
+      passed("An edit on disk showed in the open Review panel by itself");
 
       const { refName, branchChanges } = await run("git.refresh", { folder, omitFiles: true });
       assert.ok(branchChanges.baseRef);

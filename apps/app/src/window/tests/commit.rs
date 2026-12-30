@@ -1,12 +1,12 @@
-use super::{panel::next_call, *};
+use super::{changes::follow, panel::next_call, *};
 
-fn patch(path: &str, blob: &str) -> String {
+pub(super) fn patch(path: &str, blob: &str) -> String {
     format!(
         "diff --git a/{path} b/{path}\nindex 1111111..{blob} 100644\n--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-old\n+{blob}\n"
     )
 }
 
-fn sources(files: &[(&str, &str)]) -> Value {
+pub(super) fn sources(files: &[(&str, &str)]) -> Value {
     let diff: String = files.iter().map(|(path, blob)| patch(path, blob)).collect();
     json!({"cwd":"/repo","sources":[
         {"id":"working-tree","kind":"working-tree","title":"Uncommitted","diff":diff,"truncated":false},
@@ -14,7 +14,7 @@ fn sources(files: &[(&str, &str)]) -> Value {
     ]})
 }
 
-fn ticked(rt: &Runtime<Window>) -> Vec<(String, bool)> {
+pub(super) fn ticked(rt: &Runtime<Window>) -> Vec<(String, bool)> {
     let shown = rt.elements();
     let boxes = shown.iter().filter(|e| {
         !e.exiting
@@ -39,14 +39,14 @@ fn ticked(rt: &Runtime<Window>) -> Vec<(String, bool)> {
         .collect()
 }
 
-fn ticks(files: &[(&str, bool)]) -> Vec<(String, bool)> {
+pub(super) fn ticks(files: &[(&str, bool)]) -> Vec<(String, bool)> {
     files
         .iter()
         .map(|(path, on)| (path.to_string(), *on))
         .collect()
 }
 
-fn typed(rt: &Runtime<Window>) -> String {
+pub(super) fn typed(rt: &Runtime<Window>) -> String {
     let key = "commit-message-t\n/repo";
     rt.state
         .text_fields
@@ -63,13 +63,13 @@ fn review(files: &[(&str, &str)]) -> (Runtime<Window>, Receiver<Value>) {
     (rt, rx)
 }
 
-fn write(rt: &mut Runtime<Window>, text: &str) {
+pub(super) fn write(rt: &mut Runtime<Window>, text: &str) {
     rt.click("commit-message-t\n/repo");
     rt.paste(text);
     rt.frame(0.1);
 }
 
-fn refuse(rt: &mut Runtime<Window>, call: &Value, reason: &str) {
+pub(super) fn refuse(rt: &mut Runtime<Window>, call: &Value, reason: &str) {
     receive(
         rt,
         Data::from_json(&json!({"id":call["id"],"error":{"message":reason}})),
@@ -223,6 +223,7 @@ fn a_failed_commit_of_a_file_past_a_cut_diff_keeps_its_message() {
 #[test]
 fn a_failed_push_goes_away_once_its_branch_is_no_longer_checked_out() {
     let (mut rt, rx) = review(THREE);
+    let edits = next_call(&rx, "git.edits");
     write(&mut rt, "fix: keep the order");
     commit_and_push(&mut rt);
     refuse(
@@ -233,7 +234,7 @@ fn a_failed_push_goes_away_once_its_branch_is_no_longer_checked_out() {
     reply(&mut rt, &next_call(&rx, "git.diff"), sources(&[]));
     rt.frame(0.3);
     assert!(rt.find("commit-push-again").is_some());
-    rt.click("diff-refresh");
+    follow(&mut rt, &edits, "full");
     let mut switched = sources(&[]);
     switched["sources"][1]["headRef"] = "main".into();
     reply(&mut rt, &next_call(&rx, "git.diff"), switched);
@@ -352,4 +353,36 @@ fn the_commit_row_counts_uncommitted_files_and_opens_them_over_another_compariso
         Some("Uncommitted")
     );
     assert!(rt.find("commit-bar").is_some());
+}
+
+#[test]
+fn a_read_during_a_commit_that_fails_leaves_the_ticks_and_the_message() {
+    for lost in [false, true] {
+        let (mut rt, rx) = review(THREE);
+        let edits = next_call(&rx, "git.edits");
+        rt.click("commit-file-2");
+        write(&mut rt, "fix: keep the order");
+        rt.click("commit");
+        let commit = next_call(&rx, "git.commit");
+        follow(&mut rt, &edits, "full");
+        reply(&mut rt, &next_call(&rx, "git.diff"), sources(&[]));
+        rt.frame(0.3);
+        if lost {
+            offline(&mut rt);
+            rt.frame(0.1);
+            restore_sidebar(&mut rt);
+        } else {
+            refuse(&mut rt, &commit, "a.ts has no title");
+        }
+        rt.frame(0.1);
+        reply(&mut rt, &next_call(&rx, "git.diff"), sources(THREE));
+        rt.frame(0.3);
+        assert_eq!(typed(&rt), "fix: keep the order", "lost: {lost}");
+        assert!(rt.find("commit-error").is_some(), "lost: {lost}");
+        assert_eq!(
+            ticked(&rt),
+            ticks(&[("a.ts", true), ("b.ts", true), ("c.ts", false)]),
+            "lost: {lost}"
+        );
+    }
 }

@@ -97,6 +97,15 @@ const Status = Stream.make("git.status", {
   access: "read",
 });
 
+const Edits = Stream.make("git.edits", {
+  title: "Edits in a checkout",
+  description:
+    "An item now, then one after each burst of changes to the files, index or branches of the repository a folder is in, for reading git.diff again. coverage says how much of it is watched.",
+  input: Schema.Struct({ folder: Folder }),
+  item: Schema.Struct({ coverage: Watch.Coverage }),
+  access: "read",
+});
+
 const Refresh = Command.make("git.refresh", {
   title: "Read a repository's status",
   description:
@@ -342,13 +351,32 @@ export default Extension.make({
       );
 
     let sequence = Date.now();
+    yield* Stream.handle(Edits, ({ folder }, { caller }) =>
+      EffectStream.unwrap(
+        Effect.gen(function* () {
+          const { driver, watches } = yield* git;
+          const found = yield* Access.checkout(driver, folder, caller, "read");
+          const { coverage, edits } = yield* watches.retain(found.root ?? found.folder);
+          return EffectStream.zipLatestWith(
+            SubscriptionRef.changes(coverage),
+            SubscriptionRef.changes(edits),
+            (covered) => ({ sequence: ++sequence, item: { coverage: covered } }),
+          );
+        }),
+      ).pipe(
+        EffectStream.mapError((error) =>
+          error._tag === "CommandFailure" ? error : explain(error),
+        ),
+      ),
+    );
+
     yield* Stream.handle(Status, ({ folder, omitFiles }, { caller }) =>
       EffectStream.unwrap(
         Effect.gen(function* () {
           const { driver, broadcaster, watches } = yield* git;
           const found = yield* Access.checkout(driver, folder, caller, "read");
           const cwd = found.root ?? found.folder;
-          const coverage = yield* watches.retain(cwd);
+          const { coverage } = yield* watches.retain(cwd);
           const now = yield* SubscriptionRef.get(coverage);
           const later = SubscriptionRef.changes(coverage).pipe(
             EffectStream.changes,

@@ -23,6 +23,8 @@ function draftOf(threadId, folder) {
       put: 0,
       /** The version of each file as last shown. */
       seen: new Map(),
+      /** The files last taken in, by path. */
+      files: new Map(),
       /** Files left out by hand. */
       off: new Set(),
       /** Files that appeared or changed while the bar was open, left out until someone ticks them. */
@@ -73,11 +75,15 @@ function settle(draft, present, complete) {
   if (attempt.lost) draft.error = landed ? (attempt.push ? PUSH_LOST : null) : LOST;
 }
 
-/** Takes in the files `state` shows now. */
+/**
+ * Takes in the files `state` shows now, unless they may come from a read during a commit. Git moves
+ * files between its lists then, so such a read can miss some.
+ */
 function show(draft, state) {
+  if (draft.busy || !state.current()) return;
   const { source } = state;
-  if (draft.source === source) return;
   const reads = draft.state !== state || draft.read !== state.read;
+  if (draft.source === source && !reads) return;
   const files = filesOf(source);
   if (reads) {
     const opens = draft.state !== state && !draft.kept && !draft.message.trim();
@@ -88,7 +94,7 @@ function show(draft, state) {
     const present = new Set((source.files ?? source.parsed).map(({ path }) => path));
     for (const left of [draft.off, draft.held])
       for (const path of left) if (!present.has(path)) left.delete(path);
-    if (draft.attempt && !draft.busy) settle(draft, present, !source.truncated || !!source.files);
+    if (draft.attempt) settle(draft, present, !source.truncated || !!source.files);
     if (draft.unpushed && draft.branch && draft.branch !== branchOf(state))
       Object.assign(draft, { error: null, unpushed: false });
   }
@@ -107,10 +113,10 @@ function session(state, call, reload) {
   const draft = draftOf(threadId, folder);
   show(draft, state);
   const { files, source } = draft;
-  const ticked = (path) => !draft.off.has(path) && !draft.held.has(path);
+  const ticked = (path) => files.has(path) && !draft.off.has(path) && !draft.held.has(path);
   const chosen = [...files.values()].filter(({ path }) => ticked(path));
   const all = chosen.length === files.size;
-  const reading = !!state.key || !!state.rest;
+  const unsettled = state.unsettled();
   const working = !!draft.busy;
 
   const tick = (path, on) => {
@@ -207,7 +213,7 @@ function session(state, call, reload) {
             key: "commit-push-again",
             title: "Push",
             compact: true,
-            disabled: working,
+            disabled: working || unsettled,
             onPress: pushAgain,
           })
         : null,
@@ -270,7 +276,7 @@ function session(state, call, reload) {
           symbol: draft.writing ? "spinner" : "regenerate",
           spinning: draft.writing,
           size: 24,
-          onPress: draft.writing || working || reading || !chosen.length ? undefined : write,
+          onPress: draft.writing || working || unsettled || !chosen.length ? undefined : write,
         }),
       ],
     );
@@ -308,7 +314,7 @@ function session(state, call, reload) {
 
   function actions() {
     const count = chosen.length;
-    const ready = !working && !reading && count > 0 && !!draft.message.trim();
+    const ready = !working && !unsettled && count > 0 && !!draft.message.trim();
     if (!ready) draft.menu = false;
     const dismiss = () => {
       draft.menu = false;
@@ -358,13 +364,13 @@ function session(state, call, reload) {
     tick: working ? null : (path) => tick(path, !ticked(path)),
     bar() {
       const failure = problem();
-      if (!files.size && !failure) return null;
+      if (!files.size && !failure && !working) return null;
       return col({ key: "commit-bar", w: "full", shrink: false }, [
         ui.divider(),
         col({ w: "full", pad: 12, gap: 10, shrink: false }, [
           failure,
-          files.size ? message() : null,
-          files.size
+          files.size || working ? message() : null,
+          files.size || working
             ? row({ w: "full", align: "center", gap: 8 }, [
                 everyFile(),
                 box({ grow: 1 }),

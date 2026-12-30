@@ -11,6 +11,7 @@ const context = require("./context");
 const threadRow = require("./line");
 const threadPreview = require("./preview");
 const commits = require("./commit");
+const changesOf = require("./changes");
 const diff = require("./diff");
 const checkout = require("./checkout");
 const session = require("./session");
@@ -46,6 +47,8 @@ let older;
 let machine;
 let folderApps;
 let comparison;
+/** The comparison whose checkout is followed. */
+let watched;
 let reader;
 let terminal;
 let pullRequest;
@@ -1197,62 +1200,15 @@ function compactContext(threadId) {
   refresh();
 }
 
-function loadDiff(state) {
-  if (state !== comparison) return;
-  state.menu = false;
-  state.error = null;
-  state.git = null;
-  state.rest = null;
-  state.key = callFor(state.threadId)("command.invoke", "git.diff", {
-    folder: state.folder,
-    baseRef: state.baseRef,
-  });
-  state.turnKey =
-    state.turn == null
-      ? null
-      : call("command.invoke", "threads.diff", { threadId: state.threadId, turn: state.turn });
-}
-
-function loadRest(state) {
-  const { source } = state;
-  if (state.rest || state.key || !source || source.kind === "turn") return;
-  const files = diff.missing(source);
-  if (!files.length) return;
-  const baseRef = state.baseRef ?? source.baseRef;
-  state.rest = {
-    source,
-    files,
-    key: callFor(state.threadId)("command.invoke", "git.diff", {
-      folder: state.folder,
-      ...(baseRef && { baseRef }),
-      ...(source.mergeBase && { mergeBase: source.mergeBase }),
-      files: files.map(({ path, previousPath, changeType }) => ({
-        path,
-        previousPath: previousPath ?? null,
-        sourceKind: source.kind,
-        ...(changeType && { changeType }),
-      })),
-    }),
-  };
-}
-
-function loadedRest(state, frame) {
-  const { source, files } = state.rest;
-  state.rest = null;
-  const next = diff.grown(source, files, frame.result?.sources);
-  state.sources = state.sources.map((each) => (each === source ? next : each));
-  if (state.source === source) state.source = next;
-}
-
 function reloadChanges(threadId, turn) {
   if (details?.threadId === threadId) details.repo = null;
   if (comparison?.threadId !== threadId) return;
   if (turn !== undefined && comparison.turn > turn) comparison.turn = comparison.turnSource = null;
-  loadDiff(comparison);
+  comparison.load();
 }
 
 function committed(threadId) {
-  if (comparison?.threadId === threadId) loadDiff(comparison);
+  if (comparison?.threadId === threadId) comparison.load();
   if (details?.threadId === threadId) {
     details.gitKey = null;
     refreshDetails();
@@ -1285,24 +1241,6 @@ function finishRewind() {
   rollbackNotice = { threadId, turn, restoreFiles, beforeRollback };
   if (restoreFiles) reloadChanges(threadId, turn);
   if (prompt) return { restoreDraft: threadId, text: prompt };
-}
-
-function settleDiff(state) {
-  if (state.turnKey || !state.git) return;
-  state.key = null;
-  const { sources, error, root } = state.git;
-  state.root = root;
-  state.read = (state.read ?? 0) + 1;
-  state.sources = state.turnSource ? [state.turnSource, ...sources] : sources;
-  if (!state.sources.length) {
-    state.error = error;
-    return;
-  }
-  state.source =
-    (state.showTurn && state.turnSource) ||
-    state.sources.find((source) => source.id === state.source?.id) ||
-    state.sources[0];
-  state.showTurn = false;
 }
 
 function startIssueThread(project, issueDetail) {
@@ -1523,7 +1461,7 @@ function panel(view, input) {
     issue = null;
   }
   if (!connected) {
-    comparison = null;
+    if (input.tab.kind !== "diff") comparison = null;
     reader = null;
     pullRequest?.detach();
     pullRequest = null;
@@ -1532,7 +1470,7 @@ function panel(view, input) {
     device?.detach();
     device = null;
     linked = null;
-    return null;
+    return comparison?.source ? changesPanel(input, comparison.opens) : null;
   }
   const { checkout: worktree } = input.tab;
   const open = (target) =>
@@ -1704,28 +1642,30 @@ function panel(view, input) {
   }
   reader = null;
   const baseRef = input.tab.branchRange ? input.tab.baseRef : undefined;
-  if (
-    comparison?.threadId !== threadId ||
-    comparison.folder !== folder ||
-    comparison.baseRef !== baseRef
-  ) {
-    comparison = { threadId, folder, baseRef, folded: new Set() };
+  const request = input.tab.serial;
+  if (!comparison?.matches({ threadId, folder, baseRef })) {
+    comparison = changesOf({ threadId, folder, baseRef }, callFor(threadId), interrupt);
+    comparison.request = request;
   }
-  if (requestedTurnDiff?.threadId === threadId) {
-    comparison.turn = requestedTurnDiff.turn;
-    comparison.showTurn = true;
+  const turn = requestedTurnDiff?.threadId === threadId ? requestedTurnDiff.turn : null;
+  if (turn !== null) {
+    Object.assign(comparison, { turn, showTurn: true });
     requestedTurnDiff = null;
-    comparison.request = null;
   }
-  if (comparison.request !== input.tab.serial) {
-    comparison.request = input.tab.serial;
-    loadDiff(comparison);
-  }
+  if (!comparison.start() && (turn !== null || comparison.request !== request)) comparison.load();
+  comparison.request = request;
+  comparison.opens = open;
+  comparison.advance();
+  return changesPanel(input, open);
+}
+
+function changesPanel(input, open) {
   const state = comparison;
-  loadRest(state);
+  const { threadId } = state;
   const commit = () => commits.session(state, callFor(threadId), () => committed(threadId));
+  const again = state.needsRefresh() && { refresh: state.load };
   return motion({ w: "full", grow: 1, minH: 0 }, [
-    diff.render({ ...input, state, open, commit, refresh: () => loadDiff(state) }),
+    diff.render({ ...input, ...again, state, open, commit }),
   ]);
 }
 
@@ -1950,7 +1890,7 @@ function branchesOf(threadId) {
       key: callFor(threadId)("command.invoke", id, { folder, ...input }),
       done: () => {
         if (reader?.threadId === threadId && reader.cwd === folder) reader = null;
-        if (comparison?.threadId === threadId && comparison.folder === folder) loadDiff(comparison);
+        if (comparison?.threadId === threadId && comparison.folder === folder) comparison.load();
         if (details?.threadId !== threadId) return;
         details.repo = details.gitKey = null;
         refreshDetails();
@@ -2252,24 +2192,7 @@ function receive(answer) {
   if (media?.lists.receive(frame)) return;
   if (media?.locating.has(frame.id)) return locatedAttachments(frame);
   if (pullRequestSession.receivePost(frame) || pullRequest?.receive(frame)) return;
-  if (comparison?.turnKey && frame.id === comparison.turnKey) {
-    comparison.turnKey = null;
-    const patch = frame.result?.diff;
-    comparison.turnSource =
-      typeof patch === "string"
-        ? { id: "turn", kind: "turn", title: "Turn " + comparison.turn, diff: patch }
-        : null;
-    return settleDiff(comparison);
-  }
-  if (comparison?.rest && frame.id === comparison.rest.key) return loadedRest(comparison, frame);
-  if (comparison?.key && frame.id === comparison.key) {
-    const sources = frame.result?.sources;
-    comparison.git =
-      frame.error || !Array.isArray(sources) || !sources.length
-        ? { sources: [], error: rpc.reason(frame.error, "Could not load changes. Try refreshing.") }
-        : { sources, root: frame.result.cwd };
-    return settleDiff(comparison);
-  }
+  if (comparison?.receive(frame)) return;
   if (commits.receive(frame) || attachments.receive(frame) || references.receive(frame)) return;
   if (secrets.keeping.has(frame.id) || answering.has(frame.id)) return receiveSecret(frame);
   if (!frame.chunk && edits.size) {
@@ -2526,7 +2449,7 @@ function offline() {
     media.locating.clear();
     Object.assign(media, { stale: true, asked: new Set() });
   }
-  comparison = null;
+  comparison?.offline();
   issue?.detach();
   issue = null;
   avatars.offline();
@@ -3547,6 +3470,8 @@ module.exports = {
   },
   keepDraft,
   drain() {
+    if (watched !== comparison) watched?.detach();
+    watched = comparison;
     return outgoing.splice(0);
   },
   header(view, input) {

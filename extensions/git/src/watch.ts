@@ -119,10 +119,16 @@ export const watchCheckout = (
 
   const workingDirectories = (root: string) =>
     Effect.map(
-      git(["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--directory"]),
-      (listed) => {
+      Effect.all(
+        [
+          git(["ls-files", "-z", "--cached", "--others", "--exclude-standard"]),
+          git(["ls-files", "-z", "--others", "--exclude-standard", "--directory"]),
+        ],
+        { concurrency: "unbounded" },
+      ),
+      (listings) => {
         const directories = new Set([root]);
-        for (const file of listed?.stdout.split("\0") ?? []) {
+        for (const file of listings.flatMap((listed) => listed?.stdout.split("\0") ?? [])) {
           if (file.length === 0) continue;
           const relative = file.endsWith("/") ? file.slice(0, -1) : NodePath.dirname(file);
           let current = relative;
@@ -272,9 +278,15 @@ export const watchCheckout = (
   });
 };
 
+interface Watched {
+  readonly coverage: SubscriptionRef.SubscriptionRef<Coverage>;
+  /** How often the checkout has changed, counting the start of the watch as the first time. */
+  readonly edits: SubscriptionRef.SubscriptionRef<number>;
+}
+
 /**
  * One watch per checkout, however many subscribers want it, closed when the
- * last leaves. `retain` gives how much of it is watched.
+ * last leaves. `retain` gives how much of it is watched and each change to it.
  */
 export const makeWatches = (
   driver: GitVcsDriver.GitVcsDriver["Service"],
@@ -282,14 +294,7 @@ export const makeWatches = (
 ) =>
   Effect.gen(function* () {
     const parent = yield* Effect.scope;
-    const active = new Map<
-      string,
-      {
-        users: number;
-        scope: Scope.Closeable;
-        coverage: SubscriptionRef.SubscriptionRef<Coverage>;
-      }
-    >();
+    const active = new Map<string, Watched & { users: number; scope: Scope.Closeable }>();
     const release = (cwd: string) =>
       Effect.suspend(() => {
         const entry = active.get(cwd);
@@ -301,18 +306,26 @@ export const makeWatches = (
       });
     const acquire = (cwd: string) =>
       Effect.gen(function* () {
-        const coverage = yield* SubscriptionRef.make<Coverage>("full");
+        const watched: Watched = {
+          coverage: yield* SubscriptionRef.make<Coverage>("full"),
+          edits: yield* SubscriptionRef.make(0),
+        };
         const entry = active.get(cwd);
         if (entry !== undefined) {
           entry.users += 1;
-          return entry.coverage;
+          return entry;
         }
         const scope = Scope.forkUnsafe(parent);
-        active.set(cwd, { users: 1, scope, coverage });
-        yield* watchCheckout(driver, cwd, changed(cwd), coverage).pipe(
-          Effect.provideService(Scope.Scope, scope),
-        );
-        return coverage;
+        active.set(cwd, { users: 1, scope, ...watched });
+        const edited = SubscriptionRef.update(watched.edits, (edits) => edits + 1);
+        yield* watchCheckout(
+          driver,
+          cwd,
+          Effect.andThen(edited, changed(cwd)),
+          watched.coverage,
+        ).pipe(Effect.provideService(Scope.Scope, scope));
+        yield* edited;
+        return watched;
       });
     return {
       retain: (cwd: string) => Effect.acquireRelease(acquire(cwd), () => release(cwd)),

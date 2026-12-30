@@ -170,6 +170,54 @@ fn threads_of_a_linked_machine_are_listed_and_everything_they_ask_goes_there() {
 }
 
 #[test]
+fn a_review_on_another_machine_follows_its_edits_and_waits_while_it_is_away() {
+    let (mut rt, rx, _) = linked();
+    open_far(&mut rt, &rx);
+    open_surface(&mut rt, "surface-diff");
+    let calls: Vec<Value> = rx.try_iter().collect();
+    let of = |calls: &[Value], id: &str| {
+        let sent = calls.iter().map(|call| (call, &call["params"]["input"]));
+        sent.filter(|(_, to)| to["command"] == id || to["stream"] == id)
+            .map(|(call, _)| call.clone())
+            .collect::<Vec<_>>()
+    };
+    let source = |files: &[(&str, &str)]| json!({"machine":"key","output":commit::sources(files)});
+    let edits = of(&calls, "git.edits");
+    assert_eq!(edits[0]["params"]["id"], "machines.watch");
+    assert_eq!(edits[0]["params"]["input"]["machine"], "studio");
+    let edits = edits[0]["id"].as_str().unwrap();
+    reply(
+        &mut rt,
+        &of(&calls, "git.diff")[0],
+        source(&[("a.ts", "aaaaaaa")]),
+    );
+    deliver(&mut rt, edits, json!({"item":{"coverage":"full"}}));
+    reply(
+        &mut rt,
+        &there(&rx, "git.diff"),
+        source(&[("a.ts", "aaaaaaa"), ("b.ts", "bbbbbbb")]),
+    );
+    rt.click("commit-message-far\n/there/repo");
+    rt.paste("fix: b");
+    rt.frame(0.3);
+    assert!(shows(&rt, "bbbbbbb") && element(&rt, "commit").focusable);
+
+    deliver(&mut rt, edits, json!({"away":"The connection ended."}));
+    rt.frame(0.3);
+    assert!(shows(&rt, "bbbbbbb") && !element(&rt, "commit").focusable);
+    assert!(rt.find("diff-refresh").is_none());
+    assert!(of(&rx.try_iter().collect::<Vec<_>>(), "git.diff").is_empty());
+
+    deliver(&mut rt, edits, json!({"item":{"coverage":"full"}}));
+    let again = of(&rx.try_iter().collect::<Vec<_>>(), "git.diff");
+    assert_eq!(again.len(), 1);
+    assert!(!element(&rt, "commit").focusable);
+    reply(&mut rt, &again[0], source(&[("a.ts", "a2a2a2a")]));
+    rt.frame(0.3);
+    assert!(shows(&rt, "a2a2a2a") && !shows(&rt, "bbbbbbb"));
+}
+
+#[test]
 fn a_subagent_on_another_machine_opens_its_own_files_in_the_main_view() {
     let (mut rt, rx, _) = linked();
     let stream = open_far(&mut rt, &rx);

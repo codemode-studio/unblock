@@ -5231,6 +5231,7 @@ fn a_diff_cut_at_its_limit_loads_the_files_it_left_out() {
         let (mut rt, rx) = live_header();
         open_surface(&mut rt, "surface-diff");
         let read = rx.try_recv().unwrap();
+        assert_eq!(rx.try_recv().unwrap()["params"]["id"], "git.edits");
         reply(&mut rt, &read, cut.clone());
         rt.frame(0.3);
         let rest = rx.try_recv().expect("read the files left out");

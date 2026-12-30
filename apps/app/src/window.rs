@@ -1261,6 +1261,7 @@ fn live_thread_sources() -> ViewSources {
         )
         .with("checkout.js", extension_view!("projects/views/checkout.js"))
         .with("commit.js", extension_view!("git/views/commit.js"))
+        .with("changes.js", extension_view!("git/views/changes.js"))
         .with(
             "file-parts.js",
             extension_view!("projects/views/file-parts.js"),
@@ -2957,6 +2958,7 @@ mod tests {
     mod automations;
     mod background;
     mod browser;
+    mod changes;
     mod commit;
     mod composer_motion;
     mod conversation;
@@ -7358,6 +7360,7 @@ mod tests {
         let (mut rt, rx) = live_header();
         open_surface(&mut rt, "surface-diff");
         let read = rx.try_recv().unwrap();
+        assert_eq!(rx.try_recv().unwrap()["params"]["id"], "git.edits");
         reply(
             &mut rt,
             &read,
@@ -8879,10 +8882,20 @@ mod tests {
         assert_eq!(read["method"], "command.invoke");
         assert_eq!(
             read["params"],
-            json!({"id":"git.diff","input":{"folder":"/repo"}})
+            json!({"id":"git.diff","input":{"folder":"/repo","includeFileFingerprints":true}})
         );
+        let end_edits = |rt: &mut Runtime<Window>| {
+            let edits = rx.try_recv().unwrap();
+            assert_eq!(
+                edits["params"],
+                json!({"id":"git.edits","input":{"folder":"/repo"}})
+            );
+            let unknown = json!({"id":edits["id"],"error":{"message":"Unknown stream"}});
+            receive(rt, Data::from_json(&unknown));
+        };
         progress(&rt, "diff-loading");
         assert!(rt.find("diff-refresh").is_none());
+        end_edits(&mut rt);
         let pending = |rt: &mut Runtime<Window>| {
             rt.capture_subtree_pixels("diff-loading")
                 .unwrap()
@@ -8927,13 +8940,15 @@ mod tests {
         assert!(rt.find("open-line-0-new-10").is_some());
         rt.click("diff-refresh");
         rt.frame(0.016);
+        let again = rx.try_recv().unwrap();
         let retained = rt.find("diff-line-0-new-10").is_some() && rt.find("diff-loading").is_none();
         assert!(
             !overlap && retained,
             "loading overlaps patch: {overlap}, patch retained: {retained}"
         );
         assert!(!element(&rt, "diff-refresh").focusable);
-        reply(&mut rt, &rx.try_recv().unwrap(), patch);
+        end_edits(&mut rt);
+        reply(&mut rt, &again, patch);
         rt.click("diff-file-0");
         rt.frame(0.4);
         assert!(rt.find("diff-line-0-new-10").is_none());
@@ -8963,6 +8978,7 @@ mod tests {
         rt.click("diff-refresh");
         rt.frame(0.2);
         let refresh = rx.try_recv().unwrap();
+        end_edits(&mut rt);
         receive(
             &mut rt,
             Data::from_json(&json!({"id":refresh["id"],"error":{"message":"Not a repository"}})),
@@ -8972,6 +8988,7 @@ mod tests {
         rt.click("diff-refresh");
         rt.frame(0.2);
         let retry = rx.try_recv().unwrap();
+        end_edits(&mut rt);
         assert_eq!(retry["params"], read["params"]);
         reply(
             &mut rt,
@@ -9018,6 +9035,7 @@ diff --git a/unresolved "b/\377"
             &rx.try_recv().unwrap(),
             json!({"sources":[source]}),
         );
+        assert_eq!(rx.try_recv().unwrap()["params"]["id"], "git.edits");
         assert_eq!(
             [0, 1, 2, 3, 4].map(|i| rt.find(&format!("open-file-{i}")).is_some()),
             [false, true, false, true, false],
@@ -9048,7 +9066,9 @@ diff --git a/unresolved "b/\377"
         sidebar_change(&mut rt, json!({"kind":"row.updated","row":row}));
         let open = |rt: &mut Runtime<Window>| {
             open_surface(rt, "surface-diff");
-            rx.try_recv().unwrap()
+            let read = panel::next_call(&rx, "git.diff");
+            rx.try_iter().for_each(drop);
+            read
         };
         let first = open(&mut rt);
         rt.click("other");
@@ -9252,8 +9272,9 @@ diff --git a/unresolved "b/\377"
         let diff = rx.try_recv().unwrap();
         assert_eq!(
             diff["params"],
-            json!({"id":"git.diff","input":{"folder":"/worktree","baseRef":"develop"}})
+            json!({"id":"git.diff","input":{"folder":"/worktree","baseRef":"develop","includeFileFingerprints":true}})
         );
+        assert_eq!(rx.try_recv().unwrap()["params"]["id"], "git.edits");
         reply(
             &mut rt,
             &diff,

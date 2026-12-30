@@ -33,31 +33,25 @@ function destination(raw) {
   return path?.startsWith("b/") ? path.slice(2) : null;
 }
 
-function parse(source) {
-  const metadata = new Map((source.files ?? []).map((entry) => [entry.path, entry]));
-  const files = [];
-  let additions = 0;
-  let deletions = 0;
-  let file;
+/** Counts every drawn line and file that differs from the last, so equal versions draw the same. */
+let versions = 0;
+
+function parseFile(patch) {
+  const [first, ...rest] = patch.split("\n");
+  const header = first.match(/^(?:"(?:\\.|[^"\\])*"|a\/.*?) ("?b\/.*)$/);
+  const file = {
+    patch,
+    path: header && destination(header[1]),
+    additions: 0,
+    deletions: 0,
+    firstAddedLine: undefined,
+    lines: [],
+    nextLine: 0,
+    version: ++versions,
+  };
   let oldLine;
   let newLine;
-  for (const line of source.diff.split("\n")) {
-    if (line.startsWith("diff --git ")) {
-      const header = line.match(/^diff --git (?:"(?:\\.|[^"\\])*"|a\/.*?) ("?b\/.*)$/);
-      const path = header && destination(header[1]);
-      file = {
-        path,
-        named: false,
-        additions: 0,
-        deletions: 0,
-        firstAddedLine: undefined,
-        lines: [],
-      };
-      files.push(file);
-      oldLine = undefined;
-      continue;
-    }
-    if (!file) continue;
+  for (const line of rest) {
     if (oldLine === undefined) {
       if (line === "+++ /dev/null" || line.startsWith("deleted file mode ")) file.deleted = true;
       else if (line.startsWith("+++ ")) file.path = destination(line.slice(4).split("\t")[0]);
@@ -81,61 +75,164 @@ function parse(source) {
     const after = mark === "-" ? null : newLine++;
     if (mark === "+") {
       file.additions++;
-      additions++;
       if (file.firstAddedLine === undefined) file.firstAddedLine = after;
-    } else if (mark === "-") {
-      file.deletions++;
-      deletions++;
-    }
+    } else if (mark === "-") file.deletions++;
     file.lines.push({ mark, text: line.slice(1), before, after });
   }
-  for (const entry of files) {
-    const path = entry.path;
-    const resolved = path && path.split("/").every((part) => part && part !== "." && part !== "..");
-    entry.canOpen = resolved && !entry.deleted && metadata.get(path)?.changeType !== "deleted";
-    entry.named = !!resolved;
-    if (!resolved) entry.path = "Unknown file";
+  file.named = !!file.path?.split("/").every((part) => part && part !== "." && part !== "..");
+  if (!file.named) file.path = "Unknown file";
+  return file;
+}
+
+const signOf = (line) => (line.header ? "@@" : line.mark + line.text);
+
+function onlyPlaces(lines, from, to) {
+  const places = new Map();
+  for (let i = from; i < to; i++) {
+    const sign = signOf(lines[i]);
+    places.set(sign, places.has(sign) ? null : i);
   }
-  source.parsed = files;
-  source.totals = { additions, deletions };
-  return files;
+  return places;
+}
+
+/** Calls `pair` with the places of the lines of `from` and `to` that are the same line, in order. */
+function pairLines(from, to, pair) {
+  const between = (a, aEnd, b, bEnd) => {
+    while (a < aEnd && b < bEnd && signOf(from[a]) === signOf(to[b])) pair(a++, b++);
+    while (a < aEnd && b < bEnd && signOf(from[aEnd - 1]) === signOf(to[bEnd - 1]))
+      pair(--aEnd, --bEnd);
+    if (a === aEnd || b === bEnd) return;
+    const places = onlyPlaces(from, a, aEnd);
+    let last = a;
+    let next = b;
+    for (const [sign, at] of onlyPlaces(to, b, bEnd)) {
+      const was = places.get(sign);
+      if (at == null || was == null || was < last) continue;
+      between(last, was, next, at);
+      pair(was, at);
+      last = was + 1;
+      next = at + 1;
+    }
+    if (last > a) return between(last, aEnd, next, bEnd);
+    for (let i = 0; a + i < aEnd && b + i < bEnd; i++) pair(a + i, b + i);
+  };
+  between(0, from.length, 0, to.length);
+}
+
+/** Gives the lines of `file` the ids they had in `previous`, and their versions if they look the same. */
+function keepLines(file, previous) {
+  if (previous) {
+    file.nextLine = previous.nextLine;
+    pairLines(previous.lines, file.lines, (from, to) => {
+      const was = previous.lines[from];
+      const line = file.lines[to];
+      line.id = was.id;
+      const same =
+        was.header === line.header &&
+        was.mark === line.mark &&
+        was.text === line.text &&
+        was.before === line.before &&
+        was.after === line.after;
+      if (same) line.version = was.version;
+    });
+  }
+  for (const line of file.lines) {
+    line.id ??= file.nextLine++;
+    line.version ??= ++versions;
+  }
+}
+
+/** Puts `files` in `source`, each under the id and number it has in `previous`. */
+function place(source, files, previous) {
+  const taken = new Map();
+  const known = new Map(previous?.parsed.map((file) => [file.id, file]));
+  source.nextFile = previous?.nextFile ?? 0;
+  source.totals = { additions: 0, deletions: 0 };
+  source.parsed = files.map((file) => {
+    const again = taken.get(file.path) ?? 0;
+    taken.set(file.path, again + 1);
+    const id = again ? file.path + "\n" + again : file.path;
+    const was = known.get(id);
+    if (file.id === undefined) keepLines(file, was);
+    source.totals.additions += file.additions;
+    source.totals.deletions += file.deletions;
+    return Object.assign(file, { id, number: was?.number ?? source.nextFile++ });
+  });
+}
+
+/** The files of the patch of `source`, the very ones of `previous` that it leaves as they were. */
+function filesOf(source, previous) {
+  const stats = new Map((source.files ?? []).map((entry) => [entry.path, entry]));
+  if (previous) previous.patches ??= new Map(previous.parsed.map((file) => [file.patch, file]));
+  const patches = ("\n" + source.diff.replace(/\n$/, "")).split("\ndiff --git ").slice(1);
+  return patches.map((patch) => {
+    const file = previous?.patches.get(patch) ?? parseFile(patch);
+    const stat = stats.get(file.path);
+    file.canOpen = file.named && !file.deleted && stat?.changeType !== "deleted";
+    file.fingerprint = stat?.fingerprint;
+    return file;
+  });
 }
 
 const FILES_PER_READ = 32;
 const FILES_MOST = 640;
 
+/** `source` with `files` besides those it has whole, in the order Git lists them. */
+function withFiles(source, files, previous) {
+  const kept = source.parsed.filter((file) => source.whole.has(file.path));
+  const whole = new Set([...source.whole, ...files.map(({ path }) => path)]);
+  const order = new Map(source.files.map(({ path }, index) => [path, index]));
+  const next = {
+    ...source,
+    whole,
+    patches: undefined,
+    truncated: source.lost || whole.size < source.files.length,
+  };
+  place(
+    next,
+    [...kept, ...files].toSorted((a, b) => (order.get(a.path) ?? -1) - (order.get(b.path) ?? -1)),
+    previous,
+  );
+  next.totals = { additions: 0, deletions: 0 };
+  for (const { additions, deletions } of source.files) {
+    next.totals.additions += additions;
+    next.totals.deletions += deletions;
+  }
+  return next;
+}
+
+/** Reads the patch of `source`, which takes the place of `previous`. */
+function parse(source, previous) {
+  place(source, filesOf(source, previous), previous);
+  if (!source.truncated || !source.files) return source;
+  source.whole = new Set(source.parsed.slice(0, -1).map((file) => file.path));
+  const stats = new Map(source.files.map((entry) => [entry.path, entry]));
+  const unchanged = (previous?.parsed ?? []).filter(
+    ({ path, fingerprint }) =>
+      fingerprint &&
+      !source.whole.has(path) &&
+      (previous.whole?.has(path) ?? true) &&
+      stats.get(path)?.fingerprint === fingerprint,
+  );
+  return unchanged.length ? withFiles(source, unchanged, previous) : source;
+}
+
 /** The next files a cut patch leaves out, counting the last one it shows, which may end early. */
 function missing(source) {
   if (!source.truncated || source.partial || !source.files) return [];
-  const parsed = source.parsed ?? parse(source);
-  source.whole ??= new Set(parsed.slice(0, -1).map((file) => file.path));
+  if (!source.parsed) parse(source);
   if (source.whole.size >= FILES_MOST) return [];
   return source.files.filter(({ path }) => !source.whole.has(path)).slice(0, FILES_PER_READ);
 }
 
-/** `source` with the `asked` files that `answers` holds, or marked partial when it holds none. */
-function grown(source, asked, answers = []) {
-  const kept = source.parsed.filter((file) => source.whole.has(file.path));
-  const added = answers.flatMap((answer) => parse({ ...answer, files: source.files }));
-  const parsed = [...kept, ...added];
-  const read = new Set(added.map(({ path }) => path));
-  const whole = new Set(source.whole);
-  for (const { path } of asked) if (read.has(path)) whole.add(path);
-  if (whole.size === source.whole.size) return { ...source, partial: true };
-  const totals = { additions: 0, deletions: 0 };
-  for (const { additions, deletions } of source.files) {
-    totals.additions += additions;
-    totals.deletions += deletions;
-  }
-  const cut = answers.some((answer) => answer.truncated);
-  return {
-    ...source,
-    parsed,
-    whole,
-    totals,
-    lost: source.lost || cut,
-    truncated: source.lost || cut || whole.size < source.files.length,
-  };
+/** `source` with the files that `answers` holds, or marked partial when it holds none. */
+function grown(source, answers = [], previous = source) {
+  const added = answers
+    .flatMap((answer) => filesOf(answer, previous))
+    .filter(({ path }) => !source.whole.has(path));
+  if (!added.length) return { ...source, partial: true };
+  const lost = source.lost || answers.some((answer) => answer.truncated);
+  return withFiles({ ...source, lost }, added, previous);
 }
 
 function reviewOf(threadId) {
@@ -311,93 +408,107 @@ function editor(state, comments, anchor) {
   );
 }
 
-function buildRows(state, source, threadId) {
-  const foldVersion = state.foldVersion ?? 0;
-  const cached = state.rowCache;
-  if (
-    cached &&
-    cached.source === source &&
-    cached.foldVersion === foldVersion &&
-    cached.threadId === threadId
-  ) {
-    return cached;
-  }
-  const rows = [];
-  const headerRows = [];
-  const rowIndexByComment = new Map();
-  if (source.truncated) rows.push({ kind: "truncated", rowKey: "diff-truncated" });
-  const totalFiles = source.parsed.length;
-  for (let index = 0; index < totalFiles; index++) {
-    const file = source.parsed[index];
-    const foldId = source.id + "/" + file.path;
-    const folded = state.folded.has(foldId);
-    const isLastFile = index === totalFiles - 1;
-    headerRows.push(rows.length);
-    rows.push({
+function fileRows(file, folded, isLastFile, sourceId) {
+  const { number: index } = file;
+  const rows = [
+    {
       kind: "header",
       rowKey: "diff-file-row-" + index,
       file,
       index,
-      foldId,
+      foldId: sourceId + "/" + file.id,
       folded,
       isLastFile,
-    });
-    if (folded) continue;
-    if (!file.lines.length) {
-      rows.push({ kind: "no-text", rowKey: "diff-empty-file-" + index, index, isLastFile });
+    },
+  ];
+  if (folded) return rows;
+  if (!file.lines.length) {
+    rows.push({ kind: "no-text", rowKey: "diff-empty-file-" + index, index, isLastFile });
+    return rows;
+  }
+  const lastLine = file.lines.at(-1);
+  for (const line of file.lines) {
+    const isLastLine = line === lastLine;
+    const about = { file, index, line, isLastLine, isLastFile };
+    if (line.header) {
+      rows.push({ kind: "hunk", rowKey: "diff-hunk-" + index + "-" + line.id, ...about });
       continue;
     }
-    const totalLines = file.lines.length;
-    for (let lineIndex = 0; lineIndex < totalLines; lineIndex++) {
-      const line = file.lines[lineIndex];
-      const isLastLine = lineIndex === totalLines - 1;
-      if (line.header) {
-        rows.push({
-          kind: "hunk",
-          rowKey: "diff-hunk-" + index + "-" + lineIndex,
-          file,
-          index,
-          line,
-          isLastLine,
-          isLastFile,
-        });
-      } else {
-        const side = line.after === null ? "old" : "new";
-        const number = line.after ?? line.before;
-        const lineKey = "diff-line-" + index + "-" + side + "-" + number;
-        const commentId = threadId + "-" + source.id + "-" + lineKey;
-        rowIndexByComment.set(commentId, rows.length);
-        rows.push({
-          kind: "line",
-          rowKey: "diff-row-" + index + "-" + lineIndex,
-          file,
-          index,
-          line,
-          side,
-          number,
-          lineKey,
-          commentId,
-          isLastLine,
-          isLastFile,
-        });
-      }
-    }
+    const side = line.after === null ? "old" : "new";
+    const number = line.after ?? line.before;
+    rows.push({
+      kind: "line",
+      rowKey: "diff-row-" + index + "-" + line.id,
+      ...about,
+      side,
+      number,
+      lineKey: "diff-line-" + index + "-" + side + "-" + number,
+    });
   }
-  const next = {
-    id: (cached?.id ?? 0) + 1,
+  return rows;
+}
+
+const rowVersion = ({ kind, line, isLastLine, isLastFile }) =>
+  kind === "no-text" ? +isLastFile : line ? line.version * 4 + isLastLine * 2 + isLastFile : 0;
+
+function buildRows(state, source) {
+  const foldVersion = state.foldVersion ?? 0;
+  const cached = state.rowCache;
+  if (cached?.source === source && cached.foldVersion === foldVersion) return cached;
+  const previous = cached?.source.id === source.id ? cached : null;
+  const rows = [];
+  const rowVersions = [];
+  const files = new Map();
+  const add = (entry, version) => {
+    rows.push(entry);
+    rowVersions.push(version);
+  };
+  if (source.truncated) add({ kind: "truncated", rowKey: "diff-truncated" }, 0);
+  for (const file of source.parsed) {
+    const folded = state.folded.has(source.id + "/" + file.id);
+    const isLastFile = file === source.parsed.at(-1);
+    let part = previous?.files.get(file.id);
+    if (part?.file !== file || part.folded !== folded || part.isLastFile !== isLastFile) {
+      const drawn = fileRows(file, folded, isLastFile, source.id);
+      part = { file, folded, isLastFile, rows: drawn, versions: drawn.map(rowVersion) };
+    }
+    files.set(file.id, { ...part, at: rows.length });
+    part.rows.forEach((entry, index) => add(entry, part.versions[index]));
+  }
+  const moved =
+    previous?.rows.length === rows.length &&
+    rows.some((entry, index) => entry.rowKey !== previous.rows[index].rowKey);
+  state.rowCache = {
+    order: previous && !moved ? previous.order : ++versions,
     source,
     foldVersion,
-    threadId,
     rows,
-    headerRows,
-    rowIndexByComment,
-    rowVersions: Array.from({ length: rows.length }, () => 0),
-    editing: state.editing ?? null,
-    draftVersion: state.draftVersion ?? 0,
+    rowVersions,
+    files,
   };
-  state.rowCache = next;
-  return next;
+  return state.rowCache;
 }
+
+/** Sets the versions of the rows that also show what someone ticks and writes. */
+function versionRows(state, cache, commit) {
+  const { source, rows, rowVersions, files } = cache;
+  for (const { file, folded, isLastFile, at } of files.values()) {
+    const ticks = commit && file.named ? [commit.ticked(file.path), !!commit.tick] : [];
+    rowVersions[at] = [file.version, folded, isLastFile, file.canOpen, ...ticks];
+  }
+  const { editing } = state;
+  if (cache.written !== undefined) rowVersions[cache.written] = rowVersion(rows[cache.written]);
+  cache.written = undefined;
+  if (editing?.source !== source.id) return;
+  const part = files.get(editing.file);
+  const at = part && !part.folded ? part.rows.findIndex((each) => isEdited(state, each)) : -1;
+  if (at < 0) return;
+  cache.written = part.at + at;
+  rowVersions[cache.written] = [rowVersion(rows[cache.written]), state.draftVersion ?? 0];
+}
+
+const isEdited = ({ editing }, { file, line }) =>
+  !!line && editing?.file === file.id && editing.line === line.id;
 
 function cardCorners(position) {
   const top = position === "single" || position === "top" ? radius.lg : 0;
@@ -538,11 +649,11 @@ function renderDiffRow(state, entry, input, commit) {
       ),
     ]);
   }
-  const { file, index, line, side, number, lineKey, commentId, isLastFile } = entry;
+  const { file, index, line, side, number, lineKey, isLastFile } = entry;
   const { before, after, mark, text } = line;
   const { comments, open } = input;
   const tone = mark === "+" ? "status-success" : mark === "-" ? "status-danger" : null;
-  const selected = state.editing === commentId;
+  const selected = isEdited(state, entry);
   const item = row(
     {
       key: lineKey,
@@ -553,7 +664,9 @@ function renderDiffRow(state, entry, input, commit) {
             focusable: true,
             hover: "surface-hover",
             onPress: () => {
-              state.editing = selected ? null : commentId;
+              state.editing = selected
+                ? null
+                : { source: state.source.id, file: file.id, line: line.id };
             },
           }
         : {}),
@@ -601,7 +714,7 @@ function renderDiffRow(state, entry, input, commit) {
     ? [
         item,
         editor(state, comments, {
-          id: commentId,
+          id: [input.threadId, state.source.id, index, line.id].join("-"),
           path: file.path,
           number,
           side,
@@ -618,18 +731,19 @@ module.exports = {
     reviews.clear();
   },
   counts,
+  parse,
   missing,
   grown,
   render(input) {
     const { threadId } = input;
     const state = input.state ?? reviewOf(threadId);
-    if (state.key && !state.source && !state.error) return pendingComparison();
+    if (state.loading && !state.source && !state.error) return pendingComparison();
     const refresh = input.refresh
       ? ui.iconButton({
           key: "diff-refresh",
           title: "Refresh changes",
           symbol: "reload",
-          onPress: state.key ? undefined : input.refresh,
+          onPress: state.loading ? undefined : input.refresh,
         })
       : null;
     if (state.error) {
@@ -662,28 +776,9 @@ module.exports = {
         ui.emptyState({ key: "diff-empty", symbol: "diff", title: "No changes" }),
         commit?.bar(),
       ]);
-    const cache = buildRows(state, source, threadId);
-    if (cache.editing !== state.editing) {
-      const prev = cache.editing ? cache.rowIndexByComment.get(cache.editing) : undefined;
-      if (prev !== undefined) cache.rowVersions[prev]++;
-      const next = state.editing ? cache.rowIndexByComment.get(state.editing) : undefined;
-      if (next !== undefined) cache.rowVersions[next]++;
-      cache.editing = state.editing ?? null;
-      cache.draftVersion = state.draftVersion ?? 0;
-    } else if (state.editing && cache.draftVersion !== (state.draftVersion ?? 0)) {
-      const current = cache.rowIndexByComment.get(state.editing);
-      if (current !== undefined) cache.rowVersions[current]++;
-      cache.draftVersion = state.draftVersion ?? 0;
-    }
+    const cache = buildRows(state, source);
+    versionRows(state, cache, commit);
     const { rows, rowVersions } = cache;
-    if (commit) {
-      for (const index of cache.headerRows) {
-        const entry = rows[index];
-        const drawn = commit.ticked(entry.file.path) + "/" + !!commit.tick;
-        if (entry.commit !== drawn) rowVersions[index]++;
-        entry.commit = drawn;
-      }
-    }
     return col({ key: "diff-view", w: "full", grow: 1, minH: 0 }, [
       toolbar(state, refresh),
       ui.virtualRows(
@@ -694,7 +789,7 @@ module.exports = {
           shrink: false,
           count: rows.length,
           estimatedRowHeight: 24,
-          version: [threadId, source.id, cache.id, Boolean(input.comments), Boolean(input.open)],
+          version: [cache.order, Boolean(input.comments), Boolean(input.open)],
           rowKey: (i) => rows[i].rowKey,
           rowVersions,
           renderRow: (i) => renderDiffRow(state, rows[i], input, commit),
