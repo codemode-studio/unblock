@@ -36,6 +36,16 @@ pub fn message(edit: &TextEdit) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
+/// Where the caret of `edit` is in its `message`, in UTF-16 units.
+pub fn caret(edit: &TextEdit) -> usize {
+    let units = |text: &str| text.encode_utf16().count();
+    edit.pills()
+        .filter(|(range, _)| range.end <= edit.focus)
+        .fold(units(&edit.text[..edit.focus]), |at, (range, link)| {
+            at + units(link) - units(&edit.text[range])
+        })
+}
+
 /// Replaces what `edit` holds with `message`, its caret at the end.
 pub fn fill(edit: &mut TextEdit, message: &str) {
     if holds_pill(message) {

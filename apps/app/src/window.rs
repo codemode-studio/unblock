@@ -1986,6 +1986,12 @@ impl Window {
                 view.script
                     .call("keepDraft", [Data::String(id.to_owned())])?;
             }
+        } else if let Some(field) = result.get("citeIn").as_str()
+            && let Some(link) = result.get("text").as_str()
+        {
+            let edit = self.text_fields.entry(field.to_owned()).or_default();
+            crate::citation::cite(edit, link, None);
+            self.draft_changed(field);
         } else if let Some(id) = result.get("clearDraft").as_str()
             && let Some(edit) = self.text_fields.get_mut(&format!("composer-{id}"))
             && edit.is_pristine()

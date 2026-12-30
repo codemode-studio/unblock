@@ -34,7 +34,7 @@ fn event(rt: &mut Runtime<Window>, stream: &str, kind: &str, payload: Value) {
     );
 }
 
-fn open_thread(queued: usize) -> (Runtime<Window>, Receiver<Value>, String) {
+pub(super) fn open_thread(queued: usize) -> (Runtime<Window>, Receiver<Value>, String) {
     let (mut rt, rx) = live_runtime();
     let stream = connect(&mut rt, &rx);
     deliver(&mut rt, &stream, running_thread(queued));

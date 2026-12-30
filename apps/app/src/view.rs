@@ -3773,6 +3773,7 @@ fn submit(fields: &TextFields, id: &str, primary: bool, window: &mut Window, tx:
         tx.scroll_to_bottom_instant(viewport);
     }
     let text = citation::message(edit).into_owned();
+    let caret = citation::caret(edit);
     if !keep_text {
         edit.clear();
         if let Some(field) = fields.borrow_mut().get_mut(id) {
@@ -3785,6 +3786,7 @@ fn submit(fields: &TextFields, id: &str, primary: bool, window: &mut Window, tx:
         vec![
             ("text", Data::String(text)),
             ("primary", Data::Bool(primary)),
+            ("caret", Data::Number(caret as f64)),
         ],
     );
 }

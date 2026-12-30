@@ -218,15 +218,14 @@ function command(id, input, text, rollback) {
   });
 }
 
-/** The keys being put in a file, each with the composer it was pasted in. */
-const keeping = new Map();
 /** The answers to agents that asked for a secret, by their call. */
 const answering = new Map();
+const KEY_LOST = "The key wasn’t saved. Paste it again.";
 /** Requests this window answered, until the thread says so itself. */
 const answered = new Set();
 
 /** Puts a pasted key in a file where `threadId` runs, for its message to name, or refuses it. */
-const keepSecret = (threadId, reachable) => (secret) => {
+const keepSecret = (threadId, reachable, composer) => (secret) => {
   if (!reachable) {
     const reason = "The key wasn’t pasted. Try again once this thread is connected.";
     return commandErrors.set(threadId, { reason });
@@ -235,8 +234,15 @@ const keepSecret = (threadId, reachable) => (secret) => {
     name: secret.name,
     value: secret.value,
   });
-  keeping.set(key, { threadId, secret });
+  secrets.keeping.set(key, { threadId, composer, ...secret });
 };
+
+/** What the text field `composer` of `threadId` does with the keys pasted in it. */
+const pastesKeys = (threadId, reachable, composer) => ({
+  keepSecret: keepSecret(threadId, reachable, composer),
+  keepingSecret: secrets.loose(composer).length > 0,
+  nameSecrets: (text, at = 0) => secrets.withPending(text, at, secrets.loose(composer)),
+});
 
 function secretCard(threadId, unavailable) {
   const item = unavailable ? null : secrets.pending([...items.values()], activeRun());
@@ -248,17 +254,25 @@ function secretCard(threadId, unavailable) {
 }
 
 function receiveSecret(frame) {
-  const pasted = keeping.get(frame.id);
+  const pasted = secrets.keeping.get(frame.id);
   const asked = answering.get(frame.id);
-  if (!pasted && !asked) return false;
-  const threadId = pasted?.threadId ?? active;
-  keeping.delete(frame.id);
+  const reason = frame.error ? rpc.reason(frame.error, KEY_LOST) : null;
+  if (pasted) return settleSecret(frame.id, reason, frame.result?.file);
   answering.delete(frame.id);
-  if (frame.error)
-    commandErrors.set(threadId, { reason: rpc.reason(frame.error, "The key wasn’t saved.") });
-  else if (pasted) timeline.keepSecret(threadId, pasted.secret, frame.result.file);
+  if (reason) commandErrors.set(active, { reason });
   else answered.add(asked);
-  return true;
+}
+
+/** Names the pasted key that is now in `file` in its message or, unsent, in its composer. */
+function settleSecret(id, reason, file) {
+  const link = reason ? null : secrets.format(secrets.keeping.get(id).name, file);
+  const { key, result } = secrets.placed(id, link, reason);
+  if (!key) return result;
+  if (!link) return void commandErrors.set(key.threadId, { reason });
+  timeline.keptSecret(key.threadId, link, key.value);
+  const edit = queuedEdit.of(key.threadId);
+  if (edit?.field === key.composer) edit.text += link;
+  return { citeIn: key.composer, text: link };
 }
 
 function sameModel(a, b) {
@@ -1022,7 +1036,31 @@ function refresh() {
   }
 }
 
+/** Sends `submission` once the keys pasted in it are in a file. */
 function sendSubmitted(submission, queued) {
+  const { threadId } = submission;
+  const settle = (fill) => {
+    pendings.delete(threadId);
+    submission.text = fill(submission.text);
+    const { reply } = submission;
+    if (reply) submission.reply = { ...reply, text: fill(reply.text) };
+  };
+  const waits = secrets.hold(submission.text, {
+    kept(fill) {
+      settle(fill);
+      sendNow(submission, queued);
+      refresh();
+    },
+    refused(reason, fill) {
+      settle(fill);
+      return recover(submission, reason, false);
+    },
+  });
+  if (waits) pendings.set(threadId, { key: null, id: "threads.send" });
+  else sendNow(submission, queued);
+}
+
+function sendNow(submission, queued) {
   const { threadId, text, attachments: files } = submission;
   submission.clientId = crypto.randomUUID();
   submission.input = {
@@ -2202,7 +2240,8 @@ function receive(answer) {
         : { sources };
     return settleDiff(comparison);
   }
-  if (attachments.receive(frame) || references.receive(frame) || receiveSecret(frame)) return;
+  if (attachments.receive(frame) || references.receive(frame)) return;
+  if (secrets.keeping.has(frame.id) || answering.has(frame.id)) return receiveSecret(frame);
   if (!frame.chunk && edits.size) {
     for (const [threadId, edit] of edits) {
       if (frame.id !== edit.key) continue;
@@ -2466,12 +2505,12 @@ function offline() {
   backgroundWork.offline();
   attachments.offline();
   references.offline();
-  keeping.clear();
   answering.clear();
   for (const [id, edit] of edits) {
     if (edit.key) finishEdit(id, edit, unknownOutcome, true);
   }
   let restore;
+  for (const id of secrets.keeping.keys()) restore = settleSecret(id, KEY_LOST) ?? restore;
   for (const [threadId, pending] of pendings) {
     const { id, text } = pending;
     if (STARTS.has(id) && retryLater(pending)) continue;
@@ -2707,7 +2746,7 @@ function draftComposer(view, input) {
     refer: (selected, selection) =>
       placeOf("new", selected?.noProject ? undefined : selected?.workspaceRoot, selection, []),
     ...files,
-    keepSecret: keepSecret("new", connected),
+    ...pastesKeys("new", connected, "composer-" + draftId),
     commandError: commandErrorFor("new"),
     busy: files.busy || !projectReady,
     choicesLocked: locked || !base.project,
@@ -3078,7 +3117,12 @@ function content(view, input, drawing) {
       !!pending || !!awaitingRun || unavailable,
       unavailable,
     ),
-    keepSecret: keepSecret(threadId, !unavailable),
+    ...pastesKeys(
+      threadId,
+      !unavailable,
+      edit?.field ?? "composer-" + (draft ? draftId : threadId),
+    ),
+    ...(edit && secrets.loose(edit.field).length ? { busy: true } : {}),
     secretRequest: bot ? null : secretCard(threadId, unavailable),
     previewFile,
     openHere: input.browser
@@ -3102,12 +3146,25 @@ function content(view, input, drawing) {
         ? null
         : (side) => {
             const files = side.text ? attachments.take(threadId, side.text) : null;
-            timeline.patch(threadId, {
-              openPanel: {
-                kind: "side-chat",
-                side: files?.length ? { ...side, attachments: files.map(({ id }) => id) } : side,
+            const open = (asked) =>
+              timeline.patch(threadId, {
+                openPanel: {
+                  kind: "side-chat",
+                  side: files?.length
+                    ? { ...asked, attachments: files.map(({ id }) => id) }
+                    : asked,
+                },
+              });
+            const holds = secrets.hold(side.text ?? "", {
+              kept: (fill) => open({ ...side, text: fill(side.text) }),
+              refused(reason, fill) {
+                const text = "/btw " + fill(side.text);
+                commandErrors.set(threadId, { reason, text });
+                attachments.restore({ threadId, attachments: files });
+                return { restoreDraft: threadId, text };
               },
             });
+            if (!holds) open(side);
           },
     addToChat:
       input.sideChatOf && !input.isTask
@@ -3370,8 +3427,11 @@ module.exports = {
       sends.push({
         key: submission.draftId ?? submission.threadId,
         machine: placed.get(submission.threadId),
-        text: submission.text,
-        reply: submission.reply,
+        text: secrets.settled(submission.text),
+        reply: submission.reply && {
+          ...submission.reply,
+          text: secrets.settled(submission.reply.text),
+        },
         clientId: submission.clientId,
         groupId: submission.draftId ? created?.input.groupId : undefined,
         preview: true,

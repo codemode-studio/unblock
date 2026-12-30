@@ -4110,7 +4110,7 @@ function draft(view, input, providers, actions) {
       : null;
   // A pasted secret is in a file on this machine.
   const machine =
-    !places || stateOf(thread.threadId).secrets.length
+    !places || actions.keepingSecret || stateOf(thread.threadId).secrets.length
       ? "here"
       : drafting.machine === "auto" ||
           drafting.machine === "here" ||
@@ -5045,7 +5045,8 @@ function composer(thread, request, providers, actions, draftControls, failure, i
     symbol: "attach",
     color: actions && !actions.pick ? "icon-weaker" : "text-weak",
   });
-  const hasFiles = !!actions?.attachments.length;
+  const filled =
+    !!actions?.attachments.length || state.comments.length > 0 || !!actions?.keepingSecret;
   const recovery = actions?.recovery;
   const canSubmit =
     !actions ||
@@ -5081,8 +5082,9 @@ function composer(thread, request, providers, actions, draftControls, failure, i
     state.mentionQuery = "";
   };
 
-  const submit = ({ text: typed, primary }) => {
+  const submit = ({ text: given, primary, caret }) => {
     references.leave();
+    const typed = actions?.nameSecrets?.(given, caret) ?? given;
     const asked = actions?.sideChat && !draftControls && !editing ? sideQuestion(typed) : null;
     if (asked === "") return actions.sideChat({});
     const message = asked ?? typed;
@@ -5364,7 +5366,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
         onPasteFiles: !actions?.bot ? actions?.pick : undefined,
         onSubmit: canSubmit ? submit : undefined,
         onSubmitBlank:
-          canSubmit && (hasFiles || state.comments.length > 0)
+          canSubmit && filled
             ? ({ primary }) => submit({ text: "", primary })
             : actions?.queue?.sendNext
               ? ({ primary }) => {
@@ -5384,13 +5386,8 @@ function composer(thread, request, providers, actions, draftControls, failure, i
         box({ grow: 1 }),
         saves ? null : picked.model,
         saves
-          ? saveAction(field, canSubmit, hasFiles || state.comments.length > 0)
-          : composerAction(
-              field,
-              actions?.bot ? null : actions,
-              canSubmit,
-              hasFiles || state.comments.length > 0,
-            ),
+          ? saveAction(field, canSubmit, filled)
+          : composerAction(field, actions?.bot ? null : actions, canSubmit, filled),
       ]),
       picked.overlay,
       picked.floating,
@@ -5420,12 +5417,9 @@ module.exports = {
   comments(threadId) {
     return stateOf(threadId).comments;
   },
-  /** Puts the pasted `value` in the composer by its name, once it is in `file`. */
-  keepSecret(threadId, { name, value }, file) {
-    const state = stateOf(threadId);
-    const link = secrets.format(name, file);
-    state.keptSecret = { link, value };
-    cite(state, link);
+  /** Lets the pasted `value` back in the composer in place of its `link`. */
+  keptSecret(threadId, link, value) {
+    stateOf(threadId).keptSecret = { link, value };
   },
   /** The page notes in the composer's text, and what puts one there. */
   pageNotes(threadId) {
