@@ -98,6 +98,33 @@ pub(crate) struct PoolInfo {
     pub modifier: u64,
 }
 
+/// The buffer slot a frame is in, given back to the engine when the frame goes. Rune drops the
+/// `on_read` of a frame replaced before it was drawn without running it, and an engine that never
+/// hears of enough of those has no buffer left to draw the page into.
+struct HeldSlot {
+    tx: Sender<HostMsg>,
+    tab_id: u64,
+    pool: u64,
+    frame_id: u64,
+    accepted: bool,
+}
+
+impl HeldSlot {
+    fn read(mut self, read: Result<(), String>) {
+        match read {
+            Ok(()) => self.accepted = true,
+            Err(reason) => fail(&self.tx, reason),
+        }
+    }
+}
+
+impl Drop for HeldSlot {
+    fn drop(&mut self) {
+        let Self { tab_id, pool, frame_id, accepted, .. } = *self;
+        self.tx.send(HostMsg::FrameRead { tab_id, pool, frame_id, accepted }).ok();
+    }
+}
+
 /// One connection's buffer sets, by tab id, and its own sender.
 pub(crate) struct Pools {
     tabs: HashMap<u64, (u64, Vec<Arc<DmabufBuffer>>)>,
@@ -171,21 +198,12 @@ impl Pools {
             fail(&tx, format!("frame {frame_id} names buffer {slot} of pool {pool}, which the app doesn't have"));
             return false;
         };
-        let tx_read = tx.clone();
+        let held = HeldSlot { tx, tab_id, pool, frame_id, accepted: false };
         match surface.push_gpu_frame(|ns| {
-            let frame = Dmabuf::new(buffer.clone()).on_read(move |read| match read {
-                Ok(()) => {
-                    tx_read.send(HostMsg::FrameRead { tab_id, pool, frame_id, accepted: true }).ok();
-                }
-                Err(reason) => fail(&tx_read, reason),
-            });
+            let frame = Dmabuf::new(buffer.clone()).on_read(move |read| held.read(read));
             ns.push_dmabuf(frame, frame_id)
         }) {
-            Ok(true) => true,
-            Ok(false) => {
-                Self::release_slot(&tx, tab_id, pool, frame_id);
-                false
-            }
+            Ok(shown) => shown,
             Err(reason) => {
                 fail(&self.tx, reason);
                 false
@@ -358,5 +376,38 @@ impl SharedPools {
             }
         }
         removed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_frame_replaced_before_it_was_drawn_gives_its_buffer_back() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut pools = Pools::new(tx);
+        let path = std::env::temp_dir().join(format!("unblock-frame-{}", std::process::id()));
+        let buffers = (0..3).map(|_| {
+            let file = std::fs::File::create_new(&path).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            file.set_len(64 * 8).unwrap();
+            OwnedFd::from(file)
+        });
+        let info = PoolInfo { tab_id: 1, pool: 7, buffers: 3, size: [16, 8], stride: 64, offset: 0, modifier: 0 };
+        pools.add(info, buffers.collect());
+        let surface = TabSurface::new();
+        for frame_id in 1..=3 {
+            assert!(pools.show(Some(&surface), 1, frame_id, 7, frame_id as u32 - 1));
+        }
+
+        let given_back: Vec<_> = rx
+            .try_iter()
+            .map(|sent| match sent {
+                HostMsg::FrameRead { pool: 7, frame_id, accepted, .. } => (frame_id, accepted),
+                _ => panic!("the app sent something other than a read"),
+            })
+            .collect();
+        assert_eq!(given_back, [(1, false), (2, false)]);
     }
 }

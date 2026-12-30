@@ -150,7 +150,8 @@
     {
       "upstream": "crates/browser-pane/src/dmabuf.rs",
       "local": "crates/browser-pane/src/dmabuf.rs",
-      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "Gives the engine its buffer back when a frame is replaced before it was drawn."
     },
     {
       "upstream": "crates/browser-pane/src/download.rs",
