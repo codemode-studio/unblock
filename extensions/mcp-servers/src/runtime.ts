@@ -17,7 +17,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Scope from "effect/Scope";
 
-import { scrub } from "./servers.ts";
+import { AdvisedFailure, scrub } from "./servers.ts";
 
 /**
  * Server processes and HTTP sessions open at once across the kernel; past it the least recently
@@ -135,16 +135,26 @@ const cut = (text: string, most: number) =>
 const causeOf = (cause: unknown) =>
   cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "unknown reason";
 
-const why = (server: string, error: McpClientError.McpClientError) => {
+const failureOf = ({ server, secrets }: Spec, error: McpClientError.McpClientError) => {
   const reason = error.reason;
   if (reason._tag === "TransportError" && reason.description === "Cannot spawn MCP server") {
-    return `${server} could not start: ${cut(causeOf(reason.cause), 300)}. A person can fix its command in Settings under Tools & MCP.`;
+    return new AdvisedFailure(
+      scrub(`${server} could not start: ${cut(causeOf(reason.cause), 300)}.`, secrets()),
+      "A person can fix its command in Settings under Tools & MCP.",
+    );
   }
+  if (reason._tag === "HttpError" && (reason.status === 401 || reason.status === 403)) {
+    return new AdvisedFailure(
+      `${server} refused the headers it was sent (${reason.status}).`,
+      "A person can give new ones in Settings under Tools & MCP.",
+    );
+  }
+  return fail(scrub(why(server, reason), secrets()));
+};
+
+const why = (server: string, reason: McpClientError.McpClientError["reason"]) => {
   const halted = reason._tag === "TransportError" ? haltedBy(reason.cause) : undefined;
   if (halted !== undefined) return halted;
-  if (reason._tag === "HttpError" && (reason.status === 401 || reason.status === 403)) {
-    return `${server} refused the headers it was sent (${reason.status}). A person can give new ones in Settings under Tools & MCP.`;
-  }
   switch (reason._tag) {
     case "LimitError":
       return `${server} sent a message over ${MESSAGE_MOST / 1024 / 1024} MB, so it was stopped.`;
@@ -315,7 +325,7 @@ export const make = Effect.fnUntraced(function* (generationOf: (server: string) 
         } satisfies Running;
       }).pipe(
         Scope.provide(scope),
-        Effect.mapError((error) => fail(scrub(why(spec.server, error), spec.secrets()))),
+        Effect.mapError((error) => failureOf(spec, error)),
         Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : Scope.close(scope, exit))),
       );
     });
@@ -382,11 +392,7 @@ export const make = Effect.fnUntraced(function* (generationOf: (server: string) 
       return yield* use(entry).pipe(
         Effect.catch((error) =>
           (ends(error) ? abandon(key) : Effect.void).pipe(
-            Effect.andThen(
-              Effect.suspend(() =>
-                Effect.fail(fail(scrub(why(spec.server, error), spec.secrets()))),
-              ),
-            ),
+            Effect.andThen(Effect.suspend(() => Effect.fail(failureOf(spec, error)))),
           ),
         ),
         Effect.ensuring(

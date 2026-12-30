@@ -184,7 +184,11 @@ const checkHistory = async (threadId, projectId, messages, runs, resolution) => 
 };
 
 const movingContent = (e) =>
-  e.moving && (e.text || e.key === "sidebar-clip" || e.key?.startsWith("thread:"));
+  e.moving &&
+  (e.text ||
+    e.key === "sidebar-clip" ||
+    e.key?.startsWith("thread:") ||
+    e.key?.startsWith("selection-"));
 
 function duration(elements, runId) {
   const matches = elements.filter((e) => e.key === "worked-" + runId);

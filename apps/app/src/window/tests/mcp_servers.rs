@@ -211,6 +211,34 @@ fn a_linked_machines_mcp_servers_are_its_own_and_signed_in_to_there() {
         offer["params"]["input"],
         json!({"machine":"remote","command":"mcp-servers.offer","input":{"name":"there","on":false}})
     );
+
+    setup_click(&mut rt, "settings-machine");
+    setup_click(&mut rt, "settings-machine-local");
+    setup_click(&mut rt, "settings-space");
+    setup_click(&mut rt, "settings-space-personal");
+    let followed: Vec<Value> = rx
+        .try_iter()
+        .filter(|frame| frame["method"] == "stream.subscribe")
+        .collect();
+    assert_eq!(
+        followed
+            .iter()
+            .map(|frame| &frame["params"]["id"])
+            .collect::<Vec<_>>(),
+        ["mcp-servers.all"]
+    );
+    deliver(
+        &mut rt,
+        followed[0]["id"].as_str().unwrap(),
+        json!({"servers":[mcp_server("here", json!({"enabled":false}))]}),
+    );
+    assert!(shows(&rt, "here") && !shows(&rt, "there"));
+    setup_click(&mut rt, "mcp-server-switch-here");
+    let sent: Vec<Value> = rx.try_iter().collect();
+    assert!(
+        sent.iter()
+            .any(|frame| frame["params"]["id"] == "mcp-servers.offer")
+    );
 }
 
 fn fill(rt: &mut Runtime<Window>, field: &str, text: &str) {
@@ -305,6 +333,43 @@ fn an_edit_keeps_the_secrets_nobody_typed_again() {
         rx.try_iter()
             .all(|frame| frame["params"]["id"] != "mcp-servers.set"),
         "a removed server is not saved again"
+    );
+}
+
+#[test]
+fn a_saved_header_is_asked_for_again_once_the_server_is_at_another_host() {
+    let server = json!({
+        "url":"https://notes.example.com/mcp","enabled":false,
+        "headers":{"x-key":{"secret":"stored"}}
+    });
+    let (mut rt, rx, _) = mcp_settings(json!([mcp_server("notes", server)]));
+    setup_click(&mut rt, "mcp-server-options-notes");
+    setup_click(&mut rt, "mcp-server-edit");
+    let retype = |rt: &mut Runtime<Window>, url: &str| {
+        setup_click(rt, "mcp-form-url");
+        super::projects::press_primary(rt, rune::Key::Text("a".into()));
+        rt.paste(url);
+        rt.frame(0.1);
+    };
+    retype(&mut rt, "https://notes.example.com/v2/mcp");
+    assert!(element(&rt, "mcp-form-secret-1").disabled, "it is kept");
+    retype(&mut rt, "https://other.example.com/mcp");
+    assert!(!element(&rt, "mcp-form-secret-1").disabled);
+    setup_click(&mut rt, "mcp-form-save");
+    assert!(shows(&rt, "Enter its value."));
+    assert!(
+        rx.try_iter().next().is_none(),
+        "nothing is saved without it"
+    );
+    fill(&mut rt, "mcp-form-secret-value-1", "given");
+    setup_click(&mut rt, "mcp-form-save");
+    mcp_command(
+        &rx,
+        "mcp-servers.set",
+        json!({
+            "name":"notes","readOnlyTools":[],"url":"https://other.example.com/mcp",
+            "headers":{"x-key":{"secret":"given"}}
+        }),
     );
 }
 

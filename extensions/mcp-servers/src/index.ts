@@ -725,14 +725,16 @@ export default Extension.make({
               })),
             };
           }).pipe(
-            Effect.catch((failure) =>
-              Effect.as(hear(server.name, generation, { error: failure.reason }), {
+            Effect.catch((failure) => {
+              const error =
+                failure instanceof Servers.AdvisedFailure ? failure.problem : failure.reason;
+              return Effect.as(hear(server.name, generation, { error }), {
                 name: server.name,
                 toolCount: 0,
                 tools: [],
                 error: failure.reason,
-              }),
-            ),
+              });
+            }),
             Effect.tap((answer) => Effect.sync(() => answers.set(server.name, answer))),
           );
         yield* Effect.forEach(

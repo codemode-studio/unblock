@@ -482,7 +482,11 @@ module.exports = function createMcpServersSettingsViews(host) {
         clear();
         followed = state.scopeKey;
         isElsewhere = !!state.target?.remote;
-        stream = host.subscribe("mcp-servers.all", {}, state.target?.machine);
+        stream = host.subscribe(
+          "mcp-servers.all",
+          {},
+          isElsewhere ? state.target.machine : undefined,
+        );
       },
       pending: (state) => !isEverySpace(state) && !servers && !error && !!stream,
       onScopeChange: clear,

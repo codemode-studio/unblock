@@ -176,6 +176,15 @@ export const Threads = Collection.make("threads", { schema: ThreadSwitches, key:
 
 export const fail = (reason: string) => new Command.Failure({ reason });
 
+/** A server's failure whose `problem` stands alone where a person can already do as `advice` says. */
+export class AdvisedFailure extends Command.Failure {
+  readonly problem: string;
+  constructor(problem: string, advice: string) {
+    super({ reason: `${problem} ${advice}` });
+    this.problem = problem;
+  }
+}
+
 /** `text` with each of a server's secret values replaced, so what the server says never carries one. */
 export const scrub = (text: string, secrets: ReadonlyArray<string>) =>
   secrets.reduce((current, secret) => current.replaceAll(secret, "[secret]"), text);
@@ -199,6 +208,15 @@ const credentialOf = (headerValue: string) => {
 };
 
 /** The name a variable's secret is kept under. */
+const originOf = (url: Server["url"]) =>
+  url === undefined ? undefined : URL.parse(typeof url === "string" ? url : url.origin)?.origin;
+
+/** Whether what a server was given for the address `before` may be sent to `after`. */
+const isSameOrigin = (before: Server["url"], after: Server["url"]) => {
+  const origin = originOf(before);
+  return origin !== undefined && origin === originOf(after);
+};
+
 const secretName = (server: string, variable: string) => `${server}.env.${variable}`;
 const headerSecretName = (server: string, header: string) => `${server}.header.${header}`;
 const urlSecretName = (server: string) => `${server}.url`;
@@ -259,6 +277,14 @@ export const urlProblem = (url: string, secret = false) => {
   }
   return `A server's URL starts with https://, not ${parsed.protocol}//.`;
 };
+
+/** What of an HTTP server is to be sent as it was saved before. */
+const storedOf = ({ headers = {}, clientSecret }: typeof ServerInput.Type) => [
+  ...Object.entries(headers).flatMap(([header, value]) =>
+    typeof value === "object" && value.secret === STORED ? [header.toLowerCase()] : [],
+  ),
+  ...(clientSecret?.secret === STORED ? ["clientSecret"] : []),
+];
 
 const kindProblem = (input: typeof ServerInput.Type) => {
   if (input.command !== undefined && input.url !== undefined) {
@@ -348,7 +374,8 @@ export const make = Effect.gen(function* () {
     },
     Command.Failure
   > {
-    const given = input.url;
+    const given =
+      typeof input.url === "string" && seemsSecret(input.url) ? { secret: input.url } : input.url;
     if (given === undefined || typeof given === "string") return { kept: given, writes: [] };
     if (given.secret !== STORED) {
       return {
@@ -402,6 +429,15 @@ export const make = Effect.gen(function* () {
       if (before === undefined && (yield* all).length >= MAX_SERVERS) {
         return yield* fail(`There are ${MAX_SERVERS} MCP servers already. Remove one first.`);
       }
+      const url = yield* keptUrl(input, before);
+      if (before?.url !== undefined && !isSameOrigin(before.url, url.kept)) {
+        const kept = storedOf(input);
+        if (kept.length > 0) {
+          return yield* fail(
+            `Enter ${kept.join(" and ")} again for ${input.name}. What is saved was given for another address.`,
+          );
+        }
+      }
       const variables = yield* storeSecrets(
         input.name,
         Object.fromEntries(
@@ -426,7 +462,6 @@ export const make = Effect.gen(function* () {
         "header",
         mayMiss,
       );
-      const url = yield* keptUrl(input, before);
       const env = Object.fromEntries(
         Object.entries(variables.kept).map(([variable, value]) => [
           variable,
@@ -713,9 +748,7 @@ export const make = Effect.gen(function* () {
       return yield* fail(`There are ${MAX_SERVERS} MCP servers already. Remove one first.`);
     }
     // What was given for one address isn't sent to another.
-    const at = typeof before?.url === "string" ? before.url : before?.url?.origin;
-    const isSame =
-      "url" in shape && at !== undefined && URL.parse(at)?.origin === URL.parse(shape.url)?.origin;
+    const isSame = "url" in shape && isSameOrigin(before?.url, shape.url);
     const server: Server = {
       name,
       ...("command" in shape

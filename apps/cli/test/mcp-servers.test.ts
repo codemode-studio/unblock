@@ -7,6 +7,7 @@ import * as KernelClient from "@unblock/client";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vite-plus/test";
 
@@ -22,6 +23,7 @@ const HTTP_SERVER = NodeURL.fileURLToPath(
 );
 const TOKEN = "notes-token-5f1c9a7e2b";
 const URL_TOKEN = "url-token-8d3b6e0a41";
+const PATH_TOKEN = "Zq8vK2mT7xR4wN9bLc3YpD6s";
 
 let kernel: Awaited<ReturnType<typeof start>>;
 
@@ -50,6 +52,7 @@ interface Listed {
     readonly running: number;
     readonly url?: unknown;
     readonly offered?: boolean;
+    readonly error?: string;
   }>;
 }
 
@@ -180,6 +183,18 @@ const addHttp = (name: string, url: string, extra: object = {}) =>
 
 const setHiddenUrl = (url: string | object) =>
   invoke("mcp-servers.set", { name: "hidden-url", url, enabled: true });
+
+/** The servers as their stream first tells them, which is what the page in Settings shows. */
+const followed = Effect.gen(function* () {
+  const client = yield* KernelClient.KernelClient;
+  const first = yield* client["stream.subscribe"]({ id: "mcp-servers.all", input: {} }).pipe(
+    Stream.runHead,
+  );
+  return (Option.getOrThrow(first).item as Listed).servers;
+});
+
+const move = (url: string | object, extra: object) =>
+  invoke("mcp-servers.set", { name: "moving", url, enabled: true, ...extra });
 
 const refusedSet = (input: object) => why(invoke("mcp-servers.set", { name: "refused", ...input }));
 
@@ -918,6 +933,7 @@ describe("mcp servers", () => {
           });
           const agent = yield* agentIn(at("monodrive"));
           const missing = yield* agent.json<Listing>("mcp-servers_tools", { server: "missing" });
+          const shown = (yield* followed).find(({ name }) => name === "missing");
           yield* invoke("mcp-servers.remove", { name: "missing" });
           for (const [index, server] of hung.entries()) {
             server.mode("hang-list");
@@ -928,16 +944,24 @@ describe("mcp servers", () => {
           for (const index of hung.keys()) {
             yield* invoke("mcp-servers.remove", { name: `slow-${index}` });
           }
-          return { missing: missing.servers[0]?.error, listing: listing.servers };
+          return {
+            missing: missing.servers[0]?.error,
+            shown: shown?.error,
+            listing: listing.servers,
+          };
         }),
       );
 
       expect({
         missing: result.missing,
+        shown: result.shown,
         listing: result.listing.map(({ name, error }) => ({ name, error })),
         started: hung.filter((server) => server.started().length > 0).length,
       }).toEqual({
-        missing: expect.stringMatching(/^missing could not start: NotFound: ChildProcess.spawn/),
+        missing: `${result.shown} A person can fix its command in Settings under Tools & MCP.`,
+        shown: expect.stringMatching(
+          /^missing could not start: NotFound: ChildProcess\.spawn \([^)]*\)\.$/,
+        ),
         listing: hung.map((_, index) => ({
           name: `slow-${index}`,
           error: `slow-${index} did not answer within the call's 1 seconds, so it was stopped.`,
@@ -1387,6 +1411,68 @@ describe("mcp servers", () => {
       });
     },
   );
+
+  it(
+    "keeps a URL with a key in its path as a secret, and shows an ordinary one",
+    SLOW,
+    async () => {
+      const keyed = `https://mcp.example.com/s/${PATH_TOKEN}/mcp`;
+      const plain = "https://docs.example.com/mcp";
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const saved = [
+            yield* invoke("mcp-servers.set", { name: "keyed", url: keyed }),
+            yield* invoke("mcp-servers.set", { name: "plain", url: plain }),
+          ];
+          const { servers } = yield* invoke<Listed>("mcp-servers.list", {});
+          const all = yield* followed;
+          yield* invoke("mcp-servers.remove", { name: "keyed" });
+          yield* invoke("mcp-servers.remove", { name: "plain" });
+          return { saved, servers, all };
+        }),
+      );
+
+      const urls = [
+        { name: "keyed", url: { secret: "stored", origin: "https://mcp.example.com" } },
+        { name: "plain", url: plain },
+      ];
+      expect(JSON.stringify(result)).not.toContain(PATH_TOKEN);
+      expect(result.servers.map(({ name, url }) => ({ name, url }))).toEqual(urls);
+      expect(result.all.map(({ name, url }) => ({ name, url }))).toEqual(urls);
+      expect(filesHolding(kernel.home, PATH_TOKEN)).toEqual([]);
+    },
+  );
+
+  it("sends what was saved for one address to no other", SLOW, async () => {
+    const [here, there] = [await httpFake("http-here"), await httpFake("http-there")];
+    onTestFinished(async () => {
+      await kernel.run(invoke("mcp-servers.remove", { name: "moving" }));
+    });
+    const stored = { secret: "stored" };
+    const app = { clientId: "monodrive", clientSecret: { secret: "client-secret-4b1d" } };
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const headers = { "X-Notes-Token": stored };
+        yield* addHttp("moving", here.url, app);
+        const header = yield* why(move(there.url, { headers }));
+        const client = yield* why(move(there.url, { ...app, clientSecret: stored }));
+        yield* invoke("mcp-servers.tools", { server: "moving" });
+        yield* move({ secret: `${here.origin}/other?key=${URL_TOKEN}` }, { headers });
+        const hidden = yield* why(move(there.url, { headers }));
+        yield* move(here.url, { headers });
+        yield* invoke("mcp-servers.tools", { server: "moving" });
+        return { header, client, hidden };
+      }),
+    );
+
+    expect(result).toEqual({
+      header: expect.stringContaining("Enter x-notes-token again for moving."),
+      client: expect.stringContaining("Enter clientSecret again for moving."),
+      hidden: expect.stringContaining("Enter x-notes-token again for moving."),
+    });
+    expect(there.requests()).toEqual([]);
+    expect(here.requests().at(-1)?.headers["x-notes-token"]).toBe(TOKEN);
+  });
 
   it(
     "refuses to follow an HTTP server's redirect, so the second origin never gets its headers",

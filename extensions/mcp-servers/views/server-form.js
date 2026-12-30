@@ -56,7 +56,23 @@ function draftOf(server) {
 }
 
 const isBlank = ({ name, value }) => !name.trim() && !value;
-const isKept = ({ name, value, secret, saved }) => secret && !value && saved === name.trim();
+
+const originOf = (url) =>
+  /^(https?:\/\/[^\s/?#]+)/i
+    .exec(url)?.[1]
+    .toLowerCase()
+    .replace(/^(http:.*):80$|^(https:.*):443$/, "$1$2");
+
+/** Whether what was saved for the server's address may be sent to the one typed. */
+function isSameOrigin({ of, url }) {
+  const saved = isSecret(of?.url) ? of.url.origin : of?.url;
+  return (
+    (!url.trim() && isSecret(of?.url)) || (!!saved && originOf(saved) === originOf(url.trim()))
+  );
+}
+
+const isKept = (draft, { name, value, secret, saved }) =>
+  secret && !value && saved === name.trim() && (!draft.isUrl || isSameOrigin(draft));
 
 function linesProblem(draft) {
   const [lines, pattern, rule] = draft.isUrl
@@ -69,7 +85,7 @@ function linesProblem(draft) {
     const key = draft.isUrl ? name.toLowerCase() : name;
     if (!pattern.test(name)) return [each.id, rule];
     if (names.has(key)) return [each.id, name + " is here twice."];
-    if (each.secret && !each.value && !isKept(each)) return [each.id, "Enter its value."];
+    if (each.secret && !each.value && !isKept(draft, each)) return [each.id, "Enter its value."];
     names.add(key);
   }
   return null;
@@ -99,19 +115,19 @@ function problemOf(draft, names) {
   );
 }
 
-function valuesOf(lines, plain) {
+function valuesOf(draft, lines, plain) {
   return Object.fromEntries(
     lines
       .filter((each) => !isBlank(each))
       .map((each) => [
         each.name.trim(),
-        isKept(each) ? STORED : each.secret ? { secret: each.value } : plain(each.value),
+        isKept(draft, each) ? STORED : each.secret ? { secret: each.value } : plain(each.value),
       ]),
   );
 }
 
 const keepsClientSecret = (draft) =>
-  !!draft.of?.client?.secret && draft.of.client.id === draft.clientId.trim();
+  !!draft.of?.client?.secret && draft.of.client.id === draft.clientId.trim() && isSameOrigin(draft);
 
 /** `draft` as mcp-servers.set takes it. */
 function inputOf(draft) {
@@ -124,7 +140,7 @@ function inputOf(draft) {
       ...common,
       command: draft.command.trim(),
       args: draft.args.map(({ text }) => text).filter(Boolean),
-      env: valuesOf(draft.env, (value) => ({ value })),
+      env: valuesOf(draft, draft.env, (value) => ({ value })),
     };
   }
   const url = draft.url.trim();
@@ -137,7 +153,7 @@ function inputOf(draft) {
   return {
     ...common,
     url: !url ? STORED : isPrivate ? { secret: url } : url,
-    headers: valuesOf(draft.headers, (value) => value),
+    headers: valuesOf(draft, draft.headers, (value) => value),
     ...(draft.isManual
       ? { clientId: draft.clientId.trim(), ...(clientSecret ? { clientSecret } : {}) }
       : {}),
@@ -218,7 +234,7 @@ function serverForm(draft, { names, isGone, height, disabled, close, save }) {
 
   function secretBox(each) {
     // A saved value is nowhere to be shown from, so it stays secret until another is typed.
-    const isFixed = isKept(each);
+    const isFixed = isKept(draft, each);
     return row(
       {
         key: "mcp-form-secret-" + each.id,
@@ -265,7 +281,7 @@ function serverForm(draft, { names, isGone, height, disabled, close, save }) {
               each,
               "value",
               {
-                placeholder: isKept({ ...each, value: "" }) ? SAVED : "Value",
+                placeholder: isKept(draft, { ...each, value: "" }) ? SAVED : "Value",
                 secure: each.secret,
                 mono: !each.secret,
                 grow: 1,
