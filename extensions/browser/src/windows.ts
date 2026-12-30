@@ -46,6 +46,23 @@ const Ask = Schema.Union([
 ]);
 type Ask = typeof Ask.Type;
 
+const SourceId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
+
+/** One profile of another browser on the window's computer. */
+export const Source = Schema.Struct({ source: SourceId, profile: SourceId });
+
+const Sites = Schema.Array(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(255)));
+
+const SignInAsk = Schema.Union([
+  Schema.Struct({ do: Schema.Literal("sources") }),
+  Schema.Struct({ do: Schema.Literal("sites"), ...Source.fields }),
+  Schema.Struct({ do: Schema.Literal("import"), ...Source.fields, sites: Sites }),
+  Schema.Struct({ do: Schema.Literal("remove"), sites: Sites }),
+  Schema.Struct({ do: Schema.Literal("icons"), sites: Sites }),
+  Schema.Struct({ do: Schema.Literal("offer"), host: Schema.String }),
+]);
+type SignInAsk = typeof SignInAsk.Type;
+
 export const Work = Schema.Union([
   /** The window is attached and shows these tabs. It closes any other page it has. */
   Schema.Struct({
@@ -64,6 +81,8 @@ export const Work = Schema.Union([
     }),
     ask: Ask,
   }),
+  /** About the sign-ins of another browser on the window's computer. */
+  Schema.Struct({ type: Schema.Literal("signIns"), id: Schema.Int, ask: SignInAsk }),
   /** The tab closed, or another window shows it now. */
   Schema.Struct({ type: Schema.Literal("release"), ...TabName.fields }),
 ]);
@@ -92,6 +111,7 @@ interface Pending {
 }
 
 interface Attached {
+  readonly draws: boolean;
   readonly offer: (work: Work) => void;
   readonly asks: Map<number, Pending>;
   usedAt: number;
@@ -103,12 +123,13 @@ export interface Windows {
   /** The window's work, for as long as it follows it. */
   readonly attach: (
     window: string,
+    draws: boolean,
     held: () => ReadonlyArray<typeof TabName.Type>,
     detached: Effect.Effect<void>,
   ) => EffectStream.Stream<{ readonly sequence: number; readonly item: Work }>;
   readonly has: (window: string) => boolean;
-  /** The attached window a person used last. */
-  readonly latest: () => string | undefined;
+  /** The attached window a person used last, of those that can draw pages or of all. */
+  readonly latest: (drawing?: boolean) => string | undefined;
   readonly used: (window: string) => boolean;
   readonly answer: (
     window: string,
@@ -117,7 +138,12 @@ export interface Windows {
   ) => boolean;
   readonly release: (window: string, threadId: string, tabId: string) => void;
   readonly page: (window: string) => Page;
+  /** Asks the window about another browser's sign-ins. */
+  readonly signIns: (window: string, ask: SignInAsk) => Promise<unknown>;
 }
+
+/** Long enough to answer the keychain, and to fetch the engine the first time. */
+const SIGN_INS_TIMEOUT_MS = 600_000;
 
 /** The desktop windows that can show a tab's page, and what the kernel asks of them. */
 export const make = (epoch: string, navTimeoutMs: number = NAV_TIMEOUT_MS): Windows => {
@@ -125,41 +151,50 @@ export const make = (epoch: string, navTimeoutMs: number = NAV_TIMEOUT_MS): Wind
   let nextAsk = 0;
   let clock = 0;
 
-  const ask = (window: string, tab: Sessions.BrowserTab, request: Ask, ms: number) => {
+  const offer = (window: string, work: (id: number) => Work, ms: number, late: () => Error) => {
     const attached = windows.get(window);
     if (attached === undefined) {
       return Promise.reject(new Error("The window showing this page closed. Try again."));
     }
+    const id = ++nextAsk;
+    const answered = new Promise<unknown>((resolve, reject) => {
+      attached.asks.set(id, { resolve, reject });
+      attached.offer(work(id));
+    });
+    return withTimeout(answered, ms, late).finally(() => attached.asks.delete(id));
+  };
+
+  const ask = (window: string, tab: Sessions.BrowserTab, request: Ask, ms: number) => {
     if (tab.url === null) {
       return Promise.reject(
         new Error("Browser tab has no URL yet. Call browser.open with a url first."),
       );
     }
-    const id = ++nextAsk;
     const { threadId, tabId, url, revision, openedBy } = tab;
-    const answered = new Promise<unknown>((resolve, reject) => {
-      attached.asks.set(id, { resolve, reject });
-      attached.offer({
+    return offer(
+      window,
+      (id) => ({
         type: "ask",
         id,
         tab: { threadId, tabId, url, revision, openedBy },
         ask: request,
-      });
-    });
-    const late = () =>
-      request.do === "settle"
-        ? new NavigationError("Navigation timed out.")
-        : new Error("The window showing this page did not answer.");
-    return withTimeout(answered, ms, late).finally(() => attached.asks.delete(id));
+      }),
+      ms,
+      () =>
+        request.do === "settle"
+          ? new NavigationError("Navigation timed out.")
+          : new Error("The window showing this page did not answer."),
+    );
   };
 
   return {
     epoch,
-    attach: (window, held, detached) =>
+    attach: (window, draws, held, detached) =>
       EffectStream.unwrap(
         Effect.gen(function* () {
           const queue = yield* Queue.unbounded<Work>();
           const attached: Attached = {
+            draws,
             offer: (work) => {
               Queue.offerUnsafe(queue, work);
             },
@@ -187,7 +222,10 @@ export const make = (epoch: string, navTimeoutMs: number = NAV_TIMEOUT_MS): Wind
         }),
       ),
     has: (window) => windows.has(window),
-    latest: () => [...windows].toSorted(([, a], [, b]) => b.usedAt - a.usedAt)[0]?.[0],
+    latest: (drawing = true) =>
+      [...windows]
+        .filter(([, { draws }]) => draws || !drawing)
+        .toSorted(([, a], [, b]) => b.usedAt - a.usedAt)[0]?.[0],
     used: (window) => {
       const attached = windows.get(window);
       if (attached === undefined) return false;
@@ -204,6 +242,13 @@ export const make = (epoch: string, navTimeoutMs: number = NAV_TIMEOUT_MS): Wind
     release: (window, threadId, tabId) => {
       windows.get(window)?.offer({ type: "release", threadId, tabId });
     },
+    signIns: (window, request) =>
+      offer(
+        window,
+        (id) => ({ type: "signIns", id, ask: request }),
+        SIGN_INS_TIMEOUT_MS,
+        () => new Error("The other browser’s sign-ins could not be read in time. Try again."),
+      ),
     page: (window) => {
       let shown: Sessions.BrowserTab | undefined;
       const about = (tab: Sessions.BrowserTab, request: Ask, ms = CALL_TIMEOUT_MS) => {

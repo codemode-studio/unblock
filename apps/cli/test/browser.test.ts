@@ -878,6 +878,11 @@ describe("browser extension", () => {
       }),
     }),
     Schema.Struct({ type: Schema.Literal("release"), tabId: Schema.String }),
+    Schema.Struct({
+      type: Schema.Literal("signIns"),
+      id: Schema.Int,
+      ask: Schema.Record(Schema.String, Schema.Unknown),
+    }),
   ]);
   type Work = typeof Work.Type;
 
@@ -896,6 +901,13 @@ describe("browser extension", () => {
     const seen = yield* Queue.unbounded<Work>();
     const page = { url: "", title: "Shown page", canGoBack: false, canGoForward: false };
     const answer = (work: Work): unknown => {
+      if (work.type === "signIns") {
+        const from = [{ source: "firefox", profile: "ana", name: "Firefox" }];
+        const site = "monodrive.example";
+        if (work.ask.do === "offer") return { site, from, icons: "/icons" };
+        if (work.ask.do === "sites") return { sites: [{ site, signedIn: true }], icons: "/icons" };
+        return work.ask.do === "import" ? { imported: 3, skipped: 1 } : {};
+      }
       if (work.type !== "ask") return undefined;
       if (work.ask.do === "sync") page.url = work.tab.url;
       if (work.ask.do === "settle") return page;
@@ -921,7 +933,7 @@ describe("browser extension", () => {
         Effect.gen(function* () {
           const work = Schema.decodeUnknownSync(Work)(item);
           yield* Queue.offer(seen, work);
-          if (work.type !== "ask") return;
+          if (work.type !== "ask" && work.type !== "signIns") return;
           yield* invoke("browser.answer", { window, id: work.id, result: answer(work) });
         }),
       ),
@@ -1040,6 +1052,105 @@ describe("browser extension", () => {
       expect(outcome.again).toEqual([outcome.tabId, "tab-forgotten"]);
       expect(outcome.sameEpoch).toEqual([]);
       expect(outcome.tabs.map(({ tabId }) => tabId)).toEqual([outcome.tabId, "tab-forgotten"]);
+    },
+    SLOW.timeout,
+  );
+
+  it(
+    "keeps a project's agents out of the browser once a person says so, and lets them back in",
+    async () => {
+      const outcome = await kernel.run(
+        Effect.gen(function* () {
+          const threadId = yield* newThread;
+          const { projectId } = (yield* invoke("threads.exists", { threadId })) as {
+            projectId: string;
+          };
+          const agent: Caller = { who: "agent", level: "auto-accept-edits", thread: threadId };
+          const open = { url: "http://127.0.0.1:4567/app" };
+          const change = (agents: boolean | null) =>
+            invoke("browser.projectAccess", { projectId, agents });
+          const byAgent = yield* why(
+            invokeAs({ ...agent, level: "full-access" }, "browser.projectAccess", {
+              projectId,
+              agents: true,
+            }),
+          );
+          const off = yield* change(false);
+          const refused = yield* why(invokeAs(agent, "browser.open", open));
+          const person = tabOf(yield* invoke("browser.open", { threadId, ...open }));
+          const back = yield* change(null);
+          const opened = tabOf(yield* invokeAs(agent, "browser.open", open));
+          return { byAgent, off, refused, person, back, opened };
+        }),
+      );
+      expect(outcome.byAgent).toContain("not available to agents");
+      expect(outcome.off).toEqual({ agents: false, setting: true });
+      expect(outcome.refused).toContain("can’t use the browser in this project");
+      expect(outcome.person.openedBy).toBe("person");
+      expect(outcome.back).toEqual({ agents: null, setting: true });
+      expect(outcome.opened.url).toBe("http://127.0.0.1:4567/app");
+    },
+    SLOW.timeout,
+  );
+
+  it(
+    "asks a window here for another browser's sign-ins, for a person alone",
+    async () => {
+      const chosen = { source: "firefox", profile: "ana", sites: ["monodrive.example"] };
+      const outcome = await kernel.run(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const nobody = yield* why(invoke("browser.importSignIns", chosen));
+            const window = yield* fakeWindow("window-signs", { draws: false });
+            const imported = yield* invoke("browser.importSignIns", chosen);
+            const work = yield* Queue.take(window.seen);
+            const on = Effect.map(
+              invoke("browser.importSites", { source: "firefox", profile: "ana" }),
+              (listed) => (listed as { sites: ReadonlyArray<{ imported: boolean }> }).sites,
+            );
+            const during = yield* on;
+            yield* invoke("browser.removeSignIns", { sites: chosen.sites });
+            const after = yield* on;
+            const page = { url: "https://app.monodrive.example/inbox" };
+            const offered = yield* invoke("browser.signInOffer", page);
+            const nearby = yield* invoke("browser.signInOffer", { url: "http://localhost:4567/" });
+            yield* invoke("browser.declineSignIn", { site: "monodrive.example" });
+            const declined = yield* invoke("browser.signInOffer", page);
+            const threadId = yield* newThread;
+            const agent: Caller = { who: "agent", level: "full-access", thread: threadId };
+            const byAgent = yield* why(invokeAs(agent, "browser.importSignIns", chosen));
+            const tab = tabOf(
+              yield* invoke("browser.open", { threadId, url: "http://127.0.0.1:4567/app" }),
+            );
+            yield* invoke("browser.snapshot", { threadId, tabId: tab.tabId });
+            const { tabs } = (yield* invoke("browser.list", { threadId })) as {
+              tabs: ReadonlyArray<{ window: string | null }>;
+            };
+            return {
+              nobody,
+              imported,
+              work,
+              during,
+              after,
+              offered,
+              nearby,
+              declined,
+              byAgent,
+              tabs,
+            };
+          }),
+        ),
+      );
+      expect(outcome.nobody).toContain("Open the Unblock app");
+      expect(outcome.imported).toEqual({ imported: 3, skipped: 1 });
+      expect(outcome.work).toMatchObject({ type: "signIns", ask: { do: "import", ...chosen } });
+      expect(outcome.byAgent).toContain("not available to agents");
+      expect(outcome.during).toMatchObject([{ imported: true }]);
+      expect(outcome.after).toMatchObject([{ imported: false }]);
+      expect(outcome.offered).toMatchObject({ offer: { site: "monodrive.example" } });
+      expect(outcome.nearby).toEqual({ offer: null });
+      expect(outcome.declined).toEqual({ offer: null });
+      expect(outcome.tabs.map(({ window }) => window)).toEqual([null]);
     },
     SLOW.timeout,
   );

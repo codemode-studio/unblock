@@ -331,7 +331,7 @@ function notice(state, live) {
       small("browser-popup-dismiss", "Dismiss", answer(false)),
     ]);
   }
-  return null;
+  return live.signIn.render(TOOLBAR);
 }
 
 const megabytes = (bytes) => Math.round(bytes / 1_000_000);

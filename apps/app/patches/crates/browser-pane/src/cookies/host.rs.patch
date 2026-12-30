@@ -1,0 +1,14 @@
+--- a/crates/browser-pane/src/cookies/host.rs
++++ b/crates/browser-pane/src/cookies/host.rs
+@@ -78,6 +78,11 @@ impl BrowserHost {
+         })
+     }
+ 
++    /// Deletes the cookies called `name` that a request to `url` would send.
++    pub fn delete_profile_cookie(&mut self, url: String, name: String) -> Option<u64> {
++        self.send_cookie_request(|request_id| HostMsg::ProfileCookieDelete { request_id, partition: None, url, name })
++    }
++
+     /// "Sign out everywhere": clears all cookies, HTTP auth credentials, certificate exceptions,
+     /// and site storage/caches across the default profile and every active remote server partition;
+     /// `sites` (origins) are checked afterwards for anything left.

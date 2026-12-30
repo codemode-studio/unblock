@@ -43,7 +43,7 @@
       "upstream": "crates/browser-pane/src/client/mod.rs",
       "local": "crates/browser-pane/src/client/mod.rs",
       "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
-      "patch": "Drops the cookie import, and keeps each space's profile and engine apart."
+      "patch": "Keeps each space's profile and engine apart."
     },
     {
       "upstream": "crates/browser-pane/src/client/navigation.rs",
@@ -58,8 +58,7 @@
     {
       "upstream": "crates/browser-pane/src/client/poll/dispatch.rs",
       "local": "crates/browser-pane/src/client/poll/dispatch.rs",
-      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
-      "patch": "Drops the replies to the cookie import, which Unblock leaves out."
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
     },
     {
       "upstream": "crates/browser-pane/src/client/poll/mod.rs",
@@ -81,6 +80,67 @@
       "upstream": "crates/browser-pane/src/client/snapshot.rs",
       "local": "crates/browser-pane/src/client/snapshot.rs",
       "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/cookies/aes128.rs",
+      "local": "crates/browser-pane/src/cookies/aes128.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/cookies/chromium.rs",
+      "local": "crates/browser-pane/src/cookies/chromium.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "Tells a cookie that signs someone in from the others."
+    },
+    {
+      "upstream": "crates/browser-pane/src/cookies/database.rs",
+      "local": "crates/browser-pane/src/cookies/database.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/cookies/firefox.rs",
+      "local": "crates/browser-pane/src/cookies/firefox.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "Tells a cookie that signs someone in from the others."
+    },
+    {
+      "upstream": "crates/browser-pane/src/cookies/format.rs",
+      "local": "crates/browser-pane/src/cookies/format.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/cookies/host.rs",
+      "local": "crates/browser-pane/src/cookies/host.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "Deletes one cookie of the profile."
+    },
+    {
+      "upstream": "crates/browser-pane/src/cookies/icons.rs",
+      "local": "crates/browser-pane/src/cookies/icons.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/cookies/mod.rs",
+      "local": "crates/browser-pane/src/cookies/mod.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "Leaves out OpenCode's own cookies and local storage, says which sites someone is signed in to, and adds their icons."
+    },
+    {
+      "upstream": "crates/browser-pane/src/cookies/safari.rs",
+      "local": "crates/browser-pane/src/cookies/safari.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/cookies/sites.rs",
+      "local": "crates/browser-pane/src/cookies/sites.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "Tells a site someone is signed in to from the others."
+    },
+    {
+      "upstream": "crates/browser-pane/src/cookies/sources.rs",
+      "local": "crates/browser-pane/src/cookies/sources.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "Leaves out OpenCode's own desktop app, and says which sites someone is signed in to."
     },
     {
       "upstream": "crates/browser-pane/src/device.rs",
@@ -169,7 +229,7 @@
       "upstream": "crates/browser-pane/src/lib.rs",
       "local": "crates/browser-pane/src/lib.rs",
       "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
-      "patch": "Leaves out the cookie import, history and agent tools Unblock does not use."
+      "patch": "Leaves out the history and agent tools Unblock does not use."
     },
     {
       "upstream": "crates/browser-pane/src/mach_pipe.rs",

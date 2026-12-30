@@ -24,6 +24,7 @@ mod background;
 #[cfg(feature = "engine")]
 mod cef_runtime;
 mod client;
+pub mod cookies;
 pub mod device;
 #[cfg(feature = "engine")]
 mod download;

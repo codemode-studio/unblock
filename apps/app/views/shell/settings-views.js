@@ -6,6 +6,7 @@ const factories = [
   require("./projects-settings"),
   require("./bots-settings"),
   require("./shortcuts-settings"),
+  require("./browser-settings"),
 ];
 
 module.exports = function createSettingsViews(host) {

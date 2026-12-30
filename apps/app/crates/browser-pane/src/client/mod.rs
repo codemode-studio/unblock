@@ -324,6 +324,7 @@ pub struct BrowserHost {
     pub(crate) context_menus: VecDeque<(u64, PageContextMenu)>,
     pub(crate) download_save_requests: VecDeque<DownloadSaveRequest>,
     pub(crate) diagnostics: VecDeque<crate::find::PageDiagnostic>,
+    pub(crate) profile_events: VecDeque<crate::cookies::ProfileEvent>,
     pub(crate) share_sign_ins: bool,
     /// Tab IDs closed by the engine (`EngineMsg::TabClosed`) paired with `fatal_close` (`true` only
     /// on unrecoverable proxy/context failure, never explicit `DropContext` of a suspended tab).
@@ -432,6 +433,7 @@ impl BrowserHost {
             context_menus: VecDeque::new(),
             download_save_requests: VecDeque::new(),
             diagnostics: VecDeque::new(),
+            profile_events: VecDeque::new(),
             share_sign_ins: false,
             closed_tabs: VecDeque::new(),
             remote_proxies: HashMap::new(),

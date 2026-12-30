@@ -8,15 +8,7 @@
  
  pub mod address;
  #[cfg(feature = "engine")]
-@@ -23,7 +24,6 @@ mod background;
- #[cfg(feature = "engine")]
- mod cef_runtime;
- mod client;
--pub mod cookies;
- pub mod device;
- #[cfg(feature = "engine")]
- mod download;
-@@ -37,7 +37,6 @@ pub mod extensions;
+@@ -37,7 +38,6 @@ pub mod extensions;
  mod fd_lines;
  pub mod find;
  mod frame;
@@ -24,7 +16,7 @@
  pub mod installer;
  mod keys;
  #[cfg(all(feature = "engine", target_os = "macos"))]
-@@ -61,7 +60,6 @@ mod site_zoom;
+@@ -61,7 +61,6 @@ mod site_zoom;
  #[cfg(feature = "engine")]
  mod source;
  mod surface;
@@ -32,7 +24,7 @@
  #[cfg(feature = "engine")]
  mod transport;
  #[cfg(feature = "engine")]
-@@ -86,10 +84,6 @@ pub use policy::{
+@@ -86,10 +85,6 @@ pub use policy::{
  };
  #[cfg(feature = "engine")]
  pub use profile::shared_profile_dir;

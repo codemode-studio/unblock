@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 const PAGE = `<!doctype html><html><head><title>Try me</title><style>
 body { font: 16px sans-serif; margin: 24px } input, button, a { display: block; margin: 0 0 16px; font: inherit }
@@ -24,10 +28,68 @@ export const orders = async () => {
     loads[request.url] = (loads[request.url] ?? 0) + 1;
     response.setHeader("content-type", "text/html; charset=utf-8");
     if (request.url === "/") return response.end(PAGE);
+    if (request.url === "/me") {
+      const session = /session=(\w+)/.exec(request.headers.cookie ?? "")?.[1];
+      return response.end(session ? `Signed in as ${session}` : "Signed out");
+    }
     response.end(`<title>Page ${request.url}</title><h1>This is ${request.url}</h1>`);
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   return { loads, url: `http://127.0.0.1:${server.address().port}/`, close: () => server.close() };
+};
+
+/**
+ * The window's surroundings for someone whose Firefox is signed in to two sites, so the check never
+ * reads the browsers of whoever runs it. The engine stays where it is.
+ */
+export const withFirefox = (env, folder) => {
+  const mac = process.platform === "darwin";
+  const root = join(
+    folder,
+    ...(mac ? ["Library/Application Support/Firefox"] : [".mozilla/firefox"]),
+  );
+  mkdirSync(join(root, "ana"), { recursive: true });
+  writeFileSync(join(root, "profiles.ini"), "[Profile0]\nName=Ana\nIsRelative=1\nPath=ana\n");
+  const cookies = new DatabaseSync(join(root, "ana/cookies.sqlite"));
+  cookies.exec(
+    "CREATE TABLE moz_cookies (id INTEGER PRIMARY KEY, originAttributes TEXT, name TEXT, value TEXT, host TEXT, path TEXT, expiry INTEGER, lastAccessed INTEGER, creationTime INTEGER, isSecure INTEGER, isHttpOnly INTEGER, sameSite INTEGER)",
+  );
+  const add = cookies.prepare(
+    "INSERT INTO moz_cookies VALUES (NULL, '', 'session', ?, ?, '/', ?, ?, ?, 0, 1, 1)",
+  );
+  const now = Date.now();
+  const sites = ["github", "gitlab", "linear", "cloudflare", "slack", "telegram"];
+  const hosts = ["127.0.0.1", "studio.localhost", ...sites.map((name) => `.${name}.example`)];
+  for (const host of hosts) {
+    add.run("ana", host, Math.round(now / 1000) + 86_400, now * 1000, now * 1000);
+  }
+  add.run("x", ".tracker.example", Math.round(now / 1000) + 86_400, now * 1000, now * 1000);
+  cookies.exec("UPDATE moz_cookies SET name = 'uid2' WHERE host = '.tracker.example'");
+  cookies.close();
+  const favicons = new DatabaseSync(join(root, "ana/favicons.sqlite"));
+  favicons.exec(
+    "CREATE TABLE moz_icons (id INTEGER PRIMARY KEY, icon_url TEXT, width INTEGER, data BLOB); CREATE TABLE moz_pages_w_icons (id INTEGER PRIMARY KEY, page_url TEXT); CREATE TABLE moz_icons_to_pages (page_id INTEGER, icon_id INTEGER);",
+  );
+  const icon = favicons.prepare("INSERT INTO moz_icons VALUES (?, ?, 65535, ?)");
+  const page = favicons.prepare("INSERT INTO moz_pages_w_icons VALUES (?, ?)");
+  const link = favicons.prepare("INSERT INTO moz_icons_to_pages VALUES (?, ?)");
+  for (const [i, name] of sites.entries()) {
+    const url = `https://www.${name}.example/`;
+    icon.run(
+      i,
+      url + "icon.svg",
+      readFileSync(new URL(`../assets/brands/${name}.svg`, import.meta.url)),
+    );
+    page.run(i, url);
+    link.run(i, i);
+  }
+  favicons.close();
+  return {
+    ...env,
+    HOME: folder,
+    XDG_CONFIG_HOME: join(folder, ".config"),
+    XDG_STATE_HOME: env.XDG_STATE_HOME ?? join(homedir(), ".local/state"),
+  };
 };
 
 /** Uses a page beside a thread as a person and as an agent, who share it. */
@@ -173,6 +235,63 @@ export async function checkBrowser(tools) {
     await wait({ key: "browser-unreachable" });
     await capture("browser-unreachable");
     passed("An address nothing answers at says so");
+
+    const me = { ...target, tabId: opened.tab.tabId };
+    const session = async (says) => {
+      await run("browser.navigate", { ...me, url: site.url + "me" });
+      await until(
+        `The page never said ${says}`,
+        ({ text }) => text.includes(says),
+        () => run("browser.snapshot", me),
+      );
+    };
+    await session("Signed out");
+    const studio = site.url.replace("127.0.0.1", "studio.localhost") + "me";
+    await run("browser.navigate", { ...me, url: studio });
+    await run("browser.open", { ...me, reveal: true });
+    await wait({ key: "browser-sign-in-use" });
+    await capture("browser-offer");
+    await tap("browser-sign-in-use");
+    await until(
+      "Signing in here never signed the page in",
+      ({ text }) => text.includes("Signed in as ana"),
+      () => run("browser.snapshot", me),
+    );
+    await capture("browser-offer-taken");
+    passed("A page someone is signed in to elsewhere signs in here at the press of a button");
+    await tap("spaces");
+    await tap("open-settings");
+    await tap("settings-nav-browser");
+    await wait({ key: "browser-site-row-linear.example" });
+    await tap("browser-site-127.0.0.1");
+    await capture("browser-sign-ins");
+    const imported = async (wanted) => {
+      const { sites } = await run("browser.importSites", { source: "firefox", profile: "ana" });
+      return sites.find((each) => each.site === wanted).imported;
+    };
+    await until(
+      "The sign-in never came over",
+      (is) => is,
+      () => imported("127.0.0.1"),
+    );
+    await tap("settings-nav-projects");
+    await tap("project-settings-0");
+    await tap("project-browser");
+    await wait({ key: "project-browser-reset" });
+    await capture("browser-project");
+    const { projects } = await run("projects.list", {});
+    const access = () => run("browser.projectAccess", { projectId: projects[0].id });
+    assert.deepEqual(await access(), { agents: false, setting: true });
+    await tap("project-browser-reset");
+    await until("The project never followed the setting", ({ agents }) => agents === null, access);
+    passed("A project keeps its agents out of the browser until it is reset");
+    await input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
+    await session("Signed in as ana");
+    passed("A sign-in turned on from another browser works on the page");
+    await run("browser.removeSignIns", { sites: ["127.0.0.1"] });
+    await session("Signed out");
+    assert.equal(await imported("127.0.0.1"), false);
+    passed("Turning it off signs the page out");
     return { site, surface };
   } finally {
     site.close();

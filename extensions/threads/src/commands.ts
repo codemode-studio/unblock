@@ -575,6 +575,7 @@ const Exists = Command.make("threads.exists", {
     exists: Schema.Boolean,
     /** The access that changing what its agent takes in needs. */
     accessMode: Schema.optional(AccessLevel),
+    projectId: Schema.optional(Schema.String),
   }),
 });
 
@@ -1868,7 +1869,7 @@ export const register = Effect.fnUntraced(function* (
         (most, { level }) => (rank(level) > rank(most) ? level : most),
         shell.runtimeMode as AccessLevel,
       );
-      return { exists: true, accessMode };
+      return { exists: true, accessMode, projectId: shell.projectId ?? undefined };
     }),
   );
 

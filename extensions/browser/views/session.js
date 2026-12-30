@@ -1,5 +1,6 @@
 const rpc = require("./rpc");
 const browser = require("./browser");
+const { signIn } = require("./browser-sign-in");
 
 const FALLBACK_ERROR = "Browser request failed. Check the address and try again.";
 
@@ -25,6 +26,16 @@ module.exports = function session({ threadId, tab, machine }, call, interrupt, o
   let detached = false;
   /** An address to open once it is known that no tab has it. */
   let wanted = tab.browserTabId ? null : (tab.url ?? null);
+
+  const offered = signIn(
+    call,
+    () => {
+      going = invoke("reload", { tabId: activeTabId });
+    },
+    (reason) => {
+      error = reason;
+    },
+  );
 
   function bind(entry) {
     activeTabId = entry.tabId;
@@ -72,7 +83,7 @@ module.exports = function session({ threadId, tab, machine }, call, interrupt, o
     else if (tabs.size) bind(newest([...tabs.values()]));
   }
 
-  function receive(frame) {
+  function hear(frame) {
     if (stream && frame.id === stream) {
       if (!frame.chunk) {
         stream = null;
@@ -91,6 +102,7 @@ module.exports = function session({ threadId, tab, machine }, call, interrupt, o
       }
       return true;
     }
+    if (offered.receive(frame)) return true;
     if (frame.id !== opening && frame.id !== going) return false;
     const opened = frame.id === opening;
     if (opened) opening = null;
@@ -99,6 +111,13 @@ module.exports = function session({ threadId, tab, machine }, call, interrupt, o
     else if (opened) bind(frame.result.tab);
     else changed(frame.result.tab);
     return true;
+  }
+
+  function receive(frame) {
+    const heard = hear(frame);
+    const shown = heard && tabs.get(activeTabId);
+    if (shown?.status === "ready") offered.follow(shown.url);
+    return heard;
   }
 
   return {
@@ -117,6 +136,7 @@ module.exports = function session({ threadId, tab, machine }, call, interrupt, o
         open,
         live: {
           tab: tabs.get(activeTabId) ?? null,
+          signIn: offered,
           machine: machine ?? "",
           error,
           clearError() {

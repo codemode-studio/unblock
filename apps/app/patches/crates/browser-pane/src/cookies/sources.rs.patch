@@ -1,0 +1,170 @@
+--- a/crates/browser-pane/src/cookies/sources.rs
++++ b/crates/browser-pane/src/cookies/sources.rs
+@@ -23,11 +23,10 @@ use super::chromium::{ChromiumKey, read_chromium_cookies, read_chromium_hosts};
+ use super::database::{SnapshotScratch, read_regular_bounded};
+ use super::firefox::{firefox_profiles, read_firefox_cookies, read_firefox_hosts};
+ use super::safari::parse_binary_cookies;
+-use super::sites::{group_sites, site_filter};
+-use super::electron::{ELECTRON_PARTITION_DIR, ElectronChannel, is_probe_cookie};
++use super::sites::{group_sites, signs_in, site_filter};
+ use super::{
+     BrowserEngineKind, BrowserProfileInfo, BrowserSource, CookieHost, CookieRead, ImportFailure,
+-    MAX_COOKIE_FILE_BYTES, PROBE_COOKIE_HOST, SiteList, SiteListOrder,
++    MAX_COOKIE_FILE_BYTES, SiteList, SiteListOrder,
+ };
+ 
+ const MAX_LOCAL_STATE_BYTES: u64 = 16 * 1024 * 1024;
+@@ -37,7 +36,6 @@ const MAX_PROFILES_INI_BYTES: u64 = 1024 * 1024;
+ enum ChromiumLayout {
+     Standard,
+     Flat,
+-    Partition(&'static str),
+ }
+ 
+ struct Definition {
+@@ -88,39 +86,6 @@ fn push_firefox_defs(out: &mut Vec<Definition>, base: &Path, specs: &[(&'static
+     }
+ }
+ 
+-fn electron_root(app_id: &str, fallback_base: &Path) -> PathBuf {
+-    rune::dirs::AppDirs::new(app_id)
+-        .map(|d| d.config().to_owned())
+-        .unwrap_or_else(|| fallback_base.join(app_id))
+-}
+-
+-fn push_electron_defs(out: &mut Vec<Definition>, fallback_base: &Path) {
+-    let specs: &[(&'static str, &'static str, &'static str, ElectronChannel)] = &[
+-        ("opencode", "OpenCode", "ai.opencode.desktop", ElectronChannel::Stable),
+-        ("opencode-beta", "OpenCode Beta", "ai.opencode.desktop.beta", ElectronChannel::Beta),
+-        ("opencode-dev", "OpenCode Dev", "ai.opencode.desktop.dev", ElectronChannel::Dev),
+-    ];
+-    for &(id, name, app_id, channel) in specs {
+-        #[cfg(windows)]
+-        let _ = channel;
+-        out.push(Definition {
+-            id,
+-            name,
+-            engine: BrowserEngineKind::Chromium,
+-            root: electron_root(app_id, fallback_base),
+-            #[cfg(target_os = "macos")]
+-            keychain: super::electron::macos_keychain_candidates(channel),
+-            #[cfg(not(target_os = "macos"))]
+-            keychain: &[],
+-            #[cfg(not(any(windows, target_os = "macos")))]
+-            keyring: super::electron::linux_keyring_candidates(channel),
+-            #[cfg(any(windows, target_os = "macos"))]
+-            keyring: &[],
+-            layout: ChromiumLayout::Partition(ELECTRON_PARTITION_DIR),
+-        });
+-    }
+-}
+-
+ #[cfg(windows)]
+ fn definitions() -> Vec<Definition> {
+     let home = user_home();
+@@ -147,7 +112,6 @@ fn definitions() -> Vec<Definition> {
+             ..base_def(id, name, BrowserEngineKind::Chromium, join_rel(base, rel))
+         })
+         .collect();
+-    push_electron_defs(&mut out, &roaming);
+     push_firefox_defs(&mut out, &roaming, &[
+         ("firefox", "Firefox", &["Mozilla", "Firefox"]),
+         ("zen", "Zen", &["zen"]),
+@@ -187,7 +151,6 @@ fn definitions() -> Vec<Definition> {
+             ..base_def(id, name, BrowserEngineKind::Chromium, join_rel(&support, rel))
+         })
+         .collect();
+-    push_electron_defs(&mut out, &support);
+     out.push(base_def("safari", "Safari", BrowserEngineKind::Safari, home.join("Library")));
+     push_firefox_defs(&mut out, &support, &[
+         ("firefox", "Firefox", &["Firefox"]),
+@@ -222,7 +185,6 @@ fn definitions() -> Vec<Definition> {
+             ..base_def(id, name, BrowserEngineKind::Chromium, join_rel(&config, rel))
+         })
+         .collect();
+-    push_electron_defs(&mut out, &config);
+     push_firefox_defs(&mut out, &home, &[
+         ("firefox", "Firefox", &[".mozilla", "firefox"]),
+         ("firefox-snap", "Firefox (Snap)", &["snap", "firefox", "common", ".mozilla", "firefox"]),
+@@ -340,6 +302,7 @@ pub fn read_source_hosts(
+                 .cookies
+                 .into_iter()
+                 .map(|c| CookieHost {
++                    signs_in: signs_in(&c.name, c.http_only, c.expires.is_some()),
+                     host: c.host,
+                     expires: c.expires,
+                     used: 0.0,
+@@ -347,11 +310,7 @@ pub fn read_source_hosts(
+                 .collect())
+         }
+         BrowserEngineKind::Chromium => {
+-            let mut hosts = read_chromium_hosts(&target.database, scratch)?;
+-            if matches!(def.layout, ChromiumLayout::Partition(_)) {
+-                hosts.retain(|h| !h.host.trim_start_matches('.').eq_ignore_ascii_case(PROBE_COOKIE_HOST));
+-            }
+-            Ok(hosts)
++            read_chromium_hosts(&target.database, scratch)
+         }
+     }
+ }
+@@ -381,7 +340,7 @@ pub fn read_source_cookies(
+         }
+         BrowserEngineKind::Chromium => {
+             let key = chromium_key(&def).ok_or(ImportFailure::Key)?;
+-            let mut read = match chosen_sites {
++            let read = match chosen_sites {
+                 Some(sites) => {
+                     read_chromium_cookies(&target.database, &key, scratch, Some(site_filter(sites)))?
+                 }
+@@ -392,14 +351,17 @@ pub fn read_source_cookies(
+                     None,
+                 )?,
+             };
+-            if matches!(def.layout, ChromiumLayout::Partition(_)) {
+-                read.cookies.retain(|c| !is_probe_cookie(c));
+-            }
+             Ok(read)
+         }
+     }
+ }
+ 
++/// The folder of a validated `(source_id, profile_id)`, for what else is kept beside its cookies.
++pub(super) fn profile_folder(source_id: &str, profile_id: &str) -> Option<(BrowserEngineKind, PathBuf)> {
++    let (def, target) = locate_one(source_id, profile_id)?;
++    Some((def.engine, target.directory))
++}
++
+ fn locate_one(source_id: &str, profile_id: &str) -> Option<(Definition, LocatedProfile)> {
+     let def = definitions().into_iter().find(|d| d.id == source_id)?;
+     let target = locate_profiles(&def)
+@@ -467,19 +429,6 @@ fn locate_profiles(def: &Definition) -> Vec<LocatedProfile> {
+                     database: db,
+                 }]
+             }
+-            ChromiumLayout::Partition(partition) => {
+-                let dir = def.root.join("Partitions").join(partition);
+-                let Some(db) = super::electron::find_partition_cookie_db(&dir) else {
+-                    return Vec::new();
+-                };
+-                vec![LocatedProfile {
+-                    used_ms: modified_ms(&db),
+-                    id: "default".to_owned(),
+-                    name: "Default".to_owned(),
+-                    directory: dir,
+-                    database: db,
+-                }]
+-            }
+             ChromiumLayout::Standard => local_state_profiles(&def.root)
+                 .into_iter()
+                 .filter_map(|(id, name)| {
+@@ -645,9 +594,7 @@ fn chromium_key(def: &Definition) -> Option<ChromiumKey> {
+     use super::chromium::derive_cbc_key;
+ 
+     for &(service, account) in def.keychain {
+-        let Ok(mut password) = super::electron::with_interactive_keychain(|| {
+-            security_framework::passwords::get_generic_password(service, account)
+-        }) else {
++        let Ok(mut password) = security_framework::passwords::get_generic_password(service, account) else {
+             continue;
+         };
+         let trimmed_len = trim_trailing_newlines(&password).len();

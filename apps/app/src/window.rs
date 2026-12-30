@@ -1216,6 +1216,10 @@ fn live_thread_sources() -> ViewSources {
         )
         .with("browser.js", extension_view!("browser/views/browser.js"))
         .with(
+            "browser-sign-in.js",
+            extension_view!("browser/views/sign-in.js"),
+        )
+        .with(
             "browser-session.js",
             extension_view!("browser/views/session.js"),
         )
@@ -1356,6 +1360,14 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
         .with(
             "bots-settings.js",
             extension_view!("bots/views/settings.js"),
+        )
+        .with(
+            "browser-sign-in.js",
+            extension_view!("browser/views/sign-in.js"),
+        )
+        .with(
+            "browser-settings.js",
+            extension_view!("browser/views/settings.js"),
         )
         .with(
             "shortcuts-settings.js",

@@ -1,0 +1,36 @@
+--- a/crates/browser-pane/src/cookies/chromium.rs
++++ b/crates/browser-pane/src/cookies/chromium.rs
+@@ -16,6 +16,7 @@ use ring::pbkdf2;
+ use super::aes128::decrypt_cbc_pkcs7;
+ use super::database::{SnapshotScratch, snapshot_database};
+ use super::format::chromium_time;
++use super::sites::signs_in;
+ use super::{CookieHost, CookieRead, ImportFailure};
+ use crate::protocol::{CookieSameSite, WireCookie};
+ 
+@@ -140,7 +141,7 @@ pub fn read_chromium_hosts(
+ ) -> Result<Vec<CookieHost>, ImportFailure> {
+     snapshot_database(database, scratch, |conn| {
+         let mut stmt = conn.prepare(
+-            "SELECT host_key, expires_utc, has_expires, last_access_utc \
++            "SELECT host_key, expires_utc, has_expires, last_access_utc, name, is_httponly \
+              FROM cookies \
+              WHERE (top_frame_site_key IS NULL OR top_frame_site_key = '') \
+                AND typeof(host_key) = 'text'",
+@@ -150,6 +151,8 @@ pub fn read_chromium_hosts(
+             let expires_utc: i64 = row.get(1)?;
+             let has_expires: i64 = row.get(2)?;
+             let last_access_utc: i64 = row.get(3)?;
++            let name: String = row.get(4)?;
++            let http_only = row.get::<_, i64>(5)? != 0;
+             Ok(CookieHost {
+                 host,
+                 expires: if has_expires != 0 {
+@@ -158,6 +161,7 @@ pub fn read_chromium_hosts(
+                     None
+                 },
+                 used: chromium_time(last_access_utc).unwrap_or(0.0),
++                signs_in: signs_in(&name, http_only, has_expires != 0),
+             })
+         })?;
+         rows.collect()

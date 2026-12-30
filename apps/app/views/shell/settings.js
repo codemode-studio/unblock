@@ -1629,17 +1629,19 @@ module.exports = function createView({
             shrink: false,
           },
           [
-            row(
-              {
-                key: "settings-group-heading-" + page.id + "-" + group.label,
-                h: 35,
-                w: "full",
-                align: "center",
-                gap: 10,
-                shrink: false,
-              },
-              [label(group.label, "settingGroup")],
-            ),
+            orderedGroups.length === 1 && group.label === page.title
+              ? null
+              : row(
+                  {
+                    key: "settings-group-heading-" + page.id + "-" + group.label,
+                    h: 35,
+                    w: "full",
+                    align: "center",
+                    gap: 10,
+                    shrink: false,
+                  },
+                  [label(group.label, "settingGroup")],
+                ),
             ...children,
           ],
         ),

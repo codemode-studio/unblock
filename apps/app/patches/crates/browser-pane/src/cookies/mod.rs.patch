@@ -1,0 +1,38 @@
+--- a/crates/browser-pane/src/cookies/mod.rs
++++ b/crates/browser-pane/src/cookies/mod.rs
+@@ -13,17 +13,13 @@ pub mod chromium;
+ #[cfg(feature = "engine")]
+ pub mod database;
+ #[cfg(feature = "engine")]
+-pub mod electron;
+-#[cfg(all(feature = "engine", target_os = "linux"))]
+-mod electron_linux;
+-#[cfg(feature = "engine")]
+ pub mod firefox;
+ pub mod format;
+ pub mod host;
+ #[cfg(feature = "engine")]
+ pub mod icons;
+ #[cfg(feature = "engine")]
+-pub mod local_storage;
++pub mod site_icons;
+ #[cfg(feature = "engine")]
+ pub mod safari;
+ pub mod sites;
+@@ -72,6 +68,8 @@ pub struct CookieHost {
+     pub host: String,
+     pub expires: Option<f64>,
+     pub used: f64,
++    /// Whether it is what keeps someone signed in (`sites::signs_in`).
++    pub signs_in: bool,
+ }
+ 
+ /// One row of the Choose-sites dialog: registrable domain + count of importable cookies.
+@@ -79,6 +77,7 @@ pub struct CookieHost {
+ pub struct ProfileSite {
+     pub site: String,
+     pub cookies: u32,
++    pub signed_in: bool,
+ }
+ 
+ #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

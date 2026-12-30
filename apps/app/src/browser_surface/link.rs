@@ -1,6 +1,7 @@
 //! A window's attachment to one kernel's browser tabs, here or on a linked machine: the kernel
 //! says what its pages should do, and the window answers.
 
+use super::sign_ins::Found;
 use crate::surface_link::{
     self, Call, Follower, Heard, Next, SUBSCRIPTION, Source, acknowledge, heard, lock, reason,
 };
@@ -35,6 +36,8 @@ pub(super) enum What {
     Work(Value),
     /// An answer to a call by its id.
     Answered(String, Value),
+    /// What was found in another browser for the kernel's question by its id.
+    SignIns(i64, Found),
     Lost,
     Refused(Option<String>),
 }
@@ -50,6 +53,8 @@ struct State {
 struct Shared {
     machine: String,
     window: String,
+    /// Whether the window has an engine to draw pages with.
+    draws: bool,
     source: Source,
     spec: Spec,
     news: Sender<News>,
@@ -63,6 +68,7 @@ impl Link {
     pub(super) fn start(
         machine: &str,
         window: &str,
+        draws: bool,
         source: Source,
         spec: Spec,
         news: Sender<News>,
@@ -70,6 +76,7 @@ impl Link {
         let shared = Arc::new(Shared {
             machine: machine.to_owned(),
             window: window.to_owned(),
+            draws,
             source,
             spec,
             news,
@@ -83,8 +90,8 @@ impl Link {
         Ok(Self(shared))
     }
 
-    pub(super) fn serves(&self, source: &Source, spec: &Spec) -> bool {
-        self.0.source == *source && self.0.spec == *spec
+    pub(super) fn serves(&self, draws: bool, source: &Source, spec: &Spec) -> bool {
+        self.0.draws == draws && self.0.source == *source && self.0.spec == *spec
     }
 
     pub(super) fn spec(&self) -> &Spec {
@@ -94,7 +101,7 @@ impl Link {
     /// Whether the kernel took this window, so it can hold tabs.
     pub(super) fn attached(&self) -> bool {
         let state = lock(&self.0.state);
-        state.writer.is_some() && state.epoch.is_some()
+        self.0.draws && state.writer.is_some() && state.epoch.is_some()
     }
 
     pub(super) fn attached_in(&self, epoch: String) {
@@ -143,7 +150,11 @@ impl Follower for Shared {
 
     fn connected(&self, writer: Sender<Value>) {
         let mut state = lock(&self.state);
-        let mut fields = vec![("window", json!(self.window)), ("kept", json!(state.kept))];
+        let mut fields = vec![
+            ("window", json!(self.window)),
+            ("draws", json!(self.draws)),
+            ("kept", json!(state.kept)),
+        ];
         if let Some(epoch) = &state.epoch {
             fields.push(("epoch", json!(epoch)));
         }

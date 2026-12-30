@@ -4,6 +4,7 @@
 
 mod link;
 mod page;
+mod sign_ins;
 mod tunnel;
 
 use crate::{
@@ -19,6 +20,7 @@ use page::{Calls, LEAVES, Name, Page, Place, Surface, Waits};
 use rune::{Ime, KeyEvent, Tx, el, time::Instant};
 use rune_psychoscript::{Data, Host, HostNode, NodeArgs, Press, Val};
 use serde_json::{Map, Value, json};
+use sign_ins::{Found, Job};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -79,6 +81,7 @@ pub(crate) struct Browser {
     serial: u64,
     focused: bool,
     kept: HashMap<String, Vec<Value>>,
+    jobs: Vec<Job>,
 }
 
 impl Default for Browser {
@@ -100,6 +103,7 @@ impl Default for Browser {
             serial: 0,
             focused: false,
             kept: HashMap::new(),
+            jobs: Vec::new(),
         }
     }
 }
@@ -168,6 +172,7 @@ impl Browser {
         self.host.set_waker(Arc::new(crate::web_surface::wake));
         self.host.set_message_waker(Arc::new(wake));
         self.host.set_shell_shortcut(|_| false);
+        self.host.set_share_sign_ins(true);
     }
 
     pub(crate) fn quit(&mut self) {
@@ -203,25 +208,26 @@ impl Browser {
             .map(|(name, _)| name.clone())
     }
 
-    /// Attaches to the kernels the view named, now that this window can show their pages.
+    /// Attaches to the kernels the view named, now that this window can show their pages. To its own
+    /// kernel also before that, which can ask for the sign-ins on this computer.
     fn follow_machines(&mut self) {
-        if !self.installed || self.folder.is_none() || self.window.is_empty() {
+        if self.folder.is_none() || self.window.is_empty() {
             return;
         }
-        let source = surface_link::source();
+        let (source, draws) = (surface_link::source(), self.installed);
         let wanted = &self.wanted;
         self.links.retain(|machine, link| {
             wanted
                 .iter()
-                .any(|(each, spec)| each == machine && link.serves(&source, spec))
+                .any(|(each, spec)| each == machine && link.serves(draws, &source, spec))
         });
         for (machine, spec) in self.wanted.clone() {
-            if self.links.contains_key(&machine) {
+            if self.links.contains_key(&machine) || !(draws || machine.is_empty()) {
                 continue;
             }
             self.refused.remove(&machine);
             let tell = self.tell.clone();
-            match Link::start(&machine, &self.window, source.clone(), spec, tell) {
+            match Link::start(&machine, &self.window, draws, source.clone(), spec, tell) {
                 Ok(link) => {
                     if let Some(kept) = self.kept.get(&machine) {
                         link.keep(kept.clone());
@@ -251,13 +257,17 @@ impl Browser {
     }
 
     fn answer(&mut self, name: &Name, ask: i64, outcome: Result<Value, String>) {
+        self.answer_to(&name.machine, ask, outcome);
+    }
+
+    fn answer_to(&mut self, machine: &str, ask: i64, outcome: Result<Value, String>) {
         let window = json!(self.window);
         let said = match outcome {
             Ok(result) => ("result", result),
             Err(error) => ("error", json!(error)),
         };
         let fields = [("window", window), ("id", json!(ask)), said];
-        self.call(&name.machine, |spec| &spec.answer, &fields);
+        self.call(machine, |spec| &spec.answer, &fields);
     }
 
     /// Opens the tab's page, or sends the one it has where the kernel has the tab now.
@@ -354,8 +364,42 @@ impl Browser {
                 self.close(&name);
             }
             Some("ask") => self.asked(machine, item),
+            Some("signIns") => self.find_sign_ins(machine, item),
             _ => {}
         }
+    }
+
+    fn find_sign_ins(&mut self, machine: &str, item: &Value) {
+        let id = item["id"].as_i64().unwrap_or_default();
+        let folder = self.folder.as_deref().map(sign_ins::folder);
+        let Some(folder) = folder.filter(|_| machine.is_empty()) else {
+            let refused = "Import sign-ins on the computer whose browser has them.".to_owned();
+            return self.answer_to(machine, id, Err(refused));
+        };
+        let (ask, tell) = (item["ask"].clone(), self.tell.clone());
+        let started = std::thread::Builder::new()
+            .name("unblock-sign-ins".into())
+            .spawn(move || {
+                let what = What::SignIns(id, sign_ins::find(&ask, &folder));
+                let machine = String::new();
+                let _ = tell.send(News { machine, what });
+                wake();
+            });
+        if let Err(error) = started {
+            self.answer_to(machine, id, Err(error.to_string()));
+        }
+    }
+
+    fn work_on_jobs(&mut self) {
+        let mut jobs = std::mem::take(&mut self.jobs);
+        jobs.retain_mut(|job| match job.step(&mut self.host) {
+            Some(outcome) => {
+                self.answer_to("", job.ask, outcome);
+                false
+            }
+            None => true,
+        });
+        self.jobs = jobs;
     }
 
     fn attend(&mut self, machine: &str) {
@@ -970,6 +1014,13 @@ pub(crate) fn poll(window: &mut Window, focused: bool, tx: &mut Tx) -> bool {
                     surface.borrow_mut().refused = link::failure(&frame);
                 }
             }
+            What::SignIns(id, Found::Answer(outcome)) => browser.answer_to("", id, outcome),
+            What::SignIns(id, Found::Task(task)) => {
+                browser.jobs.push(Job::new(id, task));
+                if browser.host.status() == EngineStatus::Unchecked {
+                    browser.start();
+                }
+            }
             What::Lost => {
                 for surface in &shown {
                     let mut surface = surface.borrow_mut();
@@ -1021,6 +1072,7 @@ pub(crate) fn poll(window: &mut Window, focused: bool, tx: &mut Tx) -> bool {
     let now = Instant::now();
     let (_, asks_at) = browser.host.tick_prompts(now);
     browser.hear();
+    browser.work_on_jobs();
     browser.go_to_matches();
     let mut due = browser.settle(now).into_iter().chain(asks_at).min();
     browser.report();

@@ -1,4 +1,5 @@
 const rpc = require("./rpc");
+const browserSettings = require("./browser-settings");
 const githubSettings = require("./github-settings");
 const { settingsModelPicker } = require("./pickers");
 const {
@@ -192,6 +193,7 @@ module.exports = function createProjectSettingsViews(host) {
   let projectSpaceKey = null;
   let projectGroup = null;
   let accounts = null;
+  let browserAccess = null;
   let tab = "overview";
   let error = null;
   let script = null;
@@ -253,7 +255,7 @@ module.exports = function createProjectSettingsViews(host) {
 
   function clearSelection() {
     section("overview");
-    detail = accounts = draftName = detailKey = null;
+    detail = accounts = browserAccess = draftName = detailKey = null;
     project = projectTarget = projectSpaceKey = projectGroup = null;
   }
 
@@ -329,7 +331,7 @@ module.exports = function createProjectSettingsViews(host) {
 
   function selectGroup(group, state) {
     section("overview");
-    detail = accounts = draftName = detailKey = null;
+    detail = accounts = browserAccess = draftName = detailKey = null;
     if (!group) {
       project = projectTarget = projectSpaceKey = projectGroup = null;
       return;
@@ -350,7 +352,7 @@ module.exports = function createProjectSettingsViews(host) {
     if (!id) return selectGroup(null, state);
     const found = findProjectEntry(id, state);
     if (!found) {
-      detail = accounts = draftName = detailKey = null;
+      detail = accounts = browserAccess = draftName = detailKey = null;
       project = null;
       projectTarget = null;
       projectSpaceKey = localSpaceKey(state);
@@ -458,7 +460,7 @@ module.exports = function createProjectSettingsViews(host) {
   }
 
   function receive(frame, unwrap) {
-    if (accounts?.receive(frame, unwrap)) return true;
+    if (accounts?.receive(frame, unwrap) || browserAccess?.receive(frame)) return true;
     const { id } = frame;
     if (!id) return false;
     if (pendingLists.has(id)) {
@@ -1270,6 +1272,9 @@ module.exports = function createProjectSettingsViews(host) {
         }),
         workspaceDiff.popover,
       ]),
+      browserAccess?.known() ? box({ h: 16 }) : null,
+      browserAccess?.known() ? heading("Browser") : null,
+      browserAccess?.known() ? browserAccess.render({ disabled }) : null,
       accounts ? box({ h: 16 }) : null,
       accounts ? heading("Source control") : null,
       accounts ? accounts.render(state) : null,
@@ -1828,7 +1833,7 @@ module.exports = function createProjectSettingsViews(host) {
               project = match.project;
               projectTarget = match.target;
               projectSpaceKey = localSpaceKey(state);
-              detail = accounts = draftName = null;
+              detail = accounts = browserAccess = draftName = null;
               const id = invokeFor(projectTarget, "projects.get", { projectId: project.id });
               detailKey = id
                 ? { id, projectId: project.id, target: projectTarget, spaceKey: projectSpaceKey }
@@ -1847,7 +1852,20 @@ module.exports = function createProjectSettingsViews(host) {
         for (const m of targets) {
           if (m?.remote) ensureListed(m, state);
         }
-        if (project && tab === "overview") accounts?.onShow(state);
+        if (project && tab === "overview") {
+          accounts?.onShow(state);
+          if (detail && !browserAccess && state.byId.has("browser.agents")) {
+            const instances = projectGroup?.instances?.map((each) => ({
+              target: each.target,
+              id: each.project.id,
+            }));
+            browserAccess = browserSettings.forProject(
+              instances ?? [{ target: projectTarget, id: project.id }],
+              invokeFor,
+              host.unwrapForMachine,
+            );
+          }
+        }
       },
       pending(state) {
         if (project) return !detail && !!detailKey;
@@ -1870,7 +1888,7 @@ module.exports = function createProjectSettingsViews(host) {
           }
         }
         if (id) {
-          detail = accounts = draftName = detailKey = null;
+          detail = accounts = browserAccess = draftName = detailKey = null;
           project = null;
           projectTarget = null;
           projectSpaceKey = "default";

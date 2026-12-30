@@ -2,9 +2,10 @@ import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 
 import { AccessLevel, linkConnection, mayGrant } from "@unblock/contracts/caller";
-import { Calls, Command, DataDirectory, Extension, Stream } from "@unblock/sdk";
+import { Calls, Command, DataDirectory, Extension, Setting, Stream } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as EffectStream from "effect/Stream";
 
 import * as Chromium from "./chromium.ts";
@@ -22,6 +23,40 @@ const clients = ["cli", "link"] as const;
 const ThreadId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128));
 const TabId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128));
 const Url = Schema.String.check(Schema.isMaxLength(Sessions.MAX_URL_LENGTH));
+
+const Agents = Setting.make("browser.agents", {
+  title: "Agents can use the browser",
+  description: "Whether an agent can open, read and use pages. A project can say otherwise.",
+  sync: true,
+  schema: Schema.Boolean,
+  default: true,
+  ui: {
+    page: "browser",
+    sectionKey: "page.browser.title",
+    sectionOrder: 10,
+    order: 10,
+    scopes: ["user", "space"],
+    labelKey: "setting.agents.label",
+    control: "switch",
+  },
+});
+
+const AgentProjects = Setting.make("browser.agentProjects", {
+  title: "Projects where agents can or can’t use the browser",
+  description: "By project id. Change one with browser.projectAccess.",
+  schema: Schema.Record(Schema.String, Schema.Boolean),
+  default: {},
+  ui: { page: "browser", scopes: ["user"], hidden: true },
+});
+
+const SignIns = Setting.make("browser.signIns", {
+  title: "Sites signed in to from another browser",
+  description:
+    "By site, the browser its sign-in came from, or null when the person declined it. Change it with browser.importSignIns and browser.removeSignIns.",
+  schema: Schema.Record(Schema.String, Schema.NullOr(Windows.Source)),
+  default: {},
+  ui: { page: "browser", scopes: ["space"], hidden: true },
+});
 
 const List = Command.make("browser.list", {
   title: "List browser tabs",
@@ -229,6 +264,130 @@ const Tabs = Stream.make("browser.tabs", {
   access: "read",
 });
 
+const ProjectAccess = Command.make("browser.projectAccess", {
+  title: "Let a project's agents use the browser",
+  description:
+    "Shows whether the project's agents can use the browser. agents changes it: null follows the browser.agents setting again. Only a person can change it.",
+  access: "write",
+  expose: clients,
+  input: Schema.Struct({
+    projectId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+    agents: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  }),
+  output: Schema.Struct({
+    /** The project's own answer, or null when it follows the setting. */
+    agents: Schema.NullOr(Schema.Boolean),
+    setting: Schema.Boolean,
+  }),
+});
+
+/** An icon file in the answer's icons folder. */
+const Icon = Schema.optional(Schema.NullOr(Schema.String));
+/** The same for a site, and whether the icon needs something light behind it. */
+const SiteIcon = Schema.Struct({ file: Schema.String, dark: Schema.Boolean });
+const Site = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(255));
+const Sites = Schema.Array(Site).check(Schema.isMinLength(1), Schema.isMaxLength(5_000));
+
+const ImportSources = Command.make("browser.importSources", {
+  title: "List browsers to import sign-ins from",
+  description: "The other browsers on this computer and their profiles, the one used last first.",
+  access: "read",
+  expose: ["cli"],
+  input: Schema.Struct({}),
+  output: Schema.Struct({
+    icons: Schema.String,
+    sources: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        name: Schema.String,
+        icon: Icon,
+        profiles: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+      }),
+    ),
+  }),
+});
+
+const ImportSites = Command.make("browser.importSites", {
+  title: "List the sites a browser knows",
+  description:
+    "The sites a profile from browser.importSources keeps cookies for, whether it looks signed in to them, and whether this space's browser has that sign-in. Reads no cookie's value.",
+  access: "read",
+  expose: ["cli"],
+  input: Windows.Source,
+  output: Schema.Struct({
+    icons: Schema.String,
+    sites: Schema.Array(
+      Schema.Struct({
+        site: Schema.String,
+        signedIn: Schema.Boolean,
+        icon: Schema.optional(Schema.NullOr(SiteIcon)),
+        imported: Schema.Boolean,
+      }),
+    ),
+  }),
+});
+
+const SiteIcons = Command.make("browser.siteIcons", {
+  title: "Fetch the icons of sites",
+  description:
+    "Asks each site for its own icon, for those browser.importSites has none of. Files are in the icons folder it named.",
+  access: "read",
+  expose: ["cli"],
+  input: Schema.Struct({
+    sites: Schema.Array(Site).check(Schema.isMinLength(1), Schema.isMaxLength(16)),
+  }),
+  output: Schema.Struct({ icons: Schema.Record(Schema.String, SiteIcon) }),
+});
+
+const ImportSignIns = Command.make("browser.importSignIns", {
+  title: "Import sign-ins from another browser",
+  description:
+    "Copies the cookies of sites from browser.importSites into this space's browser, which its agents use too. The other browser keeps its own.",
+  access: "write",
+  expose: ["cli"],
+  input: Schema.Struct({ ...Windows.Source.fields, sites: Sites }),
+  output: Schema.Struct({
+    imported: Schema.Int,
+    /** Cookies that were expired, unreadable or locked to the other browser. */
+    skipped: Schema.Int,
+  }),
+});
+
+const RemoveSignIns = Command.make("browser.removeSignIns", {
+  title: "Remove imported sign-ins",
+  description:
+    "Deletes the cookies of sites from this space's browser. The other browser keeps its own.",
+  access: "write",
+  expose: ["cli"],
+  input: Schema.Struct({ sites: Sites }),
+  output: Schema.Struct({}),
+});
+
+const Offer = Schema.Struct({
+  site: Schema.String,
+  icons: Schema.String,
+  from: Schema.Array(Schema.Struct({ ...Windows.Source.fields, name: Schema.String, icon: Icon })),
+});
+
+const SignInOffer = Command.make("browser.signInOffer", {
+  title: "Look for a page's sign-in in another browser",
+  description:
+    "The browsers on this computer that are signed in to the site of url, when this space's browser is not.",
+  access: "read",
+  expose: ["cli"],
+  input: Schema.Struct({ url: Url }),
+  output: Schema.Struct({ offer: Schema.NullOr(Offer) }),
+});
+
+const DeclineSignIn = Command.make("browser.declineSignIn", {
+  title: "Stop offering a site's sign-in",
+  description: "browser.signInOffer leaves the site out from now on.",
+  access: "write",
+  expose: ["cli"],
+  input: Schema.Struct({ site: Site }),
+  output: Schema.Struct({}),
+});
+
 const Hold = Command.make("browser.hold", {
   title: "Show a browser tab in a window",
   description:
@@ -287,6 +446,8 @@ const WindowWork = Stream.make("browser.window", {
   access: "write",
   input: Schema.Struct({
     window: Windows.WindowId,
+    /** Whether it can draw pages. One that can't yet is asked only about sign-ins. */
+    draws: Schema.optional(Schema.Boolean),
     /** The epoch it was last attached in, and the pages it still has open. */
     epoch: Schema.optional(Schema.String),
     kept: Schema.optional(
@@ -310,7 +471,30 @@ const TunnelOpen = Stream.make("browser.tunnel", {
 });
 
 const fail = (reason: string) => new Command.Failure({ reason });
-const Exists = Schema.Struct({ exists: Schema.Boolean, accessMode: Schema.optional(AccessLevel) });
+const Exists = Schema.Struct({
+  exists: Schema.Boolean,
+  accessMode: Schema.optional(AccessLevel),
+  projectId: Schema.optional(Schema.String),
+});
+
+const FoundOffer = Schema.NullOr(Offer);
+const FoundSites = Schema.Struct({
+  icons: Schema.String,
+  sites: Schema.Array(
+    Schema.Struct({
+      site: Schema.String,
+      signedIn: Schema.Boolean,
+      icon: Schema.optional(Schema.NullOr(SiteIcon)),
+    }),
+  ),
+});
+
+const isAddress = (host: string) => /^[\d.]+$|:/.test(host);
+/** Whether a site is on the internet, and not something running nearby. */
+const isPublic = (site: string) =>
+  site.includes(".") &&
+  !isAddress(site) &&
+  !/\.(localhost|local|internal|test|example|invalid|home\.arpa)$/.test(site);
 
 const threadOf = (
   caller: Caller,
@@ -352,6 +536,33 @@ const ownerOf = (caller: Caller): Sessions.TabOwner =>
 
 export default Extension.make({
   activate: Effect.gen(function* () {
+    yield* Setting.declarePage({
+      id: "browser",
+      titleKey: "page.browser.title",
+      icon: "globe",
+      navGroupKey: "navGroup.workspace",
+      order: 110,
+      scopes: ["user", "space"],
+      keywords: ["cookies", "import", "sign-ins", "agents"],
+    });
+    yield* Setting.declareSection({
+      id: "browser.signIns",
+      page: "browser",
+      titleKey: "page.browser.title",
+      sectionOrder: 10,
+      order: 20,
+      scopes: ["user", "space"],
+      view: "browser.settings.signIns",
+      searchTerms: [
+        {
+          titleKey: "setting.import.label",
+          keywords: ["cookies", "import", "chrome", "safari", "firefox", "sign-ins"],
+        },
+      ],
+    });
+    yield* Setting.declare(Agents);
+    yield* Setting.declare(AgentProjects);
+    yield* Setting.declare(SignIns);
     const calls = yield* Calls.Calls;
     const { path: dataDir } = yield* DataDirectory;
     const sessions = yield* Sessions.make;
@@ -435,12 +646,24 @@ export default Extension.make({
               ),
             ),
       );
+    const agentsMay = (projectId: string | undefined) =>
+      Effect.gen(function* () {
+        const own =
+          projectId === undefined ? undefined : (yield* Setting.get(AgentProjects))[projectId];
+        return own ?? (yield* Setting.get(Agents));
+      }).pipe(Effect.mapError((error) => fail(error.message)));
     const ensureThread = (threadId: string, caller: Caller, scope: "inspect" | "write") =>
-      Effect.flatMap(
-        scope === "write" ? mayChange(threadId, caller) : lookUp(threadId, caller),
-        ({ exists }) =>
-          exists ? Effect.void : Effect.fail(fail(`Thread ${threadId} was not found.`)),
-      );
+      Effect.gen(function* () {
+        const { exists, projectId } = yield* scope === "write"
+          ? mayChange(threadId, caller)
+          : lookUp(threadId, caller);
+        if (!exists) return yield* fail(`Thread ${threadId} was not found.`);
+        if (ownerOf(caller) === "agent" && !(yield* agentsMay(projectId))) {
+          return yield* fail(
+            "Agents can’t use the browser in this project. The person can allow it in the project’s settings.",
+          );
+        }
+      });
 
     yield* Command.handle(List, (input, caller) =>
       Effect.gen(function* () {
@@ -567,6 +790,125 @@ export default Extension.make({
       }),
     );
 
+    yield* Command.handle(ProjectAccess, ({ projectId, agents: may }, caller) =>
+      Effect.gen(function* () {
+        if (may !== undefined) {
+          yield* onlyPeople(caller, "change what agents can use");
+          const { [projectId]: _, ...others } = yield* Setting.get(AgentProjects);
+          const next = may === null ? others : { ...others, [projectId]: may };
+          yield* Setting.set(AgentProjects.id, next, "user");
+        }
+        const own = (yield* Setting.get(AgentProjects))[projectId] ?? null;
+        return { agents: own, setting: yield* Setting.get(Agents) };
+      }).pipe(Effect.catch((error) => Effect.fail(fail(error.message)))),
+    );
+
+    /** Another browser's sign-ins stay on the computer of the window that has them. */
+    const askAboutSignIns = <A>(
+      caller: Caller,
+      ask: Parameters<Windows.Windows["signIns"]>[1],
+      answer: Schema.ConstraintDecoder<A, never>,
+    ) =>
+      Effect.gen(function* () {
+        yield* onlyPeople(caller, "import sign-ins");
+        if (linkConnection(caller)) {
+          return yield* fail("Import sign-ins on the computer whose browser has them.");
+        }
+        const window = windows.latest(false);
+        if (window === undefined) {
+          return yield* fail("Open the Unblock app on this computer to import sign-ins.");
+        }
+        return yield* Effect.tryPromise({
+          try: async () => Schema.decodeUnknownSync(answer)(await windows.signIns(window, ask)),
+          catch: (error) => fail(error instanceof Error ? error.message : String(error)),
+        });
+      });
+
+    const changing = yield* Semaphore.make(1);
+    const remember = (change: Readonly<Record<string, typeof Windows.Source.Type | null>>) =>
+      Setting.get(SignIns).pipe(
+        Effect.flatMap((known) => Setting.set(SignIns.id, { ...known, ...change }, "space")),
+        Effect.mapError((error) => fail(error.message)),
+        changing.withPermits(1),
+      );
+    const forget = (sites: ReadonlyArray<string>) =>
+      Setting.get(SignIns).pipe(
+        Effect.flatMap((known) => {
+          const kept = Object.entries(known).filter(([site]) => !sites.includes(site));
+          return Setting.set(SignIns.id, Object.fromEntries(kept), "space");
+        }),
+        Effect.mapError((error) => fail(error.message)),
+        changing.withPermits(1),
+      );
+    const remembered = Setting.get(SignIns).pipe(Effect.mapError((error) => fail(error.message)));
+
+    yield* Command.handle(ImportSources, (_, caller) =>
+      askAboutSignIns(caller, { do: "sources" }, ImportSources.output),
+    );
+    yield* Command.handle(ImportSites, ({ source, profile }, caller) =>
+      Effect.gen(function* () {
+        const { icons, sites } = yield* askAboutSignIns(
+          caller,
+          { do: "sites", source, profile },
+          FoundSites,
+        );
+        const known = yield* remembered;
+        return {
+          icons,
+          sites: sites.map((each) => {
+            const from = Object.hasOwn(known, each.site) ? known[each.site] : undefined;
+            return { ...each, imported: from?.source === source && from.profile === profile };
+          }),
+        };
+      }),
+    );
+    yield* Command.handle(SiteIcons, ({ sites }, caller) =>
+      Effect.gen(function* () {
+        const reachable = sites.filter(isPublic);
+        if (!reachable.length) return { icons: {} };
+        const ask = { do: "icons", sites: reachable } as const;
+        return yield* askAboutSignIns(caller, ask, SiteIcons.output);
+      }),
+    );
+    yield* Command.handle(ImportSignIns, ({ source, profile, sites }, caller) =>
+      Effect.gen(function* () {
+        const done = yield* askAboutSignIns(
+          caller,
+          { do: "import", source, profile, sites },
+          ImportSignIns.output,
+        );
+        if (done.imported > 0) {
+          yield* remember(Object.fromEntries(sites.map((site) => [site, { source, profile }])));
+        }
+        return done;
+      }),
+    );
+    yield* Command.handle(RemoveSignIns, ({ sites }, caller) =>
+      Effect.gen(function* () {
+        yield* askAboutSignIns(caller, { do: "remove", sites }, RemoveSignIns.output);
+        yield* forget(sites);
+        return {};
+      }),
+    );
+    yield* Command.handle(SignInOffer, ({ url }, caller) =>
+      Effect.gen(function* () {
+        const host = URL.canParse(url) ? new URL(url).hostname : "";
+        if (!host.includes(".") || isAddress(host)) return { offer: null };
+        const offer = yield* askAboutSignIns(caller, { do: "offer", host }, FoundOffer);
+        if (offer === null) return { offer };
+        const known = yield* remembered;
+        const declined = Object.hasOwn(known, offer.site) && known[offer.site] === null;
+        return { offer: declined ? null : offer };
+      }),
+    );
+    yield* Command.handle(DeclineSignIn, ({ site }, caller) =>
+      Effect.gen(function* () {
+        yield* onlyPeople(caller, "decline a sign-in");
+        yield* remember({ [site]: null });
+        return {};
+      }),
+    );
+
     yield* Command.handle(Hold, ({ threadId, tabId, window, take }, caller) =>
       Effect.gen(function* () {
         yield* onlyPeople(caller, "show a page in a window");
@@ -612,7 +954,7 @@ export default Extension.make({
       ),
     );
 
-    yield* Stream.handle(WindowWork, ({ window, epoch, kept = [] }, { caller }) =>
+    yield* Stream.handle(WindowWork, ({ window, draws = true, epoch, kept = [] }, { caller }) =>
       EffectStream.unwrap(
         Effect.gen(function* () {
           yield* onlyPeople(caller, "attach a window");
@@ -636,7 +978,7 @@ export default Extension.make({
               { discard: true },
             ),
           );
-          return windows.attach(window, held, detached);
+          return windows.attach(window, draws, held, detached);
         }),
       ),
     );

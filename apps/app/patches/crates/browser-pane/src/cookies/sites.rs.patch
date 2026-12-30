@@ -1,0 +1,49 @@
+--- a/crates/browser-pane/src/cookies/sites.rs
++++ b/crates/browser-pane/src/cookies/sites.rs
+@@ -119,10 +119,20 @@ pub fn cookie_site(host: &str) -> Option<String> {
+     ))
+ }
+ 
++/// Whether a cookie keeps someone signed in, by what a site calls it and how long it lasts. A page's
++/// scripts can't read such a cookie, and it outlives the browser: what tracks a visitor does not
++/// have both and one of these names, and neither does the session of someone signed out.
++pub fn signs_in(name: &str, http_only: bool, lasts: bool) -> bool {
++    const NAMES: [&str; 9] = ["sess", "auth", "token", "login", "sid", "jwt", "identity", "user", "li_at"];
++    let name = name.to_ascii_lowercase();
++    let guards_forms = name.contains("csrf") || name.contains("xsrf");
++    http_only && lasts && !guards_forms && NAMES.iter().any(|part| name.contains(part))
++}
++
+ /// Groups cookie hosts into registrable sites with importable cookie counts (expired cookies and
+ /// sites > 255 chars excluded), ordered most-recently-used first then ASCII alphabetical.
+ pub fn group_sites(cookies: &[CookieHost], now_secs: f64) -> Vec<ProfileSite> {
+-    let mut sites: HashMap<String, (u32, f64)> = HashMap::new();
++    let mut sites: HashMap<String, (u32, f64, bool)> = HashMap::new();
+     let mut host_cache: HashMap<&str, Option<String>> = HashMap::new();
+ 
+     for c in cookies {
+@@ -151,19 +161,20 @@ pub fn group_sites(cookies: &[CookieHost], now_secs: f64) -> Vec<ProfileSite> {
+             if used > entry.1 {
+                 entry.1 = used;
+             }
++            entry.2 |= c.signs_in;
+         } else {
+-            sites.insert(site_name.to_owned(), (1, used));
++            sites.insert(site_name.to_owned(), (1, used, c.signs_in));
+         }
+     }
+ 
+-    let mut out: Vec<(String, u32, f64)> = sites
++    let mut out: Vec<(String, u32, f64, bool)> = sites
+         .into_iter()
+-        .map(|(site, (count, used))| (site, count, used))
++        .map(|(site, (count, used, signed_in))| (site, count, used, signed_in))
+         .collect();
+     // Site names are unique map keys, so the comparator is a total order.
+     out.sort_unstable_by(|a, b| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+     out.into_iter()
+-        .map(|(site, cookies, _)| ProfileSite { site, cookies })
++        .map(|(site, cookies, _, signed_in)| ProfileSite { site, cookies, signed_in })
+         .collect()
+ }
+ 
