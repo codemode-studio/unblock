@@ -1037,8 +1037,8 @@ function refresh() {
   }
 }
 
-/** Sends `submission` once the keys pasted in it are in a file. */
-function sendSubmitted(submission, queued) {
+/** Runs `go` once the keys pasted in `submission` are in a file and its text names them. */
+function whenKept(submission, go) {
   const { threadId } = submission;
   const settle = (fill) => {
     pendings.delete(threadId);
@@ -1049,16 +1049,18 @@ function sendSubmitted(submission, queued) {
   const waits = secrets.hold(submission.text, {
     kept(fill) {
       settle(fill);
-      sendNow(submission, queued);
+      go();
       refresh();
     },
     refused(reason, fill) {
       settle(fill);
-      return recover(submission, reason, false);
+      const restore = recover(submission, reason, false);
+      if (threadId === "new") created = null;
+      return restore;
     },
   });
   if (waits) pendings.set(threadId, { key: null, id: "threads.send" });
-  else sendNow(submission, queued);
+  else go();
 }
 
 function sendNow(submission, queued) {
@@ -1175,20 +1177,22 @@ function submit(threadId, text, primary, reply, waits, filesKey) {
     submission.choiceKey = created.choiceKey;
     const { input } = created;
     const files = input.machine && submission.attachments;
-    command(
-      input.machine ? "threads.place" : "threads.create",
-      files?.length ? { ...input, attachments: files.map((file) => file.id) } : input,
-      text,
+    whenKept(submission, () =>
+      command(
+        input.machine ? "threads.place" : "threads.create",
+        files?.length ? { ...input, attachments: files.map((file) => file.id) } : input,
+        submission.text,
+      ),
     );
   } else {
-    sendSubmitted(submission, queued);
+    whenKept(submission, () => sendNow(submission, queued));
   }
   refresh();
 }
 
 function compactContext(threadId) {
   if (pendings.has(threadId)) return;
-  sendSubmitted(begin(threadId, "/compact", false), false);
+  sendNow(begin(threadId, "/compact", false), false);
   refresh();
 }
 
@@ -2445,7 +2449,7 @@ function receive(answer) {
       submission.threadId = threadId;
       submission.draftId = null;
       submission.choiceKey = null;
-      sendSubmitted(submission, false);
+      sendNow(submission, false);
       if (!active && activeDraft === submission.draftVersion && source === draftId)
         return { createdThread: threadId, source };
     } else if (id === "threads.fork") {

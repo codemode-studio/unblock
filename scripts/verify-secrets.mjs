@@ -81,4 +81,21 @@ export async function checkSecrets(tools) {
   const read = JSON.stringify(await run("threads.read", { threadId, view: "activity" }));
   assert.ok(!read.includes(PASTED) && !read.includes(ASKED), read);
   passed("A pasted key stays out of the message and out of what the agent says");
+
+  await tap("new-thread");
+  await wait({ key: "composer-new" });
+  await tap("composer-new");
+  await input(
+    { type: "type", text: "Deploy with ", every: 0 },
+    { type: "paste", text: PASTED },
+    { type: "key", name: "Enter" },
+    { type: "key-up", name: "Enter" },
+  );
+  const first = await nextTurn();
+  assert.match(first.text, /^Deploy with \[secret GITHUB_TOKEN\]\s*\n\n<secrets>/);
+  assert.ok(!first.text.includes(PASTED), first.text);
+  await finish(first, "deployed", "Deployed.");
+  await wait({ text: "Deployed." });
+  await capture("secret-new-thread");
+  passed("A new thread sent right after pasting a key starts with the key's name in its message");
 }

@@ -121,6 +121,17 @@ fn keep_it(rt: &mut Runtime<Window>, keep: &Value) {
     reply(rt, keep, json!({"file":"/kept/STRIPE_SECRET_KEY"}));
 }
 
+fn refuse(rt: &mut Runtime<Window>, keep: &Value) {
+    receive(
+        rt,
+        Data::from_json(
+            &json!({"id":keep["id"],"error":{"data":[{"_tag":"Fail","error":{
+                "_tag":"CommandFailed","reason":"The disk is full."
+            }}]}}),
+        ),
+    );
+}
+
 /// The texts sent since the last look, none of which may hold the key.
 fn sent(rx: &Receiver<Value>) -> Vec<String> {
     let texts: Vec<_> = rx
@@ -205,14 +216,7 @@ fn a_message_whose_key_could_not_be_kept_comes_back_unsent() {
     let (mut rt, rx, keep) = pasting("Use this");
     press(&mut rt, rune::Key::Enter);
     rt.frame(0.1);
-    receive(
-        &mut rt,
-        Data::from_json(
-            &json!({"id":keep["id"],"error":{"data":[{"_tag":"Fail","error":{
-                "_tag":"CommandFailed","reason":"The disk is full."
-            }}]}}),
-        ),
-    );
+    refuse(&mut rt, &keep);
     assert!(sent(&rx).is_empty());
     assert_eq!(written(&rt, "composer-t"), "Use this");
     assert!(shows(&rt, "The disk is full"));
@@ -224,6 +228,46 @@ fn a_message_whose_key_could_not_be_kept_comes_back_unsent() {
     offline(&mut rt);
     assert!(sent(&rx).is_empty());
     assert_eq!(written(&rt, "composer-t"), "Use this");
+}
+
+/// A new thread sent with a key pasted after "Use", and the call that puts the key in a file.
+fn starting() -> (Runtime<Window>, Receiver<Value>, Value) {
+    let (mut rt, rx) = live_header();
+    drafts::write_draft(&mut rt, &rx, "Use");
+    let keep = paste_key(&mut rt, &rx);
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.1);
+    (rt, rx, keep)
+}
+
+fn started(rx: &Receiver<Value>) -> Option<Value> {
+    rx.try_iter()
+        .find(|call| call["params"]["id"] == "threads.create")
+}
+
+#[test]
+fn a_new_thread_starts_once_the_key_in_its_first_message_is_kept() {
+    let (mut rt, rx, keep) = starting();
+    assert!(started(&rx).is_none(), "started without its key");
+    keep_it(&mut rt, &keep);
+    let create = started(&rx).expect("threads.create");
+    reply(&mut rt, &create, json!({"threadId":"made"}));
+    assert_eq!(sent(&rx), [format!("Use {LINK}")]);
+}
+
+#[test]
+fn a_new_thread_whose_key_could_not_be_kept_stays_a_draft() {
+    let (mut rt, rx, keep) = starting();
+    refuse(&mut rt, &keep);
+    rt.frame(0.1);
+    assert!(started(&rx).is_none(), "started without its key");
+    assert_eq!(drafts::composer(&rt).trim(), "Use");
+    assert!(shows(&rt, "The disk is full"));
+
+    press(&mut rt, rune::Key::Enter);
+    let create = started(&rx).expect("threads.create");
+    reply(&mut rt, &create, json!({"threadId":"made"}));
+    assert_eq!(sent(&rx), ["Use"]);
 }
 
 #[test]
