@@ -196,7 +196,6 @@ await withApp(
     await tap("details-script");
     await tap("script-dev");
     const session = await capture("terminal");
-    toolbarSpacing(session, "terminal-find", "terminal-new", "terminal-end");
     const printed = async (text) => {
       await tap("terminal-find");
       await type(text);
@@ -212,7 +211,8 @@ await withApp(
     assert.equal(terminalWidth(await screen()), width);
     await tap("terminal-body");
     await type("echo first");
-    await tap("terminal-new");
+    await tap("panel-new");
+    await tap("surface-terminal");
     await type("echo second");
     await press("Enter");
     await capture("terminal-second");
@@ -221,16 +221,15 @@ await withApp(
     await press("Up");
     assert.equal(await printed("$ echo second"), 2);
     await press("Down");
-    await tap("panel-close-terminal-2");
+    await tap("panel-tab-terminal-1");
     assert.equal(await printed("$ echo first"), 1);
-    await tap("terminal-menu");
-    await tap("attach-terminal-2");
+    await tap("panel-tab-terminal-2");
     assert.equal(await printed("second"), 2);
     await type("echo Preview http://localhost:5173/ is ready");
     await press("Enter");
     await capture("terminal-url");
     assert.equal(await printed("Preview http://localhost:5173/ is ready"), 2);
-    await tap("terminal-end");
+    await tap("panel-close-terminal-2");
     assert(!find(await screen(), "panel-tab-terminal-2"));
     await tap("terminal-find");
     await type("localhost:5173");

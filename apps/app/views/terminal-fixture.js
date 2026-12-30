@@ -41,7 +41,6 @@ const colored = (history) => history.replace(/^\$ /gm, PROMPT);
 function start({ sessions }, { threadId, tab }) {
   const recorded = sessions[threadId];
   return {
-    terminalId: tab.id,
     title: tab.title,
     status: "running",
     history: !tab.command && recorded?.terminalId === tab.id ? recorded.history : "",
@@ -110,25 +109,16 @@ module.exports = ({ sessions, responses }, input) => {
       onInput: ({ data }) => type(state, data, input, responses),
     },
     name: state.title,
-    sessions: [...terminals.values()],
-    current: tab.id,
-    select: ({ terminalId, title }) => input.open({ kind: "terminal", id: terminalId, title }),
     follow: ({ url, path }) =>
       input.open(
         url
           ? { kind: "browser", url }
           : { kind: "code", path: path.startsWith(cwd + "/") ? path.slice(cwd.length + 1) : path },
       ),
-    rename: (title) => {
-      state.title = title;
-      input.title(title);
-    },
-    create: () => input.open("terminal"),
     restart: () => {
       state.status = "running";
       state.history = "";
     },
     close: end,
-    end,
   });
 };

@@ -147,6 +147,8 @@ const ALERTS = {
 };
 let addingFrom = null;
 const projectEdits = new Map();
+/** What the kernel is asked before a terminal's tab closes, by request. */
+const endings = new Map();
 const groupEdits = new Map();
 const threadEdits = new Map();
 
@@ -221,6 +223,7 @@ function initialWorkspace() {
 
 /** Opens a surface in the panel of `threadId`, on the worktree of the subagent `from` if it has one. */
 function openPanel(threadId, asked, from) {
+  if (asked.endTerminal) return endTerminal(threadId, asked.endTerminal);
   const checkout = worktrees.get(from);
   const request =
     checkout && checkout.cwd !== snapshot.threads.get(threadId)?.worktreePath
@@ -416,6 +419,27 @@ function closeSideChat(threadId, chat) {
   if (connected) invoke("threads.closeSideChat", { threadId: chat }, machineOf(threadId));
 }
 
+/** Closes a terminal's tab and its shell, asking first when a command may still run in it. */
+function endTerminal(threadId, { id: tabId, terminalId }) {
+  if (!connected || terminalId == null) return panels.open(threadId, { close: tabId });
+  if (endings.values().some((each) => each.threadId === threadId && each.tabId === tabId)) return;
+  const key = invoke("terminal.list", { threadId });
+  endings.set(key, { threadId, tabId, terminalId });
+}
+
+function terminalEnding(key, ending, { error: failed, result }) {
+  endings.delete(key);
+  const { threadId, tabId, terminalId, closing } = ending;
+  const close = () => panels.open(threadId, { close: tabId });
+  const ask = () => panels.askToEnd(threadId, tabId);
+  if (closing) return failed ? ask() : close();
+  const shell = result?.terminals.find((each) => each.terminalId === terminalId);
+  if (shell?.status !== "running") return close();
+  if (shell.busy !== false || preferences["terminal.confirmEnd"]) return ask();
+  const closes = invoke("terminal.close", { threadId, terminalId });
+  endings.set(closes, { ...ending, closing: true });
+}
+
 function follow(name) {
   const watch = (each) => {
     const id = "shell:" + ++serial;
@@ -588,6 +612,11 @@ function receive(answer) {
       reindex();
       return true;
     }
+  const ending = endings.get(frame.id);
+  if (ending) {
+    terminalEnding(frame.id, ending, frame);
+    return true;
+  }
   if (frame.id.startsWith("devtools:")) return developer?.receive?.(frame) ?? false;
   if (frame.id.startsWith("project-picker:")) return picker.receive(frame);
   if (notificationsWatch && frame.id === notificationsWatch) {
@@ -928,6 +957,7 @@ function disconnect() {
   deviceWatches.clear();
   notificationsWatch = null;
   linkedWatch = null;
+  endings.clear();
   for (const machine of machines.values()) machine.key = machine.alerts = null;
   remote.clear();
   linkedSurfaces.clear();
@@ -1500,12 +1530,12 @@ module.exports = {
       terminal: pages.enabled("terminal"),
       browser: pages.enabled("browser"),
       device: pages.enabled("device"),
-      confirmEnd: preferences["terminal.confirmEnd"] !== false,
       projects: projects ? [...projects.values()] : [],
       hasPullRequest,
       hasLinkedItems,
       sideChats: known?.sideChats,
       conversation,
+      onEndTerminal: endTerminal,
       onCloseTab(threadId, closed) {
         if (connected && closed?.kind === "browser" && closed.browserTabId) {
           const input = { threadId, tabId: closed.browserTabId };

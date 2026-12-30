@@ -1,13 +1,13 @@
 const act = require("@unblock/terminal");
 const ui = require("./view");
-const { col, row, box, label, icon, iconButton, button } = ui;
+const { col, row, box, label, iconButton, button } = ui;
 const { mac } = require("./platform");
 
 const TOOLBAR = 44;
 const KEEPS = ["terminal.toggle"];
 const shown = new Map();
 
-/** What is open around a terminal: its find bar, menus and questions. */
+/** What is open around a terminal: its find bar, menu and questions. */
 function around(id) {
   if (!shown.has(id)) shown.set(id, { id, told: {}, revision: 0 });
   return shown.get(id);
@@ -87,43 +87,6 @@ function contextMenu(state) {
   ];
 }
 
-function sessionMenu(state, input) {
-  const { sessions, current } = input;
-  const names = sessions.map((session) => session.label || session.title || "Terminal");
-  const taken = new Set(names);
-  const seen = new Set();
-  const dismiss = () => {
-    state.menu = false;
-  };
-  return menu(state, { anchor: "terminal-menu", key: "terminal-options" }, dismiss, (run) => [
-    ...sessions.map((session, index) => {
-      const base = names[index];
-      let name = base;
-      let number = 1;
-      while (seen.has(name) || (number > 1 && taken.has(name))) name = base + " " + ++number;
-      seen.add(name);
-      const { terminalId, status } = session;
-      return ui.menuItem({
-        key: "attach-" + terminalId,
-        symbol: "terminal",
-        title: name,
-        marked: current === terminalId,
-        detail: status === "exited" ? "Ended" : status === "failed" ? "Failed" : undefined,
-        onPress: run(() => input.select(session)),
-      });
-    }),
-    sessions.length ? ui.menuDivider() : null,
-    ui.menuItem({
-      key: "terminal-rename",
-      title: "Rename",
-      symbol: "rename",
-      onPress: run(() => {
-        state.renaming = true;
-      }),
-    }),
-  ]);
-}
-
 function pasteDialog(state) {
   const { paste, pasteLines } = state.told;
   const answer = (send) => () => {
@@ -153,9 +116,10 @@ function pasteDialog(state) {
   );
 }
 
-function endDialog(state, end) {
-  const cancel = () => {
-    state.confirmEnd = false;
+function endDialog(state, { keep, end }) {
+  const answer = (then) => () => {
+    keep();
+    then();
   };
   return ui.confirmDialog({
     key: "terminal-end-dialog",
@@ -165,12 +129,8 @@ function endDialog(state, end) {
     confirmKey: "terminal-end-confirm",
     confirmTitle: "Close terminal",
     confirmSymbol: null,
-    focusReturn: "terminal-end",
-    onCancel: cancel,
-    onConfirm: () => {
-      cancel();
-      end();
-    },
+    onCancel: answer(() => act(state.id, "focus")),
+    onConfirm: answer(end),
   });
 }
 
@@ -226,128 +186,35 @@ function notice(state, input) {
   return null;
 }
 
-function renameBar(state, input) {
-  const done = () => {
-    state.renaming = false;
-    act(state.id, "focus");
-  };
-  return [
-    col({ grow: 1, minW: 0, px: 8 }, [
-      ui.textField({
-        id: "terminal-name",
-        name: "Terminal name",
-        initial: input.name,
-        selectAll: true,
-        transient: true,
-        autoFocus: true,
-        maxLines: 1,
-        onEscape: done,
-        onSubmitBlank: done,
-        onSubmit: ({ text }) => {
-          input.rename(text.trim().slice(0, 128));
-          done();
-        },
-      }),
-    ]),
-    ui.toolbarActions([
-      iconButton({
-        key: "terminal-rename-cancel",
-        title: "Cancel",
-        symbol: "close",
-        onPress: done,
-      }),
-      ui.submitField({ field: "terminal-name" }, [
-        button({ key: "terminal-rename-save", title: "Rename", primary: true, compact: true }),
-      ]),
-    ]),
-  ];
-}
-
 function tools(state, input) {
-  const { project, branch, cwd, width } = input;
   const finding = state.find;
-  const { role = "unknown", status = "connecting" } = state.told;
-  const mine = status === "connecting" && role === "unknown" && input.typing;
-  const canEnd = role === "controller" || status === "exited" || mine;
   return [
-    ui.tooltip({ text: "Terminal sessions", side: "bottom" }, [
-      row(
-        {
-          key: "terminal-menu",
-          role: "button",
-          label: "Terminal sessions",
-          focusable: true,
-          px: 8,
-          gap: 6,
-          h: ui.toolbarLayout.size,
-          align: "center",
-          radius: ui.radius.lg,
-          hover: "surface-hover",
-          fill: state.menu ? "surface-press" : undefined,
-          onPress: () => {
-            state.menu = !state.menu;
-            if (state.menu) input.refresh?.();
+    box({ key: "terminal-spacer", grow: 1 }),
+    ui.shortcuts(
+      {
+        keys: mac ? ["mod+w"] : ["mod+shift+w"],
+        within: "terminal-view",
+        onPress: input.close,
+      },
+      [
+        ui.shortcuts(
+          {
+            commands: ["chat.find"],
+            context: { terminalFocus: "terminal-screen-" + state.id },
+            onPress: () => startFind(state),
           },
-        },
-        [
-          icon("folder", "icon-base", 14),
-          label(project?.title ?? cwd, "control", {
-            color: "text-strong",
-            truncate: true,
-            maxW: 100,
-          }),
-          icon("down", "icon-base", 12),
-        ],
-      ),
-    ]),
-    branch && width >= 400
-      ? row({ key: "terminal-branch", gap: 6, align: "center", minW: 0, grow: 1 }, [
-          icon("branch", "icon-weak", 14),
-          label(branch, "reference", { truncate: true, minW: 0 }),
-        ])
-      : box({ key: "terminal-spacer", grow: 1 }),
-    ui.toolbarActions([
-      ui.shortcuts(
-        {
-          commands: ["chat.find"],
-          context: { terminalFocus: "terminal-screen-" + state.id },
-          onPress: () => startFind(state),
-        },
-        [
-          iconButton({
-            key: "terminal-find",
-            title: "Find in terminal",
-            symbol: "find",
-            pressed: !!finding,
-            onPress: () => (finding ? endFind(state) : startFind(state)),
-          }),
-        ],
-      ),
-      iconButton({
-        key: "terminal-new",
-        title: "New terminal",
-        symbol: "plus",
-        onPress: input.create,
-      }),
-      canEnd
-        ? ui.shortcuts(
-            {
-              keys: mac ? ["mod+w"] : ["mod+shift+w"],
-              within: "terminal-view",
-              onPress: input.close,
-            },
-            [
-              iconButton({
-                key: "terminal-end",
-                title: "Close terminal",
-                symbol: "delete",
-                onPress: input.close,
-              }),
-            ],
-          )
-        : null,
-    ]),
-    state.menu ? sessionMenu(state, input) : null,
+          [
+            iconButton({
+              key: "terminal-find",
+              title: "Find in terminal",
+              symbol: "find",
+              pressed: !!finding,
+              onPress: () => (finding ? endFind(state) : startFind(state)),
+            }),
+          ],
+        ),
+      ],
+    ),
   ];
 }
 
@@ -361,11 +228,8 @@ function view(input) {
   const height = Math.max(1, input.height - TOOLBAR);
   const frame = { w: "full", minH: 0, grow: 1, fill: "bg-base", enter: "none", exit: "none" };
   return col({ key: "terminal-view", ...frame }, [
-    ui.toolbar(
-      state.renaming ? renameBar(state, input) : tools(state, input),
-      state.renaming ? "rename-toolbar" : "surface-toolbar",
-    ),
-    state.confirmEnd && told.role === "controller" ? endDialog(state, input.end) : null,
+    ui.toolbar(tools(state, input)),
+    input.ending && told.status !== "exited" ? endDialog(state, input) : null,
     told.paste ? pasteDialog(state) : null,
     col({ key: "terminal-body", w: "full", h: height, shrink: false }, [
       ui.terminalSurface({

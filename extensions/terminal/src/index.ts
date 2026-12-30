@@ -12,7 +12,7 @@ const ConfirmEnd = Setting.make("terminal.confirmEnd", {
   description: "Confirm before stopping the shell and its running commands.",
   sync: true,
   schema: Schema.Boolean,
-  default: true,
+  default: false,
   ui: {
     page: "general",
     sectionKey: "section.confirmations",

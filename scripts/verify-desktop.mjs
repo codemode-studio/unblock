@@ -734,7 +734,7 @@ const check = async (socket) => {
       const target = { threadId: created.threadId };
       await tap("panel-new");
       await tap("surface-terminal");
-      await wait({ key: "terminal-end" });
+      await wait({ key: "terminal-view" });
       const enter = (text) =>
         input(
           { type: "type", text, every: 0 },
@@ -754,10 +754,10 @@ const check = async (socket) => {
       await capture("terminal");
       const { terminal } = await run("terminal.read", target);
       assert.equal(terminal.cwd, folder);
-      await tap("panel-close-terminal-1");
-      await tap("panel-new");
-      await tap("surface-terminal");
-      await wait({ key: "terminal-end" });
+      await tap("right-panel");
+      await gone("terminal-view");
+      await tap("right-panel");
+      await wait({ key: "terminal-view" });
       const shell = await capture("terminal-reopened");
       assert.ok(shell.some((e) => e.focused && e.key?.startsWith("terminal-screen-")));
       assert.ok(!shell.some((e) => e.key === "terminal-control"));
@@ -769,23 +769,25 @@ const check = async (socket) => {
         terminals.map((session) => session.terminalId),
         [terminal.terminalId],
       );
-      await tap("terminal-new");
-      await wait({ key: "panel-tab-terminal-3" });
-      await wait({ key: "terminal-end" });
+      await tap("panel-new");
+      await wait({ key: "surface-menu" });
+      await capture("new-tab-menu");
+      await tap("surface-terminal");
+      await wait({ key: "panel-tab-terminal-2" });
+      await wait({ key: "terminal-view" });
       const shells = (await run("terminal.list", target)).terminals;
       assert.equal(shells.length, 2);
       const { terminalId } = shells.find((each) => each.terminalId !== terminal.terminalId);
       await enter("echo busy-$((20 + 3)); sleep 60");
       await shellSays(run, { ...target, terminalId }, /^busy-23$/m);
       await capture("terminal-tabs");
-      await tap("terminal-end");
+      await tap("panel-close-terminal-2");
       await wait({ key: "terminal-end-dialog" });
       await capture("terminal-confirm");
       await tap("terminal-end-confirm");
-      await gone("panel-tab-terminal-3");
+      await gone("panel-tab-terminal-2");
       await showsOnce("resumed-shell");
-      await tap("terminal-end");
-      await tap("terminal-end-confirm");
+      await tap("panel-close-terminal-1");
       await wait({ key: "entry-" + relativePath });
       assert.deepEqual((await run("terminal.list", target)).terminals, []);
       passed(

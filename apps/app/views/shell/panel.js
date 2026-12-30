@@ -162,23 +162,22 @@ function toggle(panel) {
   if (panel.visible) {
     panel.visible = false;
     panel.full = false;
+    panel.adding = false;
   } else if (panel.active) select(panel, panel.active);
   else activate(panel, "picker");
 }
 
-function openSurface(panel, threadId, kind, live, preview) {
-  if (live && kind === "terminal") {
-    terminalRequest = threadId;
-    const tab = panel.tabs.find((item) => item.kind === kind);
-    if (tab) return select(panel, tab);
-    return activate(panel, kind);
-  }
+function openSurface(panel, threadId, kind, preview) {
+  if (kind === "terminal") terminalRequest = threadId;
   activate(panel, kind === "browser" && preview ? { kind, url: preview } : kind);
 }
 
 function toggleSurface(panel, threadId, kind, live, preview) {
-  if (panel.visible && panel.active?.kind === kind) toggle(panel);
-  else openSurface(panel, threadId, kind, live, preview);
+  if (panel.visible && panel.active?.kind === kind) return toggle(panel);
+  const shell = live && kind === "terminal" && panel.tabs.find((tab) => tab.kind === kind);
+  if (!shell) return openSurface(panel, threadId, kind, preview);
+  terminalRequest = threadId;
+  select(panel, shell);
 }
 
 function close(panel, tab, onClose) {
@@ -195,17 +194,11 @@ function close(panel, tab, onClose) {
   }
 }
 
-function picker(
+/** The surfaces a new tab can show, each with the letter that opens it. */
+function surfaceChoices(
   panel,
   thread,
-  height,
-  preview,
-  live,
-  terminal,
-  browser,
-  device,
-  hasPullRequest,
-  hasLinkedItems,
+  { preview, live, terminal, browser, device, hasPullRequest, hasLinkedItems },
 ) {
   const { threadId, noProject } = thread;
   const departed = thread.move?.state === "departed";
@@ -220,24 +213,80 @@ function picker(
         )
         .concat(contributed)
     : surfaces;
-  const isEnabled = (kind) =>
-    (kind !== "side-chat" || (live && !departed)) &&
-    (kind !== "subagents" || live) &&
-    (kind !== "pull-request" || hasPullRequest) &&
-    (kind !== "linked" || hasLinkedItems);
-  const shortcuts = available.filter(({ kind, key }) => key && isEnabled(kind));
-  function choose(kind) {
-    panel.tabs = panel.tabs.filter((tab) => tab.kind !== "picker");
-    openSurface(panel, threadId, kind, live, preview);
-  }
+  return available.map(({ kind, title, symbol, key }) => ({
+    kind,
+    title,
+    symbol,
+    letter: key,
+    key: "surface-" + (isView(kind) ? kind : symbol),
+    enabled:
+      (kind !== "side-chat" || (live && !departed)) &&
+      (kind !== "subagents" || live) &&
+      (kind !== "pull-request" || hasPullRequest) &&
+      (kind !== "linked" || hasLinkedItems),
+    choose() {
+      panel.adding = false;
+      openSurface(panel, threadId, kind, preview);
+    },
+  }));
+}
+
+/** Opens the choice whose letter is pressed while `focus`, in the one child, has the keyboard. */
+function byLetter(entries, focus, child) {
+  const lettered = entries.filter(({ letter, enabled }) => letter && enabled);
+  return ui.shortcuts(
+    {
+      keys: lettered.map(({ letter }) => letter.toLowerCase()),
+      focus,
+      onPress: ({ index }) => lettered[index].choose(),
+    },
+    [child],
+  );
+}
+
+function surfaceMenu(panel, entries) {
+  return ui.anchored(
+    {
+      anchor: "panel-new",
+      side: "bottom",
+      align: "start",
+      gap: 4,
+      onDismiss() {
+        panel.adding = false;
+      },
+    },
+    [
+      byLetter(
+        entries,
+        entries.find(({ enabled }) => enabled).key,
+        ui.menu(
+          { key: "surface-menu", width: 200, label: "New tab" },
+          entries.map(({ key, title, symbol, letter, enabled, choose }) =>
+            ui.menuItem({
+              key,
+              title,
+              symbol,
+              disabled: !enabled,
+              trailing: letter
+                ? [label(letter, "meta", { color: enabled ? "text-weak" : "text-weaker" })]
+                : undefined,
+              onPress: choose,
+            }),
+          ),
+        ),
+      ),
+    ],
+  );
+}
+
+function picker(threadId, entries, height, live) {
   const list = col(
     { ...ui.track, key: "surface-list", w: "full", maxW: 320, gap: 2 },
-    available.map(({ kind, title, symbol, key }) => {
-      const enabled = isEnabled(kind);
+    entries.map(({ kind, key, title, symbol, letter, enabled, choose }) => {
       const color = enabled ? "text-weak" : "text-weaker";
       return row(
         {
-          key: "surface-" + (isView(kind) ? kind : symbol),
+          key,
           h: ui.tabSize,
           w: "full",
           px: 10,
@@ -250,7 +299,7 @@ function picker(
                 label: title,
                 focusable: true,
                 hover: "surface-hover",
-                onPress: () => choose(kind),
+                onPress: choose,
               }
             : {
                 role: "button",
@@ -268,7 +317,7 @@ function picker(
                 input: { threadId, kind },
               })
             : null,
-          key
+          letter
             ? row(
                 {
                   w: 20,
@@ -278,44 +327,39 @@ function picker(
                   fill: "surface-1",
                   shadow: "ring",
                 },
-                [label(key, "meta", { color })],
+                [label(letter, "meta", { color })],
               )
             : null,
         ],
       );
     }),
   );
-  return ui.shortcuts(
-    {
-      keys: shortcuts.map((entry) => entry.key.toLowerCase()),
-      focus: "surface-picker",
-      onPress: ({ index }) => choose(shortcuts[index].kind),
-    },
-    [
-      col(
-        {
-          key: "surface-picker",
-          focusable: true,
-          exit: "none",
-          w: "full",
-          grow: 1,
-          minH: 0,
-          scrollY: true,
-          align: "center",
-          px: 16,
-          pt: Math.min(96, Math.max(16, (height - 424) / 2)),
-          pb: 16,
-          gap: 16,
-        },
-        [label("Open a surface", "card"), list],
-      ),
-    ],
+  return byLetter(
+    entries,
+    "surface-picker",
+    col(
+      {
+        key: "surface-picker",
+        focusable: true,
+        exit: "none",
+        w: "full",
+        grow: 1,
+        minH: 0,
+        scrollY: true,
+        align: "center",
+        px: 16,
+        pt: Math.min(96, Math.max(16, (height - 424) / 2)),
+        pb: 16,
+        gap: 16,
+      },
+      [label("Open a surface", "card"), list],
+    ),
   );
 }
 
 const closeInset = 4;
 
-function tabButton(panel, tab, maxW, onClose) {
+function tabButton(panel, tab, maxW, closeTab) {
   const active = panel.active === tab;
   const { id, title } = tab;
   const status = tab.link?.state?.category ?? tab.link?.state;
@@ -392,14 +436,15 @@ function tabButton(panel, tab, maxW, onClose) {
         symbol: "close",
         size: ui.tabSize - 2 * closeInset,
         corner: radius.sm,
-        onPress: () => close(panel, tab, onClose),
+        onPress: () => closeTab(tab),
       }),
     ],
   );
   return active ? ui.layer(-1, node) : node;
 }
 
-function tabs(panel, width, onClose) {
+function tabs(panel, width, entries, closeTab) {
+  const choosing = panel.active.kind === "picker";
   const available = width - 2 * ui.track.pad - ui.tabSize - 2;
   const maxW = Math.max(80, Math.min(220, available - 24));
   return row({ ...ui.track, key: "panel-tabs", align: "center", gap: 2, h: ui.control.h }, [
@@ -415,16 +460,22 @@ function tabs(panel, width, onClose) {
           align: "center",
           gap: 2,
         },
-        panel.tabs.map((tab) => tabButton(panel, tab, maxW, onClose)),
+        panel.tabs.map((tab) => tabButton(panel, tab, maxW, closeTab)),
       ),
     ]),
-    iconButton({
-      key: "panel-new",
-      title: "Open a surface",
-      symbol: "plus",
-      corner: ui.tabRadius(),
-      onPress: () => activate(panel, "picker"),
-    }),
+    choosing
+      ? null
+      : iconButton({
+          key: "panel-new",
+          title: "New tab",
+          symbol: "plus",
+          corner: ui.tabRadius(),
+          pressed: !!panel.adding,
+          onPress: () => {
+            panel.adding = !panel.adding;
+          },
+        }),
+    panel.adding && !choosing ? surfaceMenu(panel, entries) : null,
   ]);
 }
 
@@ -436,7 +487,6 @@ function layout(
     preview,
     projects,
     connected,
-    confirmEnd,
     terminal = true,
     browser = true,
     device = true,
@@ -445,6 +495,7 @@ function layout(
     sideChats = [],
     conversation,
     onCloseTab,
+    onEndTerminal,
     drawView,
   },
 ) {
@@ -550,7 +601,6 @@ function layout(
             ? {
                 startIfEmpty,
                 browser,
-                confirmEnd,
                 terminalIds: panel.tabs.flatMap((t) =>
                   t.terminalId == null ? [] : [t.terminalId],
                 ),
@@ -585,6 +635,21 @@ function layout(
     });
   const pullRequestLinked = hasPullRequest ?? Boolean(thread?.pullRequest);
   const linkedItemsPresent = hasLinkedItems ?? Boolean(pullRequestLinked || thread?.issues?.length);
+  const entries = visible
+    ? surfaceChoices(panel, thread, {
+        preview,
+        live,
+        terminal,
+        browser,
+        device,
+        hasPullRequest: pullRequestLinked,
+        hasLinkedItems: linkedItemsPresent,
+      })
+    : [];
+  const closeTab = (tab) => {
+    if (tab.kind === "terminal" && onEndTerminal) return onEndTerminal(threadId, tab);
+    close(panel, tab, onCloseTab && ((closed) => onCloseTab(threadId, closed)));
+  };
   const content = visible
     ? ui.motion(
         {
@@ -612,11 +677,7 @@ function layout(
                 pr: toggleInset,
               },
               [
-                tabs(
-                  panel,
-                  panelWidth - inset - actionsWidth,
-                  onCloseTab ? (closed) => onCloseTab(threadId, closed) : undefined,
-                ),
+                tabs(panel, panelWidth - inset - actionsWidth, entries, closeTab),
                 box({ grow: 1, minW: ui.toolbarLayout.groupGap }),
                 iconButton({
                   key: "panel-expand",
@@ -631,18 +692,7 @@ function layout(
             ui.divider(),
             ui.motion({ key: "panel-body", w: "full", grow: 1, minH: 0 }, [
               active.kind === "picker"
-                ? picker(
-                    panel,
-                    thread,
-                    chrome.height,
-                    preview,
-                    live,
-                    terminal,
-                    browser,
-                    device,
-                    pullRequestLinked,
-                    linkedItemsPresent,
-                  )
+                ? picker(threadId, entries, chrome.height, live)
                 : isView(active.kind)
                   ? drawView(active.kind.slice(5), panelWidth, panelHeight, thread)
                   : active.side && holdsThread(active)
@@ -848,6 +898,14 @@ module.exports = {
     }
     activate(panel, tab);
   },
+  /** Shows the question that ending the shell of `tabId` waits for. */
+  askToEnd(id, tabId) {
+    const panel = panels.get(id);
+    const tab = panel?.tabs.find((entry) => entry.id === tabId);
+    if (!tab) return;
+    tab.ending = tab.terminalId;
+    select(panel, tab);
+  },
   /** The thread whose panel shows the side chat or subagent `chat`, the `selected` one first. */
   hostOf(chat, selected) {
     const hosts = [...panels].flatMap(([id, panel]) => (showing(panel, chat) ? [id] : []));
@@ -886,7 +944,6 @@ module.exports = {
         if (tab.url) saved.url = tab.url;
         if (tab.browserTabId != null) saved.browserTabId = tab.browserTabId;
         if (tab.terminalId != null) saved.terminalId = tab.terminalId;
-        if (tab.named) saved.named = true;
         if (tab.link) saved.link = tab.link;
         if (tab.side) saved.side = tab.side;
         if (tab.checkout) saved.checkout = tab.checkout;
@@ -953,7 +1010,6 @@ module.exports = {
             ...(typeof raw.url === "string" ? { url: raw.url } : {}),
             ...(typeof raw.browserTabId === "string" ? { browserTabId: raw.browserTabId } : {}),
             ...(Number.isInteger(raw.terminalId) ? { terminalId: raw.terminalId } : {}),
-            ...(raw.named === true ? { named: true } : {}),
             ...(raw.link && typeof raw.link === "object" ? { link: raw.link } : {}),
             ...(typeof raw.checkout?.cwd === "string" ? { checkout: raw.checkout } : {}),
             ...(raw.kind === "side-chat" ? { side: raw.side } : {}),

@@ -45,23 +45,21 @@ module.exports = function session(
       ? { id: relay, input: { machine, [kind]: "terminal." + name, input } }
       : { id: "terminal." + name, input };
   let list = invoke("list");
-  let sessions = [];
   let opening;
   let pendingScript = tab.scriptId && tab.terminalId == null ? tab.scriptId : null;
   let pendingPreview = pendingScript ? (tab.previewUrl ?? null) : null;
   let runningScript;
   let closing;
-  let checking;
   let current;
   let error;
   let detached = false;
-  /** The tab as the panel has it now, with the name a person gave it. */
-  let shown = tab;
+  /** The shells that tabs show, this one's too. */
+  let tabbed = [];
 
   function detach() {
     if (current) terminal.forget(current.id);
     current = null;
-    closing = checking = null;
+    closing = null;
   }
 
   function watch(info, claim = info.status === "running" && info.openedBy === "person") {
@@ -94,18 +92,11 @@ module.exports = function session(
     const title = told.title && shortTitle(told.title, cwd);
     if (title && title !== current.title) {
       current.title = title;
-      if (!shown.named) setTitle(title);
+      setTitle(title);
     }
     if (told.status === "exited" && !closing) info.status = "exited";
     error = told.error ?? null;
     if (told.status === "away" && told.error && !list) list = invoke("list");
-  }
-
-  function close(confirm) {
-    if (!current || closing || checking) return;
-    if (current.info.status !== "running") return open({ close: tab.id });
-    if (confirm) terminal.around(current.id).confirmEnd = true;
-    else checking = invoke("list");
   }
 
   function end() {
@@ -113,10 +104,9 @@ module.exports = function session(
   }
 
   function listed(terminals) {
-    sessions = terminals;
     for (const each of terminals) known.set(each.terminalId, each);
     if (current) {
-      const latest = sessions.find((each) => each.terminalId === current.info.terminalId);
+      const latest = terminals.find((each) => each.terminalId === current.info.terminalId);
       if (!latest) {
         detach();
         error = null;
@@ -124,16 +114,17 @@ module.exports = function session(
       return;
     }
     if (pendingScript) return;
-    const running = sessions.filter((each) => each.status === "running");
+    const running = terminals.filter(
+      ({ status, terminalId }) => status === "running" && !tabbed.includes(terminalId),
+    );
     const selected =
       tab.terminalId != null
-        ? sessions.find((each) => each.terminalId === tab.terminalId)
+        ? terminals.find((each) => each.terminalId === tab.terminalId)
         : (running.findLast((each) => each.openedBy === "person") ?? running.at(-1));
     if (selected) watch(selected);
   }
 
   function started(info) {
-    sessions.push(info);
     known.set(info.terminalId, info);
     if (pendingScript) {
       const [scriptId, url] = [pendingScript, pendingPreview];
@@ -145,8 +136,6 @@ module.exports = function session(
         timeoutSeconds: 300,
       });
       if (url) open({ kind: "browser", url });
-    } else if (current && current.info.status === "running") {
-      open({ kind: "terminal", terminalId: info.terminalId });
     } else {
       detach();
       watch(info);
@@ -168,12 +157,6 @@ module.exports = function session(
     } else if (id === runningScript) {
       runningScript = null;
       if (!failed("Could not run the script.") && current) act(current.id, "control");
-    } else if (id === checking) {
-      checking = null;
-      const latest = result?.terminals.find((each) => each.terminalId === current?.info.terminalId);
-      if (!current) return true;
-      if (latest?.busy === false) end();
-      else terminal.around(current.id).confirmEnd = true;
     } else if (id === closing) {
       closing = null;
       if (!failed("Could not close the terminal.")) {
@@ -198,7 +181,7 @@ module.exports = function session(
     },
     receive,
     render(input) {
-      shown = input.tab;
+      tabbed = input.terminalIds ?? [];
       const create = () => {
         if (detached || opening || (list && !pendingScript)) return;
         error = null;
@@ -210,7 +193,7 @@ module.exports = function session(
       if (pendingScript && !opening && !current && !error) create();
       else if (startIfEmpty && !list) {
         startIfEmpty = false;
-        if (!error && !sessions.length) create();
+        if (!error && !current) create();
       }
       return motion({ w: "full", grow: 1, minH: 0 }, [
         error
@@ -231,28 +214,18 @@ module.exports = function session(
               browser: input.browser,
               source: current.source,
               typing: current.typing,
-              name: shown.named
-                ? shown.title
-                : (current.title ?? shortTitle(current.info.title, cwd)),
-              sessions: sessions.map((each) => ({ ...each, title: shortTitle(each.title, cwd) })),
-              current: current.info.terminalId,
+              name: current.title ?? shortTitle(current.info.title, cwd),
+              ending: input.tab.ending === current.info.terminalId,
               onState: heard,
-              refresh: () => {
-                list ??= invoke("list");
-              },
-              select: ({ terminalId }) =>
-                input.terminalIds?.includes(terminalId)
-                  ? open({ kind: "terminal", terminalId })
-                  : watch(sessions.find((each) => each.terminalId === terminalId)),
               follow: ({ url, path, line }) => {
                 if (url) return open({ kind: "browser", url });
                 const file = inside(path, cwd);
                 if (file) open({ kind: "code", path: file, line: line ?? null });
               },
-              rename: (title) => open({ kind: "terminal", id: tab.id, title, named: true }),
-              create: opening ? undefined : create,
               restart: opening ? undefined : create,
-              close: () => close(input.confirmEnd),
+              close: () =>
+                open({ endTerminal: { id: tab.id, terminalId: current.info.terminalId } }),
+              keep: () => open({ kind: "terminal", id: tab.id, ending: null }),
               end,
             })
           : list || opening

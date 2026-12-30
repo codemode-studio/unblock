@@ -379,7 +379,6 @@ fn a_watcher_types_only_after_taking_control_and_stops_when_it_loses_it() {
     until(&mut rt, "Take control", |rt| {
         rt.find("terminal-control").is_some()
     });
-    assert!(rt.find("terminal-end").is_none());
     rt.click("terminal-body");
     types(&mut rt, "rm");
     shell.silent(&mut rt);
@@ -443,18 +442,46 @@ fn a_paste_of_several_lines_asks_before_the_shell_runs_them() {
     });
 }
 
+/// Opens another terminal from the tabs' menu. `running` is what the kernel then says runs.
+fn another(rt: &mut Runtime<Window>, rx: &Receiver<Value>, running: &[Value]) {
+    rt.click("panel-new");
+    rt.frame(0.2);
+    assert!(
+        rt.find("terminal-view").is_some(),
+        "the menu opens over the tab"
+    );
+    rt.click("surface-terminal");
+    let list = rx.try_recv().unwrap();
+    assert_eq!(list["params"]["id"], "terminal.list");
+    reply(rt, &list, json!({ "terminals": running }));
+}
+
+/// Presses the × of a tab and answers what its shell is doing.
+fn close_tab(rt: &mut Runtime<Window>, rx: &Receiver<Value>, tab: &str, shell: Value) {
+    rt.click(&format!("panel-close-{tab}"));
+    let list = rx.try_recv().unwrap();
+    assert_eq!(list["params"]["id"], "terminal.list");
+    reply(rt, &list, json!({"terminals": [shell]}));
+    rt.frame(0.2);
+}
+
+fn doing(id: u32, busy: bool) -> Value {
+    let mut session = session(id);
+    session["busy"] = json!(busy);
+    session
+}
+
 #[test]
-fn closing_a_running_shell_asks_and_an_ended_one_starts_anew() {
+fn closing_a_tab_ends_its_shell_and_asks_only_while_a_command_runs() {
     let (mut rt, rx, shell) = started();
-    let ask = |rt: &mut Runtime<Window>| {
-        rt.click("terminal-end");
-        rt.frame(0.2);
-        assert!(rt.find("terminal-end-dialog").is_some() && rx.try_recv().is_err());
-    };
-    ask(&mut rt);
+    close_tab(&mut rt, &rx, "terminal-1", doing(17, true));
+    assert!(rt.find("terminal-end-dialog").is_some() && rx.try_recv().is_err());
     press(&mut rt, rune::Key::Escape);
     rt.frame(0.2);
     assert!(rt.find("terminal-end-confirm").is_none() && rx.try_recv().is_err());
+    until(&mut rt, "the keyboard back in the terminal", |rt| {
+        on_terminal(rt)
+    });
 
     shell.says(json!({"type": "exited", "exitCode": 3}));
     until(&mut rt, "how it ended", |rt| {
@@ -468,77 +495,63 @@ fn closing_a_running_shell_asks_and_an_ended_one_starts_anew() {
     shell.next(&mut rt, "closed");
     let stream = shell.next(&mut rt, "terminal.output");
     assert_eq!(stream["params"]["input"]["terminalId"], 18);
-    shell.says(snapshot(&session(18), Some("controller"), "$ "));
-    let resize = shell.next(&mut rt, "terminal.resize");
-    shell.accepts(&resize);
     assert!(rt.find("panel-tab-terminal-2").is_none());
 
-    ask(&mut rt);
+    let ends = |rt: &mut Runtime<Window>, id: u32| {
+        let close = rx.try_recv().unwrap();
+        assert_eq!(
+            close["params"],
+            json!({"id": "terminal.close", "input": {"threadId": "t", "terminalId": id}})
+        );
+        reply(rt, &close, json!({}));
+        rt.frame(0.4);
+    };
+    another(&mut rt, &rx, &[session(18)]);
+    let open = rx.try_recv().unwrap();
+    reply(&mut rt, &open, session(19));
+    rt.frame(0.2);
+    rx.try_iter().for_each(drop);
+    close_tab(&mut rt, &rx, "terminal-1", doing(18, false));
+    assert!(rt.find("terminal-end-dialog").is_none());
+    ends(&mut rt, 18);
+    assert!(rt.find("panel-tab-terminal-1").is_none());
+    assert!(rt.find("panel-tab-terminal-2").is_some());
+
+    close_tab(&mut rt, &rx, "terminal-2", doing(19, true));
     rt.click("terminal-end-confirm");
     rt.frame(0.2);
-    let close = rx.try_recv().unwrap();
-    assert_eq!(
-        close["params"],
-        json!({"id": "terminal.close", "input": {"threadId": "t", "terminalId": 18}})
-    );
-    reply(&mut rt, &close, json!({}));
-    rt.frame(0.4);
+    ends(&mut rt, 19);
     assert!(rt.find("panel").is_none());
 }
 
 #[test]
-fn each_tab_keeps_its_shell_and_the_name_a_person_gave_it() {
+fn a_new_terminal_starts_a_shell_unless_one_runs_that_no_tab_shows() {
     let (mut rt, rx, shell) = started();
-    until(&mut rt, "the shell's folder on the tab", |rt| {
-        element(rt, "panel-tab-terminal-1").label.as_deref() == Some("Terminal")
-    });
-    shell.says(json!({"type": "title", "title": "me@pc:~/repo/packages/kernel"}));
-    until(&mut rt, "the folder on the tab", |rt| {
-        element(rt, "panel-tab-terminal-1").label.as_deref() == Some("kernel")
-    });
-    rt.click("terminal-menu");
-    rt.frame(0.2);
-    let list = rx.try_recv().unwrap();
-    reply(
-        &mut rt,
-        &list,
-        json!({"terminals": [session(17), session(23)]}),
-    );
-    assert!(rt.find("attach-17").is_some() && rt.find("attach-23").is_some());
-    rt.click("terminal-rename");
-    rt.frame(0.2);
-    rt.paste("Build");
-    press(&mut rt, rune::Key::Enter);
-    rt.frame(0.2);
-    shell.says(json!({"type": "title", "title": "vim"}));
-    shell.silent(&mut rt);
-    let label = element(&rt, "panel-tab-terminal-1").label;
-    assert_eq!(label.as_deref(), Some("Build"));
-
-    rt.click("terminal-new");
-    rt.frame(0.2);
+    another(&mut rt, &rx, &[session(17)]);
     let open = rx.try_recv().unwrap();
+    assert_eq!(open["params"]["id"], "terminal.open");
     reply(&mut rt, &open, session(23));
-    rt.frame(0.3);
     shell.next(&mut rt, "closed");
-    let relisted = rx.try_iter().last().expect("list for the new tab");
-    reply(
-        &mut rt,
-        &relisted,
-        json!({"terminals": [session(17), session(23)]}),
-    );
     let stream = shell.next(&mut rt, "terminal.output");
     assert_eq!(stream["params"]["input"]["terminalId"], 23);
-    assert!(rt.find("panel-tab-terminal-2").is_some());
     types(&mut rt, "ls");
     shell.silent(&mut rt);
     shell.says(snapshot(&session(23), Some("controller"), ""));
     let resize = shell.next(&mut rt, "terminal.resize");
     shell.accepts(&resize);
     shell.hears(&mut rt, "ls");
+
+    let mut agents = session(42);
+    agents["openedBy"] = json!("agent");
+    another(&mut rt, &rx, &[session(17), session(23), agents]);
+    assert!(rx.try_recv().is_err(), "it shows the agent's shell");
+    shell.next(&mut rt, "closed");
+    let stream = shell.next(&mut rt, "terminal.output");
+    assert_eq!(stream["params"]["input"]["terminalId"], 42);
+    assert!(rt.find("panel-tab-terminal-3").is_some());
 }
 
-/// How far the cursor is into its line, on the only terminal in the window with all its buttons.
+/// How far the cursor is into its line, on the only terminal in the window.
 fn cursor_at(rt: &Runtime<Window>) -> Option<f32> {
     let elements = rt.elements();
     let found = |key: &str| -> Vec<f32> {
@@ -554,30 +567,20 @@ fn cursor_at(rt: &Runtime<Window>) -> Option<f32> {
         all[0]
     };
     one("terminal-view");
-    one("terminal-end");
     let left = one("terminal-grid");
     found("terminal-cursor").first().map(|x| x - left)
 }
 
 #[test]
-fn a_tab_opens_and_comes_back_without_an_empty_frame() {
+fn a_tab_comes_back_without_an_empty_frame() {
     let (mut rt, rx, shell) = started();
     let typed = |rt: &mut Runtime<Window>| cursor_at(rt).is_some_and(|x| x > 10.);
     until(&mut rt, "the first prompt", typed);
-    rt.click("terminal-new");
+    another(&mut rt, &rx, &[session(17)]);
     let open = rx.try_recv().unwrap();
     let mut new = session(23);
     new["title"] = json!("bash");
     reply(&mut rt, &open, new.clone());
-    for _ in 0..6 {
-        rt.frame(0.016);
-        assert!(
-            typed(&mut rt),
-            "the old screen left before the new shell started"
-        );
-        let label = element(&rt, "panel-tab-terminal-2").label;
-        assert_eq!(label.as_deref(), Some("Terminal"));
-    }
     shell.next(&mut rt, "closed");
     shell.next(&mut rt, "terminal.output");
     shell.says(snapshot(&new, Some("controller"), "second "));

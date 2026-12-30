@@ -10851,7 +10851,15 @@ diff --git a/unresolved "b/\377"
         assert_eq!(gap(&rt), 8.);
         rt.click("panel-new");
         rt.frame(0.3);
-        assert!(rt.find("surface-diff").is_some());
+        assert!(rt.find("surface-menu").is_some() && rt.find("diff-scope").is_some());
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
+        assert!(rt.find("surface-menu").is_none());
+        rt.click("panel-new");
+        rt.frame(0.3);
+        press(&mut rt, rune::Key::Text("f".into()));
+        rt.frame(0.3);
+        assert!(rt.find("surface-menu").is_none() && rt.find("files-view").is_some());
         rt.click("thread-001");
         rt.frame(0.3);
         assert!(rt.find("panel").is_none());
@@ -10875,7 +10883,7 @@ diff --git a/unresolved "b/\377"
         assert_eq!(panel[0] + panel[2], 812.);
         rt.click("panel-close-diff");
         rt.frame(0.3);
-        rt.click("panel-close-picker");
+        rt.click("panel-close-files");
         rt.frame(0.4);
         assert!(rt.find("panel").is_none());
     }
@@ -10923,17 +10931,10 @@ diff --git a/unresolved "b/\377"
         rt.frame(0.3);
         rt.click("surface-terminal");
         rt.frame(0.3);
-        rt.click("terminal-menu");
-        rt.frame(0.3);
-        rt.click("terminal-rename");
-        rt.frame(0.3);
-        rt.paste("Testing the website release scripts in the worktree");
-        press(&mut rt, rune::Key::Enter);
-        rt.frame(0.5);
-        let renamed = rect(&rt, "tab-terminal-1");
+        let opened = rect(&rt, "tab-terminal-1");
         assert!(
-            renamed[0] >= x && renamed[0] + renamed[2] <= rect(&rt, "panel-new")[0],
-            "The close button must stay visible when the active tab gets wider"
+            opened[0] >= x && opened[0] + opened[2] <= rect(&rt, "panel-new")[0],
+            "The tabs must scroll to the one that opens"
         );
     }
 
