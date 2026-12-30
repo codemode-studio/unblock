@@ -664,6 +664,10 @@ fn thread_sources(entry: Source) -> ViewSources {
             "citations.js",
             extension_view!("threads/views/citations.js"),
         )
+        .with(
+            "references.js",
+            extension_view!("threads/views/references.js"),
+        )
         .with("dock.js", extension_view!("threads/views/dock.js"))
         .with("island.js", extension_view!("threads/views/island.js"))
         .with("events.js", extension_view!("threads/views/events.js"))
@@ -2903,6 +2907,7 @@ mod tests {
     mod reload;
     mod shell;
     mod terminal;
+    mod references;
     mod side_chats;
     mod subagents;
     mod workflows;

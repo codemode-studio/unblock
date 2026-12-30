@@ -449,6 +449,11 @@ const build = async (commit: string, version: string, out: string) => {
           texts: noticesIn(path.join(source, "apps/app/icons"), 0),
         },
         {
+          name: "File icons from @pierre/trees and T3 Code",
+          licence: "Apache-2.0 AND MIT",
+          texts: noticesIn(path.join(source, "assets/files"), 0),
+        },
+        {
           name: "Geist",
           licence: "OFL-1.1",
           texts: [read(path.join(source, "apps/app/fonts/Geist-LICENSE.txt"))],

@@ -83,6 +83,12 @@ const Refresh = Command.make("agent-acp.refresh", {
 
 const loadAcp = () => import("./acp.ts");
 
+interface Checked {
+  readonly descriptor: Provider.Descriptor;
+  readonly offers: Provider.Offered;
+}
+const NOTHING: Provider.Offered = { skills: [], commands: [] };
+
 export default Extension.make({
   activate: Effect.gen(function* () {
     yield* Setting.declare(Programs);
@@ -100,12 +106,18 @@ export default Extension.make({
         readonly agent: Chosen;
         readonly descriptor: Provider.Descriptor;
         readonly probed: boolean;
+        readonly offers: Provider.Offered;
       }
     >();
 
-    const offer = (agent: Chosen, descriptor: Provider.Descriptor, probed: boolean) =>
+    const offer = (
+      agent: Chosen,
+      descriptor: Provider.Descriptor,
+      probed: boolean,
+      offers: Provider.Offered = NOTHING,
+    ) =>
       Effect.gen(function* () {
-        const key = JSON.stringify({ agent, descriptor });
+        const key = JSON.stringify({ agent, descriptor, offers });
         const current = offered.get(agent.id);
         if (current?.key === key) {
           if (current.probed !== probed) offered.set(agent.id, { ...current, probed });
@@ -113,13 +125,14 @@ export default Extension.make({
         }
         if (current !== undefined) yield* Scope.close(current.scope, Exit.void);
         const scope = yield* Scope.fork(outer);
-        offered.set(agent.id, { key, scope, agent, descriptor, probed });
+        offered.set(agent.id, { key, scope, agent, descriptor, probed, offers });
         yield* ExtensionPoint.contribute(Provider.point, {
           descriptor,
           implementation: {
             adapter: Effect.flatMap(Effect.promise(loadAcp), (acp) =>
               acp.adapterFor(agent, descriptor),
             ),
+            offered: () => Effect.succeed(offers),
           },
         }).pipe(Scope.provide(scope));
         return descriptor;
@@ -176,21 +189,37 @@ export default Extension.make({
                 current.agent.on === agent.on &&
                 current.agent.program === agent.program
               ) {
-                return offer(agent, Provider.withIdentity(current.descriptor, agent), true);
+                return offer(
+                  agent,
+                  Provider.withIdentity(current.descriptor, agent),
+                  true,
+                  current.offers,
+                );
               }
               return (
                 agent.on
                   ? acp.probe(agent, folder).pipe(
-                      Effect.map((provider) => acp.descriptorFor(agent, provider)),
+                      Effect.map((provider): Checked => ({
+                        descriptor: acp.descriptorFor(agent, provider),
+                        offers: Provider.offeredFrom(provider),
+                      })),
                       Effect.catchCause(() =>
-                        Effect.succeed({
-                          ...acp.descriptorFor(agent, undefined),
-                          reason: `${agent.name} could not be checked.`,
+                        Effect.succeed<Checked>({
+                          descriptor: {
+                            ...acp.descriptorFor(agent, undefined),
+                            reason: `${agent.name} could not be checked.`,
+                          },
+                          offers: NOTHING,
                         }),
                       ),
                     )
-                  : Effect.succeed(acp.offDescriptor(agent))
-              ).pipe(Effect.flatMap((descriptor) => offer(agent, descriptor, true)));
+                  : Effect.succeed<Checked>({
+                      descriptor: acp.offDescriptor(agent),
+                      offers: NOTHING,
+                    })
+              ).pipe(
+                Effect.flatMap(({ descriptor, offers }) => offer(agent, descriptor, true, offers)),
+              );
             },
             { concurrency: 4 },
           );

@@ -1,5 +1,5 @@
 const ui = require("./view");
-const { row, col, box, label, icon, iconButton, radius } = ui;
+const { row, col, box, fileIcon, label, icon, iconButton, radius } = ui;
 
 const states = new Map();
 let changedRef;
@@ -112,8 +112,6 @@ function entryRow(item, state, modified, choose) {
   const isModified = directory ? modified.dirs.has(path) : modified.files.has(path);
   const split = path.lastIndexOf("/") + 1;
   const color = ignored ? "text-weaker" : isModified ? "status-warning" : "text-strong";
-  const glyph = directory ? "folder" : symbol(path);
-  const tone = ignored ? "icon-weaker" : glyph === "code" ? "text-interactive" : "icon-base";
   const selected = state.selected === path;
   return row(
     {
@@ -140,7 +138,9 @@ function entryRow(item, state, modified, choose) {
         : row({ w: 10, shrink: false, center: true }, [
             directory ? icon(expanded ? "down" : "right", "icon-weak", 11) : null,
           ]),
-      icon(glyph, tone, 16),
+      directory
+        ? icon("folder", ignored ? "icon-weaker" : "icon-base", 16)
+        : fileIcon({ path, size: 16 }),
       label(path.slice(split), "control", { truncate: true, color, weight: directory ? 500 : 400 }),
       depth === undefined && split
         ? label(path.slice(0, split - 1), "meta", { truncate: true, grow: 1, minW: 0 })

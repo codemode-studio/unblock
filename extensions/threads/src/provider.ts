@@ -7,6 +7,7 @@ import {
   ProviderInstanceId,
   ProviderSetupError,
   RuntimeMode,
+  type ServerProvider,
   ServerProviderAuth,
   ServerProviderModel,
   ServerProviderUsageLimits,
@@ -176,6 +177,45 @@ export const Descriptor = Schema.Struct({
 });
 export type Descriptor = typeof Descriptor.Type;
 
+const About = {
+  name: Schema.String,
+  description: Schema.optional(Schema.String),
+};
+
+/** What a person can name in a message to an agent: a skill as `$name`, a command as `/name`. */
+export const Offered = Schema.Struct({
+  skills: Schema.Array(Schema.Struct({ ...About, title: Schema.optional(Schema.String) })),
+  commands: Schema.Array(Schema.Struct(About)),
+});
+export type Offered = typeof Offered.Type;
+
+const DESCRIPTION_MOST = 200;
+
+const about = (description: string | undefined) => {
+  const line = description?.replace(/\s+/g, " ").trim().slice(0, DESCRIPTION_MOST);
+  return line ? { description: line } : {};
+};
+
+/** What a provider's own list of skills and commands offers a person. */
+export const offeredFrom = ({
+  skills = [],
+  slashCommands = [],
+}: Partial<Pick<ServerProvider, "skills" | "slashCommands">>): Offered => {
+  return {
+    skills: skills
+      .filter(({ enabled, userInvocable }) => enabled && userInvocable !== false)
+      .map(({ name, displayName, shortDescription, description }) => ({
+        name,
+        ...(displayName ? { title: displayName } : {}),
+        ...about(shortDescription ?? description),
+      })),
+    commands: slashCommands.map(({ name, description, input }) => ({
+      name,
+      ...about(description ?? input?.hint),
+    })),
+  };
+};
+
 export const accountShownTo = (caller: Caller) =>
   (caller.device === undefined || caller.level === "full-access") &&
   (linkConnection(caller) ||
@@ -219,6 +259,8 @@ export interface Implementation {
   readonly usageChanges?: Stream.Stream<ServerProviderUsageLimits | undefined>;
   /** Interactive sign-in and sign-out controller, when supported by the provider. */
   readonly auth?: ProviderAuthController;
+  /** The skills and commands it takes from a person, for work in `folder`. */
+  readonly offered?: (folder: string | undefined) => Effect.Effect<Offered, unknown>;
   readonly textGeneration?: Effect.Effect<
     OrchestrationRuntime.TextWriter,
     unknown,

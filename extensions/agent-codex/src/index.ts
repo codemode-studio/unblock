@@ -123,6 +123,12 @@ export default Extension.make({
 
     const context = yield* Effect.context<Extension.Services>();
     const outer = yield* Effect.scope;
+    const skills = yield* Effect.promise(() => import("./skills.ts")).pipe(
+      Effect.flatMap((loaded) => loaded.make),
+      Scope.provide(outer),
+      Effect.provideContext(context),
+      Effect.cached,
+    );
     const offered = new Map<
       string,
       {
@@ -215,6 +221,10 @@ export default Extension.make({
             usageLimits: usage.usageLimits,
             usageChanges: usage.usageChanges,
             auth,
+            offered: (folder) =>
+              Effect.flatMap(skills, (read) => read(settings, folder)).pipe(
+                Effect.provideContext(context),
+              ),
           },
         }).pipe(Scope.provide(scope));
         return descriptor;

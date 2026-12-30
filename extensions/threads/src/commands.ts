@@ -50,6 +50,7 @@ import {
   OrchestrationMessageContext,
 } from "@unblock/orchestration-contracts/composerContext";
 import { INSTRUCTIONS_KIND } from "@unblock/orchestration-shared/composerContextReferences";
+import { linkNamesToPlainText } from "@unblock/orchestration-shared/threadReferences";
 import { deriveThreadTitleSeed } from "@unblock/orchestration-client-runtime/operations/threadTitle";
 import * as AttachmentUploads from "@unblock/orchestration/host/attachment-uploads";
 import * as CheckpointDiffQuery from "@unblock/orchestration/checkpointing/CheckpointDiffQuery";
@@ -1366,7 +1367,10 @@ export const register = Effect.fnUntraced(function* (
         ...(caller.thread === undefined ? {} : { senderThreadId: ThreadId.make(caller.thread) }),
         text: input.text,
         attachments: [],
-        titleSeed: deriveThreadTitleSeed({ text: input.text, attachments }),
+        titleSeed: deriveThreadTitleSeed({
+          text: linkNamesToPlainText(input.text),
+          attachments,
+        }),
         ...(input.instructions === undefined
           ? {}
           : { context: instructionsContext(input.instructions) }),

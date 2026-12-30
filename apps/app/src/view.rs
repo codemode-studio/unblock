@@ -3,6 +3,7 @@ use crate::{
     extension_views::ExtensionViews,
     icons, images,
     markdown::{self, LightboxImage, MarkdownState, PassagePlace},
+    reference,
     theme::{Palette, Radius, Theme},
     views::app_view,
     web_surface,
@@ -1633,6 +1634,46 @@ fn menu_row() -> HostNode {
 
 pub(crate) const FLOATING: rune::OverlayTarget = rune::OverlayTarget::new("floating");
 
+/// A mark that isn't laid out after this many frames isn't there.
+const MARK_FRAMES: u32 = 30;
+
+/// A menu over the text marked `anchor`, which leaves the keyboard to the field the text is in.
+fn caret_menu() -> HostNode {
+    HostNode::new("caretMenu", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one menu")?;
+        let anchor = args.string("anchor").ok_or("Missing anchor")?.to_owned();
+        let gap = args.number("gap").ok_or("Missing gap")? as f32;
+        let region = rune::RetainedRegion::new();
+        let token = region.token();
+        let waited = Cell::new(0);
+        Ok(el()
+            .absolute(0., 0.)
+            .retained(&region, move |_: &Window, cx| {
+                let Some(mark) = cx.window_layout(&anchor) else {
+                    // The text just changed, so where the mark is comes with one of its next layouts.
+                    let frame = waited.replace(waited.get() + 1);
+                    if frame == MARK_FRAMES {
+                        return el();
+                    }
+                    let token = token.clone();
+                    return el().key(format!("{anchor}-awaited-{frame}")).on_mount(
+                        move |_: &mut Window, tx| {
+                            tx.invalidate_region(token.clone());
+                            tx.wake_after(std::time::Duration::from_millis(1));
+                        },
+                    );
+                };
+                let menu = child
+                    .clone()
+                    .anchored_rect_fit(mark, Side::Top, Align::Start, gap);
+                el().absolute(0., 0.).portal(FLOATING, menu)
+            }))
+    })
+    .props(|p| matches!(p, "anchor" | "gap"))
+}
+
 fn anchored() -> HostNode {
     HostNode::new("anchored", |args| {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
@@ -2980,7 +3021,7 @@ fn is_closing_fence(line: &str, ch: u8, min_len: usize) -> bool {
         .all(|&b| b == b' ' || b == b'\t')
 }
 
-fn cursor_in_unclosed_fence(text: &str, cursor: usize) -> bool {
+pub(crate) fn cursor_in_unclosed_fence(text: &str, cursor: usize) -> bool {
     let mut open: Option<(u8, usize, usize)> = None;
     for_each_line(text, |start, end, _| {
         let line = &text[start..end];
@@ -3568,11 +3609,16 @@ struct TextField {
     on_backspace: Option<Press>,
     on_paste_files: Option<Press>,
     on_citation: Option<Press>,
+    on_trigger: Option<Press>,
+    trigger: Option<reference::Trigger>,
+    on_choose: Option<Press>,
     keep_text: bool,
     backspace_boundary: bool,
     focus_request: Option<f64>,
     submit_request: Option<f64>,
     citation_request: Option<f64>,
+    /// The last reference put in the text, since the view can be drawn again before it is.
+    referred: Rc<Cell<Option<f64>>>,
     focus_id: Option<String>,
     value_version: Option<f64>,
     transient: bool,
@@ -3614,6 +3660,9 @@ fn submit(fields: &TextFields, id: &str, primary: bool, window: &mut Window, tx:
     let text = citation::message(edit).into_owned();
     if !keep_text {
         edit.clear();
+        if let Some(field) = fields.borrow_mut().get_mut(id) {
+            field.trigger = None;
+        }
     }
     on_submit.run(
         window,
@@ -3625,8 +3674,47 @@ fn submit(fields: &TextFields, id: &str, primary: bool, window: &mut Window, tx:
     );
 }
 
+/// Tells the view which word at the caret now names something, or that none does any more.
+fn follow_trigger(fields: &TextFields, id: &str, window: &mut Window, tx: &mut rune::Tx) {
+    let now = window.text_fields.get(id).and_then(reference::trigger);
+    tell_trigger(fields, id, now, window, tx);
+}
+
+fn tell_trigger(
+    fields: &TextFields,
+    id: &str,
+    now: Option<reference::Trigger>,
+    window: &mut Window,
+    tx: &mut rune::Tx,
+) {
+    let handler = {
+        let mut fields = fields.borrow_mut();
+        let Some(field) = fields.get_mut(id) else {
+            return;
+        };
+        let Some(handler) = field.on_trigger.clone() else {
+            return;
+        };
+        if field.trigger == now {
+            return;
+        }
+        field.trigger.clone_from(&now);
+        tx.invalidate_region(field.region.token());
+        handler
+    };
+    let told = now.map_or_else(Vec::new, |trigger| {
+        vec![
+            ("sign", Data::String(trigger.sign.to_string())),
+            ("query", Data::String(trigger.query)),
+            ("start", Data::Number(trigger.range.start as f64)),
+        ]
+    });
+    handler.run(window, tx, told);
+}
+
 fn changed(fields: &TextFields, id: &str, window: &mut Window, tx: &mut rune::Tx) {
     window.draft_changed(id);
+    follow_trigger(fields, id, window, tx);
     let (on_change, quiet) = {
         let fields = fields.borrow();
         let Some(field) = fields.get(id) else {
@@ -3961,6 +4049,15 @@ fn text_field(
         field.on_paste_files = args.press_later("onPasteFiles");
         field.on_citation = args.press_later("onCitation");
         let cites = field.on_citation.is_some();
+        field.on_trigger = args.press_later("onTrigger");
+        field.on_choose = args.press_later("onChoose");
+        let refers = field.on_trigger.is_some();
+        let reference_request = args.number("referenceRequest");
+        let referred = field.referred.clone();
+        if !field.region.is_mounted() {
+            referred.set(reference_request);
+        }
+        let referring = args.string("reference").map(str::to_owned);
         let paste_files = args.flag("pasteFiles");
         field.keep_text = args.flag("keepText");
         field.backspace_boundary = args.flag("backspaceBoundary");
@@ -4071,6 +4168,24 @@ fn text_field(
                         changed(&watched, &changing, window, tx);
                     })
                     .on_input_key(move |window: &mut Window, key, tx: &mut rune::Tx| {
+                        let chosen = match key.key {
+                            rune::Key::Up => "up",
+                            rune::Key::Down => "down",
+                            rune::Key::Enter | rune::Key::Tab => "take",
+                            rune::Key::Escape => "close",
+                            _ => "",
+                        };
+                        if !chosen.is_empty()
+                            && plain(key)
+                            && let Some(choose) = escapes
+                                .borrow()
+                                .get(&escaping)
+                                .and_then(|field| field.on_choose.clone())
+                        {
+                            let told = vec![("key", Data::String(chosen.to_owned()))];
+                            choose.run(window, tx, told);
+                            return true;
+                        }
                         if key.key == rune::Key::Enter
                             && key.mods.primary()
                             && !key.mods.shift
@@ -4170,23 +4285,46 @@ fn text_field(
                         }
                     });
                 if edit.pills().next().is_some() {
-                    let look = rune::PillStyle::new()
-                        .bg(rune::Color::TRANSPARENT)
-                        .fg(md_theme.link)
-                        .icon(icons::named("quote"))
-                        .pad_x(0.)
-                        .margin_x(0.);
+                    let look = reference::look(md_theme.link);
                     input = input
-                        .pill_style(move |_| look)
+                        .pill_style(move |link| look.icon(icons::named(citation::icon(link))))
+                        .pill_image(move |link| {
+                            let path = reference::file(link)?;
+                            crate::file_icons::of(&path, crate::file_icons::on_dark(text))
+                        })
                         .pill_copy_text(|link| Some(link.to_owned()));
+                }
+                if refers {
+                    let fields = editor_fields.clone();
+                    let moved = id.clone();
+                    let (left_fields, left) = (editor_fields.clone(), id.clone());
+                    input = input
+                        .on_input_selection(move |window: &mut Window, tx: &mut rune::Tx| {
+                            follow_trigger(&fields, &moved, window, tx);
+                        })
+                        .chain_on_focus_change(move |window: &mut Window, focused, tx| {
+                            if focused {
+                                follow_trigger(&left_fields, &left, window, tx);
+                            } else {
+                                tell_trigger(&left_fields, &left, None, window, tx);
+                            }
+                        });
                 }
                 if cites {
                     let fields = editor_fields.clone();
                     let pressed = id.clone();
                     let anchor = focus_id.clone();
                     input = input
-                        .text_highlights(citation::highlights(edit, &focus_id))
+                        .text_highlights(
+                            citation::highlights(edit, &focus_id)
+                                .into_iter()
+                                .chain(reference::mark(edit, &focus_id).filter(|_| refers)),
+                        )
                         .on_pill_press(move |window: &mut Window, link, _, tx: &mut rune::Tx| {
+                            if let Some(address) = reference::address(link) {
+                                let _ = tx.open_url(address);
+                                return true;
+                            }
                             let handler = fields
                                 .borrow()
                                 .get(&pressed)
@@ -4220,7 +4358,7 @@ fn text_field(
                               content: &rune::ClipboardContent,
                               tx: &mut rune::Tx| {
                             if !paste_files || !crate::files::clipboard_has_attachment(content) {
-                                if !cites || !citation::holds_link(content.text()) {
+                                if !cites || !citation::holds_pill(content.text()) {
                                     return false;
                                 }
                                 let edit = window.text_fields.entry(pasted.clone()).or_default();
@@ -4331,6 +4469,27 @@ fn text_field(
                             }),
                     );
                 }
+                if let (Some(request), Some(source)) = (reference_request, &referring)
+                    && referred.get() != reference_request
+                {
+                    let referred = referred.clone();
+                    let target = id.clone();
+                    let fields = editor_fields.clone();
+                    let source = source.clone();
+                    let token = region_token.clone();
+                    field = field.child(
+                        el().key(format!("{id}-reference-{request}"))
+                            .pin(Some(0.), Some(0.), None, None)
+                            .size(0., 0.)
+                            .on_mount(move |window: &mut Window, tx| {
+                                referred.set(Some(request));
+                                let edit = window.text_fields.entry(target.clone()).or_default();
+                                reference::complete(edit, &source);
+                                tx.invalidate_region(token.clone());
+                                changed(&fields, &target, window, tx);
+                            }),
+                    );
+                }
                 if resubmit && let Some(request) = submit_request {
                     let target = id.clone();
                     let fields = editor_fields.clone();
@@ -4363,6 +4522,10 @@ fn text_field(
                 | "citation"
                 | "citationRequest"
                 | "citationAt"
+                | "onTrigger"
+                | "onChoose"
+                | "reference"
+                | "referenceRequest"
                 | "keepText"
                 | "backspaceBoundary"
                 | "breakOnReturn"
@@ -4617,6 +4780,7 @@ impl View {
             .node(context_menu())
             .node(menu_row())
             .node(anchored())
+            .node(caret_menu())
             .node(modal(modals.clone()))
             .node(window_overlay())
             .node(window_drag())
@@ -4670,6 +4834,7 @@ impl View {
             .node(crate::browser_surface::node(current.clone()))
             .node(crate::extension_views::node(extension_views.clone()))
             .node(icons::node())
+            .node(crate::file_icons::node())
             .node(citation::node());
         if let Some(node) = slot {
             options = options.node(node);

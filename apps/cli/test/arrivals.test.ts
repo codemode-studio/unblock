@@ -498,6 +498,41 @@ describe("receiving a moved thread", () => {
     });
   });
 
+  it("lists the skills an agent finds in a folder, for a limited link only where it may read", async () => {
+    const project = NodePath.join(outside(), "with-skills");
+    const folder = NodePath.join(project, ".claude", "skills", "verify-sync");
+    NodeFS.mkdirSync(folder, { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(folder, "SKILL.md"),
+      "---\nname: verify-sync\ndescription: Drive the sync\n---\nRun it.\n",
+    );
+    const seen = await run(
+      Effect.gen(function* () {
+        const full = yield* linkAs("skills-full", "full-access");
+        const fenced = yield* linkAs("skills-fenced", "auto-accept-edits");
+        const skillsOver = ({ call }: typeof full, instanceId: string) =>
+          call<{
+            skills: ReadonlyArray<unknown>;
+            commands: ReadonlyArray<{ name: string }>;
+          }>("threads.skills", {
+            instanceId,
+            folder: project,
+          });
+        const claude = yield* skillsOver(full, "claudeAgent");
+        return {
+          claude: claude.skills,
+          commands: claude.commands.map(({ name }) => name),
+          offersNone: yield* skillsOver(full, "scripted"),
+          fenced: yield* why(skillsOver(fenced, "claudeAgent")),
+        };
+      }),
+    );
+    expect(seen.claude).toContainEqual({ name: "verify-sync", description: "Drive the sync" });
+    expect(seen.commands).toEqual(["goal"]);
+    expect(seen.offersNone).toEqual({ skills: [], commands: [] });
+    expect(seen.fenced).toBe(`This caller may not read ${project}.`);
+  });
+
   it(
     "finds checkouts by repository identity, a fenced link only inside threads.linkFolders",
     SLOW,

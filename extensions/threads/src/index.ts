@@ -80,6 +80,7 @@ import * as ShownFiles from "./shown-files.ts";
 import * as Sidebar from "./sidebar.ts";
 import * as SignIns from "./sign-ins.ts";
 import * as Storage from "./storage.ts";
+import * as Offered from "./offered.ts";
 import * as Subagents from "./subagents.ts";
 import * as ThreadStream from "./thread-stream.ts";
 import { agentCaller, register as offerWorkspaces } from "./workspace-offer.ts";
@@ -817,6 +818,7 @@ export default Extension.make({
     const folders = yield* GitFolders.register(isPrivate).pipe(Effect.provideContext(services));
     yield* Media.register(drive, folders).pipe(Effect.provideContext(services));
     yield* ShownFiles.register(drive, folders).pipe(Effect.provideContext(services));
+    yield* Offered.register(folders, agents.offeredBy).pipe(Effect.provideContext(services));
     yield* offerWorkspaces(machine, secrets.keepOut).pipe(Effect.provideContext(services));
     yield* Projects.register(folders, isListedProject).pipe(Effect.provideContext(services));
     yield* Handoff.register({

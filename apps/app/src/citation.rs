@@ -8,8 +8,8 @@ use std::ops::Range;
 use rune::{Color, Cx, El, TextEdit, TextHighlight};
 use rune_psychoscript::HostNode;
 
-use crate::icons;
 use crate::window::Window;
+use crate::{icons, reference};
 
 const OPEN: &str = "[Assistant quote](un-citation://v1/";
 const LABEL: usize = 38;
@@ -36,7 +36,7 @@ pub fn message(edit: &TextEdit) -> Cow<'_, str> {
 
 /// Replaces what `edit` holds with `message`, its caret at the end.
 pub fn fill(edit: &mut TextEdit, message: &str) {
-    if holds_link(message) {
+    if holds_pill(message) {
         edit.replace_text("");
         insert(edit, message);
     } else {
@@ -50,14 +50,21 @@ pub fn edit_of(message: &str) -> TextEdit {
     edit
 }
 
-pub fn holds_link(text: &str) -> bool {
-    links(text).next().is_some()
+pub fn holds_pill(text: &str) -> bool {
+    !pills(text).is_empty()
 }
 
-/// Puts `text` in place of the selection, its citations as pills.
+/// The citations and references in `text`, in order.
+fn pills(text: &str) -> Vec<Range<usize>> {
+    let mut found: Vec<_> = links(text).chain(reference::all(text)).collect();
+    found.sort_by_key(|range| range.start);
+    found
+}
+
+/// Puts `text` in place of the selection, its citations and references as pills.
 pub fn insert(edit: &mut TextEdit, text: &str) {
     let mut at = 0;
-    for range in links(text) {
+    for range in pills(text) {
         if at < range.start {
             edit.insert(&text[at..range.start]);
         }
@@ -83,6 +90,11 @@ pub fn cite(edit: &mut TextEdit, link: &str, at: Option<usize>) {
         }
         edit.insert_pill(link, &label(link));
     }
+    space_after(edit);
+}
+
+/// Leaves the caret behind a space after the pill it is at.
+pub fn space_after(edit: &mut TextEdit) {
     match edit.text[edit.focus..].chars().next() {
         Some(next) if next.is_whitespace() => edit.set_caret(edit.focus + next.len_utf8()),
         _ => edit.insert(" "),
@@ -117,6 +129,7 @@ pub fn highlights(edit: &TextEdit, field: &str) -> Vec<TextHighlight> {
     };
     edit.pills()
         .enumerate()
+        .filter(|(_, (_, link))| is_citation(link))
         .flat_map(|(at, (range, _))| {
             let pencil = range.end - PENCIL.len_utf8()..range.end;
             [
@@ -130,7 +143,7 @@ pub fn highlights(edit: &TextEdit, field: &str) -> Vec<TextHighlight> {
 /// The pencils of the citations in view, over the `field` in the container of `id`.
 pub fn pencils(edit: &TextEdit, id: &str, field: &str, color: Color, cx: &Cx<Window>) -> Vec<El> {
     const SIZE: f32 = 13.;
-    if edit.pills().next().is_none() {
+    if !edit.pills().any(|(_, link)| is_citation(link)) {
         return Vec::new();
     }
     let Some([left, top, _, height]) = cx.window_layout(&format!("{id}-field")) else {
@@ -138,6 +151,7 @@ pub fn pencils(edit: &TextEdit, id: &str, field: &str, color: Color, cx: &Cx<Win
     };
     edit.pills()
         .enumerate()
+        .filter(|(_, (_, link))| is_citation(link))
         .filter_map(|(at, _)| {
             let [x, y, w, h] = cx.window_layout(&pencil_key(field, at))?;
             let (x, y) = (x + (w - SIZE) / 2. - left, y + (h - SIZE) / 2. - top);
@@ -160,7 +174,21 @@ fn links(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
     })
 }
 
+fn is_citation(link: &str) -> bool {
+    link.starts_with(OPEN)
+}
+
+/// The icon of the pill whose id is `link`.
+pub fn icon(link: &str) -> &'static str {
+    reference::icon(link).unwrap_or("quote")
+}
+
 fn label(link: &str) -> String {
+    if !is_citation(link)
+        && let Some(label) = reference::label(link)
+    {
+        return label;
+    }
     let field = |name: &str| {
         link.trim_end_matches(')')
             .split_once('?')?
@@ -184,7 +212,7 @@ fn label(link: &str) -> String {
     out
 }
 
-fn decoded(value: &str) -> String {
+pub fn decoded(value: &str) -> String {
     let mut out = Vec::with_capacity(value.len());
     let mut rest = value.as_bytes();
     while let Some((&byte, after)) = rest.split_first() {

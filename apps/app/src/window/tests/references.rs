@@ -1,0 +1,204 @@
+use super::{
+    panel::next_call,
+    terminal::{types, until},
+    *,
+};
+
+fn message(rt: &Runtime<Window>) -> String {
+    crate::citation::message(&rt.state.text_fields["composer-t"]).into_owned()
+}
+
+/// A thread in `/repo` whose composer has the keyboard.
+fn composing() -> (Runtime<Window>, Receiver<Value>) {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":[]}}),
+    );
+    rt.frame(0.3);
+    rt.click("composer-t");
+    (rt, rx)
+}
+
+fn answer_files(rt: &mut Runtime<Window>, rx: &Receiver<Value>, paths: &[&str]) {
+    let entries: Vec<_> = paths
+        .iter()
+        .map(|path| json!({"path": path, "kind": "file"}))
+        .collect();
+    let calls: Vec<_> = rx.try_iter().collect();
+    for call in calls {
+        match call["params"]["id"].as_str() {
+            Some("projects.searchEntries") => {
+                reply(rt, &call, json!({"entries": entries, "truncated": false}));
+            }
+            Some("threads.list") => reply(
+                rt,
+                &call,
+                json!({"threads":[{"threadId":"t","title":"This one"},
+                    {"threadId":"thread:2","title":"Queue [draft]"}],"nextCursor":null,"total":2}),
+            ),
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn what_is_picked_from_the_menu_at_the_caret_goes_into_the_text() {
+    let (mut rt, rx) = composing();
+    types(&mut rt, "Is @que");
+    answer_files(&mut rt, &rx, &["src/queue.ts", "test/queue.ts"]);
+    until(&mut rt, "the menu", |rt| rt.find("references").is_some());
+    let field = rect(&rt, "composer-t");
+    let [_, y, _, h] = rect(&rt, "references");
+    assert!(h > 60. && y + h <= field[1], "the menu covers the text");
+    assert_eq!(focused(&rt).as_deref(), Some("composer-t"));
+
+    press(&mut rt, rune::Key::Down);
+    press(&mut rt, rune::Key::Enter);
+    until(&mut rt, "the file", |rt| {
+        message(rt).contains("](test/queue.ts) ")
+    });
+    assert!(rt.find("references").is_none());
+    assert_eq!(focused(&rt).as_deref(), Some("composer-t"));
+
+    types(&mut rt, "in @queue");
+    answer_files(&mut rt, &rx, &[]);
+    until(&mut rt, "the threads", |rt| {
+        rt.find("reference-0").is_some()
+    });
+    rt.click("reference-0");
+    until(&mut rt, "the thread", |rt| message(rt).contains("thread:2"));
+    assert_eq!(
+        message(&rt),
+        r"Is [queue.ts](test/queue.ts) in [Queue \[draft\]](unblock://thread/thread:2) "
+    );
+    press(&mut rt, rune::Key::Enter);
+    let sent = next_call(&rx, "threads.send");
+    assert_eq!(
+        sent["params"]["input"]["text"],
+        r"Is [queue.ts](test/queue.ts) in [Queue \[draft\]](unblock://thread/thread:2) "
+    );
+}
+
+#[test]
+fn return_sends_when_nothing_matches_and_escape_only_closes_the_menu() {
+    let (mut rt, rx) = composing();
+    types(&mut rt, "Ask @que");
+    answer_files(&mut rt, &rx, &["src/queue.ts"]);
+    until(&mut rt, "the menu", |rt| rt.find("reference-0").is_some());
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.1);
+    assert!(rt.find("references").is_none());
+    types(&mut rt, "u");
+    answer_files(&mut rt, &rx, &["src/queue.ts"]);
+    rt.frame(0.1);
+    assert!(rt.find("references").is_none(), "it opened again");
+    types(&mut rt, " @ana");
+    answer_files(&mut rt, &rx, &[]);
+    rt.frame(0.1);
+    press(&mut rt, rune::Key::Enter);
+    let sent = next_call(&rx, "threads.send");
+    assert_eq!(sent["params"]["input"]["text"], "Ask @queu @ana");
+}
+
+#[test]
+fn one_key_opens_the_menu_of_commands() {
+    let (mut rt, rx) = composing();
+    types(&mut rt, "/");
+    until(&mut rt, "the commands", |rt| {
+        rt.find("reference-0").is_some()
+    });
+    let _ = rx;
+    types(&mut rt, "mod");
+    rt.frame(0.1);
+    press(&mut rt, rune::Key::Enter);
+    until(&mut rt, "the model picker", |rt| {
+        rt.find("model-menu").is_some() || rt.find("model-search").is_some()
+    });
+    assert_eq!(message(&rt), "");
+}
+
+#[test]
+fn the_menu_comes_back_with_the_keyboard() {
+    let (mut rt, rx) = composing();
+    types(&mut rt, "Is @que");
+    answer_files(&mut rt, &rx, &["src/queue.ts"]);
+    until(&mut rt, "the menu", |rt| rt.find("reference-0").is_some());
+    rt.update(|_, tx| tx.blur());
+    until(&mut rt, "it closed", |rt| rt.find("references").is_none());
+    rt.click("composer-t");
+    answer_files(&mut rt, &rx, &["src/queue.ts"]);
+    until(&mut rt, "it again", |rt| rt.find("reference-0").is_some());
+}
+
+#[test]
+fn what_comes_late_leaves_the_highlight_where_it_was_put() {
+    let (mut rt, rx) = composing();
+    types(&mut rt, "Is @que");
+    let calls: Vec<_> = rx.try_iter().collect();
+    let asked = |id: &str| {
+        calls
+            .iter()
+            .rev()
+            .find(|call| call["params"]["id"] == id)
+            .unwrap()
+    };
+    reply(
+        &mut rt,
+        asked("threads.list"),
+        json!({"threads":[{"threadId":"thread:2","title":"Queue one"},
+            {"threadId":"thread:3","title":"Queue two"}],"nextCursor":null,"total":2}),
+    );
+    until(&mut rt, "the threads", |rt| {
+        rt.find("reference-1").is_some()
+    });
+    press(&mut rt, rune::Key::Down);
+    reply(
+        &mut rt,
+        asked("projects.searchEntries"),
+        json!({"entries":[{"path":"src/queue.ts","kind":"file"}],"truncated":false}),
+    );
+    until(&mut rt, "the file", |rt| rt.find("reference-2").is_some());
+    press(&mut rt, rune::Key::Enter);
+    until(&mut rt, "the thread", |rt| message(rt).contains("thread:3"));
+}
+
+#[test]
+fn an_issue_or_a_pull_request_goes_in_by_its_number() {
+    let (mut rt, rx) = composing();
+    types(&mut rt, "Fix #");
+    let calls: Vec<_> = rx.try_iter().collect();
+    for call in calls {
+        match call["params"]["id"].as_str() {
+            Some("source-control.issues") => reply(
+                &mut rt,
+                &call,
+                json!({"issues":[{"displayKey":"#1601","title":"Newer","state":"open",
+                    "url":"https://github.com/donnes/monodrive/issues/1601"},
+                    {"displayKey":"#154","title":"Crash on launch","state":"open",
+                    "url":"https://github.com/donnes/monodrive/issues/154"}]}),
+            ),
+            Some("source-control.list") => reply(
+                &mut rt,
+                &call,
+                json!({"pullRequests":[{"number":160,"title":"Keep edits","state":"open",
+                    "url":"https://github.com/donnes/monodrive/pull/160"}]}),
+            ),
+            _ => {}
+        }
+    }
+    until(&mut rt, "both", |rt| rt.find("reference-1").is_some());
+    types(&mut rt, "160");
+    rt.frame(0.1);
+    press(&mut rt, rune::Key::Enter);
+    until(&mut rt, "the pull request", |rt| {
+        message(rt).contains("pull/160")
+    });
+    assert_eq!(rt.state.text_fields["composer-t"].text, "Fix #160 ");
+    assert_eq!(
+        message(&rt),
+        "Fix [#160 Keep edits](https://github.com/donnes/monodrive/pull/160) "
+    );
+}

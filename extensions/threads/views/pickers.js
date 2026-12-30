@@ -398,6 +398,11 @@ function toggle(name) {
   open = name;
 }
 
+function openModel() {
+  close();
+  open = "model";
+}
+
 function toggleSub(kind) {
   sub = sub === kind ? null : kind;
 }
@@ -1883,6 +1888,7 @@ module.exports = {
   effortOf,
   entryOf,
   fit,
+  openModel,
   fromKernelPreset,
   machineMenu,
   machineTitle,

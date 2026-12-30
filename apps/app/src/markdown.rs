@@ -1,4 +1,4 @@
-use crate::{icons, images, theme, view::Motion, window::Window};
+use crate::{icons, images, reference, theme, view::Motion, window::Window};
 use rune::{Color, Cursor, El, Image, TextStyle, col, el, row, text};
 use rune_kit::{
     InputEdit, InputTransform, Markdown, MarkdownStyle,
@@ -614,22 +614,33 @@ fn offer_of(url: &str, state: Option<WebImage>) -> String {
 }
 
 /// Puts a link that loads it in the place of each image from the web that isn't loaded, since
-/// only asking for it already tells its site.
-fn offer_web_images(known: std::collections::BTreeMap<String, WebImage>) -> InputTransform {
-    let key: Vec<_> = known
-        .iter()
-        .map(|(url, state)| (url.clone(), *state))
-        .collect();
+/// only asking for it already tells its site, and with `names` a link in the place of `$name`.
+fn link_up(
+    images: Option<std::collections::BTreeMap<String, WebImage>>,
+    names: bool,
+) -> InputTransform {
+    let key = (images.clone(), names);
     InputTransform::new(move |text| {
-        use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+        use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd, TextMergeWithOffset};
         let mut edits = Vec::new();
         let mut link = None;
         let mut offers = Vec::new();
+        let mut in_code = false;
         let events = Parser::new_ext(text, Options::ENABLE_TABLES).into_offset_iter();
-        for (event, range) in events {
+        for (event, range) in TextMergeWithOffset::new(events) {
             match event {
+                Event::Start(Tag::CodeBlock(_)) => in_code = true,
+                Event::End(TagEnd::CodeBlock) => in_code = false,
+                Event::Text(_) if names && !in_code && link.is_none() => {
+                    edits.extend(
+                        reference::named(text, range)
+                            .into_iter()
+                            .map(|(range, link)| InputEdit::new(range, link)),
+                    );
+                }
                 Event::Start(Tag::Link { .. }) => link = Some(range),
                 Event::Start(Tag::Image { dest_url, .. }) if is_web(&dest_url) => {
+                    let Some(known) = &images else { continue };
                     let state = known.get(dest_url.as_ref()).copied();
                     if state == Some(WebImage::Loaded) {
                         continue;
@@ -680,6 +691,7 @@ pub fn node(
         });
         let streaming = args.flag("streaming");
         let web_only = args.flag("webOnly");
+        let references = args.flag("references");
         let selectable = args
             .data("selectable")
             .and_then(|d| d.as_bool())
@@ -689,9 +701,10 @@ pub fn node(
         let on_media = args.press_later("onMedia");
         let on_load_image = args.press_later("onLoadImage");
         let elsewhere = args.flag("elsewhere");
+        let names = references && (src.contains('$') || src.trim_start().starts_with('/'));
         let web_images = (on_load_image.is_some() && src.contains("![") && src.contains("http"))
             .then(|| {
-                let known = sources
+                sources
                     .iter()
                     .filter(|(url, _)| is_web(url))
                     .map(|(url, source)| {
@@ -702,8 +715,7 @@ pub fn node(
                         };
                         (url.to_string(), state)
                     })
-                    .collect();
-                offer_web_images(known)
+                    .collect()
             });
         let on_preview_html = args.press_later("onPreviewHtml");
         let on_select = args.press_later("onSelect");
@@ -763,8 +775,8 @@ pub fn node(
         if !highlights.is_empty() {
             md = md.highlights(highlights);
         }
-        if let Some(offers) = web_images {
-            md = md.input_transform(offers);
+        if names || web_images.is_some() {
+            md = md.input_transform(link_up(web_images, names));
         }
         md = md.block_keys(block_starts.iter().enumerate().map(
             |(idx, &start)| match &active_block {
@@ -791,8 +803,11 @@ pub fn node(
                 }
             })
             .link_ring(move |url| is_pill(url).then_some((palette.border_base, 0.5)))
-            .link_help(|url| {
+            .link_help(move |url| {
                 let trimmed = url.trim();
+                if references && reference::is(trimmed) {
+                    return reference::help(trimmed);
+                }
                 if let Some(rest) = trimmed.strip_prefix("t3-context://") {
                     return (!rest.is_empty()).then(|| rest.to_owned());
                 }
@@ -801,6 +816,14 @@ pub fn node(
                 }
                 trimmed.strip_prefix(LOAD_IMAGE).map(str::to_owned)
             });
+
+        if references {
+            let dark = crate::file_icons::on_dark(palette.text_strong);
+            let color = palette.text_interactive;
+            md = md
+                .link_pill(move |url| reference::drawn(url, color, dark))
+                .link_pill_key((dark, [color.r, color.g, color.b, color.a].map(f32::to_bits)));
+        }
 
         let link_cwd = cwd.clone();
         md = md.on_link_tx::<Window>(move |window, url, tx| {
@@ -1198,6 +1221,7 @@ pub fn node(
             "id" | "text"
                 | "cwd"
                 | "webOnly"
+                | "references"
                 | "streaming"
                 | "selectable"
                 | "maxWidth"

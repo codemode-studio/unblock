@@ -50,11 +50,12 @@ const {
   videoStill,
 } = require("./view");
 const { approval, pending, question } = require("./request");
-const { controls, machineMenu, machineTitle } = require("./pickers");
+const { controls, machineMenu, machineTitle, openModel } = require("./pickers");
 const { formatResetTime } = require("./usage-limits");
 const checkpointsUi = require("./checkpoints");
 const { opensOver, sourceOf } = require("./gallery");
 const citations = require("./citations");
+const references = require("./references");
 const dock = require("./dock");
 const { island, spinner } = require("./island");
 const events = require("./events");
@@ -393,6 +394,7 @@ function stateOf(threadId) {
       comments: [],
       cited: null,
       citing: null,
+      referred: null,
       sendRequest: 0,
       mentions: [],
       mentionOpen: false,
@@ -1738,7 +1740,8 @@ function withApprovals(items, working) {
 
 /** What a person wrote, each passage they cited as a card with their comment under it. */
 function userParts(id, content, links, hit, onToggle) {
-  const draw = (key, text, found) => renderMarkdown(key, text, links, false, 432, found, onToggle);
+  const draw = (key, text, found) =>
+    renderMarkdown(key, text, links, false, 432, found, onToggle, undefined, true);
   const parts = citations.split(content);
   if (!parts.some(({ citation }) => citation))
     return content.trim() ? [draw(id, content, hit)] : [];
@@ -1783,6 +1786,34 @@ function citedCard(key, { threadId, messageId, prefix, text, suffix }, links) {
   );
 }
 
+/** Shows the thread or folder that `href` names, and says whether it named one. */
+function openReference(threadId, href) {
+  if (href.startsWith("unblock://")) {
+    const target = href.match(/^unblock:\/\/thread\/([^#]+)/)?.[1];
+    if (target) patch(threadId, { openThread: target });
+    return true;
+  }
+  if (!href.endsWith("/") || /^(?:[a-z][a-z\d+.-]*:|\/|~|\.\.)/i.test(href)) return false;
+  patch(threadId, { openPanel: { kind: "files", reveal: decoded(href.slice(0, -1)) } });
+  return true;
+}
+
+/** Shows what the reference `source` in a composer names, when that is in this window. */
+function openNamed(threadId, source) {
+  const href = references.hrefOf(source);
+  if (!href || openReference(threadId, href)) return;
+  const openPanel = fileTarget(decoded(href), "/");
+  if (openPanel) patch(threadId, { openPanel });
+}
+
+function decoded(path) {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
+
 function renderMarkdown(
   id,
   content,
@@ -1792,6 +1823,7 @@ function renderMarkdown(
   hit = null,
   onToggle = null,
   onSelect = undefined,
+  asReferences = false,
 ) {
   const activeHit = hit ?? (links?.hit?.item.id === id ? links.hit : null);
   const previews = extractMarkdownPreviews(content);
@@ -1810,6 +1842,7 @@ function renderMarkdown(
       ? ({ src }) => links.detail.shownFiles.load(src)
       : undefined,
     streaming: !!streaming,
+    references: asReferences,
     selectable: true,
     onSelect,
     maxWidth,
@@ -1824,19 +1857,14 @@ function renderMarkdown(
       ? ({ href }) => {
           if (!href) return;
           const trimmed = href.trim();
-          if (trimmed.startsWith("unblock://thread/")) {
-            const target = trimmed.slice("unblock://thread/".length).split("#")[0];
-            if (target) patch(links.threadId, { openThread: target });
-            return;
-          }
-          if (!links.cwd) return;
+          if (openReference(links.threadId, trimmed) || !links.cwd) return;
           let candidate = trimmed;
           if (trimmed.startsWith("t3-context://")) {
             const rest = trimmed.slice("t3-context://".length);
             const slash = rest.indexOf("/");
             candidate = slash >= 0 ? rest.slice(slash + 1) : rest;
           }
-          const openPanel = fileTarget(candidate, links.cwd);
+          const openPanel = fileTarget(decoded(candidate), links.cwd);
           if (openPanel) patch(links.threadId, { openPanel });
           const path = !openPanel && elsewhere(links) && pathOf(candidate, links.cwd);
           if (path) links.previewFile?.(entryAt(path), null);
@@ -4027,6 +4055,7 @@ function draft(view, input, providers, actions) {
         submit,
         toolbar: below,
         listed: projects.includes(project),
+        project,
       },
       null,
       true,
@@ -4743,6 +4772,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
   };
 
   const submit = ({ text: typed, primary }) => {
+    references.leave();
     const asked = actions?.sideChat && !draftControls ? sideQuestion(typed) : null;
     if (asked === "") return actions.sideChat({});
     const message = asked ?? typed;
@@ -4772,6 +4802,18 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       actions.send(outgoing, primary, mentions, reply && { target: reply, text: message });
     else send(thread, outgoing, picked.selection());
   };
+
+  const refer =
+    typeof actions?.refer === "function"
+      ? actions.refer(draftControls?.project, picked.selection().modelSelection)
+      : actions?.refer;
+  const pointing =
+    refer &&
+    references.menu(threadId, actions.draftId ? "composer-new" : field, (source, command) => {
+      state.referred = { request: (state.referred?.request ?? 0) + 1, source };
+      state.replyFocus++;
+      if (command === "model") openModel();
+    });
 
   const mentionButton = bot
     ? tooltip({ text: "Mention bot, routine, or thread" }, [
@@ -4903,7 +4945,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
         ...(state.replyFocus ? { focusRequest: state.replyFocus } : {}),
         onCitation: ({ at, link, anchor }) => {
           const citation = citations.of(link);
-          if (!citation) return;
+          if (!citation) return actions?.draftId ? undefined : openNamed(threadId, link);
           state.passage = null;
           state.citing = { ...citation, comment: citation.comment ?? "", at, anchor };
         },
@@ -4913,6 +4955,15 @@ function composer(thread, request, providers, actions, draftControls, failure, i
               citationRequest: state.cited.request,
               citationAt: state.cited.at,
             }
+          : {}),
+        ...(refer
+          ? {
+              onTrigger: (word) => references.follow(refer, word),
+              onChoose: pointing?.onChoose,
+            }
+          : {}),
+        ...(state.referred
+          ? { reference: state.referred.source, referenceRequest: state.referred.request }
           : {}),
         ...(state.sendRequest ? { submitRequest: state.sendRequest } : {}),
         ...(bot
@@ -4945,11 +4996,13 @@ function composer(thread, request, providers, actions, draftControls, failure, i
             }
           : {
               onChange: recovery?.onChange,
-              onEscape: state.replyTo
-                ? () => {
-                    state.replyTo = null;
-                  }
-                : undefined,
+              onEscape:
+                pointing?.dismiss ??
+                (state.replyTo
+                  ? () => {
+                      state.replyTo = null;
+                    }
+                  : undefined),
               ...(state.draft !== undefined
                 ? {
                     initial: state.draft,
@@ -4999,6 +5052,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       picked.overlay,
       picked.floating,
       mentionPopover,
+      pointing?.node ?? null,
     ],
     draftControls?.toolbar ?? fallbackStrip(actions?.fallbackNotice),
     aboveComposer(threadId, actions, failure, {

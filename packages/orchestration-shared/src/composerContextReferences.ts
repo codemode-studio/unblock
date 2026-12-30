@@ -21,6 +21,7 @@ import { unified } from "unified";
 
 import { expandAssistantCitationsForProvider } from "./assistantCitations.ts";
 import { graphemeCutIndex, trimCutPrefix } from "./String.ts";
+import { withThreadReferences } from "./threadReferences.ts";
 import { replaceThreadLinks, threadLinkCandidates, threadLinkLabelText } from "./threadLinks.ts";
 
 const CONTEXT_PROTOCOL = "un-context:";
@@ -555,7 +556,10 @@ export function projectComposerContextForProvider(input: {
   text: string;
   records: ReadonlyArray<ComposerContextRecord>;
 }): string {
-  return withInstructions(projectComposerReferencesForProvider(input), input.records);
+  return withInstructions(
+    withThreadReferences(projectComposerReferencesForProvider(input)),
+    input.records,
+  );
 }
 
 export function withInstructions(

@@ -252,6 +252,11 @@ export default Extension.make({
             usageLimits: usage.usageLimits,
             usageChanges: usage.usageChanges,
             auth,
+            offered: (folder) =>
+              Effect.promise(() => import("./skills.ts")).pipe(
+                Effect.flatMap((loaded) => loaded.offeredBy(settings, folder)),
+                Effect.provideContext(context),
+              ),
           },
         }).pipe(Scope.provide(scope));
         return descriptor;

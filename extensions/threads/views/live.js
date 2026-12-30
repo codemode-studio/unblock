@@ -22,6 +22,7 @@ const subagentsView = require("./subagents");
 const events = require("./events");
 const galleryView = require("./gallery");
 const edits = new Map();
+const references = require("./references");
 const attachments = require("./attachments");
 const { orderProviders, visibleProviders } = require("./pickers");
 const { resolveNewThreadModelSelection } = require("./usage-limits");
@@ -164,6 +165,19 @@ function call(method, id, input, after, target = placed.get(input?.threadId)) {
 function callFor(threadId) {
   const target = placed.get(threadId);
   return target ? (method, id, input, after) => call(method, id, input, after, target) : call;
+}
+
+/** Where `threadId` runs, for what its composer can point at. */
+function placeOf(threadId, folder, modelSelection, commands) {
+  const ask = callFor(threadId);
+  return {
+    threadId,
+    machine: placed.get(threadId),
+    folder,
+    instanceId: modelSelection?.instanceId,
+    commands: [...commands, "model"],
+    ask: (id, input) => ask("command.invoke", id, input),
+  };
 }
 
 /** The agents where `threadId` runs. */
@@ -2035,7 +2049,7 @@ function receive(answer) {
         : { sources };
     return settleDiff(comparison);
   }
-  if (attachments.receive(frame)) return;
+  if (attachments.receive(frame) || references.receive(frame)) return;
   if (!frame.chunk && edits.size) {
     for (const [threadId, edit] of edits) {
       if (frame.id !== edit.key) continue;
@@ -2527,6 +2541,8 @@ function draftComposer(view, input) {
         recoveries.delete(draftId);
     },
     draftId,
+    refer: (selected, selection) =>
+      placeOf("new", selected?.noProject ? undefined : selected?.workspaceRoot, selection, []),
     ...files,
     busy: files.busy || !projectReady,
     choicesLocked: locked || !base.project,
@@ -2844,6 +2860,14 @@ function content(view, input, drawing) {
           }
         : null,
     unavailable,
+    refer: bot
+      ? undefined
+      : placeOf(threadId, cwd, modelSelection, [
+          ...(agents.find(({ id }) => id === modelSelection?.instanceId)?.compactsContext
+            ? ["compact"]
+            : []),
+          ...(input.sideChatOf ? [] : ["btw"]),
+        ]),
     recovery: recoveryFor(threadId),
     draftId: draft ? draftId : undefined,
     ...attachments.controls(

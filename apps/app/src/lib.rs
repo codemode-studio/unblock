@@ -1,7 +1,9 @@
 mod browser_surface;
 mod canvas;
 mod citation;
+mod reference;
 mod extension_views;
+mod file_icons;
 mod files;
 #[cfg(target_os = "linux")]
 mod film;

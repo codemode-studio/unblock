@@ -10,6 +10,7 @@ import { verification } from "./verification.ts";
 import { checkAutomations, checkGitHubTriggers } from "./verify-automations.mjs";
 import { checkBrowser, forgetBrowsers, withFirefox } from "./verify-browser.mjs";
 import { checkCitations } from "./verify-citations.mjs";
+import { checkReferences } from "./verify-references.mjs";
 import { checkPairing } from "./verify-pairing.mjs";
 import { checkSideChats } from "./verify-side-chats.mjs";
 import { checkSubagents } from "./verify-subagents.mjs";
@@ -25,6 +26,7 @@ const JOURNEYS = [
   "machines",
   "pairing",
   "citations",
+  "references",
   "side-chats",
   "subagents",
   "automations",
@@ -1295,6 +1297,7 @@ const check = async (socket) => {
       machines,
       pairing,
       citations: () => checkCitations({ ...page, repo, gone, type }),
+      references: () => checkReferences({ ...page, repo, env, gone }),
       "side-chats": () => checkSideChats({ ...page, repo, gone, type }),
       subagents: () => checkSubagents({ ...page, repo, gone }),
       automations: () => checkAutomations({ ...page, repo, project }),
