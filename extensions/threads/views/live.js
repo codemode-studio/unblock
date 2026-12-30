@@ -1696,6 +1696,7 @@ function panel(view, input) {
           ...input,
           linked: shownFiles.linked(threadId),
           modelAt: (model) => shownFiles.bringModel(threadId, model),
+          renewModel: (path) => shownFiles.renew(threadId, path),
         },
         open,
       ),

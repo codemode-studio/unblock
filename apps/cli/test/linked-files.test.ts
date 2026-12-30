@@ -241,6 +241,9 @@ printf 'exported ' > "$to"
         await studio.run(why(invokeAs(limited, "threads.file", model("outside.gltf")))),
       ).toContain("needs ../outside.bin, which isn't there");
       expect(await here.run(why(far("secret.gltf")))).toContain("needs ../.env");
+      expect(
+        await studio.run(why(invokeAs(limited, "threads.file", model("crate.blend")))),
+      ).toContain("needs a link with full access");
     } finally {
       vi.unstubAllEnvs();
       NodeFS.rmSync(tools, { recursive: true, force: true });

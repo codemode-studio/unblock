@@ -842,7 +842,7 @@ fn wheel(window: &mut Window, page: &RefCell<Page>, event: WheelEvent, tx: &mut 
     let page = page.borrow();
     let Some(tab) = page.tab else { return false };
     if page.is_model() {
-        let zooms = page.wheel_zooms || event.mods.cmd;
+        let zooms = page.wheel_zooms || event.mods.cmd || event.mods.ctrl;
         return zooms && zoom_model(window, &page, (-event.dy * ZOOMS_BY).exp(), tx);
     }
     let [up, down, left, right] = page.scrolls;

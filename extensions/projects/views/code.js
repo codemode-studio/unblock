@@ -281,6 +281,9 @@ function pageOf(input, doc, file) {
   };
 }
 
+const modelPath = (input, file) =>
+  within(input.cwd ?? input.project?.workspaceRoot, file.relativePath ?? input.tab.path);
+
 function content(input, doc, file, line, find) {
   if (!file) return label("File unavailable", "body", { pad: 16 });
   const named = file.relativePath ?? input.tab.path ?? "";
@@ -293,9 +296,7 @@ function content(input, doc, file, line, find) {
   const chromeH = 44 + (find ? 44 : 0) + (isCut(doc, file) ? 24 : 0);
   const panelH = Math.max(120, Math.round((input.height ?? 520) - chromeH));
   if (isModel) {
-    const { file: model, node: waiting } = input.modelAt({
-      path: within(input.cwd ?? input.project?.workspaceRoot, named),
-    });
+    const { file: model, node: waiting } = input.modelAt({ path: modelPath(input, file) });
     if (!model) return waiting;
     return box({ key: "binary-preview", w: "full", grow: 1, minH: 0, clip: true }, [
       ui.htmlPage({
@@ -437,6 +438,7 @@ module.exports = (input) => {
                   onPress: () => {
                     doc.revision = (doc.revision ?? 0) + 1;
                     if (doc.html) file?.reload?.();
+                    if (isModel) input.renewModel(modelPath(input, file ?? {}));
                   },
                 })
               : null,

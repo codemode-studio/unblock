@@ -211,6 +211,11 @@ export const register = Effect.fnUntraced(function* (
   /** The model `file` as one file, which it can be already. */
   const wholeModel = (file: Models.Found, reached: "any" | ReadonlyArray<string>) =>
     Effect.gen(function* () {
+      if (reached !== "any" && Models.isBlend(file.path)) {
+        return yield* refuse(
+          "Blender opens whatever files a scene names, so it needs a link with full access.",
+        );
+      }
       const whole = yield* forModel(() =>
         Models.wholeOf(file, (part) => found(part, reached, Models.isPart), MODEL_MOST),
       );

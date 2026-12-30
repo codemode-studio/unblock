@@ -1754,6 +1754,13 @@ fn code_html_and_3d_previews_fill_panel_and_resolve_inside_worktree() {
         stl_surface[2], panel_rect[2],
         "3D file preview must fill the full panel width without a card wrapper"
     );
+
+    rt.click("code-reload");
+    assert_eq!(
+        next_call(&rx, "threads.file")["params"],
+        read_model["params"],
+        "Reload preview must ask for the 3D file again"
+    );
     let _ = std::fs::remove_dir_all(&base);
 }
 

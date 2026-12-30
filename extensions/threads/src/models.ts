@@ -217,6 +217,8 @@ const exported = async (from: string, to: string, signal: AbortSignal) => {
   if (!done || !(await isFile(to))) throw new Unshowable(`Blender couldn't export ${name}.`);
 };
 
+export const isBlend = (path: string) => /\.blend$/i.test(path);
+
 const blend = (file: Found): Whole => ({
   key: ["blend", file.path, file.sizeBytes, file.modifiedAt],
   modifiedAt: file.modifiedAt,

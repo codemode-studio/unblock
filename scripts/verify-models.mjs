@@ -123,7 +123,8 @@ export async function checkModels(tools) {
     await call("clock", { mode: "virtual", advance: 1 / 30 });
     await call("snap", { path });
     await call("clock", { mode: "wall" });
-    const [x, y, width, height] = rect.map(Math.round);
+    const { scale } = (await call("tree")).tree;
+    const [x, y, width, height] = rect.map((side) => Math.round(side * scale));
     const crop = `-vf crop=${width - 60}:${height - 60}:${x + 30}:${y + 30}`;
     return execFileSync(
       "ffmpeg",
