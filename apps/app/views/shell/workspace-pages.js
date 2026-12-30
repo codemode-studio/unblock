@@ -3253,6 +3253,7 @@ function renderBots(chrome) {
             thread: selected.threadId
               ? { threadId: selected.threadId, modelSelection: selected.modelSelection }
               : null,
+            room: chrome.room,
             mentionTargets: mentionTargets(selected),
             activities: bots.activityByBot.get(selected.id) ?? [],
             hiddenModels: ctx.preferences["threads.hiddenModels"],

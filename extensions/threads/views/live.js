@@ -1061,8 +1061,8 @@ function whenKept(submission, go) {
 }
 
 function sendNow(submission, queued) {
-  const { threadId, bot, text, attachments: files } = submission;
-  const mentions = bot ? references.mentionsIn(text) : [];
+  const { threadId, bot, text, reply, attachments: files } = submission;
+  const mentions = bot ? references.mentionsIn(reply?.text ?? text) : [];
   submission.clientId = crypto.randomUUID();
   submission.input = {
     ...(bot ? { bot } : { threadId }),
@@ -3045,6 +3045,7 @@ function content(view, input, drawing) {
     refer: bot
       ? {
           ...placeOf(threadId, undefined, modelSelection, null),
+          isBot: true,
           known: edit ? undefined : input.mentionTargets,
         }
       : edit

@@ -91,6 +91,9 @@ export async function checkBots(tools) {
   await wait({ key: "interrupt" });
   await capture("bot-working");
   passed("A bot gets the file and the mention its person sent, and can be stopped");
+  const forwarded = await nextTurn();
+  assert.notEqual(forwarded.threadId, first.threadId);
+  await finish(forwarded, "forwarded", "Noted.");
 
   await tap(field);
   await type("And the nightly?");
@@ -99,7 +102,9 @@ export async function checkBots(tools) {
   await wait({ text: "The nightly passed." });
   await capture("bot-answered");
   await tap("send");
-  await finish(await nextTurn(), "second", "It passed too.");
+  const second = await nextTurn(first.threadId);
+  assert.match(second.text, /And the nightly\?/);
+  await finish(second, "second", "It passed too.");
 
   await tap("bot-inspector-model");
   await capture("bot-model");

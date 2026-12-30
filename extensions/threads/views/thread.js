@@ -1926,8 +1926,8 @@ function openReference(threadId, href, place, previewFile) {
   if (href.startsWith("unblock://")) {
     const skill = href.match(/^unblock:\/\/skill\/(.+)/)?.[1];
     const file = skill && references.skillFile(place, skill);
-    if (file && place.machine && !file.startsWith(place.folder + "/"))
-      previewFile?.(entryAt(file), null);
+    const isOutside = place.machine && !file?.startsWith(place.folder + "/");
+    if (file && (place.isBot || isOutside)) previewFile?.(entryAt(file), null);
     else if (file) patch(threadId, { openPanel: skillTab(file, place.folder) });
     const target = href.match(/^unblock:\/\/thread\/([^#]+)/)?.[1];
     if (target) patch(threadId, { openThread: target });

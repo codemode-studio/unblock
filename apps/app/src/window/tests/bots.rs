@@ -150,6 +150,42 @@ fn a_file_goes_to_a_bot_and_comes_back_when_the_message_is_refused() {
 }
 
 #[test]
+fn a_reply_reaches_only_the_bots_its_own_text_names() {
+    let mut projection = thread("completed");
+    projection["visibleTurnItems"].as_array_mut().unwrap().push(
+        json!({"item": {"id": "a1", "messageId": "a1", "type": "assistant_message", "runId": "r1",
+            "text": "Ask [Courier](unblock://bot/bot-courier) for the notes"}}),
+    );
+    let (mut rt, rx, _) = open(projection);
+    let mut answer = |text: &str| {
+        rt.click("reply-msg-a1");
+        rt.frame(0.2);
+        write(&mut rt, text);
+        rt.click("send");
+        rt.frame(0.1);
+        let send = next_call(&rx, "bots.send");
+        reply(
+            &mut rt,
+            &send,
+            json!({"threadId": "t-radar", "runId": "r1", "delivery": "steered"}),
+        );
+        rt.frame(0.3);
+        send["params"]["input"].clone()
+    };
+
+    let quoting = answer("No need, I have them");
+    let text = quoting["text"].as_str().unwrap();
+    assert!(text.contains("unblock://bot/bot-courier"), "{text}");
+    assert_eq!(quoting["mentions"], Value::Null);
+
+    let naming = answer("Ask [Scout](unblock://bot/bot-scout) too");
+    assert_eq!(
+        naming["mentions"],
+        json!([{"kind": "bot", "id": "bot-scout", "name": "Scout"}])
+    );
+}
+
+#[test]
 fn a_waiting_message_to_a_bot_is_edited_without_what_the_bot_was_told_with_it() {
     let told = "<bot-instructions>\nWatch CI.\n</bot-instructions>\n\n";
     let mut projection = thread("running");
@@ -173,6 +209,82 @@ fn a_waiting_message_to_a_bot_is_edited_without_what_the_bot_was_told_with_it() 
         json!({"threadId": "t-radar", "runId": "r2", "text": format!("{told}Then the docs and tests")}),
         "files that were not touched are left out, which keeps them"
     );
+}
+
+#[test]
+fn a_mention_taken_out_of_a_waiting_message_is_not_told_to_the_bot() {
+    let mention = |id: &str, title: &str| json!({"kind": "thread", "threadId": id, "title": title});
+    let context = |id: &str, title: &str| {
+        format!(
+            "<referenced-thread id=\"{id}\" title=\"{title}\" project=\"p\">\nuser: {title} notes\n</referenced-thread>\n\n"
+        )
+    };
+    let told = "<bot-instructions>\nWatch CI.\n</bot-instructions>\n\n";
+    let (named, unnamed) = (mention("t-docs", "Docs"), mention("t-ci", "CI"));
+    let sent = format!(
+        "{told}<bot-mentions>{}</bot-mentions>\n\n<referenced-routine id=\"daily\" name=\"Daily\" />\n\n{}{}[Docs](unblock://thread/t-docs) and [Daily](unblock://routine/daily)",
+        json!([named, unnamed, {"kind": "routine", "automationId": "daily", "name": "Daily"}]),
+        context("t-docs", "Docs"),
+        context("t-ci", "CI"),
+    );
+    let mut projection = thread("running");
+    projection["runs"].as_array_mut().unwrap().push(
+        json!({"id": "r2", "ordinal": 2, "status": "queued", "queuePosition": 1, "userMessageId": "m2"}),
+    );
+    let messages = projection["messages"].as_array_mut().unwrap();
+    messages.push(json!({"id": "m2", "role": "user", "text": sent}));
+    let (mut rt, rx, _) = open(projection);
+    queue::unfold(&mut rt);
+    rt.click("queue-edit-r2");
+    rt.frame(0.2);
+    projects::press_primary(&mut rt, rune::Key::Text("a".into()));
+    rt.paste("Never mind");
+    press(&mut rt, rune::Key::Enter);
+    let saved = next_call(&rx, "threads.editQueued")["params"]["input"]["text"].clone();
+    let (head, rest) = saved
+        .as_str()
+        .unwrap()
+        .split_once("</bot-mentions>")
+        .unwrap();
+    let mentions = head.strip_prefix(&format!("{told}<bot-mentions>")).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(mentions).unwrap(),
+        json!([unnamed]),
+        "what the text never named stays"
+    );
+    assert_eq!(rest, format!("\n\n{}Never mind", context("t-ci", "CI")));
+}
+
+#[test]
+fn a_skill_named_to_a_bot_opens_over_its_page() {
+    let mut projection = thread("completed");
+    projection["visibleTurnItems"][0]["item"]["text"] = json!("$release it");
+    let (mut rt, rx) = live_header();
+    list_bots(&mut rt, BOTS_STREAM, json!([radar(Some("t-radar"))]));
+    rt.click("bot-radar");
+    rt.frame(0.2);
+    let stream = follow(&rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind": "snapshot", "projection": projection}),
+    );
+    rt.frame(0.3);
+    reply(
+        &mut rt,
+        &next_call(&rx, "threads.skills"),
+        json!({"commands": [], "skills": [
+            {"name": "release", "path": "/home/donnes/.claude/skills/release/SKILL.md"}]}),
+    );
+    rt.frame(0.3);
+    click_words(&mut rt, "\u{2068}release\u{2069} it");
+    rt.frame(0.5);
+    let read = next_call(&rx, "projects.readFile");
+    assert_eq!(
+        read["params"]["input"]["cwd"],
+        "/home/donnes/.claude/skills/release"
+    );
+    assert!(rt.find("file-preview").is_some());
 }
 
 #[test]

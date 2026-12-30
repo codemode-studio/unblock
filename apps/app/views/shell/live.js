@@ -1742,6 +1742,7 @@ module.exports = {
         headerEnd,
         panelShown: panel.visible,
         pageWidth: chrome.width - panel.sidebarSize - 8,
+        room: conversation.room,
       },
       select,
       known,
