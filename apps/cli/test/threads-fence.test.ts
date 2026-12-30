@@ -1846,4 +1846,85 @@ describe("work from a link", () => {
       });
     },
   );
+
+  it(
+    "gives a secret an agent asked for to that agent alone, in a file, and keeps it out of what the agent says",
+    SLOW,
+    async () => {
+      const secret = "sk_test_51Nx8QeR2pT0yVh3uAbC";
+      interface Asked {
+        readonly status: string;
+        readonly requestId: string;
+        readonly file?: string;
+      }
+      const result = await run(
+        Effect.gen(function* () {
+          const { threadId } = yield* invoke<{ threadId: string }>("threads.create", {
+            folder: folder(),
+            modelSelection: scripted,
+            accessMode: "full-access",
+          });
+          yield* invoke("threads.send", { threadId, text: "Check billing" });
+          const turn = yield* nextTurn(threadId);
+          const { url: mcp = "", authorization = "" } = turn.mcp ?? {};
+          const agent = yield* Effect.promise(() => connect(mcp, authorization));
+          const ask = (name: string) =>
+            Effect.promise(async () => {
+              const input = { name, reason: "To place a test order" };
+              const { text } = await agent.call("threads_requestSecret", input);
+              return JSON.parse(text) as Asked;
+            });
+          const waiting = Effect.gen(function* () {
+            const items = yield* invoke<{
+              projection: {
+                turnItems: ReadonlyArray<{ id: string; label?: string; type: string }>;
+              };
+            }>("threads.get", { threadId });
+            return items.projection.turnItems.filter(({ type }) => type === "secret_request");
+          });
+          const asked = yield* Effect.forkScoped(ask("STRIPE_SECRET_KEY"));
+          yield* threadState(threadId, {
+            snapshot: () => false,
+            event: ({ type, payload }) =>
+              type === "turn-item.updated" &&
+              (payload as { type?: string }).type === "secret_request",
+          });
+          const [request] = yield* waiting;
+          const { threads } = yield* invoke<{ threads: ReadonlyArray<{ threadId: string }> }>(
+            "threads.list",
+            { waitingForPerson: true },
+          );
+          yield* Effect.promise(() =>
+            agent.call("threads_answerSecret", { threadId, requestId: request?.id, value: "x" }),
+          );
+          yield* invoke("threads.answerSecret", {
+            threadId,
+            requestId: request?.id,
+            value: secret,
+          });
+          const saved = yield* Fiber.join(asked);
+          yield* invoke("scripted.text", {
+            turn: turn.turn,
+            itemId: "said",
+            text: `I used ${secret} for it.`,
+            completed: true,
+          });
+          yield* complete(turn.turn);
+          yield* invoke("threads.wait", { threadId, timeoutSeconds: 60 });
+          const read = JSON.stringify(
+            yield* invoke("threads.read", { threadId, view: "activity" }),
+          );
+          return { waits: threads.some((each) => each.threadId === threadId), saved, read };
+        }),
+      );
+      expect(result.waits).toBe(true);
+      expect(result.saved.status).toBe("saved");
+      const file = result.saved.file ?? "";
+      expect(NodePath.basename(file)).toBe("STRIPE_SECRET_KEY");
+      expect(NodeFS.readFileSync(file, "utf8")).toBe(secret);
+      expect(NodeFS.statSync(file).mode & 0o777).toBe(0o600);
+      expect(result.read).toContain("I used [secret] for it.");
+      expect(result.read).not.toContain(secret);
+    },
+  );
 });

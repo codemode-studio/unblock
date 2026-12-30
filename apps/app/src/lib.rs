@@ -14,6 +14,7 @@ mod kernel;
 mod keymap;
 mod markdown;
 pub mod notifications;
+mod pasted_key;
 mod pdf;
 mod persistent;
 mod player;

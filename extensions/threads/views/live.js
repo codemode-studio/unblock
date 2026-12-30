@@ -25,6 +25,7 @@ const edits = new Map();
 const references = require("./references");
 const attachments = require("./attachments");
 const pageNotes = require("./page-notes");
+const secrets = require("./secrets");
 const { orderProviders, visibleProviders } = require("./pickers");
 const { resolveNewThreadModelSelection } = require("./usage-limits");
 let serial = 1;
@@ -213,6 +214,45 @@ function command(id, input, text, rollback) {
     model: input.modelSelection,
     rollback,
   });
+}
+
+/** The keys being put in a file, each with the composer it was pasted in. */
+const keeping = new Map();
+/** The answers to agents that asked for a secret, by their call. */
+const answering = new Map();
+/** Requests this window answered, until the thread says so itself. */
+const answered = new Set();
+
+/** Puts a pasted key in a file where `threadId` runs, for its message to name. */
+const keepSecret = (threadId) => (secret) => {
+  const key = callFor(threadId)("command.invoke", "threads.keepSecret", {
+    name: secret.name,
+    value: secret.value,
+  });
+  keeping.set(key, { threadId, secret });
+};
+
+function secretCard(threadId, unavailable) {
+  const item = unavailable ? null : secrets.pending([...items.values()], activeRun());
+  if (!item || answered.has(item.id) || [...answering.values()].includes(item.id)) return null;
+  return secrets.card(item, (value) => {
+    const input = { threadId, requestId: item.id, ...(value === undefined ? {} : { value }) };
+    answering.set(callFor(threadId)("command.invoke", "threads.answerSecret", input), item.id);
+  });
+}
+
+function receiveSecret(frame) {
+  const pasted = keeping.get(frame.id);
+  const asked = answering.get(frame.id);
+  if (!pasted && !asked) return false;
+  const threadId = pasted?.threadId ?? active;
+  keeping.delete(frame.id);
+  answering.delete(frame.id);
+  if (frame.error)
+    commandErrors.set(threadId, { reason: rpc.reason(frame.error, "The key wasn’t saved.") });
+  else if (pasted) timeline.keepSecret(threadId, pasted.secret, frame.result.file);
+  else answered.add(asked);
+  return true;
 }
 
 function sameModel(a, b) {
@@ -2081,7 +2121,7 @@ function receive(answer) {
         : { sources };
     return settleDiff(comparison);
   }
-  if (attachments.receive(frame) || references.receive(frame)) return;
+  if (attachments.receive(frame) || references.receive(frame) || receiveSecret(frame)) return;
   if (!frame.chunk && edits.size) {
     for (const [threadId, edit] of edits) {
       if (frame.id !== edit.key) continue;
@@ -2339,6 +2379,8 @@ function offline() {
   pullRequestSession.offline();
   backgroundWork.offline();
   attachments.offline();
+  keeping.clear();
+  answering.clear();
   for (const [id, edit] of edits) {
     if (edit.key) finishEdit(id, edit, unknownOutcome, true);
   }
@@ -2578,6 +2620,7 @@ function draftComposer(view, input) {
     refer: (selected, selection) =>
       placeOf("new", selected?.noProject ? undefined : selected?.workspaceRoot, selection, []),
     ...files,
+    keepSecret: connected ? keepSecret("new") : undefined,
     busy: files.busy || !projectReady,
     choicesLocked: locked || !base.project,
     previewFile,
@@ -2913,6 +2956,8 @@ function content(view, input, drawing) {
       !!pending || !!awaitingRun || unavailable,
       unavailable,
     ),
+    keepSecret: unavailable ? undefined : keepSecret(threadId),
+    secretRequest: bot ? null : secretCard(threadId, unavailable),
     previewFile,
     openHere: input.browser
       ? ({ href }) => timeline.patch(threadId, { openPanel: { kind: "browser", url: href } })

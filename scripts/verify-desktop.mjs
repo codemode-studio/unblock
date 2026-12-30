@@ -13,6 +13,7 @@ import { checkCitations } from "./verify-citations.mjs";
 import { checkReferences } from "./verify-references.mjs";
 import { checkPageComments } from "./verify-page-comments.mjs";
 import { checkPairing } from "./verify-pairing.mjs";
+import { checkSecrets } from "./verify-secrets.mjs";
 import { checkSideChats } from "./verify-side-chats.mjs";
 import { checkSubagents } from "./verify-subagents.mjs";
 import { checkTerminal, shellSays } from "./verify-terminal.mjs";
@@ -29,6 +30,7 @@ const JOURNEYS = [
   "pairing",
   "citations",
   "references",
+  "secrets",
   "side-chats",
   "subagents",
   "automations",
@@ -1302,6 +1304,7 @@ const check = async (socket) => {
       pairing,
       citations: () => checkCitations({ ...page, repo, gone, type }),
       references: () => checkReferences({ ...page, repo, env, gone }),
+      secrets: () => checkSecrets({ ...page, repo, gone, type }),
       "side-chats": () => checkSideChats({ ...page, repo, gone, type }),
       subagents: () => checkSubagents({ ...page, repo, gone }),
       automations: () => checkAutomations({ ...page, repo, project }),

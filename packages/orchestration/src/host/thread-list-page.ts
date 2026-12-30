@@ -78,10 +78,17 @@ export const listThreadPage = Effect.fn("listThreadPage")(function* (input: {
         }`;
   const waiting =
     input.waitingForPerson === true
-      ? sql` AND EXISTS (
+      ? sql` AND (EXISTS (
           SELECT 1 FROM orchestration_v2_projection_runtime_requests request
           WHERE request.thread_id = t.thread_id AND request.status = 'pending'
-        )`
+        ) OR EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs run
+          JOIN orchestration_v2_projection_turn_items secret
+            ON secret.thread_id = run.thread_id AND secret.run_id = run.run_id
+          WHERE run.thread_id = t.thread_id
+            AND run.status IN ('preparing', 'starting', 'running', 'waiting')
+            AND secret.type = 'secret_request' AND secret.status = 'waiting'
+        ))`
       : sql``;
   const forks =
     input.forksOf === undefined

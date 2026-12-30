@@ -12,6 +12,7 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { keptSecretsToPlainText } from "./keptSecrets.ts";
 import { pageNotesToPlainText } from "./pageNotes.ts";
 
 const CITATION_PROTOCOL = "un-citation:";
@@ -137,7 +138,7 @@ export function collectAssistantCitations(text: string) {
 }
 
 export function assistantCitationsToPlainText(prompt: string): string {
-  return pageNotesToPlainText(prompt).replace(CITATION_LINK, (source: string, href: string) => {
+  return keptSecretsToPlainText(pageNotesToPlainText(prompt)).replace(CITATION_LINK, (source: string, href: string) => {
     const citation = parseAssistantCitationHref(href);
     if (!citation) return source;
     return citation.comment === undefined

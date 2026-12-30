@@ -71,6 +71,7 @@ export const MYNAUI_ICONS = {
   info: "info-circle",
   issue: "target",
   "issue-closed": "check-circle",
+  key: "key",
   keyboard: "keyboard",
   left: "chevron-left",
   link: "link",

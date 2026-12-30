@@ -79,9 +79,14 @@ pub fn insert(edit: &mut TextEdit, text: &str) {
     }
 }
 
-/// Puts `link` where the caret is, apart from what is around it, or in place of the pill `at`.
+/// Puts `link` where the caret is, apart from what is around it, or in place of the pill `at`. Plain
+/// text in place of a pill stays plain.
 pub fn cite(edit: &mut TextEdit, link: &str, at: Option<usize>) {
     if let Some((range, _)) = at.and_then(|at| edit.pills().nth(at)) {
+        if !holds_pill(link) {
+            edit.set_selection(range.start, range.end);
+            return edit.insert(link);
+        }
         edit.replace_with_pill(range, link, &label(link));
     } else {
         let caret = edit.focus;
@@ -182,16 +187,16 @@ fn is_citation(link: &str) -> bool {
     link.starts_with(QUOTE) || link.starts_with(PAGE_NOTE)
 }
 
-/// The page notes in `edit`, each by its place among the pills.
-pub fn page_notes(edit: &TextEdit) -> Vec<(usize, String)> {
+/// The page notes and secrets in `edit`, each by its place among the pills.
+pub fn notes(edit: &TextEdit) -> Vec<(usize, String)> {
     edit.pills()
         .enumerate()
-        .filter(|(_, (_, link))| link.starts_with(PAGE_NOTE))
+        .filter(|(_, (_, link))| link.starts_with(PAGE_NOTE) || reference::is_secret(link))
         .map(|(at, (_, link))| (at, link.to_owned()))
         .collect()
 }
 
-/// A mark that differs between different lists of page notes.
+/// A mark that differs between different lists of notes.
 pub fn marked(notes: &[(usize, String)]) -> u64 {
     use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
     BuildHasherDefault::<DefaultHasher>::default().hash_one(notes)

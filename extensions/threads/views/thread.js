@@ -56,6 +56,7 @@ const checkpointsUi = require("./checkpoints");
 const { opensOver, sourceOf } = require("./gallery");
 const citations = require("./citations");
 const pageNotes = require("./page-notes");
+const secrets = require("./secrets");
 const references = require("./references");
 const dock = require("./dock");
 const { island, spinner } = require("./island");
@@ -359,6 +360,8 @@ function stateOf(threadId) {
       citing: null,
       referred: null,
       pageNotes: [],
+      secrets: [],
+      keptSecret: null,
       sendRequest: 0,
       sendSoon: false,
       mentions: [],
@@ -1155,8 +1158,9 @@ function workRow(item) {
   const asked = item.type === "user_input_request";
   const stopped = stoppedLabel(item.status, isDeclined(item) ? "decline" : resolution?.decision);
   const failed = item.status === "failed";
+  const secret = item.type === "secret_request";
   const verb =
-    stopped ??
+    (secret ? secrets.outcome(item) : stopped) ??
     (failed
       ? "Failed"
       : resolution?.note
@@ -1164,18 +1168,22 @@ function workRow(item) {
         : asked
           ? "Asked"
           : (acceptedVerbs[item.requestKind] ?? "Allowed"));
-  const text = asked
-    ? (item.questions[0]?.question ?? item.title ?? "Question")
-    : typeof command === "string"
-      ? command
-      : (item.prompt?.match(/`([^`]+)`/)?.[1] ?? item.prompt ?? item.title ?? "Approval");
+  const text = secret
+    ? item.label
+    : asked
+      ? (item.questions[0]?.question ?? item.title ?? "Question")
+      : typeof command === "string"
+        ? command
+        : (item.prompt?.match(/`([^`]+)`/)?.[1] ?? item.prompt ?? item.title ?? "Approval");
   const mono = item.type === "command_execution" || (!asked && !!item.prompt?.includes("`"));
   const reply =
     resolution?.note ??
     (asked ? formatAnswers(item.questionAnswer?.answers ?? resolution?.answers) : null);
-  const symbol = asked
-    ? "comment"
-    : (requestSymbols[item.requestKind] ?? workWords[workKind(item)]?.symbol ?? "lock");
+  const symbol = secret
+    ? "key"
+    : asked
+      ? "comment"
+      : (requestSymbols[item.requestKind] ?? workWords[workKind(item)]?.symbol ?? "lock");
   const line = workLine({ key: "work-" + item.id }, symbol, [
     label(verb, "control", {
       key: "work-verb-" + item.id,
@@ -1198,7 +1206,12 @@ function workRow(item) {
 }
 
 function workLog(item) {
-  return item.type === "approval_request" || item.type === "user_input_request" || isDeclined(item);
+  return (
+    item.type === "approval_request" ||
+    item.type === "user_input_request" ||
+    item.type === "secret_request" ||
+    isDeclined(item)
+  );
 }
 
 function noticeRow(items, links, onToggle) {
@@ -1967,6 +1980,7 @@ function workBlocks(items) {
   };
   for (const item of items) {
     if (item.requestId && waitsOn(item)) continue;
+    if (item.type === "secret_request" && item.secretStatus === "pending") continue;
     if (item.batch) {
       flush();
       if (item.batch.some(workKind)) blocks.push({ batch: true, fold: item.batch });
@@ -1990,7 +2004,7 @@ function workBlocks(items) {
     } else if (item.type === "dynamic_tool" && inlineSurfaceForTool(item)) {
       flush();
       blocks.push({ surface: { item, spec: inlineSurfaceForTool(item) } });
-    } else if (item.requestId || isDeclined(item)) {
+    } else if (item.requestId || item.type === "secret_request" || isDeclined(item)) {
       flush();
       const last = blocks.at(-1);
       if (workLog(item) && last?.notice && workLog(last.tools[0])) last.tools.push(item);
@@ -2949,7 +2963,7 @@ function drawRow(entry, first, last, threadId, links) {
               : null,
             copyText(
               {
-                text: citations.plain(message ?? ""),
+                text: secrets.plain(citations.plain(message ?? "")),
                 onCopied: () => markCopied(copyMsgKey, bumpRow),
               },
               [
@@ -3882,13 +3896,15 @@ function draft(view, input, providers, actions) {
           accessMode: thread.runtimeMode,
         })
       : null;
-  const machine = !places
-    ? "here"
-    : drafting.machine === "auto" ||
-        drafting.machine === "here" ||
-        places.names.includes(drafting.machine)
-      ? drafting.machine
-      : places.preferred;
+  // A pasted secret is in a file on this machine.
+  const machine =
+    !places || stateOf(thread.threadId).secrets.length
+      ? "here"
+      : drafting.machine === "auto" ||
+          drafting.machine === "here" ||
+          places.names.includes(drafting.machine)
+        ? drafting.machine
+        : places.preferred;
   const submit = (message, selection) => {
     if (!message.trim() && !actions?.attachments.length) return;
     if (actions) {
@@ -4649,7 +4665,19 @@ function aboveComposer(threadId, actions, failure, { list = null, request = null
     state.dismissedFailure !== failure.id;
   const runDetail = failure?.failure?.message ?? failure?.title ?? null;
   const background = actions?.background?.(state.islandOpened) ?? null;
+  const kept = state.secrets.find(({ link }) => link === state.keptSecret?.link);
   const states = [
+    kept
+      ? secrets.kept({
+          asText() {
+            cite(state, state.keptSecret.value, kept.at);
+            state.keptSecret = null;
+          },
+          dismiss() {
+            state.keptSecret = null;
+          },
+        })
+      : null,
     recovery
       ? errorRow({
           key: "send-warning",
@@ -5006,7 +5034,9 @@ function composer(thread, request, providers, actions, draftControls, failure, i
           state.passage = null;
           state.citing = { ...citation, comment: citation.comment ?? "", at, anchor };
         },
-        onPageNotes: ({ notes }) => {
+        ...(bot || !actions?.keepSecret ? {} : { onPasteSecret: actions.keepSecret }),
+        onNotes: ({ notes }) => {
+          state.secrets = notes.filter(({ link }) => secrets.holds(link));
           state.pageNotes = notes.flatMap(({ at, link }) =>
             pageNotes.all(link).map((note) => ({ ...note, at })),
           );
@@ -5123,6 +5153,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
     draftControls?.toolbar ?? fallbackStrip(actions?.fallbackNotice),
     aboveComposer(threadId, actions, failure, {
       list: !isCentered && !draftControls ? "transcript-" + threadId : null,
+      request: actions?.secretRequest ?? null,
     }),
     isCentered,
     launch,
@@ -5140,6 +5171,13 @@ function composer(thread, request, providers, actions, draftControls, failure, i
 module.exports = {
   comments(threadId) {
     return stateOf(threadId).comments;
+  },
+  /** Puts the pasted `value` in the composer by its name, once it is in `file`. */
+  keepSecret(threadId, { name, value }, file) {
+    const state = stateOf(threadId);
+    const link = secrets.format(name, file);
+    state.keptSecret = { link, value };
+    cite(state, link);
   },
   /** The page notes in the composer's text, and what puts one there. */
   pageNotes(threadId) {

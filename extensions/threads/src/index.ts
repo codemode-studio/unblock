@@ -74,6 +74,7 @@ import * as ProviderAuth from "./provider-auth.ts";
 import * as Providers from "./providers.ts";
 import * as PullRequests from "./pull-requests.ts";
 import * as Queue from "./queue.ts";
+import * as Secrets from "./secrets.ts";
 import * as Search from "./search.ts";
 import * as ShellStream from "./shell-stream.ts";
 import * as ShownFiles from "./shown-files.ts";
@@ -499,6 +500,11 @@ const makeSecrets = () => {
     drop: (token: string) => {
       if (byToken.delete(token)) changed();
     },
+    /** Keeps `secret` out for as long as this kernel runs. */
+    hide: (secret: string) => {
+      byToken.set(secret, [secret]);
+      changed();
+    },
     keepOut: (secret: string) =>
       Effect.acquireRelease(
         Effect.sync(() => {
@@ -815,6 +821,9 @@ export default Extension.make({
     yield* Subagents.register(drive).pipe(Effect.provideContext(services));
     yield* Background.register(drive, tasks).pipe(Effect.provideContext(services));
     yield* Fork.register(drive).pipe(Effect.provideContext(services));
+    yield* Secrets.register(drive, { folder, hide: secrets.hide }).pipe(
+      Effect.provideContext(services),
+    );
     const folders = yield* GitFolders.register(isPrivate).pipe(Effect.provideContext(services));
     yield* Media.register(drive, folders).pipe(Effect.provideContext(services));
     yield* ShownFiles.register(drive, folders).pipe(Effect.provideContext(services));

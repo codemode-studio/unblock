@@ -3726,9 +3726,10 @@ struct TextField {
     keep_text: bool,
     backspace_boundary: bool,
     focus_request: Option<f64>,
-    on_page_notes: Option<Press>,
-    /// The page notes in the text, as the view last heard.
-    page_notes: Rc<RefCell<Vec<(usize, String)>>>,
+    on_notes: Option<Press>,
+    on_paste_secret: Option<Press>,
+    /// The page notes and secrets in the text, as the view last heard.
+    notes: Rc<RefCell<Vec<(usize, String)>>>,
     /// The last of each that was done, since the view can be drawn again before it is.
     referred: Rc<Cell<Option<f64>>>,
     cited: Rc<Cell<Option<f64>>>,
@@ -3864,7 +3865,7 @@ fn changed(fields: &TextFields, id: &str, window: &mut Window, tx: &mut rune::Tx
     tx.retained_only(region);
 }
 
-fn tell_page_notes(
+fn tell_notes(
     fields: &TextFields,
     id: &str,
     known: &RefCell<Vec<(usize, String)>>,
@@ -3872,7 +3873,7 @@ fn tell_page_notes(
     window: &mut Window,
     tx: &mut rune::Tx,
 ) {
-    let handler = fields.borrow().get(id).and_then(|f| f.on_page_notes.clone());
+    let handler = fields.borrow().get(id).and_then(|f| f.on_notes.clone());
     let Some(handler) = handler else {
         return;
     };
@@ -4183,8 +4184,9 @@ fn text_field(
         field.on_paste_files = args.press_later("onPasteFiles");
         field.on_citation = args.press_later("onCitation");
         let cites = field.on_citation.is_some();
-        field.on_page_notes = args.press_later("onPageNotes");
-        let page_notes = field.on_page_notes.is_some().then(|| field.page_notes.clone());
+        field.on_notes = args.press_later("onNotes");
+        field.on_paste_secret = args.press_later("onPasteSecret");
+        let told_notes = field.on_notes.is_some().then(|| field.notes.clone());
         field.on_trigger = args.press_later("onTrigger");
         field.on_choose = args.press_later("onChoose");
         let refers = field.on_trigger.is_some();
@@ -4493,6 +4495,20 @@ fn text_field(
                         move |window: &mut Window,
                               content: &rune::ClipboardContent,
                               tx: &mut rune::Tx| {
+                            let secret = paste_fields
+                                .borrow()
+                                .get(&paste_id)
+                                .and_then(|f| f.on_paste_secret.clone())
+                                .zip(crate::pasted_key::name_of(content.text()));
+                            if let Some((handler, name)) = secret {
+                                let value = content.text().trim().to_owned();
+                                let key = vec![
+                                    ("name", Data::String(name.to_owned())),
+                                    ("value", Data::String(value)),
+                                ];
+                                handler.run(window, tx, key);
+                                return true;
+                            }
                             if !paste_files || !crate::files::clipboard_has_attachment(content) {
                                 if !cites || !citation::holds_pill(content.text()) {
                                     return false;
@@ -4562,18 +4578,18 @@ fn text_field(
                     field =
                         field.children(citation::pencils(edit, &id, &focus_id, md_theme.link, cx));
                 }
-                if let Some(known) = &page_notes {
-                    let notes = citation::page_notes(edit);
+                if let Some(known) = &told_notes {
+                    let notes = citation::notes(edit);
                     if *known.borrow() != notes {
                         let (fields, target, known) =
                             (editor_fields.clone(), id.clone(), known.clone());
                         field = field.child(
-                            el().key(format!("{id}-page-notes-{}", citation::marked(&notes)))
+                            el().key(format!("{id}-notes-{}", citation::marked(&notes)))
                                 .pin(Some(0.), Some(0.), None, None)
                                 .size(0., 0.)
                                 .on_mount(move |window: &mut Window, tx| {
                                     let notes = notes.clone();
-                                    tell_page_notes(&fields, &target, &known, notes, window, tx);
+                                    tell_notes(&fields, &target, &known, notes, window, tx);
                                 }),
                         );
                     }
@@ -4679,7 +4695,8 @@ fn text_field(
                 | "onPasteFiles"
                 | "pasteFiles"
                 | "onCitation"
-                | "onPageNotes"
+                | "onNotes"
+                | "onPasteSecret"
                 | "citation"
                 | "citationRequest"
                 | "citationAt"

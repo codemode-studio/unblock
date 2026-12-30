@@ -59,6 +59,7 @@ static ICONS: &[IconEntry] = &[
     myna_icon!("ultracode"),
     myna_icon!("grip"),
     myna_icon!("hash"),
+    myna_icon!("key"),
     myna_icon!("extensions"),
     brand_icon!("opencode", "../../../assets/providers/opencode.svg"),
     brand_icon!("codex", "../../../assets/providers/codex.svg"),

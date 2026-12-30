@@ -176,7 +176,7 @@
       "upstream": "packages/shared/src/assistantCitations.ts",
       "local": "src/assistantCitations.ts",
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
-      "patch": "A page note is said in plain words wherever a citation is"
+      "patch": "A page note and a secret are said in plain words wherever a citation is"
     },
     {
       "upstream": "packages/shared/src/assistantInsights.ts",
@@ -252,7 +252,7 @@
       "upstream": "packages/shared/src/composerContextReferences.ts",
       "local": "src/composerContextReferences.ts",
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
-      "patch": "Agents here read a thread a message links with threads_read, and hear what a page note points at."
+      "patch": "Agents here read a thread a message links with threads_read, and hear what a page note points at and where a pasted secret is."
     },
     {
       "upstream": "packages/shared/src/composerInlineTokens.ts",

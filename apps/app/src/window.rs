@@ -669,6 +669,7 @@ fn thread_sources(entry: Source) -> ViewSources {
             "page-notes.js",
             extension_view!("threads/views/page-notes.js"),
         )
+        .with("secrets.js", extension_view!("threads/views/secrets.js"))
         .with(
             "references.js",
             extension_view!("threads/views/references.js"),
@@ -2933,6 +2934,7 @@ mod tests {
     mod shell;
     mod terminal;
     mod references;
+    mod secrets;
     mod side_chats;
     mod subagents;
     mod workflows;

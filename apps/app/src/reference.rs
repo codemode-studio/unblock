@@ -1,5 +1,5 @@
-//! What a message points at: a file, a folder, a thread, an issue, a pull request, a skill or a
-//! command. In a message each is what the agent reads, a Markdown link, `$skill` or `/command`, and
+//! What a message points at: a file, a folder, a thread, an issue, a pull request, a skill, a
+//! command or a secret kept out of it. In a message each is what the agent reads, a Markdown link, `$skill` or `/command`, and
 //! in a text field one pill whose id is that.
 
 use std::{borrow::Cow, cell::RefCell, collections::HashSet, ops::Range};
@@ -11,6 +11,8 @@ const THREAD: &str = "unblock://thread/";
 /// Only in what a view draws: a message says `$name`, or starts with `/name`.
 const SKILL: &str = "unblock://skill/";
 const COMMAND: &str = "unblock://command/";
+/// The file a pasted secret is in instead of the message.
+const SECRET: &str = "un-secret://v1/";
 /// A longer word than this names nothing.
 const QUERY: usize = 200;
 
@@ -38,6 +40,7 @@ enum Kind {
     Pull,
     Skill,
     Command,
+    Secret,
 }
 
 struct Link<'a> {
@@ -158,6 +161,9 @@ fn kind_of(href: &str) -> Option<Kind> {
     if let Some(command) = href.strip_prefix(COMMAND) {
         return (!command.is_empty()).then_some(Kind::Command);
     }
+    if let Some(file) = href.strip_prefix(SECRET) {
+        return (!file.is_empty()).then_some(Kind::Secret);
+    }
     if href.starts_with("https://") || href.starts_with("http://") {
         let (place, number) = href.rsplit_once('/')?;
         if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
@@ -230,11 +236,17 @@ fn symbol(kind: Kind) -> &'static str {
         Kind::Pull => "pull-request",
         Kind::Skill => "book",
         Kind::Command => "terminal",
+        Kind::Secret => "key",
     }
 }
 
 pub fn is(href: &str) -> bool {
     kind_of(href).is_some()
+}
+
+/// Whether the pill whose id is `source` stands for a secret.
+pub fn is_secret(source: &str) -> bool {
+    parse(source).is_some_and(|link| link.kind == Kind::Secret)
 }
 
 pub fn is_thread(href: &str) -> bool {
@@ -252,7 +264,7 @@ pub fn help(href: &str) -> Option<String> {
     match kind_of(href)? {
         Kind::File | Kind::Folder => Some(path_of(href)),
         Kind::Issue | Kind::Pull => Some(href.to_owned()),
-        Kind::Thread | Kind::Skill | Kind::Command => None,
+        Kind::Thread | Kind::Skill | Kind::Command | Kind::Secret => None,
     }
 }
 
