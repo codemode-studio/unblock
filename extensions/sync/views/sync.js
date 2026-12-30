@@ -797,10 +797,10 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail, di
           role: "button",
           label: title,
           focusable: true,
-          ml: -8,
+          ml: -6,
           minW: 0,
-          h: 28,
-          px: 8,
+          h: inPopover ? control.h : 28,
+          px: 6,
           gap: 5,
           align: "center",
           radius: radius.md,
@@ -823,33 +823,30 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail, di
     const state = away
       ? label(t("state.away"), "meta", { key: key + "-sync-state", shrink: false })
       : null;
-    const name = label(t("sync.title"), "control", {
+    const name = label(t("sync.title"), "meta", {
       color: "text-weak",
       shrink: false,
       grow: beside ? 0 : 1,
     });
     return [
       divider(),
-      row(
-        { key: key + "-sync", w: "full", h: inPopover ? control.h : 43, gap: 8, align: "center" },
-        [
-          beside || null,
-          beside ? box({ grow: 1 }) : null,
-          ...(beside ? [state, name] : [name, state]),
-          settingsSwitch({
-            key: key + "-sync-switch",
-            title: t("sync.title"),
-            checked: !!peer,
-            disabled: busy,
-            onPress: () => {
-              dismiss();
-              const target = anchor ?? key + "-sync-switch";
-              if (peer) review = { machine, anchor: target, stop: true };
-              else compare(machine, called, target);
-            },
-          }),
-        ],
-      ),
+      row({ key: key + "-sync", w: "full", h: inPopover ? 20 : 43, gap: 8, align: "center" }, [
+        beside || null,
+        beside ? box({ grow: 1 }) : null,
+        ...(beside ? [state, name] : [name, state]),
+        settingsSwitch({
+          key: key + "-sync-switch",
+          title: t("sync.title"),
+          checked: !!peer,
+          disabled: busy,
+          onPress: () => {
+            dismiss();
+            const target = anchor ?? key + "-sync-switch";
+            if (peer) review = { machine, anchor: target, stop: true };
+            else compare(machine, called, target);
+          },
+        }),
+      ]),
       narrow && activity ? row({ w: "full", pb: 8 }, [activity]) : null,
       peer?.state === "stopped"
         ? row({ key: key + "-sync-reason", w: "full", pb: inPopover ? 0 : 12 }, [

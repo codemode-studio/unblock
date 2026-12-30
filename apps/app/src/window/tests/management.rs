@@ -1138,6 +1138,18 @@ fn management_machines_review_the_same_scripts_from_cards_nodes_and_links() {
         rt.click(anchor);
         rt.frame(0.3);
         assert!(inside(&rt, "machine-link-0-sync-switch", "machine-popover"));
+        let card = rect(&rt, "machine-popover");
+        let name = rect(&rt, "machine-details-name");
+        let unlink = rect(&rt, "machine-remove");
+        let review = rect(&rt, "machine-link-0-sync-open");
+        let switch = rect(&rt, "machine-link-0-sync-switch");
+        let right = |[x, _, w, _]: [f32; 4]| card[0] + card[2] - x - w;
+        let bottom = |[_, y, _, h]: [f32; 4]| card[1] + card[3] - y - h;
+        assert_eq!([name[0] - card[0], name[1] - card[1]], [12., 12.]);
+        assert_eq!([right(unlink), unlink[1] - card[1]], [6., 6.]);
+        assert_eq!([review[0] - card[0], bottom(review)], [6., 6.]);
+        assert_eq!(right(switch), 12.);
+        assert!((bottom(switch) - 12.).abs() <= 0.5);
         rt.click("machine-link-0-sync-open");
         rt.frame(0.3);
         assert!(rt.find("machine-popover").is_none());

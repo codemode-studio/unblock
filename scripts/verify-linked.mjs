@@ -641,13 +641,13 @@ await there.verify(async () => {
           const map = await shot("8i-map");
           const unlink = map.find((e) => e.key === "machine-remove");
           assert.equal(unlink.label, "Unlink machine");
-          const [left, top, width] = map.find((e) => e.key === "machine-popover-content").rect;
-          const [x, y, w, h] = unlink.rect;
-          assert(
-            w === h && Math.abs(x + w - left - width) < 1 && Math.abs(y - top) < 1,
-            "Unlink should be a square button at the top right of the map card",
-          );
           const details = map.find((e) => e.key === "machine-popover").rect;
+          const [x, y, w, h] = unlink.rect;
+          const right = details[0] + details[2] - x - w;
+          assert(
+            w === h && Math.abs(right - 6) < 1 && Math.abs(y - details[1] - 6) < 1,
+            "Unlink should be a square button in the top right corner of the map card",
+          );
           const name = map.find((e) => e.key === "machine-details-name").rect;
           const toggle = map.find((e) => e.key === "machine-link-0-sync-switch").rect;
           const above = name[1] - details[1];

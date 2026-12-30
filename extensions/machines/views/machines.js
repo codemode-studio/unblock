@@ -1988,7 +1988,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     const remove = removalOf(item);
     const busy = !!pending || !ctx.connected;
     return [
-      row({ w: "full", align: "center", gap: 8 }, [
+      row({ w: "full", h: 16, align: "center", gap: 8 }, [
         label(data.name, "control", {
           key: "machine-details-name",
           weight: 500,
@@ -2004,38 +2004,43 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           color: item.expired ? "status-warning" : "text-weak",
         }),
         link && remove
-          ? iconButton({
-              key: "machine-remove",
-              title: remove,
-              symbol: "unlink",
-              color: "status-danger",
-              onPress: busy ? undefined : () => askToRemove(item, panel.anchor),
-            })
-          : null,
-      ]),
-      popoverFacts([
-        item.route ? fact("Route", [label(item.route, "meta", { color: "text-strong" })]) : null,
-        data.level
-          ? fact("Access", [
-              label(
-                levels[data.level] + (item.back?.data.level === data.level ? ", both ways" : ""),
-                "meta",
-                { color: "text-strong" },
-              ),
-            ])
-          : null,
-        item.back && item.back.data.level !== data.level
-          ? fact("Access here", [
-              label(levels[item.back.data.level], "meta", { color: "text-strong" }),
-            ])
-          : null,
-        data.pairedAt || data.linkedAt
-          ? fact("Paired", [
-              label(ago(data.pairedAt ?? data.linkedAt), "meta", { color: "text-strong" }),
+          ? row({ mr: -6, shrink: false }, [
+              iconButton({
+                key: "machine-remove",
+                title: remove,
+                symbol: "unlink",
+                color: "status-danger",
+                corner: radius.md,
+                onPress: busy ? undefined : () => askToRemove(item, panel.anchor),
+              }),
             ])
           : null,
       ]),
-      controls.length ? col({ w: "full", shrink: false }, controls) : null,
+      col({ w: "full", gap: 7, shrink: false }, [
+        popoverFacts([
+          item.route ? fact("Route", [label(item.route, "meta", { color: "text-strong" })]) : null,
+          data.level
+            ? fact("Access", [
+                label(
+                  levels[data.level] + (item.back?.data.level === data.level ? ", both ways" : ""),
+                  "meta",
+                  { color: "text-strong" },
+                ),
+              ])
+            : null,
+          item.back && item.back.data.level !== data.level
+            ? fact("Access here", [
+                label(levels[item.back.data.level], "meta", { color: "text-strong" }),
+              ])
+            : null,
+          data.pairedAt || data.linkedAt
+            ? fact("Paired", [
+                label(ago(data.pairedAt ?? data.linkedAt), "meta", { color: "text-strong" }),
+              ])
+            : null,
+        ]),
+        controls.length ? col({ w: "full", gap: 12, shrink: false }, controls) : null,
+      ]),
       !link && data.addresses?.length
         ? col({ w: "full", gap: 10, shrink: false }, [rule(), ...addressRows(data.addresses)])
         : null,
@@ -2118,7 +2123,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         col(
           {
             key: "machine-popover-content",
-            gap: 10,
+            gap: 12,
             w: "full",
             shrink: false,
           },
