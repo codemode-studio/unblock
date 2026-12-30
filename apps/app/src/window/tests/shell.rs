@@ -1177,6 +1177,54 @@ fn sidebar_project_card_header_and_rows_have_symmetrical_left_and_right_padding(
 }
 
 #[test]
+fn a_selected_bot_row_draws_its_whole_outline() {
+    let (mut rt, rx) = live_header();
+    rt.click("Bots");
+    rt.frame(0.2);
+    rt.click("Bots");
+    rt.frame(0.2);
+    let bots_list = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "bots.list")
+        .unwrap();
+    reply(
+        &mut rt,
+        &bots_list,
+        json!({"bots": [
+            {"id": "b1", "name": "Chief of Staff", "avatar": {"color": "blue"}, "accessMode": "full-access"},
+            {"id": "b2", "name": "Shipwright", "avatar": {"color": "green"}, "accessMode": "full-access"}
+        ]}),
+    );
+    rt.frame(0.5);
+
+    let mut bottom_edge = |id: &str| {
+        rt.click(id);
+        rt.pointer_move(1., 1.);
+        rt.frame(0.5);
+        let list = rect(&rt, "sidebar-rows-viewport");
+        let row = rect(&rt, &format!("selection-{id}"));
+        let (w, _, pixels) = rt
+            .capture_subtree_pixels("sidebar-rows-viewport")
+            .unwrap()
+            .to_rgba()
+            .unwrap();
+        let scale = w as f32 / list[2];
+        let x = ((row[0] + row[2] / 2. - list[0]) * scale) as usize;
+        let bottom = ((row[1] + row[3] - list[1]) * scale).round() as usize;
+        (bottom - 1..=bottom)
+            .map(|y| {
+                let at = (y * w as usize + x) * 4;
+                [pixels[at], pixels[at + 1], pixels[at + 2]]
+            })
+            .collect::<Vec<_>>()
+    };
+    let thread = bottom_edge("t");
+    assert_ne!(thread[0], thread[1]);
+    assert_eq!(bottom_edge("b1"), thread, "a bot above another");
+    assert_eq!(bottom_edge("b2"), thread, "the last bot");
+}
+
+#[test]
 fn sidebar_bots_and_settled_collapse_and_expand_smoothly_without_jumping() {
     let (mut rt, rx) = live_header();
     rt.click("Bots");

@@ -990,6 +990,7 @@ function rowList(model, drawRow, drawBot, switching, expanding, live) {
             enter,
             exit,
             w: "full",
+            pb: entry.pb,
           },
           [
             motion(
@@ -1065,7 +1066,8 @@ function heightOf(entry) {
     return (
       26 +
       (32 + sidebarLayout.gap.status) *
-        (entry.open ? entry.bots.length : Math.min(1, entry.bots.length))
+        (entry.open ? entry.bots.length : Math.min(1, entry.bots.length)) +
+      entry.pb
     );
   if (!entry.children) return 32 + entry.pt + entry.pb;
   const rows = entry.children.reduce((n, child) => n + 1 + (child.children?.length ?? 0), 1);
@@ -1153,7 +1155,7 @@ function buildList(snapshot, layout, height, shelved, liveBots = null, selection
       open,
       working,
       pt: 0,
-      pb: 0,
+      pb: rowPad,
     });
   }
   const { drafts } = snapshot;

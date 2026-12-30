@@ -441,7 +441,7 @@ module.exports = function createBotInspector({
         },
         [
           col({ w: "full", radius: radius.panel, clip: true }, [
-            row({ w: "full", px: 12, py: 10, gap: 10, align: "center" }, [
+            row({ w: "full", px: 12, py: 10, gap: 8, align: "center" }, [
               icon("machines", "icon-base", 15),
               label(machineLabel, "control", { grow: 1, color: "text-strong", truncate: true }),
               machineConnected
@@ -472,7 +472,7 @@ module.exports = function createBotInspector({
                 },
               },
               [
-                icon(accessInfo.symbol, accessInfo.warning ? "status-warning" : "icon-base", 13),
+                icon(accessInfo.symbol, accessInfo.warning ? "status-warning" : "icon-base", 15),
                 label("Permissions", "control", { grow: 1, color: "text-weak" }),
                 label(accessInfo.title, "meta", {
                   color: accessInfo.warning ? "status-warning" : "text-strong",
@@ -511,7 +511,7 @@ module.exports = function createBotInspector({
         },
       },
       [
-        icon("book", "icon-base", 14),
+        icon("book", "icon-base", 15),
         label("Memory", "control", { grow: 1, color: "text-strong" }),
         label(notesCount + (notesCount === 1 ? " note" : " notes"), "meta", {
           color: "text-weaker",
