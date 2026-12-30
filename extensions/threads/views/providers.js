@@ -2392,7 +2392,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     const connecting = featured.find((item) => item.id === connectingId);
     return col({ key: "setup-provider-list", w: "full", gap: 10, shrink: false }, [
       row({ w: "full", h: 20, align: "center", gap: 8, shrink: false }, [
-        icon("machines", "icon-base", 15),
+        icon(ctx.machineIcons.here(), "icon-base", 15),
         label(title, "card", { grow: 1, truncate: true }),
       ]),
       ...cards(featured, narrow, { actionOf: connectAction }),

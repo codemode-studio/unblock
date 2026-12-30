@@ -64,6 +64,7 @@ export interface UploadTarget<E> {
   readonly finish: (input: {
     readonly attachmentId: string;
   }) => Effect.Effect<{ readonly attachment: ChatAttachment }, E>;
+  readonly drop: (attachmentIds: ReadonlyArray<string>) => Effect.Effect<void>;
 }
 
 interface Upload {
@@ -136,13 +137,16 @@ export class AttachmentUploads extends Context.Service<
       owner: string,
       attachmentIds: ReadonlyArray<string>,
     ) => Effect.Effect<ReadonlyArray<ChatAttachment>, UploadRefused>;
-    /** Uploads the owner's finished uploads to another machine too, and says what each is there. */
+    /**
+     * Uploads the owner's finished uploads to another machine too, and says what each is there. When
+     * one can't go, none of them stays there.
+     */
     readonly copy: <E>(
       owner: string,
       attachmentIds: ReadonlyArray<string>,
       target: UploadTarget<E>,
     ) => Effect.Effect<ReadonlyArray<ChatAttachment>, UploadRefused | E>;
-    /** Removes the owner's uploads that won't be sent from here. */
+    /** Removes the owner's uploads that won't be sent from here, finished or not. */
     readonly drop: (owner: string, attachmentIds: ReadonlyArray<string>) => Effect.Effect<void>;
     /**
      * Sends to the thread with finished uploads, each claimed as the thread's own attachment; a
@@ -330,7 +334,9 @@ export const make = Effect.gen(function* () {
         return upload === undefined
           ? Effect.void
           : Effect.promise(() =>
-              NodeFS.promises.rm(upload.path, { force: true }).catch(() => undefined),
+              NodeFS.promises
+                .rm(upload.finished ? upload.path : `${upload.path}.part`, { force: true })
+                .catch(() => undefined),
             );
       },
       { discard: true },
@@ -385,9 +391,17 @@ export const make = Effect.gen(function* () {
   const copy: AttachmentUploads["Service"]["copy"] = (owner, attachmentIds, target) =>
     Effect.gen(function* () {
       yield* finished(owner, attachmentIds);
+      const begun: Array<string> = [];
+      const noted: typeof target = {
+        ...target,
+        begin: (input) =>
+          Effect.tap(target.begin(input), ({ attachmentId }) =>
+            Effect.sync(() => begun.push(attachmentId)),
+          ),
+      };
       return yield* Effect.forEach(attachmentIds, (attachmentId) =>
-        Effect.flatMap(owned(owner, attachmentId), (upload) => copyOne(upload, target)),
-      );
+        Effect.flatMap(owned(owner, attachmentId), (upload) => copyOne(upload, noted)),
+      ).pipe(Effect.tapError(() => target.drop(begun)));
     });
 
   const drop: AttachmentUploads["Service"]["drop"] = (owner, attachmentIds) =>

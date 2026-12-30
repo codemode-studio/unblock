@@ -9,6 +9,7 @@ import * as AttachmentUploads from "@unblock/orchestration/host/attachment-uploa
 import * as RepositoryIdentityResolver from "@unblock/orchestration/project/RepositoryIdentityResolver";
 import { Collection, Command, Machine, Setting, Store } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -110,6 +111,8 @@ const Placement = Schema.Struct({
   folder: Schema.NullOr(Schema.String),
   requestId: Schema.String,
   reason: Schema.String,
+  /** The uploads here it was asked with, and what they are on that machine. */
+  asked: Schema.optional(Schema.Array(Schema.String)),
   attachments: Schema.optional(Schema.Array(ChatAttachment)),
   at: Schema.Int,
 });
@@ -356,17 +359,23 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
             ),
           );
 
-  /** Uploads the caller's files to `machine`, as the caller does when it attaches one there. */
-  const copyTo = (machine: string, attachmentIds: ReadonlyArray<string>, caller: Caller) => {
+  /** The caller's uploads on `machine`, made as the caller does when it attaches a file there. */
+  const uploadsOn = (machine: string, caller: Caller) => {
     const ask = (command: string, input: unknown) =>
       links.call(machine, { command, input, caller });
-    return uploads
-      .copy(Attachments.ownerOf(caller), attachmentIds, {
-        begin: (input) => Effect.flatMap(ask(Attachments.Begin.id, input), decodeBegun),
-        chunk: (input) => ask(Attachments.Chunk.id, input),
-        finish: (input) => Effect.flatMap(ask(Attachments.Finish.id, input), decodeFinished),
-      })
-      .pipe(Effect.mapError(({ message }) => new FilesNotCopied({ machine, detail: message })));
+    return {
+      begin: (input: unknown) => Effect.flatMap(ask(Attachments.Begin.id, input), decodeBegun),
+      chunk: (input: unknown) => ask(Attachments.Chunk.id, input),
+      finish: (input: unknown) => Effect.flatMap(ask(Attachments.Finish.id, input), decodeFinished),
+      /** Tries once: a machine that can't be asked removes them itself after a day. */
+      drop: (attachmentIds: ReadonlyArray<string>) =>
+        attachmentIds.length === 0
+          ? Effect.void
+          : ask(Attachments.Drop.id, { attachmentIds }).pipe(
+              Effect.timeoutOption(ASK_DEADLINE),
+              Effect.ignore,
+            ),
+    };
   };
 
   yield* Command.handle(Place, ({ machine, requestId, ...rest }, caller) =>
@@ -414,6 +423,11 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
         });
       const kept = Option.getOrUndefined(yield* Effect.orDie(placements.get(id)));
       if (kept !== undefined) {
+        if (!Equal.equals(kept.asked ?? [], attachmentIds)) {
+          return yield* refuse(
+            "This requestId already started a thread from different input. Use a new requestId for another thread.",
+          );
+        }
         const now =
           kept.key === undefined
             ? kept.machine
@@ -446,12 +460,19 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
       ) =>
         Effect.gen(function* () {
           const { machine } = pick.candidate;
+          const target = uploadsOn(machine, caller);
           const attachments =
             files.length === 0
               ? undefined
               : machine === HERE
                 ? files
-                : yield* copyTo(machine, attachmentIds, caller);
+                : yield* uploads
+                    .copy(owner, attachmentIds, target)
+                    .pipe(
+                      Effect.mapError(
+                        ({ message }) => new FilesNotCopied({ machine, detail: message }),
+                      ),
+                    );
           yield* Effect.orDie(
             placements.put({
               id,
@@ -460,14 +481,23 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
               folder: pick.folder,
               requestId: downstream,
               reason,
-              ...(attachments === undefined ? {} : { attachments }),
+              ...(attachments === undefined ? {} : { asked: attachmentIds, attachments }),
               at: Date.now(),
             }),
           );
           const created = yield* send({ ...rest, requestId: downstream }, caller, {
             machine,
             folder: pick.folder,
-          });
+          }).pipe(
+            Effect.tapError((error) =>
+              machine !== HERE && declined(error)
+                ? Effect.andThen(
+                    Effect.orDie(placements.delete(id)),
+                    target.drop((attachments ?? []).map((file) => file.id)),
+                  )
+                : Effect.void,
+            ),
+          );
           return yield* answer(created, { machine, reason, attachments });
         });
       if (named !== undefined) {
@@ -495,7 +525,6 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
         }
         refusals.push(`${candidate.machine} refused: ${tried.failure.message}`);
       }
-      yield* Effect.orDie(placements.delete(id));
       return yield* refuse(
         `No machine Auto may use took this thread: ${[
           ...refusals,

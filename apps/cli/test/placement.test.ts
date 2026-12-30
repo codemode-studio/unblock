@@ -102,6 +102,14 @@ const attach = (name: string, bytes: Buffer) =>
     return attachmentId;
   });
 
+/** Leaves `count` more uploads waiting on `b`, where one sender may have 100. */
+const waitingOnB = (count: number) =>
+  Effect.forEach(
+    Array.from({ length: count }, (_, index) => `waiting-${index}.txt`),
+    (name) => call("b", "threads.attachmentBegin", beginning(name, Buffer.from("waiting"))),
+    { concurrency: 8, discard: true },
+  );
+
 interface Options {
   readonly auto: string | null;
   readonly candidates: ReadonlyArray<{ machine: string; eligible: boolean; reason: string }>;
@@ -205,12 +213,36 @@ describe("placing a new thread", () => {
             modelSelection: scripted,
             ...input,
           }),
-        ) as Promise<{ threadId: string; machine: string }>;
+        ) as Promise<{
+          threadId: string;
+          machine: string;
+          attachments?: ReadonlyArray<{ id: string }>;
+        }>;
 
       expect((await place({ accessMode: "auto-accept-edits", requestId: "edits" })).machine).toBe(
         "b",
       );
       expect((await place({ accessMode: "full-access", requestId: "full" })).machine).toBe("here");
+
+      const note = Buffer.from("from here");
+      const attachments = [await here.run(attach("note.txt", note))];
+      const withFile = await place({
+        accessMode: "auto-accept-edits",
+        requestId: "with-a-file",
+        attachments,
+      });
+      expect(withFile).toMatchObject({ machine: "b", attachments: [{ name: "note.txt" }] });
+      await here.run(
+        call("b", "threads.send", {
+          threadId: withFile.threadId,
+          text: "Read this",
+          attachments: withFile.attachments?.map(({ id }) => id),
+        }),
+      );
+      const theirs = await b.run(attach("theirs.txt", note));
+      expect(
+        await here.run(why(call("b", "threads.attachmentFinish", { attachmentId: theirs }))),
+      ).toContain("There is no upload");
 
       const { threadId } = (await here.run(
         invoke("threads.create", {
@@ -267,16 +299,17 @@ describe("placing a new thread", () => {
       const [here, b] = await Promise.all([machine("here"), machine("b")]);
       await link(here, b);
       await here.run(invoke("settings.set", { id: "threads.placement", value: { b: "prefer" } }));
+      const request = (requestId: string, attachments: ReadonlyArray<string>, more: object = {}) =>
+        invoke("threads.place", {
+          folder: here.repo,
+          modelSelection: scripted,
+          accessMode: "full-access",
+          requestId,
+          attachments,
+          ...more,
+        });
       const place = (requestId: string, attachments: ReadonlyArray<string>) =>
-        here.run(
-          invoke("threads.place", {
-            folder: here.repo,
-            modelSelection: scripted,
-            accessMode: "full-access",
-            requestId,
-            attachments,
-          }),
-        ) as Promise<{
+        here.run(request(requestId, attachments)) as Promise<{
           threadId: string;
           machine: string;
           attachments: ReadonlyArray<{ id: string; name: string }>;
@@ -310,17 +343,21 @@ describe("placing a new thread", () => {
         ["note.txt", sha256(note)],
       ]);
 
-      await here.run(
-        Effect.forEach(
-          Array.from({ length: 100 }, (_, index) => `waiting-${index}.txt`),
-          (name) => call("b", "threads.attachmentBegin", beginning(name, note)),
-          { concurrency: 8 },
-        ),
-      );
       const kept = await here.run(attach("note.txt", note));
-      const stayed = await place("no-room", [kept]);
-      expect(stayed).toMatchObject({ machine: "here", attachments: [{ id: kept }] });
+      expect(await here.run(why(request("with-files", [kept])))).toContain(
+        "already started a thread from different input",
+      );
+
+      await here.run(waitingOnB(99));
+      const pair = [kept, await here.run(attach("build.log", log))];
+      const stayed = await place("no-room", pair);
+      expect(stayed).toMatchObject({ machine: "here", attachments: pair.map((id) => ({ id })) });
+      const nowhere = { workspace: { type: "worktree", baseBranch: "nowhere" }, machine: "b" };
+      expect(await here.run(why(request("refused", [kept], nowhere)))).toContain(
+        "There is no branch named nowhere",
+      );
       expect(await threadsOn(b)).toHaveLength(1);
+      await here.run(waitingOnB(1));
     },
   );
 });
