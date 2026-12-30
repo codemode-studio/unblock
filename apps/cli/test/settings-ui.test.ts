@@ -195,6 +195,7 @@ const LOCAL = [
   "github.apiUrl",
   "machines.listen",
   "machines.name",
+  "machines.startup",
   "projects.openIn",
   "settings.updateTrack",
   "source-control.accounts",
@@ -226,6 +227,16 @@ describe("extension-owned Settings UI and locales", () => {
 
     expect(ids(true)).toEqual(SYNCED);
     expect(ids(false)).toEqual(LOCAL);
+  });
+
+  it("never starts a scratch home with the computer, and says so", SLOW, async () => {
+    const asked = { id: "machines.startup", value: true };
+    const refusal = "Only the Unblock in ~/.un can start with this computer.";
+    expect(await kernel.run(why(invoke("settings.set", asked)))).toContain(refusal);
+    expect(await kernel.run(invoke<SettingState>("settings.get", { id: asked.id }))).toMatchObject({
+      value: false,
+      ui: { hint: refusal },
+    });
   });
 
   it("draws the default look while a theme isn't installed, then the theme", SLOW, async () => {

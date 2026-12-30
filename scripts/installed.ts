@@ -8,6 +8,7 @@ import { parseArgs } from "node:util";
 
 import type { Bundle } from "sigstore";
 
+import { thisComputer, turnOffAll } from "../extensions/machines/src/boot.ts";
 import { attestedDigest, type Trust } from "./attested.ts";
 import { copiesOf } from "./copies.ts";
 import { addToLauncher, APP_ID, notify, openSwitchedWindow, registerApp } from "./desktop.ts";
@@ -259,7 +260,7 @@ const install = (tree: string) => {
   }
 };
 
-const uninstall = () => {
+const uninstall = async () => {
   const un = unIn(TREE);
   for (const space of runningSpaces(HOME, un).keys()) {
     const stopped = un("stop", "--space", space);
@@ -278,6 +279,8 @@ const uninstall = () => {
     }
     fs.rmSync(away, { recursive: true, force: true });
   }
+  const computer = thisComputer();
+  if (computer !== undefined) await turnOffAll(computer);
   for (const command of COMMANDS) if (isOurs(command)) fs.rmSync(command);
   if (fs.existsSync(ENTRY) && fs.readFileSync(ENTRY, "utf8").includes(`${CURRENT}/`)) {
     fs.rmSync(ENTRY);

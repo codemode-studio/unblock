@@ -1363,6 +1363,7 @@ module.exports = function createView({
   const MACHINE_LOCAL_SETTINGS = new Set([
     "machines.name",
     "machines.listen",
+    "machines.startup",
     "tailscale.expose",
     "threads.linkFolders",
     "threads.cloneFolder",

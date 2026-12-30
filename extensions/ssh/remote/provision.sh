@@ -79,10 +79,12 @@ foreign() { [ -e "$KERNEL_HOME" ] && [ ! -e "$ROOT/install.json" ] && [ ! -e "$M
 running() { [ -e "$ROOT/current" ] && un status >/dev/null 2>&1; }
 
 # The kernel starts agents' programs, so it gets the PATH a login shell has here.
-serve() {
+un_serve() {
   found=$("${SHELL:-/bin/sh}" -lc 'printf %s "$PATH"' 2>/dev/null </dev/null) || found=""
-  PATH="${found:+$found:}$PATH" un serve --detach >"$ROOT/serve.log" 2>&1
+  PATH="${found:+$found:}$PATH" un serve "$@"
 }
+
+serve() { un_serve --detach >"$ROOT/serve.log" 2>&1; }
 
 # Stops the kernel this setup runs and waits for its process to end, so nothing writes to its home
 # after. Fails when it still runs after ten seconds.
@@ -294,6 +296,8 @@ remove() {
   [ "$claimed" = "$1" ] ||
     refuse other "runs another machine's Unblock than the one set up from here, so nothing was removed. Point the host back at that machine, or forget it here with machines.unlink."
   if running; then stop_kernel || still_running; fi
+  boot="$ROOT/current/extensions/machines/src/boot.ts"
+  [ ! -e "$boot" ] || "$(node_bin)" "$boot" || true
   uninstall
   if [ "${2:-}" = data ] && [ "$1" != none ]; then rm -rf "$KERNEL_HOME"; fi
   printf '{"removed":true}\n'
@@ -304,6 +308,10 @@ case "${1:-}" in
   receive) receive "$2" "$3" ;;
   start) start "$2" ;;
   ensure) ensure ;;
+  serve) # What the computer runs as it starts, with the options of `un serve`.
+    shift
+    un_serve "$@"
+    ;;
   pair) pair "$2" "$3" ;;
   claim) claim "$2" ;;
   owner) owner ;;

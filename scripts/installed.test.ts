@@ -154,6 +154,10 @@ const world = async () => {
         NodePath.join(tree, "scripts", `${name}.ts`),
       );
     }
+    write(
+      "extensions/machines/src/boot.ts",
+      NodeFS.readFileSync(NodePath.join(REPO, "extensions/machines/src/boot.ts"), "utf8"),
+    );
     NodeFS.symlinkSync(
       NodePath.join(REPO, "scripts/node_modules"),
       NodePath.join(tree, "scripts/node_modules"),

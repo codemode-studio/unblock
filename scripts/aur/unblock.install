@@ -6,3 +6,11 @@ post_install() {
     echo "    It stops Unblock and keeps the threads, spaces and settings in ~/.un."
   done
 }
+
+pre_remove() {
+  getent passwd | while IFS=: read -r name _ uid _ _ home _; do
+    [ "$uid" -ge 1000 ] && ls "$home"/.config/systemd/user/studio.codemode.unblock-*.service >/dev/null 2>&1 || continue
+    runuser -u "$name" -- env HOME="$home" XDG_RUNTIME_DIR="/run/user/$uid" \
+      /usr/lib/unblock/bin/node /usr/lib/unblock/extensions/machines/src/boot.ts
+  done
+}

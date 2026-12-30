@@ -42,6 +42,7 @@ import * as LocalNetwork from "./local-network.ts";
 import * as Probe from "./probe.ts";
 import * as Route from "./route.ts";
 import * as Shape from "./shape.ts";
+import * as Startup from "./startup.ts";
 
 const Listen = Setting.make("machines.listen", {
   title: "Listen for devices",
@@ -412,6 +413,7 @@ export default Extension.make({
     yield* Setting.declare(Listen);
     yield* Setting.declare(Name);
     yield* Setting.declare(Icons);
+    yield* Startup.make();
     const machine = yield* Machine.Machine;
     const links = yield* Machine.Links;
     const context = yield* Effect.context<Extension.Services>();
