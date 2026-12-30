@@ -4,7 +4,6 @@ import {
   isProviderNativeSubagentThread,
   type OrchestrationV2AppThread,
   type OrchestrationV2TurnItem,
-  PullRequestState,
   ThreadId,
 } from "@unblock/orchestration-contracts";
 import {
@@ -32,10 +31,12 @@ import { MAX_PULL_REQUESTS } from "./pull-request-links.ts";
 import * as PullRequests from "./pull-requests.ts";
 import type { ToolCall } from "./tool-calls.ts";
 
+type Opened = Pick<PullRequests.Named, "host" | "repository" | "number" | "url">;
+
 const LinkCreated = Command.make("threads.linkCreated", {
   title: "Link what a thread opened",
   description:
-    "Ties a pull request or issue a thread's agent just opened to the thread, and to the threads it works for. A pull request someone unlinked stays unlinked. Only an extension that opens one calls it.",
+    "Ties what a thread's agent just opened to it and the threads it works for. Extensions call it.",
   access: "write",
   expose: [],
   input: Schema.Struct({
@@ -46,8 +47,6 @@ const LinkCreated = Command.make("threads.linkCreated", {
         repository: Schema.String,
         number: Schema.Int,
         url: Schema.String,
-        title: Schema.String,
-        state: PullRequestState,
       }),
     ),
     issue: Schema.optional(Issues.Issue),
@@ -95,7 +94,7 @@ export const register = Effect.fnUntraced(function* ({ threadRecord, mayDrive, d
     threadId: ThreadId,
     source: string,
     opened: {
-      readonly pullRequests: ReadonlyArray<PullRequests.Named>;
+      readonly pullRequests: ReadonlyArray<Opened>;
       readonly issues: ReadonlyArray<Issues.Issue>;
     },
   ) {
