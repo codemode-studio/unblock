@@ -136,6 +136,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "browser-pane"
+version = "0.0.1"
+dependencies = [
+ "base64 0.22.1",
+ "browser-policy",
+ "libc",
+ "memchr",
+ "net-trust",
+ "ring",
+ "rune",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tar-zst",
+ "ureq",
+]
+
+[[package]]
+name = "browser-policy"
+version = "0.0.1"
+dependencies = [
+ "libc",
+ "serde_json",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -988,6 +1014,17 @@ checksum = "c43bc72de2af4ccf9054523f29f90a5d5358c7fa55b10cbed92de2208ba71191"
 dependencies = [
  "num-traits",
  "pxfm",
+]
+
+[[package]]
+name = "net-trust"
+version = "0.0.1"
+dependencies = [
+ "rustls",
+ "rustls-native-certs",
+ "ureq",
+ "webpki-root-certs",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -2471,6 +2508,7 @@ dependencies = [
  "aws-lc-rs",
  "log",
  "once_cell",
+ "ring",
  "rustls-pki-types",
  "rustls-webpki",
  "subtle",
@@ -2807,6 +2845,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "tar-zst"
+version = "0.0.1"
+dependencies = [
+ "zstd",
+]
+
+[[package]]
 name = "tear-pbt"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/tear?rev=0ec1fd441f5b0ab795ccaf195c20804da3d31a1a#0ec1fd441f5b0ab795ccaf195c20804da3d31a1a"
@@ -2912,6 +2957,7 @@ name = "unblock-app"
 version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
+ "browser-pane",
  "hayro",
  "heifer-av1-dec",
  "libc",
@@ -3442,6 +3488,34 @@ name = "zmij_ecma"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "458b3e7a977f14499066b6bdb63d69da30ce337d6c160f077e6c575c82a44db9"
+
+[[package]]
+name = "zstd"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b04655dc7bf4abd8ebe23dac6bef20fceea52a29ad19e37a4101b3951d7e8b45"
+dependencies = [
+ "zstd-safe",
+]
+
+[[package]]
+name = "zstd-safe"
+version = "7.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df2575690b2a3eccad509fe7898cdde32a5afca06a06449ff4dcfb318c7b7281"
+dependencies = [
+ "zstd-sys",
+]
+
+[[package]]
+name = "zstd-sys"
+version = "2.2.1+zstd.1.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f2942abde77c8e89708627091e1001f664c8f50e4979ca99d0d30a4ee5f40127"
+dependencies = [
+ "cc",
+ "pkg-config",
+]
 
 [[package]]
 name = "zune-core"

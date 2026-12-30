@@ -39,10 +39,27 @@ interface FakePageState {
   readonly sessionId: string;
   url: string;
   title: string;
+  entries: Array<string>;
+  at: number;
   name: string;
   plan: string;
   out: string;
 }
+
+const show = (page: FakePageState, url: string) => {
+  page.url = url;
+  page.title = url.startsWith("chrome-error:")
+    ? ""
+    : url.endsWith("/done")
+      ? "Done Page"
+      : "Demo App";
+};
+
+const visit = (page: FakePageState, url: string) => {
+  show(page, url);
+  page.entries.splice(page.at + 1, Infinity, url);
+  page.at = page.entries.length - 1;
+};
 
 export const startFakeChromium = async (options?: {
   readonly launchDelayMs?: number | undefined;
@@ -91,6 +108,8 @@ export const startFakeChromium = async (options?: {
             sessionId: "",
             url: "about:blank",
             title: "",
+            entries: ["about:blank"],
+            at: 0,
             name: "",
             plan: "free",
             out: "",
@@ -150,10 +169,7 @@ export const startFakeChromium = async (options?: {
           const prevBase = page ? page.url.split("#")[0] : "";
           const nextBase = nextUrl.split("#")[0];
           const sameDocument = page !== undefined && prevBase === nextBase && nextUrl.includes("#");
-          if (page) {
-            page.url = nextUrl;
-            page.title = nextUrl.endsWith("/done") ? "Done Page" : "Demo App";
-          }
+          if (page) visit(page, nextUrl);
           if (sameDocument) {
             send({ id: msg.id, result: { frameId: "f1" } });
             send({
@@ -168,6 +184,27 @@ export const startFakeChromium = async (options?: {
             method: "Page.loadEventFired",
             sessionId: msg.sessionId,
             params: { timestamp: 1 },
+          });
+          return;
+        }
+        case "Page.getNavigationHistory": {
+          const page = sessions.get(msg.sessionId ?? "");
+          const entries = (page?.entries ?? []).map((url, id) => ({ id, url, title: "" }));
+          send({ id: msg.id, result: { currentIndex: page?.at ?? 0, entries } });
+          return;
+        }
+        case "Page.navigateToHistoryEntry": {
+          const page = sessions.get(msg.sessionId ?? "");
+          const at = Number(msg.params?.entryId ?? 0);
+          if (page) {
+            page.at = at;
+            show(page, page.entries[at] ?? page.url);
+          }
+          send({ id: msg.id, result: {} });
+          send({
+            method: "Page.loadEventFired",
+            sessionId: msg.sessionId,
+            params: { timestamp: 4 },
           });
           return;
         }
@@ -207,8 +244,7 @@ export const startFakeChromium = async (options?: {
               });
             } else if (x === 240) {
               const base = new URL(page.url);
-              page.url = `${base.origin}/done`;
-              page.title = "Done Page";
+              visit(page, `${base.origin}/done`);
               send({
                 method: "Page.frameStartedLoading",
                 sessionId: msg.sessionId,
@@ -226,8 +262,7 @@ export const startFakeChromium = async (options?: {
                 params: { frameId: "subframe-99" },
               });
             } else if (x === 440) {
-              page.url = "chrome-error://chromewebdata/";
-              page.title = "";
+              visit(page, "chrome-error://chromewebdata/");
               send({
                 method: "Page.frameStartedLoading",
                 sessionId: msg.sessionId,

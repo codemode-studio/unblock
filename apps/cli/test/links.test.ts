@@ -6,6 +6,7 @@ import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
 
 import * as KernelClient from "@unblock/client";
+import type { Caller } from "@unblock/contracts/caller";
 import { CREDENTIAL_HEADER } from "@unblock/contracts/kernel";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
 import { pairingLink } from "@unblock/contracts/machine";
@@ -381,6 +382,9 @@ const linksSeenBy = (kernel: Kernel, kind: "client" | "link") =>
       };
     }),
   );
+
+const refusal = (stream: Stream.Stream<unknown, { readonly message: string }>) =>
+  stream.pipe(Stream.runDrain, Effect.flip, Effect.map(String));
 
 describe("links between kernels", () => {
   let a: Kernel;
@@ -1748,6 +1752,64 @@ describe("a machine that stops and comes back", () => {
         cwd: NodeFS.realpathSync(b.folder),
         role: "controller",
         refused: expect.stringContaining("through a link below full access"),
+      });
+    },
+  );
+
+  it(
+    "shows a linked machine's page in a window here, for the person and over full access alone",
+    SLOW,
+    async () => {
+      const [a, b, limited] = await Promise.all([
+        startKernel("fsearch"),
+        startKernel("bot-box"),
+        startKernel("monodrive"),
+      ]);
+      await link(a, b, "full-access");
+      await link(a, limited, "auto-accept-edits");
+      const agent: Caller = { who: "agent", level: "full-access" };
+      const seen = await a.run(
+        Effect.gen(function* () {
+          const client = yield* KernelClient.KernelClient;
+          const window = "window-here";
+          const attach = (machine: string, caller?: Caller) =>
+            client["stream.subscribe"]({
+              id: "machines.watch",
+              input: { machine, stream: "browser.window", input: { window } },
+              ...(caller === undefined ? {} : { caller }),
+            });
+          const { threadId } = yield* call<{ threadId: string }>("bot-box", "threads.create", {
+            folder: b.folder,
+            modelSelection: scripted,
+            accessMode: "auto-accept-edits",
+          });
+          const work = yield* attach("bot-box").pipe(Stream.toQueue({ capacity: "unbounded" }));
+          const attached = yield* Queue.take(work);
+          const { tab } = yield* call<{ tab: { tabId: string; openedBy: string } }>(
+            "bot-box",
+            "browser.open",
+            { threadId, url: "http://127.0.0.1:3000/" },
+          );
+          const held = yield* call<{ tab: { window: string } }>("bot-box", "browser.hold", {
+            threadId,
+            tabId: tab.tabId,
+            window,
+          });
+          return {
+            attached: (attached.item as { item: { type: string } }).item.type,
+            openedBy: tab.openedBy,
+            window: held.tab.window,
+            byAgent: yield* refusal(attach("bot-box", agent)),
+            limited: yield* refusal(attach("monodrive")),
+          };
+        }),
+      );
+      expect(seen).toEqual({
+        attached: "attached",
+        openedBy: "person",
+        window: "window-here",
+        byAgent: expect.stringContaining("Only a person with full access"),
+        limited: expect.stringContaining("full access"),
       });
     },
   );

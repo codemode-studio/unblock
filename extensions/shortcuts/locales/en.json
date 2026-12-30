@@ -24,5 +24,9 @@
   "command.terminal.toggle": "Toggle terminal",
   "command.diff.toggle": "Toggle diff",
   "command.preview.refresh": "Reload browser page",
-  "command.preview.focusUrl": "Edit browser address"
+  "command.preview.focusUrl": "Edit browser address",
+  "command.preview.find": "Find in browser page",
+  "command.preview.zoomIn": "Zoom browser page in",
+  "command.preview.zoomOut": "Zoom browser page out",
+  "command.preview.resetZoom": "Reset browser page zoom"
 }

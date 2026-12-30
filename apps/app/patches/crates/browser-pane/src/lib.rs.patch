@@ -1,0 +1,45 @@
+--- a/crates/browser-pane/src/lib.rs
++++ b/crates/browser-pane/src/lib.rs
+@@ -16,6 +16,7 @@
+ 
+ // Linux wgpu_core auto-trait depth through NativeSurface/Dmabuf exceeds default 128 in thread spawns.
+ #![recursion_limit = "256"]
++#![allow(dead_code)]
+ 
+ pub mod address;
+ #[cfg(feature = "engine")]
+@@ -23,7 +24,6 @@ mod background;
+ #[cfg(feature = "engine")]
+ mod cef_runtime;
+ mod client;
+-pub mod cookies;
+ pub mod device;
+ #[cfg(feature = "engine")]
+ mod download;
+@@ -37,7 +37,6 @@ pub mod extensions;
+ mod fd_lines;
+ pub mod find;
+ mod frame;
+-pub mod history;
+ pub mod installer;
+ mod keys;
+ #[cfg(all(feature = "engine", target_os = "macos"))]
+@@ -61,7 +60,6 @@ mod site_zoom;
+ #[cfg(feature = "engine")]
+ mod source;
+ mod surface;
+-pub mod tools;
+ #[cfg(feature = "engine")]
+ mod transport;
+ #[cfg(feature = "engine")]
+@@ -86,10 +84,6 @@ pub use policy::{
+ };
+ #[cfg(feature = "engine")]
+ pub use profile::shared_profile_dir;
+-pub use cookies::{
+-    BrowserEngineKind, BrowserProfileInfo, BrowserSource, CookieHost, CookieRead, ImportFailure,
+-    ImportResult, ProfileEvent, ProfileSite, SiteList, SiteListOrder,
+-};
+ pub use protocol::CursorKind;
+ pub use protocol::{
+     AuthChallenge, ContextKind, ContextMenuCommand, CookieSameSite, DialogKind, DownloadFile,

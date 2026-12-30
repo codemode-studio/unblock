@@ -8,6 +8,7 @@ import { credentialHelper, privateGitServer } from "../apps/cli/test/private-git
 import { SCRATCH, gitEnvWith } from "./git-isolation.ts";
 import { verification } from "./verification.ts";
 import { checkAutomations, checkGitHubTriggers } from "./verify-automations.mjs";
+import { checkBrowser } from "./verify-browser.mjs";
 import { checkCitations } from "./verify-citations.mjs";
 import { checkPairing } from "./verify-pairing.mjs";
 import { checkSideChats } from "./verify-side-chats.mjs";
@@ -17,6 +18,7 @@ import { checkWorkflows } from "./verify-workflows.mjs";
 const JOURNEYS = [
   "threads",
   "terminal",
+  "browser",
   "extensions",
   "machines",
   "pairing",
@@ -311,6 +313,7 @@ const check = async (socket) => {
   await using server = await privateGitServer(served, { ana: "scratch-token" });
   const gitUser = credentialHelper(join(SCRATCH, "tmp", name, "user"), server.host);
 
+  await using display = await headlessDisplay();
   const drive = async (call) => {
     const { wait, gone, tap, type, input, send, capture, decide } = inspector(call);
     const escape = () => input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
@@ -1270,6 +1273,7 @@ const check = async (socket) => {
     const journeys = {
       threads,
       terminal: () => checkTerminal({ ...page, repo }),
+      browser: () => checkBrowser({ ...page, repo, display: display.env }),
       extensions,
       machines,
       pairing,
@@ -1293,7 +1297,6 @@ const check = async (socket) => {
       throw error;
     }
   };
-  await using display = await headlessDisplay();
   await withApp(["--kernel-socket", socket], out, drive, display.env);
 };
 

@@ -2602,6 +2602,7 @@ module.exports = {
   webSurface: ui.webSurface,
   videoSurface: ui.videoSurface,
   terminalSurface: ui.terminalSurface,
+  browserSurface: ui.browserSurface,
   videoStill,
   image: ui.image,
   textField: ui.textField,

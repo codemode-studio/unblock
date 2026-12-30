@@ -1,4 +1,4 @@
-use crate::window::Window;
+use crate::{browser_surface::refresh_rate, window::Window};
 use rune::{FrameEncoded, FrameOutcome, FramePresented, FrameSkip, FrameStage, StageBoundary};
 use std::{
     cell::RefCell,
@@ -331,6 +331,7 @@ fn log_path() -> Option<PathBuf> {
 }
 
 pub(crate) fn attach(app: rune::App<Window>) -> rune::App<Window> {
+    let app = app.on_frame_encoded(|frame| refresh_rate(frame.refresh_hz()));
     let Some(path) = log_path() else {
         return app;
     };
@@ -356,6 +357,7 @@ pub(crate) fn attach(app: rune::App<Window>) -> rune::App<Window> {
             .on_stage(ev.seq(), ev.stage(), ev.boundary(), ev.at());
     })
     .on_frame_encoded(move |fe| {
+        refresh_rate(fe.refresh_hz());
         encoded_ref.borrow_mut().on_encoded(fe);
     })
     .on_frame_presented(move |fp| {

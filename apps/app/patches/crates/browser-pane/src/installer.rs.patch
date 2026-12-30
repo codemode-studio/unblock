@@ -1,0 +1,42 @@
+--- a/crates/browser-pane/src/installer.rs
++++ b/crates/browser-pane/src/installer.rs
+@@ -342,15 +342,15 @@ pub fn quit_wait() -> bool {
+ 
+ #[cfg(feature = "engine")]
+ pub(crate) fn engine_dirs() -> Option<rune::dirs::AppDirs> {
+-    HOME.get().cloned().or_else(|| rune::dirs::AppDirs::new("co.anomaly.opencode"))
++    HOME.get().cloned().or_else(|| rune::dirs::AppDirs::new("unblock"))
+ }
+ 
+ #[cfg(feature = "engine")]
+ pub(crate) fn fallback_dir() -> PathBuf {
+     #[cfg(unix)]
+-    return std::env::temp_dir().join(format!("co.anomaly.opencode-{}", user_id()));
++    return std::env::temp_dir().join(format!("unblock-{}", user_id()));
+     #[cfg(not(unix))]
+-    std::env::temp_dir().join("co.anomaly.opencode")
++    std::env::temp_dir().join("unblock")
+ }
+ 
+ #[cfg(all(feature = "engine", unix))]
+@@ -615,8 +615,19 @@ pub fn try_socket_path() -> Result<PathBuf, &'static str> {
+     if let Some(custom) = dev_override("OPENCODE_BROWSER_SOCKET") {
+         return custom_socket(Path::new(&custom));
+     }
++    socket_path_named(socket_name())
++}
++
++/// The socket of the engine that keeps `profile`, so each profile has an engine of its own.
++#[cfg(feature = "engine")]
++pub(crate) fn socket_path_for(profile: &Path) -> Result<PathBuf, &'static str> {
++    let owner = format!("{}\0{}", crate::profile::profile_exe().display(), profile.display());
++    socket_path_named(format!("browser-r{ENGINE_REVISION}-{}.sock", hex_sha256_prefix(owner.as_bytes(), 8)))
++}
++
++#[cfg(feature = "engine")]
++fn socket_path_named(name: String) -> Result<PathBuf, &'static str> {
+     let dirs = engine_dirs().ok_or(NO_DIRS)?;
+-    let name = socket_name();
+     #[cfg(target_os = "linux")]
+     {
+         let dir = dirs.cache().join("ipc");

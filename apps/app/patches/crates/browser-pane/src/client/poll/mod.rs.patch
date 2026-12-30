@@ -1,0 +1,11 @@
+--- a/crates/browser-pane/src/client/poll/mod.rs
++++ b/crates/browser-pane/src/client/poll/mod.rs
+@@ -309,8 +309,6 @@ impl BrowserHost {
+     }
+ 
+     fn poll_engine_lifecycle(&mut self, flags: &mut PollFlags) {
+-        #[cfg(feature = "engine")]
+-        self.check_for_update_once();
+         let probe = self.shared_probe.load();
+         #[cfg(feature = "engine")]
+         let downgrade_pending =

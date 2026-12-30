@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { on, once } from "node:events";
-import { existsSync, mkdtempSync, rmSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, relative } from "node:path";
 import { connect } from "node:net";
@@ -120,8 +120,14 @@ export async function headlessDisplay(env = process.env) {
     })) {
       if (/^wayland-\d+$/.test(String(name))) {
         watcher.close();
+        const control = readdirSync(runtime).find((each) => each.startsWith("sway-ipc."));
         return {
-          env: { ...env, WAYLAND_DISPLAY: join(runtime, String(name)), DISPLAY: undefined },
+          env: {
+            ...env,
+            WAYLAND_DISPLAY: join(runtime, String(name)),
+            DISPLAY: undefined,
+            SWAYSOCK: control && join(runtime, control),
+          },
           [Symbol.asyncDispose]: stop,
         };
       }

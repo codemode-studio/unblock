@@ -1,0 +1,347 @@
+use super::{
+    panel::{browser_running, browser_tab, next_call},
+    terminal::{Shell, app, input, stroke, types, until},
+    *,
+};
+use std::{
+    io::{BufRead, BufReader, Write},
+    os::unix::net::{UnixListener, UnixStream},
+    sync::{Arc, Mutex},
+};
+
+const URL: &str = "http://127.0.0.1:4123/";
+
+/// Stands in for the browser engine: loads any address at once and remembers what it was told.
+struct Engine {
+    socket: PathBuf,
+    told: Receiver<Value>,
+    app: Arc<Mutex<Option<UnixStream>>>,
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.socket);
+    }
+}
+
+fn shown(tab: u64, url: &str) -> Value {
+    json!({"type": "tab_update", "tab": {"tab_id": tab, "url": url, "title": "Monodrive",
+        "loading": false, "can_go_back": false, "can_go_forward": false, "zoom": 1.0,
+        "cursor": "default", "document": 1}})
+}
+
+impl Engine {
+    fn listen(rt: &Runtime<Window>) -> Self {
+        let socket = rt.state.browser.host.engine_socket().unwrap();
+        let _ = std::fs::remove_file(&socket);
+        let listener = UnixListener::bind(&socket).unwrap();
+        let (seen, told) = channel();
+        let app = Arc::new(Mutex::new(None));
+        let open = app.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { return };
+                let mut answer = stream.try_clone().unwrap();
+                *open.lock().unwrap() = Some(stream.try_clone().unwrap());
+                for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                    let call: Value = serde_json::from_str(&line).unwrap();
+                    let tab = call["tab_id"].as_u64().unwrap_or_default();
+                    let reply = match call["type"].as_str().unwrap() {
+                        "hello" => Some(json!({"type": "ready", "chromium_major": 158, "pid": 1,
+                            "policy": true, "prompts": true, "find": true, "context_menu": true,
+                            "partitions": true, "remote_proxy": true, "agent_tools": true,
+                            "tab_lifecycle": true})),
+                        "open_tab" | "navigate" => Some(shown(tab, call["url"].as_str().unwrap())),
+                        "cdp_call" => Some(json!({"type": "cdp_response", "tab_id": tab,
+                            "request_id": call["request_id"], "ok": true,
+                            "result": {"said": call["method"]}})),
+                        _ => None,
+                    };
+                    if let Some(reply) = reply {
+                        writeln!(answer, "{reply}").unwrap();
+                    }
+                    if seen.send(call).is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+        Self { socket, told, app }
+    }
+
+    fn says(&self, message: Value) {
+        let mut app = self.app.lock().unwrap();
+        writeln!(app.as_mut().unwrap(), "{message}").unwrap();
+    }
+
+    /// The next message of the kind `wanted`, past any others.
+    fn hears(&self, rt: &mut Runtime<Window>, wanted: &str) -> Value {
+        let mut found = None;
+        until(rt, wanted, |_| {
+            found = self.told.try_iter().find(|told| told["type"] == wanted);
+            found.is_some()
+        });
+        found.unwrap()
+    }
+}
+
+struct Browsing {
+    rt: Runtime<Window>,
+    rx: Receiver<Value>,
+    kernel: Shell,
+    engine: Engine,
+    /// The stream the panel follows its tabs on.
+    tabs: String,
+    window: String,
+}
+
+fn held(url: &str, revision: u32, window: &str) -> Value {
+    let mut tab = browser_tab(url, revision, "loading", "127.0.0.1:4123");
+    tab["window"] = json!(window);
+    tab
+}
+
+/// The next call to `wanted` on the window's own connection, past any others.
+fn next(kernel: &Shell, rt: &mut Runtime<Window>, wanted: &str) -> Value {
+    loop {
+        let call = kernel.any(rt);
+        if call["params"]["id"] == wanted {
+            return call;
+        }
+    }
+}
+
+/// A thread whose Browser shows a page this window has open.
+fn browsing() -> Browsing {
+    let kernel = Shell::new();
+    let (mut rt, rx) = kernel.runtime();
+    let stream = connect_thread(&mut rt, &rx);
+    rt.frame(0.016);
+    let engine = Engine::listen(&rt);
+    let all = browser_running(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":[]}}),
+    );
+    deliver(&mut rt, &all, json!({"type":"snapshot","tabs":[]}));
+
+    let attach = next(&kernel, &mut rt, "browser.window");
+    let window = input(&attach)["window"].as_str().unwrap().to_owned();
+    kernel.says(json!({"type": "attached", "epoch": "one", "tabs": []}));
+
+    open_surface(&mut rt, "surface-globe");
+    let watch = next_call(&rx, "browser.tabs");
+    assert_eq!(watch["params"]["input"], json!({"threadId":"t"}));
+    let tabs = watch["id"].as_str().unwrap().to_owned();
+    deliver(&mut rt, &tabs, json!({"type":"snapshot","tabs":[]}));
+    rt.click("browser-open");
+    rt.frame(0.2);
+    rt.paste("127.0.0.1:4123");
+    press(&mut rt, rune::Key::Enter);
+    let open = next_call(&rx, "browser.open");
+    assert_eq!(
+        open["params"]["input"],
+        json!({"threadId":"t","url":"127.0.0.1:4123","reveal":false})
+    );
+    let mut tab = held(URL, 1, "");
+    tab["window"] = Value::Null;
+    reply(&mut rt, &open, json!({"tab": tab}));
+
+    let hold = next(&kernel, &mut rt, "browser.hold");
+    assert_eq!(
+        input(&hold),
+        &json!({"threadId":"t","tabId":"tab-1","window":window,"take":false})
+    );
+    kernel.accepts(&hold);
+    deliver(
+        &mut rt,
+        &tabs,
+        json!({"type":"updated","tab": held(URL, 1, &window)}),
+    );
+    assert_eq!(engine.hears(&mut rt, "open_tab")["url"], URL);
+    let report = next(&kernel, &mut rt, "browser.reportStatus");
+    assert_eq!(
+        input(&report),
+        &json!({"threadId":"t","tabId":"tab-1","revision":1,"status":"ready","url":URL,
+            "title":"Monodrive","error":null,"canGoBack":false,"canGoForward":false})
+    );
+    Browsing {
+        rt,
+        rx,
+        kernel,
+        engine,
+        tabs,
+        window,
+    }
+}
+
+#[test]
+fn an_agent_and_the_person_use_the_one_page_the_window_has_open() {
+    let Browsing {
+        mut rt,
+        rx: _rx,
+        kernel,
+        engine,
+        ..
+    } = browsing();
+    let ask = |id: u32, ask: Value| {
+        kernel.says(
+            json!({"type": "ask", "id": id, "ask": ask, "tab": {"threadId": "t",
+            "tabId": "tab-1", "url": URL, "revision": 1, "openedBy": "person"}}),
+        );
+    };
+    ask(1, json!({"do": "settle"}));
+    let settled = next(&kernel, &mut rt, "browser.answer");
+    assert_eq!(input(&settled)["id"], 1);
+    assert_eq!(input(&settled)["result"]["title"], "Monodrive");
+    ask(
+        2,
+        json!({"do": "send", "method": "Runtime.evaluate", "params": {"expression": "1"}}),
+    );
+    let said = next(&kernel, &mut rt, "browser.answer");
+    assert_eq!(input(&said)["result"], json!({"said": "Runtime.evaluate"}));
+    ask(
+        3,
+        json!({"do": "send", "method": "Page.navigate", "params": {"url": "file:///etc"}}),
+    );
+    let refused = next(&kernel, &mut rt, "browser.answer");
+    assert!(
+        input(&refused)["error"]
+            .as_str()
+            .unwrap()
+            .contains("not permitted")
+    );
+
+    let [x, y, ..] = rect(&rt, "browser-body");
+    rt.pointer_move(x + 40., y + 30.);
+    rt.pointer_down(x + 40., y + 30.);
+    rt.pointer_up(x + 40., y + 30.);
+    let press = engine.hears(&mut rt, "mouse_button");
+    assert_eq!(
+        (press["x"].as_f64(), press["y"].as_f64()),
+        (Some(40.), Some(30.))
+    );
+    types(&mut rt, "h");
+    assert_eq!(engine.hears(&mut rt, "key")["text"], "h");
+    stroke(&mut rt, app('l', false));
+    until(&mut rt, "the address", |rt| {
+        rt.find("browser-edit").is_some()
+    });
+}
+
+#[test]
+fn a_hidden_page_stays_open_and_follows_its_tab() {
+    let Browsing {
+        mut rt,
+        rx: _rx,
+        kernel,
+        engine,
+        ..
+    } = browsing();
+    // Closing the last page would end the engine.
+    rt.state.browser.host.set_keep_engine(true);
+    rt.click("right-panel");
+    rt.frame(0.5);
+    until(&mut rt, "the page out of sight", |rt| {
+        rt.state.browser.host.visible_tabs().is_empty()
+    });
+    rt.click("right-panel");
+    rt.frame(0.5);
+    until(&mut rt, "the page again", |rt| {
+        rt.state.browser.host.visible_tabs().len() == 1
+    });
+    let all: Vec<_> = engine.told.try_iter().collect();
+    let kinds = |kind: &str| all.iter().filter(|told| told["type"] == kind).count();
+    assert_eq!((kinds("open_tab"), kinds("close_tab")), (0, 0));
+
+    let next_url = "http://127.0.0.1:4123/next";
+    kernel.says(
+        json!({"type": "ask", "id": 9, "ask": {"do": "sync"}, "tab": {"threadId": "t",
+        "tabId": "tab-1", "url": next_url, "revision": 2, "openedBy": "person"}}),
+    );
+    assert_eq!(engine.hears(&mut rt, "navigate")["url"], next_url);
+    kernel.says(
+        json!({"type": "ask", "id": 10, "ask": {"do": "sync"}, "tab": {"threadId": "t",
+        "tabId": "tab-1", "url": next_url, "revision": 3, "openedBy": "person"}}),
+    );
+    engine.hears(&mut rt, "reload");
+    kernel.says(json!({"type": "release", "threadId": "t", "tabId": "tab-1"}));
+    engine.hears(&mut rt, "close_tab");
+}
+
+#[test]
+fn a_page_another_window_has_is_offered_and_its_questions_are_asked_here() {
+    let Browsing {
+        mut rt,
+        rx,
+        kernel,
+        engine,
+        tabs,
+        window,
+    } = browsing();
+    // Closing the last page would end the engine.
+    rt.state.browser.host.set_keep_engine(true);
+    let tab = rt.state.browser.host.tabs()[0].id;
+    engine.says(
+        json!({"type": "dialog", "tab_id": tab, "dialog": {"id": 5, "kind": "confirm",
+        "origin": URL, "message": "Delete the order?"}}),
+    );
+    until(&mut rt, "the page's question", |rt| {
+        shows(rt, "Delete the order?")
+    });
+    rt.frame(0.3);
+    rt.click("browser-dialog-confirm");
+    let answer = engine.hears(&mut rt, "answer_dialog");
+    assert_eq!(
+        (&answer["id"], &answer["accept"]),
+        (&json!(5), &json!(true))
+    );
+
+    engine.says(
+        json!({"type": "popup_open", "tab_id": tab, "url": "http://127.0.0.1:4123/more",
+        "background": false}),
+    );
+    let open = next(&kernel, &mut rt, "browser.open");
+    assert_eq!(
+        input(&open),
+        &json!({"threadId":"t","url":"http://127.0.0.1:4123/more","reuseExistingTab":false,
+            "reveal":true})
+    );
+
+    kernel.says(json!({"type": "release", "threadId": "t", "tabId": "tab-1"}));
+    deliver(
+        &mut rt,
+        &tabs,
+        json!({"type":"updated","tab": held(URL, 1, "another-window")}),
+    );
+    engine.hears(&mut rt, "close_tab");
+    until(&mut rt, "where the page is", |rt| {
+        rt.find("browser-take").is_some()
+    });
+    rt.frame(0.3);
+    rt.click("browser-take");
+    let hold = next(&kernel, &mut rt, "browser.hold");
+    assert_eq!(input(&hold)["take"], true);
+    kernel.accepts(&hold);
+    deliver(
+        &mut rt,
+        &tabs,
+        json!({"type":"updated","tab": held(URL, 1, &window)}),
+    );
+    engine.hears(&mut rt, "open_tab");
+
+    let close = rt
+        .elements()
+        .into_iter()
+        .filter_map(|e| e.key)
+        .find(|key| key.starts_with("panel-close-browser-"))
+        .expect("the browser tab can close");
+    rt.click(&close);
+    rt.frame(0.3);
+    let close = next_call(&rx, "browser.close");
+    assert_eq!(
+        close["params"]["input"],
+        json!({"threadId":"t","tabId":"tab-1"})
+    );
+}

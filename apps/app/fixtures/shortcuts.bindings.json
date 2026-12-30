@@ -109,6 +109,106 @@
       "conflicts": []
     },
     {
+      "key": "mod+=",
+      "command": "preview.zoomIn",
+      "when": "previewFocus",
+      "shortcut": {
+        "key": "=",
+        "metaKey": false,
+        "ctrlKey": false,
+        "shiftKey": false,
+        "altKey": false,
+        "modKey": true
+      },
+      "whenAst": {
+        "type": "identifier",
+        "name": "previewFocus"
+      },
+      "source": "default",
+      "unassigned": false,
+      "conflicts": []
+    },
+    {
+      "key": "mod++",
+      "command": "preview.zoomIn",
+      "when": "previewFocus",
+      "shortcut": {
+        "key": "+",
+        "metaKey": false,
+        "ctrlKey": false,
+        "shiftKey": false,
+        "altKey": false,
+        "modKey": true
+      },
+      "whenAst": {
+        "type": "identifier",
+        "name": "previewFocus"
+      },
+      "source": "default",
+      "unassigned": false,
+      "conflicts": []
+    },
+    {
+      "key": "mod+-",
+      "command": "preview.zoomOut",
+      "when": "previewFocus",
+      "shortcut": {
+        "key": "-",
+        "metaKey": false,
+        "ctrlKey": false,
+        "shiftKey": false,
+        "altKey": false,
+        "modKey": true
+      },
+      "whenAst": {
+        "type": "identifier",
+        "name": "previewFocus"
+      },
+      "source": "default",
+      "unassigned": false,
+      "conflicts": []
+    },
+    {
+      "key": "mod+0",
+      "command": "preview.resetZoom",
+      "when": "previewFocus",
+      "shortcut": {
+        "key": "0",
+        "metaKey": false,
+        "ctrlKey": false,
+        "shiftKey": false,
+        "altKey": false,
+        "modKey": true
+      },
+      "whenAst": {
+        "type": "identifier",
+        "name": "previewFocus"
+      },
+      "source": "default",
+      "unassigned": false,
+      "conflicts": []
+    },
+    {
+      "key": "mod+f",
+      "command": "preview.find",
+      "when": "previewFocus",
+      "shortcut": {
+        "key": "f",
+        "metaKey": false,
+        "ctrlKey": false,
+        "shiftKey": false,
+        "altKey": false,
+        "modKey": true
+      },
+      "whenAst": {
+        "type": "identifier",
+        "name": "previewFocus"
+      },
+      "source": "default",
+      "unassigned": false,
+      "conflicts": []
+    },
+    {
       "key": "mod+k",
       "command": "commandPalette.toggle",
       "when": "!terminalFocus",
@@ -1122,6 +1222,26 @@
     {
       "id": "preview.focusUrl",
       "title": "Edit browser address",
+      "group": "panel"
+    },
+    {
+      "id": "preview.find",
+      "title": "Find in browser page",
+      "group": "panel"
+    },
+    {
+      "id": "preview.zoomIn",
+      "title": "Zoom browser page in",
+      "group": "panel"
+    },
+    {
+      "id": "preview.zoomOut",
+      "title": "Zoom browser page out",
+      "group": "panel"
+    },
+    {
+      "id": "preview.resetZoom",
+      "title": "Reset browser page zoom",
       "group": "panel"
     }
   ],

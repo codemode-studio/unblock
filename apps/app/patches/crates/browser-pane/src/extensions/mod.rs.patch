@@ -1,0 +1,25 @@
+--- a/crates/browser-pane/src/extensions/mod.rs
++++ b/crates/browser-pane/src/extensions/mod.rs
+@@ -41,13 +41,6 @@ impl StartupExtensionSpec {
+     }
+ }
+ 
+-#[cfg(not(target_arch = "wasm32"))]
+-impl From<browser_extensions::VerifiedStartupSpec> for StartupExtensionSpec {
+-    fn from(spec: browser_extensions::VerifiedStartupSpec) -> Self {
+-        Self { id: spec.id, digest: spec.sha256, directory: spec.dir }
+-    }
+-}
+-
+ /// Shared advisory budget for DNR filter startup readiness (`filter-startup.ts:8`).
+ pub const FILTER_READY_DEADLINE: Duration = Duration::from_secs(5);
+ 
+@@ -258,7 +251,7 @@ impl BrowserHost {
+             return false;
+         }
+         let Some((host, _)) = t[19..].split_once('/') else { return false };
+-        browser_extensions::crx::is_valid_ext_id(host)
++        !host.is_empty()
+             && (self.extensions.actions.iter().any(|a| a.ext_id == host)
+                 || self.extensions.startup_specs.iter().any(|s| s.id == host))
+     }

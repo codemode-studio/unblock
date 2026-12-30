@@ -1,0 +1,14 @@
+[package]
+name = "tar-zst"
+version = "0.0.1"
+description = "Unpacks a .tar.zst archive as it arrives, never outside its folder"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+zstd = { version = "0.13", default-features = false }
+
+[lints.clippy]
+all = "allow"
+pedantic = "allow"

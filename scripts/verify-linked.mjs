@@ -7,6 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { headlessDisplay, settledFrame, withApp } from "../apps/app/inspector.mjs";
 import { SCRATCH } from "./git-isolation.ts";
 import { verification } from "./verification.ts";
+import { checkLinkedBrowser } from "./verify-browser.mjs";
 
 const here = verification("linked-here");
 const there = verification("linked-there");
@@ -232,7 +233,7 @@ await there.verify(async () => {
             assert.deepEqual(asked, [], "the site heard of a message nobody pressed");
             await press(offer);
             await settles(alone(offer), false, "the web image never came");
-            assert.deepEqual(asked, ["/badge.png"]);
+            await settles(async () => asked.join(), "/badge.png", "the site was asked otherwise");
             await press("The notes");
             await wait({ text: "Written on studio" });
             await shot("2-text-there");
@@ -321,7 +322,7 @@ await there.verify(async () => {
           await tap("panel-new");
           await wait({ key: "surface-folder" });
           const offered = new Set((await elements()).map((e) => e.key));
-          assert.ok(!offered.has("surface-globe"));
+          assert.ok(offered.has("surface-globe"));
           await tap("surface-terminal");
           await wait({ key: "terminal-view" });
           const shell = async (pattern) => {
@@ -347,6 +348,9 @@ await there.verify(async () => {
           await shot("2c-terminal");
           const { terminals } = await here.run("terminal.list", { threadId: old.threadId });
           assert.deepEqual(terminals, [], "the shell runs on this machine");
+          await tap("panel-new");
+          const { pid } = await there.un("status", "--json");
+          await checkLinkedBrowser({ there, threadId: old.threadId, pid, wait, tap, input, shot });
           await tap("right-panel");
           await here.run("settings.set", {
             id: "threads.sidebarGrouping",
@@ -354,7 +358,7 @@ await there.verify(async () => {
             layer: "user",
           });
           await wait({ text: "Projects" });
-          await shot("2d-by-project");
+          await shot("2e-by-project");
           await tap("new-thread");
           await tap("draft-machine");
           await wait({ key: "draft-machine-studio", text: "busy" });

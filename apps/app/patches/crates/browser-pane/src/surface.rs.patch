@@ -1,0 +1,71 @@
+--- a/crates/browser-pane/src/surface.rs
++++ b/crates/browser-pane/src/surface.rs
+@@ -113,7 +113,7 @@ pub(crate) fn wire_osr_pointer_and_keys<S: 'static>(
+     access: fn(&mut S) -> &mut BrowserHost,
+     target: OsrTarget<S>,
+ ) -> El {
+-    wire_osr_pointer_and_keys_inner(node, surface, tab_id, z, None, access, target)
++    wire_osr_pointer_and_keys_inner(node, surface, tab_id, z, None, access, target, None)
+ }
+ 
+ fn wire_osr_pointer_and_keys_inner<S: 'static>(
+@@ -124,6 +124,7 @@ fn wire_osr_pointer_and_keys_inner<S: 'static>(
+     read: Option<fn(&S) -> &BrowserHost>,
+     access: fn(&mut S) -> &mut BrowserHost,
+     target: OsrTarget<S>,
++    app_key: Option<fn(&S, &KeyEvent, &Tx) -> bool>,
+ ) -> El {
+     let is_popup = matches!(target, OsrTarget::Popup);
+     frame::draw(node, surface)
+@@ -277,6 +278,9 @@ fn wire_osr_pointer_and_keys_inner<S: 'static>(
+                 access(s).close_extension_popup();
+                 return true;
+             }
++            if app_key.is_some_and(|keeps| keeps(s, ev, tx)) {
++                return false;
++            }
+             let host = access(s);
+             let out = host.forward_key(tab_id, ev, true);
+             if !is_popup && !matches!(out, KeyForward::Ignored) && let Some(t) = host.tab_mut(tab_id) {
+@@ -422,12 +426,12 @@ impl BrowserHost {
+         access: fn(&mut S) -> &mut BrowserHost,
+         pressed: fn(&mut S, u64),
+     ) -> El {
+-        self.surface_el_inner(key.into(), tab_id, scale, view_zoom, None, access, pressed)
++        self.surface_el_inner(key.into(), tab_id, scale, view_zoom, None, access, pressed, None)
+     }
+ 
+     /// Like [`Self::surface_el`], using read-only `read` on pointer move, hover, wheel, drag move,
+     /// magnify, and unchanged layout ticks so high-frequency input never triggers `DerefMut` on an
+-    /// enclosing `Tracked` cell.
++    /// enclosing `Tracked` cell. `app_key` says which keys the app keeps from the page.
+     #[allow(clippy::too_many_arguments)]
+     pub fn surface_el_with_read<S: 'static>(
+         &self,
+@@ -438,8 +442,9 @@ impl BrowserHost {
+         read: fn(&S) -> &BrowserHost,
+         access: fn(&mut S) -> &mut BrowserHost,
+         pressed: fn(&mut S, u64),
++        app_key: fn(&S, &KeyEvent, &Tx) -> bool,
+     ) -> El {
+-        self.surface_el_inner(key.into(), tab_id, scale, view_zoom, Some(read), access, pressed)
++        self.surface_el_inner(key.into(), tab_id, scale, view_zoom, Some(read), access, pressed, Some(app_key))
+     }
+ 
+     #[allow(clippy::too_many_arguments)]
+@@ -452,6 +457,7 @@ impl BrowserHost {
+         read: Option<fn(&S) -> &BrowserHost>,
+         access: fn(&mut S) -> &mut BrowserHost,
+         pressed: fn(&mut S, u64),
++        app_key: Option<fn(&S, &KeyEvent, &Tx) -> bool>,
+     ) -> El {
+         let z = view_zoom.max(0.01);
+         let Some(tab) = self.tab(tab_id) else {
+@@ -480,6 +486,7 @@ impl BrowserHost {
+             read,
+             access,
+             OsrTarget::Tab { pressed },
++            app_key,
+         )
+             .on_focus_change(move |s: &mut S, focused: bool, _tx| {
+                 access(s).set_surface_ime_focused(&focus_key, tab_id, focused);

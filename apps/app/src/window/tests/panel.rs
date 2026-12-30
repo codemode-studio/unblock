@@ -454,133 +454,21 @@ fn live_project_script_runs_in_a_new_terminal_tab_and_claims_control_when_done()
     );
 }
 
-fn browser_tab(url: &str, revision: u32, status: &str, title: &str) -> Value {
+pub(super) fn browser_tab(url: &str, revision: u32, status: &str, title: &str) -> Value {
     json!({
         "tabId":"tab-1","threadId":"t","url":url,"title":title,"status":status,"error":null,
         "canGoBack":revision > 1,"canGoForward":false,"revision":revision,"openedBy":"person",
-        "reveal":false,"revealSeq":0,"updatedAt":"2026-12-18T10:00:00.000Z"
+        "window":null,"reveal":false,"revealSeq":0,"updatedAt":"2026-12-18T10:00:00.000Z"
     })
 }
 
 #[track_caller]
-fn next_call(rx: &Receiver<Value>, id: &str) -> Value {
+pub(super) fn next_call(rx: &Receiver<Value>, id: &str) -> Value {
     let found = rx.try_iter().find(|frame| frame["params"]["id"] == id);
     match found {
         Some(frame) => frame,
         None => panic!("no {id} call"),
     }
-}
-
-#[test]
-fn live_browser_loads_an_entered_url_reports_the_page_and_follows_kernel_history() {
-    let browser = web_surface::fake::install_controller();
-    browser
-        .titles
-        .borrow_mut()
-        .insert("http://127.0.0.1:4123/".into(), "Monodrive preview".into());
-    browser.navigate_errors.borrow_mut().insert(
-        "http://127.0.0.1:9/".into(),
-        "net::ERR_CONNECTION_REFUSED".into(),
-    );
-    let (mut rt, rx) = live_header();
-    open_surface(&mut rt, "surface-globe");
-    let watch = next_call(&rx, "browser.tabs");
-    assert_eq!(watch["params"]["input"], json!({"threadId":"t"}));
-    let watch = watch["id"].as_str().unwrap().to_owned();
-    deliver(&mut rt, &watch, json!({"type":"snapshot","tabs":[]}));
-    assert!(rt.find("browser-back").is_some() && rt.find("ws-browser-browser-t-tab-1").is_none());
-
-    rt.click("browser-open");
-    rt.frame(0.2);
-    rt.paste("127.0.0.1:4123");
-    press(&mut rt, rune::Key::Enter);
-    let open = next_call(&rx, "browser.open");
-    assert_eq!(
-        open["params"]["input"],
-        json!({"threadId":"t","url":"127.0.0.1:4123","reveal":false})
-    );
-    let loading = browser_tab("http://127.0.0.1:4123/", 1, "loading", "127.0.0.1:4123");
-    reply(&mut rt, &open, json!({"tab": loading}));
-    rt.frame(0.2);
-    assert!(browser.calls.borrow().iter().any(|(method, params)| {
-        method == "Page.navigate" && params["url"] == "http://127.0.0.1:4123/"
-    }));
-    rt.frame(0.2);
-    let report = next_call(&rx, "browser.reportStatus");
-    assert_eq!(
-        report["params"]["input"],
-        json!({"threadId":"t","tabId":"tab-1","revision":1,"status":"ready",
-            "url":"http://127.0.0.1:4123/","title":"Monodrive preview","error":null})
-    );
-    reply(
-        &mut rt,
-        &report,
-        json!({"tab": browser_tab("http://127.0.0.1:4123/", 1, "ready", "Monodrive preview")}),
-    );
-    assert!(shows(&rt, "Monodrive preview"));
-    assert!(rt.find("ws-canvas-browser-t-tab-1").is_some());
-    assert_eq!(element(&rt, "browser-back").label.as_deref(), Some("Back"));
-    rt.click("browser-back");
-    rt.frame(0.1);
-    assert!(
-        rx.try_iter()
-            .all(|frame| frame["params"]["id"] != "browser.back"),
-        "Back with no history reached the kernel"
-    );
-
-    let navigations = |calls: &web_surface::fake::Calls| {
-        calls
-            .borrow()
-            .iter()
-            .filter(|(method, _)| method == "Page.navigate")
-            .count()
-    };
-    let before = navigations(&browser.calls);
-    deliver(
-        &mut rt,
-        &watch,
-        json!({"type":"updated","tab": browser_tab("http://127.0.0.1:9/", 2, "loading", "127.0.0.1:9")}),
-    );
-    assert_eq!(navigations(&browser.calls), before + 1);
-    assert!(shows(&rt, "This site can\u{2019}t be reached"));
-    rt.frame(0.2);
-    let failed = next_call(&rx, "browser.reportStatus");
-    assert_eq!(failed["params"]["input"]["status"], "error");
-    assert_eq!(failed["params"]["input"]["revision"], 2);
-    reply(&mut rt, &failed, json!({"tab": null}));
-
-    rt.click("browser-back");
-    rt.frame(0.1);
-    let back = next_call(&rx, "browser.back");
-    assert_eq!(
-        back["params"]["input"],
-        json!({"threadId":"t","tabId":"tab-1"})
-    );
-
-    deliver(
-        &mut rt,
-        &watch,
-        json!({"type":"updated","tab": browser_tab("http://127.0.0.1:9/", 2, "error", "127.0.0.1:9")}),
-    );
-    assert_eq!(
-        navigations(&browser.calls),
-        before + 1,
-        "a status change without a new revision reloaded the page"
-    );
-
-    let close = rt
-        .elements()
-        .into_iter()
-        .filter_map(|e| e.key)
-        .find(|key| key.starts_with("panel-close-browser-"))
-        .expect("the browser tab can close");
-    rt.click(&close);
-    rt.frame(0.3);
-    let close = next_call(&rx, "browser.close");
-    assert_eq!(
-        close["params"]["input"],
-        json!({"threadId":"t","tabId":"tab-1"})
-    );
 }
 
 fn extension_running(rt: &mut Runtime<Window>, rx: &Receiver<Value>, id: &str) {
@@ -602,7 +490,7 @@ fn extension_running(rt: &mut Runtime<Window>, rx: &Receiver<Value>, id: &str) {
     );
 }
 
-fn browser_running(rt: &mut Runtime<Window>, rx: &Receiver<Value>) -> String {
+pub(super) fn browser_running(rt: &mut Runtime<Window>, rx: &Receiver<Value>) -> String {
     extension_running(rt, rx, "browser");
     let watch = next_call(rx, "browser.tabs");
     assert_eq!(watch["params"]["input"], json!({}));
@@ -611,7 +499,6 @@ fn browser_running(rt: &mut Runtime<Window>, rx: &Receiver<Value>) -> String {
 
 #[test]
 fn an_agent_opening_a_browser_tab_reveals_it_in_the_selected_thread() {
-    web_surface::fake::install_controller();
     let (mut rt, rx) = live_runtime();
     let stream = connect_thread(&mut rt, &rx);
     let shell_watch = browser_running(&mut rt, &rx);
@@ -658,7 +545,6 @@ fn an_agent_opening_a_browser_tab_reveals_it_in_the_selected_thread() {
 
 #[test]
 fn turning_the_browser_off_closes_its_tabs_and_sends_links_to_the_system_browser() {
-    web_surface::fake::install_controller();
     let (mut rt, rx) = live_runtime();
     let stream = connect_thread(&mut rt, &rx);
     let preferences = next_call(&rx, "settings.changes");

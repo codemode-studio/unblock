@@ -1,17 +1,24 @@
+import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 
-import { AccessLevel, mayGrant } from "@unblock/contracts/caller";
+import { AccessLevel, linkConnection, mayGrant } from "@unblock/contracts/caller";
 import { Calls, Command, DataDirectory, Extension, Stream } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as EffectStream from "effect/Stream";
 
+import * as Chromium from "./chromium.ts";
 import * as Driver from "./driver.ts";
+import { ConsoleEntry } from "./page.ts";
 import * as Sessions from "./sessions.ts";
+import * as Tunnel from "./tunnel.ts";
+import * as Windows from "./windows.ts";
 
 type Caller = NonNullable<Calls.As["for"]>;
 
-const agents = ["palette", "cli", "agent"] as const;
-const people = ["palette", "cli"] as const;
+const agents = ["palette", "cli", "agent", "link"] as const;
+const people = ["palette", "cli", "link"] as const;
+const clients = ["cli", "link"] as const;
 const ThreadId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128));
 const TabId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128));
 const Url = Schema.String.check(Schema.isMaxLength(Sessions.MAX_URL_LENGTH));
@@ -32,7 +39,7 @@ const Open = Command.make("browser.open", {
   description:
     "Shows url in a thread's browser panel. Reuses your tab, or tabId's; reuseExistingTab false opens another.",
   access: "write",
-  expose: ["cli", "agent"],
+  expose: ["cli", "agent", "link"],
   input: Schema.Struct({
     threadId: Schema.optional(ThreadId.annotate({ description: "Omit for your own thread." })),
     url: Schema.optional(Url),
@@ -60,7 +67,7 @@ const Back = Command.make("browser.back", {
   title: "Go back in browser",
   description: "Navigates back one entry in a thread's browser tab history.",
   access: "write",
-  expose: ["cli"],
+  expose: clients,
   input: Schema.Struct({
     threadId: Schema.optional(ThreadId.annotate({ description: "Omit for your own thread." })),
     tabId: Schema.optional(TabId),
@@ -72,7 +79,7 @@ const Forward = Command.make("browser.forward", {
   title: "Go forward in browser",
   description: "Navigates forward one entry in a thread's browser tab history.",
   access: "write",
-  expose: ["cli"],
+  expose: clients,
   input: Schema.Struct({
     threadId: Schema.optional(ThreadId.annotate({ description: "Omit for your own thread." })),
     tabId: Schema.optional(TabId),
@@ -84,7 +91,7 @@ const Reload = Command.make("browser.reload", {
   title: "Reload a browser tab",
   description: "Reloads the current page in a thread's browser tab.",
   access: "write",
-  expose: ["cli"],
+  expose: clients,
   input: Schema.Struct({
     threadId: Schema.optional(ThreadId.annotate({ description: "Omit for your own thread." })),
     tabId: Schema.optional(TabId),
@@ -126,14 +133,14 @@ const Snapshot = Command.make("browser.snapshot", {
     elements: Schema.Array(Driver.SnapshotElement),
     text: Schema.String,
     truncated: Schema.Boolean,
-    consoleErrors: Schema.Array(Driver.ConsoleEntry),
+    consoleErrors: Schema.Array(ConsoleEntry),
   }),
 });
 
 const Act = Command.make("browser.act", {
   title: "Interact with a browser page",
   description:
-    "Clicks, fills, types, presses keys, selects, hovers, scrolls, waits, or navigates a tab using @eN refs or CSS selectors.",
+    "Clicks, fills, types, presses keys, selects, hovers, scrolls, waits, navigates or answers a dialog (accept, dismiss) in a tab, using @eN refs or CSS selectors.",
   access: "write",
   expose: agents,
   input: Schema.Struct({
@@ -198,7 +205,7 @@ const ReportStatus = Command.make("browser.reportStatus", {
   title: "Report browser tab state",
   description: "Updates a tab's load status, URL, title or error from the client rendering it.",
   access: "write",
-  expose: ["cli"],
+  expose: clients,
   input: Schema.Struct({
     threadId: ThreadId,
     tabId: TabId,
@@ -207,6 +214,8 @@ const ReportStatus = Command.make("browser.reportStatus", {
     url: Schema.optional(Url),
     title: Schema.optional(Schema.String.check(Schema.isMaxLength(Sessions.MAX_TITLE_LENGTH))),
     error: Schema.optional(Schema.NullOr(Schema.String.check(Schema.isMaxLength(2_048)))),
+    canGoBack: Schema.optional(Schema.Boolean),
+    canGoForward: Schema.optional(Schema.Boolean),
   }),
   output: Schema.Struct({ tab: Schema.NullOr(Sessions.BrowserTab) }),
 });
@@ -218,6 +227,86 @@ const Tabs = Stream.make("browser.tabs", {
   input: Schema.Struct({ threadId: Schema.optional(ThreadId) }),
   item: Sessions.TabEvent,
   access: "read",
+});
+
+const Hold = Command.make("browser.hold", {
+  title: "Show a browser tab in a window",
+  description:
+    "Opens the tab's page in this desktop window. take moves it here from the window that has it, which loads it again.",
+  access: "write",
+  expose: clients,
+  input: Schema.Struct({
+    threadId: ThreadId,
+    tabId: TabId,
+    window: Windows.WindowId,
+    take: Schema.optional(Schema.Boolean),
+  }),
+  output: Schema.Struct({ tab: Sessions.BrowserTab }),
+});
+
+const Attend = Command.make("browser.attend", {
+  title: "Use a window's browser",
+  description: "Says a person uses this desktop window, so tabs agents open next load there.",
+  access: "write",
+  expose: clients,
+  input: Schema.Struct({ window: Windows.WindowId }),
+  output: Schema.Struct({}),
+});
+
+const Answer = Command.make("browser.answer", {
+  title: "Answer for a page",
+  description: "What a page in a desktop window answered to an ask from browser.window.",
+  access: "write",
+  expose: clients,
+  input: Schema.Struct({
+    window: Windows.WindowId,
+    id: Schema.Int,
+    result: Schema.optional(Schema.Unknown),
+    error: Schema.optional(Schema.String.check(Schema.isMaxLength(2_048))),
+  }),
+  output: Schema.Struct({}),
+});
+
+const TunnelWrite = Command.make("browser.tunnelWrite", {
+  title: "Write to a browser tunnel",
+  description: "Sends base64 bytes into a connection browser.tunnel opened, or ends it.",
+  access: "write",
+  expose: clients,
+  input: Schema.Struct({
+    id: Tunnel.TunnelId,
+    data: Schema.optional(Tunnel.Data),
+    end: Schema.optional(Schema.Boolean),
+  }),
+  output: Schema.Struct({}),
+});
+
+const WindowWork = Stream.make("browser.window", {
+  title: "Pages a desktop window shows",
+  description:
+    "Attaches a desktop window that can show pages and streams what its pages should do. It answers with browser.answer. Only a person with full access can attach one.",
+  access: "write",
+  input: Schema.Struct({
+    window: Windows.WindowId,
+    /** The epoch it was last attached in, and the pages it still has open. */
+    epoch: Schema.optional(Schema.String),
+    kept: Schema.optional(
+      Schema.Array(Windows.Kept).check(Schema.isMaxLength(Sessions.MAX_TABS_PER_THREAD * 16)),
+    ),
+  }),
+  item: Windows.Work,
+});
+
+const TunnelOpen = Stream.make("browser.tunnel", {
+  title: "A connection from this machine",
+  description:
+    "Connects to host and port from this machine and streams its base64 bytes, so a page shown on a linked machine can load what runs here. Only a person with full access can open one.",
+  access: "write",
+  input: Schema.Struct({
+    id: Tunnel.TunnelId,
+    host: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(255)),
+    port: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65_535 })),
+  }),
+  item: Tunnel.TunnelItem,
 });
 
 const fail = (reason: string) => new Command.Failure({ reason });
@@ -249,36 +338,60 @@ const threadOf = (
   return Effect.succeed(threadId);
 };
 
+/** A person here or at a linked machine: never an agent, whoever it works for. */
+const isPerson = (caller: Caller) =>
+  linkConnection(caller) || (caller.origin === undefined && (caller.who ?? "person") === "person");
+
+const onlyPeople = (caller: Caller, does: string) =>
+  isPerson(caller) && caller.level === "full-access"
+    ? Effect.void
+    : Effect.fail(fail(`Only a person with full access can ${does}.`));
+
 const ownerOf = (caller: Caller): Sessions.TabOwner =>
-  caller.who === "agent" ? "agent" : "person";
+  caller.who === "agent" && !isPerson(caller) ? "agent" : "person";
 
 export default Extension.make({
   activate: Effect.gen(function* () {
     const calls = yield* Calls.Calls;
     const { path: dataDir } = yield* DataDirectory;
     const sessions = yield* Sessions.make;
-    const syncPage = (tab: Sessions.BrowserTab, meta: Driver.PageMetadata) =>
-      sessions
-        .reportStatus({
-          threadId: tab.threadId,
-          tabId: tab.tabId,
-          revision: tab.revision,
-          status: "ready",
-          url: meta.url,
-          title: meta.title,
-        })
-        .pipe(Effect.map((updated) => updated ?? tab));
+    const windows = Windows.make(NodeCrypto.randomUUID());
+    const tunnels = Tunnel.make();
+    const hidden = yield* Chromium.makeHidden();
 
-    const driver = yield* Driver.makeCdpDriver({
+    /** The page the tab has open now, if any. */
+    const livePage = (tab: Sessions.BrowserTab) =>
+      tab.window !== null && windows.has(tab.window)
+        ? windows.page(tab.window)
+        : hidden.get(tab.threadId, tab.tabId);
+
+    const driver = Driver.make({
       capturesDir: NodePath.join(dataDir, "captures"),
-      resolveTab: (threadId, tabId) =>
+      current: sessions.find,
+      pageOf: async (tab) => {
+        const { threadId, tabId } = tab;
+        const live = livePage(tab);
+        if (live !== undefined) return live;
+        const window = windows.latest();
+        if (window === undefined) {
+          return hidden.open(threadId, tabId, () => sessions.find(threadId, tabId) === undefined);
+        }
+        await Effect.runPromise(sessions.setWindow(threadId, tabId, window));
+        return windows.page(window);
+      },
+      loaded: (tab, state) =>
         Effect.runPromise(
           sessions
-            .get(threadId, tabId)
-            .pipe(Effect.catchTag("CommandFailure", () => Effect.succeed(null))),
+            .reportStatus({
+              threadId: tab.threadId,
+              tabId: tab.tabId,
+              revision: tab.revision,
+              status: "ready",
+              ...state,
+            })
+            .pipe(Effect.map((updated) => updated ?? tab)),
         ),
-      onSynced: (tab, meta) => Effect.runPromise(syncPage(tab, meta)),
-      onNavigationError: (tab, reason) =>
+      failed: (tab, reason) =>
         Effect.runPromise(
           sessions
             .reportStatus({
@@ -292,9 +405,21 @@ export default Extension.make({
         ),
     });
 
+    /** Has the page the tab already has open follow it, without waiting for it to load. */
+    const follow = (tab: Sessions.BrowserTab) =>
+      Effect.sync(() => {
+        livePage(tab)
+          ?.sync(tab)
+          .catch(() => undefined);
+      });
+
     const lookUp = (threadId: string, caller: Caller) =>
       calls
-        .run("threads.exists", { threadId }, { who: "automation", level: "read-only", for: caller })
+        .run(
+          "threads.exists",
+          { threadId },
+          { who: "automation", level: caller.level, for: caller },
+        )
         .pipe(
           Effect.flatMap(Schema.decodeUnknownEffect(Exists)),
           Effect.mapError((error) => fail(error.message)),
@@ -337,6 +462,7 @@ export default Extension.make({
           reveal: input.reveal,
           openedBy: ownerOf(caller),
         });
+        yield* follow(tab);
         return { tab };
       }),
     );
@@ -350,32 +476,32 @@ export default Extension.make({
           tabId: input.tabId,
           url: input.url,
         });
+        yield* follow(tab);
         return { tab };
       }),
     );
 
-    yield* Command.handle(Back, (input, caller) =>
-      Effect.gen(function* () {
+    const step = (delta: -1 | 1) =>
+      Effect.fnUntraced(function* (
+        input: { readonly threadId?: string | undefined; readonly tabId?: string | undefined },
+        caller: Caller,
+      ) {
         const threadId = yield* threadOf(caller, input.threadId, "write");
         yield* ensureThread(threadId, caller, "write");
-        return yield* sessions.back(threadId, input.tabId);
-      }),
-    );
-
-    yield* Command.handle(Forward, (input, caller) =>
-      Effect.gen(function* () {
-        const threadId = yield* threadOf(caller, input.threadId, "write");
-        yield* ensureThread(threadId, caller, "write");
-        return yield* sessions.forward(threadId, input.tabId);
-      }),
-    );
+        const tab = yield* sessions.get(threadId, input.tabId);
+        if (livePage(tab) === undefined) return { tab, navigated: false };
+        const { tab: now, navigated } = yield* driver.step(tab, delta);
+        return { tab: now, navigated };
+      });
+    yield* Command.handle(Back, step(-1));
+    yield* Command.handle(Forward, step(1));
 
     yield* Command.handle(Reload, (input, caller) =>
       Effect.gen(function* () {
         const threadId = yield* threadOf(caller, input.threadId, "write");
         yield* ensureThread(threadId, caller, "write");
         const result = yield* sessions.reload(threadId, input.tabId);
-        if (result.reloaded) driver.markReload(threadId, result.tab.tabId);
+        yield* follow(result.tab);
         return result;
       }),
     );
@@ -384,8 +510,10 @@ export default Extension.make({
       Effect.gen(function* () {
         const threadId = yield* threadOf(caller, input.threadId, "write");
         yield* mayChange(threadId, caller);
+        const tab = sessions.find(threadId, input.tabId);
         const closed = yield* sessions.close(threadId, input.tabId);
-        if (closed) yield* driver.closeTab(threadId, input.tabId);
+        if (tab?.window) windows.release(tab.window, threadId, input.tabId);
+        yield* Effect.promise(() => hidden.close(threadId, input.tabId));
         return { closed };
       }),
     );
@@ -408,39 +536,8 @@ export default Extension.make({
         const threadId = yield* threadOf(caller, input.threadId, "write");
         yield* ensureThread(threadId, caller, "write");
         const tab = yield* sessions.get(threadId, input.tabId);
-        const prepare =
-          input.action === "back"
-            ? (current: Sessions.BrowserTab) =>
-                Effect.runPromise(
-                  sessions
-                    .back(threadId, current.tabId)
-                    .pipe(Effect.map((s) => ({ tab: s.tab, ok: s.navigated }))),
-                )
-            : input.action === "forward"
-              ? (current: Sessions.BrowserTab) =>
-                  Effect.runPromise(
-                    sessions
-                      .forward(threadId, current.tabId)
-                      .pipe(Effect.map((s) => ({ tab: s.tab, ok: s.navigated }))),
-                  )
-              : input.action === "reload"
-                ? (current: Sessions.BrowserTab) =>
-                    Effect.runPromise(
-                      sessions
-                        .reload(threadId, current.tabId)
-                        .pipe(Effect.map((r) => ({ tab: r.tab, ok: r.reloaded }))),
-                    )
-                : undefined;
-        return yield* driver.act(tab, {
-          action: input.action,
-          ref: input.ref,
-          selector: input.selector,
-          value: input.value,
-          key: input.key,
-          deltaY: input.deltaY,
-          waitMs: input.waitMs,
-          prepare,
-        });
+        if (input.action === "reload") yield* sessions.reload(threadId, tab.tabId);
+        return yield* driver.act(tab, input);
       }),
     );
 
@@ -466,18 +563,82 @@ export default Extension.make({
       Effect.gen(function* () {
         const threadId = yield* threadOf(caller, input.threadId, "write");
         yield* mayChange(threadId, caller);
-        const { tabId, revision, status, url, title, error } = input;
-        const tab = yield* sessions.reportStatus({
-          threadId,
-          tabId,
-          revision,
-          status,
-          url,
-          title,
-          error,
-        });
-        return { tab };
+        return { tab: yield* sessions.reportStatus({ ...input, threadId }) };
       }),
+    );
+
+    yield* Command.handle(Hold, ({ threadId, tabId, window, take }, caller) =>
+      Effect.gen(function* () {
+        yield* onlyPeople(caller, "show a page in a window");
+        yield* ensureThread(threadId, caller, "write");
+        if (!windows.used(window)) return yield* fail("This window is not attached. Try again.");
+        const tab = yield* sessions.get(threadId, tabId);
+        const holder = tab.window !== null && windows.has(tab.window) ? tab.window : null;
+        if (holder === window || (holder !== null && take !== true)) return { tab };
+        const held = yield* sessions.setWindow(threadId, tabId, window);
+        if (holder !== null) windows.release(holder, threadId, tabId);
+        yield* Effect.promise(() => hidden.close(threadId, tabId));
+        return { tab: held };
+      }),
+    );
+
+    yield* Command.handle(Attend, ({ window }, caller) =>
+      Effect.gen(function* () {
+        yield* onlyPeople(caller, "use a window's browser");
+        windows.used(window);
+        return {};
+      }),
+    );
+
+    yield* Command.handle(Answer, ({ window, id, result, error }, caller) =>
+      Effect.gen(function* () {
+        yield* onlyPeople(caller, "answer for a page");
+        windows.answer(window, id, { result, error });
+        return {};
+      }),
+    );
+
+    yield* Command.handle(TunnelWrite, (input, caller) =>
+      Effect.gen(function* () {
+        yield* onlyPeople(caller, "use a browser tunnel");
+        yield* tunnels.write(input);
+        return {};
+      }),
+    );
+
+    yield* Stream.handle(TunnelOpen, (input, { caller }) =>
+      EffectStream.unwrap(
+        Effect.as(onlyPeople(caller, "open a browser tunnel"), tunnels.open(input)),
+      ),
+    );
+
+    yield* Stream.handle(WindowWork, ({ window, epoch, kept = [] }, { caller }) =>
+      EffectStream.unwrap(
+        Effect.gen(function* () {
+          yield* onlyPeople(caller, "attach a window");
+          for (const page of kept) {
+            const tab = sessions.find(page.threadId, page.tabId);
+            if (tab === undefined) {
+              // A tab this kernel had is closed. One an earlier kernel had comes back.
+              if (epoch === windows.epoch) continue;
+              const { exists } = yield* lookUp(page.threadId, caller);
+              if (exists) yield* sessions.restore(window, page);
+            } else if (tab.window === null) {
+              yield* sessions.setWindow(page.threadId, page.tabId, window);
+              yield* Effect.promise(() => hidden.close(page.threadId, page.tabId));
+            }
+          }
+          const held = () => sessions.list().filter((tab) => tab.window === window);
+          const detached = Effect.suspend(() =>
+            Effect.forEach(
+              held(),
+              (tab) => sessions.setWindow(tab.threadId, tab.tabId, null).pipe(Effect.ignore),
+              { discard: true },
+            ),
+          );
+          return windows.attach(window, held, detached);
+        }),
+      ),
     );
 
     yield* Stream.handle(Tabs, (input, { after }) => sessions.subscribe(input.threadId, after));

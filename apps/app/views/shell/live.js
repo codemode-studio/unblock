@@ -1,3 +1,4 @@
+const nativeBrowser = require("@unblock/browser");
 const remote = require("./remote");
 const rpc = require("./rpc");
 const {
@@ -119,8 +120,10 @@ let connection = 0;
 let projectsList;
 let projectsRefresh;
 let projectsReady = false;
-let browserWatch = null;
-const browserRevealSeq = new Map();
+/** Each machine's browser tabs, by its link's name: "" for this one. */
+const browserWatches = new Map();
+/** What the window was last told of the machines whose pages it shows. */
+let browserMachines = "";
 /** The streams that say which device agents opened: this machine's under "", and the open thread's. */
 const deviceWatches = new Map();
 const DEVICES_AGAIN_MS = 10_000;
@@ -199,14 +202,85 @@ function openPanel(threadId, request) {
   else if (request.url) pages.openExternal(request.url);
 }
 
+/** A command or stream of the browser at `machine`, as the window asks for it itself. */
+function browserAt(machine, name, relay = "machines.call", kind = "command") {
+  const id = "browser." + name;
+  return machine ? { id: relay, input: { machine, [kind]: id, input: {} } } : { id, input: {} };
+}
+
+/** Says which machines' pages this window shows: those of this one and of each it links to. */
+function showBrowsers(names) {
+  const list = names.map((machine) => ({
+    machine,
+    work: browserAt(machine, "window", "machines.watch", "stream"),
+    answer: browserAt(machine, "answer"),
+    report: browserAt(machine, "reportStatus"),
+    hold: browserAt(machine, "hold"),
+    attend: browserAt(machine, "attend"),
+    open: browserAt(machine, "open"),
+    ...(machine && {
+      tunnel: browserAt(machine, "tunnel", "machines.watch", "stream"),
+      tunnelWrite: browserAt(machine, "tunnelWrite"),
+    }),
+  }));
+  const said = JSON.stringify(list);
+  if (said === browserMachines) return;
+  browserMachines = said;
+  nativeBrowser("", "machines", list);
+}
+
 function watchBrowser() {
-  if (!connected || browserWatch || !pages.running("browser")) return;
-  browserWatch = "shell:" + ++serial;
-  outgoing.push({
-    id: browserWatch,
-    method: "stream.subscribe",
-    params: { id: "browser.tabs", input: {} },
-  });
+  if (!connected) return;
+  const names = pages.running("browser") ? ["", ...machines.keys()] : [];
+  showBrowsers(names);
+  for (const [name, { key }] of browserWatches) {
+    if (names.includes(name)) continue;
+    browserWatches.delete(name);
+    if (key) outgoing.push({ method: "@effect/rpc/Interrupt", params: { requestId: key } });
+  }
+  for (const name of names) {
+    if (browserWatches.has(name)) continue;
+    const key = "shell:" + ++serial;
+    browserWatches.set(name, { key, reveals: new Map() });
+    outgoing.push(
+      remote.to(name, {
+        id: key,
+        method: "stream.subscribe",
+        params: { id: "browser.tabs", input: {} },
+      }),
+    );
+  }
+}
+
+function browserChanged(name, watch, frame) {
+  if (!frame.chunk) {
+    watch.key = null;
+    // A linked machine without a browser is not asked again until it links again.
+    if (!name) browserWatches.delete(name);
+    return;
+  }
+  const { reveals } = watch;
+  for (const { item } of frame.result) {
+    if (item.type === "snapshot") {
+      reveals.clear();
+      for (const tab of item.tabs) reveals.set(tab.tabId, tab.revealSeq);
+    } else if (item.type === "updated") {
+      const { tab } = item;
+      const before = reveals.get(tab.tabId) ?? 0;
+      reveals.set(tab.tabId, tab.revealSeq);
+      if (!tab.reveal || tab.revealSeq <= before) continue;
+      panels.open(tab.threadId, {
+        kind: "browser",
+        id: "browser-" + tab.tabId,
+        browserTabId: tab.tabId,
+        url: tab.url,
+        title: tab.title || "Browser",
+      });
+    } else if (item.type === "closed") {
+      reveals.delete(item.tabId);
+      panels.open(item.threadId, { closeBrowserTab: item.tabId });
+    }
+  }
 }
 
 function watchDevices() {
@@ -320,6 +394,7 @@ function linksChanged(frame) {
     for (const kind of ["rows", "projects"])
       machine[kind] = machine[kind].map((each) => Object.assign({}, each, { machineLabel }));
   }
+  watchBrowser();
   reindex();
   return true;
 }
@@ -426,34 +501,9 @@ function receive(answer) {
     }
     return true;
   }
-  if (browserWatch && frame.id === browserWatch) {
-    if (!frame.chunk) {
-      browserWatch = null;
-      return true;
-    }
-    for (const { item } of frame.result) {
-      if (item.type === "snapshot") {
-        browserRevealSeq.clear();
-        for (const tab of item.tabs ?? []) browserRevealSeq.set(tab.tabId, tab.revealSeq ?? 0);
-      } else if (item.type === "updated" && item.tab) {
-        const tab = item.tab;
-        const previous = browserRevealSeq.get(tab.tabId) ?? 0;
-        const next = tab.revealSeq ?? 0;
-        browserRevealSeq.set(tab.tabId, next);
-        if (tab.reveal && next > previous) {
-          panels.open(tab.threadId, {
-            kind: "browser",
-            id: "browser-" + tab.tabId,
-            browserTabId: tab.tabId,
-            url: tab.url,
-            title: tab.title || "Browser",
-          });
-        }
-      } else if (item.type === "closed") {
-        browserRevealSeq.delete(item.tabId);
-        panels.open(item.threadId, { closeBrowserTab: item.tabId });
-      }
-    }
+  for (const [name, watch] of browserWatches) {
+    if (!watch.key || frame.id !== watch.key) continue;
+    browserChanged(name, watch, frame);
     return true;
   }
   for (const watch of deviceWatches.values()) {
@@ -776,8 +826,7 @@ function disconnect() {
   projectsList = null;
   projectsRefresh = null;
   projectsReady = false;
-  browserWatch = null;
-  browserRevealSeq.clear();
+  browserWatches.clear();
   deviceWatches.clear();
   notificationsWatch = null;
   linkedWatch = null;
@@ -1335,7 +1384,7 @@ module.exports = {
       drawView: pages.drawViewPanel,
       connected,
       terminal: pages.enabled("terminal"),
-      browser: pages.enabled("browser") && !known?.machine,
+      browser: pages.enabled("browser"),
       device: pages.enabled("device"),
       confirmEnd: preferences["terminal.confirmEnd"] !== false,
       projects: projects ? [...projects.values()] : [],
@@ -1345,7 +1394,8 @@ module.exports = {
       conversation,
       onCloseTab(threadId, closed) {
         if (connected && closed?.kind === "browser" && closed.browserTabId) {
-          invoke("browser.close", { threadId, tabId: closed.browserTabId });
+          const input = { threadId, tabId: closed.browserTabId };
+          invoke("browser.close", input, machineOf(threadId));
         }
         if (closed?.side?.chat) closeSideChat(threadId, closed.side.chat);
       },
@@ -1529,7 +1579,7 @@ module.exports = {
                           panel: panel.active,
                           project,
                           terminal: pages.enabled("terminal"),
-                          browser: pages.enabled("browser") && !known?.machine,
+                          browser: pages.enabled("browser"),
                           device: pages.enabled("device"),
                           ...draftInput,
                           compact: panel.compact || chrome.width - panel.sidebarSize - 16 < 520,

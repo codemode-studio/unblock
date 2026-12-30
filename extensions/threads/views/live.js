@@ -1297,7 +1297,8 @@ function panel(view, input) {
       browser?.detach();
       const setTitle = (title) =>
         timeline.patch(threadId, { panelTitle: { tabId: input.tab.id, title } });
-      browser = browserSession(input, call, interrupt, open, setTitle);
+      const runsOn = { machine: placed.get(threadId) };
+      browser = browserSession({ ...input, ...runsOn }, call, interrupt, open, setTitle);
     }
     return motion({ w: "full", grow: 1, minH: 0 }, [browser.render(input)]);
   }

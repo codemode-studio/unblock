@@ -1,13 +1,16 @@
+import * as NodeCrypto from "node:crypto";
+
 import { Command, Stream as UnblockStream } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as EffectStream from "effect/Stream";
 
+import type { Kept } from "./windows.ts";
+
 export const MAX_TABS_PER_THREAD = 16;
 export const MAX_URL_LENGTH = 2_048;
 export const MAX_TITLE_LENGTH = 512;
-const HISTORY_LIMIT = 100;
 const REPLAY_LIMIT = 256;
 
 export const TabStatus = Schema.Literals(["idle", "loading", "ready", "error"]);
@@ -27,6 +30,8 @@ export const BrowserTab = Schema.Struct({
   canGoForward: Schema.Boolean,
   revision: Schema.Int,
   openedBy: TabOwner,
+  /** The desktop window that has the page open. */
+  window: Schema.NullOr(Schema.String),
   reveal: Schema.Boolean,
   revealSeq: Schema.Int,
   updatedAt: Schema.String,
@@ -50,20 +55,8 @@ export const TabEvent = Schema.Union([
 ]);
 export type TabEvent = typeof TabEvent.Type;
 
-interface TabState {
-  readonly tabId: string;
-  readonly threadId: string;
-  history: Array<string>;
-  historyIndex: number;
-  title: string;
-  status: TabStatus;
-  error: string | null;
-  revision: number;
-  openedBy: TabOwner;
-  reveal: boolean;
-  revealSeq: number;
-  updatedAt: string;
-}
+/** A tab as the kernel holds it. Whoever has its page open reports the rest. */
+type TabState = { -readonly [Key in keyof BrowserTab]: BrowserTab[Key] };
 
 interface RecordedEvent {
   readonly sequence: number;
@@ -108,39 +101,13 @@ const hostOf = (url: string | null): string => {
   return parsed?.host || "Browser";
 };
 
-const snapshotOf = (tab: TabState): BrowserTab => ({
-  tabId: tab.tabId,
-  threadId: tab.threadId,
-  url: tab.historyIndex >= 0 ? (tab.history[tab.historyIndex] ?? null) : null,
-  title: tab.title,
-  status: tab.status,
-  error: tab.error,
-  canGoBack: tab.historyIndex > 0,
-  canGoForward: tab.historyIndex >= 0 && tab.historyIndex + 1 < tab.history.length,
-  revision: tab.revision,
-  openedBy: tab.openedBy,
-  reveal: tab.reveal,
-  revealSeq: tab.revealSeq,
-  updatedAt: tab.updatedAt,
-});
-
-const pushHistory = (tab: TabState, url: string) => {
-  const current = tab.historyIndex >= 0 ? tab.history[tab.historyIndex] : undefined;
-  if (current === url) return;
-  tab.history.splice(tab.historyIndex + 1);
-  tab.history.push(url);
-  if (tab.history.length > HISTORY_LIMIT) {
-    tab.history.splice(0, tab.history.length - HISTORY_LIMIT);
-  }
-  tab.historyIndex = tab.history.length - 1;
-};
+const snapshotOf = (tab: TabState): BrowserTab => ({ ...tab });
 
 export const make = Effect.gen(function* () {
   const byThread = new Map<string, Map<string, TabState>>();
   const bus = yield* PubSub.unbounded<RecordedEvent>();
   const log: Array<RecordedEvent> = [];
   let sequence = 0;
-  let nextTab = 0;
   let nextReveal = 0;
 
   const record = (
@@ -151,6 +118,19 @@ export const make = Effect.gen(function* () {
     log.push(entry);
     if (log.length > REPLAY_LIMIT) log.splice(0, log.length - REPLAY_LIMIT);
     return PubSub.publish(bus, entry).pipe(Effect.asVoid);
+  };
+
+  const changed = (tab: TabState) => {
+    const snap = snapshotOf(tab);
+    return Effect.as(record(tab.threadId, { type: "updated", tab: snap }), snap);
+  };
+
+  const load = (tab: TabState, url: string) => {
+    tab.url = url;
+    tab.title = hostOf(url);
+    tab.status = "loading";
+    tab.error = null;
+    tab.revision += 1;
   };
 
   const threadTabs = (threadId: string) => {
@@ -198,6 +178,11 @@ export const make = Effect.gen(function* () {
       : Effect.succeed(chosen);
   };
 
+  const find = (threadId: string, tabId: string): BrowserTab | undefined => {
+    const tab = byThread.get(threadId)?.get(tabId);
+    return tab === undefined ? undefined : snapshotOf(tab);
+  };
+
   const get = Effect.fnUntraced(function* (threadId: string, tabId: string | undefined) {
     const tab = yield* pickTab(threadId, tabId);
     return snapshotOf(tab);
@@ -235,39 +220,33 @@ export const make = Effect.gen(function* () {
           `Thread ${input.threadId} already has ${MAX_TABS_PER_THREAD} browser tabs open. Close one first.`,
         );
       }
-      const tabId = `tab-${++nextTab}`;
+      const tabId = `tab-${NodeCrypto.randomUUID()}`;
       tab = {
         tabId,
         threadId: input.threadId,
-        history: normalized === undefined ? [] : [normalized],
-        historyIndex: normalized === undefined ? -1 : 0,
+        url: normalized ?? null,
         title: hostOf(normalized ?? null),
         status: normalized === undefined ? "idle" : "loading",
         error: null,
+        canGoBack: false,
+        canGoForward: false,
         revision: normalized === undefined ? 0 : 1,
         openedBy: input.openedBy,
+        window: null,
         reveal: shouldReveal,
         revealSeq: shouldReveal ? ++nextReveal : 0,
         updatedAt: now(),
       };
       tabs.set(tabId, tab);
     } else {
-      if (normalized !== undefined) {
-        pushHistory(tab, normalized);
-        tab.title = hostOf(normalized);
-        tab.status = "loading";
-        tab.error = null;
-        tab.revision += 1;
-      }
+      if (normalized !== undefined) load(tab, normalized);
       if (input.openedBy === "agent") tab.openedBy = "agent";
       tab.reveal = shouldReveal;
       if (shouldReveal) tab.revealSeq = ++nextReveal;
       tab.updatedAt = now();
     }
 
-    const snap = snapshotOf(tab);
-    yield* record(input.threadId, { type: "updated", tab: snap });
-    return snap;
+    return yield* changed(tab);
   });
 
   const navigate = Effect.fnUntraced(function* (input: {
@@ -277,49 +256,19 @@ export const make = Effect.gen(function* () {
   }) {
     const normalized = yield* normalizeUrl(input.url);
     const tab = yield* pickTab(input.threadId, input.tabId);
-    pushHistory(tab, normalized);
-    tab.title = hostOf(normalized);
-    tab.status = "loading";
-    tab.error = null;
-    tab.revision += 1;
+    load(tab, normalized);
     tab.updatedAt = now();
-    const snap = snapshotOf(tab);
-    yield* record(input.threadId, { type: "updated", tab: snap });
-    return snap;
-  });
-
-  const stepHistory = Effect.fnUntraced(function* (
-    threadId: string,
-    tabId: string | undefined,
-    delta: -1 | 1,
-  ) {
-    const tab = yield* pickTab(threadId, tabId);
-    const next = tab.historyIndex + delta;
-    if (next < 0 || next >= tab.history.length) {
-      return { tab: snapshotOf(tab), navigated: false };
-    }
-    tab.historyIndex = next;
-    const current = tab.history[next] ?? null;
-    tab.title = hostOf(current);
-    tab.status = "loading";
-    tab.error = null;
-    tab.revision += 1;
-    tab.updatedAt = now();
-    const snap = snapshotOf(tab);
-    yield* record(threadId, { type: "updated", tab: snap });
-    return { tab: snap, navigated: true };
+    return yield* changed(tab);
   });
 
   const reload = Effect.fnUntraced(function* (threadId: string, tabId: string | undefined) {
     const tab = yield* pickTab(threadId, tabId);
-    if (tab.historyIndex < 0) return { tab: snapshotOf(tab), reloaded: false };
+    if (tab.url === null) return { tab: snapshotOf(tab), reloaded: false };
     tab.status = "loading";
     tab.error = null;
     tab.revision += 1;
     tab.updatedAt = now();
-    const snap = snapshotOf(tab);
-    yield* record(threadId, { type: "updated", tab: snap });
-    return { tab: snap, reloaded: true };
+    return { tab: yield* changed(tab), reloaded: true };
   });
 
   const close = Effect.fnUntraced(function* (threadId: string, tabId: string) {
@@ -338,46 +287,75 @@ export const make = Effect.gen(function* () {
     readonly url?: string | undefined;
     readonly title?: string | undefined;
     readonly error?: string | null | undefined;
+    readonly canGoBack?: boolean | undefined;
+    readonly canGoForward?: boolean | undefined;
   }) {
     const tab = byThread.get(input.threadId)?.get(input.tabId);
     if (tab === undefined || input.revision < tab.revision) return null;
 
-    let changed = false;
-    if (input.url !== undefined) {
-      const normalized = yield* normalizeUrl(input.url).pipe(
-        Effect.catchTag("CommandFailure", () => Effect.succeed(null)),
-      );
-      if (normalized !== null) {
-        const current = tab.historyIndex >= 0 ? tab.history[tab.historyIndex] : undefined;
-        if (normalized !== current) {
-          pushHistory(tab, normalized);
-          changed = true;
-        }
-      }
+    const url =
+      input.url === undefined
+        ? tab.url
+        : yield* normalizeUrl(input.url).pipe(
+            Effect.catchTag("CommandFailure", () => Effect.succeed(tab.url)),
+          );
+    const next = {
+      url,
+      title: input.title?.trim().slice(0, MAX_TITLE_LENGTH) || tab.title || hostOf(url),
+      status: input.status,
+      error: input.status === "error" ? (input.error ?? "Failed to load page.") : null,
+      canGoBack: input.canGoBack ?? tab.canGoBack,
+      canGoForward: input.canGoForward ?? tab.canGoForward,
+    };
+    if (
+      tab.url === next.url &&
+      tab.title === next.title &&
+      tab.status === next.status &&
+      tab.error === next.error &&
+      tab.canGoBack === next.canGoBack &&
+      tab.canGoForward === next.canGoForward
+    ) {
+      return snapshotOf(tab);
     }
+    Object.assign(tab, next, { updatedAt: now() });
+    return yield* changed(tab);
+  });
 
-    const nextTitle =
-      input.title !== undefined && input.title.trim().length > 0
-        ? input.title.trim().slice(0, MAX_TITLE_LENGTH)
-        : tab.title ||
-          hostOf(tab.historyIndex >= 0 ? (tab.history[tab.historyIndex] ?? null) : null);
-    const nextError = input.status === "error" ? (input.error ?? "Failed to load page.") : null;
+  /** Names the window that has the tab's page open, or none. */
+  const setWindow = Effect.fnUntraced(function* (
+    threadId: string,
+    tabId: string,
+    window: string | null,
+  ) {
+    const tab = yield* pickTab(threadId, tabId);
+    if (tab.window === window) return snapshotOf(tab);
+    tab.window = window;
+    return yield* changed(tab);
+  });
 
-    if (tab.status !== input.status || tab.title !== nextTitle || tab.error !== nextError) {
-      tab.status = input.status;
-      tab.title = nextTitle;
-      tab.error = nextError;
-      changed = true;
-    }
-
-    const snap = snapshotOf(tab);
-    if (changed) {
-      tab.updatedAt = now();
-      const fresh = snapshotOf(tab);
-      yield* record(input.threadId, { type: "updated", tab: fresh });
-      return fresh;
-    }
-    return snap;
+  /** Takes back a tab a window kept open while this kernel forgot it. */
+  const restore = Effect.fnUntraced(function* (window: string, kept: Kept) {
+    const tabs = threadTabs(kept.threadId);
+    if (tabs.has(kept.tabId) || tabs.size >= MAX_TABS_PER_THREAD) return;
+    const url = yield* normalizeUrl(kept.url);
+    const tab: TabState = {
+      threadId: kept.threadId,
+      tabId: kept.tabId,
+      url,
+      title: kept.title.slice(0, MAX_TITLE_LENGTH) || hostOf(url),
+      status: "ready",
+      error: null,
+      canGoBack: false,
+      canGoForward: false,
+      revision: kept.revision,
+      openedBy: kept.openedBy,
+      window,
+      reveal: false,
+      revealSeq: 0,
+      updatedAt: now(),
+    };
+    tabs.set(kept.tabId, tab);
+    yield* changed(tab);
   });
 
   const subscribe = (
@@ -413,14 +391,15 @@ export const make = Effect.gen(function* () {
 
   return {
     list: listTabs,
+    find,
     get,
     open,
     navigate,
-    back: (threadId: string, tabId: string | undefined) => stepHistory(threadId, tabId, -1),
-    forward: (threadId: string, tabId: string | undefined) => stepHistory(threadId, tabId, 1),
     reload,
     close,
     reportStatus,
+    setWindow,
+    restore,
     subscribe,
   };
 });

@@ -9,6 +9,437 @@
   "specifiers": {},
   "files": [
     {
+      "upstream": "crates/browser-pane/src/address.rs",
+      "local": "crates/browser-pane/src/address.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "Names an empty tab without OpenCode's translations."
+    },
+    {
+      "upstream": "crates/browser-pane/src/background.rs",
+      "local": "crates/browser-pane/src/background.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/cef_runtime.rs",
+      "local": "crates/browser-pane/src/cef_runtime.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/client/bytes.rs",
+      "local": "crates/browser-pane/src/client/bytes.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/client/ids.rs",
+      "local": "crates/browser-pane/src/client/ids.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/client/input.rs",
+      "local": "crates/browser-pane/src/client/input.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/client/mod.rs",
+      "local": "crates/browser-pane/src/client/mod.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "Drops the cookie import, and keeps each space's profile and engine apart."
+    },
+    {
+      "upstream": "crates/browser-pane/src/client/navigation.rs",
+      "local": "crates/browser-pane/src/client/navigation.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/client/poll/cdp.rs",
+      "local": "crates/browser-pane/src/client/poll/cdp.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/client/poll/dispatch.rs",
+      "local": "crates/browser-pane/src/client/poll/dispatch.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "Drops the replies to the cookie import, which Unblock leaves out."
+    },
+    {
+      "upstream": "crates/browser-pane/src/client/poll/mod.rs",
+      "local": "crates/browser-pane/src/client/poll/mod.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "The engine is pinned, so there is no newer one to look for."
+    },
+    {
+      "upstream": "crates/browser-pane/src/client/poll/visibility.rs",
+      "local": "crates/browser-pane/src/client/poll/visibility.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/client/residency.rs",
+      "local": "crates/browser-pane/src/client/residency.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/client/snapshot.rs",
+      "local": "crates/browser-pane/src/client/snapshot.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/device.rs",
+      "local": "crates/browser-pane/src/device.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/dmabuf.rs",
+      "local": "crates/browser-pane/src/dmabuf.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/download.rs",
+      "local": "crates/browser-pane/src/download.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/ended.rs",
+      "local": "crates/browser-pane/src/ended.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/engine_log.rs",
+      "local": "crates/browser-pane/src/engine_log.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/extensions/mod.rs",
+      "local": "crates/browser-pane/src/extensions/mod.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "Unblock installs no browser extensions, so it does not carry their manager."
+    },
+    {
+      "upstream": "crates/browser-pane/src/extensions/popup.rs",
+      "local": "crates/browser-pane/src/extensions/popup.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/fd_lines.rs",
+      "local": "crates/browser-pane/src/fd_lines.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/find.rs",
+      "local": "crates/browser-pane/src/find.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "Says in Unblock's words why there is no browser."
+    },
+    {
+      "upstream": "crates/browser-pane/src/find/cdp.rs",
+      "local": "crates/browser-pane/src/find/cdp.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/find/downloads.rs",
+      "local": "crates/browser-pane/src/find/downloads.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/find/open.rs",
+      "local": "crates/browser-pane/src/find/open.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/find/remote.rs",
+      "local": "crates/browser-pane/src/find/remote.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/frame.rs",
+      "local": "crates/browser-pane/src/frame.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/installer.rs",
+      "local": "crates/browser-pane/src/installer.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "Uses Unblock's folders, and a socket for each profile."
+    },
+    {
+      "upstream": "crates/browser-pane/src/keys.rs",
+      "local": "crates/browser-pane/src/keys.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/lib.rs",
+      "local": "crates/browser-pane/src/lib.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "Leaves out the cookie import, history and agent tools Unblock does not use."
+    },
+    {
+      "upstream": "crates/browser-pane/src/mach_pipe.rs",
+      "local": "crates/browser-pane/src/mach_pipe.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/machine.rs",
+      "local": "crates/browser-pane/src/machine.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/prefetch/install.rs",
+      "local": "crates/browser-pane/src/prefetch/install.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/prefetch/job.rs",
+      "local": "crates/browser-pane/src/prefetch/job.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/prefetch/mod.rs",
+      "local": "crates/browser-pane/src/prefetch/mod.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/preview.rs",
+      "local": "crates/browser-pane/src/preview.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/private_dir.rs",
+      "local": "crates/browser-pane/src/private_dir.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/profile.rs",
+      "local": "crates/browser-pane/src/profile.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/prompts/host.rs",
+      "local": "crates/browser-pane/src/prompts/host.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/prompts/mod.rs",
+      "local": "crates/browser-pane/src/prompts/mod.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/prompts/permission.rs",
+      "local": "crates/browser-pane/src/prompts/permission.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/prompts/store.rs",
+      "local": "crates/browser-pane/src/prompts/store.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/prompts/tab.rs",
+      "local": "crates/browser-pane/src/prompts/tab.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/protocol/engine.rs",
+      "local": "crates/browser-pane/src/protocol/engine.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/protocol/host.rs",
+      "local": "crates/browser-pane/src/protocol/host.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/protocol/mod.rs",
+      "local": "crates/browser-pane/src/protocol/mod.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/protocol/types.rs",
+      "local": "crates/browser-pane/src/protocol/types.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/residency.rs",
+      "local": "crates/browser-pane/src/residency.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/scroll_cursor.rs",
+      "local": "crates/browser-pane/src/scroll_cursor.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/sidecar.rs",
+      "local": "crates/browser-pane/src/sidecar.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "Says where a host's engine listens, for the tests' stand-in."
+    },
+    {
+      "upstream": "crates/browser-pane/src/site_zoom.rs",
+      "local": "crates/browser-pane/src/site_zoom.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/surface.rs",
+      "local": "crates/browser-pane/src/surface.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "Lets the app keep its own shortcuts from a page."
+    },
+    {
+      "upstream": "crates/browser-pane/src/surface/ime.rs",
+      "local": "crates/browser-pane/src/surface/ime.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/transport/answers.rs",
+      "local": "crates/browser-pane/src/transport/answers.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/transport/cpu_slots/mod.rs",
+      "local": "crates/browser-pane/src/transport/cpu_slots/mod.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/transport/cpu_slots/os.rs",
+      "local": "crates/browser-pane/src/transport/cpu_slots/os.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/transport/line.rs",
+      "local": "crates/browser-pane/src/transport/line.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/transport/mod.rs",
+      "local": "crates/browser-pane/src/transport/mod.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/transport/mux/mod.rs",
+      "local": "crates/browser-pane/src/transport/mux/mod.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/transport/mux/state.rs",
+      "local": "crates/browser-pane/src/transport/mux/state.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/transport/os_proc.rs",
+      "local": "crates/browser-pane/src/transport/os_proc.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/transport/paint.rs",
+      "local": "crates/browser-pane/src/transport/paint.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/transport/proc.rs",
+      "local": "crates/browser-pane/src/transport/proc.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "Starts the engine in English without OpenCode's translations."
+    },
+    {
+      "upstream": "crates/browser-pane/src/trust.rs",
+      "local": "crates/browser-pane/src/trust.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-pane/src/unpack.rs",
+      "local": "crates/browser-pane/src/unpack.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-policy/src/agent.rs",
+      "local": "crates/browser-policy/src/agent.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-policy/src/app_links.rs",
+      "local": "crates/browser-policy/src/app_links.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-policy/src/cdp.rs",
+      "local": "crates/browser-policy/src/cdp.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-policy/src/download.rs",
+      "local": "crates/browser-policy/src/download.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-policy/src/lib.rs",
+      "local": "crates/browser-policy/src/lib.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-policy/src/local_fs/mod.rs",
+      "local": "crates/browser-policy/src/local_fs/mod.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-policy/src/local_fs/unix.rs",
+      "local": "crates/browser-policy/src/local_fs/unix.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-policy/src/local_fs/unix_mounts.rs",
+      "local": "crates/browser-policy/src/local_fs/unix_mounts.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-policy/src/local_fs/windows.rs",
+      "local": "crates/browser-policy/src/local_fs/windows.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-policy/src/local_path.rs",
+      "local": "crates/browser-policy/src/local_path.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-policy/src/network.rs",
+      "local": "crates/browser-policy/src/network.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-policy/src/osc8_display.rs",
+      "local": "crates/browser-policy/src/osc8_display.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-policy/src/preview.rs",
+      "local": "crates/browser-policy/src/preview.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/browser-policy/src/workspace_root.rs",
+      "local": "crates/browser-policy/src/workspace_root.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/net-trust/src/lib.rs",
+      "local": "crates/net-trust/src/lib.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/net-trust/src/sidecar/fs.rs",
+      "local": "crates/net-trust/src/sidecar/fs.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/net-trust/src/sidecar/mod.rs",
+      "local": "crates/net-trust/src/sidecar/mod.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
+      "upstream": "crates/tar-zst/src/lib.rs",
+      "local": "crates/tar-zst/src/lib.rs",
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+    },
+    {
       "upstream": "crates/terminal/build.rs",
       "local": "crates/terminal/build.rs",
       "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"

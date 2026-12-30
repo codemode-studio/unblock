@@ -337,6 +337,7 @@ pub struct Window {
     pending_switch: Option<PendingSwitch>,
     inactive_spaces: HashMap<PathBuf, SpaceSnapshot>,
     space_generation: u64,
+    pub(crate) browser: crate::browser_surface::Browser,
 }
 
 /// A second instance of the thread view, for the side chat open in the right panel beside its
@@ -1120,6 +1121,7 @@ impl Window {
             pending_switch: None,
             inactive_spaces: HashMap::new(),
             space_generation: 0,
+            browser: Default::default(),
         }
     }
 
@@ -2076,6 +2078,7 @@ impl Window {
         web_surface::leave_space();
         crate::video_surface::leave_space();
         crate::terminal_surface::leave_space();
+        crate::browser_surface::leave_space();
         *self = next;
     }
 
@@ -2602,6 +2605,12 @@ pub fn modifiers(window: &mut Window, mods: rune::Mods, tx: &mut rune::Tx) {
     tx.live_only();
 }
 
+/// Gives text an input method made to the terminal or the page that has the keyboard.
+fn on_ime(window: &mut Window, ime: &rune::Ime, tx: &mut rune::Tx) -> bool {
+    crate::terminal_surface::on_ime(window, ime, tx)
+        || crate::browser_surface::on_ime(window, ime, tx)
+}
+
 pub enum Launch {
     Fixture,
     /// The kernel's socket and, to keep the window's session between launches, the file to keep it in.
@@ -2617,12 +2626,15 @@ pub fn app(launch: Launch, checkout: Option<PathBuf>) -> rune::App<Window> {
             .prewarm_effects(true)
             .blur_policy(rune::BlurPolicy::Auto)
             .on_modifiers(modifiers)
-            .on_quit(|_, _| web_surface::shutdown())
-            .on_ime(crate::terminal_surface::on_ime)
+            .on_quit(|window: &mut Window, _| {
+                web_surface::shutdown();
+                window.browser.quit();
+            })
+            .on_ime(on_ime)
             .on_open_url(Window::open_link),
     );
     let checkout = checkout.map(Arc::<Path>::from);
-    match launch {
+    let app = match launch {
         Launch::Fixture => app.init(move || with_shell(desktop().from_checkout(checkout))),
         Launch::Socket(path, session) => app.init(move || {
             let mut window = connected_window(Kernel::new(path), checkout);
@@ -2636,7 +2648,9 @@ pub fn app(launch: Launch, checkout: Option<PathBuf>) -> rune::App<Window> {
         Launch::Persistent(space) => {
             app.init(move || connected_window(Kernel::persistent(space), checkout))
         }
-    }
+    };
+    let handle = app.handle();
+    app.on_ready(move |_| crate::browser_surface::wake_through(handle.clone()))
 }
 
 pub fn spec() -> AppSpec<Window> {
@@ -2683,12 +2697,15 @@ pub fn spec() -> AppSpec<Window> {
         let mut polled = s.side.rest_unseen();
         if let Some(kernel) = &s.kernel {
             crate::surface_link::set_source(kernel.socket_path(), kernel.home());
+            if let Some(folder) = kernel.browser_folder() {
+                s.browser.keep_in(&folder);
+            }
         }
         web_surface::close_unshown(tx);
         crate::video_surface::close_unshown(tx);
-        polled |= web_surface::poll(s, tx);
         polled |= crate::video_surface::poll(s, tx);
         polled |= crate::terminal_surface::poll(s, t, tx);
+        polled |= crate::browser_surface::poll(s, s.window_focused.get(), tx);
         crate::player::poll(tx);
         crate::pdf::poll(tx);
         let img_rev = crate::images::revision();
@@ -2852,6 +2869,7 @@ mod tests {
 
     mod automations;
     mod background;
+    mod browser;
     mod composer_motion;
     mod conversation;
     mod design;
@@ -2921,7 +2939,7 @@ mod tests {
         rt.set_font_families(spec.families.0, spec.families.1);
         rt.poll = spec.poll;
         rt.on_key = spec.on_key;
-        rt.hooks.on_ime = Some(crate::terminal_surface::on_ime);
+        rt.hooks.on_ime = Some(on_ime);
         rt.frame(0.);
         rt
     }

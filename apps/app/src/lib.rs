@@ -1,3 +1,4 @@
+mod browser_surface;
 mod canvas;
 mod citation;
 mod extension_views;

@@ -18,6 +18,7 @@ pub(super) struct Shell {
 impl Drop for Shell {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.socket);
+        let _ = std::fs::remove_dir_all(self.socket.with_extension("browser"));
     }
 }
 
@@ -75,7 +76,7 @@ impl Shell {
         runtime_on(self.socket.clone(), false)
     }
 
-    fn write(&self, frame: Value) {
+    pub(super) fn write(&self, frame: Value) {
         let mut terminal = self.terminal.lock().unwrap();
         writeln!(terminal.as_mut().unwrap(), "{frame}").unwrap();
     }
@@ -90,18 +91,22 @@ impl Shell {
         self.says(json!({"type": "output", "data": STANDARD.encode(text)}));
     }
 
-    fn accepts(&self, call: &Value) {
+    pub(super) fn accepts(&self, call: &Value) {
         self.write(json!({"id": call["id"], "result": {}}));
+    }
+
+    pub(super) fn any(&self, rt: &mut Runtime<Window>) -> Value {
+        let mut call = None;
+        until(rt, "another call", |_| {
+            call = self.calls.try_recv().ok();
+            call.is_some()
+        });
+        call.unwrap()
     }
 
     /// The next call the terminal makes, which must be `wanted`.
     pub(super) fn next(&self, rt: &mut Runtime<Window>, wanted: &str) -> Value {
-        let mut call = None;
-        until(rt, wanted, |_| {
-            call = self.calls.try_recv().ok();
-            call.is_some()
-        });
-        let call = call.unwrap();
+        let call = self.any(rt);
         assert_eq!(name(&call), wanted, "{call}");
         call
     }
@@ -128,13 +133,17 @@ impl Shell {
 }
 
 /// What a call asks of the machine the thread is on.
-fn input(call: &Value) -> &Value {
+pub(super) fn input(call: &Value) -> &Value {
     let input = &call["params"]["input"];
     input.get("input").unwrap_or(input)
 }
 
 /// Draws frames until `done`, since the terminal works on threads of its own.
-fn until(rt: &mut Runtime<Window>, what: &str, mut done: impl FnMut(&mut Runtime<Window>) -> bool) {
+pub(super) fn until(
+    rt: &mut Runtime<Window>,
+    what: &str,
+    mut done: impl FnMut(&mut Runtime<Window>) -> bool,
+) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !done(rt) {
         assert!(Instant::now() < deadline, "never saw {what}");
@@ -174,7 +183,7 @@ fn ctrl(letter: char, shift: bool) -> rune::KeyEvent {
 }
 
 /// The app's own shortcut on a letter.
-fn app(letter: char, shift: bool) -> rune::KeyEvent {
+pub(super) fn app(letter: char, shift: bool) -> rune::KeyEvent {
     let mac = cfg!(target_os = "macos");
     rune::KeyEvent {
         key: rune::Key::Command(letter),
@@ -187,13 +196,13 @@ fn app(letter: char, shift: bool) -> rune::KeyEvent {
     }
 }
 
-fn stroke(rt: &mut Runtime<Window>, event: rune::KeyEvent) {
+pub(super) fn stroke(rt: &mut Runtime<Window>, event: rune::KeyEvent) {
     rt.key(event.clone());
     rt.key_up(event);
     rt.frame(0.016);
 }
 
-fn types(rt: &mut Runtime<Window>, text: &str) {
+pub(super) fn types(rt: &mut Runtime<Window>, text: &str) {
     for letter in text.chars() {
         stroke(
             rt,

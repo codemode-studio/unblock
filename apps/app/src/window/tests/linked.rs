@@ -139,7 +139,7 @@ fn threads_of_a_linked_machine_are_listed_and_everything_they_ask_goes_there() {
     reply(&mut rt, &listing, json!([]));
     rt.frame(0.3);
     assert!(
-        rt.find("palette-threads.handoff").is_none() && rt.find("palette-panel.browser").is_none()
+        rt.find("palette-threads.handoff").is_none() && rt.find("palette-panel.browser").is_some()
     );
     rt.paste("Pin thread");
     rt.frame(0.3);

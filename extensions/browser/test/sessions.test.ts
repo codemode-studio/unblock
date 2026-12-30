@@ -26,7 +26,7 @@ describe("browser sessions", () => {
     expect(result.blank).toContain("Enter a URL");
   });
 
-  it("tracks history for back, forward, reload, and in-page link reports", async () => {
+  it("takes the page's own reports, and none from before the tab moved on", async () => {
     const result = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -36,63 +36,55 @@ describe("browser sessions", () => {
             url: "http://127.0.0.1:8080/one",
             openedBy: "person",
           });
+          const { threadId, tabId } = opened;
           const nav = yield* sessions.navigate({
-            threadId: "t1",
-            tabId: opened.tabId,
+            threadId,
+            tabId,
             url: "http://127.0.0.1:8080/two",
           });
           const stale = yield* sessions.reportStatus({
-            threadId: "t1",
-            tabId: opened.tabId,
+            threadId,
+            tabId,
             revision: opened.revision,
             status: "ready",
             title: "Stale One",
           });
-          const ready = yield* sessions.reportStatus({
-            threadId: "t1",
-            tabId: opened.tabId,
-            revision: nav.revision,
-            status: "ready",
-            title: "Page Two",
-          });
           const clicked = yield* sessions.reportStatus({
-            threadId: "t1",
-            tabId: opened.tabId,
+            threadId,
+            tabId,
             revision: nav.revision,
             status: "ready",
             url: "http://127.0.0.1:8080/three",
             title: "Page Three",
+            canGoBack: true,
           });
-          const back = yield* sessions.back("t1", opened.tabId);
-          const forward = yield* sessions.forward("t1", opened.tabId);
-          const reloaded = yield* sessions.reload("t1", opened.tabId);
+          const reloaded = yield* sessions.reload(threadId, tabId);
           const failed = yield* sessions.reportStatus({
-            threadId: "t1",
-            tabId: opened.tabId,
+            threadId,
+            tabId,
             revision: reloaded.tab.revision,
             status: "error",
             error: "Connection refused",
           });
-          return { opened, nav, stale, ready, clicked, back, forward, reloaded, failed };
+          return { opened, nav, stale, clicked, reloaded, failed };
         }),
       ),
     );
 
-    expect(result.opened.status).toBe("loading");
-    expect(result.opened.canGoBack).toBe(false);
-    expect(result.nav.canGoBack).toBe(true);
+    expect(result.opened).toMatchObject({ status: "loading", canGoBack: false });
     expect(result.stale).toBeNull();
-    expect(result.ready?.status).toBe("ready");
-    expect(result.ready?.title).toBe("Page Two");
-    expect(result.clicked?.url).toBe("http://127.0.0.1:8080/three");
-    expect(result.back.navigated).toBe(true);
-    expect(result.back.tab.url).toBe("http://127.0.0.1:8080/two");
-    expect(result.back.tab.canGoForward).toBe(true);
-    expect(result.forward.tab.url).toBe("http://127.0.0.1:8080/three");
-    expect(result.reloaded.reloaded).toBe(true);
-    expect(result.reloaded.tab.revision).toBeGreaterThan(result.forward.tab.revision);
-    expect(result.failed?.status).toBe("error");
-    expect(result.failed?.error).toBe("Connection refused");
+    expect(result.clicked).toMatchObject({
+      url: "http://127.0.0.1:8080/three",
+      title: "Page Three",
+      status: "ready",
+      canGoBack: true,
+    });
+    expect(result.reloaded.tab).toMatchObject({
+      url: "http://127.0.0.1:8080/three",
+      status: "loading",
+      revision: result.nav.revision + 1,
+    });
+    expect(result.failed).toMatchObject({ status: "error", error: "Connection refused" });
   });
 
   it("reuses agent tabs by default, sets revealSeq, and streams updates and resume", async () => {

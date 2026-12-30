@@ -141,6 +141,18 @@ impl Kernel {
         }
     }
 
+    /// Where this window's browser keeps what its pages store, apart from other spaces'.
+    pub(crate) fn browser_folder(&self) -> Option<PathBuf> {
+        match &self.target {
+            Target::Ready(workspace) => {
+                let space = workspace.home.join("spaces").join(&workspace.space);
+                Some(space.join("browser"))
+            }
+            Target::Socket(path) => Some(path.with_extension("browser")),
+            Target::Local(_) => None,
+        }
+    }
+
     pub(crate) fn direct_socket(&self) -> Option<&std::path::Path> {
         match &self.target {
             Target::Socket(path) => Some(path),

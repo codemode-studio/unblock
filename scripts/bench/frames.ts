@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import { parseArgs, promisify } from "node:util";
@@ -512,6 +514,43 @@ const runSingle = async (
           await sleep(200);
         });
         await toggle();
+        await sleep(300);
+      }
+
+      if (want.has("browser")) {
+        const cards = Array.from(
+          { length: 600 },
+          (_, at) =>
+            `<article><h2>Order ${at}</h2><p>${"A line of the order. ".repeat(12)}</p></article>`,
+        );
+        const page = `<!doctype html><title>Orders</title><style>
+          article { margin: 12px; padding: 12px; border-radius: 12px; box-shadow: 0 2px 12px #0003 }
+          i { display: block; width: 40px; height: 40px; background: teal; animation: spin 1s linear infinite }
+          @keyframes spin { to { transform: rotate(1turn) } }
+          </style><i></i>${cards.join("")}`;
+        const site = createServer((_, response) => {
+          response.setHeader("content-type", "text/html; charset=utf-8");
+          response.end(page);
+        });
+        await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+        const { port } = site.address() as AddressInfo;
+        const url = `http://127.0.0.1:${port}/`;
+        await invoke("browser.open", { threadId, url, reveal: true });
+        await invoke("browser.snapshot", { threadId });
+        await wait({ key: "browser-body" });
+        await sleep(400);
+        await measure("browser", async () => {
+          await sleep(600);
+          await inSequence(indexes(60), async (i) => {
+            await input([
+              { type: "wheel", key: "browser-body", dy: i < 40 ? -160 : 160, precise: true },
+            ]);
+          });
+          await sleep(300);
+        });
+        site.closeAllConnections();
+        site.close();
+        await tap("right-panel");
         await sleep(300);
       }
 

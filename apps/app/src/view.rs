@@ -4535,6 +4535,7 @@ impl View {
                 host.register_module("@unblock/appInfo", app_info);
                 asked.register(host);
                 crate::terminal_surface::register(host);
+                crate::browser_surface::register(host);
                 reader.register(host)?;
                 Ok(())
             })
@@ -4657,6 +4658,7 @@ impl View {
             .node(web_surface::node(current.clone()))
             .node(crate::video_surface::node())
             .node(crate::terminal_surface::node(current.clone(), sizes.clone()))
+            .node(crate::browser_surface::node(current.clone()))
             .node(crate::extension_views::node(extension_views.clone()))
             .node(icons::node())
             .node(citation::node());

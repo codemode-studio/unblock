@@ -1,0 +1,12 @@
+--- a/crates/browser-pane/src/sidecar.rs
++++ b/crates/browser-pane/src/sidecar.rs
+@@ -196,7 +196,8 @@ impl BrowserHost {
+         }
+     }
+ 
+-    pub(crate) fn engine_socket(&self) -> Result<std::path::PathBuf, &'static str> {
++    /// Where this host's engine listens.
++    pub fn engine_socket(&self) -> Result<std::path::PathBuf, &'static str> {
+         self.socket_override.as_deref().map_or_else(installer::try_socket_path, installer::custom_socket)
+     }
+ 

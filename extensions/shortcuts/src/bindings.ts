@@ -73,6 +73,10 @@ export const catalog: ReadonlyArray<Entry> = [
   entry("diff.toggle", "panel"),
   entry("preview.refresh", "panel"),
   entry("preview.focusUrl", "panel"),
+  entry("preview.find", "panel"),
+  entry("preview.zoomIn", "panel"),
+  entry("preview.zoomOut", "panel"),
+  entry("preview.resetZoom", "panel"),
 ];
 
 const supported: ReadonlySet<string> = new Set(catalog.map((each) => each.id));

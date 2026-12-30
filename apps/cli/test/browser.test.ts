@@ -1,11 +1,13 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeHTTP from "node:http";
+import * as NodeNet from "node:net";
 import * as NodeURL from "node:url";
 
 import * as KernelClient from "@unblock/client";
 import type { Caller } from "@unblock/contracts/caller";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
@@ -32,9 +34,13 @@ const BrowserTab = Schema.Struct({
   canGoForward: Schema.Boolean,
   revision: Schema.Int,
   openedBy: Schema.Literals(["person", "agent"]),
+  window: Schema.NullOr(Schema.String),
   reveal: Schema.Boolean,
   revealSeq: Schema.Int,
 });
+
+const tabOf = (output: unknown) =>
+  Schema.decodeUnknownSync(Schema.Struct({ tab: BrowserTab }))(output).tab;
 
 const TabEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("snapshot"), tabs: Schema.Array(BrowserTab) }),
@@ -173,12 +179,6 @@ describe("browser extension", () => {
             const back = Schema.decodeUnknownSync(
               Schema.Struct({ tab: BrowserTab, navigated: Schema.Boolean }),
             )(yield* unRun(kernel.home, "browser.back", { threadId, tabId: opened.tab.tabId }));
-            yield* Queue.take(queue);
-
-            const forward = Schema.decodeUnknownSync(
-              Schema.Struct({ tab: BrowserTab, navigated: Schema.Boolean }),
-            )(yield* unRun(kernel.home, "browser.forward", { threadId, tabId: opened.tab.tabId }));
-            yield* Queue.take(queue);
 
             const reloaded = Schema.decodeUnknownSync(
               Schema.Struct({ tab: BrowserTab, reloaded: Schema.Boolean }),
@@ -204,7 +204,6 @@ describe("browser extension", () => {
               reported: reported.tab,
               afterReport,
               back,
-              forward,
               reloaded,
               listed: listed.tabs,
               closed: closed.closed,
@@ -219,16 +218,14 @@ describe("browser extension", () => {
       expect(observed.opened.openedBy).toBe("person");
       expect(observed.afterOpen.type).toBe("updated");
       expect(observed.navigated.url).toBe("http://127.0.0.1:4123/docs");
-      expect(observed.navigated.canGoBack).toBe(true);
       expect(observed.afterNav.type).toBe("updated");
       expect(observed.reported?.title).toBe("Docs Home");
       expect(observed.reported?.status).toBe("ready");
       expect(observed.afterReport.type).toBe("updated");
-      expect(observed.back.navigated).toBe(true);
-      expect(observed.back.tab.url).toBe("http://127.0.0.1:4123/home");
-      expect(observed.forward.tab.url).toBe("http://127.0.0.1:4123/docs");
+      // No page is open yet, so there is no history to go back through.
+      expect(observed.back.navigated).toBe(false);
       expect(observed.reloaded.reloaded).toBe(true);
-      expect(observed.reloaded.tab.revision).toBeGreaterThan(observed.forward.tab.revision);
+      expect(observed.reloaded.tab.revision).toBeGreaterThan(observed.navigated.revision);
       expect(observed.listed).toHaveLength(1);
       expect(observed.closed).toBe(true);
       expect(observed.afterClose).toEqual({
@@ -857,6 +854,244 @@ describe("browser extension", () => {
             tabId: opened2.tab.tabId,
           }),
         );
+      } finally {
+        server.close();
+      }
+    },
+    SLOW.timeout,
+  );
+
+  const Work = Schema.Union([
+    Schema.Struct({
+      type: Schema.Literal("attached"),
+      epoch: Schema.String,
+      tabs: Schema.Array(Schema.Struct({ threadId: Schema.String, tabId: Schema.String })),
+    }),
+    Schema.Struct({
+      type: Schema.Literal("ask"),
+      id: Schema.Int,
+      tab: Schema.Struct({ tabId: Schema.String, url: Schema.String, revision: Schema.Int }),
+      ask: Schema.Struct({
+        do: Schema.String,
+        method: Schema.optional(Schema.String),
+        delta: Schema.optional(Schema.Int),
+      }),
+    }),
+    Schema.Struct({ type: Schema.Literal("release"), tabId: Schema.String }),
+  ]);
+  type Work = typeof Work.Type;
+
+  const newThread = invoke("threads.create", {
+    folder: null,
+    modelSelection: scripted,
+    accessMode: "auto-accept-edits",
+  }).pipe(
+    Effect.map(
+      (made) => Schema.decodeUnknownSync(Schema.Struct({ threadId: Schema.String }))(made).threadId,
+    ),
+  );
+  /** A desktop window that answers for the one page it shows, and what it was asked. */
+  const fakeWindow = Effect.fnUntraced(function* (window: string, more: object = {}) {
+    const client = yield* KernelClient.KernelClient;
+    const seen = yield* Queue.unbounded<Work>();
+    const page = { url: "", title: "Shown page", canGoBack: false, canGoForward: false };
+    const answer = (work: Work): unknown => {
+      if (work.type !== "ask") return undefined;
+      if (work.ask.do === "sync") page.url = work.tab.url;
+      if (work.ask.do === "settle") return page;
+      if (work.ask.do === "step") {
+        Object.assign(page, { url: "http://127.0.0.1:4567/before", canGoForward: true });
+        return true;
+      }
+      if (work.ask.do === "console") {
+        const params = { type: "error", args: [{ value: "from the window" }] };
+        return [{ method: "Runtime.consoleAPICalled", params, at: 0 }];
+      }
+      if (work.ask.method === "Runtime.evaluate") {
+        const value = { elements: [], text: "What the person sees", truncated: false };
+        return { result: { value } };
+      }
+      return null;
+    };
+    const following = yield* client["stream.subscribe"]({
+      id: "browser.window",
+      input: { window, ...more },
+    }).pipe(
+      Stream.runForEach(({ item }) =>
+        Effect.gen(function* () {
+          const work = Schema.decodeUnknownSync(Work)(item);
+          yield* Queue.offer(seen, work);
+          if (work.type !== "ask") return;
+          yield* invoke("browser.answer", { window, id: work.id, result: answer(work) });
+        }),
+      ),
+      Effect.forkScoped,
+    );
+    const attached = yield* Queue.take(seen);
+    if (attached.type !== "attached") throw new Error("A window attaches before anything else.");
+    return { attached, seen, close: Fiber.interrupt(following) };
+  });
+
+  it(
+    "gives an agent the page a window shows, and the hidden browser once no window is left",
+    async () => {
+      const outcome = await kernel.run(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const threadId = yield* newThread;
+            const agent: Caller = { who: "agent", level: "auto-accept-edits", thread: threadId };
+            const url = "http://127.0.0.1:4567/app";
+            const first = yield* fakeWindow("window-one");
+            const second = yield* fakeWindow("window-two");
+            yield* invoke("browser.attend", { window: "window-one" });
+            const { tabId } = tabOf(yield* invokeAs(agent, "browser.open", { url }));
+
+            const read = (yield* invokeAs(agent, "browser.snapshot", {})) as {
+              tab: { window: string };
+              title: string;
+              text: string;
+              consoleErrors: ReadonlyArray<{ text: string }>;
+            };
+            const back = (yield* invokeAs(agent, "browser.act", { action: "back" })) as {
+              ok: boolean;
+              tab: { url: string; canGoForward: boolean };
+            };
+            const kept = tabOf(
+              yield* invoke("browser.hold", { threadId, tabId, window: "window-two" }),
+            );
+            const taken = tabOf(
+              yield* invoke("browser.hold", { threadId, tabId, window: "window-two", take: true }),
+            );
+            const released = yield* Queue.take(first.seen).pipe(
+              Effect.repeat({ until: ({ type }) => type === "release" }),
+            );
+            const byAgent = yield* why(
+              invokeAs(agent, "browser.hold", { threadId, tabId, window: "window-two" }),
+            );
+
+            const loose = yield* Deferred.make<void>();
+            const client = yield* KernelClient.KernelClient;
+            yield* client["stream.subscribe"]({ id: "browser.tabs", input: { threadId } }).pipe(
+              Stream.map(({ item }) => decodeEvent(item)),
+              Stream.filter(
+                (event) =>
+                  (event.type === "updated" && event.tab.window === null) ||
+                  (event.type === "snapshot" && event.tabs.every(({ window }) => window === null)),
+              ),
+              Stream.runForEach(() => Deferred.succeed(loose, undefined)),
+              Effect.forkScoped,
+            );
+            yield* first.close;
+            yield* second.close;
+            yield* Deferred.await(loose);
+            const hidden = (yield* invokeAs(agent, "browser.snapshot", {})) as {
+              title: string;
+              tab: { window: string | null };
+            };
+
+            // The window comes back with the page it kept, and with one from an older kernel.
+            const page = { threadId, title: "Kept", revision: 7, openedBy: "person" };
+            const again = yield* fakeWindow("window-two", {
+              epoch: "an older kernel",
+              kept: [
+                { ...page, tabId, url },
+                { ...page, tabId: "tab-forgotten", url: "http://127.0.0.1:4567/kept" },
+              ],
+            });
+            const sameEpoch = yield* fakeWindow("window-one", {
+              epoch: again.attached.epoch,
+              kept: [{ ...page, tabId: "tab-closed", url }],
+            });
+            const { tabs } = Schema.decodeUnknownSync(
+              Schema.Struct({ tabs: Schema.Array(BrowserTab) }),
+            )(yield* invoke("browser.list", { threadId }));
+            return {
+              tabId,
+              read,
+              back,
+              kept,
+              taken,
+              released,
+              byAgent,
+              hidden,
+              again: again.attached.tabs.map((tab) => tab.tabId),
+              sameEpoch: sameEpoch.attached.tabs,
+              tabs,
+            };
+          }),
+        ),
+      );
+
+      expect(outcome.read).toMatchObject({
+        title: "Shown page",
+        text: "What the person sees",
+        tab: { window: "window-one" },
+      });
+      expect(outcome.read.consoleErrors.map(({ text }) => text)).toEqual(["from the window"]);
+      expect(outcome.back).toMatchObject({
+        ok: true,
+        tab: { url: "http://127.0.0.1:4567/before", canGoForward: true },
+      });
+      expect(outcome.kept.window).toBe("window-one");
+      expect(outcome.taken.window).toBe("window-two");
+      expect(outcome.released).toMatchObject({ type: "release", tabId: outcome.tabId });
+      expect(outcome.byAgent).toContain("not available to agents");
+      expect(outcome.hidden).toMatchObject({ title: "Demo App", tab: { window: null } });
+      expect(outcome.again).toEqual([outcome.tabId, "tab-forgotten"]);
+      expect(outcome.sameEpoch).toEqual([]);
+      expect(outcome.tabs.map(({ tabId }) => tabId)).toEqual([outcome.tabId, "tab-forgotten"]);
+    },
+    SLOW.timeout,
+  );
+
+  it(
+    "carries a page's connection to what runs on this machine, for a person with full access",
+    async () => {
+      const server = NodeNet.createServer((socket) => {
+        socket.once("data", (bytes) => socket.end(`echo:${bytes.toString("utf8")}`));
+      });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const { port } = server.address() as NodeNet.AddressInfo;
+      const Item = Schema.Struct({
+        type: Schema.Literals(["open", "data", "end"]),
+        data: Schema.optional(Schema.String),
+        error: Schema.optional(Schema.NullOr(Schema.String)),
+      });
+      const tunnel = (id: string, to: number, level: Caller["level"]) =>
+        Effect.gen(function* () {
+          const client = yield* KernelClient.KernelClient;
+          return yield* client["stream.subscribe"]({
+            id: "browser.tunnel",
+            input: { id, host: "127.0.0.1", port: to },
+            caller: { level },
+          }).pipe(
+            Stream.map(({ item }) => Schema.decodeUnknownSync(Item)(item)),
+            Stream.tap(({ type }) =>
+              type === "open"
+                ? invoke("browser.tunnelWrite", {
+                    id,
+                    data: Buffer.from("hello").toString("base64"),
+                  })
+                : Effect.void,
+            ),
+            Stream.runCollect,
+          );
+        });
+      try {
+        const items = await kernel.run(tunnel("tunnel-one", port, "full-access"));
+        expect(items.map(({ type }) => type)).toEqual(["open", "data", "end"]);
+        expect(Buffer.from(items[1]?.data ?? "", "base64").toString("utf8")).toBe("echo:hello");
+        const closed = await kernel.run(
+          why(invoke("browser.tunnelWrite", { id: "tunnel-one", data: "" })),
+        );
+        expect(closed).toContain("closed");
+        const dead = await kernel.run(tunnel("tunnel-two", 1, "full-access"));
+        expect(dead.map(({ type }) => type)).toEqual(["end"]);
+        expect(dead[0]?.error).toContain("ECONNREFUSED");
+        const refused = await kernel.run(
+          tunnel("tunnel-three", port, "auto-accept-edits").pipe(Effect.flip),
+        );
+        expect(String(refused.message)).toContain("full access");
       } finally {
         server.close();
       }

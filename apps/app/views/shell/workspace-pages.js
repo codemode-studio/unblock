@@ -926,7 +926,7 @@ function contextActions(runCommand, openSubmenu, confirm) {
           ctx.openPanel("gallery");
         },
       });
-      if (enabled("browser") && !thread.machine) {
+      if (enabled("browser")) {
         actions.push({
           id: "panel.browser",
           title: "Open browser",
@@ -986,7 +986,7 @@ function contextActions(runCommand, openSubmenu, confirm) {
           kind: "terminal",
           title: script.name,
           scriptId: script.id,
-          ...(enabled("browser") && !thread.machine && script.autoOpenPreview && script.previewUrl
+          ...(enabled("browser") && script.autoOpenPreview && script.previewUrl
             ? { previewUrl: script.previewUrl }
             : {}),
         });

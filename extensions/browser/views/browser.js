@@ -1,6 +1,9 @@
+const act = require("@unblock/browser");
 const ui = require("./view");
 const { label, col, row, box, icon, iconButton, radius, tooltip } = ui;
 const tabs = new Map();
+
+const hostOf = (url) => (url ?? "").replace(/^[a-z]+:\/\//i, "").split("/")[0];
 
 function addressBar(state, url, go, normalizeLocally) {
   const edit = () => {
@@ -90,56 +93,344 @@ function agentBadge() {
   ]);
 }
 
+const TOOLBAR = 44;
+const TYPING_MS = 120;
+
+function findState(state) {
+  const { found } = state.told;
+  const { find } = state;
+  find.result = {
+    query: find.query.trim(),
+    total: found?.total ?? 0,
+    index: Math.max(0, (found?.index ?? 1) - 1),
+  };
+  return find;
+}
+
+function startFind(state) {
+  if (state.find) {
+    state.find.revision++;
+    return;
+  }
+  const find = {
+    query: "",
+    revision: 0,
+    placeholder: "Find in page",
+    search(text, index) {
+      const query = text.trim();
+      const { total, index: at } = find.result ?? {};
+      const next = index !== undefined && query === find.query.trim();
+      find.query = text;
+      const back = next && index !== (at + 1) % total;
+      clearTimeout(find.typing);
+      // Chromium drops a search that another one follows at once.
+      find.typing = setTimeout(
+        () => act(state.id, "find", { query, next, back }),
+        next ? 0 : TYPING_MS,
+      );
+    },
+  };
+  state.find = find;
+}
+
+function endFind(state) {
+  clearTimeout(state.find?.typing);
+  state.find = null;
+  act(state.id, "find", { query: "" });
+  act(state.id, "focus");
+}
+
+function contextMenu(state, input) {
+  const { menu } = state;
+  const done = (run) => () => {
+    state.menu = null;
+    run();
+  };
+  const command = (kind) => done(() => act(state.id, "menu", { id: menu.id, run: { kind } }));
+  const dismiss = done(() => act(state.id, "menu", { id: menu.id }));
+  const beside = (url) =>
+    done(() => {
+      act(state.id, "menu", { id: menu.id });
+      input.open({ kind: "browser", url });
+    });
+  const item = (kind, title, symbol) =>
+    ui.menuItem({ key: "browser-menu-" + kind, title, symbol, onPress: command(kind) });
+  const { told } = state;
+  return [
+    box({ key: "browser-menu-at", pin: { left: menu.x, top: menu.y }, w: 1, h: 1 }),
+    ui.anchored(
+      { anchor: "browser-menu-at", side: "bottom", align: "start", gap: 4, onDismiss: dismiss },
+      [
+        ui.menu({ key: "browser-menu", width: 232, label: "Page" }, [
+          ...(menu.link
+            ? [
+                ui.menuItem({
+                  key: "browser-menu-open-link",
+                  title: "Open link in new tab",
+                  symbol: "plus",
+                  onPress: beside(menu.link),
+                }),
+                ui.copyText({ text: menu.link }, [
+                  ui.menuItem({
+                    key: "browser-menu-copy-link",
+                    title: "Copy link",
+                    symbol: "copy",
+                    onPress: dismiss,
+                  }),
+                ]),
+                ui.menuDivider(),
+              ]
+            : []),
+          menu.cut ? item("cut_to_host", "Cut") : null,
+          menu.copy ? item("copy_to_host", "Copy") : null,
+          menu.paste ? item("paste", "Paste") : null,
+          menu.selection || menu.editable ? item("select_all", "Select all") : null,
+          ...(menu.link || menu.selection || menu.editable
+            ? []
+            : [
+                told.canGoBack ? item("back", "Back", "left") : null,
+                told.canGoForward ? item("forward", "Forward", "forward") : null,
+                item("reload", "Reload", "reload"),
+              ]),
+        ]),
+      ],
+    ),
+  ];
+}
+
+const site = (origin) => hostOf(origin) || "This page";
+
+/** What the page asks with `alert`, `confirm`, `prompt` or before it is left. */
+function pageDialog(state) {
+  const { dialog } = state.told;
+  const answer = (accept) => () => {
+    const text = state.said ?? dialog.text;
+    state.said = undefined;
+    delete state.told.dialog;
+    act(state.id, "dialog", { id: dialog.id, accept, text });
+    act(state.id, "focus");
+  };
+  const leaving = dialog.kind === "leave";
+  return ui.confirmDialog(
+    {
+      key: "browser-dialog",
+      title: leaving ? "Leave this page?" : site(dialog.origin),
+      message: leaving ? "What you entered may not be saved." : dialog.message,
+      confirmTitle: leaving ? "Leave" : "OK",
+      cancelTitle: dialog.kind === "alert" ? "Close" : leaving ? "Stay" : "Cancel",
+      danger: false,
+      onCancel: answer(false),
+      onConfirm: dialog.kind === "alert" ? undefined : answer(true),
+    },
+    dialog.kind === "prompt"
+      ? [
+          ui.input({
+            id: "browser-dialog-" + dialog.id,
+            name: "Answer",
+            initial: dialog.text,
+            transient: true,
+            autoFocus: true,
+            onChange: ({ text }) => {
+              state.said = text;
+            },
+            onSubmit: answer(true),
+          }),
+        ]
+      : null,
+  );
+}
+
+function signIn(state) {
+  const { auth } = state.told;
+  const said = (state.signIn ??= { name: "", password: "" });
+  const answer = (value) => {
+    state.signIn = null;
+    delete state.told.auth;
+    act(state.id, "auth", { id: auth.id, ...value });
+    act(state.id, "focus");
+  };
+  const field = (key, name, secure) =>
+    ui.input({
+      id: "browser-auth-" + key + "-" + auth.id,
+      name,
+      placeholder: name,
+      secure,
+      transient: true,
+      autoFocus: !secure,
+      onChange: ({ text }) => {
+        said[key] = text;
+      },
+      onSubmit: () => answer(said),
+    });
+  return ui.confirmDialog(
+    {
+      key: "browser-auth",
+      title: "Sign in to " + auth.host,
+      message: auth.again ? "That name or password didn’t work." : undefined,
+      confirmTitle: "Sign in",
+      danger: false,
+      onCancel: () => answer({}),
+      onConfirm: () => answer(said),
+    },
+    [col({ w: "full", gap: 8 }, [field("name", "Name"), field("password", "Password", true)])],
+  );
+}
+
+const PERMISSIONS = {
+  camera: "your camera",
+  microphone: "your microphone",
+  location: "your location",
+  notifications: "notifications",
+  "clipboard-read": "your clipboard",
+};
+
+const bar = (key, message, children) =>
+  row(
+    {
+      key,
+      w: "full",
+      h: TOOLBAR,
+      px: 12,
+      gap: 8,
+      align: "center",
+      shrink: false,
+      enter: "none",
+      exit: "none",
+    },
+    [label(message, "control", { grow: 1, minW: 0, truncate: true }), ...children],
+  );
+
+const small = (key, title, onPress, primary) =>
+  ui.button({ key, title, compact: true, primary, onPress });
+
+/** What stands above the page: a failed request, or something the page wants. */
+function notice(state, live) {
+  const { permission, popup } = state.told;
+  if (live.error)
+    return box({ w: "full", px: 12, py: 8, shrink: false }, [
+      ui.feedback("browser-error", live.error, { dismiss: live.clearError }),
+    ]);
+  if (permission) {
+    const wants = permission.kinds.map((kind) => PERMISSIONS[kind] ?? kind).join(" and ");
+    const answer = (allow) => () => {
+      delete state.told.permission;
+      act(state.id, "permission", { id: permission.id, allow });
+    };
+    return bar("browser-permission", `Let ${site(permission.origin)} use ${wants}?`, [
+      small("browser-permission-block", "Block", answer(false)),
+      small("browser-permission-allow", "Allow", answer(true), true),
+    ]);
+  }
+  if (popup) {
+    const answer = (open) => () => {
+      delete state.told.popup;
+      act(state.id, "popup", open);
+    };
+    return bar("browser-popup", "Blocked a pop-up", [
+      small("browser-popup-open", "Open", answer(true)),
+      small("browser-popup-dismiss", "Dismiss", answer(false)),
+    ]);
+  }
+  return null;
+}
+
+const megabytes = (bytes) => Math.round(bytes / 1_000_000);
+
+const empty = (key, title, detail, action) =>
+  ui.emptyState({ key, symbol: "globe", title, detail, action });
+
+/** What takes the page's place while there is none to see. */
+function stand(state, url) {
+  const { told } = state;
+  const retry = small("browser-retry", "Try again", () => act(state.id, "retry"));
+  if (told.refused) return empty("browser-refused", "Can’t show this page", told.refused, retry);
+  if (told.engine === "failed")
+    return empty("browser-failed", "The browser didn’t start", told.engineError, retry);
+  if (told.elsewhere)
+    return empty(
+      "browser-elsewhere",
+      "Open in another window",
+      undefined,
+      small("browser-take", "Move here", () => act(state.id, "take")),
+    );
+  if (told.engine === "downloading")
+    return empty(
+      "browser-downloading",
+      "Downloading the browser",
+      told.total ? `${megabytes(told.done)} of ${megabytes(told.total)} MB` : undefined,
+    );
+  if (told.engine === "installing") return empty("browser-installing", "Installing the browser");
+  if (told.failure && !told.loading) {
+    const crashed = told.failure === "page_crashed";
+    return empty(
+      "browser-unreachable",
+      crashed ? "This page crashed" : "Can’t reach " + hostOf(told.url || url),
+      crashed ? undefined : told.failure,
+      small("browser-reload-failed", "Try again", () => act(state.id, "reload")),
+    );
+  }
+  return null;
+}
+
+const PAGE_KEYS = {
+  "preview.focusUrl": (state) => {
+    state.editing = true;
+  },
+  "preview.refresh": ({ id }) => act(id, "reload"),
+  "preview.find": startFind,
+  "preview.zoomIn": ({ id }) => act(id, "zoom", 1),
+  "preview.zoomOut": ({ id }) => act(id, "zoom", -1),
+  "preview.resetZoom": ({ id }) => act(id, "zoom", 0),
+};
+
 function renderLive(input) {
-  const { tab, threadId, width, height, browser } = input;
-  const key = threadId + "-" + tab.id;
-  if (!tabs.has(key)) tabs.set(key, { editing: false });
+  const { threadId, live } = input;
+  const current = live.tab;
+  const key = threadId + "-" + (current?.tabId ?? input.tab.id);
+  if (!tabs.has(key)) tabs.set(key, { id: key, editing: false, told: {} });
   const state = tabs.get(key);
-  const current = browser.tab;
-  const url = current?.url ?? null;
-  const canGoBack = !!current?.canGoBack;
-  const canGoForward = !!current?.canGoForward;
-  const pageHeight = Math.max(120, Math.round((height || 480) - 44 - (browser.error ? 44 : 0)));
-  const pageWidth = Math.max(240, Math.round(width || 520));
+  const { told } = state;
+  const url = told.url && told.shown ? told.url : (current?.url ?? null);
+  const can = (name) => !!(told.shown ? told[name] : current?.[name]);
+  const step = (name, title, symbol, allowed) =>
+    iconButton({
+      key: "browser-" + name,
+      title,
+      symbol,
+      color: allowed ? "icon-base" : "icon-weaker",
+      onPress: allowed ? () => act(state.id, name) : undefined,
+    });
+  const above = notice(state, live);
+  const width = Math.max(1, Math.round(input.width || 520));
+  const height = Math.max(1, Math.round((input.height || 480) - TOOLBAR - (above ? TOOLBAR : 0)));
+  const instead = current?.url ? stand(state, url) : null;
 
   return col({ key: "browser-view", w: "full", grow: 1, minH: 0 }, [
     ui.toolbar([
       ui.toolbarActions([
-        iconButton({
-          key: "browser-back",
-          title: "Back",
-          symbol: "left",
-          color: canGoBack ? "icon-base" : "icon-weaker",
-          onPress: canGoBack ? browser.back : undefined,
-        }),
-        iconButton({
-          key: "browser-forward",
-          title: "Forward",
-          symbol: "forward",
-          color: canGoForward ? "icon-base" : "icon-weaker",
-          onPress: canGoForward ? browser.forward : undefined,
-        }),
+        step("back", "Back", "left", can("canGoBack")),
+        step("forward", "Forward", "forward", can("canGoForward")),
         ui.shortcuts(
           {
-            commands: ["preview.focusUrl", "preview.refresh"],
+            commands: Object.keys(PAGE_KEYS),
             context: { previewFocus: "browser-view" },
             onPress: ({ command }) => {
-              if (command === "preview.focusUrl") state.editing = true;
-              else if (url) browser.reload();
+              if (url || command === "preview.focusUrl") PAGE_KEYS[command](state);
             },
           },
           [
-            iconButton({
-              key: "browser-reload",
-              title: "Reload",
-              symbol: "reload",
-              color: url ? "icon-base" : "icon-weaker",
-              onPress: url ? browser.reload : undefined,
-            }),
+            told.loading
+              ? step("stop", "Stop", "close", true)
+              : step("reload", "Reload", "reload", !!url),
           ],
         ),
       ]),
-      addressBar(state, url, browser.go, false),
+      addressBar(state, url, live.go, false),
+      told.zoom && told.zoom !== 100
+        ? tooltip({ text: "Reset zoom", side: "bottom" }, [
+            small("browser-zoom", told.zoom + "%", () => act(state.id, "zoom", 0)),
+          ])
+        : null,
       current?.openedBy === "agent" ? agentBadge() : null,
       iconButton({
         key: "browser-terminal",
@@ -148,53 +439,61 @@ function renderLive(input) {
         onPress: () => input.open("terminal"),
       }),
     ]),
-    browser.error
-      ? box({ w: "full", px: 12, py: 8, shrink: false }, [
-          ui.feedback("browser-error", browser.error, {
-            dismiss: browser.clearError,
-          }),
-        ])
-      : null,
-    box(
-      {
-        key: "browser-page-" + (current?.tabId ?? key),
-        w: "full",
-        minH: 0,
-        grow: 1,
-        clip: true,
-      },
-      [
-        url
-          ? ui.webSurface({
-              id: "browser-" + threadId + "-" + current.tabId,
-              kind: "browser",
-              src: url,
-              title: current.title || "Browser",
-              revision: current.revision,
-              width: pageWidth,
-              height: pageHeight,
-              open: true,
-              onState: (report) => browser.reportState(current, report),
-            })
-          : ui.emptyState({
-              symbol: "globe",
-              title: "Open a preview URL",
-              action: ui.button({
-                key: "browser-open",
-                title: "Enter URL",
-                compact: true,
-                onPress: () => {
-                  state.editing = true;
-                },
-              }),
+    above,
+    told.dialog ? pageDialog(state) : null,
+    told.auth ? signIn(state) : null,
+    col({ key: "browser-body", w: "full", h: height, shrink: false, clip: true }, [
+      current?.url
+        ? ui.browserSurface({
+            id: state.id,
+            machine: live.machine,
+            threadId,
+            tabId: current.tabId,
+            url: current.url,
+            revision: current.revision,
+            holder: current.window ?? undefined,
+            openedBy: current.openedBy,
+            label: current.title || "Browser",
+            width,
+            height,
+            onState: (next) => {
+              state.told = next;
+            },
+            onMenu: (menu) => {
+              state.menu = menu;
+            },
+          })
+        : ui.emptyState({
+            symbol: "globe",
+            title: "Open a preview URL",
+            action: small("browser-open", "Enter URL", () => {
+              state.editing = true;
             }),
-      ],
-    ),
+          }),
+      instead
+        ? col(
+            {
+              key: "browser-instead",
+              pin: { left: 0, right: 0, top: 0, bottom: 0 },
+              fill: "bg-base",
+              enter: "none",
+              exit: "none",
+            },
+            [instead],
+          )
+        : null,
+      state.find
+        ? col({ key: "browser-find-bar", pin: { right: 12, top: 8 } }, [
+            ui.findBar(state.id, findState(state), null, () => endFind(state)),
+          ])
+        : null,
+      ...(state.menu ? contextMenu(state, input) : []),
+    ]),
   ]);
 }
 
 module.exports = (input) => {
-  if (input.browser) return renderLive(input);
+  if (input.live) return renderLive(input);
   const { tab, threadId, width, height } = input;
   const key = threadId + "-" + tab.id;
   if (!tabs.has(key)) tabs.set(key, { history: [tab.url], index: 0, revision: 0, page: {} });
