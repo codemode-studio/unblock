@@ -2,6 +2,7 @@ import { seemsSecret } from "@unblock/extension-sync/secrets";
 import type * as Workspaces from "@unblock/extension-threads/workspaces";
 import { Collection, Command, Secrets, Store } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -98,6 +99,9 @@ const Headers = Schema.Record(Schema.String, HeaderInput).check(
   }),
 );
 
+/** A client ID a person got by registering Unblock where an HTTP server signs in. It is no secret. */
+const ClientId = Schema.String.check(Schema.isPattern(/^[\x21-\x7e]{1,2048}$/));
+
 /** The tools a thread below the auto access mode may run, as the person chose them. */
 const ReadOnlyTools = Schema.Array(Schema.String.check(Schema.isMaxLength(128))).check(
   Schema.isMaxLength(500),
@@ -110,6 +114,7 @@ export const ServerInput = Schema.Struct({
   env: Schema.optional(Variables(VariableInput)),
   url: Schema.optional(Schema.Union([Url, Schema.Struct({ secret: Url })])),
   headers: Schema.optional(Headers),
+  clientId: Schema.optional(ClientId),
   readOnlyTools: Schema.optional(ReadOnlyTools),
   /** Offered to every thread unless a project or thread says otherwise. */
   enabled: Schema.optional(Schema.Boolean),
@@ -134,6 +139,8 @@ export const Server = Schema.Struct({
     Schema.Union([Url, Schema.Struct({ secret: Schema.Literal(STORED), origin: Schema.String })]),
   ),
   headers: Schema.optional(Schema.Record(Schema.String, StoredHeader)),
+  /** The client it signs in as, and the service that is for once it did. */
+  client: Schema.optional(Schema.Struct({ id: ClientId, issuer: Schema.optional(Schema.String) })),
   readOnlyTools: ReadOnlyTools,
   enabled: Schema.Boolean,
   /** Each project's own switch, by project id. */
@@ -220,7 +227,7 @@ const keepingValues = <A>(names: ReadonlyArray<string>, here: Readonly<Record<st
     ]),
   );
 
-const LOOPBACK = new Set(["127.0.0.1", "[::1]", "localhost"]);
+export const LOOPBACK = new Set(["127.0.0.1", "[::1]", "localhost"]);
 
 export const urlProblem = (url: string, secret = false) => {
   const parsed = URL.parse(url);
@@ -250,6 +257,9 @@ const kindProblem = (input: typeof ServerInput.Type) => {
   }
   if (input.command !== undefined && input.headers !== undefined) {
     return "A program takes env, not headers.";
+  }
+  if (input.command !== undefined && input.clientId !== undefined) {
+    return "A program takes env, not a clientId.";
   }
   if (input.url === undefined) return undefined;
   if (typeof input.url === "string") return urlProblem(input.url);
@@ -377,11 +387,16 @@ export const make = Effect.gen(function* () {
           typeof value === "string" ? { value } : value,
         ]),
       );
+      const { clientId } = input;
+      const isSameClient = before?.client?.id === clientId && Equal.equals(before?.url, url.kept);
+      const client =
+        clientId === undefined ? undefined : isSameClient ? before?.client : { id: clientId };
       const server: Server = {
         name: input.name,
         ...(input.url === undefined
           ? { command: input.command, args: input.args ?? [], env }
           : { url: url.kept, args: [], env: {}, headers: headers.kept }),
+        ...(client === undefined ? {} : { client }),
         readOnlyTools: input.readOnlyTools ?? [],
         enabled: input.enabled ?? before?.enabled ?? false,
         projects: before?.projects ?? {},
@@ -600,6 +615,14 @@ export const make = Effect.gen(function* () {
     return found;
   });
 
+  /** Holds a server's client ID to the service it first signed in at. */
+  const bindClient = Effect.fnUntraced(function* (name: string, issuer: string) {
+    const server = yield* get(name);
+    if (server.client === undefined) return;
+    const bound = { ...server, client: { ...server.client, issuer } };
+    yield* Effect.mapError(servers.put(bound), storeFailed);
+  });
+
   /** The plain values that look like secrets by their name or shape, which the kernel doesn't know. */
   const plainSecrets = Effect.map(all, (kept) =>
     kept
@@ -651,6 +674,7 @@ export const make = Effect.gen(function* () {
             args: [],
             env: {},
             headers: keepingValues(shape.headers, isSame ? before?.headers : {}),
+            ...(isSame && before?.client !== undefined ? { client: before.client } : {}),
           }),
       readOnlyTools: before?.readOnlyTools ?? [],
       enabled,
@@ -670,6 +694,7 @@ export const make = Effect.gen(function* () {
     all,
     plainSecrets,
     giveValues,
+    bindClient,
     missing,
     arrive,
     watch: servers.watch({ changesOnly: true }),

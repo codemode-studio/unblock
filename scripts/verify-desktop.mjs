@@ -13,6 +13,7 @@ import { checkCitations } from "./verify-citations.mjs";
 import { checkReferences } from "./verify-references.mjs";
 import { checkPageComments } from "./verify-page-comments.mjs";
 import { checkGallery } from "./verify-gallery.mjs";
+import { checkMcpServers, withoutBrowser } from "./verify-mcp-servers.mjs";
 import { checkMedia } from "./verify-media.mjs";
 import { checkPages } from "./verify-pages.mjs";
 import { checkPairing } from "./verify-pairing.mjs";
@@ -37,6 +38,7 @@ const JOURNEYS = [
   "citations",
   "references",
   "secrets",
+  "mcp-servers",
   "side-chats",
   "subagents",
   "automations",
@@ -1364,6 +1366,7 @@ const check = async (socket) => {
       citations: () => checkCitations({ ...page, repo, gone, type }),
       references: () => checkReferences({ ...page, repo, env, gone }),
       secrets: () => checkSecrets({ ...page, repo, gone, type }),
+      "mcp-servers": () => checkMcpServers({ ...page, home, gone }),
       "side-chats": () => checkSideChats({ ...page, repo, gone, type }),
       subagents: () => checkSubagents({ ...page, repo, gone }),
       automations: () => checkAutomations({ ...page, repo, project }),
@@ -1391,7 +1394,7 @@ const check = async (socket) => {
     : display.env;
   try {
     await withApp(["--kernel-socket", socket], out, drive, {
-      ...surroundings,
+      ...(chosen.includes("mcp-servers") ? withoutBrowser(surroundings, home) : surroundings),
       UNBLOCK_HOME: home,
     });
   } finally {

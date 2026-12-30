@@ -45,14 +45,31 @@ export interface Program {
   readonly env: Readonly<Record<string, string>>;
   /** The server's own folder, which it starts in. */
   readonly folder: string;
-  /** The folder the thread works in, given to the server only as `THREAD_FOLDER`. */
+  /** The folder the thread works in, or outside one the server's own, given to it only as `THREAD_FOLDER`. */
   readonly threadFolder: string;
+}
+
+/** Signs the requests of a server a person can sign in to. */
+export interface Authorization {
+  /** The token to send now, renewed when it is about to end, if a person signed in. */
+  readonly token: Effect.Effect<string | undefined, Command.Failure>;
+  /**
+   * After a refusal: a token to try once more, nothing if the refusal is not about signing in, or
+   * a failure that says a person has to.
+   */
+  readonly refused: (refusal: {
+    readonly status: number;
+    readonly challenge: string | undefined;
+    readonly sent: string | undefined;
+    readonly isRetry: boolean;
+  }) => Effect.Effect<string | undefined, Command.Failure>;
 }
 
 export interface Remote {
   readonly kind: "http";
   readonly url: string;
   readonly headers: Readonly<Record<string, string>>;
+  readonly authorization?: Authorization | undefined;
 }
 
 export interface Spec {
@@ -61,20 +78,21 @@ export interface Spec {
   /** The server's configuration generation this was read at; an older one never starts. */
   readonly generation: number;
   readonly transport: Program | Remote;
-  /** The values of the server's secrets, replaced in all it says. */
-  readonly secrets: ReadonlyArray<string>;
+  /** The values of the server's secrets and the tokens it has now, replaced in all it says. */
+  readonly secrets: () => ReadonlyArray<string>;
 }
 
-export class Redirected {
-  readonly origin: string;
-  constructor(origin: string) {
-    this.origin = origin;
+/** Why a request was not sent or its answer not taken, for whoever made the call. */
+export class Halted {
+  readonly reason: string;
+  constructor(reason: string) {
+    this.reason = reason;
   }
 }
 
-const redirectedTo = (cause: unknown): string | undefined => {
+const haltedBy = (cause: unknown): string | undefined => {
   for (let current = cause, depth = 0; current !== undefined && depth < 4; depth += 1) {
-    if (current instanceof Redirected) return current.origin;
+    if (current instanceof Halted) return current.reason;
     current =
       typeof current === "object" && current !== null && "reason" in current
         ? current.reason
@@ -122,12 +140,10 @@ const why = (server: string, error: McpClientError.McpClientError) => {
   if (reason._tag === "TransportError" && reason.description === "Cannot spawn MCP server") {
     return `${server} could not start: ${cut(causeOf(reason.cause), 300)}. A person can fix its command with mcp-servers.set.`;
   }
-  const redirected = reason._tag === "TransportError" ? redirectedTo(reason.cause) : undefined;
-  if (redirected !== undefined) {
-    return `${server} redirected its request to ${redirected}, which is not followed, so its headers go only where a person named. A person can set its url to where it answers with mcp-servers.set.`;
-  }
+  const halted = reason._tag === "TransportError" ? haltedBy(reason.cause) : undefined;
+  if (halted !== undefined) return halted;
   if (reason._tag === "HttpError" && (reason.status === 401 || reason.status === 403)) {
-    return `${server} refused the headers it was sent (${reason.status}). A person can send new ones with mcp-servers.set; signing in with OAuth is not supported yet.`;
+    return `${server} refused the headers it was sent (${reason.status}). A person can send new ones with mcp-servers.set.`;
   }
   switch (reason._tag) {
     case "LimitError":
@@ -184,6 +200,7 @@ export const make = Effect.fnUntraced(function* (generationOf: (server: string) 
   const starting = new Map<string, Starting>();
   const timers = yield* FiberMap.make<string>();
   const background = yield* FiberSet.make();
+  let checks = 0;
 
   const take = (key: string) => {
     const entry = running.get(key);
@@ -254,7 +271,7 @@ export const make = Effect.fnUntraced(function* (generationOf: (server: string) 
     if (transport.kind === "http") {
       return Effect.flatMap(
         Effect.promise(() => import("./http.ts")),
-        (http) => http.transport(transport, MESSAGE_MOST),
+        (http) => http.transport(spec.server, transport, MESSAGE_MOST),
       );
     }
     return McpClient.stdio({
@@ -298,7 +315,7 @@ export const make = Effect.fnUntraced(function* (generationOf: (server: string) 
         } satisfies Running;
       }).pipe(
         Scope.provide(scope),
-        Effect.mapError((error) => fail(scrub(why(spec.server, error), spec.secrets))),
+        Effect.mapError((error) => fail(scrub(why(spec.server, error), spec.secrets()))),
         Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : Scope.close(scope, exit))),
       );
     });
@@ -365,7 +382,11 @@ export const make = Effect.fnUntraced(function* (generationOf: (server: string) 
       return yield* use(entry).pipe(
         Effect.catch((error) =>
           (ends(error) ? abandon(key) : Effect.void).pipe(
-            Effect.andThen(Effect.fail(fail(scrub(why(spec.server, error), spec.secrets)))),
+            Effect.andThen(
+              Effect.suspend(() =>
+                Effect.fail(fail(scrub(why(spec.server, error), spec.secrets()))),
+              ),
+            ),
           ),
         ),
         Effect.ensuring(
@@ -400,12 +421,20 @@ export const make = Effect.fnUntraced(function* (generationOf: (server: string) 
       }
       return resultOf(
         yield* using(spec, (entry) => entry.client.callTool({ tool, arguments: args })),
-        spec.secrets,
+        spec.secrets(),
       );
+    });
+
+  /** Lists a server's tools on a session of its own, which ends with the listing. */
+  const check = (spec: Spec) =>
+    Effect.suspend(() => {
+      const alone = { ...spec, threadId: `check-${++checks}` };
+      return Effect.ensuring(listTools(alone), stop(keyOf(alone.server, alone.threadId)));
     });
 
   return {
     tools: (spec: Spec) => detached(listTools(spec)),
+    check: (spec: Spec) => detached(check(spec)),
     call: (spec: Spec, name: string, args: Readonly<Record<string, unknown>>) =>
       detached(call(spec, name, args)),
     hung: (server: string, threadId: string) => abandon(keyOf(server, threadId)),

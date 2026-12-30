@@ -891,6 +891,7 @@ fn a_message_to_a_bot_shows_with_its_work_at_once_and_lands_in_place() {
 
 include!("settings.rs");
 include!("shortcuts.rs");
+include!("mcp_servers.rs");
 
 #[test]
 fn live_handoff_inspects_targets_moves_cancels_and_never_replays_on_disconnect() {

@@ -1,19 +1,31 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { type Caller, localPerson, rank } from "@unblock/contracts/caller";
+import { type Caller, linkConnection, localPerson, rank } from "@unblock/contracts/caller";
 import * as SyncKind from "@unblock/extension-sync/kind";
 import * as SyncSecrets from "@unblock/extension-sync/secrets";
 import * as Workspaces from "@unblock/extension-threads/workspaces";
-import { Command, DataDirectory, Extension, ExtensionPoint, Registry } from "@unblock/sdk";
+import {
+  Command,
+  DataDirectory,
+  Extension,
+  ExtensionPoint,
+  Registry,
+  Secrets,
+  Setting,
+  Stream as ServerStream,
+} from "@unblock/sdk";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import * as OAuth from "./oauth.ts";
 import type * as Runtime from "./runtime.ts";
 import * as Servers from "./servers.ts";
 import * as Shared from "./shared.ts";
@@ -32,6 +44,7 @@ const Listed = Schema.Struct({
   env: Servers.Server.fields.env,
   url: Servers.Server.fields.url,
   headers: Servers.Server.fields.headers,
+  client: Servers.Server.fields.client,
   readOnlyTools: Servers.Server.fields.readOnlyTools,
   enabled: Schema.Boolean,
   projects: Schema.Record(Schema.String, Schema.Boolean),
@@ -41,6 +54,23 @@ const Listed = Schema.Struct({
   version: Schema.optional(Schema.String),
   /** The variables and headers whose values this computer doesn't have. It doesn't start without them. */
   needs: Schema.optional(Schema.Array(Schema.String)),
+  /** How signing in to it stands, if it is a server a person signs in to. */
+  auth: Schema.optional(OAuth.Standing),
+  /** How many tools it had when they were last listed. */
+  toolCount: Schema.optional(Schema.Number),
+  /** Why its tools could not be listed, or nobody signed in, the last time. */
+  error: Schema.optional(Schema.String),
+});
+
+const { running: _running, offered: _offered, ...followed } = Listed.fields;
+
+const All = ServerStream.make("mcp-servers.all", {
+  title: "MCP servers and their changes",
+  description:
+    "What mcp-servers.list answers, without its processes, again each time a server, its tools or its sign-in changes.",
+  input: Schema.Struct({}),
+  item: Schema.Struct({ servers: Schema.Array(Schema.Struct(followed)) }),
+  access: "read",
 });
 
 const List = Command.make("mcp-servers.list", {
@@ -59,7 +89,7 @@ const List = Command.make("mcp-servers.list", {
 const Save = Command.make("mcp-servers.set", {
   title: "Add or change an MCP server",
   description:
-    'Saves an MCP server for the threads you offer it to: a program (command, args, env) or an HTTP server (url, headers). Each variable is { "value" } or { "secret" }, each header a string or { "secret" }, the url too; { "secret": "stored" } keeps the saved one. Send a url that carries a token as a secret. readOnlyTools run below auto; enabled offers it to every thread.',
+    'Saves an MCP server for the threads you offer it to: a program (command, args, env) or an HTTP server (url, headers). Each variable is { "value" } or { "secret" }, each header a string or { "secret" }, the url too; { "secret": "stored" } keeps the saved one. Send a url that carries a token as a secret. readOnlyTools run below auto; enabled offers it to every thread; clientId signs in as an app you registered with the server.',
   input: Servers.ServerInput,
   output: Listed,
   access: "admin",
@@ -76,6 +106,34 @@ const GiveValues = Command.make("mcp-servers.giveValues", {
     values: Schema.Record(Schema.String, Schema.String),
   }),
   output: Schema.Struct({ needs: Schema.Array(Schema.String) }),
+  access: "admin",
+  expose: ["palette", "cli"],
+});
+
+const SignIn = Command.make("mcp-servers.signIn", {
+  title: "Sign in to an MCP server",
+  description:
+    "Starts signing in to an HTTP server and answers the page to open in a browser on this computer. Only a person at this computer signs in.",
+  input: Schema.Struct({ name: Servers.ServerName }),
+  output: Schema.Struct({ url: Schema.String }),
+  access: "admin",
+  expose: ["palette", "cli"],
+});
+
+const CancelSignIn = Command.make("mcp-servers.cancelSignIn", {
+  title: "Stop signing in to an MCP server",
+  input: Schema.Struct({ name: Servers.ServerName }),
+  output: Schema.Struct({}),
+  access: "admin",
+  expose: ["palette", "cli"],
+});
+
+const SignOut = Command.make("mcp-servers.signOut", {
+  title: "Sign out of an MCP server",
+  description:
+    "Forgets the server's tokens and ends its sessions. `revoked` is whether its sign-in service confirmed they no longer work.",
+  input: Schema.Struct({ name: Servers.ServerName }),
+  output: Schema.Struct({ revoked: Schema.Boolean }),
   access: "admin",
   expose: ["palette", "cli"],
 });
@@ -159,6 +217,20 @@ const Call = Command.make("mcp-servers.call", {
 const fail = Servers.fail;
 const isPersonHere = (caller: Caller) => localPerson(caller) && caller.thread === undefined;
 
+const personHere = <A>(caller: Caller, effect: Effect.Effect<A, Command.Failure>) =>
+  isPersonHere(caller)
+    ? effect
+    : Effect.fail(
+        fail("Only a person at the computer a server is on can sign in to it or out of it."),
+      );
+
+/** A person managing this computer's servers, here or from a linked computer, for no thread. */
+const manages = (caller: Caller) =>
+  (caller.who ?? "person") === "person" &&
+  caller.thread === undefined &&
+  caller.level === "full-access" &&
+  (caller.origin === undefined || linkConnection(caller));
+
 /** The thread whose servers a call uses: an agent's own, or the one a person at auto names. */
 const threadOf = (caller: Caller, threadId: string | undefined) => {
   const who = caller.who ?? "person";
@@ -228,8 +300,36 @@ export default Extension.make({
     const { path: data } = yield* DataDirectory;
     const folderOf = (server: string) => NodePath.join(data, "servers", server);
 
+    yield* Setting.declarePage({
+      id: "mcp-servers",
+      titleKey: "page.tools.title",
+      icon: "mcp",
+      navGroupKey: "navGroup.workspace",
+      order: 30,
+      scopes: ["user", "space"],
+      view: "mcp-servers.page",
+      keywords: ["mcp", "servers", "tools", "connectors"],
+    });
+
     const generations = new Map<string, number>();
     const generationOf = (server: string) => generations.get(server) ?? 0;
+
+    /** What the last listing of a server's tools said, until its configuration changes. */
+    const heard = new Map<string, { readonly toolCount: number } | { readonly error: string }>();
+    const moves = yield* SubscriptionRef.make(0);
+    const moved = SubscriptionRef.update(moves, (count) => count + 1);
+    const hear = (
+      server: string,
+      generation: number,
+      said: { readonly toolCount: number } | { readonly error: string },
+    ) =>
+      Effect.suspend(() => {
+        if (generation !== generationOf(server) || Equal.equals(heard.get(server), said)) {
+          return Effect.void;
+        }
+        heard.set(server, said);
+        return moved;
+      });
 
     let loaded: Runtime.Runtime | undefined;
     const runtimeOnce = yield* Effect.cached(
@@ -250,17 +350,35 @@ export default Extension.make({
     const changed = (server: string) =>
       Effect.suspend(() => {
         generations.set(server, generationOf(server) + 1);
-        return whenLoaded((live) => live.stopServer(server));
+        heard.delete(server);
+        return Effect.andThen(
+          whenLoaded((live) => live.stopServer(server)),
+          moved,
+        );
       });
+    const oauth = yield* OAuth.make({
+      store,
+      secrets: yield* Secrets.Secrets,
+      restart: changed,
+      moved,
+    });
+    const configured = (name: string) =>
+      store.get(name).pipe(
+        Effect.flatMap(oauth.settle),
+        Effect.catch(({ reason }) => Effect.logWarning(`Could not check a sign-in: ${reason}`)),
+        Effect.andThen(changed(name)),
+      );
 
     const alone = (yield* Semaphore.make(1)).withPermit;
     const remove = (name: string) =>
       Effect.gen(function* () {
+        yield* store.get(name);
+        yield* oauth.forget(name);
         yield* store.remove(name);
         yield* changed(name);
         yield* Effect.sync(() => NodeFS.rmSync(folderOf(name), { recursive: true, force: true }));
       });
-    const shared = yield* Shared.make({ store, changed, remove, alone });
+    const shared = yield* Shared.make({ store, changed: configured, remove, alone });
     yield* ExtensionPoint.contribute(SyncSecrets.point, {
       descriptor: { title: "MCP servers" },
       implementation: { values: store.plainSecrets },
@@ -287,18 +405,27 @@ export default Extension.make({
           : Effect.succeed(found),
       );
 
-    const listed = (server: Servers.Server, offered?: boolean) =>
+    const described = Effect.fnUntraced(function* (server: Servers.Server) {
       // A secret that can't be read is no reason not to list the servers.
-      Effect.map(
-        Effect.orElseSucceed(store.missing(server), () => []),
-        (needs) => ({
-          ...server,
-          version: Shared.versionOf(server),
-          running: loaded?.running(server.name) ?? 0,
-          ...(offered === undefined ? {} : { offered }),
-          ...(needs.length === 0 ? {} : { needs }),
-        }),
-      );
+      const needs = yield* Effect.orElseSucceed(store.missing(server), () => []);
+      const auth = yield* Effect.orElseSucceed(oauth.standing(server), () => undefined);
+      const problem = oauth.problem(server.name);
+      return {
+        ...server,
+        version: Shared.versionOf(server),
+        ...(needs.length === 0 ? {} : { needs }),
+        ...(auth === undefined ? {} : { auth }),
+        ...(auth === "needed" ? {} : heard.get(server.name)),
+        ...(problem === undefined ? {} : { error: problem }),
+      };
+    });
+
+    const listed = (server: Servers.Server, offered?: boolean) =>
+      Effect.map(described(server), (known) => ({
+        ...known,
+        running: loaded?.running(server.name) ?? 0,
+        ...(offered === undefined ? {} : { offered }),
+      }));
 
     const specOf = (
       server: Servers.Server,
@@ -313,7 +440,7 @@ export default Extension.make({
             server: server.name,
             threadId,
             generation,
-            secrets,
+            secrets: () => secrets,
             transport: {
               kind: "program",
               command: kind.command,
@@ -329,8 +456,13 @@ export default Extension.make({
               server: server.name,
               threadId,
               generation,
-              secrets: [...address.secrets, ...sent.secrets],
-              transport: { kind: "http", url: address.url, headers: sent.headers },
+              secrets: () => [...address.secrets, ...sent.secrets, ...oauth.issued(server.name)],
+              transport: {
+                kind: "http",
+                url: address.url,
+                headers: sent.headers,
+                authorization: oauth.authorization(server, address.url),
+              },
             })),
           );
         case undefined:
@@ -341,6 +473,15 @@ export default Extension.make({
           );
       }
     };
+
+    /** One server as a person looks at it, in no thread. */
+    const specAlone = (name: string) =>
+      Effect.suspend(() => {
+        const generation = generationOf(name);
+        return Effect.map(store.get(name), (server) => [
+          { server, generation, spec: specOf(server, "", folderOf(name), generation) },
+        ]);
+      });
 
     /** The servers offered to a thread, as each would be reached there. */
     const specsFor = (threadId: string, only: string | undefined) =>
@@ -356,11 +497,22 @@ export default Extension.make({
             `${only} is not offered to thread ${threadId}. A person offers it with mcp-servers.offer.`,
           );
         }
-        return offered.map((server) => ({
-          server,
-          spec: specOf(server, threadId, found.folder, read.get(server.name) ?? 0),
-        }));
+        return offered.map((server) => {
+          const generation = read.get(server.name) ?? 0;
+          return { server, generation, spec: specOf(server, threadId, found.folder, generation) };
+        });
       });
+
+    yield* ServerStream.handle(All, () =>
+      SubscriptionRef.changes(moves).pipe(
+        Stream.mapEffect(() =>
+          Effect.flatMap(store.all, (servers) => Effect.forEach(servers, described)),
+        ),
+        Stream.changesWith(Equal.equals),
+        Stream.zipWithIndex,
+        Stream.map(([servers, index]) => ({ sequence: index + 1, item: { servers } })),
+      ),
+    );
 
     yield* Command.handle(List, (input) =>
       Effect.gen(function* () {
@@ -391,7 +543,7 @@ export default Extension.make({
     yield* Command.handle(Save, (input, caller) =>
       Effect.gen(function* () {
         const server = yield* store.save(input);
-        yield* changed(server.name);
+        yield* configured(server.name);
         if (isPersonHere(caller)) {
           yield* Effect.mapError(shared.allow(server), ({ message }) => fail(message));
         }
@@ -410,10 +562,34 @@ export default Extension.make({
         }
         if (Object.keys(values).length > 0) {
           yield* store.giveValues(name, values);
-          yield* changed(name);
+          yield* configured(name);
         }
         return { needs: yield* store.missing(server) };
       }).pipe(alone),
+    );
+
+    yield* Command.handle(SignIn, ({ name }, caller) =>
+      personHere(
+        caller,
+        store.get(name).pipe(
+          Effect.flatMap(oauth.signIn),
+          Effect.map((url) => ({ url })),
+        ),
+      ),
+    );
+
+    yield* Command.handle(CancelSignIn, ({ name }, caller) =>
+      personHere(caller, Effect.as(oauth.cancel(name), {})),
+    );
+
+    yield* Command.handle(SignOut, ({ name }, caller) =>
+      personHere(
+        caller,
+        store.get(name).pipe(
+          Effect.andThen(oauth.signOut(name)),
+          Effect.map((answer) => ({ revoked: answer === "revoked" })),
+        ),
+      ),
     );
 
     yield* Command.handle(Remove, (input) => Effect.as(remove(input.name), {}).pipe(alone));
@@ -443,60 +619,77 @@ export default Extension.make({
 
     yield* Command.handle(Tools, (input, caller) =>
       Effect.gen(function* () {
-        const threadId = yield* threadOf(caller, input.threadId);
-        const specs = yield* specsFor(threadId, input.server);
+        const threadId =
+          input.threadId === undefined && input.server !== undefined && manages(caller)
+            ? undefined
+            : yield* threadOf(caller, input.threadId);
+        const specs =
+          threadId === undefined
+            ? yield* specAlone(input.server ?? "")
+            : yield* specsFor(threadId, input.server);
         const live = yield* runtimeOnce;
         const detailed = input.server !== undefined;
         const limit = input.timeoutSeconds ?? TIMEOUT_DEFAULT;
         const answers = new Map<string, Listing>();
         const listingOf = (
           server: Servers.Server,
+          generation: number,
           spec: Effect.Effect<Runtime.Spec, Command.Failure>,
         ) =>
           Effect.gen(function* () {
             const made = yield* spec;
-            const tools = yield* live.tools(made);
+            const tools = yield* threadId === undefined ? live.check(made) : live.tools(made);
+            const secrets = made.secrets();
+            yield* hear(server.name, generation, { toolCount: tools.length });
             return {
               name: server.name,
               toolCount: tools.length,
               tools: tools.map((tool) => ({
-                name: Servers.scrub(tool.name, made.secrets),
+                name: Servers.scrub(tool.name, secrets),
                 ...(tool.description === undefined
                   ? {}
                   : {
                       description: cut(
-                        Servers.scrub(tool.description, made.secrets),
+                        Servers.scrub(tool.description, secrets),
                         detailed ? 2000 : 200,
                       ),
                     }),
                 readOnly: tool.annotations?.readOnlyHint === true,
-                ...(detailed
-                  ? { inputSchema: Servers.scrubAll(tool.inputSchema, made.secrets) }
-                  : {}),
+                ...(detailed ? { inputSchema: Servers.scrubAll(tool.inputSchema, secrets) } : {}),
               })),
             };
           }).pipe(
             Effect.catch((failure) =>
-              Effect.succeed({ name: server.name, toolCount: 0, tools: [], error: failure.reason }),
-            ),
-            Effect.tap((answer) => Effect.sync(() => answers.set(server.name, answer))),
-          );
-        yield* Effect.forEach(specs, ({ server, spec }) => listingOf(server, spec), {
-          concurrency: 4,
-          discard: true,
-        }).pipe(
-          Effect.timeoutOrElse({ duration: Duration.seconds(limit), orElse: () => Effect.void }),
-        );
-        const servers = yield* Effect.forEach(specs, ({ server }) => {
-          const answer = answers.get(server.name);
-          return answer !== undefined
-            ? Effect.succeed(answer)
-            : Effect.as(live.hung(server.name, threadId), {
+              Effect.as(hear(server.name, generation, { error: failure.reason }), {
                 name: server.name,
                 toolCount: 0,
                 tools: [],
-                error: `${server.name} did not answer within the call's ${limit} seconds, so it was stopped.`,
-              });
+                error: failure.reason,
+              }),
+            ),
+            Effect.tap((answer) => Effect.sync(() => answers.set(server.name, answer))),
+          );
+        yield* Effect.forEach(
+          specs,
+          ({ server, generation, spec }) => listingOf(server, generation, spec),
+          {
+            concurrency: 4,
+            discard: true,
+          },
+        ).pipe(
+          Effect.timeoutOrElse({ duration: Duration.seconds(limit), orElse: () => Effect.void }),
+        );
+        const servers = yield* Effect.forEach(specs, ({ server, generation }) => {
+          const answer = answers.get(server.name);
+          if (answer !== undefined) return Effect.succeed(answer);
+          const stopped = threadId === undefined ? Effect.void : live.hung(server.name, threadId);
+          const error = `${server.name} did not answer within the call's ${limit} seconds, so it was stopped.`;
+          return Effect.as(Effect.andThen(stopped, hear(server.name, generation, { error })), {
+            name: server.name,
+            toolCount: 0,
+            tools: [],
+            error,
+          });
         });
         return fitted(servers);
       }),

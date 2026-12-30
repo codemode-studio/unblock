@@ -54,7 +54,7 @@ const specOf = (server: string, state: string): Runtime.Spec => ({
   server,
   threadId: "thread-monodrive",
   generation: 0,
-  secrets: [],
+  secrets: () => [],
   transport: {
     kind: "program",
     command: process.execPath,
@@ -122,7 +122,7 @@ const heldEnd = async (
       server: "remote",
       threadId: "thread-monodrive",
       generation: 0,
-      secrets: [],
+      secrets: () => [],
       transport: { kind: "http", url: `http://127.0.0.1:${port}/mcp`, headers: {} },
     };
     return await Effect.gen(function* () {
@@ -294,7 +294,7 @@ describe("the servers' runtime", () => {
                 server: `remote-${index}`,
                 threadId: "thread-monodrive",
                 generation: 0,
-                secrets: [],
+                secrets: () => [],
                 transport: { kind: "http", url: `http://127.0.0.1:${port}/mcp`, headers: {} },
               },
               "echo",

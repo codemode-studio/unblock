@@ -11,6 +11,7 @@ import * as Stream from "effect/Stream";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vite-plus/test";
 
 import { lastSessionArguments, lastSessionEnvironment } from "./fake-claude.ts";
+import { filesHolding } from "./files-holding.ts";
 import { connect } from "./http-mcp.ts";
 import { invoke, invokeAs, repository, scripted, start, why } from "./scripted-kernel.ts";
 
@@ -263,19 +264,6 @@ const needsAuto = (level: string) =>
   expect.stringContaining(
     `Using a thread's MCP servers starts programs as the user, so it needs the auto level; this caller has ${level}.`,
   );
-
-const filesHolding = (folder: string, value: string): Array<string> =>
-  NodeFS.readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
-    const path = NodePath.join(folder, entry.name);
-    try {
-      if (entry.isDirectory()) return filesHolding(path, value);
-      if (!entry.isFile()) return [];
-      return NodeFS.readFileSync(path, "latin1").includes(value) ? [path] : [];
-    } catch (error) {
-      if (error instanceof Error && "code" in error && error.code === "ENOENT") return [];
-      throw error;
-    }
-  });
 
 beforeAll(async () => {
   kernel = await start("mcp-servers-", {

@@ -825,7 +825,7 @@ module.exports = function createView({
     applyMachineDefault,
     applyLocalSetting,
     invokeLocal: (command, input) => trackInvoke(invoke(command, input, { app: true }), null),
-    subscribe: (id, input) => subscribe?.(id, input),
+    subscribe: (id, input, machine) => subscribe?.(id, input, machine),
     unsubscribe: (requestId) => unsubscribe?.(requestId),
     writeSetting,
     resetSetting,

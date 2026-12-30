@@ -7,6 +7,7 @@ const factories = [
   require("./bots-settings"),
   require("./shortcuts-settings"),
   require("./browser-settings"),
+  require("./mcp-servers-settings"),
 ];
 
 module.exports = function createSettingsViews(host) {

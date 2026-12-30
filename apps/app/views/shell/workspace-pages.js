@@ -457,8 +457,8 @@ function setupFailure() {
   });
 }
 
-function subscribe(id, input, space) {
-  return request("stream.subscribe", { id, input }, space);
+function subscribe(id, input, space, machine) {
+  return request("stream.subscribe", { id, input }, space, machine);
 }
 
 function unsubscribe(requestId, space) {
@@ -1510,7 +1510,7 @@ function resetSettingsSession() {
 }
 
 /** Pages about what each space has of its own, so they open on the space in use. */
-const SPACE_PAGES = new Set(["providers", "browser"]);
+const SPACE_PAGES = new Set(["providers", "browser", "mcp-servers"]);
 
 function defaultPageScope(pageId) {
   if (SPACE_PAGES.has(pageId)) {
@@ -3273,7 +3273,7 @@ const settingsView = createSettingsView({
     outgoing.push({ id, method: "kernel.status" });
     return id;
   },
-  subscribe: (id, input) => subscribe(id, input, settings.scope?.stream),
+  subscribe: (id, input, machine) => subscribe(id, input, settings.scope?.stream, machine),
   unsubscribe: (id) => unsubscribe(id, settings.scope?.stream),
   updates: updates.state,
   unwrap: (frame, target) => settingResult(frame, target),
