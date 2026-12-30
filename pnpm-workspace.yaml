@@ -51,7 +51,7 @@ catalog:
   unicode-segmenter: 0.17.3
   unified: 11.0.5
   vite-plus: 1.12.0
-  ws: 8.23.1
+  ws: 8.23.4
   yaml: 2.9.0
 
 # koffi ships prebuilt binaries; only its types and Windows calls are used.
@@ -61,6 +61,8 @@ allowBuilds:
 overrides:
   vite: npm:@voidzero-dev/vite-plus-core@8.4.5000
   micromark-util-types: 2.0.2
+  # GHSA-ph72-6qx5-m2gq: cacache still asks for glob 14, which has no fix.
+  "cacache>glob": 15.0.20
   # As in T3 Code: the adapter always passes the user's own Claude executable, so the SDK's bundled native binaries are cut.
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-darwin-arm64": "-"
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-darwin-x64": "-"
