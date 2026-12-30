@@ -177,9 +177,21 @@ function wayBack(top) {
 /**
  * The most urgent of `states`, which come most urgent first, as one pill over the composer. It opens
  * into its own details with the other states above them, then the messages in `queue`. A `request` is
- * always on top, opens itself and only counts them.
+ * always on top, opens itself and only counts them. `below` is what the end of the conversation says
+ * while the reader is scrolled up and no state is on the island.
  */
-function island({ threadId, states, request, queue, opened, reopens = 0, list, maxW, room }) {
+function island({
+  threadId,
+  states,
+  request,
+  queue,
+  opened,
+  reopens = 0,
+  list,
+  maxW,
+  room,
+  below,
+}) {
   const queued = queue?.count ? queue.count + " queued" : null;
   const [top, ...rest] = [
     request,
@@ -246,7 +258,11 @@ function island({ threadId, states, request, queue, opened, reopens = 0, list, m
       body: open ? (lists ? "queue" : top.key) + "-" + others.map(({ key }) => key) : undefined,
       list: list ?? undefined,
     },
-    [box({ radius: corner(), shadow: "floating" }), ...drawn, ...(list ? [wayBack(top)] : [])],
+    [
+      box({ radius: corner(), shadow: "floating" }),
+      ...drawn,
+      ...(list ? [wayBack(top ?? below)] : []),
+    ],
   );
 }
 

@@ -2827,7 +2827,12 @@ function attachedImage(file, threadId, detail, isElsewhere) {
 }
 
 function changesHeight(entry) {
-  return !!entry.working || !!entry.message?.streaming || entry.message?.status === "running";
+  return (
+    !!entry.working ||
+    !!entry.background ||
+    !!entry.message?.streaming ||
+    entry.message?.status === "running"
+  );
 }
 
 function heightsOf(rows) {
@@ -2915,6 +2920,7 @@ function drawRow(entry, first, last, threadId, links) {
   if (entry.agent) return fold(frame, [place(drawBlock(entry, links, bumpRow))]);
   if (entry.event) return fold(frame, [place(eventRow(entry.event, links))]);
   if (entry.change) return fold(frame, [place(links.drawChange(entry.change))]);
+  if (entry.background) return fold(frame, [place(entry.background.draw())]);
   if (entry.working) {
     const open = opened.has(entry.key);
     const thought = entry.fold?.findLast((item) => item.type === "reasoning");
@@ -4808,13 +4814,14 @@ function workingState(threadId, detail, working) {
       !isUnwritten(item),
   );
   const { agent } = working;
+  const left = subagents.leftAtWork(detail.items ?? [], working.id);
   return {
     key: "working-pill",
     lead: () =>
       agent
         ? agentIcon(agent.driver, 15, agent.id, agent.accentColor)
         : spinner("working-" + threadId),
-    message: agent?.text ?? "Working",
+    message: agent?.text ?? (left > 0 ? subagents.waitingOn(left) : "Working"),
     time: elapsed("working-elapsed", workingSince(threadId, working), "control", {
       color: "text-weaker",
     }),
@@ -4825,7 +4832,7 @@ function workingState(threadId, detail, working) {
   };
 }
 
-function doneState(state, detail, working) {
+function doneState(state, detail, working, waits) {
   if (working) state.ran = working.id;
   else if (state.ran) {
     const run = detail?.runs?.get(state.ran);
@@ -4838,7 +4845,7 @@ function doneState(state, detail, working) {
       }, doneShows);
     }
   }
-  if (!state.done || working) return null;
+  if (!state.done || working || waits) return null;
   return {
     key: "done",
     lead: () => icon("passed", "status-success", 15),
@@ -4871,7 +4878,7 @@ function aboveComposer(threadId, actions, failure, { list = null, request = null
     failure.failure?.class !== "usage_limit" &&
     state.dismissedFailure !== failure.id;
   const runDetail = failure?.failure?.message ?? failure?.title ?? null;
-  const background = actions?.background?.(state.islandOpened) ?? null;
+  const background = actions?.background?.(state.islandOpened);
   const kept = state.secrets.find(({ link }) => link === state.keptSecret?.link);
   const editing = actions?.editing;
   const states = [
@@ -4930,7 +4937,7 @@ function aboveComposer(threadId, actions, failure, { list = null, request = null
       : null,
     queued?.paused,
     limitRow(failure, actions),
-    background?.tone === "warning" ? background : null,
+    background?.alert,
     notice
       ? {
           key: "rollback-notice",
@@ -4950,8 +4957,7 @@ function aboveComposer(threadId, actions, failure, { list = null, request = null
         }
       : null,
     working ? workingState(threadId, detail, working) : null,
-    background?.tone === "warning" ? null : background,
-    bot || !list ? null : doneState(state, detail, working),
+    bot || !list ? null : doneState(state, detail, working, background?.line?.waits),
   ];
   const reply = state.replyTo
     ? dock.item({
@@ -5002,6 +5008,7 @@ function aboveComposer(threadId, actions, failure, { list = null, request = null
       opened: state.islandOpened,
       reopens: state.reopens,
       list,
+      below: background?.line && { symbol: background.line.symbol, tone: "neutral" },
       maxW,
       room: aroundComposer,
     }),
@@ -5608,6 +5615,12 @@ module.exports = {
       if (at) rowVersions[at - 1] += ":handoff";
       rows.splice(at, 0, { key: "event-" + upcoming.id, event: upcoming });
       rowVersions.splice(at, 0, "handoff:" + events.names(upcoming, agents) + ":" + (sent < 0));
+    }
+    const { line: background } = actions?.background?.(stateOf(threadId).islandOpened) ?? {};
+    if (background && rows.length && rows.at(-1).key !== "user-pending") {
+      rowVersions[rows.length - 1] += ":background";
+      rows.push({ key: "background", background });
+      rowVersions.push(background.version);
     }
     const activities = actions?.bot && Array.isArray(actions.activities) ? actions.activities : [];
     if (activities.length > 0) {

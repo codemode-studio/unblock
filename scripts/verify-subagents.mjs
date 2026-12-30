@@ -111,13 +111,30 @@ export async function checkSubagents(tools) {
   await wait({ text: "Checking the queue and the merge separately." });
   passed("Its breadcrumb led back to the thread it works for");
 
-  await answer(turn, "waiting", "Waiting for the queue check.");
+  const spec = await delegate("Read the spec", "List what the spec says about merges.");
+  const specTurn = await nextTurn(spec.childThreadId);
+  await wait({ text: "Waiting on 2 subagents" });
+  await answer(turn, "waiting", "Waiting for both checks.");
   await run("threads.wait", { threadId, timeoutSeconds: 15 });
-  await capture("subagent-waited-on");
+  await wait({ key: "background-line" });
+  await capture("subagents-waited-on");
+  await tap("background-toggle");
+  await wait({ key: "background-" + spec.taskId + "-row" });
+  await capture("subagents-waited-on-open");
+  await tap("background-toggle");
   await answer(queueTurn, "found", "Batch the queue's writes: src/queue.ts:42.");
   const woken = await nextTurn(threadId);
   await answer(woken, "sum", "Batching the queue's writes fixes it.");
   await wait({ text: "Batching the queue's writes fixes it." });
+  await wait({ text: "Waiting · Read the spec" });
+  await capture("subagent-reported-back-first");
+  passed("The first subagent to finish woke its thread while the other was still at work");
+
+  await answer(specTurn, "read", "The last write wins.");
+  const again = await nextTurn(threadId);
+  await answer(again, "both", "The spec agrees with the merge.");
+  await wait({ text: "The spec agrees with the merge." });
+  await gone("background-line");
   await capture("subagents-reported-back");
   await tap("event-" + (await itemsOf(run, threadId, "notification"))[0] + "-" + queue.taskId);
   await wait({ key: "subagent-strip" });

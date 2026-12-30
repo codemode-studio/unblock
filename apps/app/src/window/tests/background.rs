@@ -56,8 +56,13 @@ fn asked(rx: &std::sync::mpsc::Receiver<Value>, id: &str) -> Value {
 
 #[test]
 fn opening_a_task_in_the_list_keeps_the_pill_in_place() {
-    let (mut rt, _rx, _) = left_running(three());
-    assert!(shows(&rt, "3 running in the background") && !shows(&rt, "Dev server"));
+    let mut tasks = three();
+    for task in tasks.as_array_mut().unwrap() {
+        task["awaited"] = json!(true);
+        task["needsUserAction"] = json!(true);
+    }
+    let (mut rt, _rx, _) = left_running(tasks);
+    assert!(shows(&rt, "Waiting on you") && rt.find("background-line").is_none());
     rt.click("island-toggle");
     rt.frame(0.5);
     rt.frame(0.5);
@@ -105,7 +110,8 @@ fn opening_a_task_in_the_list_keeps_the_pill_in_place() {
 fn a_task_shows_what_it_prints_only_while_it_is_open() {
     let (mut rt, rx, _) = left_running(three());
     let _ = rx.try_iter().count();
-    rt.click("island-toggle");
+    assert!(shows(&rt, "Running 3 commands") && rt.find("background-check-row").is_none());
+    rt.click("background-toggle");
     rt.frame(0.5);
     assert!(
         rx.try_iter()
@@ -134,18 +140,9 @@ fn a_task_shows_what_it_prints_only_while_it_is_open() {
 #[test]
 fn stop_ends_one_task_or_all_of_them() {
     let (mut rt, rx, stream) = left_running(three());
-    rt.click("island-toggle");
+    rt.click("background-toggle");
     rt.frame(0.5);
     rt.frame(0.5);
-    let (card, listed) = (rect(&rt, "island"), rect(&rt, "background-server-row"));
-    let (left, right) = (
-        listed[0] - card[0],
-        card[0] + card[2] - listed[0] - listed[2],
-    );
-    assert!(
-        (left - right).abs() < 0.5,
-        "the row sits {left} from the card's left edge and {right} from its right"
-    );
     let _ = rx.try_iter().count();
     let [x, y, _, h] = rect(&rt, "background-server-row");
     rt.pointer_move(x + 20., y + h / 2.);
@@ -160,7 +157,7 @@ fn stop_ends_one_task_or_all_of_them() {
         json!({"kind":"event","event":{"type":"provider-thread.updated","payload":{"id":"p","pendingBackgroundTasks":left}}}),
     );
     rt.frame(0.5);
-    assert!(shows(&rt, "Running in the background") && shows(&rt, "Run the full check"));
+    assert!(shows(&rt, "Running · Run the full check"));
     rt.click("background-stop");
     let all = asked(&rx, "threads.interrupt");
     assert_eq!(all["params"]["input"], json!({"threadId": "t"}));
@@ -170,8 +167,13 @@ fn stop_ends_one_task_or_all_of_them() {
 fn a_thread_its_agent_holds_open_says_waiting() {
     let mut waits = task("check", "Run the full check", "vp run check");
     waits["awaited"] = json!(true);
+    let server = task("server", "Dev server", "vp run dev");
+    let (rt, _rx, _) = left_running(json!([waits, server]));
+    assert!(shows(&rt, "Waiting on 1 command"));
     let (rt, _rx, _) = left_running(json!([waits]));
-    assert!(shows(&rt, "Waiting") && !shows(&rt, "Running in the background"));
+    assert!(shows(&rt, "Waiting · Run the full check"));
+    let (line, composer) = (rect(&rt, "background-line"), rect(&rt, "composer"));
+    assert!(line[1] + line[3] <= composer[1]);
 }
 
 #[test]
@@ -189,18 +191,20 @@ fn a_command_shows_as_left_running_until_it_or_its_run_is_stopped() {
         "type":"command_execution","status":"completed","runId":"r","input":"vp test"}}});
     deliver(&mut rt, &stream, snapshot("completed"));
     rt.frame(0.5);
-    assert!(shows(&rt, "Running in the background"));
+    assert!(rt.find("background-line").is_some());
     deliver(&mut rt, &stream, ended);
     rt.frame(0.5);
-    assert!(!shows(&rt, "Running in the background"));
+    assert!(rt.find("background-line").is_none());
     deliver(&mut rt, &stream, snapshot("interrupted"));
     rt.frame(0.5);
-    assert!(!shows(&rt, "Running in the background"));
+    assert!(rt.find("background-line").is_none());
 }
 
 #[test]
 fn the_island_has_the_color_of_the_composer_below_it() {
-    let (mut rt, _rx, _) = left_running(json!([task("server", "Dev server", "vp run dev")]));
+    let (mut rt, _rx, _) = left_running(
+        json!([{"taskId":"server","kind":"command","description":"Dev server","itemId":"item-server","awaited":true,"needsUserAction":true}]),
+    );
     let mut color = |key: &str, x: usize| {
         let pixels = rt.capture_subtree_pixels(key).unwrap();
         let (width, height, rgba) = pixels.to_rgba().unwrap();

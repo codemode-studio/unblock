@@ -117,13 +117,13 @@ fn work_left_in_the_background_shows_once_the_run_ends() {
             "visibleTurnItems":[{"item":{"id":"m","type":"assistant_message","text":"Started","status":"completed","runId":"r"}}]
         }}),
     );
-    assert!(shows(&rt, "Running in the background"));
+    assert!(shows(&rt, "Running · Run the suite"));
     deliver(
         &mut rt,
         &stream,
         json!({"kind":"event","event":{"type":"provider-thread.updated","payload":{"id":"p","pendingBackgroundTasks":[]}}}),
     );
-    assert!(!shows(&rt, "Running in the background"));
+    assert!(!shows(&rt, "Running · Run the suite"));
 }
 
 #[test]

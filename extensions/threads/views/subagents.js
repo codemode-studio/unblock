@@ -143,6 +143,20 @@ function said(subagent) {
   return plainLine(subagent.result);
 }
 
+const waitingOn = (count) => "Waiting on " + count + " subagent" + (count > 1 ? "s" : "");
+
+/** How many subagents run `runId` has at work with nothing of its own after them. */
+function leftAtWork(items, runId) {
+  let count = 0;
+  for (const item of items.toReversed()) {
+    if (item.runId !== runId) break;
+    if (item.type === "assistant_message" && !item.streaming) continue;
+    if (item.type !== "subagent") break;
+    if (isLive(item)) count++;
+  }
+  return count;
+}
+
 /** A turn item of a subagent with what its record knows besides, such as its model. */
 function joined(item, records) {
   const known = records?.get(item.subagentId);
@@ -422,12 +436,15 @@ module.exports = {
   bar,
   card,
   isLive,
+  leftAtWork,
   list,
   logo,
   menuItems,
   ordered,
   remaining,
   rowOf,
+  said,
   strip,
   titleOf,
+  waitingOn,
 };

@@ -2,6 +2,7 @@ const { agentIcon, box, col, icon, label, row } = require("./view");
 const { displayName, entryOf } = require("./pickers");
 const { tokens } = require("./usage-limits");
 const subagents = require("./subagents");
+const { clock } = require("./time");
 
 const types = new Set([
   "compaction",
@@ -17,11 +18,11 @@ const restarts = {
   "Server shut down": "Unblock shut down",
 };
 const outcomes = {
-  completed: "finished",
-  failed: "failed",
-  cancelled: "was stopped",
-  interrupted: "was stopped",
-  updated: "needs an answer",
+  completed: "Finished",
+  failed: "Failed",
+  cancelled: "Stopped",
+  interrupted: "Stopped",
+  updated: "Needs an answer",
 };
 const wakeSymbols = {
   background_command: "terminal",
@@ -103,18 +104,24 @@ function wokenBy(item, records) {
   return named.every(Boolean) ? named : [];
 }
 
+/** The first line a subagent answered with, unless the wake is a question or it is at work again. */
+const verdictOf = ({ outcome }, subagent) =>
+  outcome === "updated" || subagents.isLive(subagent) ? "" : subagents.said(subagent);
+
 function wake(item, woken, providers, openSubagent) {
+  const at = Date.parse(item.startedAt ?? item.completedAt ?? item.updatedAt);
   return col(
     { key: "event-" + item.id, role: "status", label: item.summary, w: "full", shrink: false },
     woken.map((subagent) => {
       const { id, status, childThreadId } = subagent;
-      const said = outcomes[item.outcome === "updated" ? "updated" : status] ?? "finished";
+      const said = outcomes[item.outcome === "updated" ? "updated" : status] ?? outcomes.completed;
       const title = subagents.titleOf(subagent);
+      const verdict = verdictOf(item, subagent);
       return row(
         {
           key: "event-" + item.id + "-" + id,
           role: childThreadId ? "button" : undefined,
-          label: title + " " + said,
+          label: title + ". " + said + (verdict ? ". " + verdict : ""),
           focusable: !!childThreadId,
           onPress: childThreadId ? () => openSubagent(subagent) : undefined,
           w: "full",
@@ -124,9 +131,19 @@ function wake(item, woken, providers, openSubagent) {
           shrink: false,
         },
         [
-          subagents.logo(subagent, providers, 14),
-          label(title, "control", { color: "text-weak", minW: 0, truncate: true }),
-          label(said, "control", {
+          subagents.logo(subagent, providers, 16),
+          row({ grow: 1, minW: 0, gap: 8, align: "center" }, [
+            label(title, "control", { color: "text-strong", minW: 0, truncate: true }),
+            verdict
+              ? label(verdict, "control", {
+                  color: "text-weaker",
+                  grow: 1,
+                  minW: 80,
+                  truncate: true,
+                })
+              : null,
+          ]),
+          label(said, "meta", {
             color:
               said === outcomes.failed
                 ? "status-danger"
@@ -135,6 +152,13 @@ function wake(item, woken, providers, openSubagent) {
                   : "text-weaker",
             shrink: false,
           }),
+          at
+            ? label(clock(new Date(at)), "meta", {
+                color: "text-weaker",
+                shrink: false,
+                tabular: true,
+              })
+            : null,
         ],
       );
     }),
@@ -314,7 +338,9 @@ function names(item, providers, records) {
       .join("\0");
   if (item.type !== "notification") return "";
   return wokenBy(item, records)
-    .map((subagent) => subagents.titleOf(subagent) + "\0" + subagent.status)
+    .map((subagent) =>
+      [subagents.titleOf(subagent), subagent.status, verdictOf(item, subagent)].join("\0"),
+    )
     .join("\0");
 }
 

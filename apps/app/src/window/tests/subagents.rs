@@ -497,13 +497,56 @@ fn a_subagent_is_stopped_from_its_row_or_its_own_line() {
 }
 
 #[test]
+fn the_end_of_a_thread_says_which_subagents_it_waits_on() {
+    let (mut rt, rx, stream) = delegated();
+    assert!(shows(&rt, "Waiting · Audit the parser"));
+    assert!(rt.find("subagent-item-audit").is_some(), "its row stays");
+
+    let audit = task("audit", "Audit the parser", AUDIT, "running");
+    let lexer = task("lexer", "Check the lexer", "thread:lexer", "running");
+    let mut shown = answered("t", "Live");
+    shown["projection"]["subagents"] = json!([audit, lexer]);
+    shown["projection"]["providerThreads"] = json!([{"id":"p","pendingBackgroundTasks":[
+        {"taskId":"server","kind":"command","command":"vp run dev","description":"Dev server"}]}]);
+    let items = shown["projection"]["visibleTurnItems"]
+        .as_array_mut()
+        .unwrap();
+    items.extend([item(&audit), item(&lexer)]);
+    deliver(&mut rt, &stream, shown.clone());
+    rt.frame(0.3);
+    assert!(shows(&rt, "Waiting on 2 subagents"));
+    rt.click("background-toggle");
+    rt.frame(0.3);
+    assert!(rt.find("background-server-row").is_some());
+    rt.click("background-lexer-row");
+    rt.frame(0.5);
+    stream_of(&sent(&rx), "thread:lexer");
+    rt.click("background-toggle");
+
+    shown["projection"]["runs"][0]["status"] = json!("running");
+    shown["projection"]["runs"][0]["completedAt"] = Value::Null;
+    deliver(&mut rt, &stream, shown.clone());
+    rt.frame(0.5);
+    assert!(rt.find("background-line").is_none());
+    assert!(shows(&rt, "Waiting on 2 subagents") && !shows(&rt, "Working"));
+
+    shown["projection"]["runs"][0]["status"] = json!("completed");
+    shown["projection"]["runs"][0]["completedAt"] = json!(START);
+    deliver(&mut rt, &stream, shown);
+    rt.frame(0.1);
+    assert!(rt.find("background-line").is_some());
+    assert!(!shows(&rt, "Done"), "the thread isn't done while it waits");
+}
+
+#[test]
 fn a_wake_names_each_of_the_agents_own_subagents() {
     let (mut rt, rx, stream, family) = delegated_with_family();
     let mut tests = task("tests", "Run the tests", "thread:tests", "completed");
     tests["origin"] = json!("provider_native");
+    tests["result"] = json!("VERDICT: approve\nNothing left to fix.");
     deliver(&mut rt, &family, json!({"subagents":[tests]}));
     let wake = json!({"id":"wake","type":"notification","runId":"wake-run","status":"completed","outcome":"failed",
-        "source":{"kind":"subagent"},"summary":"2 subagents finished",
+        "source":{"kind":"subagent"},"summary":"2 subagents finished","startedAt":START,
         "threads":[{"threadId":"thread:docs","title":"Write the docs"},{"threadId":"thread:tests"}]});
     deliver(
         &mut rt,
@@ -518,12 +561,13 @@ fn a_wake_names_each_of_the_agents_own_subagents() {
     );
     rt.frame(0.3);
     assert!(!shows(&rt, "2 subagents finished"));
-    assert!(shows(&rt, "failed") && shows(&rt, "finished"));
+    assert!(shows(&rt, "Failed") && shows(&rt, "Finished"));
+    assert!(shows(&rt, "VERDICT: approve") && !shows(&rt, "Nothing left to fix."));
     let mut stopped = task("tests", "Run the tests", "thread:tests", "interrupted");
     stopped["origin"] = json!("provider_native");
     deliver(&mut rt, &family, json!({"subagents":[stopped]}));
     rt.frame(0.3);
-    assert!(shows(&rt, "was stopped") && !shows(&rt, "finished"));
+    assert!(shows(&rt, "Stopped") && !shows(&rt, "Finished"));
     rt.click("event-wake-tests");
     rt.frame(0.5);
     stream_of(&sent(&rx), "thread:tests");

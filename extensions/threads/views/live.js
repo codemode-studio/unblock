@@ -967,8 +967,8 @@ function leftRunning() {
   });
 }
 
-function resumesThread({ waits, forUser, kind }) {
-  return waits && !forUser && kind !== "watch";
+function resumesThread({ waits, forUser }) {
+  return waits && !forUser;
 }
 
 function refresh() {
@@ -3038,7 +3038,7 @@ function content(view, input, drawing) {
       ? null
       : liveFallback(threadId, modelSelection, input.defaultModel, input.fallbackModel, pickModel),
     background: (opened) =>
-      backgroundWork.state(threadId, running || unavailable || bot ? [] : leftRunning(), opened),
+      backgroundWork.shown(threadId, running || unavailable || bot ? [] : leftRunning(), opened),
     failedRun: run?.status === "failed" && !submission ? run.id : null,
     limited: !run?.modelSelection || run.modelSelection.instanceId === modelSelection?.instanceId,
     limitRecovery:

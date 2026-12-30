@@ -48,4 +48,4 @@ function duration(total) {
   return Math.floor(minutes / 60) + "h " + (minutes % 60) + "m";
 }
 
-module.exports = { ago, duration, seconds, snoozeTimes };
+module.exports = { ago, clock, duration, seconds, snoozeTimes };
