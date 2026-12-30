@@ -9,6 +9,7 @@ const {
   radius,
   row,
   spin,
+  swap,
 } = require("./view");
 const dock = require("./dock");
 
@@ -121,10 +122,15 @@ function cap(state, { asks, open, toggle, queued, alerts }) {
   );
 }
 
-function card(width, scrolled, actions) {
+function card(width, scrolled, actions, asked) {
+  const content = col({ w: "full", minH: 0, shrink: true, pad: inset, gap: 12 }, scrolled);
   return col({ key: "island-body", w: width, minH: 0, shrink: true }, [
     fadeScroll({ fade: 20, fromTop: true }, [
-      col({ w: "full", minH: 0, shrink: true, pad: inset, gap: 12 }, scrolled),
+      asked
+        ? col({ w: "full", minH: 0, shrink: true }, [
+            swap({ id: asked.key, size: asked.step ?? "", fromTop: true }, [content]),
+          ])
+        : content,
     ]),
     actions ? box({ w: "full", px: inset, pb: inset, shrink: false }, [actions]) : null,
     box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
@@ -197,6 +203,7 @@ function island({ threadId, states, request, opened, reopens = 0, queued = 0, li
           ...own,
         ].filter(Boolean),
         asks ? top.footer : null,
+        request,
       ),
     );
   return shape(
@@ -208,7 +215,7 @@ function island({ threadId, states, request, opened, reopens = 0, queued = 0, li
       most: maxW,
       room,
       cap: top?.key,
-      body: open ? top.key + "-" + (top.step ?? "") + others.map(({ key }) => key) : undefined,
+      body: open ? top.key + "-" + others.map(({ key }) => key) : undefined,
       list: list ?? undefined,
     },
     [box({ radius: corner(), shadow: "floating" }), ...drawn, ...(list ? [wayBack(top)] : [])],

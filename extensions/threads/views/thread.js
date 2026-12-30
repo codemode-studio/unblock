@@ -3566,7 +3566,7 @@ function requestComposer(
     notResumable && actions?.running ? [...card.actions, stopButton(actions.stop)] : card.actions;
   return composerFrame(
     threadId,
-    { key: "request-field-" + request.requestId, state: card.fieldId },
+    { key: "request-field-" + request.requestId, size: card.step },
     [
       commentChips(threadId),
       card.showField

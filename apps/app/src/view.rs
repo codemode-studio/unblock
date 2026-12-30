@@ -98,6 +98,7 @@ struct IslandState {
     cap: Option<String>,
     body: Option<String>,
     changing: Rc<Cell<bool>>,
+    until: f64,
     mounted: Weak<()>,
 }
 
@@ -2007,6 +2008,7 @@ fn island(motion: Rc<Motion>) -> HostNode {
             }
         }
         let reduced = args.reduced_motion();
+        let now = motion.now.get();
         let mut islands = motion.islands.borrow_mut();
         let previous = islands
             .remove(&id)
@@ -2026,6 +2028,7 @@ fn island(motion: Rc<Motion>) -> HostNode {
                     cap: None,
                     body: None,
                     changing: Rc::default(),
+                    until: 0.,
                     mounted: Arc::downgrade(&mounted),
                 };
                 (mounted, island)
@@ -2033,6 +2036,7 @@ fn island(motion: Rc<Motion>) -> HostNode {
         let entering = island.cap.is_none() && cap_state.is_some();
         if island.cap != cap_state || island.body != body_state {
             island.changing.set(eases);
+            island.until = now + SWAP_SETTLED;
             if eases && island.cap != cap_state {
                 island.cap_fade = rune::Live::new(ISLAND_FADE);
             }
@@ -2110,12 +2114,16 @@ fn island(motion: Rc<Motion>) -> HostNode {
         let clipped = rune::row()
             .key("island-clip")
             .live_width(island.width.smooth(ISLAND_WIDTH_SPRING))
-            .live_height(island.height.smooth(SWAP_SPRING))
             .justify_center()
             .items_end()
             .instant_changes()
             .clip_rounded(radius)
             .children(content);
+        let clipped = if !showing || now < island.until {
+            clipped.live_height(island.height.smooth(SWAP_SPRING))
+        } else {
+            clipped
+        };
         let surface = rune::col().radius(radius).instant_changes().child(clipped);
         let surface = if motion.opaque.get() {
             surface.fill(tint)
@@ -2187,7 +2195,7 @@ fn slide_width(motion: Rc<Motion>) -> HostNode {
 /// `state` brings fades in and what it replaces leaves at once, so two states never show together.
 /// With a `size`, only a new `state` or `size` eases and any other change of height, such as a line
 /// typed, lands at once. With `room`, it stays that much shorter than the window and its contents
-/// must scroll.
+/// must scroll. With `fromTop`, the top edge holds its contents instead of the bottom one.
 fn swap(motion: Rc<Motion>) -> HostNode {
     HostNode::new("swap", move |args| {
         let children = std::mem::take(&mut args.children);
@@ -2195,6 +2203,7 @@ fn swap(motion: Rc<Motion>) -> HostNode {
         let state = args.string("state").unwrap_or_default().to_owned();
         let size = args.string("size").map(str::to_owned);
         let always = size.is_none();
+        let from_top = args.flag("fromTop");
         let reduced = args.reduced_motion();
         let now = motion.now.get();
         let mut swaps = motion.swaps.borrow_mut();
@@ -2244,7 +2253,7 @@ fn swap(motion: Rc<Motion>) -> HostNode {
             .on_layout_tx(move |_: &mut Window, [_, _, _, h], tx| {
                 if resizing.replace(always && resizing.get()) {
                     height.set(h);
-                } else {
+                } else if height.get() != h {
                     height.snap(h);
                 }
                 fade.set(1.);
@@ -2256,10 +2265,10 @@ fn swap(motion: Rc<Motion>) -> HostNode {
         };
         let frame = rune::col()
             .w_full()
-            .justify_end()
             .instant_changes()
             .data(mounted)
             .child(content);
+        let frame = if from_top { frame } else { frame.justify_end() };
         let frame = if !reduced && now < swap.until.get() {
             frame
                 .live_height(swap.height.smooth(SWAP_SPRING))
@@ -2270,7 +2279,7 @@ fn swap(motion: Rc<Motion>) -> HostNode {
         swaps.insert(id, swap);
         Ok(frame)
     })
-    .props(|p| matches!(p, "id" | "state" | "size" | "room"))
+    .props(|p| matches!(p, "id" | "state" | "size" | "room" | "fromTop"))
 }
 
 fn hide_on_hover() -> HostNode {

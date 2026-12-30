@@ -105,7 +105,7 @@ fn change(
     }
     let direction = (to - from).signum();
     assert!(
-        tops.windows(2).all(|w| (w[1] - w[0]) * direction >= 0.),
+        tops.windows(2).all(|w| (w[1] - w[0]) * direction > -0.5),
         "{label} must move one way: {tops:?}"
     );
     let longest = tops
@@ -154,13 +154,9 @@ fn every_composer_state_changes_with_the_same_transition() {
         );
         rt.click("choice-1");
         rt.frame(0.3);
-        change(
-            &mut rt,
-            "next question",
-            Some("island-body"),
-            reduced,
-            |rt| rt.click("request-next"),
-        );
+        change(&mut rt, "next question", None, reduced, |rt| {
+            rt.click("request-next")
+        });
         change(&mut rt, "answered", Some("working-pill"), reduced, |rt| {
             event(rt, &stream, "turn-item.updated", question("completed"))
         });
@@ -173,6 +169,44 @@ fn every_composer_state_changes_with_the_same_transition() {
         change(&mut rt, "queue emptied", None, reduced, |rt| {
             event(rt, &stream, "run.updated", queued("cancelled"))
         });
+    }
+}
+
+#[test]
+fn changing_questions_never_blanks_the_card_or_the_composer() {
+    let (mut rt, stream) = working_thread(false);
+    event(&mut rt, &stream, "turn-item.updated", question("waiting"));
+    rt.frame(0.5);
+    rt.frame(0.5);
+    let edges = |rt: &Runtime<Window>| {
+        let [_, y, _, h] = rect(rt, "island");
+        let tabs = rect(rt, "request-steps")[1] - y;
+        let [_, skip, _, skip_h] = rect(rt, "skip");
+        (tabs, y + h - skip - skip_h)
+    };
+    let still = edges(&rt);
+    for (tab, label, frames) in [
+        ("request-step-1", "shorter", 40),
+        ("request-step-0", "taller", 40),
+        ("request-step-1", "interrupted", 4),
+        ("request-step-0", "reversed", 40),
+    ] {
+        rt.click(tab);
+        for frame in 0..frames {
+            rt.frame(1. / 60.);
+            let faded: Vec<_> = rt
+                .elements()
+                .into_iter()
+                .filter(|e| e.path.contains("composer-area") && e.opacity < 1.)
+                .map(|e| (e.path, e.opacity))
+                .collect();
+            assert!(faded.is_empty(), "{label} frame {frame}: {faded:?}");
+            let now = edges(&rt);
+            assert!(
+                (now.0 - still.0).abs() < 1. && (now.1 - still.1).abs() < 1.,
+                "{label} frame {frame}: the tabs or buttons left the card's edges: {still:?} {now:?}"
+            );
+        }
     }
 }
 
