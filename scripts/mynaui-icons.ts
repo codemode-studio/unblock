@@ -46,6 +46,7 @@ export const MYNAUI_ICONS = {
   expand: "maximize-one",
   extensions: "puzzle",
   eye: "eye",
+  "eye-off": "eye-off",
   failed: "danger-circle",
   fast: "zap",
   file: "file",

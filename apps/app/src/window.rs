@@ -11019,10 +11019,10 @@ diff --git a/unresolved "b/\377"
         let question = rt
             .elements()
             .into_iter()
-            .find(|e| !e.exiting && e.text.as_deref().is_some_and(|s| s.contains("main?")))
+            .find(|e| !e.exiting && e.text.as_deref().is_some_and(|s| s.ends_with("into main.")))
             .expect("the confirmation names the target branch");
         assert!(!question.text_cut, "the target branch is hidden");
-        rt.click("pr-actions");
+        rt.click("merge-cancel");
         rt.frame(0.3);
         assert!(rt.find("merge-confirm").is_none());
     }

@@ -6,6 +6,7 @@ const {
   disclosureTitle,
   divider,
   emptyState,
+  icon,
   iconButton,
   input: textInput,
   label,
@@ -44,6 +45,20 @@ function age(iso, nowIso) {
   if (minutes < 1440) return Math.floor(minutes / 60) + "h ago";
   return Math.floor(minutes / 1440) + "d ago";
 }
+
+const trackerOf = (host) =>
+  /gitlab/i.test(host ?? "") ? "gitlab" : /linear\.app/i.test(host ?? "") ? "linear" : "github";
+
+function referenceParts(symbol, scope, name) {
+  return [
+    icon(symbol, "icon-base", 14),
+    scope ? label(scope, "reference", { color: "text-weak", truncate: true, minW: 0 }) : null,
+    label(name, "reference", { color: "text-interactive", shrink: false }),
+    icon("open-file", "icon-weak", 11),
+  ];
+}
+
+const referenceBox = { minW: 0, h: 24, px: 4, gap: 6, radius: radius.md };
 
 function folderFor(projectId, input, cwd) {
   if (!projectId) return cwd;
@@ -473,5 +488,8 @@ module.exports = {
   markdown,
   noEdits,
   note,
+  referenceBox,
+  referenceParts,
   titleRow,
+  trackerOf,
 };

@@ -33,8 +33,11 @@ const {
   menuSkeleton,
   noEdits,
   note,
+  referenceBox,
+  referenceParts,
   section,
   titleRow,
+  trackerOf,
 } = require("./review-items");
 const avatars = require("./avatars");
 const reviewActions = require("./review-actions");
@@ -131,8 +134,6 @@ function pullColor(state, isDraft) {
 
 const trackerIcons = new Set(["github", "gitlab", "linear", "jira"]);
 const trackerIcon = (tracker) => (trackerIcons.has(tracker) ? tracker : "link");
-const trackerOf = (host) =>
-  /gitlab/i.test(host ?? "") ? "gitlab" : /linear\.app/i.test(host ?? "") ? "linear" : "github";
 
 function ago(iso, now) {
   const text = age(iso, now);
@@ -416,9 +417,7 @@ function render(input, model) {
     model.open(target);
   };
   const contentWidth = Math.max(160, width - (narrow ? 28 : 36));
-  const actions = model.review
-    ? reviewActions({ ...input, review: model.review }, view, model.review.issue)
-    : null;
+  const actions = reviewActions({ ...input, review: model.review }, view, model.review.issue);
   const author = nameOf(issue.author);
   const edits = (view.edits ??= noEdits());
   const fieldOwner = (input.threadId ?? "page") + "-" + issue.url;
@@ -454,10 +453,9 @@ function render(input, model) {
     ...Object.fromEntries((model.candidates?.labels ?? []).map(({ name, color }) => [name, color])),
   };
   const assignees = (issue.assignees ?? []).map(nameOf).filter(Boolean);
-  const count = issue.commentCount ?? comments.length;
 
   const pad = narrow ? 14 : 18;
-  const headerLeft = model.back || !input.standalone ? 8 : pad;
+  const headerLeft = model.back || !input.standalone ? 8 : pad - referenceBox.px;
   const headerRight = !input.standalone ? 12 : pad;
   const header = row(
     {
@@ -486,49 +484,17 @@ function render(input, model) {
           label: "Open " + issue.displayKey + " in browser",
           focusable: true,
           onPress: () => open({ kind: "browser", url: issue.url }),
-          minW: 0,
-          h: 24,
-          px: 4,
-          gap: 4,
           align: "center",
-          radius: radius.md,
           hover: "surface-hover",
+          ...referenceBox,
         },
-        [
-          icon(trackerIcon(issue.tracker), "icon-weak", 13),
-          issue.scope && !narrow ? label(issue.scope, "meta", { minW: 0, truncate: true }) : null,
-          label(issue.displayKey, "reference", { color: "text-interactive", shrink: false }),
-          icon("open-file", "icon-weak", 11),
-        ],
+        referenceParts(trackerIcon(issue.tracker), narrow ? null : issue.scope, issue.displayKey),
       ),
       box({ grow: 1 }),
       stateControl(model, narrow),
-      !narrow && count > 0
-        ? row({ key: "issue-count", h: 28, px: 6, gap: 4, align: "center", shrink: false }, [
-            icon("comment", "icon-weak", 13),
-            label(String(count), "meta", { tabular: true }),
-          ])
-        : null,
       toolbarActions([
-        model.toggleLink
-          ? iconButton({
-              key: model.linked ? "issue-unlink" : "issue-link",
-              symbol: "link",
-              title: model.linked ? "Unlink from this thread" : "Link to this thread",
-              pressed: model.linked,
-              onPress: model.busy ? undefined : model.toggleLink,
-            })
-          : null,
-        model.refresh
-          ? iconButton({
-              key: "issue-refresh",
-              symbol: "reload",
-              title: "Refresh issue",
-              onPress: model.refresh,
-            })
-          : null,
-        model.build ? buildIssue(input, model.review.issue, true) : null,
-        actions?.trigger,
+        model.build ? buildIssue(input, model.review.issue, true) : input.actions?.primary,
+        actions.trigger,
       ]),
     ],
   );
@@ -836,7 +802,7 @@ function render(input, model) {
         )
       : null,
     model.composer ? composer(model) : null,
-    actions?.overlay,
+    actions.overlay,
   ]);
 }
 
@@ -1037,7 +1003,6 @@ function session({ threadId, cwd: initialCwd, tab }, call) {
       const linked = threadId && input.thread ? !!threadLink : null;
       const draft = draftFor(threadId, url);
       const thread = !!threadId && !input.standalone;
-      const reviewIssue = issue;
       const canRead = !!folder && input.connected !== false;
       const canWrite = canRead && !!detail && !readError;
       const perms = detail?.viewerPermissions;
@@ -1081,7 +1046,6 @@ function session({ threadId, cwd: initialCwd, tab }, call) {
           linked,
           error: readError,
           retry: canRead ? read : null,
-          refresh: canRead ? read : null,
           busy: busy ?? (reading ? "read" : null),
           failure,
           dismissFailure: () => {
@@ -1091,29 +1055,21 @@ function session({ threadId, cwd: initialCwd, tab }, call) {
             ? (state) =>
                 act("state", "source-control.setIssueState", { folder, issue: url, state }, read)
             : null,
-          toggleLink:
-            thread && linked !== null && input.connected !== false
-              ? () =>
-                  act("link", linked ? "threads.unlinkIssue" : "threads.linkIssue", {
-                    threadId,
-                    issue: url,
-                  })
-              : null,
-          review:
-            thread && linked !== null
-              ? {
-                  live: true,
-                  issue: reviewIssue,
-                  issues: linked ? [reviewIssue] : [],
-                  primary: false,
-                  setIssueLinked: (_, next) =>
+          review: {
+            live: true,
+            issue,
+            issues: linked ? [issue] : [],
+            primary: false,
+            refreshIssue: read,
+            setIssueLinked:
+              thread && linked !== null
+                ? (_, next) =>
                     act("link", next ? "threads.linkIssue" : "threads.unlinkIssue", {
                       threadId,
                       issue: url,
-                    }),
-                  refreshIssue: read,
-                }
-              : null,
+                    })
+                : undefined,
+          },
           build:
             thread &&
             linked !== null &&

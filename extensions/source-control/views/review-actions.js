@@ -11,7 +11,7 @@ const {
   openUrl,
   shortcuts,
 } = require("./view");
-const { itemTab } = require("./review-items");
+const { hostOf, itemTab } = require("./review-items");
 
 const destinations = {
   github: "Open on GitHub",
@@ -91,12 +91,14 @@ module.exports = (input, state, issue) => {
   }
   const linked = issue ? issues.includes(issue) : primary;
   const linkAction = issue
-    ? action(
-        linked ? "unlink" : "relink",
-        "link",
-        linked ? "Unlink from this thread" : "Link to this thread",
-        () => input.review.setIssueLinked(issue, !linked),
-      )
+    ? input.review.setIssueLinked
+      ? action(
+          linked ? "unlink" : "relink",
+          "link",
+          linked ? "Unlink from this thread" : "Link to this thread",
+          () => input.review.setIssueLinked(issue, !linked),
+        )
+      : null
     : (input.review.linked ?? primary) && input.review.unlink
       ? action("unlink", "link", "Unlink from this thread", input.review.unlink)
       : !(input.review.linked ?? primary) && input.review.link
@@ -111,6 +113,17 @@ module.exports = (input, state, issue) => {
   const draftAction =
     !issue && input.review.canDraft
       ? action("draft", "pull-request", "Convert to draft", () => input.review.setReady(false))
+      : null;
+  const checkoutCommand =
+    !issue && !input.review.readOnly && hostOf(request.url) === "github.com"
+      ? copyText({ text: "gh pr checkout " + request.number }, [
+          menuItem({
+            key: "pr-copy-checkout",
+            symbol: "copy",
+            title: "Copy checkout command",
+            onPress: dismiss,
+          }),
+        ])
       : null;
   const canAttach = Array.isArray(input.comments);
   const openExternal = input.review.live
@@ -154,6 +167,17 @@ module.exports = (input, state, issue) => {
     },
     [
       menu({ key: prefix + "-menu", label: title, width: 304 }, [
+        ...(input.actions?.items ?? []).map((item) =>
+          menuItem({
+            ...item,
+            onPress:
+              item.onPress &&
+              (() => {
+                dismiss();
+                item.onPress();
+              }),
+          }),
+        ),
         linkAction,
         action(
           "refresh",
@@ -217,6 +241,7 @@ module.exports = (input, state, issue) => {
             }),
           ]),
         ),
+        checkoutCommand,
         canRevert ? menuDivider() : null,
         !canRevert
           ? null

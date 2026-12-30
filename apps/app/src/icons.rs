@@ -145,6 +145,7 @@ static ICONS: &[IconEntry] = &[
     myna_icon!("down"),
     myna_icon!("up"),
     myna_icon!("eye"),
+    myna_icon!("eye-off"),
     myna_icon!("file"),
     myna_icon!("code"),
     myna_icon!("image"),

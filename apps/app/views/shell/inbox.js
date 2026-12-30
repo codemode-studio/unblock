@@ -10,9 +10,9 @@ const {
   divider,
   dragHandle,
   feedback,
+  hoverActions,
   icon,
   iconButton,
-  iconTextButton,
   input: textInput,
   label,
   layer,
@@ -25,6 +25,7 @@ const {
   row,
   rowPace,
   selection,
+  splitButton,
   tabRadius,
   tile,
   toolbarActions,
@@ -195,11 +196,6 @@ function wakeOf(item) {
   return item.snoozedUntil && !item.doneAt ? formatWake(item.snoozedUntil) : "";
 }
 
-function itemReference(item) {
-  if (item.repository && item.number != null) return item.repository + " #" + item.number;
-  return item.ref;
-}
-
 function stateInfo(item) {
   if (item.kind === "pull_request") {
     if (item.state === "merged") {
@@ -297,6 +293,7 @@ function createView({
 }) {
   let openMenu = null;
   let filterSub = null;
+  let hideId = null;
   let menuItemId = null;
   let dragStart;
   let visible = false;
@@ -322,7 +319,7 @@ function createView({
       const same =
         last?.entry === entry ||
         (last?.drawn && JSON.stringify(last.entry) === JSON.stringify(entry));
-      versions.set(entry.id, same ? last : { entry, drawn: false, version: ++rowVersionSeq * 2 });
+      versions.set(entry.id, same ? last : { entry, drawn: false, version: ++rowVersionSeq * 4 });
     }
     versioned = { items, versions };
     return versions;
@@ -817,7 +814,8 @@ function createView({
 
   function inboxRow(item, selected) {
     const kindLabel = item.kind === "pull_request" ? "Pull request" : "Issue";
-    const sourceLine = kindLabel + " · " + itemReference(item);
+    const numbered = item.repository && item.number != null;
+    const where = numbered ? item.repository : item.ref;
     const reason = reasonLabels[item.reason] ?? item.reason;
     const unseen = !item.seenAt && !item.doneAt;
     const muted = !unseen && !selected;
@@ -842,6 +840,7 @@ function createView({
         shadow: selected ? "raised" : undefined,
         hover: selected ? undefined : "surface-hover",
         press: "surface-press",
+        hoverGroup: true,
         hoverTransition: 0.075,
         onPress: () => {
           openMenu = null;
@@ -862,19 +861,27 @@ function createView({
         ]),
         col({ grow: 1, minW: 0, gap: 3 }, [
           row({ w: "full", align: "center", gap: 8 }, [
-            label(sourceLine, "reference", {
-              grow: 1,
-              minW: 0,
-              truncate: true,
-            }),
-            age
-              ? label(age, "meta", {
-                  size: 11,
-                  lineHeight: 14,
-                  shrink: false,
-                  tabular: true,
-                })
-              : null,
+            row({ grow: 1, minW: 0, gap: 6, align: "center" }, [
+              label(kindLabel + " · " + where, "reference", { minW: 0, truncate: true }),
+              numbered ? label("#" + item.number, "reference", { shrink: false }) : null,
+            ]),
+            row({ h: 16, align: "center", shrink: false }, [
+              hoverActions(
+                [
+                  age
+                    ? label(age, "meta", {
+                        size: 11,
+                        lineHeight: 14,
+                        shrink: false,
+                        tabular: true,
+                      })
+                    : null,
+                ],
+                (held) => rowActions(item, held),
+                hideMenuOpen(item),
+                item.doneAt || item.snoozedUntil ? 22 : 48,
+              ),
+            ]),
           ]),
           label(item.title, "control", {
             size: 13,
@@ -937,88 +944,150 @@ function createView({
     );
   }
 
-  function startSplitButton(selected, model, busy) {
-    const primary = !selected.threadId;
-    const canStart = ctx.connected && !busy && !!model;
-    const mainInk = !canStart ? "text-weaker" : primary ? "text-on-inverse" : "text-strong";
-    const menuInk = primary ? "text-on-inverse" : "icon-base";
-    const hoverFill = primary ? "surface-inverse-hover" : "surface-2";
-    const pressFill = primary ? "surface-inverse-hover" : "surface-press";
-    const splitMenuOpen = openMenu === "start";
+  const working = () => !!inbox.actionKey || !!inbox.startKey || !!inbox.linkRetryKey;
 
-    return row(
+  const hideMenuOpen = (item) => openMenu === "hide" && hideId === item.id;
+
+  function rowActions(item, held) {
+    const rowButton = ({ key, title, symbol, pressed, run }) =>
+      iconButton({
+        key: key + "-" + item.id,
+        title,
+        symbol,
+        pressed,
+        size: 22,
+        iconSize: 14,
+        onPress: () => {
+          if (ctx.connected && !working()) run();
+        },
+      });
+    const ids = [item.id];
+    if (item.doneAt || item.snoozedUntil)
+      return [
+        rowButton({
+          key: "inbox-show",
+          title: "Show in inbox",
+          symbol: "eye",
+          run: () => act("inbox.reopen", { ids }, { clearUndo: true }),
+        }),
+      ];
+    return [
+      item.seenAt
+        ? rowButton({
+            key: "inbox-mark-unread",
+            title: "Mark as unread",
+            symbol: "unread",
+            run: () => act("inbox.markUnread", { ids }),
+          })
+        : rowButton({
+            key: "inbox-mark-seen",
+            title: "Mark as read",
+            symbol: "check",
+            run: () => act("inbox.markSeen", { ids }),
+          }),
+      rowButton({
+        key: "inbox-hide",
+        title: "Hide",
+        symbol: "eye-off",
+        pressed: held,
+        run: () => {
+          hideId = item.id;
+          openMenu = held ? null : "hide";
+        },
+      }),
+    ];
+  }
+
+  function hideMenu(busy) {
+    const item = openMenu === "hide" && inbox.items.find(({ id }) => id === hideId);
+    if (!item) return null;
+    const anchor = "inbox-hide-" + item.id;
+    const hideItem = (command, input) => {
+      openMenu = null;
+      act(command, { ids: [item.id], ...input }, { undoLabel: "Hid " + item.ref });
+    };
+    return anchored(
       {
-        key: "inbox-start-split",
-        h: toolbarH,
-        align: "center",
-        shrink: false,
-        radius: control.radius,
-        fill: primary ? "surface-inverse" : "surface-hover",
-        shadow: primary ? "primary" : control.shadow,
+        anchor,
+        side: "bottom",
+        align: "end",
+        gap: 4,
+        focusReturn: anchor,
+        onDismiss: () => {
+          openMenu = null;
+        },
       },
       [
-        tooltip({ text: "Start thread", side: "bottom" }, [
-          row(
-            {
-              key: "inbox-start-thread",
-              role: "button",
-              label: "Start thread",
-              ...(canStart
-                ? {
-                    onPress: () => startThread(selected, model),
-                    focusable: true,
-                    hoverTransition: 0.1,
-                  }
-                : { disabled: true }),
-              h: toolbarH,
-              px: 10,
-              gap: 6,
-              align: "center",
-              radius: control.radius,
-              hover: canStart ? hoverFill : undefined,
-              press: canStart ? pressFill : undefined,
-            },
-            [
-              icon("comment", mainInk, 13),
-              label("Start thread", "control", { weight: 500, color: mainInk }),
-            ],
-          ),
-        ]),
-        box({
-          w: 1,
-          h: 14,
-          shrink: false,
-          fill: primary ? "surface-inverse-hover" : "border-base",
-        }),
-        tooltip({ text: "Start thread options", side: "bottom" }, [
-          row(
-            {
-              key: "inbox-start-thread-menu",
-              role: "button",
-              label: "Start thread options",
-              selected: splitMenuOpen,
-              focusable: true,
-              w: 22,
-              h: toolbarH,
-              center: true,
-              shrink: false,
-              radius: control.radius,
-              fill: splitMenuOpen ? pressFill : undefined,
-              hover: hoverFill,
-              press: pressFill,
-              hoverTransition: 0.1,
-              onPress: () => {
-                openMenu = splitMenuOpen ? null : "start";
-              },
-            },
-            [icon("down", menuInk, 12)],
+        menu({ key: "inbox-hide-menu", label: "Hide", width: 230 }, [
+          menuItem({
+            key: "inbox-hide-until-changed",
+            title: "Until it changes",
+            height: 30,
+            autoFocus: true,
+            disabled: !ctx.connected || busy,
+            onPress: () => hideItem("inbox.markDone"),
+          }),
+          menuDivider(),
+          ...snoozeTimes(Date.now()).map((option) =>
+            menuItem({
+              key: "inbox-hide-until-" + option.id,
+              title: option.title,
+              trailing: [label(option.when, "meta")],
+              height: 30,
+              disabled: !ctx.connected || busy,
+              onPress: () => hideItem("inbox.snooze", { until: option.until.toISOString() }),
+            }),
           ),
         ]),
       ],
     );
   }
 
-  function renderMenus(selected, model, busy) {
+  function openThreadAction(item) {
+    return {
+      key: "inbox-open-thread",
+      title: "Open thread",
+      symbol: "comment",
+      onPress: () => activateThread(item.threadId),
+    };
+  }
+
+  function startThreadAction(item, model, busy) {
+    return {
+      key: "inbox-start-thread",
+      title: "Start thread",
+      symbol: "comment",
+      disabled: !ctx.connected || busy || !model,
+      detail: model ? undefined : "No available agent model.",
+      onPress: () => startThread(item, model),
+    };
+  }
+
+  function detailActions(item, model, busy) {
+    const start = startThreadAction(item, model, busy);
+    const open = item.threadId ? openThreadAction(item) : null;
+    if (item.kind === "pull_request") return { items: open ? [open, start] : [start] };
+    if (open)
+      return {
+        primary: button({ ...open, showTitle: true, compact: true, primary: true }),
+        items: [start],
+      };
+    const { detail: reason, ...face } = start;
+    return {
+      primary: splitButton({
+        ...face,
+        primary: true,
+        reason,
+        options: "Start thread options",
+        open: openMenu === "start",
+        onOptions: () => {
+          openMenu = openMenu === "start" ? null : "start";
+        },
+      }),
+    };
+  }
+
+  function renderMenus(selected, actions) {
     if (!selected || !openMenu) return null;
 
     if (openMenu === "start") {
@@ -1026,11 +1095,11 @@ function createView({
       const currentAccess = accessFor(selected);
       return anchored(
         {
-          anchor: "inbox-start-split",
+          anchor: "inbox-start-thread-split",
           side: "bottom",
           align: "end",
           gap: 4,
-          focusReturn: "inbox-start-thread-menu",
+          focusReturn: "inbox-start-thread-options",
           onDismiss: () => {
             openMenu = null;
           },
@@ -1081,114 +1150,7 @@ function createView({
       );
     }
 
-    if (openMenu === "snooze") {
-      const options = snoozeTimes(Date.now());
-      return anchored(
-        {
-          anchor: "inbox-snooze",
-          side: "bottom",
-          align: "end",
-          gap: 4,
-          focusReturn: "inbox-snooze",
-          onDismiss: () => {
-            openMenu = null;
-          },
-        },
-        [
-          menu(
-            { key: "inbox-snooze-menu", label: "Snooze", width: 220 },
-            options.map((option, idx) =>
-              menuItem({
-                key: "inbox-snooze-" + option.id,
-                symbol: "snoozed",
-                title: option.title,
-                trailing: [label(option.when, "meta")],
-                height: 30,
-                autoFocus: idx === 0,
-                disabled: !ctx.connected || busy,
-                onPress: () => {
-                  openMenu = null;
-                  act(
-                    "inbox.snooze",
-                    {
-                      ids: [selected.id],
-                      until: option.until.toISOString(),
-                    },
-                    { undoLabel: "Snoozed " + selected.ref },
-                  );
-                },
-              }),
-            ),
-          ),
-        ],
-      );
-    }
-
     if (openMenu === "more") {
-      const unseen = !selected.seenAt && !selected.doneAt;
-      const canReopen = !!selected.doneAt || !!selected.snoozedUntil;
-      const stateActions = [
-        unseen
-          ? menuItem({
-              key: "inbox-mark-seen",
-              symbol: "unread",
-              title: "Mark as read",
-              height: 30,
-              autoFocus: true,
-              disabled: !ctx.connected || busy,
-              onPress: () => {
-                openMenu = null;
-                act("inbox.markSeen", { ids: [selected.id] });
-              },
-            })
-          : !selected.doneAt
-            ? menuItem({
-                key: "inbox-mark-unread",
-                symbol: "unread",
-                title: "Mark as unread",
-                height: 30,
-                autoFocus: true,
-                disabled: !ctx.connected || busy,
-                onPress: () => {
-                  openMenu = null;
-                  act("inbox.markUnread", { ids: [selected.id] });
-                },
-              })
-            : null,
-        !selected.doneAt
-          ? menuItem({
-              key: "inbox-menu-mark-done",
-              symbol: "done",
-              title: "Mark done",
-              height: 30,
-              autoFocus: !unseen && !!selected.doneAt,
-              disabled: !ctx.connected || busy,
-              onPress: () => {
-                openMenu = null;
-                act(
-                  "inbox.markDone",
-                  { ids: [selected.id] },
-                  { undoLabel: "Marked " + selected.ref + " done" },
-                );
-              },
-            })
-          : null,
-        canReopen
-          ? menuItem({
-              key: "inbox-menu-reopen",
-              symbol: "revert",
-              title: "Reopen",
-              height: 30,
-              autoFocus: !unseen && !!selected.doneAt,
-              disabled: !ctx.connected || busy,
-              onPress: () => {
-                openMenu = null;
-                act("inbox.reopen", { ids: [selected.id] }, { clearUndo: true });
-              },
-            })
-          : null,
-      ].filter(Boolean);
-
       const copyActions = [
         selected.url
           ? copyText({ text: selected.url }, [
@@ -1231,8 +1193,17 @@ function createView({
         },
         [
           menu({ key: "inbox-more-menu", label: "More actions", width: 210 }, [
-            ...stateActions,
-            stateActions.length && copyActions.length ? menuDivider() : null,
+            ...(actions.items ?? []).map((item) =>
+              menuItem({
+                ...item,
+                height: item.detail ? undefined : 30,
+                onPress: () => {
+                  openMenu = null;
+                  item.onPress();
+                },
+              }),
+            ),
+            actions.items && copyActions.length ? menuDivider() : null,
             ...copyActions,
           ]),
         ],
@@ -1296,7 +1267,7 @@ function createView({
     ]);
   }
 
-  function renderDetail(selected, model, busy, compactDetail, detailWidth, detailHeight) {
+  function renderDetail(selected, model, busy, detailWidth, detailHeight) {
     if (!selected) {
       detachSession();
       return row({ key: "inbox-detail", grow: 1, minW: 0, h: "full" }, []);
@@ -1312,208 +1283,71 @@ function createView({
     const accessMeta = accessDisplay[currentAccess] ?? { title: currentAccess };
     const workspaceTitle = currentWorkspace === "worktree" ? "New worktree" : "Current checkout";
     const unseen = !selected.seenAt && !selected.doneAt;
-    const canSnooze = !selected.doneAt && !selected.snoozedUntil;
-    const canReopen = !!selected.doneAt || !!selected.snoozedUntil;
+    const actions = detailActions(selected, model, busy);
+    const backToList = onePane
+      ? () => {
+          openMenu = null;
+          reading = false;
+        }
+      : undefined;
     const wake = wakeOf(selected);
 
-    const detailToolbar = row(
-      {
-        key: "inbox-detail-toolbar",
-        w: "full",
-        align: "center",
-        gap: 8,
-        pl: onePane ? 12 : 24,
-        pr: 16,
-        pt: 14,
-        shrink: false,
-      },
-      [
-        onePane
-          ? iconButton({
-              key: "inbox-back",
-              title: "Back to the list",
-              symbol: "left",
-              onPress: () => {
-                openMenu = null;
-                reading = false;
-              },
-            })
-          : null,
-        tooltip({ text: sourceTitle(selected), side: "bottom" }, [
-          icon(sourceGlyph(selected), "icon-strong", 14),
-        ]),
-        row({ align: "center", gap: 4, minW: 0, shrink: true }, [
-          onePane && selected.number != null
-            ? null
-            : label(selected.repository || selected.ref, "reference", {
-                color: "text-weak",
-                truncate: true,
-                minW: 0,
-              }),
-          selected.repository && selected.number != null
-            ? label("#" + selected.number, "reference", {
-                color: "text-interactive",
-                shrink: false,
-              })
-            : null,
-        ]),
-        selected.url
-          ? copyText({ text: selected.url }, [
-              iconButton({
-                key: "inbox-copy-url",
-                title: "Copy link",
-                symbol: "copy",
-                color: "icon-weak",
-                onPress: () => {},
-              }),
-            ])
-          : null,
-        box({ grow: 1, minW: 8 }),
-        selected.threadId && !compactDetail
-          ? iconTextButton({
-              key: "inbox-open-thread",
-              title: "Open thread",
-              symbol: "comment",
-              compact: true,
-              primary: true,
-              onPress: () => activateThread(selected.threadId),
-            })
-          : null,
-        startSplitButton(selected, model, busy),
-        toolbarActions([
-          canSnooze
+    const detailToolbar = () =>
+      row(
+        {
+          key: "inbox-detail-toolbar",
+          w: "full",
+          align: "center",
+          gap: 8,
+          pl: onePane ? 12 : 24,
+          pr: 16,
+          pt: 14,
+          shrink: false,
+        },
+        [
+          onePane
             ? iconButton({
-                key: "inbox-snooze",
-                title: "Snooze",
-                symbol: "snoozed",
-                size: 28,
-                iconSize: 15,
-                pressed: openMenu === "snooze",
-                color: !ctx.connected || busy ? "icon-weaker" : undefined,
-                onPress:
-                  !ctx.connected || busy
-                    ? undefined
-                    : () => {
-                        openMenu = openMenu === "snooze" ? null : "snooze";
-                      },
+                key: "inbox-back",
+                title: "Back to the list",
+                symbol: "left",
+                onPress: backToList,
               })
             : null,
-          !selected.doneAt
-            ? iconButton({
-                key: "inbox-mark-done",
-                title: "Mark done",
-                symbol: "done",
-                size: 28,
-                iconSize: 15,
-                color: !ctx.connected || busy ? "icon-weaker" : undefined,
-                onPress:
-                  !ctx.connected || busy
-                    ? undefined
-                    : () => {
-                        openMenu = null;
-                        act(
-                          "inbox.markDone",
-                          { ids: [selected.id] },
-                          { undoLabel: "Marked " + selected.ref + " done" },
-                        );
-                      },
-              })
-            : null,
-          canReopen
-            ? iconButton({
-                key: "inbox-reopen",
-                title: "Reopen",
-                symbol: "revert",
-                size: 28,
-                iconSize: 15,
-                color: !ctx.connected || busy ? "icon-weaker" : undefined,
-                onPress:
-                  !ctx.connected || busy
-                    ? undefined
-                    : () => {
-                        openMenu = null;
-                        act("inbox.reopen", { ids: [selected.id] }, { clearUndo: true });
-                      },
-              })
-            : null,
-          iconButton({
-            key: "inbox-more",
-            title: "More actions",
-            symbol: "more",
-            size: 28,
-            iconSize: 15,
-            pressed: openMenu === "more",
-            onPress: () => {
-              openMenu = openMenu === "more" ? null : "more";
-            },
-          }),
-        ]),
-      ],
-    );
-
-    const contextStrip = row(
-      {
-        key: "inbox-detail-context",
-        w: "full",
-        align: "center",
-        gap: 8,
-        px: 24,
-        pt: 8,
-        pb: 10,
-        shrink: false,
-      },
-      [
-        label(sourceTitle(selected), "meta", {
-          color: "text-weak",
-          truncate: true,
-          minW: 0,
-          shrink: true,
-        }),
-        chip(reason),
-        wake ? label("Snoozed until " + wake, "meta", { color: "text-weak", shrink: false }) : null,
-        selected.doneAt ? label("Done", "meta", { color: "text-weak", shrink: false }) : null,
-        selected.goneAt
-          ? label("No longer active upstream", "meta", {
-              color: "status-warning",
-              shrink: false,
-            })
-          : null,
-        selected.threadId && compactDetail
-          ? row(
-              {
-                key: "inbox-prop-open-thread",
-                role: "button",
-                label: linkedThread?.title ?? "Open thread",
-                focusable: true,
-                h: 22,
-                px: 6,
-                gap: 5,
-                align: "center",
-                radius: radius.lg,
-                hover: "surface-hover",
-                press: "surface-press",
-                onPress: () => activateThread(selected.threadId),
-              },
-              [
-                icon("comment", "text-interactive", 12),
-                label(linkedThread?.title ?? "Open linked thread", "meta", {
-                  color: "text-interactive",
-                  weight: 500,
+          tooltip({ text: sourceTitle(selected), side: "bottom" }, [
+            icon(sourceGlyph(selected), "icon-strong", 14),
+          ]),
+          row({ align: "center", gap: 4, minW: 0, shrink: true }, [
+            onePane && selected.number != null
+              ? null
+              : label(selected.repository || selected.ref, "reference", {
+                  color: "text-weak",
                   truncate: true,
                   minW: 0,
                 }),
-              ],
-            )
-          : null,
-        !model
-          ? label("No available agent model.", "meta", {
-              color: "status-warning",
-              truncate: true,
-              minW: 0,
-            })
-          : null,
-      ],
-    );
+            selected.repository && selected.number != null
+              ? label("#" + selected.number, "reference", {
+                  color: "text-interactive",
+                  shrink: false,
+                })
+              : null,
+          ]),
+          box({ grow: 1, minW: 8 }),
+          toolbarActions([
+            actions.primary,
+            iconButton({
+              key: "inbox-more",
+              title: "More actions",
+              symbol: "more",
+              size: 28,
+              iconSize: 15,
+              pressed: openMenu === "more",
+              onPress: () => {
+                openMenu = openMenu === "more" ? null : "more";
+              },
+            }),
+          ]),
+        ],
+      );
 
     const linkRecovery = renderLinkRecovery(selected);
 
@@ -1531,7 +1365,6 @@ function createView({
       const current = detailStack.length ? detailStack.at(-1) : root;
       const live = ensureDetailSession(current);
       if (live) {
-        const bodyHeight = Math.max(200, detailHeight - 90);
         const liveNode = live.session.render(
           {
             threadId: null,
@@ -1539,22 +1372,20 @@ function createView({
             tab: current.tab,
             connected: ctx.connected,
             width: detailWidth,
-            height: bodyHeight,
+            height: detailHeight,
             projects: projectList(),
             standalone: true,
             onIssueUpdated: (issue) =>
               updateRow(issue, issue.state?.category === "closed" ? "closed" : "open"),
             onPullRequestUpdated: (pull) =>
               updateRow(pull, pull.state === "open" && pull.isDraft ? "draft" : pull.state),
-            ...(detailStack.length ? { back: popDetail } : {}),
+            back: detailStack.length ? popDetail : backToList,
+            actions: detailStack.length ? undefined : actions,
           },
           openFrom(current, root),
         );
         return col({ key: "inbox-detail", grow: 1, minW: 0, h: "full", minH: 0 }, [
-          detailToolbar,
-          contextStrip,
           linkRecovery,
-          divider(),
           col({ key: "inbox-detail-live-" + current.tab.id, w: "full", grow: 1, minH: 0 }, [
             liveNode,
           ]),
@@ -1567,8 +1398,7 @@ function createView({
     if (!ctx.connected && detailStack.length) {
       const current = detailStack.at(-1);
       return col({ key: "inbox-detail", grow: 1, minW: 0, h: "full", minH: 0 }, [
-        detailToolbar,
-        contextStrip,
+        detailToolbar(),
         linkRecovery,
         divider(),
         col({ key: "inbox-detail-offline", w: "full", grow: 1, center: true, gap: 10, px: 24 }, [
@@ -1603,7 +1433,7 @@ function createView({
     }
 
     return col({ key: "inbox-detail", grow: 1, minW: 0, h: "full", minH: 0 }, [
-      detailToolbar,
+      detailToolbar(),
       col({ w: "full", grow: 1, minH: 0, scrollY: true, pb: 24 }, [
         col({ key: "inbox-detail-head", w: "full", gap: 10, px: 24, pt: 14, shrink: false }, [
           label(selected.title, "title", { wrap: true, selectable: true }),
@@ -1619,9 +1449,9 @@ function createView({
               ? label("Offline", "meta", { color: "text-weaker", shrink: false })
               : null,
             wake
-              ? label("Snoozed until " + wake, "meta", { color: "text-weak", shrink: false })
+              ? label("Hidden until " + wake, "meta", { color: "text-weak", shrink: false })
               : null,
-            selected.doneAt ? label("Done", "meta", { color: "text-weak", shrink: false }) : null,
+            selected.doneAt ? label("Hidden", "meta", { color: "text-weak", shrink: false }) : null,
             selected.goneAt
               ? label("No longer active upstream", "meta", {
                   color: "status-warning",
@@ -1728,7 +1558,7 @@ function createView({
     const selected =
       visibleItems.find((entry) => entry.id === inbox.selectedId) ?? visibleItems[0] ?? null;
     if (!selected || selected.id !== menuItemId) {
-      if (openMenu !== "sort" && openMenu !== "filters") openMenu = null;
+      if (openMenu !== "sort" && openMenu !== "filters" && openMenu !== "hide") openMenu = null;
       menuItemId = selected?.id ?? null;
     }
     if ((selected?.id ?? null) !== detailItemId) {
@@ -1761,11 +1591,12 @@ function createView({
       .toSorted()
       .at(-1);
     const lastSyncText = lastReadAt ? formatAge(lastReadAt) : null;
-    const busy = !!inbox.actionKey || !!inbox.startKey || !!inbox.linkRetryKey;
+    const busy = working();
     const filterCount = Object.keys(chosenFilters(inbox)).length;
     const hasQuery = !!inbox.query?.trim();
     const versions = versionsFor(visibleItems);
-    const itemVersion = (id) => versions.get(id).version + (id === selected?.id ? 1 : 0);
+    const itemVersion = (id) =>
+      versions.get(id).version + (id === selected?.id ? 1 : 0) + (hideMenuOpen({ id }) ? 2 : 0);
     const registered = inbox.choices?.sources;
     let empty =
       !inbox.loaded || visibleItems.length || filterCount > 0 || hasQuery
@@ -1813,7 +1644,6 @@ function createView({
     const listWidth = onePane ? paneWidth : clampList(inbox.listWidth ?? LIST_WIDTH);
     const detailWidth = onePane ? paneWidth : paneWidth - listWidth - SPLIT_HANDLE_WIDTH;
     const detailHeight = Math.max(240, (chrome?.height || 900) - 64);
-    const compactDetail = detailWidth < 460;
     const minute = Math.floor(Date.now() / 60_000);
 
     const header = windowDrag([
@@ -2144,14 +1974,7 @@ function createView({
                     ],
                     () =>
                       row({ grow: 1, minW: 0, h: "full" }, [
-                        renderDetail(
-                          selected,
-                          model,
-                          busy,
-                          compactDetail,
-                          detailWidth,
-                          detailHeight,
-                        ),
+                        renderDetail(selected, model, busy, detailWidth, detailHeight),
                       ]),
                   )
                 : null,
@@ -2197,7 +2020,8 @@ function createView({
         sortMenu(),
         filtersMenu(),
         filterSubmenu(),
-        renderMenus(selected, model, busy),
+        hideMenu(busy),
+        renderMenus(selected, selected && detailActions(selected, model, busy)),
       ],
     );
   }

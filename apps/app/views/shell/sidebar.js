@@ -28,6 +28,7 @@ const {
   disclosureTitle,
   discardDraft,
   hideOnHover,
+  hoverActions,
   afterFrame,
   lead,
   shortcuts,
@@ -547,23 +548,6 @@ function rowSnoozePopover(thread, now, live, edit) {
       ),
     ],
   );
-}
-
-function hoverActions(status, actions, held) {
-  return row({ minW: 22, h: 22, shrink: false, align: "center", justify: "end" }, [
-    hideOnHover([row({ align: "center", gap: 6, opacity: held ? 0 : undefined }, status)]),
-    row(
-      {
-        pin: { left: 0, right: 0, top: 0, bottom: 0 },
-        align: "center",
-        justify: "end",
-        gap: 4,
-        hoverTransition: 0,
-        revealOnHover: !held,
-      },
-      actions(held),
-    ),
-  ]);
 }
 
 function projectOptions(project, select, live) {

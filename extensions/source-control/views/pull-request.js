@@ -136,17 +136,15 @@ function checksSummary(checks) {
   return [passed + " of " + real.length + " passing", "clock", "text-weaker"];
 }
 
-function crumbs(input, { url, number, repository, status, trigger, checkout }) {
+function crumbs(input, { url, number, repository, status, primary, checkout, trigger }) {
   const back = input.threadId ? (input.tab?.url ? () => input.open("linked") : null) : input.back;
-  const headerLeft = back || !input.standalone ? 8 : input.pad;
-  const headerRight = !input.standalone ? 12 : input.pad;
   return row(
     {
       key: "request-crumbs",
       w: "full",
       h: 44,
-      pl: headerLeft,
-      pr: headerRight,
+      pl: back || !input.standalone ? 8 : input.pad - items.referenceBox.px,
+      pr: input.standalone ? input.pad : 12,
       align: "center",
       gap: ui.toolbarLayout.gap,
       shrink: false,
@@ -160,40 +158,151 @@ function crumbs(input, { url, number, repository, status, trigger, checkout }) {
             onPress: back,
           })
         : null,
-      repository ? label(repository, "meta", { truncate: true, minW: 0, shrink: true }) : null,
-      url
-        ? external(input, "request-external", url, "Open #" + number + " in browser", [
-            label("#" + number, "meta", { color: "text-interactive" }),
-            icon("open-file", "text-interactive", 11),
-          ])
-        : label("#" + number, "meta"),
+      external(
+        input,
+        "request-external",
+        url,
+        "Open #" + number + " in browser",
+        items.referenceParts(
+          items.trackerOf(hostOf(url)),
+          input.narrow ? null : repository,
+          "#" + number,
+        ),
+        items.referenceBox,
+      ),
       box({ grow: 1 }),
-      status
-        ? row(
-            {
-              key: "request-status",
-              h: 28,
-              px: 8,
-              gap: 5,
-              align: "center",
-              shrink: false,
-              radius: radius.lg,
-              shadow: "ring",
-            },
-            [
-              icon(status[2], status[1], 13),
-              label(status[0], "meta", { color: status[1], weight: 500 }),
-            ],
-          )
-        : null,
-      ui.toolbarActions([checkout, trigger]),
+      status ? statusLabel(status, input.narrow) : null,
+      ui.toolbarActions([primary, checkout, trigger]),
     ],
   );
 }
 
+function statusLabel([title, color, symbol], narrow) {
+  const node = row(
+    { key: "request-status", h: 28, px: narrow ? 4 : 8, gap: 5, align: "center", shrink: false },
+    [icon(symbol, color, 13), narrow ? null : label(title, "meta", { color, weight: 500 })],
+  );
+  return narrow ? ui.tooltip({ text: title, side: "bottom" }, [node]) : node;
+}
+
+function mergeChoice(input, state) {
+  const { request, blocked, busy } = input.review;
+  const caps = request.mergeCapabilities;
+  const methods = caps
+    ? ["merge", "squash", "rebase", "fast-forward"].filter((method) => caps[method])
+    : [];
+  const method = methods.includes(state.mergeMethod)
+    ? state.mergeMethod
+    : (request.mergeMethod ?? null);
+  return { methods, method, title: MERGE_METHOD_LABELS[method] ?? "Merge", blocked, busy: !!busy };
+}
+
+function primaryAction(input, state) {
+  const { request, readOnly, setReady, canReady, busy } = input.review;
+  if (request.state !== "open" || readOnly) return null;
+  if (request.isDraft && setReady)
+    return button({
+      key: "pr-ready",
+      title: "Ready for review",
+      compact: true,
+      primary: true,
+      disabled: !canReady || !!busy,
+      onPress: () => setReady(true),
+    });
+  const merge = mergeChoice(input, state);
+  const control = {
+    key: "merge",
+    title: input.narrow ? "Merge" : merge.title,
+    symbol: "merge",
+    primary: true,
+    disabled: !!merge.blocked || merge.busy,
+    onPress: () => {
+      state.confirm = true;
+    },
+  };
+  if (merge.methods.length < 2)
+    return button({
+      ...control,
+      showTitle: true,
+      compact: true,
+      tooltip: merge.blocked ?? merge.title,
+      tooltipSide: "bottom",
+    });
+  return ui.splitButton({
+    ...control,
+    name: merge.title,
+    reason: merge.blocked,
+    options: "Merge method",
+    open: state.mergeMethodOpen,
+    optionsDisabled: merge.busy,
+    onOptions: () => {
+      state.mergeMethodOpen = true;
+    },
+  });
+}
+
+function mergeOverlay(input, state) {
+  const { request, preferMergeMethod } = input.review;
+  if (request.state !== "open" || (!state.confirm && !state.mergeMethodOpen)) return null;
+  const { methods, method, title, blocked, busy } = mergeChoice(input, state);
+  if (state.mergeMethodOpen) {
+    const dismiss = () => {
+      state.mergeMethodOpen = false;
+    };
+    return ui.anchored(
+      {
+        anchor: "merge-split",
+        side: "bottom",
+        align: "end",
+        gap: 4,
+        focusReturn: "merge-options",
+        onDismiss: dismiss,
+      },
+      [
+        ui.menu(
+          { key: "merge-methods", label: "Merge method", width: 200 },
+          methods.map((each) =>
+            ui.menuItem({
+              key: "merge-method-" + each,
+              title: MERGE_METHOD_LABELS[each],
+              marked: each === method,
+              autoFocus: each === method,
+              onPress: () => {
+                state.mergeMethod = each;
+                preferMergeMethod?.(each);
+                dismiss();
+              },
+            }),
+          ),
+        ),
+      ],
+    );
+  }
+  if (blocked || busy) {
+    state.confirm = false;
+    return null;
+  }
+  return ui.confirmDialog({
+    key: "pr-merge",
+    confirmKey: "merge-confirm",
+    cancelKey: "merge-cancel",
+    title: "Merge #" + request.number + "?",
+    message: "Merges " + request.headBranch + " into " + request.baseBranch + ".",
+    confirmTitle: title,
+    confirmSymbol: "merge",
+    danger: false,
+    focusReturn: "merge",
+    onCancel: () => {
+      state.confirm = false;
+    },
+    onConfirm: () => {
+      state.confirm = false;
+      input.review.merge(method ?? undefined);
+    },
+  });
+}
+
 function header(input, state, request, trigger, wide) {
-  const status = statusOf(request);
-  const repository = input.tab?.link?.repository ?? repositoryOf(request.url);
   const checkout =
     wide && input.review.checkout
       ? button({
@@ -208,19 +317,17 @@ function header(input, state, request, trigger, wide) {
           },
         })
       : null;
-  const author = authorOf(request.author);
   const updated = ageOf(request.updatedAt, input.now);
-  const github = hostOf(request.url) === "github.com";
-  const command = "gh pr checkout " + request.number;
   const changed = request.changedFiles;
   return col({ key: "request-heading", w: "full", shrink: false, pb: 12 }, [
     crumbs(input, {
       url: request.url,
       number: request.number,
-      repository,
-      status,
-      trigger,
+      repository: input.tab?.link?.repository ?? repositoryOf(request.url),
+      status: statusOf(request),
+      primary: primaryAction(input, state),
       checkout,
+      trigger,
     }),
     col({ w: "full", px: input.pad, gap: 8, shrink: false }, [
       items.titleRow({
@@ -234,7 +341,11 @@ function header(input, state, request, trigger, wide) {
       }),
       row({ key: "pr-author-row", w: "full", align: "center", gap: 6, minW: 0 }, [
         face(input, request.author, "violet"),
-        label(author, "control", { color: "text-strong", truncate: true, shrink: true }),
+        label(authorOf(request.author), "control", {
+          color: "text-strong",
+          truncate: true,
+          shrink: true,
+        }),
         updated
           ? label("· updated " + updated.toLowerCase(), "meta", {
               key: "pr-author-updated",
@@ -243,39 +354,6 @@ function header(input, state, request, trigger, wide) {
             })
           : null,
         box({ key: "pr-author-spacer", grow: 1 }),
-        github && input.width >= 420 && !input.review.readOnly
-          ? ui.copyText({ key: "pr-copy-checkout-wrap", text: command }, [
-              row(
-                {
-                  key: "pr-copy-checkout",
-                  role: "button",
-                  label: "Copy " + command,
-                  focusable: true,
-                  px: 4,
-                  h: 22,
-                  align: "center",
-                  radius: radius.sm,
-                  hover: "surface-hover",
-                  onPress: () => {},
-                },
-                [label(command, "reference", { truncate: true })],
-              ),
-            ])
-          : null,
-      ]),
-      row({ w: "full", align: "center", gap: 8, minW: 0 }, [
-        label(request.baseBranch, "reference", {
-          truncate: true,
-          shrink: true,
-          color: "text-weak",
-        }),
-        label("←", "control"),
-        label(request.headBranch, "reference", {
-          truncate: true,
-          shrink: true,
-          color: "text-weak",
-        }),
-        box({ grow: 1 }),
         row(
           {
             key: "request-files",
@@ -299,6 +377,13 @@ function header(input, state, request, trigger, wide) {
           ],
         ),
       ]),
+      row({ w: "full", align: "center", gap: 8, minW: 0 }, [
+        row({ shrink: false, maxW: Math.floor(input.contentWidth / 3) }, [
+          label(request.baseBranch, "reference", { truncate: true, minW: 0, color: "text-weak" }),
+        ]),
+        label("←", "control", { shrink: false }),
+        label(request.headBranch, "reference", { truncate: true, minW: 0, color: "text-weak" }),
+      ]),
     ]),
   ]);
 }
@@ -319,7 +404,7 @@ function selectTab(input, state, tab) {
 function tabBar(input, state, request) {
   const checks = request.checks ?? [];
   const [checksLabel, symbol, tone] = checksSummary(checks);
-  const narrow = input.width < 460;
+  const { narrow } = input;
   return row(
     {
       key: "request-tabs",
@@ -2130,104 +2215,6 @@ function createForm(input) {
   ]);
 }
 
-function readyFooter(input) {
-  const busy = !!input.review.busy;
-  const canReady = !!input.review.canReady;
-  return row(
-    { key: "merge-actions", w: "full", minH: 60, shrink: false, align: "center", gap: 8, pad: 14 },
-    [
-      icon("pull-request", "icon-weak"),
-      label("Draft", "control", { grow: 1, minW: 0, wrap: true }),
-      button({
-        key: "pr-ready",
-        title: "Ready for review",
-        compact: true,
-        primary: canReady,
-        disabled: !canReady || busy,
-        onPress: () => input.review.setReady(true),
-      }),
-    ],
-  );
-}
-
-function merge(input, state) {
-  const { request, blocked, busy } = input.review;
-  const approved = request.reviewDecision === "approved";
-  const confirm = state.confirm && !blocked && !busy;
-  const caps = request.mergeCapabilities;
-  const methods = caps
-    ? ["merge", "squash", "rebase", "fast-forward"].filter((method) => caps[method])
-    : [];
-  const chosenMethod = methods.includes(state.mergeMethod)
-    ? state.mergeMethod
-    : (request.mergeMethod ?? null);
-  return row(
-    { key: "merge-actions", w: "full", minH: 60, shrink: false, align: "center", gap: 8, pad: 14 },
-    [
-      icon(blocked ? "attention" : "passed", blocked ? "icon-weak" : "status-success"),
-      label(
-        confirm
-          ? "Merge into " + request.baseBranch + "?"
-          : blocked || (approved ? "Approved" : "Ready to merge"),
-        "control",
-        { grow: 1, minW: 0, wrap: true },
-      ),
-      ui.toolbarActions([
-        confirm && methods.length > 1
-          ? ui.select({
-              key: "merge-method",
-              title: "Merge method",
-              compact: true,
-              side: "top",
-              value: chosenMethod,
-              open: state.mergeMethodOpen,
-              disabled: !!busy,
-              options: methods.map((method) => ({
-                value: method,
-                label: MERGE_METHOD_LABELS[method] ?? method,
-              })),
-              onOpen: () => {
-                state.mergeMethodOpen = true;
-              },
-              onDismiss: () => {
-                state.mergeMethodOpen = false;
-              },
-              onSelect: (next) => {
-                state.mergeMethod = next;
-                input.review.preferMergeMethod?.(next);
-                state.mergeMethodOpen = false;
-              },
-            })
-          : null,
-        confirm
-          ? button({
-              compact: true,
-              key: "merge-cancel",
-              title: "Cancel",
-              disabled: !!busy,
-              onPress: () => {
-                state.confirm = false;
-                state.mergeMethodOpen = false;
-              },
-            })
-          : null,
-        button({
-          compact: true,
-          key: confirm ? "merge-confirm" : "merge",
-          title: confirm ? "Confirm merge" : "Merge",
-          primary: !blocked,
-          disabled: !!blocked || !!busy,
-          onPress: () => {
-            if (confirm) input.review.merge(chosenMethod ?? undefined);
-            state.confirm = !confirm;
-            state.mergeMethodOpen = false;
-          },
-        }),
-      ]),
-    ],
-  );
-}
-
 function checkoutDialog(input, state, request) {
   if (!state.confirmCheckout || !input.review.checkout) return null;
   const folder = /([^/]+)\/*$/.exec(input.cwd ?? "")?.[1];
@@ -2254,6 +2241,19 @@ function placeholder(input) {
   const { tab, review, now } = input;
   const link = tab.link ?? {};
   const number = link.number ?? /\/(\d+)\/?$/.exec(tab.url)?.[1];
+  const { trigger, overlay } = review.mismatch
+    ? {}
+    : reviewActions(
+        {
+          ...input,
+          review: {
+            live: review.live,
+            request: { url: tab.url, number, title: link.title ?? "#" + number },
+            refresh: review.retry,
+          },
+        },
+        stateOf(input, tab.url),
+      );
   const previewState =
     link.state === "merged"
       ? "merged"
@@ -2278,8 +2278,7 @@ function placeholder(input) {
         number: review.mismatch ? (/\/(\d+)\/?$/.exec(review.mismatch)?.[1] ?? number) : number,
         repository: link.repository ?? repositoryOf(tab.url),
         status: previewStatus,
-        trigger: null,
-        checkout: null,
+        trigger,
       }),
       col({ w: "full", px: input.pad, pb: 18, gap: 10, shrink: false }, [
         link.title ? label(link.title, "title", { wrap: true, selectable: true }) : null,
@@ -2310,6 +2309,7 @@ function placeholder(input) {
             ? items.loadingSkeleton("pr-loading", "pull-request")
             : null,
       ]),
+      overlay,
     ],
   );
 }
@@ -2319,7 +2319,7 @@ function view(input) {
   if (create?.open) return createForm(input);
   const width = input.width ?? 520;
   const pad = width < 400 ? 14 : 18;
-  input = { ...input, width, pad, contentWidth: width - 2 * pad };
+  input = { ...input, width, pad, narrow: width < 460, contentWidth: width - 2 * pad };
   if (!request && input.tab?.url) return placeholder(input);
   if (loading) return col({ key: "request-loading", w: "full", grow: 1 });
   if (!request)
@@ -2358,7 +2358,6 @@ function view(input) {
   state.wide = wide;
   if (!tabsOf(input).some((tab) => tab.key === state.tab)) state.tab = "summary";
   const { trigger, overlay } = reviewActions(input, state);
-  const active = request.state === "open" && !input.review.readOnly;
   const modes = composerModes(input);
   if (!modes.length) state.composer.open = false;
   const body =
@@ -2406,13 +2405,8 @@ function view(input) {
       ),
       composeButton(state, modes),
     ]),
-    active ? divider() : null,
-    active
-      ? request.isDraft && input.review.setReady
-        ? readyFooter(input)
-        : merge(input, state)
-      : null,
     composer(input, state, request, modes),
+    mergeOverlay(input, state),
     checkoutDialog(input, state, request),
     overlay,
   ]);

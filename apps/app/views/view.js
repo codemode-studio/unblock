@@ -1792,6 +1792,105 @@ function confirmDialog(
   );
 }
 
+function splitButton({
+  key,
+  title,
+  name = title,
+  symbol,
+  options,
+  open,
+  primary = false,
+  disabled = false,
+  optionsDisabled = false,
+  reason,
+  onPress,
+  onOptions,
+}) {
+  const emphasized = primary && !disabled;
+  const ink = disabled ? "text-weaker" : emphasized ? "text-on-inverse" : "text-strong";
+  const optionsInk = optionsDisabled ? "icon-weaker" : emphasized ? "text-on-inverse" : "icon-base";
+  const hover = emphasized ? "surface-inverse-hover" : "surface-2";
+  const press = emphasized ? "surface-inverse-hover" : "surface-press";
+  return ui.row(
+    {
+      key: key + "-split",
+      h: toolbarLayout.size,
+      align: "center",
+      shrink: false,
+      radius: control.radius,
+      fill: emphasized ? "surface-inverse" : "surface-hover",
+      shadow: emphasized ? "primary" : control.shadow,
+    },
+    [
+      withTooltip(
+        ui.row(
+          {
+            key,
+            role: "button",
+            label: name,
+            ...action(disabled ? undefined : onPress),
+            h: toolbarLayout.size,
+            px: 10,
+            gap: 6,
+            align: "center",
+            radius: control.radius,
+            hover: disabled ? undefined : hover,
+            press: disabled ? undefined : press,
+          },
+          [icon(symbol, ink, 13), label(title, "control", { weight: 500, color: ink })],
+        ),
+        reason ?? name,
+        { side: "bottom" },
+      ),
+      ui.box({
+        w: 1,
+        h: 14,
+        shrink: false,
+        fill: emphasized ? "surface-inverse-hover" : "border-base",
+      }),
+      withTooltip(
+        ui.row(
+          {
+            key: key + "-options",
+            role: "button",
+            label: options,
+            selected: open,
+            ...action(optionsDisabled ? undefined : onOptions),
+            w: 22,
+            h: toolbarLayout.size,
+            center: true,
+            shrink: false,
+            radius: control.radius,
+            fill: open ? press : undefined,
+            hover: optionsDisabled ? undefined : hover,
+            press: optionsDisabled ? undefined : press,
+          },
+          [icon("down", optionsInk, 12)],
+        ),
+        options,
+        { side: "bottom" },
+      ),
+    ],
+  );
+}
+
+function hoverActions(status, actions, held, minW = 22) {
+  return ui.row({ minW, h: 22, shrink: false, align: "center", justify: "end" }, [
+    ui.hideOnHover([ui.row({ align: "center", gap: 6, opacity: held ? 0 : undefined }, status)]),
+    ui.row(
+      {
+        pin: { left: 0, right: 0, top: 0, bottom: 0 },
+        align: "center",
+        justify: "end",
+        gap: 4,
+        hoverTransition: 0,
+        revealOnHover: !held,
+      },
+      actions(held),
+    ),
+  ]);
+}
+
 function toolbarActions(children) {
   return ui.row({ align: "center", shrink: false, gap: toolbarLayout.gap }, children);
 }
@@ -2704,5 +2803,7 @@ module.exports = {
   swap: ui.swap,
   tooltip: ui.tooltip,
   hideOnHover: ui.hideOnHover,
+  hoverActions,
+  splitButton,
   afterFrame: ui.afterFrame,
 };

@@ -38,8 +38,8 @@ const STATUS: FilterChoice = {
   default: "active",
   values: [
     { value: "active", title: "Active" },
-    { value: "snoozed", title: "Snoozed" },
-    { value: "done", title: "Done" },
+    { value: "snoozed", title: "Hidden until a time" },
+    { value: "done", title: "Hidden until it changes" },
   ],
 };
 

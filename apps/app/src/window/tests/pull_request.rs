@@ -189,10 +189,14 @@ fn live_pull_request_shows_running_and_failed_checks_with_their_log() {
             ]}),
         ),
     );
-    assert!(shows(&rt, "Checks in progress"));
-    assert!(rt.find("merge").is_some());
+    let (x, y) = rt.find("merge").unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.);
+    rt.frame(0.4);
+    assert_eq!(rt.help_tooltip().unwrap().0, "Checks in progress");
     rt.click("merge");
     rt.frame(0.2);
+    assert!(rt.find("merge-confirm").is_none());
     assert!(rx.try_recv().is_err(), "a blocked merge must not run");
 
     deliver(
@@ -205,7 +209,6 @@ fn live_pull_request_shows_running_and_failed_checks_with_their_log() {
             ]}),
         ),
     );
-    assert!(shows(&rt, "Checks failed"));
     rt.click("check-0");
     rt.frame(0.3);
     let logs = invoked(&rx, "source-control.checkLogs");
@@ -346,7 +349,7 @@ fn live_pull_request_marks_ready_and_shows_merged_without_actions() {
         ),
     );
     assert!(shows(&rt, "Merged"));
-    assert!(rt.find("merge-actions").is_none());
+    assert!(rt.find("merge").is_none());
     assert!(rt.find("pr-review-open").is_none());
 }
 
@@ -637,10 +640,8 @@ fn live_pull_request_inline_review_checks_edit_merge_method_and_ci_artifacts() {
     assert!(shows(&rt, "Saved to /tmp/linux-build-901.zip"));
 
     // Merging starts from the method the kernel resolved, and remembers another one the user picks.
-    rt.click("merge");
-    rt.frame(0.1);
     assert!(shows(&rt, "Squash and merge"));
-    rt.click("merge-method");
+    rt.click("merge-options");
     rt.frame(0.1);
     rt.click("merge-method-merge");
     rt.frame(0.1);
@@ -649,6 +650,9 @@ fn live_pull_request_inline_review_checks_edit_merge_method_and_ci_artifacts() {
         saved["params"]["input"],
         json!({"id": "source-control.mergeMethod", "value": "merge"})
     );
+    rt.click("merge");
+    rt.frame(0.2);
+    assert!(rx.try_recv().is_err(), "merging asks first");
     rt.click("merge-confirm");
     rt.frame(0.2);
     let merged = invoked(&rx, "source-control.merge");

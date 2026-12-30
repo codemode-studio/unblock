@@ -103,8 +103,8 @@ fn inbox_choices(sorts: &[(&str, &str)], filters: Value) -> Value {
     let mut all = vec![
         json!({"id": "status", "title": "Status", "icon": "inbox", "default": "active", "values": [
             {"value": "active", "title": "Active"},
-            {"value": "snoozed", "title": "Snoozed"},
-            {"value": "done", "title": "Done"}
+            {"value": "snoozed", "title": "Hidden until a time"},
+            {"value": "done", "title": "Hidden until it changes"}
         ]}),
     ];
     all.push(
@@ -204,10 +204,9 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     );
 
     assert!(shows(&rt, "Tighten sidebar spacing"));
-    assert!(shows(&rt, "Pull request · donnes/unblock #48"));
+    assert!(shows(&rt, "Pull request · donnes/unblock"));
     assert!(shows(&rt, "donnes/unblock"));
     assert!(shows(&rt, "#48"));
-    assert!(shows(&rt, "GitHub · donnes"));
     assert!(shows(&rt, "In a thread"));
     assert!(
         rt.find("inbox-count").is_some(),
@@ -263,18 +262,7 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
         "unread dot must sit at the right edge of the inbox item row: row={row0:?} dot={unread0:?}"
     );
 
-    let split_btn = rect(&rt, "inbox-start-split");
-    let split_menu_btn = rect(&rt, "inbox-start-thread-menu");
-    let snooze_btn = rect(&rt, "inbox-snooze");
-    let done_btn = rect(&rt, "inbox-mark-done");
-    let more_btn = rect(&rt, "inbox-more");
-    assert_eq!(split_btn[3], 28.);
-    assert_eq!(split_menu_btn[2..], [22., 28.]);
-    assert_eq!(snooze_btn[2..], [28., 28.]);
-    assert_eq!(done_btn[2..], [28., 28.]);
-    assert_eq!(more_btn[2..], [28., 28.]);
-    assert!((done_btn[0] - (snooze_btn[0] + snooze_btn[2]) - 4.).abs() < 1.);
-    assert!((more_btn[0] - (done_btn[0] + done_btn[2]) - 4.).abs() < 1.);
+    assert_eq!(rect(&rt, "pr-actions")[2..], [28., 28.]);
 
     rt.click("toggle");
     rt.frame(1.0);
@@ -301,7 +289,7 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
         issue_read["params"]["input"],
         json!({"folder": "/repo", "issue": "https://github.com/donnes/unblock/issues/12"})
     );
-    assert!(shows(&rt, "Issue · donnes/unblock #12"));
+    assert!(shows(&rt, "Issue · donnes/unblock"));
     assert!(shows(&rt, "#12"));
     assert!(rt.find("inbox-open-thread").is_some());
     rt.click("inbox-item-0");
@@ -323,10 +311,7 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
         json!({"items": [pr_item, linked_item], "unread": 1, "counts": {"active": 2, "snoozed": 0, "done": 1}, "next": null, "sources": []}),
     );
 
-    rt.click("inbox-more");
-    rt.frame(0.2);
-    assert!(rt.find("inbox-more-menu").is_some());
-    rt.click("inbox-mark-seen");
+    rt.click("inbox-mark-seen-gh:donnes/unblock:pr:48");
     rt.frame(0.2);
     let seen = next_page_rpc(&rx, "inbox.markSeen");
     assert_eq!(
@@ -337,13 +322,26 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     seen_item["seenAt"] = json!("2026-12-15T10:15:00Z");
     reply(&mut rt, &seen, json!({"items": [seen_item], "missing": []}));
 
-    rt.click("inbox-snooze");
+    rt.click("inbox-hide-gh:donnes/unblock:issue:12");
     rt.frame(0.2);
-    let snooze_menu = rect(&rt, "inbox-snooze-menu");
-    assert!(snooze_menu[1] >= rect(&rt, "inbox-snooze")[1] + 28.);
+    assert!(
+        rect(&rt, "inbox-hide-menu")[1] >= rect(&rt, "inbox-item-1")[1],
+        "the menu belongs to its own row"
+    );
     press(&mut rt, rune::Key::Escape);
     rt.frame(0.2);
-    assert!(rt.find("inbox-snooze-menu").is_none());
+    assert!(rt.find("inbox-hide-menu").is_none());
+    rt.click("inbox-hide-gh:donnes/unblock:issue:12");
+    rt.frame(0.2);
+    rt.click("inbox-hide-until-tomorrow");
+    rt.frame(0.2);
+    let hidden = next_page_rpc(&rx, "inbox.snooze");
+    assert_eq!(
+        hidden["params"]["input"]["ids"],
+        json!(["gh:donnes/unblock:issue:12"]),
+        "hiding a row acts on that row, not the open one"
+    );
+    reply(&mut rt, &hidden, json!({"items": [linked_item], "missing": []}));
 
     rt.click("inbox-filters");
     rt.frame(0.1);
@@ -367,8 +365,7 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
         &done_list,
         json!({"items": [done_item], "unread": 0, "counts": {"active": 2, "snoozed": 0, "done": 1}, "next": null, "sources": []}),
     );
-    assert!(rt.find("inbox-reopen").is_some());
-    assert!(rt.find("inbox-mark-done").is_none());
+    assert!(rt.find("inbox-hide-gh:donnes/unblock:pr:48").is_none());
     assert!(
         !rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains("Jan 20"))),
         "a done item does not say when its snooze would have ended"
@@ -377,7 +374,7 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
         element(&rt, "inbox-filters-count").text.as_deref(),
         Some("1")
     );
-    rt.click("inbox-reopen");
+    rt.click("inbox-show-gh:donnes/unblock:pr:48");
     rt.frame(0.2);
     let reopen = next_page_rpc(&rx, "inbox.reopen");
     assert_eq!(
@@ -407,17 +404,7 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     );
     let _pr_stream = next_page_stream(&rx, "source-control.pullRequest");
 
-    rt.click("inbox-start-thread-menu");
-    rt.frame(0.2);
-    let start_menu = rect(&rt, "inbox-start-menu");
-    let split_rect = rect(&rt, "inbox-start-split");
-    assert_eq!(start_menu[2], 230.);
-    assert!(
-        start_menu[1] >= split_rect[1] + split_rect[3],
-        "start thread menu must anchor below split button: split={split_rect:?} menu={start_menu:?}"
-    );
-    assert!(rt.find("inbox-menu-start-thread").is_none());
-    rt.click("inbox-workspace-worktree");
+    rt.click("pr-actions");
     rt.frame(0.2);
     rt.click("inbox-start-thread");
     rt.frame(0.2);
@@ -429,7 +416,7 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
             "project": "p",
             "modelSelection": {"instanceId": "scripted", "model": "scripted-model"},
             "accessMode": "approval-required",
-            "workspace": "worktree"
+            "workspace": "folder"
         })
     );
     no_loading_text(&rt, "inbox startThread in flight");
@@ -483,6 +470,8 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     open_inbox(&mut rt, &rx, json!([pr_item]));
     let late_stream = next_page_stream(&rx, "source-control.pullRequest");
 
+    rt.click("pr-actions");
+    rt.frame(0.2);
     rt.click("inbox-start-thread");
     rt.frame(0.2);
     let pending = next_page_rpc(&rx, "inbox.startThread");
@@ -526,14 +515,17 @@ fn inbox_starts_with_the_provider_default_before_the_open_threads_model() {
     reply(
         &mut rt,
         &list,
-        json!({"items":[inbox_pull_request()],"sources":[],"unread":1}),
+        json!({"items":[inbox_issue_in(12, "donnes/unblock", "p", "Start here")],"sources":[],"unread":1}),
     );
-    next_page_stream(&rx, "source-control.pullRequest");
+    next_page_rpc(&rx, "source-control.issue");
+    setup_click(&mut rt, "inbox-start-thread-options");
+    let split = rect(&rt, "inbox-start-thread-split");
+    assert!(rect(&rt, "inbox-start-menu")[1] >= split[1] + split[3]);
+    setup_click(&mut rt, "inbox-workspace-worktree");
     setup_click(&mut rt, "inbox-start-thread");
-    assert_eq!(
-        next_page_rpc(&rx, "inbox.startThread")["params"]["input"]["modelSelection"],
-        model
-    );
+    let start = next_page_rpc(&rx, "inbox.startThread");
+    assert_eq!(start["params"]["input"]["modelSelection"], model);
+    assert_eq!(start["params"]["input"]["workspace"], "worktree");
 }
 
 #[test]
@@ -799,9 +791,9 @@ fn a_window_too_narrow_for_two_panes_shows_the_inbox_list_then_one_item() {
     next_page_rpc(&rx, "inbox.markSeen");
     next_page_stream(&rx, "source-control.pullRequest");
     assert!(rt.find("inbox-list").is_none());
-    assert!(inside(&rt, "inbox-detail") && inside(&rt, "inbox-more"));
+    assert!(inside(&rt, "inbox-detail") && inside(&rt, "pr-actions"));
 
-    rt.click("inbox-back");
+    rt.click("request-back");
     rt.frame(0.2);
     assert!(rt.find("inbox-detail").is_none());
     assert!(rt.find("inbox-item-0").is_some());
@@ -914,8 +906,6 @@ fn inbox_renders_rich_pull_request_detail_and_keeps_same_number_repos_separate()
     assert!(rt.find("request-tabs").is_some());
     assert!(rt.find("pr-compose").is_some());
     assert!(rt.find("merge").is_some());
-    assert!(rt.find("inbox-start-split").is_some());
-    assert!(rt.find("inbox-mark-done").is_some());
 
     rt.click("inbox-item-1");
     rt.frame(0.2);
@@ -1310,8 +1300,10 @@ fn inbox_skeleton_cached_revisit_search_pagination_undo_and_unread() {
     );
     assert!(shows(&rt, "Third paged item"));
 
-    // Mark done shows Undo banner that calls inbox.reopen.
-    rt.click("inbox-mark-done");
+    // Hiding shows an Undo banner that calls inbox.reopen.
+    rt.click(&format!("inbox-hide-{}", pr_item["id"].as_str().unwrap()));
+    rt.frame(0.2);
+    rt.click("inbox-hide-until-changed");
     rt.frame(0.2);
     let done = next_page_rpc(&rx, "inbox.markDone");
     assert_eq!(done["params"]["input"]["ids"], json!([pr_item["id"]]));
@@ -1611,8 +1603,8 @@ fn inbox_menus_and_answers_redraw_the_page_and_nothing_around_it() {
     assert!(drawn(&rt) > draws);
     assert_eq!(around(&rt), before);
 
-    rt.click("inbox-more");
-    assert!(rt.find("inbox-more-menu").is_some());
+    rt.click("issue-actions");
+    assert!(rt.find("issue-menu").is_some());
     assert_ne!(around(&rt), before, "any other change draws the whole window");
 }
 
@@ -1657,7 +1649,7 @@ fn the_inbox_opens_with_the_list_it_read_while_it_was_closed() {
     assert!(shows(&rt, "Changed since"), "the first frame shows the list");
     rt.frame(1. / 120.);
     rt.frame(1. / 120.);
-    assert!(rt.find("inbox-detail-toolbar").is_some(), "the item follows");
+    assert!(rt.find("inbox-detail").is_some(), "the item follows");
 }
 
 #[test]
@@ -1713,7 +1705,7 @@ fn an_opening_inbox_draws_a_few_rows_a_frame_from_the_top() {
         drawn = now;
     }
     assert_eq!(drawn, all);
-    assert!(rt.find("inbox-detail-toolbar").is_some());
+    assert!(rt.find("issue-header").is_some());
     assert!(rx.try_iter().any(|call| call["params"]["id"] == "inbox.list"));
 }
 
@@ -1766,7 +1758,7 @@ fn a_caught_up_inbox_says_so_and_a_search_without_matches_offers_to_clear_it() {
     answer(&mut rt, &list, json!([]));
     assert!(shows(&rt, "All clear"));
     assert!(rt.find("inbox-search").is_none(), "there is nothing to search");
-    assert!(rt.find("inbox-filters").is_some(), "Done and Snoozed stay in reach");
+    assert!(rt.find("inbox-filters").is_some(), "hidden items stay in reach");
 
     rt.click("inbox-filters");
     rt.click("inbox-filter-status");
