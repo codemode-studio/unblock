@@ -71,7 +71,7 @@ const create = async (kernel: ScriptedKernel, name: string) =>
       invoke<{ bot: Bot }>("bots.create", {
         name,
         modelSelection: scripted,
-        accessMode: "full-access",
+        accessMode: "auto-accept-edits",
       }),
     )
   ).bot;
@@ -217,7 +217,8 @@ it(
     expect(await pc.run(why(seen))).toContain("Only a person at this machine");
 
     join();
-    await waiting(pc, (items) => items.length === 0);
+    const stuck = await waiting(pc, ([next]) => next === undefined || next.held !== undefined);
+    expect(stuck).toEqual([]);
     expect(NodeFS.existsSync(file.path)).toBe(false);
     const texts = await asked(studio, radar.id);
     expect(texts).toHaveLength(2);
@@ -231,6 +232,15 @@ it(
       ),
     );
     expect(turn.attachments).toMatchObject([{ name: "build.log", sizeBytes: bytes.length }]);
+    const { projection } = await studio.run(
+      invoke<{ projection: { thread: { runtimeMode: string } } }>("threads.get", {
+        threadId: bot.threadId,
+      }),
+    );
+    expect([bot.accessMode, projection.thread.runtimeMode]).toEqual([
+      "auto-accept-edits",
+      "auto-accept-edits",
+    ]);
   },
 );
 
@@ -240,19 +250,23 @@ it("a refused message holds the bot's later ones until the person removes it", S
   const scribe = await create(studio, "Scribe");
   await studio.run(invoke("bots.remove", { bot: scribe.id }));
   const to = { machine: "studio", bot: radar.id };
+  const { attachment } = await pc.run(upload("ask.txt", "text/plain", Buffer.from("Ask Scribe")));
   const refused = {
     ...to,
     messageId: "refused",
-    text: "Ask Scribe",
+    text: "",
     mentions: [{ kind: "bot", id: scribe.id }],
   };
-  expect(await pc.run(invoke("bots.enqueue", refused))).toEqual({ state: "waiting" });
+  expect(
+    await pc.run(invoke("bots.enqueue", { ...refused, attachments: [attachment.id] })),
+  ).toEqual({ state: "waiting" });
   expect(
     await pc.run(invoke("bots.enqueue", { ...to, messageId: "later", text: "Then report" })),
   ).toEqual({ state: "waiting" });
   const [first, later] = await waiting(pc, (items) => items.length === 2);
   expect(first).toMatchObject({ messageId: "refused", held: expect.stringContaining(scribe.id) });
   expect(later!.held).toBeUndefined();
+  expect(await pc.run(invoke("bots.enqueue", refused))).toEqual({ state: "waiting" });
 
   const { machine } = first!;
   await pc.run(invoke("bots.cancelWaiting", { ...to, machine, messageId: "refused" }));

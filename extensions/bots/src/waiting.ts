@@ -339,9 +339,6 @@ export const make = Effect.fnUntraced(function* (options: Options) {
     caller: Caller,
   ) =>
     Effect.gen(function* () {
-      if (message.text === "" && attachments.length === 0) {
-        return yield* refuse("Write a message or attach a file.");
-      }
       const link = (yield* links.list).find(
         (each) => each.machine === named || each.name === named,
       );
@@ -350,6 +347,9 @@ export const make = Effect.fnUntraced(function* (options: Options) {
       const queue = queueOf({ machine, bot: message.bot });
       const id = idOf({ machine, ...message });
       const known = (yield* Effect.orDie(rows.get(id)))._tag === "Some";
+      if (!known && message.text === "" && attachments.length === 0) {
+        return yield* refuse("Write a message or attach a file.");
+      }
       const files = known ? [] : yield* keepFiles(id, attachments, caller);
       const { queued, answered } = yield* alone(
         Effect.gen(function* () {

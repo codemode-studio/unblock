@@ -265,7 +265,7 @@ const makeThreads = (calls: Calls.Calls["Service"]): Engine.Threads => {
         ),
     sendToBot: (bot, threadId, text, options) =>
       call(
-        bot.accessMode,
+        options.files === undefined ? bot.accessMode : "full-access",
         "threads.send",
         {
           threadId,
