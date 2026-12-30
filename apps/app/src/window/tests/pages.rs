@@ -502,7 +502,7 @@ fn stacked_bot_avatars_switch_bots_without_expanding_the_sidebar_section() {
 }
 
 #[test]
-fn live_bots_lists_inspects_memory_sends_and_manages_bots_without_showing_model() {
+fn live_bots_lists_inspects_memory_sends_and_manages_bots() {
     let (mut rt, rx) = live_header();
 
     no_loading_text(&rt, "bots list read");
@@ -512,7 +512,7 @@ fn live_bots_lists_inspects_memory_sends_and_manages_bots_without_showing_model(
         "name": "Radar",
         "avatar": {"color": "cyan"},
         "instructions": "Watch CI failures.",
-        "modelSelection": {"instanceId": "scripted", "model": "secret-model-name"},
+        "modelSelection": {"instanceId": "scripted", "model": "scripted-model"},
         "accessMode": "auto-accept-edits",
         "machine": "ed25519:opaque-machine-key",
         "threadId": "t-radar",
@@ -617,12 +617,12 @@ fn live_bots_lists_inspects_memory_sends_and_manages_bots_without_showing_model(
             !e.exiting
                 && e.text
                     .as_deref()
-                    .is_some_and(|t| t.contains("secret-model-name"))
-                && e.rect[0] >= inspector_rect[0]
-                && e.rect[0] < inspector_rect[0] + inspector_rect[2]
+                    .is_some_and(|t| t.contains("scripted-model"))
+                && e.rect[0] < inspector_rect[0]
         }),
-        "bot inspector must not display the model per DESIGN.md"
+        "the model belongs in the Computer card alone"
     );
+    assert!(shows(&rt, "scripted-model"));
 
     rt.click("bot-memory");
     rt.frame(0.2);
@@ -677,7 +677,7 @@ fn live_bots_lists_inspects_memory_sends_and_manages_bots_without_showing_model(
     reply(
         &mut rt,
         &send,
-        json!({"botId": "bot-radar", "threadId": "t-radar", "runId": "run-1", "sequence": 1, "depth": 0}),
+        json!({"botId": "bot-radar", "threadId": "t-radar", "messageId": "sent:1", "runId": "run-1", "delivery": "started", "sequence": 1, "depth": 0}),
     );
     rt.click("bot-radar");
     rt.frame(0.2);
@@ -726,7 +726,14 @@ fn a_message_to_a_bot_shows_with_its_work_at_once_and_lands_in_place() {
     let bubbles = |rt: &Runtime<Window>| {
         rt.elements()
             .iter()
-            .filter(|e| !e.exiting && e.text.as_deref() == Some("Summarize CI"))
+            .filter(|e| {
+                !e.exiting
+                    && e.text.as_deref() == Some("Summarize CI")
+                    && !e
+                        .key
+                        .as_deref()
+                        .is_some_and(|key| key.starts_with("composer-"))
+            })
             .count()
     };
     let next = |method: &str| {
@@ -736,7 +743,10 @@ fn a_message_to_a_bot_shows_with_its_work_at_once_and_lands_in_place() {
     };
     let send = |rt: &mut Runtime<Window>, id: &str| {
         rt.click(&format!("composer-{id}"));
-        rt.paste("Summarize CI");
+        if element(rt, &format!("composer-{id}")).text.as_deref() != Some("Summarize CI") {
+            rt.paste("Summarize CI");
+        }
+        let warned = rt.find("send-warning").is_some();
         rt.click("send");
         rt.frame(1. / 60.);
         assert_eq!(bubbles(rt), 1, "{id}");
@@ -744,14 +754,13 @@ fn a_message_to_a_bot_shows_with_its_work_at_once_and_lands_in_place() {
         let [status, composer] =
             ["bot-working", "composer"].map(|key| rt.presented(key).unwrap().0);
         assert!(
-            (status[1] + status[3] + 4. - composer[1]).abs() < 0.5,
+            warned || (status[1] + status[3] + 4. - composer[1]).abs() < 0.5,
             "{id}: the status left the composer: {status:?} {composer:?}"
         );
         assert!(shows(rt, "Starting scripted"), "{id}");
         next("bots.send")
     };
-    let answer =
-        |thread: &str| json!({"botId":"b","threadId":thread,"runId":"run","sequence":1,"depth":0});
+    let answer = |thread: &str| json!({"botId":"b","threadId":thread,"messageId":"sent:hashed","runId":"run","delivery":"started","sequence":1,"depth":0});
     let landed = json!({"id":"m","messageId":"sent:hashed","type":"user_message","runId":"run",
         "text":"<bot-instructions>\nWatch CI.\n</bot-instructions>\n\nSummarize CI"});
     let run = json!({"id":"run","ordinal":1,"status":"running","providerInstanceId":"scripted","userMessageId":"sent:hashed"});
@@ -772,9 +781,7 @@ fn a_message_to_a_bot_shows_with_its_work_at_once_and_lands_in_place() {
     rt.frame(0.3);
     assert_eq!(bubbles(&rt), 0);
     assert!(rt.find("bot-working").is_none());
-    assert!(shows(&rt, "Radar is paused") && rt.find("copy-unsent").is_some());
-    rt.click("command-error-dismiss");
-
+    assert!(shows(&rt, "Radar is paused"));
     let sent = send(&mut rt, "radar");
     let timer = element(&rt, "bot-working").target;
     reply(&mut rt, &sent, answer("t-radar"));
@@ -1731,24 +1738,32 @@ fn bot_mentions_pair_chat_and_event_topic_routine_work_end_to_end() {
         "raw metadata tag must be stripped"
     );
 
-    // 2. Open @ mention popover, pick Shipwright and Fix checkout crash on resume, and send!
-    rt.click("bot-mention-trigger");
+    // 2. "+" starts a mention at the caret, whose menu lists bots and routines before threads.
+    rt.click("composer-bot-chief");
+    rt.paste("Look with");
+    rt.click("composer-add");
     rt.frame(0.2);
-    assert!(
-        rt.find("bot-mention-popover").is_some(),
-        "expected @ mention popover"
-    );
-    assert!(rt.find("mention-opt-bot:bot-ship").is_some());
-    assert!(rt.find("mention-opt-routine:auto-ev").is_some());
-    rt.click("mention-opt-bot:bot-ship");
+    rt.click("composer-mention");
     rt.frame(0.2);
-    assert!(
-        rt.find("composer-mention-bot:bot-ship").is_some(),
-        "expected composer bot mention chip"
+    assert_eq!(
+        element(&rt, "composer-bot-chief").text.as_deref(),
+        Some("Look with @")
     );
-
-    rt.click("composer-bot-chief-1");
-    rt.paste("Please take a look");
+    let named: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| {
+            e.key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("reference-"))
+        })
+        .filter_map(|e| e.label)
+        .collect();
+    assert_eq!(named[0], "Shipwright");
+    assert!(named[1].starts_with("Triage CI failures"), "{named:?}");
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.2);
+    rt.paste("please");
     press(&mut rt, rune::Key::Enter);
     rt.frame(0.2);
     let sent = rx
@@ -1756,12 +1771,18 @@ fn bot_mentions_pair_chat_and_event_topic_routine_work_end_to_end() {
         .find(|f| f["params"]["id"] == "bots.send")
         .expect("expected bots.send with mentions");
     assert_eq!(sent["params"]["input"]["bot"], "bot-chief");
-    assert_eq!(sent["params"]["input"]["mentions"][0]["kind"], "bot");
-    assert_eq!(sent["params"]["input"]["mentions"][0]["id"], "bot-ship");
+    assert_eq!(
+        sent["params"]["input"]["text"],
+        "Look with [Shipwright](unblock://bot/bot-ship) please"
+    );
+    assert_eq!(
+        sent["params"]["input"]["mentions"],
+        json!([{"kind": "bot", "id": "bot-ship", "name": "Shipwright"}])
+    );
     reply(
         &mut rt,
         &sent,
-        json!({"botId": "bot-chief", "threadId": "t-chief", "runId": "r2", "sequence": 2, "depth": 0}),
+        json!({"botId": "bot-chief", "threadId": "t-chief", "messageId": "sent:2", "runId": "r2", "delivery": "started", "sequence": 2, "depth": 0}),
     );
 
     let stream = thread_sub.expect("the bot's thread is open");
@@ -1772,7 +1793,7 @@ fn bot_mentions_pair_chat_and_event_topic_routine_work_end_to_end() {
         json!({"kind": "event", "event": {"type": "run.updated", "payload": running}}),
     );
     rt.frame(0.2);
-    rt.click("composer-bot-chief-1");
+    rt.click("composer-bot-chief");
     rt.paste("Then tidy up");
     press(&mut rt, rune::Key::Enter);
     rt.frame(0.2);
@@ -1787,7 +1808,7 @@ fn bot_mentions_pair_chat_and_event_topic_routine_work_end_to_end() {
     reply(
         &mut rt,
         &waiting,
-        json!({"botId": "bot-chief", "threadId": "t-chief", "runId": "r3", "sequence": 3, "depth": 0}),
+        json!({"botId": "bot-chief", "threadId": "t-chief", "messageId": "sent:3", "runId": "r3", "delivery": "queued", "sequence": 3, "depth": 0}),
     );
 
     // 3. Click 'Message from Shipwright' -> opens Bot ↔ Bot pair chat view!
@@ -2140,16 +2161,17 @@ fn bot_composer_docks_its_errors_at_the_narrower_width() {
     );
     rt.frame(0.3);
 
-    let pill = rect(&rt, "command-error");
+    let pill = rect(&rt, "send-warning");
     let composer = rect(&rt, "composer");
     assert_eq!(composer[2], 640.);
     assert!(pill[0] >= composer[0] && pill[0] + pill[2] <= composer[0] + composer[2]);
     assert!(shows(&rt, "Radar is paused") && shows(&rt, "Resume it in Settings"));
-    assert!(rt.find("copy-unsent").is_some());
+    assert_eq!(
+        element(&rt, "composer-bot-radar").text.as_deref(),
+        Some("Summarize CI"),
+        "the message is back to be sent again"
+    );
 
-    rt.click("command-error-dismiss");
-    rt.click("composer-bot-radar");
-    rt.paste("Again");
     rt.click("send");
     rt.frame(0.2);
     let again = rx
@@ -2162,10 +2184,11 @@ fn bot_composer_docks_its_errors_at_the_narrower_width() {
         Data::from_json(&json!({"id": again["id"], "error": {"message": long}})),
     );
     rt.frame(0.3);
-    let message = rect(&rt, "command-error-message");
+    let message = rect(&rt, "send-warning-message");
+    let composer = rect(&rt, "composer");
     assert!(
-        message[0] + message[2] <= rect(&rt, "copy-unsent")[0],
-        "a long message truncates before the row's actions: {message:?}"
+        message[0] + message[2] <= composer[0] + composer[2],
+        "a long message leaves the composer's width: {message:?}"
     );
 }
 

@@ -1272,7 +1272,6 @@ module.exports = {
       if (host) for (const request of [patch.openPanel].flat()) openPanel(host, request, id);
       if (patch.botThread) pages.botThread(id, patch.botThread);
       if (patch.botSent) pages.refreshBotActivity(id);
-      if (patch.botUpdated) pages.updateBot(patch.botUpdated);
       if (patch.placed) placed.set(id, patch.placed);
       if (patch.openThread) select(patch.openThread, undefined, undefined, machineOf(id));
       if (patch.openChange) pages.open("extensions", { change: patch.openChange });

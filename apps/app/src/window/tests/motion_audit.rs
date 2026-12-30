@@ -877,7 +877,7 @@ fn cross_app_elevation_geometry_and_composer_spacing() {
     // Bot delete confirmation & modal geometry invariants:
     //    - bot-delete-confirm displays its "Delete" label (not icon-only)
     //    - modal-new-bot does not clip overlay shadow & footer actions have 4px gap
-    //    - bot composer @ trigger matches 28px model/send height
+    //    - bot composer "+" matches the send button
     {
         let (mut rt, rx) = live_header();
         let bot_id = "bot-chief";
@@ -908,9 +908,11 @@ fn cross_app_elevation_geometry_and_composer_spacing() {
         }
         rt.frame(0.3);
 
-        // Bot composer @ trigger must match 28px height of send button
-        let mention_r = rect(&rt, "bot-mention-trigger");
-        assert_eq!(mention_r[3], 28., "bot-mention-trigger must be 28px tall");
+        // The bot composer's "+" matches the send button
+        assert_eq!(
+            rect(&rt, "composer-add")[2..],
+            rect(&rt, "send-disabled")[2..]
+        );
 
         // Bot inspector panel and cards must not clip their own raised shadows
         assert!(

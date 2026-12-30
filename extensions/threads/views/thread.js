@@ -21,7 +21,6 @@ const {
   mediaKind,
   openUrl,
   pickFiles,
-  popover,
   dialog,
   dialogActions,
   divider,
@@ -31,7 +30,6 @@ const {
   label,
   menu,
   menuItem,
-  menuLayout,
   radius,
   reveal,
   row,
@@ -61,6 +59,7 @@ const citations = require("./citations");
 const pageNotes = require("./page-notes");
 const secrets = require("./secrets");
 const media = require("./media");
+const botMessage = require("./bot-message");
 const references = require("./references");
 const dock = require("./dock");
 const { island, spinner } = require("./island");
@@ -369,11 +368,7 @@ function stateOf(threadId) {
       keptSecret: null,
       sendRequest: 0,
       sendSoon: false,
-      mentions: [],
-      mentionOpen: false,
-      mentionQuery: "",
-      composerText: "",
-      composerVersion: 0,
+      adding: false,
       replyTo: null,
       parked: null,
       islandOpened: new Set(),
@@ -1926,7 +1921,7 @@ function skillTab(path, cwd) {
   };
 }
 
-/** Shows the thread, folder or skill that `href` names, and says whether it named one. */
+/** Shows the thread, bot, routine, folder or skill that `href` names, and says whether it named one. */
 function openReference(threadId, href, place, previewFile) {
   if (href.startsWith("unblock://")) {
     const skill = href.match(/^unblock:\/\/skill\/(.+)/)?.[1];
@@ -1936,6 +1931,10 @@ function openReference(threadId, href, place, previewFile) {
     else if (file) patch(threadId, { openPanel: skillTab(file, place.folder) });
     const target = href.match(/^unblock:\/\/thread\/([^#]+)/)?.[1];
     if (target) patch(threadId, { openThread: target });
+    const bot = href.match(/^unblock:\/\/bot\/(.+)/)?.[1];
+    if (bot) patch(threadId, { openBot: bot });
+    const routine = href.match(/^unblock:\/\/routine\/(.+)/)?.[1];
+    if (routine) patch(threadId, { openRoutine: routine });
     return true;
   }
   if (!href.endsWith("/") || /^(?:[a-z][a-z\d+.-]*:|\/|~|\.\.)/i.test(href)) return false;
@@ -2496,38 +2495,6 @@ function centered(child, props = {}, width = column) {
   ]);
 }
 
-function botMessage(message, bot) {
-  if (!bot || !message) return message;
-  let body = message;
-  body = body.replace(/^<bot-instructions>\n[\s\S]*?\n<\/bot-instructions>\n\n/, "");
-  body = body.replace(/^<bot-memory-index>\n[\s\S]*?\n<\/bot-memory-index>\n\n/, "");
-  let mentions = null;
-  const mentionsMatch = body.match(/^<bot-mentions>([\s\S]*?)<\/bot-mentions>\n\n/);
-  if (mentionsMatch) {
-    try {
-      const parsed = JSON.parse(mentionsMatch[1]);
-      if (Array.isArray(parsed) && parsed.length > 0) mentions = parsed;
-    } catch {}
-    body = body.slice(mentionsMatch[0].length);
-  }
-  body = body.replace(/^(?:<referenced-routine\b[^>]*\/>\n\n)+/, "");
-  body = body.replace(/^(?:<referenced-thread\b[^>]*>\n[\s\S]*?\n<\/referenced-thread>\n\n)+/, "");
-  const peerMatch = body.match(
-    /^The message below came from another bot \(([^,]+), depth \d+\/\d+\)[^\n]*\n<bot-message[^>]*>\n([\s\S]*?)\n<\/bot-message>/,
-  );
-  if (peerMatch) {
-    return {
-      fromBot: peerMatch[1],
-      text: peerMatch[2].replaceAll("\\u003c", "<"),
-      mentions,
-    };
-  }
-  if (mentions) {
-    return { fromBot: null, text: body, mentions };
-  }
-  return body;
-}
-
 function formatActivityTime(ms) {
   if (!ms) return "";
   try {
@@ -2567,12 +2534,6 @@ function formatActivityTime(ms) {
   } catch {
     return "";
   }
-}
-
-function mentionKey(m) {
-  if (m.kind === "bot") return "bot:" + m.id;
-  if (m.kind === "routine") return "routine:" + m.automationId;
-  return "thread:" + m.threadId;
 }
 
 function renderInlineMentions(mentions, threadId) {
@@ -2973,10 +2934,11 @@ function drawRow(entry, first, last, threadId, links) {
     return fold(frame, [renderActivityRow(entry.activity, threadId, entry.showTime !== false)]);
   }
   if (entry.user) {
-    const parsed = botMessage(entry.user.text, links.bot);
-    const fromBot = typeof parsed === "object" && parsed ? parsed.fromBot : null;
-    const mentions = typeof parsed === "object" && parsed ? parsed.mentions : null;
-    const message = typeof parsed === "object" && parsed ? parsed.text : parsed;
+    const {
+      fromBot = null,
+      mentions = null,
+      text: message,
+    } = links.bot ? botMessage.read(entry.user.text ?? "") : entry.user;
     const isBotChat = !!links.bot;
     const msgKey = entry.user.id ?? entry.key;
     const msgRecord = lookupMessage(links.detail, entry.user.messageId);
@@ -3454,7 +3416,7 @@ function drawRow(entry, first, last, threadId, links) {
 
 function composerFrame(
   threadId,
-  { key, state = key, size = "", room, maxW = column, pb = 10 },
+  { key, state = key, size = "", room, maxW = column, pb = 10, slim = false },
   children,
   below = null,
   dockNode = null,
@@ -3475,7 +3437,13 @@ function composerFrame(
     [
       swap({ id: "composer-" + threadId, state, size: String(size), room }, [
         col(
-          { key, w: "full", minH: 0, shrink: true, pt: 14, pl: 16, pr: 10, pb, gap: 12 },
+          {
+            key,
+            w: "full",
+            minH: 0,
+            shrink: true,
+            ...(slim ? { pad: 8, gap: 8 } : { pt: 14, pl: 16, pr: 10, pb, gap: 12 }),
+          },
           children,
         ),
       ]),
@@ -4519,101 +4487,6 @@ function attachmentTiles(attachments, options) {
   );
 }
 
-function buildMentionCandidates(targets, query, existing) {
-  if (!targets) return [];
-  const q = (query || "").trim().toLowerCase();
-  const chosen = new Set((existing || []).map(mentionKey));
-  const out = [];
-  for (const b of targets.bots ?? []) {
-    const item = { kind: "bot", id: b.id, name: b.name, color: b.color || "blue", face: b.face };
-    if (chosen.has(mentionKey(item))) continue;
-    if (!q || b.name.toLowerCase().includes(q) || "bot".includes(q)) {
-      out.push({ mention: item, title: b.name, detail: "", tag: "Bot", color: item.color });
-    }
-  }
-  for (const r of targets.routines ?? []) {
-    const item = { kind: "routine", automationId: r.automationId, name: r.name };
-    if (chosen.has(mentionKey(item))) continue;
-    if (
-      !q ||
-      r.name.toLowerCase().includes(q) ||
-      (r.detail || "").toLowerCase().includes(q) ||
-      "routine".includes(q)
-    ) {
-      out.push({
-        mention: item,
-        title: r.name,
-        detail: r.detail || "",
-        tag: "Routine",
-        symbol: r.triggerKind === "events.topic" ? "automations" : "clock",
-      });
-    }
-  }
-  for (const t of targets.threads ?? []) {
-    const item = { kind: "thread", threadId: t.threadId, title: t.title };
-    if (chosen.has(mentionKey(item))) continue;
-    if (
-      !q ||
-      t.title.toLowerCase().includes(q) ||
-      (t.projectName || "").toLowerCase().includes(q) ||
-      "thread".includes(q)
-    ) {
-      out.push({
-        mention: item,
-        title: t.title,
-        detail: t.projectName || "",
-        tag: "Thread",
-        symbol: "comment",
-      });
-    }
-  }
-  return out.slice(0, 12);
-}
-
-function composerMentions(state) {
-  if (!state.mentions || !state.mentions.length) return null;
-  return row(
-    { key: "composer-mentions", w: "full", wrap: true, align: "center", gap: 10 },
-    state.mentions.map((m, index) => {
-      const labelText =
-        m.kind === "bot"
-          ? m.name || m.id
-          : m.kind === "routine"
-            ? m.name || m.automationId
-            : m.title || m.threadId;
-      return row(
-        {
-          key: "composer-mention-" + mentionKey(m),
-          align: "center",
-          gap: 5,
-          py: 2,
-          radius: radius.sm,
-        },
-        [
-          m.kind === "bot"
-            ? botPortrait(labelText, m, 16)
-            : icon(m.kind === "routine" ? "clock" : "comment", "text-interactive", 12),
-          label(labelText, "control", {
-            color: m.kind === "bot" ? "text-strong" : "text-interactive",
-            weight: 500,
-            truncate: true,
-            maxW: 240,
-          }),
-          iconButton({
-            key: "composer-mention-remove-" + index,
-            title: "Remove mention " + labelText,
-            symbol: "close",
-            size: 16,
-            onPress: () => {
-              state.mentions.splice(index, 1);
-            },
-          }),
-        ],
-      );
-    }),
-  );
-}
-
 function limitRow(failure, actions) {
   if (!failure || actions?.failedRun !== failure.runId) return null;
   if (failure.failure?.class !== "usage_limit" || !actions.limited) return null;
@@ -5016,6 +4889,68 @@ function aboveComposer(threadId, actions, failure, { list = null, request = null
   ]);
 }
 
+/** What a slim composer's "+" adds to the message: files, or a name that starts at the caret. */
+function addMenu(state, actions) {
+  const close = () => {
+    state.adding = false;
+  };
+  const start = (sign) => () => {
+    close();
+    state.referred = { request: (state.referred?.request ?? 0) + 1, source: sign };
+    state.replyFocus++;
+  };
+  return [
+    iconButton({
+      key: "composer-add",
+      title: "Add",
+      symbol: "plus",
+      color: "text-weak",
+      pressed: state.adding,
+      onPress: () => {
+        state.adding = !state.adding;
+      },
+    }),
+    state.adding
+      ? anchored(
+          {
+            anchor: "composer-add",
+            side: "top",
+            align: "start",
+            gap: 12,
+            onDismiss: close,
+            focusReturn: "composer-add",
+          },
+          [
+            menu({ key: "composer-add-menu", width: 268, label: "Add" }, [
+              pickFiles({ onPick: actions.pick, onOpen: close }, [
+                menuItem({
+                  key: "attach",
+                  title: "Attach files",
+                  symbol: "attach",
+                  onPress: actions.pick && close,
+                }),
+              ]),
+              menuItem({
+                key: "composer-mention",
+                title: actions.refer?.known
+                  ? "Mention a bot, routine or thread"
+                  : "Mention a thread",
+                symbol: "at",
+                onPress: start("@"),
+              }),
+              menuItem({
+                key: "composer-skill",
+                title: "Use a skill",
+                symbol: "book",
+                onPress: start("$"),
+              }),
+            ]),
+          ],
+        )
+      : null,
+  ];
+}
+
 function composer(thread, request, providers, actions, draftControls, failure, isCentered = false) {
   const threadId = thread.threadId;
   if (thread.move?.state === "departed") return movedNotice(thread);
@@ -5030,13 +4965,11 @@ function composer(thread, request, providers, actions, draftControls, failure, i
   if (request)
     return requestComposer(threadId, request, actions, actions?.answer(request), failure);
   const editing = actions?.editing;
-  const bot = editing ? null : actions?.bot;
-  const maxW = actions?.bot ? botColumn : column;
+  const slim = !!actions?.bot;
+  const maxW = slim ? botColumn : column;
   const state = stateOf(threadId);
-  const baseField = "composer-" + (actions?.draftId ?? actions?.bot?.id ?? threadId);
-  const composerId =
-    bot && state.composerVersion > 0 ? baseField + "-" + state.composerVersion : baseField;
-  const field = editing ? editing.field : bot ? "bot-" + composerId : composerId;
+  const composerId = "composer-" + (actions?.draftId ?? actions?.bot?.id ?? threadId);
+  const field = editing ? editing.field : composerId;
   const saves = !!editing && !editing.left;
   const picked = controls(thread, providers, actions);
   const attach = iconButton({
@@ -5064,31 +4997,12 @@ function composer(thread, request, providers, actions, draftControls, failure, i
   const focusNow = state.focusNext && !actions?.unavailable;
   if (focusNow) state.focusNext = false;
 
-  const mentionCandidates = bot
-    ? buildMentionCandidates(actions?.mentionTargets, state.mentionQuery, state.mentions)
-    : [];
-
-  const selectMention = (candidate) => {
-    const key = mentionKey(candidate.mention);
-    if (!state.mentions.some((m) => mentionKey(m) === key)) {
-      state.mentions.push(candidate.mention);
-    }
-    const stripped = (state.composerText || "").replace(/(?:^|\s)@[^\s@]*$/, (match) =>
-      match.startsWith(" ") ? " " : "",
-    );
-    state.composerText = stripped;
-    state.composerVersion++;
-    state.mentionOpen = false;
-    state.mentionQuery = "";
-  };
-
   const submit = ({ text: given, primary, caret }) => {
     references.leave();
     const typed = actions?.nameSecrets?.(given, caret) ?? given;
     const asked = actions?.sideChat && !draftControls && !editing ? sideQuestion(typed) : null;
     if (asked === "") return actions.sideChat({});
     const message = asked ?? typed;
-    const mentions = bot && state.mentions.length ? [...state.mentions] : undefined;
     const reply = state.replyTo;
     if (reply && !editing) state.replyTo = null;
     const quoted = formatReplyPrefix(reply);
@@ -5103,16 +5017,9 @@ function composer(thread, request, providers, actions, draftControls, failure, i
     const body = [message, ...attachedNotes].filter(Boolean).join("\n\n");
     const outgoing = quoted ? (body.trim() ? quoted + "\n\n" + body : quoted) : body;
     if (editing) return editing.submit(outgoing.trim(), primary);
-    if (bot) {
-      state.mentions = [];
-      state.mentionOpen = false;
-      state.mentionQuery = "";
-      state.composerText = "";
-    }
     if (asked) actions.sideChat({ text: outgoing });
     else if (draftControls) draftControls.submit(outgoing, picked.selection());
-    else if (actions)
-      actions.send(outgoing, primary, mentions, reply && { target: reply, text: message });
+    else if (actions) actions.send(outgoing, primary, reply && { target: reply, text: message });
     else send(thread, outgoing, picked.selection());
   };
 
@@ -5128,118 +5035,109 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       if (command === "model") openModel();
     });
 
-  const mentionButton = bot
-    ? tooltip({ text: "Mention bot, routine, or thread" }, [
-        row(
-          {
-            key: "bot-mention-trigger",
-            role: "button",
-            label: "Mention bot, routine, or thread",
-            focusable: true,
-            w: toolbarLayout.size,
-            h: toolbarLayout.size,
-            center: true,
-            radius: radius.lg,
-            fill: state.mentionOpen ? "surface-2" : undefined,
-            hover: "surface-hover",
-            onPress: () => {
-              state.mentionOpen = !state.mentionOpen;
-              if (state.mentionOpen) state.mentionQuery = "";
-            },
+  const text = textField({
+    id: field,
+    focusId: editing ? composerId : actions?.draftId ? "composer-new" : undefined,
+    markdown: true,
+    ...(state.replyFocus ? { focusRequest: state.replyFocus } : {}),
+    onCitation: ({ at, link, anchor }) => {
+      const note = pageNotes.all(link)[0];
+      if (note) {
+        state.passage = null;
+        state.citing = { note, comment: note.comment ?? "", at, anchor };
+        return;
+      }
+      const citation = citations.of(link);
+      if (!citation)
+        return actions?.draftId
+          ? undefined
+          : openNamed(threadId, link, refer, actions?.previewFile);
+      state.passage = null;
+      state.citing = { ...citation, comment: citation.comment ?? "", at, anchor };
+    },
+    ...(!actions?.keepSecret ? {} : { onPasteSecret: actions.keepSecret }),
+    onNotes: ({ notes }) => {
+      state.secrets = notes.filter(({ link }) => secrets.holds(link));
+      state.pageNotes = notes.flatMap(({ at, link }) =>
+        pageNotes.all(link).map((note) => ({ ...note, at })),
+      );
+    },
+    ...(state.cited
+      ? {
+          citation: state.cited.link,
+          citationRequest: state.cited.request,
+          citationAt: state.cited.at,
+        }
+      : {}),
+    ...(refer
+      ? {
+          onTrigger: (word) => references.follow(refer, word),
+          onChoose: pointing?.onChoose,
+        }
+      : {}),
+    ...(state.referred
+      ? { reference: state.referred.source, referenceRequest: state.referred.request }
+      : {}),
+    ...(state.sendRequest ? { submitRequest: state.sendRequest } : {}),
+    onChange: recovery?.onChange,
+    ...(editing
+      ? {
+          initial: editing.text,
+          transient: true,
+          keepText: true,
+          onChange: editing.onChange,
+        }
+      : {}),
+    onEscape:
+      pointing?.dismiss ??
+      editing?.cancel ??
+      (state.replyTo
+        ? () => {
+            state.replyTo = null;
+          }
+        : undefined),
+    ...(state.draft !== undefined
+      ? {
+          initial: state.draft,
+          transient: true,
+          onChange: ({ text: message }) => {
+            state.draft = message;
           },
-          [
-            label("@", "control", {
-              color: state.mentionOpen ? "text-strong" : "text-weak",
-              weight: 500,
-            }),
-          ],
-        ),
-      ])
-    : null;
-
-  const mentionPopover =
-    bot && state.mentionOpen
-      ? popover(
-          {
-            key: "bot-mention-popover",
-            anchor: "composer",
-            side: "top",
-            align: "start",
-            width: 400,
-            maxH: 264,
-            scrollY: true,
-            flush: true,
-            role: undefined,
-            onDismiss: () => {
-              state.mentionOpen = false;
-              state.mentionQuery = "";
-            },
-          },
-          mentionCandidates.length
-            ? mentionCandidates.map((item, idx) =>
-                row(
-                  {
-                    key: "mention-opt-" + mentionKey(item.mention),
-                    role: "menuitem",
-                    label: item.title + " " + item.tag,
-                    focusable: true,
-                    w: "full",
-                    h: 34,
-                    px: 11,
-                    gap: 9,
-                    align: "center",
-                    radius: menuLayout.rowRadius,
-                    fill: idx === 0 ? "surface-2" : undefined,
-                    hover: "surface-2",
-                    onPress: () => selectMention(item),
-                  },
-                  [
-                    row({ w: 18, center: true, shrink: false }, [
-                      item.mention.kind === "bot"
-                        ? botPortrait(item.title, item.mention, 18)
-                        : icon(
-                            item.symbol || "comment",
-                            item.mention.kind === "routine" ? "text-interactive" : "text-weak",
-                            15,
-                          ),
-                    ]),
-                    label(item.title, "control", {
-                      grow: 1,
-                      minW: 0,
-                      truncate: true,
-                      color: "text-strong",
-                      weight: idx === 0 ? 500 : 400,
-                    }),
-                    item.detail
-                      ? label(item.detail, "meta", {
-                          color: "text-weaker",
-                          truncate: true,
-                          maxW: 110,
-                        })
-                      : null,
-                    label(item.tag, "meta", { color: "text-weaker", shrink: false }),
-                  ],
-                ),
-              )
-            : [
-                row({ w: "full", h: 34, px: 10, align: "center" }, [
-                  label("No matching bots, routines, or threads", "meta", {
-                    color: "text-weaker",
-                  }),
-                ]),
-              ],
-        )
-      : null;
+        }
+      : {}),
+    placeholder: slim
+      ? "Message " + actions.bot.name + ", @ to mention, / for skills"
+      : actions
+        ? "Ask anything"
+        : "Ask anything, @ files, $ skills, / commands",
+    autoFocus: focusNow || !!draftControls || !!editing || state.draft !== undefined,
+    follow: actions && !draftControls ? "transcript-" + threadId + "-viewport" : undefined,
+    maxLines: 8,
+    pasteFiles: !!actions,
+    onPasteFiles: actions?.pick,
+    onSubmit: canSubmit ? submit : undefined,
+    onSubmitBlank:
+      canSubmit && filled
+        ? ({ primary }) => submit({ text: "", primary })
+        : actions?.queue?.sendNext
+          ? ({ primary }) => {
+              if (primary) actions.queue.sendNext();
+            }
+          : undefined,
+  });
+  const act = saves
+    ? saveAction(field, canSubmit, filled)
+    : composerAction(field, actions, canSubmit, filled);
 
   return composerFrame(
     threadId,
     {
       key: "composer-body",
-      size: [state.mentions.length, state.comments.length, actions?.attachments.length, field],
+      size: [state.comments.length, actions?.attachments.length, field],
       maxW,
+      slim,
     },
     [
-      bot ? composerMentions(state) : null,
       commentChips(threadId),
       attachmentTiles(actions?.attachments, {
         remove: actions?.removeAttachment,
@@ -5250,151 +5148,26 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       box({
         key: "prompt-" + nextLaunch(threadId),
         matched: actions?.unavailable ? undefined : "prompt-" + nextLaunch(threadId),
-        pin: { top: 4, left: 2, right: 2, bottom: 40 },
+        pin: slim
+          ? { top: 4, left: 34, right: 38, bottom: 4 }
+          : { top: 4, left: 2, right: 2, bottom: 40 },
       }),
-      textField({
-        id: field,
-        focusId: bot || editing ? composerId : actions?.draftId ? "composer-new" : undefined,
-        markdown: true,
-        ...(state.replyFocus ? { focusRequest: state.replyFocus } : {}),
-        onCitation: ({ at, link, anchor }) => {
-          const note = pageNotes.all(link)[0];
-          if (note) {
-            state.passage = null;
-            state.citing = { note, comment: note.comment ?? "", at, anchor };
-            return;
-          }
-          const citation = citations.of(link);
-          if (!citation)
-            return actions?.draftId
-              ? undefined
-              : openNamed(threadId, link, refer, actions?.previewFile);
-          state.passage = null;
-          state.citing = { ...citation, comment: citation.comment ?? "", at, anchor };
-        },
-        ...(bot || !actions?.keepSecret ? {} : { onPasteSecret: actions.keepSecret }),
-        onNotes: ({ notes }) => {
-          state.secrets = notes.filter(({ link }) => secrets.holds(link));
-          state.pageNotes = notes.flatMap(({ at, link }) =>
-            pageNotes.all(link).map((note) => ({ ...note, at })),
-          );
-        },
-        ...(state.cited
-          ? {
-              citation: state.cited.link,
-              citationRequest: state.cited.request,
-              citationAt: state.cited.at,
-            }
-          : {}),
-        ...(refer
-          ? {
-              onTrigger: (word) => references.follow(refer, word),
-              onChoose: pointing?.onChoose,
-            }
-          : {}),
-        ...(state.referred
-          ? { reference: state.referred.source, referenceRequest: state.referred.request }
-          : {}),
-        ...(state.sendRequest ? { submitRequest: state.sendRequest } : {}),
-        ...(bot
-          ? {
-              ...(state.composerVersion > 0
-                ? { initial: state.composerText, transient: true }
-                : {}),
-              onChange: ({ text: message }) => {
-                state.composerText = message;
-                recovery?.onChange?.({ text: message });
-                const atMatch = message.match(/(?:^|\s)@([^\s@]*)$/);
-                if (atMatch) {
-                  state.mentionOpen = true;
-                  state.mentionQuery = atMatch[1] ?? "";
-                } else if (state.mentionOpen && state.mentionQuery !== "") {
-                  state.mentionOpen = false;
-                  state.mentionQuery = "";
-                }
-              },
-              onEscape: state.mentionOpen
-                ? () => {
-                    state.mentionOpen = false;
-                    state.mentionQuery = "";
-                  }
-                : state.replyTo
-                  ? () => {
-                      state.replyTo = null;
-                    }
-                  : undefined,
-            }
-          : {
-              onChange: recovery?.onChange,
-              ...(editing
-                ? {
-                    initial: editing.text,
-                    transient: true,
-                    keepText: true,
-                    onChange: editing.onChange,
-                  }
-                : {}),
-              onEscape:
-                pointing?.dismiss ??
-                editing?.cancel ??
-                (state.replyTo
-                  ? () => {
-                      state.replyTo = null;
-                    }
-                  : undefined),
-              ...(state.draft !== undefined
-                ? {
-                    initial: state.draft,
-                    transient: true,
-                    onChange: ({ text: message }) => {
-                      state.draft = message;
-                    },
-                  }
-                : {}),
-            }),
-        placeholder: bot
-          ? "Message " + bot.name + " (@ to mention bots, routines, threads)"
-          : actions
-            ? "Ask anything"
-            : "Ask anything, @ files, $ skills, / commands",
-        autoFocus:
-          focusNow ||
-          !!draftControls ||
-          !!editing ||
-          state.draft !== undefined ||
-          (bot && state.composerVersion > 0),
-        follow: actions && !draftControls ? "transcript-" + threadId + "-viewport" : undefined,
-        maxLines: 8,
-        pasteFiles: !actions?.bot && !!actions,
-        onPasteFiles: !actions?.bot ? actions?.pick : undefined,
-        onSubmit: canSubmit ? submit : undefined,
-        onSubmitBlank:
-          canSubmit && filled
-            ? ({ primary }) => submit({ text: "", primary })
-            : actions?.queue?.sendNext
-              ? ({ primary }) => {
-                  if (primary) actions.queue.sendNext();
-                }
-              : undefined,
-      }),
-      row({ key: "composer-controls", w: "full", align: "center", gap: toolbarLayout.gap }, [
-        bot
-          ? mentionButton
-          : actions?.bot
-            ? null
-            : actions && !actions.uploading
-              ? pickFiles({ onPick: actions.pick }, [attach])
-              : attach,
-        actions?.bot || saves ? null : picked.access,
-        box({ grow: 1 }),
-        saves ? null : picked.model,
-        saves
-          ? saveAction(field, canSubmit, filled)
-          : composerAction(field, actions?.bot ? null : actions, canSubmit, filled),
-      ]),
-      picked.overlay,
-      picked.floating,
-      mentionPopover,
+      slim ? null : text,
+      slim
+        ? row({ key: "composer-controls", w: "full", align: "end", gap: 8 }, [
+            ...addMenu(state, actions),
+            col({ key: "composer-line", grow: 1, minW: 0, py: 3 }, [text]),
+            act,
+          ])
+        : row({ key: "composer-controls", w: "full", align: "center", gap: toolbarLayout.gap }, [
+            actions && !actions.uploading ? pickFiles({ onPick: actions.pick }, [attach]) : attach,
+            saves ? null : picked.access,
+            box({ grow: 1 }),
+            saves ? null : picked.model,
+            act,
+          ]),
+      slim ? null : picked.overlay,
+      slim ? null : picked.floating,
       pointing?.node ?? null,
     ],
     draftControls?.toolbar ?? fallbackStrip(actions?.fallbackNotice),
@@ -5767,11 +5540,7 @@ module.exports = {
             : drawComposer(),
         );
     const dropTarget =
-      !actions?.bot &&
-      !actions?.readOnly &&
-      !activeRequest &&
-      thread.move?.state !== "departed" &&
-      !!actions?.pick;
+      !actions?.readOnly && !activeRequest && thread.move?.state !== "departed" && !!actions?.pick;
     const dropOver = dropTarget && dropOverTarget === threadId;
     const records = transcripts[threadId]?.subagents;
     const peeked = state.peek && allRows.find(({ agent }) => agent?.id === state.peek)?.agent;

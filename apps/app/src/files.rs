@@ -357,9 +357,10 @@ impl Picker {
             let Some(on_pick) = args.press_later("onPick") else {
                 return Ok(child);
             };
+            let on_open = args.press_later("onOpen");
             let picker = self.clone();
             Ok(child.disabled(false).focusable(true).on_press(
-                move |_: &mut Window, tx: &mut rune::Tx| {
+                move |window: &mut Window, tx: &mut rune::Tx| {
                     let on_pick = on_pick.clone();
                     let picker = picker.clone();
                     let asked = tx.wall_time();
@@ -384,10 +385,13 @@ impl Picker {
                             on_pick.run(window, tx, vec![field]);
                         },
                     );
+                    if let Some(on_open) = &on_open {
+                        on_open.run(window, tx, vec![]);
+                    }
                 },
             ))
         })
-        .props(|p| p == "onPick")
+        .props(|p| matches!(p, "onPick" | "onOpen"))
     }
 
     pub fn drop_node(self) -> HostNode {

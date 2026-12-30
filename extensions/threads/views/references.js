@@ -1,4 +1,5 @@
 const {
+  botPortrait,
   caretMenu,
   col,
   fileIcon,
@@ -12,12 +13,14 @@ const {
 } = require("./view");
 
 const KINDS = {
-  "@": ["file", "folder", "thread"],
+  "@": ["bot", "routine", "file", "folder", "thread"],
   "#": ["issue", "pull"],
   $: ["skill"],
   "/": ["command", "skill"],
 };
 const TITLES = {
+  bot: "Bots",
+  routine: "Routines",
   file: "Files",
   folder: "Folders",
   thread: "Threads",
@@ -81,8 +84,10 @@ function sourceOf(item) {
     case "file":
     case "folder":
       return `[${escaped(item.name)}](${address(item.path)}${item.kind === "folder" ? "/" : ""})`;
+    case "bot":
+    case "routine":
     case "thread":
-      return `[${escaped(item.name)}](unblock://thread/${item.threadId})`;
+      return `[${escaped(item.name)}](unblock://${item.kind}/${item.id})`;
     case "issue":
     case "pull":
       return `[#${item.number} ${escaped(item.name)}](${item.url})`;
@@ -146,7 +151,7 @@ function searchThreads(place, query) {
       .filter(({ threadId }) => threadId !== place.threadId)
       .map(({ threadId, title, status }) => ({
         kind: "thread",
-        threadId,
+        id: threadId,
         name: title,
         detail: status === "running" ? "Working" : "",
       }));
@@ -242,7 +247,7 @@ function offline() {
 }
 
 function searchSkills(place) {
-  open.found.command = place.commands.map((name) => own[name]);
+  open.found.command = place.commands?.map((name) => own[name]) ?? [];
   if (!place.instanceId) return;
   const input = skillsInput(place);
   look(
@@ -256,6 +261,7 @@ function searchSkills(place) {
         title,
         detail: description,
       }));
+      if (!place.commands) return;
       add(
         "command",
         commands
@@ -275,7 +281,7 @@ function searchSkills(place) {
 let sessions = 0;
 /** Follows the word at the caret, which names something while `sign` is there. */
 function follow(place, { sign, query, start }) {
-  if (!sign) return leave();
+  if (!sign || (sign === "#" && !place.folder)) return leave();
   const { threadId } = place;
   if (closed?.threadId === threadId && closed.sign === sign && closed.start === start) return;
   closed = null;
@@ -284,6 +290,7 @@ function follow(place, { sign, query, start }) {
   open.query = query;
   open.on = null;
   if (sign === "@") {
+    Object.assign(open.found, place.known);
     searchFiles(place, query);
     searchThreads(place, query);
   } else if (sign === "#") searchIssues(place, query);
@@ -363,8 +370,14 @@ function markOf({ kind, symbol, state }) {
   return [symbol ?? symbols[kind], "icon-base"];
 }
 
-function itemRow(item, index, at, take) {
+function leading(item) {
+  if (item.kind === "file") return fileIcon({ path: item.path, size: 16 });
+  if (item.kind === "bot") return botPortrait(item.name, item.avatar, 16);
   const [symbol, color] = markOf(item);
+  return row({ w: 16, justify: "center" }, [icon(symbol, color, 15)]);
+}
+
+function itemRow(item, index, at, take) {
   const { query } = open;
   const shown = item.kind === "command" ? "/" + item.name : item.name;
   return row(
@@ -385,9 +398,7 @@ function itemRow(item, index, at, take) {
       hover: "surface-hover",
     },
     [
-      item.kind === "file"
-        ? fileIcon({ path: item.path, size: 16 })
-        : row({ w: 16, justify: "center" }, [icon(symbol, color, 15)]),
+      leading(item),
       item.number ? label("#" + item.number, "reference", { shrink: false }) : null,
       row({ minW: 0, shrink: item.kind !== "command" && item.kind !== "skill" }, [
         matched(shown, query),
@@ -472,6 +483,23 @@ function plain(content) {
   return content.replace(link, (_, name) => name.replace(/\\(.)/g, "$1"));
 }
 
+const MENTIONS_MOST = 20;
+const mentions = {
+  bot: (id, name) => ({ kind: "bot", id, name }),
+  routine: (automationId, name) => ({ kind: "routine", automationId, name }),
+  thread: (threadId, title) => ({ kind: "thread", threadId, title }),
+};
+
+/** The bots, routines and threads that `text` names, each once. */
+function mentionsIn(text) {
+  const found = new Map();
+  for (const [source, , href] of text.matchAll(link)) {
+    const [, kind, id] = href.match(/^unblock:\/\/(bot|routine|thread)\/([^#]+)$/) ?? [];
+    if (kind && !found.has(href)) found.set(href, mentions[kind](id, plain(source)));
+  }
+  return [...found.values()].slice(0, MENTIONS_MOST);
+}
+
 /** Where the reference `source` leads. */
 const hrefOf = (source) =>
   source.startsWith("$")
@@ -483,6 +511,7 @@ module.exports = {
   follow,
   hrefOf,
   leave,
+  mentionsIn,
   menu,
   offline,
   plain,

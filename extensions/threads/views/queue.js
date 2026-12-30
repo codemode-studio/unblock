@@ -14,6 +14,7 @@ const {
   slideRow,
 } = require("./view");
 const citations = require("./citations");
+const botMessage = require("./bot-message");
 const references = require("./references");
 const dock = require("./dock");
 const queuedEdit = require("./queued-edit");
@@ -122,6 +123,7 @@ function derive({
   selectedThread,
   departed,
   hasPendingRequest,
+  bot,
 }) {
   const ordered = orderedQueuedRuns(threadId, runs, messages, items);
   const paused = ordered.some(({ run }) => run.queueHeld === true);
@@ -151,7 +153,8 @@ function derive({
   const entries = ordered.map(({ run, message, lane }) => {
     const automatic = lane !== "message";
     const guest = message?.context?.guest !== undefined;
-    const text = message?.context?.guest?.text ?? message?.text ?? "";
+    const said = message?.context?.guest?.text ?? message?.text ?? "";
+    const { text, wrap } = bot ? botMessage.read(said) : { text: said };
     const startsOwnTurn = run.freshContext === true || run.outputSchema !== undefined;
     const canSteer = canSteerAny && !automatic && !startsOwnTurn;
     const canStart = canStartAny && !automatic;
@@ -160,6 +163,7 @@ function derive({
       messageId: run.userMessageId ?? run.id,
       message,
       text,
+      wrap,
       title: titleOf(text, message?.attachments),
       automatic,
       editable: !automatic && !guest,

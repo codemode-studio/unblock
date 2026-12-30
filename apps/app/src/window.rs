@@ -679,6 +679,10 @@ fn thread_sources(entry: Source) -> ViewSources {
             "references.js",
             extension_view!("threads/views/references.js"),
         )
+        .with(
+            "bot-message.js",
+            extension_view!("threads/views/bot-message.js"),
+        )
         .with("dock.js", extension_view!("threads/views/dock.js"))
         .with("queue.js", extension_view!("threads/views/queue.js"))
         .with(
@@ -1311,6 +1315,10 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
         .with("add-project.js", app_view!("shell/add-project.js"))
         .with("inbox.js", app_view!("shell/inbox.js"))
         .with("pickers.js", extension_view!("threads/views/pickers.js"))
+        .with(
+            "references.js",
+            extension_view!("threads/views/references.js"),
+        )
         .with("setup.js", extension_view!("threads/views/setup.js"))
         .with(
             "providers.js",
@@ -2957,6 +2965,7 @@ mod tests {
 
     mod automations;
     mod background;
+    mod bots;
     mod browser;
     mod changes;
     mod commit;

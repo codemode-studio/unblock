@@ -1683,6 +1683,13 @@ function settingsModelPicker({
     (mixed
       ? "Mixed"
       : (value?.model ? agent + ", " : "") + display + (detail ? ", " + detail : ""));
+  const onPress = () => {
+    if (isOpen) return onDismiss();
+    close();
+    tab = usablePresets.length ? "presets" : agentId;
+    onOpen();
+    refresh();
+  };
   const trigger = tooltip({ text: triggerLabel }, [
     row(
       {
@@ -1693,15 +1700,7 @@ function settingsModelPicker({
         selected: isOpen,
         disabled,
         focusable: !disabled,
-        onPress: disabled
-          ? undefined
-          : () => {
-              if (isOpen) return onDismiss();
-              close();
-              tab = usablePresets.length ? "presets" : agentId;
-              onOpen();
-              refresh();
-            },
+        onPress: disabled ? undefined : onPress,
         hoverTransition: 0.1,
         fill: isOpen ? "surface-press" : "surface-hover",
         hover: disabled ? undefined : "surface-2",
@@ -1744,7 +1743,8 @@ function settingsModelPicker({
       ],
     ),
   ]);
-  if (!isOpen) return { trigger, overlay: null };
+  const shown = { name: display, detail, label: triggerLabel, onPress };
+  if (!isOpen) return { trigger, shown, overlay: null };
 
   const available = writer
     ? (visibleOrdered ?? [])
@@ -1807,7 +1807,7 @@ function settingsModelPicker({
         : pickerMenu,
     ],
   );
-  return { trigger, overlay, options: floating };
+  return { trigger, shown, overlay, options: floating };
 }
 
 const machineTitle = (name, labels) =>

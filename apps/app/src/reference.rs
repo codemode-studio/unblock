@@ -13,6 +13,8 @@ use rune::{Color, PillStyle, Pixels, TextEdit, TextHighlight};
 
 const LABEL: usize = 38;
 const THREAD: &str = "unblock://thread/";
+const BOT: &str = "unblock://bot/";
+const ROUTINE: &str = "unblock://routine/";
 /// Only in what a view draws: a message says `$name`.
 const SKILL: &str = "unblock://skill/";
 /// The file a pasted secret is in instead of the message.
@@ -40,6 +42,8 @@ enum Kind {
     File,
     Folder,
     Thread,
+    Bot,
+    Routine,
     Issue,
     Pull,
     Skill,
@@ -148,14 +152,16 @@ fn name_of(path: &str) -> &str {
 
 /// What a link in a message goes to, when that is something a person can point at.
 fn kind_of(href: &str) -> Option<Kind> {
-    if let Some(thread) = href.strip_prefix(THREAD) {
-        return (!thread.is_empty()).then_some(Kind::Thread);
-    }
-    if let Some(skill) = href.strip_prefix(SKILL) {
-        return (!skill.is_empty()).then_some(Kind::Skill);
-    }
-    if let Some(file) = href.strip_prefix(SECRET) {
-        return (!file.is_empty()).then_some(Kind::Secret);
+    for (scheme, kind) in [
+        (THREAD, Kind::Thread),
+        (BOT, Kind::Bot),
+        (ROUTINE, Kind::Routine),
+        (SKILL, Kind::Skill),
+        (SECRET, Kind::Secret),
+    ] {
+        if let Some(id) = href.strip_prefix(scheme) {
+            return (!id.is_empty()).then_some(kind);
+        }
     }
     if href.starts_with("https://") || href.starts_with("http://") {
         let (place, number) = href.rsplit_once('/')?;
@@ -225,6 +231,8 @@ fn symbol(kind: Kind) -> &'static str {
         Kind::File => "file",
         Kind::Folder => "folder",
         Kind::Thread => "chat",
+        Kind::Bot => "bot",
+        Kind::Routine => "clock",
         Kind::Issue => "issue",
         Kind::Pull => "pull-request",
         Kind::Skill => "book",
@@ -256,7 +264,7 @@ pub fn help(href: &str) -> Option<String> {
     match kind_of(href)? {
         Kind::File | Kind::Folder => Some(path_of(href)),
         Kind::Issue | Kind::Pull => Some(href.to_owned()),
-        Kind::Thread | Kind::Skill | Kind::Secret => None,
+        Kind::Thread | Kind::Bot | Kind::Routine | Kind::Skill | Kind::Secret => None,
     }
 }
 
@@ -374,7 +382,16 @@ pub fn mark(edit: &TextEdit, field: &str) -> Option<TextHighlight> {
 }
 
 /// Puts `source` in place of the trigger at the caret, or takes the trigger out when it is empty.
+/// A lone `@` or `$` starts a name instead, apart from the word before the caret.
 pub fn complete(edit: &mut TextEdit, source: &str) {
+    if matches!(source, "@" | "$") {
+        let before = &edit.text[..edit.anchor.min(edit.focus)];
+        let sign = match opens(before) {
+            true => source.to_owned(),
+            false => format!(" {source}"),
+        };
+        return edit.insert(&sign);
+    }
     let range = trigger(edit).map_or(edit.focus..edit.focus, |trigger| trigger.range);
     let Some(label) = label(source) else {
         edit.set_selection(range.start, range.end);

@@ -104,6 +104,7 @@ const QUEUE_COMMANDS = new Set([
   "threads.steerQueued",
 ]);
 const STARTS = new Set(["threads.create", "threads.place"]);
+const SENDS = new Set(["threads.send", "bots.send"]);
 const pendings = new Map();
 /** The side chats this view is starting, by the request of each. */
 const sideStarts = new Map();
@@ -175,7 +176,7 @@ function callFor(threadId) {
   return target ? (method, id, input, after) => call(method, id, input, after, target) : call;
 }
 
-/** Where `threadId` runs, for what its composer can point at. */
+/** Where `threadId` runs, for what its composer can point at. A bot's takes no commands. */
 function placeOf(threadId, folder, modelSelection, commands) {
   const ask = callFor(threadId);
   return {
@@ -183,7 +184,7 @@ function placeOf(threadId, folder, modelSelection, commands) {
     machine: placed.get(threadId),
     folder,
     instanceId: modelSelection?.instanceId,
-    commands: [...commands, "model"],
+    commands: commands && [...commands, "model"],
     ask: (id, input) => ask("command.invoke", id, input),
   };
 }
@@ -208,8 +209,7 @@ function rereadLinkedAgents(threadId) {
     known.key = call("command.invoke", "threads.providers", {}, undefined, target);
 }
 
-function command(id, input, text, rollback) {
-  const threadId = input.threadId ?? input.bot ?? "new";
+function command(id, input, text, rollback, threadId = input.threadId ?? "new") {
   if (pendings.has(threadId)) return;
   commandErrors.delete(threadId);
   pendings.set(threadId, {
@@ -385,7 +385,7 @@ function resetThread(threadId) {
   loaded = false;
   loadError = null;
   run = null;
-  if (!resume || !recoveries.get(threadId)?.preview) refresh();
+  if (!resume || !recoveries.get(activeBot ?? threadId)?.preview) refresh();
 }
 
 function interrupt(requestId) {
@@ -811,6 +811,8 @@ function recover(submission, reason, interrupted) {
     text,
     reason,
     groupId: threadId === "new" ? created?.input.groupId : undefined,
+    threadId: threadId === "new" ? key : threadId,
+    bot: submission.bot,
     clientId: interrupted ? clientId : null,
     checkOnReconnect: !!preview && placed.has(threadId),
     preview,
@@ -835,9 +837,9 @@ function recover(submission, reason, interrupted) {
 }
 
 function restoreDraft(key, send) {
-  if (timeline.replyTarget(key)) return keepDraft(key);
+  if (timeline.replyTarget(send.threadId)) return keepDraft(key);
   if (!send.reply) return { restoreDraft: key, text: send.text };
-  timeline.restoreReply(key, send.reply.target);
+  timeline.restoreReply(send.threadId, send.reply.target);
   return { restoreDraft: key, text: send.reply.text };
 }
 
@@ -859,29 +861,29 @@ function tellHeld() {
   }
 }
 
-function keepDraft(threadId) {
-  const send = recoveries.get(threadId);
+function keepDraft(key) {
+  const send = recoveries.get(key);
   if (!send) return;
   send.edited = true;
-  if (send.reply) timeline.dropReply(threadId, send.reply.target);
-  if (send.reattach?.length) attachments.dismissMissing(threadId);
-  if (send.restoredFiles) send.reattach = attachments.take(threadId)?.map((file) => file.name);
+  if (send.reply) timeline.dropReply(send.threadId, send.reply.target);
+  if (send.reattach?.length) attachments.dismissMissing(key);
+  if (send.restoredFiles) send.reattach = attachments.take(key)?.map((file) => file.name);
 }
 
-function confirmed(threadId) {
-  const send = recoveries.get(threadId);
-  recoveries.delete(threadId);
-  if (send.reattach?.length && !send.preview) attachments.dismissMissing(threadId);
+function confirmed(key) {
+  const send = recoveries.get(key);
+  recoveries.delete(key);
+  if (send.reattach?.length && !send.preview) attachments.dismissMissing(key);
   if (!send.preview && !send.edited && send.text) {
-    if (send.reply) timeline.dropReply(threadId, send.reply.target);
-    return { clearDraft: threadId };
+    if (send.reply) timeline.dropReply(send.threadId, send.reply.target);
+    return { clearDraft: key };
   }
 }
 
-function overtake(threadId) {
-  const send = recoveries.get(threadId);
-  recoveries.delete(threadId);
-  if (send?.preview && !send.recorded) overtaken.push({ ...send, threadId, id: send.clientId });
+function overtake(key) {
+  const send = recoveries.get(key);
+  recoveries.delete(key);
+  if (send?.preview && !send.recorded) overtaken.push({ ...send, id: send.clientId });
 }
 
 function dropOvertaken(send) {
@@ -891,8 +893,12 @@ function dropOvertaken(send) {
 function settleOvertaken(send, frame) {
   send.key = null;
   if (frame.error && rpc.interrupted(frame.error)) return;
+  if (foundThread(send, frame.result)) return;
   if (!frame.error && (frame.result?.recorded || frame.result?.delivery)) {
-    if (frame.result.delivery) markOccupied(send.threadId);
+    if (frame.result.delivery) {
+      botReached(send, frame.result);
+      markOccupied(send.threadId);
+    }
     return dropOvertaken(send);
   }
   if (!frame.error && resend(send)) return;
@@ -901,10 +907,10 @@ function settleOvertaken(send, frame) {
   if (send.threadId === active) refresh();
 }
 
-function recoveryFor(threadId) {
-  const send = recoveries.get(threadId);
+function recoveryFor(key) {
+  const send = recoveries.get(key);
   if (!send || send.preview) {
-    const refused = overtaken.find((each) => each.threadId === threadId && !each.clientId);
+    const refused = overtaken.find((each) => (each.bot ?? each.threadId) === key && !each.clientId);
     if (!refused) return;
     return {
       reason: refused.reason + (refused.reattach?.length ? " Attach the files again." : ""),
@@ -924,7 +930,7 @@ function recoveryFor(threadId) {
     copy:
       send.edited && send.text
         ? copySubmission(send.text, () => {
-            if (recoveries.get(threadId) === send) recoveries.delete(threadId);
+            if (recoveries.get(key) === send) recoveries.delete(key);
           })
         : null,
   };
@@ -950,20 +956,7 @@ function previewResolved(messageId) {
 }
 
 function landed(submission) {
-  if (submission.messageId) return previewResolved(submission.messageId);
-  if (!submission.runId) return false;
-  const status = runs.get(submission.runId)?.status;
-  if (status === "queued" || status === "cancelled") {
-    submission.launch = null;
-    return true;
-  }
-  for (const item of items.values()) {
-    if (item.type !== "user_message" || item.runId !== submission.runId) continue;
-    if (submission.before.has(item.id)) continue;
-    submission.messageId = item.messageId;
-    return true;
-  }
-  return false;
+  return !!submission.messageId && previewResolved(submission.messageId);
 }
 
 function rewindPoints() {
@@ -993,7 +986,8 @@ function resumesThread({ waits, forUser }) {
 function refresh() {
   if (awaitingRun && runs.has(awaitingRun)) awaitingRun = null;
   const current = shownThread();
-  const recovery = recoveries.get(current);
+  const key = activeBot ?? current;
+  const recovery = recoveries.get(key);
   if (recovery?.preview && !recovery.canonical && loaded) return;
   const outsideHistory = loaded && !!older?.cursor;
   const received =
@@ -1010,7 +1004,6 @@ function refresh() {
     else {
       if (
         !submission.messageId &&
-        !submission.runId &&
         list.some((item) => item.type === "user_message" && !submission.before.has(item.id))
       )
         return;
@@ -1037,7 +1030,7 @@ function refresh() {
   );
   if (received) {
     markOccupied(current);
-    return confirmed(current);
+    return confirmed(key);
   }
 }
 
@@ -1068,39 +1061,70 @@ function whenKept(submission, go) {
 }
 
 function sendNow(submission, queued) {
-  const { threadId, text, attachments: files } = submission;
+  const { threadId, bot, text, attachments: files } = submission;
+  const mentions = bot ? references.mentionsIn(text) : [];
   submission.clientId = crypto.randomUUID();
   submission.input = {
-    threadId,
+    ...(bot ? { bot } : { threadId }),
     messageId: submission.clientId,
     text,
     ...(queued ? { mode: "queue" } : {}),
     ...(submission.nextModel ? { modelSelection: submission.nextModel } : {}),
     ...(files?.length ? { attachments: files.map((file) => file.id) } : {}),
+    ...(mentions.length ? { mentions } : {}),
   };
-  command("threads.send", submission.input, text);
+  command(sender(submission), submission.input, text, undefined, threadId);
+}
+
+const sender = ({ bot }) => (bot ? "bots.send" : "threads.send");
+
+/** Moves what was sent to `bot` in `from`, itself while it had no thread, to the thread it has. */
+function botThreadStarted(bot, threadId, from = bot) {
+  if (from === threadId) return;
+  for (const sent of [submissions, pendings]) {
+    if (!sent.has(from)) continue;
+    sent.set(threadId, sent.get(from));
+    sent.delete(from);
+  }
+  for (const sent of [submissions.get(threadId), recoveries.get(bot), ...overtaken])
+    if (sent?.threadId === from) sent.threadId = threadId;
+}
+
+function botReached({ bot, threadId: from }, { threadId }) {
+  if (!bot) return;
+  botThreadStarted(bot, threadId, from);
+  timeline.patch(bot, { botThread: threadId, botSent: true });
+}
+
+/** Asks whether `send` arrived, or first for the thread of a bot that had none yet. */
+function checkSent(send) {
+  const { bot, threadId, clientId: messageId } = send;
+  send.checkOnReconnect = false;
+  send.key =
+    threadId === bot
+      ? call("command.invoke", "bots.get", { bot })
+      : call("command.invoke", "threads.checkSend", { threadId, messageId });
+}
+
+function foundThread(send, result) {
+  const threadId = result?.bot?.threadId;
+  if (!threadId) return false;
+  botReached(send, { threadId });
+  checkSent(send);
+  return true;
 }
 
 function resend(send) {
   const { preview } = send;
   if (!preview?.input || (preview.resends ?? 0) >= RESENDS_MOST) return false;
   preview.resends = (preview.resends ?? 0) + 1;
-  send.key = call("command.invoke", "threads.send", preview.input);
+  send.key = call("command.invoke", sender(send), preview.input);
   return true;
 }
 
 function reconnected() {
-  for (const [threadId, send] of recoveries) {
-    if (!send.checkOnReconnect || away.has(threadId)) continue;
-    send.checkOnReconnect = false;
-    send.key = call("command.invoke", "threads.checkSend", { threadId, messageId: send.clientId });
-  }
-  for (const send of overtaken) {
-    if (!send.checkOnReconnect || away.has(send.threadId)) continue;
-    send.checkOnReconnect = false;
-    const { threadId, clientId: messageId } = send;
-    send.key = call("command.invoke", "threads.checkSend", { threadId, messageId });
-  }
+  for (const send of [...recoveries.values(), ...overtaken])
+    if (send.checkOnReconnect && !away.has(send.threadId)) checkSent(send);
   const creating = pendings.get("new");
   if (creating?.lost) {
     creating.lost = false;
@@ -1124,48 +1148,15 @@ function begin(threadId, text, queued) {
   return submission;
 }
 
-function submitToBot(bot, threadId, text, mentions, waitsForRun, queued) {
-  if (pendings.has(bot.id)) return;
-  const named = mentions?.length ? { mentions } : {};
-  const shown = named.mentions
-    ? "<bot-mentions>" + JSON.stringify(mentions) + "</bot-mentions>\n\n" + text
-    : text;
-  const submission = begin(threadId, shown, waitsForRun || queued);
-  submission.bot = bot.id;
-  submission.modelSelection = bot.modelSelection;
-  const mode = waitsForRun ? { mode: "queue" } : {};
-  command(
-    "bots.send",
-    { bot: bot.id, text, ...named, ...mode, messageId: crypto.randomUUID() },
-    text,
-  );
-  refresh();
-}
-
-function sentToBot(bot, result) {
-  const submission = [...submissions.values()].find((each) => each.bot === bot && !each.runId);
-  if (!submission) return;
-  if (result) {
-    const { threadId, runId } = result;
-    submissions.delete(submission.threadId);
-    submissions.set(threadId, submission);
-    submission.threadId = threadId;
-    submission.runId = runId;
-    if (active !== threadId) return;
-    awaitingRun = runId;
-  } else submissions.delete(submission.threadId);
-  refresh();
-}
-
 /** Gives the composer back to the thread's own draft, which takes the edit's comments if `keepNotes`. */
 function closeQueuedEdit(threadId, keepNotes = false) {
   queuedEdit.end(threadId);
   timeline.unparkDraft(threadId, keepNotes);
 }
 
-function submit(threadId, text, primary, reply, waits, filesKey) {
+function submit({ threadId, bot }, text, primary, reply, waits, filesKey) {
   if (pendings.has(threadId)) return;
-  const key = threadId === "new" ? draftId : threadId;
+  const key = bot?.id ?? (threadId === "new" ? draftId : threadId);
   if (!recoveries.get(key)?.edited) overtake(key);
   if (rollbackNotice?.threadId === threadId) rollbackNotice = null;
   find = null;
@@ -1174,6 +1165,10 @@ function submit(threadId, text, primary, reply, waits, filesKey) {
   const submission = begin(threadId, text, queued || waits);
   submission.nextModel = nextModel;
   submission.reply = reply;
+  if (bot) {
+    const { id, modelSelection } = bot;
+    Object.assign(submission, { bot: id, draftId: id, modelSelection });
+  }
   submission.attachments = attachments.take(filesKey ?? key, text);
   if (threadId === "new") {
     submission.draftVersion = activeDraft;
@@ -2027,31 +2022,34 @@ function receive(answer) {
   const settled = !frame.chunk && overtaken.find((send) => send.key && send.key === frame.id);
   if (settled) return settleOvertaken(settled, frame);
   if (!frame.chunk && recoveries.size) {
-    for (const [threadId, send] of recoveries) {
+    for (const [key, send] of recoveries) {
       if (!send.key || send.key !== frame.id) continue;
       send.key = null;
       if (frame.error && rpc.interrupted(frame.error)) return;
+      if (foundThread(send, frame.result)) return;
       if (frame.error) send.reason = rpc.reason(frame.error, send.reason);
       else if (nonblank(frame.result?.messageId)) {
         const { delivery, runId } = frame.result;
+        if (delivery) botReached(send, frame.result);
+        const { threadId } = send;
         send.canonical = frame.result.messageId;
         if (delivery) markOccupied(threadId);
         if (delivery === "started" && active === threadId) awaitingRun = runId;
         if (delivery || frame.result.recorded === true) {
           send.clientId = null;
           send.recorded = true;
-          if (!send.preview) return confirmed(threadId);
+          if (!send.preview) return confirmed(key);
           if (threadId === active) return refresh();
           return;
         }
         if (threadId === active && previewResolved(send.canonical)) return refresh();
         if (resend(send)) return;
-      }
+      } else if (resend(send)) return;
       if (!send.preview) return;
       send.preview = null;
-      if (send.reattach?.length) attachments.requireFiles(threadId, send.reattach);
-      if (threadId === active) refresh();
-      return restoreDraft(threadId, send);
+      if (send.reattach?.length) attachments.requireFiles(key, send.reattach);
+      if (send.threadId === (active ?? activeBot)) refresh();
+      return restoreDraft(key, send);
     }
   }
   if (buildingIssue?.key && frame.id === buildingIssue.key) {
@@ -2327,7 +2325,7 @@ function receive(answer) {
       const reason = interrupted
         ? unknownOutcome
         : rpc.reason(frame.error, "Command failed. Check the thread before trying again.");
-      if (STARTS.has(id) || id === "threads.send") {
+      if (STARTS.has(id) || SENDS.has(id)) {
         const restore = recover(submission, reason, interrupted);
         if (STARTS.has(id)) created = null;
         return restore;
@@ -2341,25 +2339,12 @@ function receive(answer) {
         return;
       }
       commandErrors.set(owner, { reason, text });
-      if (id === "bots.send") sentToBot(owner, null);
-      if ((id === "threads.setModel" || id === "bots.update") && active === owner)
-        modelChoice = null;
+      if (id === "threads.setModel" && active === owner) modelChoice = null;
     } else if (id === "threads.rollback" && rollback.undoFiles) {
       rollbackNotice = { ...rollbackNotice, threadId: owner, restoredBefore: true };
       reloadChanges(owner);
     } else if (id === "threads.rollback") {
       rewinding = { ...rollback, threadId: owner, beforeRollback: frame.result?.beforeRollback };
-    } else if (id === "bots.send") {
-      timeline.patch(owner, { botThread: frame.result.threadId, botSent: true });
-      sentToBot(owner, frame.result);
-    } else if (id === "bots.update") {
-      if (frame.result?.bot) timeline.patch(owner, { botUpdated: frame.result.bot });
-      if (
-        active === owner &&
-        modelChoice &&
-        sameModel(modelChoice, frame.result?.bot?.modelSelection)
-      )
-        modelChoice = null;
     } else if (QUEUE_COMMANDS.has(id)) {
       queue.recordResult(owner, id, null);
     } else if (id === "threads.setModel") {
@@ -2395,8 +2380,9 @@ function receive(answer) {
         }
         timeline.patch(owner, { openThread: forkedId });
       }
-    } else if (id === "threads.send") {
+    } else if (SENDS.has(id)) {
       const { delivery, runId, messageId } = frame.result;
+      botReached(submission, frame.result);
       if (delivery === "started" || delivery === "steered" || delivery === "queued")
         markOccupied(submission.threadId);
       if (delivery === "started" && active === submission.threadId) awaitingRun = runId;
@@ -2404,7 +2390,8 @@ function receive(answer) {
       if (submission.queued) submission.launch = null;
       if (messageId) submission.messageId = messageId;
       else submissions.delete(owner);
-      refresh();
+      const awaitsBotThread = !active && submission.bot;
+      if (!awaitsBotThread) refresh();
     }
   }
 }
@@ -2469,7 +2456,7 @@ function offline() {
     const { id, text } = pending;
     if (STARTS.has(id) && retryLater(pending)) continue;
     pendings.delete(threadId);
-    if (id === "threads.send" || STARTS.has(id))
+    if (SENDS.has(id) || STARTS.has(id))
       restore = recover(submissions.get(threadId), unknownOutcome, true);
     else if (id === "threads.rollback" && rollbackDialog?.pending) {
       rollbackDialog = { ...rollbackDialog, pending: false, error: unknownOutcome };
@@ -2780,7 +2767,7 @@ function draftComposer(view, input) {
           ...(runsOn && runsOn !== "here" && { machine: runsOn }),
         },
       };
-      submit("new", text, false);
+      submit({ threadId: "new" }, text, false);
     },
   });
 }
@@ -2853,14 +2840,14 @@ function content(view, input, drawing) {
     return draftComposer(view, input);
   const bot = input.bot;
   const threadId = thread?.threadId ?? bot?.id ?? "new";
-  const pending = pendings.get(threadId) ?? (bot && pendings.get(bot.id));
+  const composer = bot?.id ?? (draft ? draftId : threadId);
+  const pending = pendings.get(threadId);
   const submission = submissions.get(threadId);
   const unavailable = !connected || (!loaded && !!thread);
   const running = unavailable ? null : activeRun();
   const current =
     created?.threadId === threadId ? { ...created, ...thread } : (thread ?? { threadId });
-  const savingModel =
-    (pending?.id === "threads.setModel" || pending?.id === "bots.update") && !!modelChoice;
+  const savingModel = pending?.id === "threads.setModel" && !!modelChoice;
   const activeSelection = bot?.modelSelection ?? current.modelSelection;
   if (!savingModel && modelChoice && sameModel(modelChoice, activeSelection)) modelChoice = null;
   if (sameModel(nextModels.get(threadId), activeSelection)) nextModels.delete(threadId);
@@ -2875,7 +2862,7 @@ function content(view, input, drawing) {
   const runsOn = running?.providerInstanceId ?? activeSelection?.instanceId;
   const waitsForRun = !!running && modelSelection?.instanceId !== runsOn;
   const steering = steeringCapability(agents.find((p) => p.id === runsOn));
-  const recovery = recoveries.get(threadId);
+  const recovery = recoveries.get(bot?.id ?? threadId);
   const holdingSnapshot = !!recovery?.preview && !recovery.canonical;
   const hasPendingRequest =
     !unavailable && !!requestCard.pending(Array.from(items.values()), decisions, runtimeRequests);
@@ -2889,8 +2876,9 @@ function content(view, input, drawing) {
     selectedThread,
     departed: current?.move?.state === "departed",
     hasPendingRequest,
+    bot,
   });
-  const queueBusy = () => pendings.has(threadId) || (!!bot && pendings.has(bot.id));
+  const queueBusy = () => pendings.has(threadId);
   const waits = (runId) => !queueBusy() && runs.get(runId)?.status === "queued";
   if (!unavailable) {
     const ended = queuedEdit.follow(threadId, queueState.entries);
@@ -2933,9 +2921,14 @@ function content(view, input, drawing) {
   });
   const edit = queuedEdit.of(threadId);
   const sendNew = (text, primary, reply, filesKey) =>
-    submit(threadId, text, primary, reply, !!running && steering === false, filesKey);
-  const sendToBot = (text, mentions) =>
-    submitToBot(bot, threadId, text, mentions, waitsForRun, !!running && steering === false);
+    submit(
+      { threadId, bot },
+      text,
+      primary || waitsForRun,
+      reply,
+      !!running && steering === false,
+      filesKey,
+    );
   const editing = edit && {
     ...edit,
     onChange({ text }) {
@@ -2948,8 +2941,7 @@ function content(view, input, drawing) {
     submit(text, primary) {
       if (queueBusy()) return;
       if (edit.left) {
-        if (bot) sendToBot(text);
-        else sendNew(text, primary, undefined, edit.files);
+        sendNew(text, primary, undefined, edit.files);
         return closeQueuedEdit(threadId);
       }
       const changes = queuedEdit.save(threadId, text);
@@ -3020,9 +3012,8 @@ function content(view, input, drawing) {
             rollbackNotice = null;
           },
         },
-    mentionTargets: input.mentionTargets,
     activities: input.activities,
-    commandError: commandErrorFor(bot?.id ?? threadId),
+    commandError: commandErrorFor(threadId),
     threadError:
       threadError(threadId, connected, input.thread?.machineIcon) ??
       (bot || input.sideChatOf ? (editError(threadId) ?? historyError(threadId)) : null),
@@ -3052,7 +3043,10 @@ function content(view, input, drawing) {
         : null,
     unavailable,
     refer: bot
-      ? undefined
+      ? {
+          ...placeOf(threadId, undefined, modelSelection, null),
+          known: edit ? undefined : input.mentionTargets,
+        }
       : edit
         ? { ...placeOf(threadId, cwd, modelSelection, []), commands: [] }
         : placeOf(threadId, cwd, modelSelection, [
@@ -3062,21 +3056,17 @@ function content(view, input, drawing) {
             ...(input.sideChatOf ? [] : ["btw"]),
           ]),
     editing,
-    recovery: recoveryFor(threadId),
+    recovery: recoveryFor(bot?.id ?? threadId),
     draftId: draft ? draftId : undefined,
     ...attachments.controls(
-      draft ? draftId : queuedEdit.filesKey(threadId),
+      edit?.files ?? composer,
       callFor(threadId),
       !!pending || !!awaitingRun || unavailable,
       unavailable,
     ),
-    ...pastesKeys(
-      threadId,
-      !unavailable,
-      edit?.field ?? "composer-" + (draft ? draftId : threadId),
-    ),
+    ...pastesKeys(threadId, !unavailable, edit?.field ?? "composer-" + composer),
     ...(edit && secrets.loose(edit.field).length ? { busy: true } : {}),
-    secretRequest: bot ? null : secretCard(threadId, unavailable),
+    secretRequest: secretCard(threadId, unavailable),
     previewFile,
     openHere: input.browser
       ? ({ href }) => timeline.patch(threadId, { openPanel: { kind: "browser", url: href } })
@@ -3089,9 +3079,7 @@ function content(view, input, drawing) {
     hasQueue: queueRows.count > 0 || queueRows.errors.length > 0,
     elsewhere: !!current.machine,
     canCenterEmpty: !thread || canCenterEmpty,
-    send: bot
-      ? (text, _primary, mentions) => sendToBot(text, mentions)
-      : (text, primary, _mentions, reply) => sendNew(text, primary, reply),
+    send: (text, primary, reply) => sendNew(text, primary, reply),
     stop: pending ? undefined : () => command("threads.interrupt", { threadId, runId: running.id }),
     drawChange: changeCards.draw,
     sideChat:
@@ -3155,12 +3143,7 @@ function content(view, input, drawing) {
         },
     forking: pending?.id === "threads.fork",
     savingModel,
-    model: bot
-      ? (selection) => {
-          modelChoice = selection;
-          command("bots.update", { bot: bot.id, modelSelection: selection });
-        }
-      : pickModel,
+    model: pickModel,
     access: (accessMode) => command("threads.setAccessMode", { threadId, accessMode }),
     answer(request) {
       if (pending) return null;
@@ -3350,12 +3333,15 @@ module.exports = {
     const sends = [];
     for (const [key, send] of recoveries) {
       if (send.recorded) continue;
-      const { text, clientId, edited, reattach, groupId } = send;
+      const { threadId, bot, text, clientId, edited, reattach, groupId } = send;
       const reply =
-        send.preview || timeline.replyTarget(key) === send.reply?.target ? send.reply : undefined;
+        send.preview || timeline.replyTarget(threadId) === send.reply?.target
+          ? send.reply
+          : undefined;
       sends.push({
         key,
-        machine: placed.get(key),
+        ...(bot && { bot, threadId }),
+        machine: placed.get(threadId),
         text,
         clientId,
         edited,
@@ -3365,11 +3351,12 @@ module.exports = {
         preview: !!send.preview,
       });
     }
-    for (const { threadId, id, text, clientId, reattach } of overtaken)
+    for (const { threadId, bot, id, text, clientId, reattach } of overtaken)
       sends.push({
         key: threadId + "#" + id,
         machine: placed.get(threadId),
         threadId,
+        bot,
         id,
         text,
         clientId,
@@ -3377,8 +3364,10 @@ module.exports = {
       });
     for (const submission of submissions.values()) {
       if (submission.messageId) continue;
+      const { bot, threadId } = submission;
       sends.push({
-        key: submission.draftId ?? submission.threadId,
+        key: submission.draftId ?? threadId,
+        ...(bot && { bot, threadId }),
         machine: placed.get(submission.threadId),
         text: secrets.settled(submission.text),
         reply: submission.reply && {
@@ -3430,16 +3419,19 @@ module.exports = {
           ? send.reply
           : undefined;
       const clientId = typeof send.clientId === "string" ? send.clientId : null;
+      const bot = typeof send.bot === "string" ? send.bot : undefined;
+      const threadId = typeof send.threadId === "string" ? send.threadId : key;
       const reattach = Array.isArray(send.reattach)
         ? send.reattach.filter((name) => typeof name === "string").slice(0, 100)
         : send.reattach === true
           ? [""]
           : [];
       if (typeof send.threadId === "string" && typeof send.id === "string") {
-        const { threadId, id } = send;
+        const { id } = send;
         const preview = clientId ? { text, threadId, clientId } : null;
         overtaken.push({
           threadId,
+          bot,
           id,
           text,
           clientId,
@@ -3452,14 +3444,16 @@ module.exports = {
       }
       if (send.preview && !clientId) {
         if (reattach.length) attachments.requireFiles(key, reattach);
-        restore.push(restoreDraft(key, { text, reply }));
-      } else if (!send.preview && reply) timeline.restoreReply(key, reply.target);
+        restore.push(restoreDraft(key, { threadId, text, reply }));
+      } else if (!send.preview && reply) timeline.restoreReply(threadId, reply.target);
       recoveries.set(key, {
+        threadId,
+        bot,
         text,
         reply,
         clientId,
         groupId: typeof send.groupId === "string" ? send.groupId : undefined,
-        preview: send.preview && clientId ? { text, threadId: key, clientId } : null,
+        preview: send.preview && clientId ? { text, threadId, clientId } : null,
         reattach,
         edited: !!send.edited,
         checkOnReconnect: !!clientId,
@@ -3819,10 +3813,12 @@ module.exports = {
       reader?.threadId !== thread?.threadId
     )
       reader = null;
+    const left = activeBot ?? active ?? draftId;
     const botChanged = activeBot !== input.bot?.id;
     activeBot = input.bot?.id;
+    if (activeBot && thread) botThreadStarted(activeBot, thread.threadId);
     if (active !== thread?.threadId || (connected && thread && !stream)) {
-      if (active !== thread?.threadId) attachments.dismiss(active ?? draftId);
+      if (active !== thread?.threadId) attachments.dismiss(left);
       if (connected) subscribe(thread?.threadId);
       else resetThread(thread?.threadId);
     } else if (botChanged && !active) refresh();

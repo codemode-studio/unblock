@@ -1,4 +1,5 @@
 const rpc = require("./rpc");
+const { settingsModelPicker } = require("./pickers");
 const {
   createTriggerKinds,
   projectNames,
@@ -29,6 +30,7 @@ const {
   radius,
   row,
   settingsSwitch,
+  shortcuts,
   textarea,
 } = require("./view");
 
@@ -81,6 +83,10 @@ module.exports = function createBotInspector({
   let permissionsOpen = false;
   let permissionsKey = null;
 
+  let modelOpen = false;
+  /** The model picked for the bot until it is saved: a newer pick waits for the one on its way. */
+  let model = null;
+
   let routines = new Map();
   let routinesStream = null;
   const kinds = createTriggerKinds(invoke);
@@ -109,6 +115,8 @@ module.exports = function createBotInspector({
       instructionsKey = null;
       permissionsOpen = false;
       permissionsKey = null;
+      modelOpen = false;
+      model = null;
       routineMenuId = null;
       confirmDeleteRoutine = null;
       error = null;
@@ -120,6 +128,11 @@ module.exports = function createBotInspector({
         instructionsVersion++;
       }
     }
+  }
+
+  function saveModel() {
+    model.sent = model.chosen;
+    model.key = invoke("bots.update", { bot: activeBotId, modelSelection: model.sent });
   }
 
   const summarize = (automation) => startsWhen(automation, kinds, { name: nameProject });
@@ -149,6 +162,7 @@ module.exports = function createBotInspector({
     activeBotId = null;
     identityOpen = false;
     permissionsOpen = false;
+    modelOpen = false;
     routineMenuId = null;
     confirmDeleteRoutine = null;
     error = null;
@@ -190,6 +204,19 @@ module.exports = function createBotInspector({
       }
       return true;
     }
+    if (model && key === model.key) {
+      const { chosen, sent } = model;
+      if (frame.error) {
+        model = null;
+        error = rpc.reason(frame.error, "Could not change the model.");
+      } else {
+        error = null;
+        if (frame.result?.bot) onBotUpdated?.(frame.result.bot);
+        if (chosen === sent) model = null;
+        else saveModel();
+      }
+      return true;
+    }
     if (routinesStream && key === routinesStream) {
       if (frame.chunk) for (const { item } of frame.result) routineChange(item);
       else routinesStream = null;
@@ -209,7 +236,17 @@ module.exports = function createBotInspector({
     return false;
   }
 
-  function render({ bot, detail, machine, machineIcon, connected, chrome, sidebar, state }) {
+  function render({
+    bot,
+    detail,
+    machine,
+    machineIcon,
+    models,
+    connected,
+    chrome,
+    sidebar,
+    state,
+  }) {
     syncBot(bot);
     const room = chrome.width - sidebar - 2 * GUTTER - MIN_CHAT_WIDTH;
     const clamp = (value) => Math.max(WIDTH.min, Math.min(WIDTH.max, room, value));
@@ -256,9 +293,15 @@ module.exports = function createBotInspector({
         },
       },
       [
-        col({ align: "center", gap: 10 }, [
+        col({ w: "full", align: "center", gap: 10 }, [
           botPortrait(bot.name, bot.avatar, 60, { state }),
-          label(bot.name, "title", { color: "text-strong", weight: 600 }),
+          label(bot.name, "title", {
+            color: "text-strong",
+            weight: 600,
+            wrap: true,
+            textAlign: "center",
+            maxLines: 2,
+          }),
         ]),
       ],
     );
@@ -429,6 +472,31 @@ module.exports = function createBotInspector({
           ),
     ]);
 
+    const modelPicker = settingsModelPicker({
+      ...models,
+      key: "bot-inspector-model",
+      labelPrefix: "Model: ",
+      value: model?.chosen ?? bot.modelSelection,
+      open: modelOpen,
+      disabled: !connected,
+      onOpen: () => {
+        modelOpen = true;
+        identityOpen = false;
+        permissionsOpen = false;
+        routineMenuId = null;
+      },
+      onDismiss: () => {
+        modelOpen = false;
+      },
+      onChange: (chosen) => {
+        if (!connected) return;
+        error = null;
+        model = { ...model, chosen };
+        if (!model.key) saveModel();
+      },
+    });
+    const { shown: picked } = modelPicker;
+
     const computerSection = col({ w: "full", gap: 8, shrink: false }, [
       label("Computer", "meta", { color: "text-weaker", weight: 500 }),
       box(
@@ -452,6 +520,38 @@ module.exports = function createBotInspector({
                 : null,
             ]),
             divider(),
+            shortcuts(
+              { commands: connected ? ["modelPicker.toggle"] : [], onPress: picked.onPress },
+              [
+                row(
+                  {
+                    key: "bot-inspector-model",
+                    role: "button",
+                    label: picked.label,
+                    focusable: connected,
+                    disabled: !connected,
+                    w: "full",
+                    px: 12,
+                    py: 9,
+                    gap: 8,
+                    align: "center",
+                    hover: "surface-hover",
+                    onPress: picked.onPress,
+                  },
+                  [
+                    icon("agent", "icon-base", 15),
+                    label("Model", "control", { grow: 1, color: "text-weak" }),
+                    label(picked.detail ? picked.name + " " + picked.detail : picked.name, "meta", {
+                      color: "text-strong",
+                      weight: 500,
+                      truncate: true,
+                    }),
+                    icon("down", "icon-weak", 11),
+                  ],
+                ),
+              ],
+            ),
+            divider(),
             row(
               {
                 key: "bot-inspector-permissions",
@@ -467,6 +567,7 @@ module.exports = function createBotInspector({
                 hover: "surface-hover",
                 onPress: () => {
                   permissionsOpen = !permissionsOpen;
+                  modelOpen = false;
                   identityOpen = false;
                   routineMenuId = null;
                 },
@@ -709,6 +810,8 @@ module.exports = function createBotInspector({
             computerSection,
             memorySection,
             overlay,
+            modelPicker.overlay,
+            modelPicker.options ?? null,
             confirmDeleteRoutine
               ? confirmDialog({
                   key: "bot-inspector-routine-delete-dialog",
@@ -745,6 +848,7 @@ module.exports = function createBotInspector({
     identityKey = null;
     instructionsKey = null;
     permissionsKey = null;
+    model = null;
     routinesStream = null;
     kinds.disconnect();
     routineActionKey = null;

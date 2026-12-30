@@ -4413,7 +4413,7 @@ fn concurrent_desktop_sessions_preserve_other_threads() {
 }
 
 #[test]
-fn bot_composer_stays_out_of_persistent_thread_drafts() {
+fn a_bots_unsent_message_returns_after_a_relaunch_and_is_no_thread_draft() {
     let workspace = crate::persistent::Workspace {
         home: crate::scratch_path("bot-drafts"),
         space: "test".into(),
@@ -4421,24 +4421,40 @@ fn bot_composer_stays_out_of_persistent_thread_drafts() {
     };
     let root = workspace.home.join("spaces/test");
     std::fs::create_dir_all(&root).unwrap();
-    let (mut rt, _rx) = live_header();
-    rt.update(|s, _| s.restore_session(workspace.session()).unwrap());
-    list_bots(
-        &mut rt,
-        BOTS_STREAM,
-        json!([{"id":"bot-radar","name":"Radar","accessMode":"auto","machine":"local","instructions":"Watch CI.","avatar":{"color":"cyan"},"modelSelection":{"instanceId":"scripted","model":"mini"}}]),
-    );
+    let open = || {
+        let (mut rt, _rx) = live_header();
+        rt.update(|s, _| s.restore_session(workspace.session()).unwrap());
+        list_bots(
+            &mut rt,
+            BOTS_STREAM,
+            json!([{"id":"bot-radar","name":"Radar","accessMode":"auto","machine":"local","instructions":"Watch CI.","avatar":{"color":"cyan"},"modelSelection":{"instanceId":"scripted","model":"mini"}}]),
+        );
+        rt.frame(0.2);
+        rt
+    };
+    let mut rt = open();
     rt.click("bot-radar");
     rt.frame(0.2);
     rt.click("composer-bot-radar");
     rt.paste("Private bot note");
     rt.frame(0.2);
-    assert!(shows(&rt, "Private bot note"));
     drop(rt);
+    let mut rt = open();
+    if rt.find("page-bots").is_some() {
+        rt.click("t");
+        rt.frame(0.2);
+    }
     assert!(
-        workspace.session().saved.borrow().text.is_empty(),
-        "bot input persisted as a thread draft"
+        !shows(&rt, "Private bot note"),
+        "a bot's message is listed among the drafts"
     );
+    rt.click("bot-radar");
+    rt.frame(0.2);
+    assert_eq!(
+        element(&rt, "composer-bot-radar").text.as_deref(),
+        Some("Private bot note")
+    );
+    drop(rt);
     std::fs::remove_dir_all(&workspace.home).unwrap();
 }
 

@@ -31,6 +31,7 @@ function begin(threadId, entry) {
     files: attachments.queuedKey(entry.runId),
     base: entry.text,
     text: entry.text,
+    wrap: entry.wrap,
     original: idsOf(filesOf(entry)),
     content: contentOf(entry),
     changed: false,
@@ -90,7 +91,11 @@ function save(threadId, typed) {
   const text = retyped ? typed : edit.base;
   edit.sent = true;
   edit.tried = { text, files, written: writtenIn(edit) };
-  return { runId: edit.runId, text, ...(refiled ? { attachments: ids } : {}) };
+  return {
+    runId: edit.runId,
+    text: edit.wrap?.(text) ?? text,
+    ...(refiled ? { attachments: ids } : {}),
+  };
 }
 
 function settle(threadId, failed) {

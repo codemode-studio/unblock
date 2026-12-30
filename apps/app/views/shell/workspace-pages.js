@@ -16,6 +16,7 @@ function inboxItemUnseenActive(entry) {
   return !entry.seenAt && !entry.doneAt && !entry.snoozedUntil;
 }
 const { usageRows } = require("./providers");
+const references = require("./references");
 const { readyProvider } = require("./usage-limits");
 const {
   agentIcon,
@@ -113,6 +114,7 @@ let preferences = { from: null, values: {} };
 
 let providers = null;
 let providersKey = null;
+let providersError = null;
 const usage = { key: null, providers: null, error: null };
 
 const inbox = {
@@ -1134,7 +1136,12 @@ function pickModel(projectId) {
 }
 
 function ensureProviders() {
-  if (!ctx.connected || providers || providersKey) return;
+  if (!providers) readProviders();
+}
+
+function readProviders() {
+  if (!ctx.connected || providersKey) return;
+  providersError = null;
   providersKey = invoke("threads.providers", {});
 }
 
@@ -1287,6 +1294,7 @@ function fetchBotDetail(botId) {
   bots.getKey = invoke("bots.get", { bot: botId });
   fetchBotActivity(botId);
   fetchMachine();
+  ensureProviders();
 }
 
 function openPairChat(botAId, botBId) {
@@ -2069,7 +2077,8 @@ function receive(frame) {
   }
   if (frame.id === providersKey) {
     providersKey = null;
-    if (!frame.error && Array.isArray(frame.result)) providers = frame.result;
+    if (frame.error) providersError = rpc.reason(frame.error, "Couldn’t read the models.");
+    else if (Array.isArray(frame.result)) providers = frame.result;
     return true;
   }
 
@@ -2905,6 +2914,14 @@ function botInspector(chrome, sidebar) {
     machineIcon: ["local", undefined].includes(selected.machine)
       ? ctx.machineIcons.here()
       : ctx.machineIcons.of(selected.machine),
+    models: {
+      providers,
+      error: providersError,
+      refresh: readProviders,
+      hiddenModels: ctx.preferences["threads.hiddenModels"],
+      modelOrder: ctx.preferences["threads.modelOrder"],
+      presets: ctx.preferences["threads.modelPresets"],
+    },
     state: botState(selected),
     connected: ctx.connected,
     automationsEnabled: enabled("automations"),
@@ -2954,34 +2971,19 @@ function formatPairTime(ms) {
   }
 }
 
-function buildMentionTargets(selected) {
-  if (!selected) return null;
-  const botThreadIds = new Set(bots.items.map((b) => b.threadId).filter(Boolean));
-  const otherBots = bots.items
-    .filter((b) => b.id !== selected.id)
-    .map((b) => ({
-      id: b.id,
-      name: b.name,
-      color: b.avatar?.color ?? "blue",
-      face: b.avatar?.face,
-    }));
-  const routines = botInspectorView.routinesOf(selected);
-  const threads = [];
-  for (const t of ctx.threads.values()) {
-    if (!t?.threadId || botThreadIds.has(t.threadId)) continue;
-    const project = t.projectId ? ctx.projects.get(t.projectId) : null;
-    threads.push({
-      threadId: t.threadId,
-      title: t.title || "Untitled thread",
-      projectName: project?.title || "",
-      updatedAt: t.updatedAt ?? 0,
-    });
-  }
-  threads.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+/** What a message to `selected` can name besides threads, as the menu at the caret lists it. */
+function mentionTargets(selected) {
   return {
-    bots: otherBots,
-    routines,
-    threads: threads.slice(0, 25),
+    bot: bots.items
+      .filter(({ id }) => id !== selected.id)
+      .map(({ id, name, avatar }) => ({ kind: "bot", id, name, avatar })),
+    routine: botInspectorView.routinesOf(selected).map((each) => ({
+      kind: "routine",
+      id: each.automationId,
+      name: each.name,
+      detail: each.detail,
+      symbol: each.triggerKind === "events.topic" ? "automations" : "clock",
+    })),
   };
 }
 
@@ -3054,7 +3056,7 @@ function renderPairChat(chrome, pair) {
                     ),
                   )
                 : null,
-              label(msg.text, "body", { color: "text-strong", wrap: true }),
+              label(references.plain(msg.text), "body", { color: "text-strong", wrap: true }),
             ],
           ),
         ]),
@@ -3252,7 +3254,7 @@ function renderBots(chrome) {
             thread: selected.threadId
               ? { threadId: selected.threadId, modelSelection: selected.modelSelection }
               : null,
-            mentionTargets: buildMentionTargets(selected),
+            mentionTargets: mentionTargets(selected),
             activities: bots.activityByBot.get(selected.id) ?? [],
             hiddenModels: ctx.preferences["threads.hiddenModels"],
             modelPresets: ctx.preferences["threads.modelPresets"],
@@ -3654,5 +3656,4 @@ module.exports = {
   },
   openRoutine: openRoutineById,
   refreshBotActivity: fetchBotActivity,
-  updateBot: updateBotLocal,
 };

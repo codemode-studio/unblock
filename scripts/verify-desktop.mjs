@@ -8,6 +8,7 @@ import { credentialHelper, privateGitServer } from "../apps/cli/test/private-git
 import { SCRATCH, gitEnvWith } from "./git-isolation.ts";
 import { verification } from "./verification.ts";
 import { checkAutomations, checkGitHubTriggers } from "./verify-automations.mjs";
+import { checkBots } from "./verify-bots.mjs";
 import { checkBrowser, forgetBrowsers, withFirefox } from "./verify-browser.mjs";
 import { checkCitations } from "./verify-citations.mjs";
 import { checkReferences } from "./verify-references.mjs";
@@ -28,6 +29,7 @@ import { addBots, addIcon } from "./verify-workspace.mjs";
 
 const JOURNEYS = [
   "threads",
+  "bots",
   "terminal",
   "browser",
   "page-comments",
@@ -1359,6 +1361,7 @@ const check = async (socket) => {
     const page = { run, nextTurn, finish, passed, modelSelection, wait, tap, input, capture };
     const journeys = {
       threads,
+      bots: () => checkBots({ ...page, home, gone, display: display.env }),
       terminal: () => checkTerminal({ ...page, repo }),
       browser: () => checkBrowser({ ...page, un, home, repo, socket, gone, display: display.env }),
       "page-comments": () => checkPageComments({ ...page, repo, gone, type }),
