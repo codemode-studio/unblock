@@ -19,6 +19,7 @@ export type Watched =
   | { readonly on: "reviewRequested" }
   | { readonly on: "checkFailed"; readonly where: "mine" | "any" | "default-branch" }
   | { readonly on: "issueOpened" }
+  | { readonly on: "issueLabeled"; readonly label: string }
   | { readonly on: "pushed"; readonly branch: string }
   | { readonly on: "releasePublished" };
 
@@ -90,17 +91,16 @@ const Checked = Schema.Struct({
   commits: Nodes(Schema.Struct({ commit: Commit })),
 });
 
-const Labeled = Schema.Struct({
-  ...PullRequest.fields,
-  timelineItems: Nodes(
-    Schema.Struct({
-      id: Schema.String,
-      createdAt: Schema.String,
-      actor: Actor,
-      label: Schema.Struct({ name: Schema.String }),
-    }),
-  ),
-});
+const Labels = Nodes(
+  Schema.Struct({
+    id: Schema.String,
+    createdAt: Schema.String,
+    actor: Actor,
+    label: Schema.Struct({ name: Schema.String }),
+  }),
+);
+
+const Labeled = Schema.Struct({ ...PullRequest.fields, timelineItems: Labels });
 
 const Requested = Schema.Struct({
   ...PullRequest.fields,
@@ -116,6 +116,9 @@ const Issue = Schema.Struct({
   createdAt: Schema.String,
   author: Actor,
 });
+type Issue = typeof Issue.Type;
+
+const LabeledIssue = Schema.Struct({ ...Issue.fields, timelineItems: Labels });
 
 const Release = Schema.Struct({
   id: Schema.String,
@@ -140,6 +143,7 @@ const Repository = Schema.Struct({
   labeled: nodesOf(Labeled),
   open: nodesOf(Checked),
   issues: nodesOf(Issue),
+  labeledIssues: nodesOf(LabeledIssue),
   releases: nodesOf(Release),
   defaultBranchRef: Schema.optional(
     Schema.NullOr(Schema.Struct({ name: Schema.String, target: Schema.NullOr(Commit) })),
@@ -160,6 +164,9 @@ const PULL_REQUEST = `fragment Pull on PullRequest {
 }`;
 const CHECKS =
   "commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { state } } } }";
+const ISSUE = "number title url createdAt author { login }";
+const LABELS =
+  "timelineItems(last: 20, itemTypes: [LABELED_EVENT]) { nodes { ... on LabeledEvent { id createdAt actor { login } label { name } } } }";
 const NEWEST = "orderBy: { field: CREATED_AT, direction: DESC }";
 const LATEST = "orderBy: { field: UPDATED_AT, direction: DESC }";
 
@@ -173,11 +180,12 @@ const queryFor = (watched: ReadonlyArray<Watched>, branches: ReadonlyArray<strin
     any(({ on }) => on === "pullRequestOpened") &&
       `opened: pullRequests(first: 50, ${NEWEST}) { nodes { ...Pull } }`,
     any(({ on }) => on === "pullRequestLabeled") &&
-      `labeled: pullRequests(first: 50, ${LATEST}) { nodes { ...Pull timelineItems(last: 20, itemTypes: [LABELED_EVENT]) { nodes { ... on LabeledEvent { id createdAt actor { login } label { name } } } } } }`,
+      `labeled: pullRequests(first: 50, ${LATEST}) { nodes { ...Pull ${LABELS} } }`,
     checks("any") &&
       `open: pullRequests(first: 50, states: [OPEN], ${LATEST}) { nodes { ...Pull ${CHECKS} } }`,
-    any(({ on }) => on === "issueOpened") &&
-      `issues(first: 50, ${NEWEST}) { nodes { number title url createdAt author { login } } }`,
+    any(({ on }) => on === "issueOpened") && `issues(first: 50, ${NEWEST}) { nodes { ${ISSUE} } }`,
+    any(({ on }) => on === "issueLabeled") &&
+      `labeledIssues: issues(first: 50, ${LATEST}) { nodes { ${ISSUE} ${LABELS} } }`,
     any(({ on }) => on === "releasePublished") &&
       `releases(first: 20, ${NEWEST}) { nodes { id tagName name url isDraft isPrerelease publishedAt tagCommit { oid } author { login } } }`,
     checks("default-branch") &&
@@ -298,6 +306,15 @@ const pullRequestData = (event: string, repository: string, pull: PullRequest) =
   headSha: pull.headRefOid,
 });
 
+const issueData = (event: string, repository: string, issue: Issue) => ({
+  event,
+  repository,
+  number: issue.number,
+  title: issue.title,
+  url: issue.url,
+  author: issue.author?.login ?? null,
+});
+
 const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** What the account did to a pull request, or nothing when `by` is somebody else. */
@@ -319,6 +336,19 @@ const actOn = (
         },
       }
     : {};
+
+/** What the account did to an issue, or nothing when `by` is somebody else. */
+const actOnIssue = (
+  issue: Issue,
+  by: string | undefined,
+  login: string,
+  at: number,
+): { readonly trace?: Trace } =>
+  by !== undefined && sameName(by, login) ? { trace: { act: true, at, url: issue.url } } : {};
+
+/** Each time the label was put on what `labels` belongs to. */
+const labelings = (labels: typeof Labels.Type, wanted: string) =>
+  (listed(labels) ?? []).filter(({ label }) => sameName(label.name, wanted));
 
 const FAILED = new Set(["FAILURE", "ERROR"]);
 
@@ -376,36 +406,42 @@ const answerOf = (
           eventKey: `issue:${repository}#${issue.number}`,
           at: Date.parse(issue.createdAt),
           cause: `#${issue.number} opened`,
-          data: {
-            event: "issue_opened",
-            repository,
-            number: issue.number,
-            title: issue.title,
-            url: issue.url,
-            author: issue.author?.login ?? null,
-          },
-          ...(issue.author && sameName(issue.author.login, login)
-            ? { trace: { act: true, at: Date.parse(issue.createdAt), url: issue.url } }
-            : {}),
+          data: issueData("issue_opened", repository, issue),
+          ...actOnIssue(issue, issue.author?.login, login, Date.parse(issue.createdAt)),
         })),
+      );
+    case "issueLabeled":
+      return eventsOf(
+        listed(found.labeledIssues)?.flatMap((issue) =>
+          labelings(issue.timelineItems, watched.label).map(({ id, createdAt, actor, label }) => ({
+            id,
+            eventKey: id,
+            at: Date.parse(createdAt),
+            cause: `#${issue.number} labeled ${label.name}`,
+            data: {
+              ...issueData("issue_labeled", repository, issue),
+              label: label.name,
+              by: actor?.login ?? null,
+            },
+            ...actOnIssue(issue, actor?.login, login, Date.parse(createdAt)),
+          })),
+        ),
       );
     case "pullRequestLabeled":
       return eventsOf(
         listed(found.labeled)?.flatMap((pull) =>
-          (listed(pull.timelineItems) ?? [])
-            .filter(({ label }) => sameName(label.name, watched.label))
-            .map(({ id, createdAt, actor, label }) => ({
-              id,
-              eventKey: id,
-              at: Date.parse(createdAt),
-              cause: `#${pull.number} labeled ${label.name}`,
-              data: {
-                ...pullRequestData("labeled", repository, pull),
-                label: label.name,
-                by: actor?.login ?? null,
-              },
-              ...actOn(repository, pull, actor?.login, login, Date.parse(createdAt)),
-            })),
+          labelings(pull.timelineItems, watched.label).map(({ id, createdAt, actor, label }) => ({
+            id,
+            eventKey: id,
+            at: Date.parse(createdAt),
+            cause: `#${pull.number} labeled ${label.name}`,
+            data: {
+              ...pullRequestData("labeled", repository, pull),
+              label: label.name,
+              by: actor?.login ?? null,
+            },
+            ...actOn(repository, pull, actor?.login, login, Date.parse(createdAt)),
+          })),
         ),
       );
     case "reviewRequested": {

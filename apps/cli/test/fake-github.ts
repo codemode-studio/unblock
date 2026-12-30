@@ -100,10 +100,10 @@ export interface FakePull {
   reviewRequests?: Array<string>;
   labels?: Array<string>;
   /** Labels and review requests on its timeline, oldest first. */
-  events?: Array<FakePullEvent>;
+  events?: Array<FakeEvent>;
 }
 
-export type FakePullEvent = {
+export type FakeEvent = {
   readonly id: string;
   readonly by: string;
   readonly createdAt: string;
@@ -153,6 +153,8 @@ export interface FakeIssue {
   closedAt: string | null;
   /** Timeline nodes as GitHub's GraphQL returns them. */
   timeline?: Array<Record<string, unknown>>;
+  /** Labels put on it, oldest first. */
+  events?: Array<FakeEvent>;
 }
 
 export interface FakeRepository {
@@ -570,6 +572,32 @@ const tipNode = (tip: FakeTip | undefined) =>
         statusCheckRollup: tip.checks === undefined ? null : { state: tip.checks },
       };
 
+const timelineOf = (
+  all: ReadonlyArray<FakeEvent> = [],
+  { itemTypes, last }: Record<string, unknown>,
+) => {
+  const wanted = Array.isArray(itemTypes) ? itemTypes : [];
+  const events = all.filter(({ type }) => wanted.includes(type));
+  return {
+    ...connection(
+      events.slice(typeof last === "number" ? -last : 0).map((event) => ({
+        id: event.id,
+        createdAt: event.createdAt,
+        actor: user(event.by),
+        ...(event.type === "LABELED_EVENT"
+          ? { label: { name: event.label } }
+          : {
+              requestedReviewer:
+                "slug" in event.reviewer
+                  ? { __typename: "Team", slug: event.reviewer.slug }
+                  : user(event.reviewer.login),
+            }),
+      })),
+    ),
+    filteredCount: events.length,
+  };
+};
+
 export const makeFakeGitHub = async () => {
   const repositories = new Map<string, FakeRepository>();
   const moved = new Map<string, FakeRepository>();
@@ -668,28 +696,7 @@ export const makeFakeGitHub = async () => {
     baseRef: { compare: { behindBy: 0 } },
     author: user(pull.author),
     autoMergeRequest: null,
-    timelineItems: ({ itemTypes, last }: Node) => {
-      const wanted = Array.isArray(itemTypes) ? itemTypes : [];
-      const events = (pull.events ?? []).filter(({ type }) => wanted.includes(type));
-      return {
-        ...connection(
-          events.slice(typeof last === "number" ? -last : 0).map((event) => ({
-            id: event.id,
-            createdAt: event.createdAt,
-            actor: user(event.by),
-            ...(event.type === "LABELED_EVENT"
-              ? { label: { name: event.label } }
-              : {
-                  requestedReviewer:
-                    "slug" in event.reviewer
-                      ? { __typename: "Team", slug: event.reviewer.slug }
-                      : user(event.reviewer.login),
-                }),
-          })),
-        ),
-        filteredCount: events.length,
-      };
-    },
+    timelineItems: (args: Node) => timelineOf(pull.events, args),
     viewerCanUpdate: true,
     viewerDidAuthor: pull.author === viewer,
     viewerCanUpdateBranch: false,
@@ -821,7 +828,8 @@ export const makeFakeGitHub = async () => {
         args,
       ),
     closedByPullRequestsReferences: connection([]),
-    timelineItems: connection(issue.timeline ?? []),
+    timelineItems: (args: Node) =>
+      issue.timeline === undefined ? timelineOf(issue.events, args) : connection(issue.timeline),
   });
 
   /**
@@ -1726,13 +1734,13 @@ export const makeFakeGitHub = async () => {
       repository.pulls.push(made);
       return made;
     },
-    /** Labels `pull` now. */
-    label: (pull: FakePull, label: string, by = pull.author) => {
+    /** Labels `target` now. */
+    label: (target: FakePull | FakeIssue, label: string, by = target.author) => {
       const createdAt = new Date().toISOString();
-      pull.labels = [...(pull.labels ?? []), label];
-      pull.updatedAt = createdAt;
-      pull.events = [
-        ...(pull.events ?? []),
+      target.labels = [...(target.labels ?? []), label];
+      target.updatedAt = createdAt;
+      target.events = [
+        ...(target.events ?? []),
         { id: `LE_${nextNumber++}`, type: "LABELED_EVENT", by, createdAt, label },
       ];
     },

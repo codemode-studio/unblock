@@ -81,6 +81,11 @@ describe("GitHub triggers", () => {
         createdAt: hourAgo(),
       });
       github.label(before, "docs");
+      const reported = github.issue(repository, {
+        title: "Reported before",
+        author: LOGIN,
+        createdAt: hourAgo(),
+      });
       let kernel = await startKernel("github-triggers");
       const { watch, reread } = watching(name, await project(kernel, "monodrive"));
 
@@ -90,7 +95,8 @@ describe("GitHub triggers", () => {
       const issues = await watch(kernel, "github.issueOpened");
       const pushed = await watch(kernel, "github.pushed", { branch: "main" });
       const released = await watch(kernel, "github.releasePublished");
-      const all = [opened, labeled, review, issues, pushed, released];
+      const issueLabeled = await watch(kernel, "github.issueLabeled", { label: "e2e" });
+      const all = [opened, labeled, review, issues, pushed, released, issueLabeled];
 
       const first = github.pull(repository, { title: "One", head: "one", author: "donnes-work" });
       const second = github.pull(repository, { title: "Two", head: "two", author: LOGIN });
@@ -99,6 +105,8 @@ describe("GitHub triggers", () => {
       github.requestReview(first, LOGIN);
       github.requestReview(second, "donnes-work");
       const issue = github.issue(repository, { title: "It crashes", author: "donnes-work" });
+      github.label(reported, "docs");
+      github.label(reported, "E2E");
       repository.tips.set("main", { oid: "b".repeat(40), committedDate: new Date().toISOString() });
       const now = new Date().toISOString();
       repository.releases.push(
@@ -114,6 +122,7 @@ describe("GitHub triggers", () => {
         [`#${issue.number} opened`],
         ["bbbbbbb pushed to main"],
         ["v1.0.0 published"],
+        [`#${reported.number} labeled E2E`],
       ];
       expect(await Promise.all(all.map((id) => causes(kernel, id)))).toEqual(once);
       expect(

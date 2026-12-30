@@ -149,6 +149,18 @@ const KINDS: ReadonlyArray<Kind> = [
     () => ({ on: "issueOpened" }),
   ),
   kind(
+    "issueLabeled",
+    {
+      icon: "github",
+      title: "Issue labeled",
+      named: "Issue labeled {label}",
+      when: "When an issue is labeled {label}",
+      description: "When an issue in the repository gets the label.",
+    },
+    [chosen("label", "Label")],
+    ({ label }) => ({ on: "issueLabeled", label: String(label) }),
+  ),
+  kind(
     "pushed",
     {
       icon: "branch",
