@@ -1,6 +1,14 @@
 --- a/src/orchestration/ThreadSearch.ts
 +++ b/src/orchestration/ThreadSearch.ts
-@@ -42,6 +42,7 @@ import {
+@@ -8,6 +8,7 @@ import { IsoDateTime, MessageId, ProjectId, ThreadId } from "@unblock/orchestrat
+ import { ThreadIssueLink } from "@unblock/orchestration-contracts/issue";
+ import {
+   OrchestrationV2AppThreadJson,
++  OrchestrationV2LinkOrigin,
+   OrchestrationV2ThreadOpens,
+   type OrchestrationV2SearchThreadsInput,
+   type OrchestrationV2SearchThreadsResult,
+@@ -42,6 +43,7 @@ import {
    rankSearchItems,
    messageMatcher,
    scoreThreadSearch,
@@ -8,7 +16,15 @@
    type ThreadSearchSubject,
  } from "@unblock/orchestration-shared/paletteSearch";
  import { scriptNumber } from "@unblock/orchestration-shared/scriptNumber";
-@@ -684,6 +685,9 @@ export interface ThreadSearchHit {
+@@ -54,6 +56,7 @@ import {
+   plainSearchText,
+   searchableThreadCondition,
+ } from "./messageSearchIndex.ts";
++import { readsSignedOut } from "../host/pull-request-host.ts";
+ import { loadOlderSettledThreadsPage } from "./ShellStream.ts";
+ import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
+ 
+@@ -684,6 +687,9 @@ export interface ThreadSearchHit {
    readonly source: "title" | OrchestrationThreadSearchSource;
    readonly snippet?: string;
    readonly messageCreatedAt?: string | null;
@@ -18,7 +34,87 @@
  }
  
  export class ThreadSearch extends Context.Service<
-@@ -1226,12 +1230,16 @@ export const make = Effect.gen(function* () {
+@@ -699,7 +705,14 @@ export class ThreadSearch extends Context.Service<
+      * palette ranks them, then message matches for the remaining threads.
+      */
+     readonly searchThreads: (
+-      input: OrchestrationSearchThreadsInput & { readonly projectId?: ProjectId | undefined },
++      input: OrchestrationSearchThreadsInput & {
++        readonly projectId?: ProjectId | undefined;
++        /**
++         * For a caller from a link below full access: a thread that reads code hosts as no
++         * account is not found by its pull requests or issues.
++         */
++        readonly overLimitedLink?: boolean;
++      },
+     ) => Effect.Effect<{ readonly matches: ReadonlyArray<ThreadSearchHit> }, ThreadSearchError>;
+     /**
+      * The settled threads before `before` that clients omitting older settled threads should
+@@ -773,6 +786,7 @@ const decodeTitleCandidateFields = Schema.decodeUnknownEffect(
+       appThreadFields.createdBy,
+       Schema.NullOr(Schema.DateTimeUtcFromString),
+       Schema.NullOr(Schema.Literals(["settled", "active"])),
++      Schema.NullOr(OrchestrationV2LinkOrigin),
+     ]),
+   ),
+ );
+@@ -799,6 +813,7 @@ interface OlderSettledSubject extends CachedSubject {
+ interface TitleCandidateSubject extends CachedSubject {
+   readonly projectId: ProjectId;
+   readonly title: string;
++  readonly readsSignedOut: boolean;
+ }
+ 
+ const subjectWithLatest = (
+@@ -925,7 +940,7 @@ export const make = Effect.gen(function* () {
+           threads.payload_json,
+           '$.id', '$.projectId', '$.title', '$.branch', '$.pullRequests', '$.linkedPullRequest',
+           '$.branchPullRequest', '$.issues', '$.opens', '$.createdAt', '$.createdBy', '$.pinnedAt',
+-          '$.settledOverride'
++          '$.settledOverride', '$.linkOrigin'
+         ) END AS fields,
+         projects.title AS "projectTitle"
+       FROM orchestration_v2_projection_threads AS threads
+@@ -1167,6 +1182,7 @@ export const make = Effect.gen(function* () {
+           createdBy,
+           pinnedAt,
+           settledOverride,
++          linkOrigin,
+         ]): TitleCandidateSubject => {
+           const opens = decodeOpens(rawOpens);
+           const createdAtIso = DateTime.formatIso(createdAt);
+@@ -1177,6 +1193,7 @@ export const make = Effect.gen(function* () {
+             title,
+             createdAt: createdAtIso,
+             createdBy,
++            readsSignedOut: readsSignedOut({ linkOrigin: linkOrigin ?? undefined }),
+             base: {
+               id,
+               title,
+@@ -1209,13 +1226,21 @@ export const make = Effect.gen(function* () {
+     // Agents call this rarely, and a project has hundreds of threads, not
+     // millions, so ranking every active thread in memory stays cheap.
+     const rows = yield* read(titleCandidates({ projectId: input.projectId ?? null }));
+-    const { subjects: candidates, kept } = yield* reuseSubjects(
++    const { subjects, kept } = yield* reuseSubjects(
+       rows,
+       titleCandidateSubjects,
+       () => true,
+       titleCandidateSubject,
+     );
+     titleCandidateSubjects = kept;
++    const candidates =
++      input.overLimitedLink === true
++        ? subjects.map((subject) =>
++            subject.readsSignedOut
++              ? { ...subject, base: { ...subject.base, pullRequests: [], issues: [] } }
++              : subject,
++          )
++        : subjects;
+     const titleById = new Map(
+       candidates.map((subject) => [subject.base.id, subject.title] as const),
+     );
+@@ -1226,12 +1251,16 @@ export const make = Effect.gen(function* () {
        // An agent's search has no use for the user's palette picks.
        picks: false,
      });
@@ -41,7 +137,7 @@
      // The message slots are for threads the titles miss: a weaker title match
      // found again by its messages would push out a better one.
      const shown = new Set(titleRanked.map(({ item }) => item.base.id));
-@@ -1244,7 +1252,7 @@ export const make = Effect.gen(function* () {
+@@ -1244,7 +1273,7 @@ export const make = Effect.gen(function* () {
      });
      const messageHits = matches
        .filter((match) => titleById.has(match.threadId))

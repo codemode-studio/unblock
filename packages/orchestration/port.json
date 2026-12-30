@@ -660,7 +660,7 @@
       "upstream": "apps/server/src/orchestration-v2/ThreadSearch.ts",
       "local": "src/orchestration/ThreadSearch.ts",
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
-      "patch": "A title hit says which field it matched in when its title shows none, and a message hit keeps its message id so a client can find it inside the thread."
+      "patch": "A title hit says which field it matched in when its title shows none, and a message hit keeps its message id so a client can find it inside the thread. A search over a link below full access finds no thread by the pull requests or issues of one that reads code hosts as no account."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ThreadSettlementService.ts",

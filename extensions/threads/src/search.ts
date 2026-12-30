@@ -1,3 +1,4 @@
+import { fenced } from "@unblock/contracts/caller";
 import {
   IsoDateTime,
   MessageId,
@@ -92,34 +93,41 @@ export const register = Effect.fnUntraced(function* ({ failure }: Drive) {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const placed = yield* Effect.context<Effect.Services<ReturnType<typeof findPositions>>>();
 
-  yield* Command.handle(Search, ({ query, projectId, limit }) =>
-    search.searchThreads({ query, projectId, limit: limit ?? DEFAULT_LIMIT }).pipe(
-      Effect.mapError(failure),
-      Effect.map(({ matches }) => ({
-        matches: matches.map((match) =>
-          match.source === "title"
-            ? {
-                threadId: match.threadId,
-                projectId: match.projectId,
-                title: match.title,
-                matchedIn: match.hint?.field ?? "title",
-                excerpt: match.hint?.text ?? match.title,
-              }
-            : {
-                threadId: match.threadId,
-                projectId: match.projectId,
-                title: match.title,
-                matchedIn: "message" as const,
-                excerpt: match.snippet ?? "",
-                author: match.source,
-                ...(match.messageId === undefined ? {} : { messageId: match.messageId }),
-                ...(match.messageCreatedAt === undefined
-                  ? {}
-                  : { messageCreatedAt: match.messageCreatedAt }),
-              },
-        ),
-      })),
-    ),
+  yield* Command.handle(Search, ({ query, projectId, limit }, caller) =>
+    search
+      .searchThreads({
+        query,
+        projectId,
+        limit: limit ?? DEFAULT_LIMIT,
+        overLimitedLink: fenced(caller),
+      })
+      .pipe(
+        Effect.mapError(failure),
+        Effect.map(({ matches }) => ({
+          matches: matches.map((match) =>
+            match.source === "title"
+              ? {
+                  threadId: match.threadId,
+                  projectId: match.projectId,
+                  title: match.title,
+                  matchedIn: match.hint?.field ?? "title",
+                  excerpt: match.hint?.text ?? match.title,
+                }
+              : {
+                  threadId: match.threadId,
+                  projectId: match.projectId,
+                  title: match.title,
+                  matchedIn: "message" as const,
+                  excerpt: match.snippet ?? "",
+                  author: match.source,
+                  ...(match.messageId === undefined ? {} : { messageId: match.messageId }),
+                  ...(match.messageCreatedAt === undefined
+                    ? {}
+                    : { messageCreatedAt: match.messageCreatedAt }),
+                },
+          ),
+        })),
+      ),
   );
 
   yield* Command.handle(Find, ({ threadId, query, index }) =>

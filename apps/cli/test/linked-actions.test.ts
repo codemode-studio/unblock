@@ -1,6 +1,8 @@
 import * as NodePath from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 import * as KernelClient from "@unblock/client";
+import type { Caller, LinkOrigin } from "@unblock/contracts/caller";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { expect, it } from "vite-plus/test";
@@ -11,6 +13,7 @@ import { connect } from "./http-mcp.ts";
 import {
   gitIn,
   invoke,
+  invokeAs,
   repository,
   scripted,
   type ScriptedKernel,
@@ -176,6 +179,113 @@ const finish = (threadId: string) =>
     yield* invoke("scripted.complete", { turn });
   });
 
+const LOCAL = { level: "full-access" } as const satisfies Caller;
+
+const streamed = (
+  caller: Caller,
+  id: string,
+  { through = 0, ...input }: { through?: number; after?: number; input: object },
+) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    return yield* client["stream.subscribe"]({ id, caller, ...input }).pipe(
+      Stream.takeUntil(({ sequence }) => sequence >= through),
+      Stream.runCollect,
+    );
+  });
+
+/** The outputs a limited link may read that name `of`'s pull requests or issue to `caller`. */
+const outputsNaming = (
+  caller: Caller,
+  of: {
+    readonly threadId: string;
+    readonly slug: string;
+    readonly pull: number;
+    readonly issue: number;
+    readonly titles: ReadonlyArray<string>;
+    /** Where a client that saw the thread before it had any of them resumes. */
+    readonly after: number;
+  },
+) =>
+  Effect.gen(function* () {
+    const { threadId, slug } = of;
+    const input = { threadId };
+    const ask = (id: string, asked: object) => invokeAs<unknown>(caller, id, asked);
+    const now = yield* streamed(LOCAL, "threads.thread", { input });
+    const cursor = Buffer.from(
+      JSON.stringify({ settledAt: "2100-01-01T00:00:00.000Z", threadId }),
+    ).toString("base64url");
+    const read = {
+      "threads.pullRequests": yield* ask("threads.pullRequests", input),
+      "threads.read": yield* ask("threads.read", input),
+      "threads.get": yield* ask("threads.get", input),
+      "threads.list": yield* ask("threads.list", { settled: true }),
+      "threads.list by pull request": yield* ask("threads.list", {
+        pullRequest: { host: "github.com", repository: slug, number: of.pull },
+      }),
+      "threads.list by issue": yield* ask("threads.list", {
+        issue: {
+          tracker: "github",
+          host: "github.com",
+          scope: slug,
+          key: String(of.issue),
+        },
+      }),
+      "threads.olderSettled": yield* ask("threads.olderSettled", { cursor }),
+      "threads.search by pull request": yield* ask("threads.search", { query: `#${of.pull}` }),
+      "threads.search by issue": yield* ask("threads.search", { query: `#${of.issue}` }),
+      "threads.shell": yield* streamed(caller, "threads.shell", { input: {} }),
+      "threads.sidebar": yield* streamed(caller, "threads.sidebar", { input: {} }),
+      "threads.thread": yield* streamed(caller, "threads.thread", { input }),
+      "threads.thread resumed": yield* streamed(caller, "threads.thread", {
+        input,
+        after: of.after,
+        through: now[0]!.sequence,
+      }),
+    };
+    const names = [`${slug}/pull/`, `${slug}/issues/`, ...of.titles];
+    return Object.entries(read).flatMap(([output, value]) => {
+      const text = JSON.stringify(value);
+      return names.some((name) => text.includes(name)) ? [output] : [];
+    });
+  });
+
+const EVERY_OUTPUT = [
+  "threads.pullRequests",
+  "threads.read",
+  "threads.get",
+  "threads.list",
+  "threads.list by pull request",
+  "threads.list by issue",
+  "threads.olderSettled",
+  "threads.search by pull request",
+  "threads.search by issue",
+  "threads.shell",
+  "threads.sidebar",
+  "threads.thread",
+  "threads.thread resumed",
+];
+
+/** Makes an adopted thread look as one that was read for before that waited for adoption. */
+const forgetAdoption = (home: string, threadId: string) => {
+  const database = new DatabaseSync(
+    NodePath.join(home, "spaces/default/data/threads/userdata/statev2.sqlite"),
+  );
+  try {
+    const run = (statement: string) => database.prepare(statement).run(threadId).changes;
+    const unadopted = "SET payload_json = json_remove(payload_json, '$.linkOrigin.adopted')";
+    expect([
+      run(`UPDATE orchestration_v2_projection_threads ${unadopted} WHERE thread_id = ?`),
+      run(
+        "DELETE FROM orchestration_command_receipts WHERE command_id = 'command:handoff:' || ? || ':adopt'",
+      ),
+    ]).toEqual([1, 1]);
+    run(`UPDATE orchestration_events ${unadopted} WHERE stream_id = ?`);
+  } finally {
+    database.close();
+  }
+};
+
 it(
   "reads no pull request for a limited link's thread until a person adopts it, and reads a full-access link's",
   SLOW,
@@ -256,23 +366,69 @@ it(
         github.requests.filter((request) => JSON.stringify(request).includes("fsearch")),
       ).toEqual([]);
 
-      const linkByHand = async (threadId: string, hosted: typeof moved.hosted) => {
-        const number = pullOf(hosted, "by-hand", "By hand");
+      const linkByHand = async (threadId: string, hosted: typeof moved.hosted, title: string) => {
+        const number = pullOf(hosted, "by-hand", title);
         await studio.run(
           invoke("threads.linkPullRequest", { threadId, pullRequest: String(number) }),
         );
         return number;
       };
-      const byHand = await linkByHand(fencedId, moved.hosted);
-      await linkByHand(trustedId, trusted.hosted);
+      const [seen] = await studio.run(
+        streamed(LOCAL, "threads.thread", { input: { threadId: fencedId } }),
+      );
+      const byHand = await linkByHand(fencedId, moved.hosted, "By hand");
+      await linkByHand(trustedId, trusted.hosted, "Trusted");
       await studio.run(pullRequestsWhen(trustedId, titled(2)));
-      expect(await linkedOver(limited, fencedId)).toEqual([{ number: byHand, title: null }]);
+      expect(await linkedOver(limited, fencedId)).toEqual([]);
 
       await studio.run(invoke("threads.adopt", { threadId: fencedId }));
       expect(await studio.run(pullRequestsWhen(fencedId, titled(2)))).toEqual([
         { number: byHand, title: "By hand" },
         { number: sync, title: "Sync" },
       ]);
+
+      const issue = github.issue(moved.hosted, { title: "Slow cold scan", author: login }).number;
+      await studio.run(invoke("threads.linkIssue", { threadId: fencedId, issue: String(issue) }));
+      forgetAdoption(studio.home, fencedId);
+      await studio.run(invoke("threads.settle", { threadId: fencedId }));
+      const originOf = async (threadId: string) => {
+        const { projection } = await studio.run(
+          invoke<{
+            projection: {
+              thread: { linkOrigin: { sessionId: LinkOrigin["link"]; label: string } };
+            };
+          }>("threads.get", { threadId }),
+        );
+        const { sessionId, label } = projection.thread.linkOrigin;
+        return { link: sessionId, label };
+      };
+      const overLimited = {
+        level: "auto-accept-edits",
+        origin: await originOf(fencedId),
+      } as const satisfies Caller;
+      const overFull = {
+        level: "full-access",
+        origin: await originOf(trustedId),
+      } as const satisfies Caller;
+      const naming = (caller: Caller) =>
+        studio.run(
+          outputsNaming(caller, {
+            threadId: fencedId,
+            slug: `${login}/fsearch`,
+            pull: byHand,
+            issue,
+            titles: ["By hand", "Slow cold scan"],
+            after: seen!.sequence,
+          }),
+        );
+      expect(await naming(overLimited)).toEqual([]);
+      expect(await linkedOver(limited, fencedId)).toEqual([]);
+      expect(await naming(LOCAL)).toEqual(EVERY_OUTPUT);
+      expect(await naming(overFull)).toEqual(EVERY_OUTPUT);
+      expect(await linkedOver(full, fencedId)).toContainEqual({ number: byHand, title: "By hand" });
+
+      await studio.run(invoke("threads.adopt", { threadId: fencedId }));
+      expect(await naming(overLimited)).toEqual(EVERY_OUTPUT);
     } finally {
       await github.close();
     }

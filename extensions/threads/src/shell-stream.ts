@@ -1,3 +1,4 @@
+import { type Caller, fenced } from "@unblock/contracts/caller";
 import {
   clampedPositiveInt,
   type EnvironmentId,
@@ -39,6 +40,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as Struct from "effect/Struct";
 
+import * as Fence from "./fence.ts";
 import * as Sidebar from "./sidebar.ts";
 
 export const Input = OrchestrationV2SubscribeShellInput.mapFields(
@@ -58,6 +60,25 @@ const sequenced = (
   if (item.kind === "snapshot") return [{ sequence: item.snapshot.snapshotSequence, item }];
   return "sequence" in item ? [{ sequence: item.sequence, item }] : [];
 };
+
+const readBy =
+  (caller: Caller) =>
+  (item: OrchestrationV2ShellStreamItem): OrchestrationV2ShellStreamItem => {
+    if (!fenced(caller)) return item;
+    if (item.kind === "thread.updated") {
+      return { ...item, thread: Fence.asReadBy(caller, item.thread) };
+    }
+    if (item.kind !== "snapshot") return item;
+    const { threads, archivedThreads } = item.snapshot;
+    return {
+      ...item,
+      snapshot: {
+        ...item.snapshot,
+        threads: threads.map((thread) => Fence.asReadBy(caller, thread)),
+        archivedThreads: archivedThreads.map((thread) => Fence.asReadBy(caller, thread)),
+      },
+    };
+  };
 
 /** Upstream can archive a project. Unblock can't, so one archived before is like any other. */
 const withoutArchive = ({ archivedAt: _, ...project }: OrchestrationProjectShell) => project;
@@ -83,21 +104,26 @@ const boundedSnapshot = Effect.fnUntraced(function* (window: Sidebar.Input = {})
 });
 
 /**
- * The shell's items after `after`, or a snapshot and what follows it. Given `caughtUp`, that comes
- * between what was already there when the subscription began and what happens after.
+ * The shell's items after `after`, or a snapshot and what follows it, as `caller` may read them.
+ * Given `caughtUp`, that comes between what was already there when the subscription began and what
+ * happens after.
  */
 const shellItems = <CaughtUp = never>(
+  caller: Caller,
   after: number | undefined,
   window?: Sidebar.Input,
   caughtUp?: CaughtUp,
 ) => {
-  const thenLive = <A, E, R, A2, E2, R2>(
-    already: Stream.Stream<A, E, R>,
-    live: Stream.Stream<A2, E2, R2>,
-  ) =>
-    caughtUp === undefined
-      ? Stream.concat(already, live)
-      : Stream.concat(already, Stream.concat(Stream.succeed(caughtUp), live));
+  const thenLive = <E, R, E2, R2>(
+    already: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>,
+    live: Stream.Stream<OrchestrationV2ShellStreamItem, E2, R2>,
+  ) => {
+    const readable = Stream.map(live, readBy(caller));
+    return Stream.concat(
+      Stream.map(already, readBy(caller)),
+      caughtUp === undefined ? readable : Stream.concat(Stream.succeed(caughtUp), readable),
+    );
+  };
   return Stream.unwrap(
     Effect.gen(function* () {
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -248,8 +274,8 @@ const shellItems = <CaughtUp = never>(
   );
 };
 
-export const subscribe = (input: Input, after: number | undefined) =>
-  shellItems(after).pipe(
+export const subscribe = (input: Input, after: number | undefined, caller: Caller) =>
+  shellItems(caller, after).pipe(
     (stream) =>
       applyShellStreamWireOptions(
         input.acceptShellDeltas === true ? stream : skipUnchangedThreadShells(stream),
@@ -278,14 +304,15 @@ export const sidebar = (
   journal: Sidebar.Journal,
   input: Sidebar.Input,
   after: number | undefined,
+  caller: Caller,
 ) =>
   Stream.unwrap(
     Effect.map(Effect.context<ThreadManagementService.ThreadManagementService>(), (services) =>
       Sidebar.fromShell(
-        (appliedThrough) => shellItems(appliedThrough, input, Sidebar.CAUGHT_UP),
+        (appliedThrough) => shellItems(caller, appliedThrough, input, Sidebar.CAUGHT_UP),
         {
           environmentId,
-          window: JSON.stringify(input),
+          window: JSON.stringify({ ...input, fenced: fenced(caller) }),
           activityFor: input.activityFor,
           countOlderSettled: (before) =>
             countOlderSettled(before).pipe(
@@ -343,7 +370,7 @@ export const OlderSettled = Command.make("threads.olderSettled", {
 
 export const register = Command.handle(
   OlderSettled,
-  ({ projectId, cursor, limit = OLDER_SETTLED_DEFAULT_LIMIT }) =>
+  ({ projectId, cursor, limit = OLDER_SETTLED_DEFAULT_LIMIT }, caller) =>
     Effect.gen(function* () {
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
       const start =
@@ -385,7 +412,7 @@ export const register = Command.handle(
       const page = found.slice(0, limit);
       const last = page.at(-1);
       return {
-        threads: page,
+        threads: page.map((shell) => Fence.asReadBy(caller, shell)),
         nextCursor:
           found.length > limit && last !== undefined ? encodeOlderSettledCursor(last) : null,
       };

@@ -1,3 +1,4 @@
+import type { Caller } from "@unblock/contracts/caller";
 import {
   type EnvironmentId,
   isListedThreadLineage,
@@ -272,7 +273,11 @@ const applyPatch = (
   ...patch,
 });
 
-export const subscribe = (environmentId: EnvironmentId, settings: Setting.Settings["Service"]) => {
+export const subscribe = (
+  environmentId: EnvironmentId,
+  settings: Setting.Settings["Service"],
+  caller: Caller,
+) => {
   const readPrefs = Effect.all({
     enabled: Setting.get(NotifyEnabled),
     approvals: Setting.get(NotifyApprovals),
@@ -394,7 +399,7 @@ export const subscribe = (environmentId: EnvironmentId, settings: Setting.Settin
           return out;
         });
 
-      return ShellStream.subscribe({}, undefined).pipe(
+      return ShellStream.subscribe({}, undefined, caller).pipe(
         Stream.mapEffect(({ item }) => {
           switch (item.kind) {
             case "snapshot": {

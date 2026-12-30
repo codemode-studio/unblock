@@ -1,3 +1,4 @@
+import { type Caller, fenced } from "@unblock/contracts/caller";
 import {
   OrchestrationV2SubscribeThreadInput,
   type OrchestrationV2ThreadStreamItem,
@@ -37,6 +38,7 @@ import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import * as Stream from "effect/Stream";
 
+import * as Fence from "./fence.ts";
 import * as ThreadRead from "./thread-read.ts";
 
 export const Input = OrchestrationV2SubscribeThreadInput.mapFields(
@@ -59,7 +61,7 @@ const sequenced = (
     : Result.failVoid;
 };
 
-export const subscribe = (input: Input, after: number | undefined) =>
+export const subscribe = (input: Input, after: number | undefined, caller: Caller) =>
   Stream.unwrap(
     Effect.gen(function* () {
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -72,11 +74,30 @@ export const subscribe = (input: Input, after: number | undefined) =>
       const compactItemBodies = input.acceptCompactItemBodies === true;
       const pruneOffWindowMessages =
         input.acceptBoundedSnapshot === true && input.acceptPrunedOffWindowMessages === true;
+      // Read before the stream starts, so a link's own event can be told from an adopted thread's.
+      const readable = fenced(caller)
+        ? Fence.eventsReadBy(
+            caller,
+            (yield* threadManagement
+              .getThreadShell(input.threadId)
+              .pipe(Effect.mapError(failed(`Failed to load thread ${input.threadId}`)))) ?? {},
+          )
+        : undefined;
       const liveTexts = liveText ? yield* assistantText.subscribe(input.threadId) : undefined;
       const withLiveDedupe = <E, R>(
         stream: Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>,
       ) => {
-        const forClients = Stream.map(stream, ThreadRead.streamItemForClients);
+        const forCaller =
+          readable === undefined
+            ? stream
+            : Stream.filterMap(stream, (item) => {
+                if (item.kind !== "event" || !("payload" in item.event)) {
+                  return Result.succeed(item);
+                }
+                const event = readable(item.event);
+                return event === undefined ? Result.failVoid : Result.succeed({ ...item, event });
+              });
+        const forClients = Stream.map(forCaller, ThreadRead.streamItemForClients);
         const withDeltas = !textDeltas
           ? forClients
           : liveTexts === undefined
@@ -137,7 +158,7 @@ export const subscribe = (input: Input, after: number | undefined) =>
 
       const snapshotThenLive = Effect.gen(function* () {
         const useBoundedSnapshot = input.acceptBoundedSnapshot === true;
-        const snapshot = yield* (
+        const loaded = yield* (
           useBoundedSnapshot
             ? threadManagement.getThreadSnapshotWindow(input.threadId, {
                 rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
@@ -152,6 +173,10 @@ export const subscribe = (input: Input, after: number | undefined) =>
               })
             : threadManagement.getThreadSnapshot(input.threadId)
         ).pipe(Effect.mapError(failed(`Failed to load thread ${input.threadId}`)));
+        const snapshot = {
+          ...loaded,
+          projection: Fence.projectionReadBy(caller, loaded.projection),
+        };
         const { snapshotSequence } = snapshot;
         const snapshotItem: OrchestrationV2ThreadStreamItem = useBoundedSnapshot
           ? buildBoundedThreadStreamSnapshot({

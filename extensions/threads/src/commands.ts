@@ -1583,19 +1583,22 @@ export const register = Effect.fnUntraced(function* (
 
   yield* Command.handle(
     List,
-    ({
-      settled,
-      cursor,
-      limit = ThreadRead.DEFAULT_LIST_LIMIT,
-      owner,
-      waitingForPerson,
-      forksOf,
-      sideChatsOf,
-      issue,
-      pullRequest,
-      group,
-      tag,
-    }) =>
+    (
+      {
+        settled,
+        cursor,
+        limit = ThreadRead.DEFAULT_LIST_LIMIT,
+        owner,
+        waitingForPerson,
+        forksOf,
+        sideChatsOf,
+        issue,
+        pullRequest,
+        group,
+        tag,
+      },
+      caller,
+    ) =>
       Effect.gen(function* () {
         const after = cursor === undefined ? undefined : ThreadRead.decodeListCursor(cursor);
         if (after === null) return yield* refuse("That cursor is not one threads.list gave.");
@@ -1619,10 +1622,11 @@ export const register = Effect.fnUntraced(function* (
           ...(pullRequest === undefined ? {} : { pullRequest }),
           ...(group === undefined ? {} : { group }),
           ...(tag === undefined ? {} : { tag }),
+          overLimitedLink: fenced(caller),
         }).pipe(Effect.mapError(failure));
         const last = page.threads.at(-1);
         return {
-          threads: page.threads.map(ThreadRead.listItem),
+          threads: page.threads.map((shell) => ThreadRead.listItem(Fence.asReadBy(caller, shell))),
           nextCursor: page.more && last !== undefined ? ThreadRead.encodeListCursor(last) : null,
           total: page.total,
         };
@@ -1664,10 +1668,11 @@ export const register = Effect.fnUntraced(function* (
   yield* Command.handle(Read, (input, caller) =>
     Effect.gen(function* () {
       const threadId = yield* threadOf(caller, input.threadId);
-      const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(failure));
-      if (shell === null || shell.deletedAt !== null) {
+      const stored = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(failure));
+      if (stored === null || stored.deletedAt !== null) {
         return yield* refuse(`There is no thread ${threadId}.`);
       }
+      const shell = Fence.asReadBy(caller, stored);
       const runLimit = input.runLimit ?? ThreadRead.DEFAULT_RUN_LIMIT;
       const target = { projectId: shell.projectId, threadId };
       const [records, runCount, tasks] = yield* Effect.all([
@@ -1899,13 +1904,16 @@ export const register = Effect.fnUntraced(function* (
     }),
   );
 
-  yield* Command.handle(Get, ({ threadId }) =>
+  yield* Command.handle(Get, ({ threadId }, caller) =>
     Effect.gen(function* () {
       yield* threadRecord(threadId);
       const snapshot = yield* threads
         .getThreadSnapshotWindow(threadId, { rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT })
         .pipe(Effect.mapError(failure));
-      const { kind: _kind, ...detail } = buildBoundedThreadStreamSnapshot(snapshot);
+      const { kind: _kind, ...detail } = buildBoundedThreadStreamSnapshot({
+        ...snapshot,
+        projection: Fence.projectionReadBy(caller, snapshot.projection),
+      });
       const agentFolder = yield* workspaces
         .agentFolder(detail.projection.thread)
         .pipe(Effect.mapError(explain));

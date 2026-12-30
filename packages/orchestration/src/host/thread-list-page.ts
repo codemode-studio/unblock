@@ -54,6 +54,11 @@ export const listThreadPage = Effect.fn("listThreadPage")(function* (input: {
   readonly group?: string;
   /** Only threads with this tag, spelled exactly. */
   readonly tag?: string;
+  /**
+   * For a caller from a link below full access: a thread that reads code hosts as no account is not
+   * found by its issues or pull requests.
+   */
+  readonly overLimitedLink?: boolean;
 }) {
   const sql = yield* SqlClient.SqlClient;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -126,6 +131,12 @@ export const listThreadPage = Effect.fn("listThreadPage")(function* (input: {
             AND lower(json_extract(link.value, '$.host')) = ${input.pullRequest.host.trim().toLowerCase()}
             AND lower(json_extract(link.value, '$.repository')) = ${input.pullRequest.repository.trim().toLowerCase()}
         )`;
+  const readable =
+    input.overLimitedLink === true && (input.issue ?? input.pullRequest) !== undefined
+      ? sql` AND (${sql.literal(field("$.linkOrigin"))} IS NULL
+          OR ${sql.literal(field("$.linkOrigin.access"))} IS 'full-access'
+          OR ${sql.literal(field("$.linkOrigin.adopted"))} IS 1)`
+      : sql``;
   const grouped =
     input.group === undefined
       ? sql``
@@ -145,7 +156,7 @@ export const listThreadPage = Effect.fn("listThreadPage")(function* (input: {
       : input.settled
         ? sql` AND (${settledOverride} IS 'settled' OR ${settledAt} IS NOT NULL)`
         : sql` AND ${settledOverride} IS NOT 'settled' AND ${settledAt} IS NULL`
-  }${owned}${waiting}${forks}${sideChats}${linked}${pullRequest}${grouped}${tagged}`;
+  }${owned}${waiting}${forks}${sideChats}${linked}${pullRequest}${readable}${grouped}${tagged}`;
   const rows = yield* sql<{ readonly thread_id: string }>`
     SELECT t.thread_id FROM orchestration_v2_projection_threads t
     WHERE ${listed}${

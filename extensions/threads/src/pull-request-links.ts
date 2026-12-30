@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { type Drive, linkedPerson, newId, notMoved, refuse, threadOf } from "./commands.ts";
+import * as Fence from "./fence.ts";
 import * as PullRequests from "./pull-requests.ts";
 
 export const MAX_PULL_REQUESTS = 20;
@@ -249,7 +250,7 @@ export const register = Effect.fnUntraced(function* ({ threadRecord, mayDrive, d
   yield* Command.handle(List, (input, caller) =>
     Effect.gen(function* () {
       const threadId = yield* threadOf(caller, input.threadId);
-      const thread = yield* threadRecord(threadId);
+      const thread = Fence.asReadBy(caller, yield* threadRecord(threadId));
       if (thread.deletedAt !== null) return yield* refuse(`Thread ${threadId} was not found.`);
       return {
         pullRequests: visibleThreadPullRequests(threadPullRequestsOf(thread)).map((link) => ({

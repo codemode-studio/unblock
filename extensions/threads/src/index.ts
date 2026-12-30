@@ -859,18 +859,18 @@ export default Extension.make({
     yield* SignIns.register(agents, folder);
     yield* Writing.register(agents.list, folder).pipe(Effect.provideContext(services));
     yield* ShellStream.register.pipe(Effect.provideContext(services));
-    yield* Stream.handle(Shell, (input, { after }) => ShellStream.subscribe(input, after)).pipe(
-      Effect.provideContext(services),
-    );
-    const sidebarJournal = yield* Sidebar.makeJournal;
-    yield* Stream.handle(SidebarStream, (input, { after }) =>
-      ShellStream.sidebar(machine, sidebarJournal, input, after),
+    yield* Stream.handle(Shell, (input, { after, caller }) =>
+      ShellStream.subscribe(input, after, caller),
     ).pipe(Effect.provideContext(services));
-    yield* Stream.handle(Thread, (input, { after }) => ThreadStream.subscribe(input, after)).pipe(
-      Effect.provideContext(services),
-    );
-    yield* Stream.handle(Notifications.NotificationsStream, () =>
-      Notifications.subscribe(machine, settings),
+    const sidebarJournal = yield* Sidebar.makeJournal;
+    yield* Stream.handle(SidebarStream, (input, { after, caller }) =>
+      ShellStream.sidebar(machine, sidebarJournal, input, after, caller),
+    ).pipe(Effect.provideContext(services));
+    yield* Stream.handle(Thread, (input, { after, caller }) =>
+      ThreadStream.subscribe(input, after, caller),
+    ).pipe(Effect.provideContext(services));
+    yield* Stream.handle(Notifications.NotificationsStream, (_, { caller }) =>
+      Notifications.subscribe(machine, settings, caller),
     ).pipe(Effect.provideContext(services));
   }),
 });
