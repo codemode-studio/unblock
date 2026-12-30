@@ -24,9 +24,12 @@ const until = async (what, holds) => {
 export async function checkPageComments(tools) {
   const { run, nextTurn, finish, passed, modelSelection, repo } = tools;
   const { wait, gone, tap, type, input, capture } = tools;
-  const server = createServer((_, response) => {
+  let slow = false;
+  const held = [];
+  const server = createServer((request, response) => {
+    if (request.url === "/slow.png") return held.push(response);
     response.setHeader("content-type", "text/html; charset=utf-8");
-    response.end(PAGE);
+    response.end(slow ? PAGE.replace("</main>", '<img src="/slow.png"></main>') : PAGE);
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const url = `http://127.0.0.1:${server.address().port}/pricing`;
@@ -77,6 +80,19 @@ export async function checkPageComments(tools) {
     await wait({ key: field, text: "Say “Try it free”" });
     assert.equal(await value("document.title"), "Pricing");
     passed("Pointing at a button puts a comment in the message and never presses the button");
+
+    const upgrade = await at("#team button");
+    slow = true;
+    await tap("browser-reload");
+    await until("The page never came back", () => held.length);
+    await press(upgrade);
+    await input({ type: "key", name: "Enter" }, { type: "key-up", name: "Enter" });
+    await capture("page-comments-loading");
+    slow = false;
+    for (const response of held.splice(0)) response.end();
+    await until("The page was never pointed at again", shows);
+    assert.equal(await value("document.title"), "Pricing");
+    passed("A press while the page loads again never reaches it");
 
     await press(await at("#free strong"));
     await wait({ key: "page-comment-editor" });

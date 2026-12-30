@@ -19,7 +19,7 @@ use browser_pane::{
 };
 use link::{Link, News, Spec, What};
 use page::{Calls, LEAVES, Name, Page, Place, Surface, Waits};
-use rune::{Ime, KeyEvent, Tx, el, time::Instant};
+use rune::{Drag, El, Ime, Key, KeyEvent, Phase, PointerButton, Tx, el, time::Instant};
 use rune_psychoscript::{Data, Host, HostNode, NodeArgs, Press, Val};
 use serde_json::{Map, Value, json};
 use sign_ins::{Found, Job, Task};
@@ -979,6 +979,15 @@ impl Browser {
         (events, None)
     }
 
+    /// Points at what is at `x` and `y` of a page that shows what can be pointed at.
+    fn pick(&mut self, id: u64, x: f32, y: f32) {
+        let shows = |page: &Page| page.id == id && page.point.shown.is_some();
+        let zoom = self.host.tab(id).map(|tab| tab.zoom);
+        if let Some(zoom) = zoom.filter(|_| self.pages.values().any(shows)) {
+            tell_page(&mut self.host, id, page::pick(x, y, zoom));
+        }
+    }
+
     /// Asks the kernel for the tab's page, which another window may have.
     fn hold(&mut self, surface: &mut Surface, take: bool) {
         let mut fields = surface.name.fields().to_vec();
@@ -1452,16 +1461,62 @@ fn mount(args: &NodeArgs, picker: &Picker) -> Result<Rc<RefCell<Surface>>, Strin
         surface.holder = holder;
         surface.state = state;
         surface.menu = menu;
+        let picked = surface.picks();
         surface.point = point;
+        if surface.picks() != picked {
+            surface.region.invalidate();
+        }
         surface.on_point = on_point;
     }
     wake();
     Ok(surface)
 }
 
-/// Keys the app keeps from a page: its own shortcuts.
+/// Keys the app keeps from a page: its own shortcuts, and those that press what has the focus while
+/// a person comments on it.
 fn app_key(window: &Window, event: &KeyEvent, tx: &Tx) -> bool {
-    window.shortcut_for(event, tx).is_some()
+    let presses = match &event.key {
+        Key::Enter => true,
+        Key::Text(text) => text == " ",
+        _ => false,
+    };
+    window.shortcut_for(event, tx).is_some() || presses && comments_on_focused(window, tx)
+}
+
+fn comments_on_focused(window: &Window, tx: &Tx) -> bool {
+    let browser = &window.browser;
+    tx.focused()
+        .and_then(|key| browser.host.focused_surface_tab_id(key))
+        .and_then(|id| browser.name_of(id))
+        .is_some_and(|name| {
+            surfaces().iter().any(|surface| {
+                let surface = surface.borrow();
+                surface.name == name && surface.picks()
+            })
+        })
+}
+
+/// Lies over a page being commented on and takes every press. The page can't do that itself: it
+/// has nothing over it until it loaded.
+fn cover(key: &str, page: u64) -> El {
+    el().key(format!("{key}-cover"))
+        .absolute(0., 0.)
+        .w_full()
+        .h_full()
+        .pointer_buttons([PointerButton::Middle])
+        .on_drag(move |window: &mut Window, drag: &mut Drag, tx| {
+            let browser = &mut window.browser;
+            match drag.phase {
+                Phase::Down => {
+                    browser.host.focus_tab(page);
+                }
+                Phase::Up if !drag.cancelled && tx.button() == PointerButton::Primary => {
+                    browser.pick(page, drag.x, drag.y);
+                }
+                Phase::Move | Phase::Up => {}
+            }
+        })
+        .on_secondary_press(|_: &mut Window, _, _| {})
 }
 
 pub(crate) fn node(colors: Colors, picker: Picker) -> HostNode {
@@ -1491,10 +1546,14 @@ pub(crate) fn node(colors: Colors, picker: Picker) -> HostNode {
                 let dark = palette["bg-base"].luminance() < palette["text-strong"].luminance();
                 browser.host.set_color_scheme(dark);
                 browser.host.set_render_tier(cx.render_tier());
+                let (key, covered) = {
+                    let surface = surface.borrow();
+                    (surface.key.clone(), surface.picks())
+                };
                 browser
                     .host
                     .surface_el_with_read(
-                        surface.borrow().key.clone(),
+                        key.clone(),
                         page.id,
                         cx.env().scale,
                         1.,
@@ -1508,6 +1567,7 @@ pub(crate) fn node(colors: Colors, picker: Picker) -> HostNode {
                     .label(label.clone())
                     .no_focus_ring()
                     .size(w, h)
+                    .children(covered.then(|| cover(&key, page.id)))
             }))
     })
     .props(|name| {

@@ -470,6 +470,76 @@ fn comments_on_a_page_go_into_the_message_and_only_those_left_in_it_are_sent() {
 }
 
 #[test]
+fn nothing_a_person_presses_reaches_a_page_they_comment_on() {
+    let Browsing {
+        mut rt,
+        rx: _rx,
+        engine,
+        ..
+    } = browsing();
+    rt.state.browser.host.set_keep_engine(true);
+    until(&mut rt, "the button", |rt| {
+        rt.find("browser-comment").is_some()
+    });
+    let press_page = |rt: &mut Runtime<Window>| {
+        let [x, y, ..] = rect(rt, "browser-body");
+        rt.pointer_move(x + 40., y + 30.);
+        rt.pointer_down(x + 40., y + 30.);
+        rt.pointer_up(x + 40., y + 30.);
+    };
+    let tab = rt.state.browser.host.tabs()[0].id;
+    rt.click("browser-comment");
+    rt.frame(0.016);
+    for (loading, failed) in [(false, false), (true, false), (false, true), (false, false)] {
+        let mut page = shown(tab, URL);
+        page["tab"]["loading"] = json!(loading);
+        if failed {
+            page["tab"]["load_error"] = json!("ERR_CONNECTION_REFUSED");
+        }
+        engine.says(page);
+        until(&mut rt, "what the page does", |rt| {
+            let tab = rt.state.browser.host.tab(tab).unwrap();
+            tab.loading == loading && tab.load_error.is_some() == failed
+        });
+        let shows = !loading && !failed;
+        let mut told = Vec::new();
+        let hears = |rt: &mut Runtime<Window>, told: &mut Vec<Value>, what: &str| {
+            until(rt, what, |_| {
+                told.extend(engine.told.try_iter());
+                told.iter().any(|call| {
+                    let script = call["params"]["expression"].as_str().unwrap_or_default();
+                    call["text"] == what || script.contains(what)
+                })
+            });
+        };
+        if shows {
+            hears(&mut rt, &mut told, "\"on\":true");
+        }
+        if !failed {
+            press_page(&mut rt);
+            press(&mut rt, rune::Key::Enter);
+            types(&mut rt, " h");
+            hears(&mut rt, &mut told, "h");
+        }
+        let pressed: Vec<_> = told
+            .iter()
+            .filter(|call| {
+                call["type"] == "mouse_button"
+                    || call["type"] == "key" && call["down"] == true && call["text"] != "h"
+            })
+            .collect();
+        assert!(pressed.is_empty(), "{pressed:?}");
+        if shows {
+            hears(&mut rt, &mut told, "pick(40, 30)");
+        }
+    }
+    rt.click("browser-comment");
+    rt.frame(0.016);
+    press_page(&mut rt);
+    engine.hears(&mut rt, "mouse_button");
+}
+
+#[test]
 fn a_page_takes_no_comments_while_a_request_stands_in_for_the_composer() {
     let Browsing {
         mut rt,

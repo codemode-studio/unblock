@@ -378,6 +378,7 @@ export async function checkBrowser(tools) {
 
 const WIRED = `<!doctype html><title>Dev server</title><h1>On the studio</h1>
 <p id="posted"></p><p id="socket"></p><script>
+addEventListener("click", () => (globalThis.pressed = true));
 const say = (id, text) => (document.getElementById(id).textContent = text);
 fetch("/post", { method: "POST", body: "x".repeat(200000) }).then((r) => r.text()).then((t) => say("posted", t));
 new WebSocket(location.origin.replace("http", "ws") + "/live").onmessage = ({ data }) => say("socket", data);
@@ -386,6 +387,7 @@ new WebSocket(location.origin.replace("http", "ws") + "/live").onmessage = ({ da
 /** A dev server: a page that posts and listens on a WebSocket. It notes who connected. */
 const devServer = async () => {
   const callers = new Set();
+  const held = [];
   const port = () => server.address().port;
   const noteCaller = ({ remotePort }) => {
     const found = execFileSync("ss", ["-tnpH", `sport = :${remotePort} and dport = :${port()}`]);
@@ -394,9 +396,10 @@ const devServer = async () => {
   };
   const server = createServer(async (request, response) => {
     noteCaller(request.socket);
+    if (request.url === "/slow.png") return held.push(response);
     if (request.url !== "/post") {
       response.setHeader("content-type", "text/html; charset=utf-8");
-      return response.end(WIRED);
+      return response.end(site.slow ? WIRED + '<img src="/slow.png">' : WIRED);
     }
     let size = 0;
     for await (const chunk of request) size += chunk.length;
@@ -418,7 +421,8 @@ const devServer = async () => {
     server.close();
     server.closeAllConnections();
   };
-  return { url: `http://127.0.0.1:${port()}/`, callers, close };
+  const site = { url: `http://127.0.0.1:${port()}/`, callers, held, close, slow: false };
+  return site;
 };
 
 /**
@@ -435,7 +439,7 @@ export async function checkLinkedBrowser({ there, threadId, pid, wait, tap, inpu
     await input({ type: "key", name: "Enter" }, { type: "key-up", name: "Enter" });
     await wait({ text: "Dev server" });
     const [tab] = (await there.run("browser.list", { threadId })).tabs;
-    const deadline = Date.now() + 12_000;
+    const deadline = Date.now() + 20_000;
     for (;;) {
       const page = await there.run("browser.snapshot", { threadId, tabId: tab.tabId });
       const done = page.text.includes("Posted 200000 bytes") && page.text.includes("is live");
@@ -447,7 +451,31 @@ export async function checkLinkedBrowser({ there, threadId, pid, wait, tap, inpu
       await new Promise((resolve) => setTimeout(resolve, 80));
     }
     assert.deepEqual([...site.callers], [pid], "Something other than that kernel connected");
-    await shot("2d-browser");
+    const shown = await shot("2d-browser");
+    const value = async (expression) =>
+      (await there.run("browser.eval", { threadId, tabId: tab.tabId, expression })).value;
+    const [x, y] = shown.find((e) => e.key?.startsWith("browser-page-")).rect;
+    const where = { x: x + 40, y: y + 30 };
+    const press = () =>
+      input({ type: "move", ...where }, { type: "down", ...where }, { type: "up", ...where });
+    await tap("browser-comment");
+    site.slow = true;
+    await tap("browser-reload");
+    while (!site.held.length) {
+      assert.ok(Date.now() < deadline, "The page never came back");
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    }
+    await press();
+    for (const response of site.held) response.end();
+    while (!(await value("!!globalThis.__unblockPoint"))) {
+      assert.ok(Date.now() < deadline, "The page never let itself be pointed at");
+    }
+    await press();
+    await wait({ key: "page-comment-editor" });
+    assert.equal(await value("!!globalThis.pressed"), false, "A press reached the page");
+    await shot("2d-browser-comment");
+    await input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
+    await tap("browser-comment");
   } finally {
     site.close();
   }

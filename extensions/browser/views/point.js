@@ -360,10 +360,15 @@ module.exports = function point(wanted) {
     redraw();
   });
   cover.addEventListener("wheel", wheel, { passive: false });
-  cover.addEventListener("click", (event) => {
-    move(event);
-    if (event.isTrusted && over && !held) hold(now.next, over, "pick");
-  });
+
+  /** The app keeps each press for itself while `on`, and says here where it was. */
+  function pick(x, y) {
+    if (!now.on) return;
+    const mark = root.elementFromPoint(x, y)?.closest("button")?.parentNode;
+    const marked = mark && [...marks].find(([, drawn]) => drawn === mark);
+    if (marked) hold(marked[0], elements.get(marked[0]), "open");
+    else if (!held) hold(now.next, meant(x, y), "pick");
+  }
 
   function key(event) {
     if (event.key !== "Escape" || !event.isTrusted || !now.on) return;
@@ -403,6 +408,6 @@ module.exports = function point(wanted) {
   sizes.observe(document.documentElement);
   addEventListener("scroll", redraw, true);
   addEventListener("keydown", key, true);
-  Object.defineProperty(globalThis, NAME, { configurable: true, value: { show, next } });
+  Object.defineProperty(globalThis, NAME, { configurable: true, value: { show, next, pick } });
   show(wanted);
 };

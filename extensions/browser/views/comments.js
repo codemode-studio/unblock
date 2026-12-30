@@ -88,10 +88,8 @@ module.exports = function comments(tabId) {
 
   return {
     button(composer, shown) {
-      if (!composer || !shown) {
-        on = false;
-        return null;
-      }
+      if (!composer) on = false;
+      if (!composer || !shown) return null;
       return ui.iconButton({
         key: "browser-comment",
         title: "Comment on the page",

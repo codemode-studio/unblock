@@ -153,6 +153,12 @@ pub(super) fn next_point() -> Value {
     })
 }
 
+/// Points at what is at these points of the page, as a press there would.
+pub(super) fn pick(x: f32, y: f32, zoom: f64) -> Value {
+    let at = |side: f32| f64::from(side) / zoom;
+    json!({"expression": format!("globalThis.__unblockPoint?.pick({}, {})", at(x), at(y))})
+}
+
 /// A picture of the part `clip` of the document, which the engine wants as large as it is drawn.
 pub(super) fn picture(clip: &Value, zoom: f64) -> Value {
     let drawn = |side: &str| json!(clip[side].as_f64().unwrap_or_default() * zoom);
@@ -205,6 +211,13 @@ pub(super) struct Surface {
     pub(super) on_point: Option<Press>,
     pub(super) picker: crate::files::Picker,
     pub(super) told: Value,
+}
+
+impl Surface {
+    /// A person comments on the page, so nothing they press may reach it.
+    pub(super) fn picks(&self) -> bool {
+        self.point.as_ref().is_some_and(|point| point["on"] == true)
+    }
 }
 
 /// The questions a page has open, for the view to put to the person.
