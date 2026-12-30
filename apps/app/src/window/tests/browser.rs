@@ -636,3 +636,53 @@ fn a_threads_pages_open_by_themselves_near_the_screen_and_close_when_it_leaves()
     rt.click("t");
     until(&mut rt, "the pages open again", |rt| open_pages(rt) > 0);
 }
+
+#[test]
+fn a_reply_of_many_models_draws_only_those_on_the_screen() {
+    let kernel = Shell::new();
+    let (mut rt, rx) = kernel.runtime();
+    let thread = connect_thread(&mut rt, &rx);
+    rt.frame(0.016);
+    let pages = rt.state.browser.shown_pages.host();
+    let engine = Engine::listen_at(pages.engine_socket().unwrap());
+    let open_pages = |rt: &mut Runtime<Window>| {
+        let tabs = rt.state.browser.shown_pages.host().tabs();
+        tabs.iter().map(|tab| tab.id).collect::<Vec<_>>()
+    };
+    let text: String = (0..12)
+        .map(|at| format!("Model {at}\n\n![Crate](/tmp/crate-{at}.glb)\n\n"))
+        .collect();
+    deliver(
+        &mut rt,
+        &thread,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":[
+            {"item":{"id":"a","type":"assistant_message","messageId":"m","text":text}}]}}),
+    );
+    rt.frame(0.3);
+    let asked: Vec<_> = rx
+        .try_iter()
+        .filter(|call| call["params"]["id"] == "threads.file")
+        .collect();
+    assert_eq!(asked.len(), 12);
+    for call in asked {
+        let path = call["params"]["input"]["path"].clone();
+        reply(
+            &mut rt,
+            &call,
+            json!({"path":path,"sizeBytes":9,"modifiedAt":1}),
+        );
+    }
+    engine.hears(&mut rt, "open_tab");
+    for _ in 0..20 {
+        rt.frame(0.1);
+    }
+    let last = open_pages(&mut rt);
+    assert!((1..4).contains(&last.len()), "{last:?} are open");
+
+    rt.update(|_, tx| tx.scroll_to_instant("transcript-t-viewport", 0., 0.));
+    until(&mut rt, "the first models instead of the last", |rt| {
+        rt.frame(0.5);
+        let open = open_pages(rt);
+        !open.is_empty() && open.iter().all(|tab| !last.contains(tab))
+    });
+}

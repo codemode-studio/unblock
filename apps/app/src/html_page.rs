@@ -13,8 +13,8 @@ use crate::{
 };
 use browser_pane::{BrowserHost, ContextKind, EngineStatus};
 use rune::{
-    Color, El, Key, KeyEvent, MagnifyEvent, PointerButton, RegionToken, RetainedRegion, TextStyle,
-    Tx, WheelEvent, col, el, text, time::Instant,
+    Color, El, IntersectionSpec, Key, KeyEvent, MagnifyEvent, PointerButton, RegionToken,
+    RetainedRegion, TextStyle, Tx, WheelEvent, col, el, text, time::Instant,
 };
 use rune_psychoscript::{HostNode, NodeArgs};
 use serde_json::{Value, json};
@@ -136,6 +136,7 @@ struct Page {
     zoom: f64,
     theme: Arc<Value>,
     region: RetainedRegion,
+    in_view: bool,
     first_seen: Option<f64>,
     left_at: Option<f64>,
     tab: Option<u64>,
@@ -177,7 +178,7 @@ pub(crate) fn any() -> bool {
 }
 
 fn any_on_screen() -> bool {
-    PAGES.with_borrow(|pages| pages.values().any(|page| page.borrow().region.is_mounted()))
+    PAGES.with_borrow(|pages| pages.values().any(|page| page.borrow().on_screen()))
 }
 
 pub(crate) fn leave_space() {
@@ -312,6 +313,12 @@ impl Page {
         self.forget();
     }
 
+    /// A model counts only while it can be seen: a long reply holds many at once. A page stays open
+    /// for as long as its reply is there, with its height and what a person typed in it.
+    fn on_screen(&self) -> bool {
+        self.region.is_mounted() && (self.in_view || !self.is_model())
+    }
+
     fn is_model(&self) -> bool {
         matches!(self.source, Source::Model { .. })
     }
@@ -440,8 +447,10 @@ pub(crate) fn poll(window: &mut Window, tx: &mut Tx) -> Polled {
     let all = pages();
     for (id, page) in &all {
         let page = &mut *page.borrow_mut();
-        if !page.region.is_mounted() {
-            if page.first_seen.is_none() {
+        if !page.on_screen() {
+            let mounted = page.region.is_mounted();
+            page.in_view &= mounted;
+            if !mounted && page.first_seen.is_none() && page.left_at.is_none() {
                 continue;
             }
             let last = engine.host.tabs().len() == 1;
@@ -453,8 +462,15 @@ pub(crate) fn poll(window: &mut Window, tx: &mut Tx) -> Polled {
                     CLOSES_AFTER
                 };
             if page.tab.is_none() || now >= closes_at {
+                if page.tab.is_some() {
+                    news.redraw.push(page.region.token());
+                }
                 page.close(engine);
-                PAGES.with_borrow_mut(|pages| pages.remove(id));
+                if mounted {
+                    page.left_at = Some(now);
+                } else {
+                    PAGES.with_borrow_mut(|pages| pages.remove(id));
+                }
             } else {
                 due(closes_at);
             }
@@ -802,6 +818,7 @@ fn mount(args: &NodeArgs, colors: &Colors) -> Result<(String, Rc<RefCell<Page>>)
                     zoom: 1.,
                     theme: theme.clone(),
                     region: RetainedRegion::default(),
+                    in_view: false,
                     first_seen: None,
                     left_at: None,
                     tab: None,
@@ -897,6 +914,7 @@ pub(crate) fn node(colors: Colors) -> HostNode {
             h
         };
         let (shared, surface_key) = (page.clone(), key(&id));
+        let seen = Rc::downgrade(&page);
         let colors = colors.clone();
         let page = page.borrow();
         Ok(el()
@@ -904,6 +922,13 @@ pub(crate) fn node(colors: Colors) -> HostNode {
             .w_full()
             .max_w(w)
             .h(h)
+            .on_intersection_any(IntersectionSpec::new(), move |entry, tx| {
+                if let Some(page) = seen.upgrade() {
+                    page.borrow_mut().in_view = entry.is_intersecting;
+                    crate::browser_surface::wake();
+                }
+                tx.live_only();
+            })
             .retained(&page.region, move |window: &Window, cx| {
                 let missing = PAGES.with_borrow_mut(|pages| match pages.entry(id.clone()) {
                     Entry::Occupied(_) => false,
