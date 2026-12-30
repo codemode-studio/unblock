@@ -245,6 +245,18 @@ describe("keyboard shortcuts", () => {
             command: "chat.new",
             key: "mod+alt+y",
           });
+          const swapped = yield* invoke<Snapshot>("shortcuts.set", {
+            command: "chat.new",
+            key: "mod+shift+u",
+            when: "!terminalFocus",
+            replace: { key: "mod+shift+y", when: "!terminalFocus" },
+          });
+          yield* invoke("shortcuts.set", {
+            command: "chat.new",
+            key: "mod+shift+y",
+            when: "!terminalFocus",
+            replace: { key: "mod+shift+u", when: "!terminalFocus" },
+          });
           const removed = yield* invoke<Snapshot>("shortcuts.remove", { command: "chat.new" });
           const again = yield* invoke<Snapshot>("shortcuts.remove", { command: "chat.new" });
           const reset = yield* invoke<Snapshot>("shortcuts.reset", { command: "chat.new" });
@@ -254,7 +266,7 @@ describe("keyboard shortcuts", () => {
             when: "!terminalFocus",
           });
           yield* invoke("shortcuts.reset", { command: "chat.new" });
-          return { only, added, removed, again, reset, oneDefaultLeft };
+          return { only, added, swapped, removed, again, reset, oneDefaultLeft };
         }),
       );
       const keys = (snapshot: Snapshot) => of(snapshot, "chat.new").map((each) => each.key);
@@ -269,6 +281,7 @@ describe("keyboard shortcuts", () => {
         },
       ]);
       expect(keys(result.added)).toEqual(["mod+shift+y", "mod+alt+y"]);
+      expect(keys(result.swapped)).toEqual(["mod+shift+u", "mod+alt+y"]);
       expect(of(result.removed, "chat.new")).toEqual([
         { key: "mod+shift+y", when: "false", source: "custom", unassigned: true, conflicts: [] },
       ]);

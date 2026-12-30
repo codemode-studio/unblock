@@ -32,6 +32,7 @@ function setting(key, title, issue, controls) {
       align: "center",
       gap: 10,
       shrink: false,
+      hoverGroup: true,
     },
     [
       col({ grow: 1, minW: 0, gap: 2 }, [
@@ -46,6 +47,14 @@ function setting(key, title, issue, controls) {
       row({ align: "center", gap: settingsControlGap, shrink: false }, controls),
     ],
   );
+}
+
+function rule({ key, when }) {
+  return when ? { key, when } : { key };
+}
+
+function sameRule(left, right) {
+  return left.key === right.key && left.when === right.when;
 }
 
 function usesSnapshot(state) {
@@ -91,21 +100,22 @@ module.exports = function createShortcutsSettingsViews(host) {
       };
   }
 
-  function recorder(state, command, keys, id) {
+  function recorder(state, command, { id, entry, when }) {
     const stop = () => {
-      if (recording === id) recording = null;
+      if (recording?.id === id) recording = null;
     };
+    const replace = entry && rule(entry);
     return recordShortcut(
       {
         focus: id + "-recorder",
         onCancel: stop,
-        onClear: keys.length ? () => save(state, "shortcuts.remove", { command }) : stop,
+        onClear: replace ? () => save(state, "shortcuts.remove", { command, ...replace }) : stop,
         onRecord: ({ key }) =>
           save(state, "shortcuts.set", {
             command,
             key,
-            ...(keys[0]?.when ? { when: keys[0].when } : {}),
-            only: true,
+            ...(when ? { when } : {}),
+            ...(replace ? { replace } : {}),
           }),
       },
       [
@@ -140,8 +150,14 @@ module.exports = function createShortcutsSettingsViews(host) {
   function commandRow(state, command, entries, titles) {
     const id = "shortcut-" + command.id;
     const keys = entries.filter((entry) => !entry.unassigned);
-    const chords = keys.map((entry) => keymap.keycaps(entry.shortcut));
-    const start = state.disabled ? undefined : () => (recording = id);
+    const start = (entry) =>
+      state.disabled
+        ? undefined
+        : () => (recording = { id, entry, when: (entry ?? keys[0])?.when });
+    const mine = recording?.id === id ? recording : null;
+    const replacing = mine?.entry && keys.find((entry) => sameRule(entry, mine.entry));
+    const active = mine?.entry && !replacing ? null : mine;
+    const recorderNode = () => recorder(state, command.id, active);
     const conflicts = [...new Set(entries.flatMap((entry) => entry.conflicts))];
     return setting(
       id,
@@ -150,7 +166,18 @@ module.exports = function createShortcutsSettingsViews(host) {
         ? "Also bound to " + conflicts.map((other) => titles.get(other)).join(", ")
         : null,
       [
-        entries.some((entry) => entry.source === "custom") && recording !== id
+        keys.length && !active && !state.disabled
+          ? row({ key: id + "-more", revealOnHover: true, hoverTransition: 0.1 }, [
+              iconButton({
+                key: id + "-add",
+                title: "Add shortcut",
+                symbol: "plus",
+                size: control.h,
+                onPress: start(),
+              }),
+            ])
+          : null,
+        entries.some((entry) => entry.source === "custom") && !active
           ? iconButton({
               key: id + "-reset",
               title: "Reset to default",
@@ -161,30 +188,37 @@ module.exports = function createShortcutsSettingsViews(host) {
                 : () => save(state, "shortcuts.reset", { command: command.id }),
             })
           : null,
-        recording === id
-          ? recorder(state, command.id, keys, id)
-          : chords.length
-            ? tooltip({ text: "Change shortcut" }, [
-                row(
-                  {
-                    key: id + "-keys",
-                    role: "button",
-                    label: command.title + ": " + chords.map((caps) => caps.join(" ")).join(", "),
-                    focusable: !!start,
-                    onPress: start,
-                    h: 32,
-                    gap: 12,
-                    align: "center",
-                  },
-                  chords.map((caps) =>
-                    row(
-                      { gap: 4, align: "center" },
-                      caps.map((text) => keycap(text)),
-                    ),
+        keys.length
+          ? row({ key: id + "-assigned", gap: 12, align: "center" }, [
+              ...keys.map((entry, index) => {
+                if (entry === replacing) return recorderNode();
+                const caps = keymap.keycaps(entry.shortcut);
+                return tooltip({ text: "Change shortcut" }, [
+                  row(
+                    {
+                      key: id + "-keys" + (index ? "-" + (index + 1) : ""),
+                      role: "button",
+                      label: command.title + ": " + caps.join(" "),
+                      focusable: !state.disabled,
+                      onPress: start(entry),
+                      h: 32,
+                      gap: 4,
+                      align: "center",
+                    },
+                    caps.map((text) => keycap(text)),
                   ),
-                ),
-              ])
-            : button({ key: id + "-keys", title: "Set shortcut", showTitle: true, onPress: start }),
+                ]);
+              }),
+              active && !replacing ? recorderNode() : null,
+            ])
+          : active
+            ? recorderNode()
+            : button({
+                key: id + "-keys",
+                title: "Set shortcut",
+                showTitle: true,
+                onPress: start(),
+              }),
       ],
     );
   }

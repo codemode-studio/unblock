@@ -467,6 +467,12 @@ fn open_shortcut_settings() -> (Runtime<Window>, Receiver<Value>) {
 fn settings_record_clear_and_reset_a_shortcut_and_warn_about_a_shared_key() {
     let (mut rt, rx) = open_shortcut_settings();
     let keys = "shortcut-sidebar.toggle-keys";
+    let answer = |rt: &mut Runtime<Window>, call: &Value| {
+        reply(rt, call, shortcut_snapshot(|_| {}));
+        let reread = next_page_rpc(&rx, "shortcuts.list");
+        assert_eq!(reread["params"]["input"], json!({"layer":"user"}));
+        reply(rt, &reread, shortcut_snapshot(|_| {}));
+    };
     assert!(shows(&rt, "Toggle sidebar") && shows(&rt, "No conflicts"));
     assert_eq!(rect(&rt, "shortcut-sidebar.toggle")[3], 43.);
     assert_eq!(rect(&rt, keys)[3], 32.);
@@ -477,19 +483,19 @@ fn settings_record_clear_and_reset_a_shortcut_and_warn_about_a_shared_key() {
         .filter(|e| {
             !e.exiting
                 && e.key.as_deref().is_some_and(|key| {
-                    key.starts_with("shortcut-chat.new-") && key.ends_with("-keys")
+                    key.starts_with("shortcut-chat.new-keys")
                 })
         })
         .map(|e| e.label.unwrap_or_default())
         .collect::<Vec<_>>();
     assert_eq!(
         new_thread,
-        [if cfg!(target_os = "macos") {
-            "New thread: ⌘ N, ⇧ ⌘ O"
+        if cfg!(target_os = "macos") {
+            ["New thread: ⌘ N", "New thread: ⇧ ⌘ O"]
         } else {
-            "New thread: Ctrl N, Ctrl Shift O"
-        }],
-        "a command with two keys is one row showing both"
+            ["New thread: Ctrl N", "New thread: Ctrl Shift O"]
+        },
+        "each of a command's keys can be pressed on its own"
     );
     rt.click("shortcut-chat.new-keys");
     rt.frame(0.2);
@@ -497,23 +503,40 @@ fn settings_record_clear_and_reset_a_shortcut_and_warn_about_a_shared_key() {
     let set = next_page_rpc(&rx, "shortcuts.set");
     assert_eq!(
         set["params"]["input"],
-        json!({"command":"chat.new","key":"mod+y","when":"!terminalFocus","only":true,"layer":"user"}),
-        "a recorded key takes the place of both"
+        json!({"command":"chat.new","key":"mod+y","when":"!terminalFocus","replace":{"key":"mod+n","when":"!terminalFocus"},"layer":"user"}),
+        "a recorded key takes the place of the one pressed"
     );
-    reply(&mut rt, &set, shortcut_snapshot(|_| {}));
-    let reread = next_page_rpc(&rx, "shortcuts.list");
-    assert_eq!(reread["params"]["input"], json!({"layer":"user"}));
-    reply(&mut rt, &reread, shortcut_snapshot(|_| {}));
-    rt.click("shortcut-chat.new-keys");
+    answer(&mut rt, &set);
+    rt.click("shortcut-chat.new-add");
+    rt.frame(0.2);
+    assert!(
+        rt.find("shortcut-chat.new-keys").is_some() && rt.find("shortcut-chat.new-keys-2").is_some(),
+        "the keys stay in view while another is recorded"
+    );
+    chord(&mut rt, 'y', rune::Mods::default());
+    let set = next_page_rpc(&rx, "shortcuts.set");
+    assert_eq!(
+        set["params"]["input"],
+        json!({"command":"chat.new","key":"mod+y","when":"!terminalFocus","layer":"user"}),
+        "the plus button records a key beside the others"
+    );
+    answer(&mut rt, &set);
+    rt.click("shortcut-chat.new-add");
+    rt.frame(0.2);
+    press(&mut rt, rune::Key::Backspace);
+    rt.frame(0.2);
+    assert!(!shows(&rt, "Record key"));
+    assert!(rx.try_recv().is_err(), "Backspace has no key to clear while adding one");
+    rt.click("shortcut-chat.new-keys-2");
     rt.frame(0.2);
     press(&mut rt, rune::Key::Backspace);
     rt.frame(0.2);
     let remove = next_page_rpc(&rx, "shortcuts.remove");
-    assert_eq!(remove["params"]["input"], json!({"command":"chat.new","layer":"user"}));
-    reply(&mut rt, &remove, shortcut_snapshot(|_| {}));
-    let reread = next_page_rpc(&rx, "shortcuts.list");
-    assert_eq!(reread["params"]["input"], json!({"layer":"user"}));
-    reply(&mut rt, &reread, shortcut_snapshot(|_| {}));
+    assert_eq!(
+        remove["params"]["input"],
+        json!({"command":"chat.new","key":"mod+shift+o","when":"!terminalFocus","layer":"user"})
+    );
+    answer(&mut rt, &remove);
 
     rt.click(keys);
     rt.frame(0.2);
@@ -533,7 +556,7 @@ fn settings_record_clear_and_reset_a_shortcut_and_warn_about_a_shared_key() {
     let set = next_page_rpc(&rx, "shortcuts.set");
     assert_eq!(
         set["params"]["input"],
-        json!({"command":"sidebar.toggle","key":"mod+b","only":true,"layer":"user"}),
+        json!({"command":"sidebar.toggle","key":"mod+b","replace":{"key":"mod+b"},"layer":"user"}),
         "a key pressed while recording is recorded, not run"
     );
     assert_eq!(sidebar_width(&mut rt), 280.);
@@ -585,7 +608,10 @@ fn settings_record_clear_and_reset_a_shortcut_and_warn_about_a_shared_key() {
     press(&mut rt, rune::Key::Backspace);
     rt.frame(0.2);
     let remove = next_page_rpc(&rx, "shortcuts.remove");
-    assert_eq!(remove["params"]["input"], json!({"command":"sidebar.toggle","layer":"user"}));
+    assert_eq!(
+        remove["params"]["input"],
+        json!({"command":"sidebar.toggle","key":"mod+b","layer":"user"})
+    );
     let unassigned = shortcut_snapshot(|bindings| {
         let binding = bindings
             .iter_mut()

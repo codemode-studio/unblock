@@ -416,15 +416,15 @@ export const set = Effect.fnUntraced(function* (
       ? original?.when
       : input.when;
   const rule = yield* target({ ...input, when: inherits });
-  const kept = input.only
-    ? []
-    : before.filter(
-        (each) =>
-          each.when !== NEVER &&
-          !same(each, rule) &&
-          (replaced === undefined || !same(each, replaced)),
-      );
-  const next = replace(rules, input.command, [...kept, rule]);
+  const at = replaced === undefined ? -1 : before.findIndex((each) => same(each, replaced));
+  const placed = at === -1 ? [...before, rule] : before.with(at, rule);
+  const next = replace(
+    rules,
+    input.command,
+    placed.filter(
+      (each) => each === rule || (!input.only && each.when !== NEVER && !same(each, rule)),
+    ),
+  );
   return next.length > MAX_KEYBINDINGS_COUNT
     ? yield* new ShortcutRefused({
         reason: `Only ${MAX_KEYBINDINGS_COUNT} shortcut rules can be saved. Remove or reset one first.`,
