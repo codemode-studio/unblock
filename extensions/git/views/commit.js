@@ -1,6 +1,6 @@
 const rpc = require("./rpc");
 const ui = require("./view");
-const { box, col, icon, label, menuLayout, radius, row } = ui;
+const { box, col, label, menuLayout, radius, row } = ui;
 
 const LOST =
   "The connection was lost, so this commit may not have been made. Check what is still uncommitted.";
@@ -154,7 +154,7 @@ function session(state, call, reload) {
     });
   }
 
-  function push() {
+  function pushAgain() {
     draft.error = null;
     draft.busy = "Pushing";
     draft.pushes = true;
@@ -192,7 +192,7 @@ function session(state, call, reload) {
             title: "Push",
             compact: true,
             disabled: working,
-            onPress: push,
+            onPress: pushAgain,
           })
         : null,
       ui.iconButton({
