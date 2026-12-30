@@ -54,7 +54,7 @@ impl Engine {
                         "hello" => Some(json!({"type": "ready", "chromium_major": 158, "pid": 1,
                             "policy": true, "prompts": true, "find": true, "context_menu": true,
                             "partitions": true, "remote_proxy": true, "agent_tools": true,
-                            "tab_lifecycle": true})),
+                            "tab_lifecycle": true, "preview": true})),
                         "open_tab" | "navigate" => Some(shown(tab, call["url"].as_str().unwrap())),
                         // A test says what a person points at, and what the page looks like.
                         "cdp_call"
@@ -493,4 +493,50 @@ fn a_page_takes_no_comments_while_a_request_stands_in_for_the_composer() {
         rt.find("decide-accept").is_some()
     });
     assert!(rt.find("browser-comment").is_none());
+}
+
+#[test]
+fn a_threads_pages_open_by_themselves_near_the_screen_and_close_when_it_leaves() {
+    let kernel = Shell::new();
+    let (mut rt, rx) = kernel.runtime();
+    let thread = connect_thread(&mut rt, &rx);
+    rt.frame(0.016);
+    let engine = Engine::listen(&rt);
+    let pages: Vec<_> = (0..12)
+        .map(|at| {
+            json!({"item": {"id": format!("page-{at}"), "type": "dynamic_tool", "runId": "r",
+                "status": "completed", "toolName": "mcp__un__threads_renderHtml",
+                "output": {"html": "<p>98 ms</p>",
+                    "htmlRender": {"attachmentId": "a", "title": "Latency", "height": 240}}}})
+        })
+        .collect();
+    deliver(
+        &mut rt,
+        &thread,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},
+            "runs":[{"id":"r","status":"completed"}],"visibleTurnItems":pages}}),
+    );
+    let open = engine.hears(&mut rt, "open_tab");
+    assert_eq!(open["preview"]["kind"], "artifact");
+    engine.points(&mut rt, json!({"height": 300, "drawn": true}));
+    until(&mut rt, "a page as tall as it says it is", |rt| {
+        (0..12).any(|at| {
+            let page = format!("html-page-tool-surface-page-{at}");
+            rt.find(&page).is_some() && rect(rt, &page)[3] == 300.
+        })
+    });
+    assert!(!shows(&rt, "Latency"), "a page has no header");
+    let open = rt.state.browser.host.tabs().len();
+    assert!((1..12).contains(&open), "{open} pages are open");
+
+    rt.click("new-thread");
+    for _ in 0..70 {
+        rt.frame(1.);
+    }
+    assert!(rt.state.browser.host.tabs().is_empty());
+
+    rt.click("t");
+    until(&mut rt, "the pages open again", |rt| {
+        !rt.state.browser.host.tabs().is_empty()
+    });
 }

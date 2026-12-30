@@ -2624,7 +2624,7 @@ flowchart LR
 }
 
 #[test]
-fn inline_html_render_and_fenced_html_preview_mount_web_surface_cards() {
+fn html_in_a_code_block_opens_as_a_page_on_a_click() {
     let browser = web_surface::fake::install();
     let (mut rt, _rx, stream) = active_thread();
     deliver(
@@ -2637,15 +2637,6 @@ fn inline_html_render_and_fenced_html_preview_mount_web_surface_cards() {
                 "runs": [{ "id": "r1", "status": "completed" }],
                 "visibleTurnItems": [
                     { "item": { "id": "u1", "messageId": "m-u1", "type": "user_message", "runId": "r1", "text": "Render interactive preview" } },
-                    { "item": {
-                        "id": "html1",
-                        "type": "dynamic_tool",
-                        "runId": "r1",
-                        "status": "completed",
-                        "toolName": "html_render",
-                        "input": { "title": "Latency Chart", "html": "<h1>98ms p95</h1>" },
-                        "output": { "htmlRender": { "attachmentId": "att-html-1", "title": "Latency Chart", "height": 240 }, "html": "<h1>98ms p95</h1>" }
-                    } },
                     { "item": {
                         "id": "a1",
                         "messageId": "m-a1",
@@ -2661,39 +2652,19 @@ fn inline_html_render_and_fenced_html_preview_mount_web_surface_cards() {
     );
     rt.frame(0.3);
 
-    // Inline html_render dynamic tool renders a webSurface card directly in the thread (when unfolded or top-level)
-    // And the assistant message renders the fenced HTML Preview button + Blender 3D embed card
-    assert!(
-        rt.find("a1-preview-0").is_some(),
-        "fenced html block must offer Preview button"
-    );
     assert!(
         rt.find("ws-card-embed-a1-0-false").is_some(),
         "blender link must mount a webSurface card"
     );
     assert!(shows(&rt, "Blender"));
 
+    assert!(rt.find("html-page-frame-fence-a1-0").is_none());
+    rt.click("a1-preview-0");
+    rt.frame(0.2);
+    assert!(rt.find("html-page-frame-fence-a1-0").is_some());
     assert!(
         browser.borrow().is_empty(),
         "a card nobody clicked started a browser"
-    );
-
-    // Clicking Preview on the HTML code block toggles the live HTML preview card below the message
-    rt.click("a1-preview-0");
-    rt.frame(0.2);
-    assert!(
-        rt.find("ws-card-fence-html-a1-0-false").is_some(),
-        "clicking Preview must mount HTML webSurface card"
-    );
-    assert!(shows(&rt, "HTML Preview"));
-    assert_eq!(
-        browser
-            .borrow()
-            .iter()
-            .filter(|(method, _)| method == "Target.createTarget")
-            .count(),
-        1,
-        "the Preview click is the only one that opens a page"
     );
 }
 
@@ -2707,9 +2678,8 @@ fn previews_start_on_a_click_and_stop_when_nothing_shows_them() {
             "type": "dynamic_tool",
             "runId": "r1",
             "status": "completed",
-            "toolName": "html_render",
-            "input": { "title": id, "html": "<h1>98ms p95</h1>" },
-            "output": { "htmlRender": { "attachmentId": id, "title": id, "height": 240 }, "html": "<h1>98ms p95</h1>" }
+            "toolName": "chart",
+            "output": { "unblockMcpApp": { "tool": id, "height": 240, "html": "<h1>98ms p95</h1>" } }
         } })
     };
     let thread = |answer: &str| {

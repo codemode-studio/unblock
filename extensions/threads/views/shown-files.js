@@ -31,7 +31,7 @@ module.exports = function createShownFiles({ call, machineOf, changed }) {
   }
 
   /** The file at `path` as Markdown writes it, asked for the first time it is wanted. */
-  function shownAt(threadId, path) {
+  function shownAt(threadId, path, page) {
     if (!threads.has(threadId)) threads.set(threadId, new Map());
     const files = threads.get(threadId);
     let shown = files.get(path);
@@ -40,7 +40,7 @@ module.exports = function createShownFiles({ call, machineOf, changed }) {
         command: "threads.file",
         input() {
           const machine = machineOf(threadId);
-          return { threadId, path, ...(machine && { machine }) };
+          return { threadId, path, ...(page && { page }), ...(machine && { machine }) };
         },
       };
       files.set(path, shown);
@@ -101,6 +101,12 @@ module.exports = function createShownFiles({ call, machineOf, changed }) {
   };
 
   return {
+    /** The HTML file at `path`, or of the page with that id: undefined until it is here, null when it can't be. */
+    page(threadId, path, byId) {
+      const shown = shownAt(threadId, byId ? path : written(path), byId);
+      shown.image = !byId;
+      return shown.file;
+    },
     image: (threadId, path) => drawn(shownAt(threadId, written(path))),
     /** How to show the files of a thread on another machine, or null for one that runs here. */
     linked: (threadId) =>

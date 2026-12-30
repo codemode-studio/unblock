@@ -3620,7 +3620,7 @@ module.exports = {
   thread(view, input, drawing) {
     const frame = { w: "full", minH: 0, grow: 1 };
     if (drawnThread && drawnThread.drawing === drawing)
-      return col(frame, [drawnThread.draw(view), filePreview()]);
+      return col(frame, [drawnThread.draw(view), filePreview(), timeline.fullPage(active, room)]);
     drawnThread = null;
     const { thread, connected, draft } = input;
     if (thread?.machine) placed.set(thread.threadId, thread.machine);
@@ -3714,6 +3714,10 @@ module.exports = {
     if (connected && thread && !draft) changeCards.follow();
     if (!draft) timeline.resetDraft();
     if (connected) reconnected();
-    return col(frame, [content(view, input, drawing), filePreview()]);
+    return col(frame, [
+      content(view, input, drawing),
+      filePreview(),
+      timeline.fullPage(active, room),
+    ]);
   },
 };

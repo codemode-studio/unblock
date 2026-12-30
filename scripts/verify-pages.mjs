@@ -1,0 +1,156 @@
+import assert from "node:assert/strict";
+
+const bars = [
+  ["Mon", 98],
+  ["Tue", 121],
+  ["Wed", 84],
+  ["Thu", 142],
+  ["Fri", 110],
+];
+
+const LATENCY = `<style>
+.bars { display: flex; align-items: flex-end; gap: 12px; height: 160px }
+.bar { flex: 1; border-radius: 6px 6px 0 0; background: var(--chart-1) } .bar:hover { background: var(--chart-2) }
+.names { display: flex; gap: 12px; color: var(--muted-foreground) } .names span { flex: 1; text-align: center }
+input { width: 100%; box-sizing: border-box; margin: 16px 0 8px; padding: 8px 10px; border: 1px solid var(--input); border-radius: var(--radius); background: transparent; color: inherit; font: inherit }
+li { height: 24px } ul { margin: 0; padding: 0; list-style: none }
+.log { height: 96px; overflow-y: auto; margin-top: 16px; padding: 0 16px; background: var(--card); border-radius: var(--radius) }
+</style>
+<div class="bars">${bars.map(([, ms]) => `<div class="bar" style="height:${ms}px"></div>`).join("")}</div>
+<div class="names">${bars.map(([day, ms]) => `<span>${day} ${ms} ms</span>`).join("")}</div>
+<input placeholder="Filter routes"><ul></ul>
+<div class="log">${Array.from({ length: 30 }, (_, at) => `<div>Request ${at + 1}</div>`).join("")}</div>
+<script>
+const routes = ["/orders", "/orders/new", "/sync", "/settings", "/health"];
+const show = (text) => document.querySelector("ul").innerHTML = routes.filter((route) => route.includes(text)).map((route) => "<li>" + route + "</li>").join("");
+document.querySelector("input").addEventListener("input", (event) => show(event.target.value));
+show("");
+</script>`;
+
+const small = (at) =>
+  `<h3 style="margin:0">Machine ${at}</h3><p style="margin:4px 0;color:var(--muted-foreground)">Synced ${at} minutes ago</p><div style="height:120px;border-radius:var(--radius);background:var(--chart-${(at % 6) + 1})"></div>`;
+
+const nap = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Shows pages in a thread as its agent, then uses them as a person does. */
+export async function checkPages(tools) {
+  const { call, run, nextTurn, finish, passed, modelSelection, repo } = tools;
+  const { wait, gone, tap, type, input, capture } = tools;
+  const recolor = (scheme) =>
+    run("settings.set", {
+      id: "themes.selected",
+      value: { light: "themes.unblock", dark: "themes.unblock", scheme },
+    });
+  await recolor("dark");
+  const { threadId } = await run("threads.create", {
+    folder: repo,
+    title: "Show the sync latency",
+    modelSelection,
+    accessMode: "auto-accept-edits",
+  });
+  await tap(threadId);
+  await wait({ key: "composer-" + threadId });
+  await type(threadId, "Chart the latency by day");
+  await tap("send");
+  const agent = await nextTurn(threadId);
+
+  const show = async (itemId, page) => {
+    const answer = await agent.run("threads.renderHtml", page);
+    await run("scripted.items", {
+      turn: agent.turn,
+      items: [
+        {
+          kind: "tool",
+          itemId,
+          toolName: "mcp__un__threads_renderHtml",
+          input: page,
+          output: { content: [{ type: "text", text: JSON.stringify(answer) }] },
+        },
+      ],
+    });
+    return answer.htmlRender;
+  };
+  const shown = async () => {
+    const { tree } = await call("tree");
+    return tree.elements.filter((e) => !e.exiting && e.key?.startsWith("html-page-tool-surface"));
+  };
+  const until = async (what, holds) => {
+    const deadline = Date.now() + 15_000;
+    for (;;) {
+      const held = await holds();
+      if (held) return held;
+      assert.ok(Date.now() < deadline, what);
+      await nap(50);
+    }
+  };
+
+  const { height } = await show("latency", { title: "Latency by day", html: LATENCY, height: 480 });
+  assert.equal(height, 480);
+  const page = await until("The page never drew itself", async () =>
+    (await shown()).find((e) => e.opacity !== 0 && e.rect[3] !== 480),
+  );
+  await nap(300);
+  await capture("pages-shown");
+  const [x, y, w, full] = page.rect;
+  assert.ok(full > 440 && full < 520, `The page is ${full} px tall`);
+  passed("A page an agent shows is live in the thread by itself, as tall as its content");
+
+  await input({ type: "move", x: x + 60, y: y + 140 });
+  await wait({ key: "page-full-" + page.key.replace("html-page-", "") });
+  await nap(300);
+  await capture("pages-hovered");
+  const field = { x: x + w / 2, y: y + 8 + 160 + 21 + 16 + 18 };
+  await input({ type: "move", ...field }, { type: "down", ...field }, { type: "up", ...field });
+  await input({ type: "type", text: "orders", every: 30 });
+  const less = await until("Typing never reached the page", async () =>
+    (await shown()).find((e) => Math.abs(e.rect[3] - (full - 72)) < 2),
+  );
+  await nap(200);
+  await capture("pages-typed");
+  passed("Hovering and typing reach the page, whose row follows its height");
+
+  await recolor("light");
+  await nap(800);
+  await capture("pages-light");
+  assert.equal((await shown())[0].rect[3], less.rect[3]);
+  await recolor("dark");
+  await nap(500);
+  passed("A theme change recolors the open page and keeps what was typed");
+
+  await tap("page-full-" + page.key.replace("html-page-", ""));
+  await wait({ key: "full-page" });
+  await nap(900);
+  await capture("pages-full-screen");
+  await tap("full-page-in");
+  await nap(400);
+  await capture("pages-zoomed");
+  await input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
+  await gone("full-page");
+  passed("Full screen opens from the page, zooms and closes with Escape");
+
+  for (let at = 1; at <= 12; at++) {
+    // Each page is published after the one before it, as an agent does.
+    // oxlint-disable-next-line no-await-in-loop
+    await show("machine-" + at, { title: "Machine " + at, html: small(at), height: 200 });
+  }
+  await finish(agent, "done", "Twelve machines synced.");
+  await wait({ text: "Twelve machines synced." });
+  await nap(800);
+  await capture("pages-many");
+  const drawn = await shown();
+  assert.ok(drawn.length < 13, "Every page of the thread is open");
+
+  const over = drawn.at(-1).rect;
+  const where = { x: over[0] + 80, y: over[1] + 60 };
+  await input({ type: "move", ...where });
+  await nap(200);
+  await input({ type: "wheel", ...where, dx: 0, dy: 600 });
+  await until("The wheel over a page never scrolled the thread", async () => {
+    const now = (await shown()).find((e) => e.key === drawn.at(-1).key);
+    return !now || now.rect[1] > over[1] + 100;
+  });
+  await nap(600);
+  await capture("pages-scrolled");
+  passed("The wheel over a page scrolls the thread, which opens only the pages near the screen");
+  return { threadId };
+}

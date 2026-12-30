@@ -82,7 +82,9 @@ function setRadius(scale) {
 
 let sansOffset = 0,
   monoOffset = 0;
-function setTypography({ sansSize, monoSize }) {
+let fonts = {};
+function setTypography({ sans, mono, sansSize, monoSize }) {
+  fonts = { sans, mono };
   sansOffset = sansSize - 14;
   monoOffset = monoSize - 13;
 }
@@ -106,6 +108,9 @@ function setExtensionIcons(icons) {
     icons.map(({ name, svg }) => [name, "data:image/svg+xml," + encodeURIComponent(svg)]),
   );
 }
+/** An HTML page, live in place and drawn with the theme. */
+const htmlPage = (props) => ui.htmlPage({ ...fonts, ...props });
+
 function icon(name, color = "icon-base", size = 16, fallback = "grid", hoverGroupColor, active) {
   const src = extensionIcons.get(name);
   const glyph = ui.icon({
@@ -2827,6 +2832,7 @@ module.exports = {
   fileIcon: ui.fileIcon,
   citedPassage: ui.citedPassage,
   webSurface: ui.webSurface,
+  htmlPage,
   videoSurface: ui.videoSurface,
   terminalSurface: ui.terminalSurface,
   browserSurface: ui.browserSurface,

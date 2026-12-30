@@ -5,6 +5,10 @@ import * as NodePath from "node:path";
 import { type Caller, localPerson } from "@unblock/contracts/caller";
 import * as Folders from "@unblock/extension-git/folders";
 import { NonNegativeInt, ThreadId } from "@unblock/orchestration-contracts";
+import {
+  parseAttachmentFileExtension,
+  resolveAttachmentPathById,
+} from "@unblock/orchestration/attachmentStore";
 import * as ServerConfig from "@unblock/orchestration/config";
 import * as ThreadWorkspaces from "@unblock/orchestration/host/thread-workspaces";
 import * as ThreadManagementService from "@unblock/orchestration/orchestration/ThreadManagementService";
@@ -39,7 +43,10 @@ const File = Command.make("threads.file", {
   input: Schema.Struct({
     threadId: ThreadId,
     path: Schema.NonEmptyString.check(Schema.isMaxLength(4096)).annotate({
-      description: "Absolute, or from the thread's folder.",
+      description: "Absolute, or from the thread's folder. For a page the thread shows, its id.",
+    }),
+    page: Schema.optional(Schema.Literal(true)).annotate({
+      description: "path is the attachmentId threads.renderHtml answered with.",
     }),
     machine: Schema.optional(Schema.String.check(Schema.isMaxLength(64))).annotate({
       description: "The linked machine it runs on.",
@@ -149,19 +156,24 @@ export const register = Effect.fnUntraced(function* (
 ) {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const workspaces = yield* ThreadWorkspaces.ThreadWorkspaces;
-  const { providerStatusCacheDir } = yield* ServerConfig.ServerConfig;
+  const { attachmentsDir, providerStatusCacheDir } = yield* ServerConfig.ServerConfig;
   const links = yield* Machine.Links;
   const copies = makeCopies(NodePath.join(providerStatusCacheDir, "shown-files"), failure);
 
-  const here = ({ threadId, path, from }: Input, caller: Caller) =>
+  const pageAt = (attachmentId: string) =>
+    parseAttachmentFileExtension(attachmentId) === "html"
+      ? resolveAttachmentPathById({ attachmentsDir, attachmentId })
+      : null;
+
+  const here = ({ threadId, path, page, from }: Input, caller: Caller) =>
     Effect.gen(function* () {
       const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(failure));
       if (shell === null || shell.deletedAt !== null) {
         return yield* refuse(`There is no thread ${threadId}.`);
       }
       const folder = yield* workspaces.agentFolder(shell).pipe(Effect.mapError(failure));
-      const named = pathIn(path, folder);
-      const reached = yield* reachedBy(caller, folders);
+      const named = page ? pageAt(path) : pathIn(path, folder);
+      const reached = page ? "any" : yield* reachedBy(caller, folders);
       const file =
         named === null
           ? null
@@ -175,11 +187,15 @@ export const register = Effect.fnUntraced(function* (
       return { ...file, data };
     });
 
-  const copied = (machine: string, { threadId, path }: Input, caller: Caller) =>
+  const copied = (machine: string, { threadId, path, page }: Input, caller: Caller) =>
     Effect.gen(function* () {
       const ask = (part: Pick<Input, "from"> = {}) =>
         links
-          .call(machine, { command: File.id, input: { threadId, path, ...part }, caller })
+          .call(machine, {
+            command: File.id,
+            input: { threadId, path, ...(page && { page }), ...part },
+            caller,
+          })
           .pipe(Effect.flatMap(Schema.decodeUnknownEffect(File.output)), Effect.mapError(failure));
       const file = yield* ask();
       const name = NodePath.basename(file.path);

@@ -196,6 +196,7 @@ await there.verify(async () => {
           };
           await wait({ text: "Speed up thread reads" });
           const alone = (text) => async () => (await elements()).some((e) => e.text === text);
+          const labelled = (label) => async () => (await elements()).some((e) => e.label === label);
           const settles = async (shown, wanted, what) => {
             for (let tries = 0; tries < 60; tries++) {
               if ((await shown()) === wanted) return;
@@ -216,12 +217,13 @@ await there.verify(async () => {
               text: `Closed, then open:\n\n${pictured(kernel, "closed")}\n\n${pictured(kernel, "open")}`,
               completed: true,
             });
-            await settles(alone("The open header"), true, "a missing picture shows its name");
-            await settles(alone("The closed header"), false, "the picture is not drawn");
+            await settles(alone("Unavailable"), true, "a missing picture says so");
+            await settles(labelled("Open The closed header"), true, "the picture is not drawn");
             await shot(label + "-missing");
             picture(kernel, "open", "vorea");
             await kernel.run("scripted.complete", { turn });
-            await settles(alone("The open header"), false, "the picture never came");
+            await settles(labelled("Open The open header"), true, "the picture never came");
+            assert.equal(await alone("Unavailable")(), false);
             await shot(label + "-there");
           };
           const press = async (text) => {
@@ -257,9 +259,12 @@ await there.verify(async () => {
             await shot("2-text-there");
             await input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
             await gone("file-preview");
-            const card = (await elements()).find((e) => e.label === "Open The demo");
-            await tap(card.key);
+            const video = (await elements()).find((e) => e.label === "Play The demo");
+            await tap(video.key);
+            await settles(labelled("Pause The demo"), true, "the video from there never played");
+            await tap("player-larger");
             await wait({ key: "file-preview-open" });
+            await sleep(1500);
             await shot("2-video-there");
             await input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
             await gone("file-preview");
@@ -277,6 +282,43 @@ await there.verify(async () => {
             await shot("2-gallery-image-there");
             await tap("right-panel");
             await gone("gallery-copy");
+          };
+          const pageDrawn = async () =>
+            (await elements()).some(
+              (e) =>
+                e.key?.startsWith("html-page-tool-surface") &&
+                e.opacity !== 0 &&
+                e.rect[3] > 160 &&
+                e.rect[3] < 400,
+            );
+          const showsPage = async (kernel, threadId) => {
+            await tap("composer-" + threadId);
+            await input({ type: "type", text: "Chart it", every: 0 });
+            await tap("send");
+            const agent = await kernel.nextTurn(threadId);
+            const page = {
+              title: "First read",
+              html: "<h3>First read</h3><div style='height:160px;background:var(--chart-1)'></div>",
+              height: 400,
+            };
+            const answer = await agent.run("threads.renderHtml", page);
+            const output = { content: [{ type: "text", text: JSON.stringify(answer) }] };
+            await kernel.run("scripted.items", {
+              turn: agent.turn,
+              items: [
+                {
+                  kind: "tool",
+                  itemId: "page",
+                  toolName: "mcp__un__threads_renderHtml",
+                  input: page,
+                  output,
+                },
+              ],
+            });
+            await settles(pageDrawn, true, "the page made on the other machine never showed");
+            await sleep(300);
+            await shot("2-page-there");
+            await kernel.run("scripted.complete", { turn: agent.turn });
           };
           await tap(nearby.threadId);
           await showsPictures(here, nearby.threadId, "0-pictures-here");
@@ -325,6 +367,7 @@ await there.verify(async () => {
             showsPictures(there, old.threadId, "2-pictures-there"),
           );
           await timed("files from there", () => opensFiles(there, old.threadId));
+          await timed("page from there", () => showsPage(there, old.threadId));
 
           await tap("composer-" + old.threadId);
           await input(
@@ -746,7 +789,7 @@ await there.verify(async () => {
             "Setup syncs, is chosen, undone, kept separate and waits for the other machine",
           );
         },
-        display.env,
+        { ...display.env, UNBLOCK_HOME: here.home },
       );
     },
     () => ({ timing }),

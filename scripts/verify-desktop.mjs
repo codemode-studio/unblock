@@ -12,6 +12,7 @@ import { checkBrowser, forgetBrowsers, withFirefox } from "./verify-browser.mjs"
 import { checkCitations } from "./verify-citations.mjs";
 import { checkReferences } from "./verify-references.mjs";
 import { checkPageComments } from "./verify-page-comments.mjs";
+import { checkPages } from "./verify-pages.mjs";
 import { checkPairing } from "./verify-pairing.mjs";
 import { checkSecrets } from "./verify-secrets.mjs";
 import { checkSideChats } from "./verify-side-chats.mjs";
@@ -24,6 +25,7 @@ const JOURNEYS = [
   "threads",
   "terminal",
   "browser",
+  "pages",
   "page-comments",
   "extensions",
   "machines",
@@ -1304,6 +1306,7 @@ const check = async (socket) => {
       pairing,
       citations: () => checkCitations({ ...page, repo, gone, type }),
       references: () => checkReferences({ ...page, repo, env, gone }),
+      pages: () => checkPages({ ...page, call, repo, gone, type }),
       secrets: () => checkSecrets({ ...page, repo, gone, type }),
       "side-chats": () => checkSideChats({ ...page, repo, gone, type }),
       subagents: () => checkSubagents({ ...page, repo, gone }),

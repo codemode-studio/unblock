@@ -66,6 +66,7 @@ import * as Media from "./media.ts";
 import * as ModelManifestOffer from "./model-manifest-offer.ts";
 import * as Notifications from "./notifications.ts";
 import * as Origin from "./origin.ts";
+import * as Pages from "./pages.ts";
 import * as Pickers from "./pickers.ts";
 import * as Presets from "./presets.ts";
 import * as Projects from "./projects.ts";
@@ -827,6 +828,7 @@ export default Extension.make({
     const folders = yield* GitFolders.register(isPrivate).pipe(Effect.provideContext(services));
     yield* Media.register(drive, folders).pipe(Effect.provideContext(services));
     yield* ShownFiles.register(drive, folders).pipe(Effect.provideContext(services));
+    yield* Pages.register(drive).pipe(Effect.provideContext(services));
     yield* Offered.register(folders, agents.offeredBy).pipe(Effect.provideContext(services));
     yield* offerWorkspaces(machine, secrets.keepOut).pipe(Effect.provideContext(services));
     yield* Projects.register(folders, isListedProject).pipe(Effect.provideContext(services));

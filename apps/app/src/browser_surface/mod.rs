@@ -140,7 +140,7 @@ pub(crate) fn wake_through(handle: rune::AppHandle<Window>) {
     *lock(&WAKER) = Some(waker);
 }
 
-fn wake() {
+pub(crate) fn wake() {
     let waker = lock(&WAKER).clone();
     match waker {
         Some(waker) => waker(),
@@ -1110,6 +1110,7 @@ fn pointed(mut event: Value, picker: &Picker) -> Fields {
 pub(crate) fn leave_space() {
     SURFACES.take();
     ASKED.take();
+    crate::html_page::leave_space();
 }
 
 /// Gives committed and composing text to the page that has the keyboard.
@@ -1163,7 +1164,8 @@ pub(crate) fn poll(window: &mut Window, focused: bool, tx: &mut Tx) -> bool {
         .into_iter()
         .filter(|surface| surface.borrow().region.is_mounted())
         .collect();
-    if shown.is_empty() && browser.pages.is_empty() && browser.links.is_empty() {
+    let html_pages = crate::html_page::any();
+    if shown.is_empty() && browser.pages.is_empty() && browser.links.is_empty() && !html_pages {
         return false;
     }
 
@@ -1206,7 +1208,8 @@ pub(crate) fn poll(window: &mut Window, focused: bool, tx: &mut Tx) -> bool {
             }
         }
     }
-    if !shown.is_empty() && browser.host.status() == EngineStatus::Unchecked {
+    let wanted = !shown.is_empty() || crate::html_page::any_on_screen();
+    if wanted && browser.host.status() == EngineStatus::Unchecked {
         browser.start();
     }
     if let Some(hz) = REFRESH.get() {
@@ -1242,7 +1245,16 @@ pub(crate) fn poll(window: &mut Window, focused: bool, tx: &mut Tx) -> bool {
         tx.copy(text);
     }
 
-    let mut seen = Vec::new();
+    let html = crate::html_page::poll(window, tx);
+    let html_due = html.due.map(|at| now + Duration::from_secs_f64((at - tx.clock()).max(0.)));
+    due = due.into_iter().chain(html_due).min();
+    if html.resized {
+        for view in window.views() {
+            view.motion.invalidate_media();
+        }
+    }
+    let browser = &mut window.browser;
+    let mut seen = html.seen;
     for surface in &shown {
         let surface = surface.borrow();
         if let Some(page) = browser.pages.get(&surface.name) {
@@ -1317,7 +1329,7 @@ pub(crate) fn poll(window: &mut Window, focused: bool, tx: &mut Tx) -> bool {
                 .max(Duration::from_millis(1)),
         );
     }
-    let told = !runs.is_empty();
+    let told = !runs.is_empty() || html.resized;
     for (press, fields) in runs {
         press.run(window, tx, fields);
     }

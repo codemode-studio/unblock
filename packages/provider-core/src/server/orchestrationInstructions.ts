@@ -17,6 +17,9 @@ You are working in a thread of Unblock, an app for working with coding agents. T
 - Subagents: use your own subagent tool when the child uses your agent and a model it offers. Use \`threads_delegate\` for another agent or model from \`threads_providers\`, a narrower access mode, or a separate checkout (\`isolation:"worktree"\`, read its work with \`threads_diff\` on the task's child thread).
 - A delegated task goes on by default: when it ends, this thread is woken with its result, even after your turn ended. Follow its \`next\`; don't poll \`threads_taskStatus\` or wait in a loop. Use \`mode:"wait"\` only when this turn needs the result. Stop a task you no longer need with \`threads_taskCancel\`.
 - As a delegated task, do the work yourself. Delegate further only when your task says to.`,
+  `### Showing a page
+
+Answer data with a trend or comparison with a chart, and show any visual asked for right here in the thread: check the HTML with \`threads_previewHtml\`, then show it with \`threads_renderHtml\`. It draws live in the user's own theme, with nothing to press. Don't open it in a browser, or give its path or source instead.`,
 ];
 
 export const UNBLOCK_ORCHESTRATION_INSTRUCTIONS = `

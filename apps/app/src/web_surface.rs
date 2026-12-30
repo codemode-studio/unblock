@@ -29,6 +29,10 @@ static FONT_STYLE: LazyLock<String> = LazyLock::new(|| {
         format!(r#"<style>@font-face{{font-family:"{name}";font-weight:100 900;src:url(data:font/ttf;base64,{data}) format("truetype")}}</style>"#)
     }).collect()
 });
+pub(crate) fn font_style() -> &'static str {
+    &FONT_STYLE
+}
+
 static VIEWER_3D_HTML: LazyLock<String> = LazyLock::new(|| {
     include_str!("../assets/viewer3d.html").replacen(
         "</head>",

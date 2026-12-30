@@ -194,6 +194,18 @@
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
+      "upstream": "apps/server/src/htmlRender/HtmlRender.ts",
+      "local": "src/htmlRender/HtmlRender.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
+      "patch": "Pages are drawn offline with a browser installed on this machine; the preview browser, thread viewers and public proxy are not ported."
+    },
+    {
+      "upstream": "apps/server/src/htmlRender/headlessChrome.ts",
+      "local": "src/htmlRender/headlessChrome.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
+      "patch": "Runs the installed browser with no network and refuses every other frame."
+    },
+    {
       "upstream": "apps/server/src/imageMime.ts",
       "local": "src/imageMime.ts",
       "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
@@ -602,7 +614,8 @@
     {
       "upstream": "apps/server/src/orchestration-v2/ThreadFind.ts",
       "local": "src/orchestration/ThreadFind.ts",
-      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
+      "patch": "Finds shown pages by the name the tool has here."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ThreadForkService.ts",

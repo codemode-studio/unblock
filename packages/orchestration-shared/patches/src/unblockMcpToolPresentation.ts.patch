@@ -9,6 +9,15 @@
    device_close: tool(["Close", "Closing", "Closed", "a device"], "device", "device"),
    run_scheduled_task_now: tool(
      ["Run", "Running", "Requested a run of", "a scheduled task"],
+@@ -488,7 +490,7 @@ const UNBLOCK_MCP_TOOL_DEFINITIONS = {
+   ),
+   un_thread_send_attachments: tool(["Send", "Sending", "Sent", "attachments"], "attachment-send"),
+   html_preview: tool(["Preview", "Previewing", "Previewed", "an HTML page"], "html-preview"),
+-  html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
++  threads_renderHtml: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
+   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
+   un_feedback: tool(["Write", "Writing", "Wrote", "Unblock feedback"], "feedback"),
+   tool_search: tool(["Search", "Searching", "Searched", "Unblock tools"], "tool-search"),
 @@ -542,6 +544,7 @@ function parseUnblockMcpToolName(value: string): string | null {
      return namespaceMatch.groups.tool ?? null;
    }

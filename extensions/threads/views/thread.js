@@ -21,6 +21,7 @@ const {
   openUrl,
   pickFiles,
   popover,
+  dialog,
   dialogActions,
   divider,
   fold,
@@ -45,6 +46,7 @@ const {
   tooltip,
   virtualRows,
   rowWithCalls,
+  htmlPage,
   webSurface,
   wrapAnywhere,
   videoStill,
@@ -357,6 +359,7 @@ function stateOf(threadId) {
     state = {
       comments: [],
       cited: null,
+      fullPage: null,
       citing: null,
       referred: null,
       pageNotes: [],
@@ -527,47 +530,31 @@ function extractMarkdownPreviews(content) {
   return found;
 }
 
+/** What a tool answered, out of the envelopes its provider put it in. */
+function toolAnswer(value, depth = 0) {
+  if (depth > 4) return null;
+  const read = parseJsonObject(value) ?? value;
+  if (Array.isArray(read))
+    return read.map(({ text } = {}) => toolAnswer(text, depth + 1)).find(Boolean) ?? null;
+  if (!read || typeof read !== "object") return null;
+  const inner = read.structuredContent ?? (Array.isArray(read.content) ? read.content : null);
+  return inner ? toolAnswer(inner, depth + 1) : read;
+}
+
+const stringOf = (value) => (typeof value === "string" && value ? value : undefined);
+
 function inlineSurfaceForTool(item) {
   if (!item || item.type !== "dynamic_tool") return null;
-  const out = parseJsonObject(item.output);
-  const inp = parseJsonObject(item.input);
-  const name = String(item.toolName ?? "").toLowerCase();
-  const isHtmlTool =
-    name.endsWith("html_render") ||
-    name.endsWith("html_preview") ||
-    name === "html.render" ||
-    name === "html.preview";
+  const out = toolAnswer(item.output);
   if (out?.htmlRender) {
-    const ref = out.htmlRender;
-    const html = out.html ?? inp?.html ?? null;
-    const src = out.path ?? inp?.path ?? out.url ?? null;
-    if (html || src) {
-      return {
-        kind: "html",
-        title: ref.title || inp?.title || "HTML Preview",
-        html: typeof html === "string" ? html : undefined,
-        src: typeof src === "string" ? src : undefined,
-        height: typeof ref.height === "number" ? ref.height : 340,
-      };
-    }
-  }
-  if (
-    isHtmlTool &&
-    (typeof inp?.html === "string" ||
-      typeof out?.html === "string" ||
-      typeof inp?.path === "string")
-  ) {
+    const { attachmentId, title, height, heights } = out.htmlRender;
     return {
       kind: "html",
-      title: String(inp?.title || out?.title || "HTML Preview"),
-      html:
-        typeof out?.html === "string"
-          ? out.html
-          : typeof inp?.html === "string"
-            ? inp.html
-            : undefined,
-      src: typeof inp?.path === "string" ? inp.path : undefined,
-      height: typeof inp?.height === "number" ? inp.height : 340,
+      title: title || "Page",
+      attachmentId: stringOf(attachmentId),
+      html: stringOf(out.html),
+      height,
+      heights,
     };
   }
   const app = out?.unblockMcpApp ?? out?.mcpApp;
@@ -677,9 +664,119 @@ function renderMediaChip(preview, key, links) {
   return onWeb ? openUrl({ url: preview.src }, [card]) : card;
 }
 
-/** The page or app a tool showed. One that is a file on another machine opens from a card. */
+const pageInset = 16;
+
+/** Where to read the page `spec` names: undefined until the kernel says, null when it can't. */
+function pageSource({ html, attachmentId, src }, links) {
+  if (html) return { html };
+  const shown = links?.detail?.shownFiles;
+  if (!shown) return src?.startsWith("/") ? { path: src } : null;
+  const file = shown.page(links.threadId, attachmentId ?? src, !!attachmentId);
+  return file && { path: file.path, revision: file.modifiedAt };
+}
+
+/** How tall a page is at `width` until it says so itself, from what the kernel measured of it. */
+function measuredHeight({ height = 320, heights }, width) {
+  if (!heights?.length) return height;
+  const above = heights.findIndex(([measured]) => measured >= width);
+  if (above === -1) return heights.at(-1)[1];
+  const below = heights[above][0] === width ? above : Math.max(0, above - 1);
+  return Math.max(heights[below][1], heights[above][1]);
+}
+
+/** The page `spec` names, live on the thread's own background. */
+function pageIn(id, spec, links, width) {
+  const source = pageSource(spec, links);
+  const { title } = spec;
+  const height = Math.max(80, Math.min(2000, measuredHeight(spec, width)));
+  if (source === undefined) return box({ key: "page-" + id, w: width, h: height });
+  if (source === null)
+    return row({ key: "page-" + id, w: width, h: 80, center: true }, [
+      label("Unable to load " + title, "body", { color: "text-weak" }),
+    ]);
+  return box({ key: "page-" + id, w: width, hoverGroup: true, hoverTransition: 0.15 }, [
+    htmlPage({ id, title, ...source, width, height }),
+    links?.threadId
+      ? box({ pin: { top: 8, right: 8 }, revealOnHover: true, hoverTransition: 0.15 }, [
+          iconButton({
+            key: "page-full-" + id,
+            title: "Open full screen",
+            symbol: "expand",
+            fill: "surface-floating",
+            border: "border-base",
+            borderWidth: 0.5,
+            onPress: () => {
+              stateOf(links.threadId).fullPage = { id, title, source, height, zoom: 1 };
+            },
+          }),
+        ])
+      : null,
+  ]);
+}
+
+/** The page a person opened over the thread. */
+function fullPage(threadId, room) {
+  const state = threadId && stateOf(threadId);
+  const open = state?.fullPage;
+  if (!open) return null;
+  const width = Math.round(Math.min(room.width * 0.92, 1176));
+  const step = (by) => {
+    const zoom = open.zoom + by;
+    if (zoom >= 0.5 && zoom <= 2) state.fullPage = { ...open, zoom };
+  };
+  return dialog(
+    {
+      key: "full-page",
+      title: open.title,
+      width,
+      flush: true,
+      headerDivider: true,
+      trailingHeader: [
+        iconButton({
+          key: "full-page-out",
+          title: "Zoom out",
+          symbol: "minus",
+          onPress: open.zoom > 0.5 ? () => step(-0.25) : undefined,
+        }),
+        button({
+          key: "full-page-zoom",
+          title: Math.round(open.zoom * 100) + "%",
+          label: "Reset zoom",
+          compact: true,
+          quiet: true,
+          onPress: () => (state.fullPage = { ...open, zoom: 1 }),
+        }),
+        iconButton({
+          key: "full-page-in",
+          title: "Zoom in",
+          symbol: "plus",
+          onPress: open.zoom < 2 ? () => step(0.25) : undefined,
+        }),
+      ],
+      focusReturn: "page-full-" + open.id,
+      onDismiss: () => (state.fullPage = null),
+    },
+    [
+      box({ w: "full", pad: pageInset, fill: "bg-base" }, [
+        htmlPage({
+          id: "full-" + open.id,
+          title: open.title,
+          ...open.source,
+          width: width - 2 * pageInset,
+          height: open.height,
+          maxHeight: Math.round(Math.min(room.height * 0.86, room.height - 160)),
+          zoom: open.zoom,
+          dialog: true,
+        }),
+      ]),
+    ],
+  );
+}
+
+/** The page or app a tool showed. */
 function toolSurface({ item, spec }, links, width) {
   const id = "tool-surface-" + item.id;
+  if (spec.kind === "html") return pageIn(id, spec, links, width);
   if (elsewhere(links) && !spec.html && !isUrl(spec.src)) return renderMediaChip(spec, id, links);
   return webSurface({
     id,
@@ -1918,29 +2015,27 @@ function renderMarkdown(
   return col({ w: "full", gap: 12 }, [
     mdNode,
     htmlPreview
-      ? webSurface({
-          id: "fence-html-" + id + "-" + htmlPreview.index,
-          kind: "html",
-          title: (htmlPreview.language || "html").toUpperCase() + " Preview",
-          html: htmlPreview.source,
-          cwd: elsewhere(links) ? undefined : links?.cwd,
-          width: surfaceW,
-          height: 320,
-          open: true,
-        })
+      ? pageIn(
+          "fence-" + id + "-" + htmlPreview.index,
+          { title: "HTML preview", html: htmlPreview.source },
+          links,
+          surfaceW,
+        )
       : null,
     ...embeds.map((embed, idx) =>
-      mediaCards[embed.kind] || (elsewhere(links) && !isUrl(embed.src))
-        ? renderMediaChip(embed, "media-" + id + "-" + idx, links)
-        : webSurface({
-            id: "embed-" + id + "-" + idx,
-            kind: embed.kind,
-            title: embed.title,
-            src: embed.src,
-            cwd: links?.cwd,
-            width: surfaceW,
-            height: embed.kind === "html" ? 340 : 360,
-          }),
+      embed.kind === "html" && !isUrl(embed.src)
+        ? pageIn("embed-" + id + "-" + idx, embed, links, surfaceW)
+        : mediaCards[embed.kind] || embed.kind === "html" || elsewhere(links)
+          ? renderMediaChip(embed, "media-" + id + "-" + idx, links)
+          : webSurface({
+              id: "embed-" + id + "-" + idx,
+              kind: embed.kind,
+              title: embed.title,
+              src: embed.src,
+              cwd: links?.cwd,
+              width: surfaceW,
+              height: 360,
+            }),
     ),
   ]);
 }
@@ -3355,7 +3450,7 @@ function botStatus(bot, launch, isCentered, working) {
   );
 }
 
-const imagesIn = (text, detail) => (text?.includes("![") ? detail?.shownFiles?.version : undefined);
+const imagesIn = (text, detail) => (text?.includes("](") ? detail?.shownFiles?.version : undefined);
 
 function rowDrawn(entry, index, count, detail) {
   const first = index === 0;
@@ -3443,6 +3538,7 @@ function rowDrawn(entry, index, count, detail) {
       entry.surface.item,
       entry.surface.spec.html,
       entry.surface.spec.src,
+      detail?.shownFiles?.version,
       first,
       last,
     ];
@@ -5169,6 +5265,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
 }
 
 module.exports = {
+  fullPage,
   comments(threadId) {
     return stateOf(threadId).comments;
   },

@@ -327,7 +327,8 @@
     {
       "upstream": "packages/shared/src/htmlRender.ts",
       "local": "src/htmlRender.ts",
-      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
+      "patch": "The tool that shows a page is the command threads.renderHtml."
     },
     {
       "upstream": "packages/shared/src/htmlRender/assets.generated.ts",
@@ -680,7 +681,7 @@
       "upstream": "packages/shared/src/t3McpToolPresentation.ts",
       "local": "src/unblockMcpToolPresentation.ts",
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
-      "patch": "Reads a bare un_* tool name before stripping an un prefix: the renamed server and tool prefix are both un. Names the device commands T3 Code has no tool for."
+      "patch": "Reads a bare un_* tool name before stripping an un prefix: the renamed server and tool prefix are both un. Names the device commands T3 Code has no tool for. Lists the page tool as threads_renderHtml."
     },
     {
       "upstream": "packages/shared/src/t3ProjectFile.ts",

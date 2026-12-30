@@ -34,7 +34,7 @@ import {
 } from "./htmlRender/assets.generated.ts";
 import { graphemeCutIndex } from "./String.ts";
 
-export const HTML_RENDER_TOOL_NAME = "html_render";
+export const HTML_RENDER_TOOL_NAME = "threads_renderHtml";
 export const HTML_RENDER_MIN_HEIGHT = 80;
 export const HTML_RENDER_MAX_HEIGHT = 2000;
 // A client fits the frame to the live page up to this height. It only stops a

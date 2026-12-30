@@ -490,7 +490,7 @@ const UNBLOCK_MCP_TOOL_DEFINITIONS = {
   ),
   un_thread_send_attachments: tool(["Send", "Sending", "Sent", "attachments"], "attachment-send"),
   html_preview: tool(["Preview", "Previewing", "Previewed", "an HTML page"], "html-preview"),
-  html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
+  threads_renderHtml: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
   un_feedback: tool(["Write", "Writing", "Wrote", "Unblock feedback"], "feedback"),
   tool_search: tool(["Search", "Searching", "Searched", "Unblock tools"], "tool-search"),

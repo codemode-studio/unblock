@@ -849,12 +849,8 @@ pub(super) fn shown_preview() -> (Runtime<Window>, Receiver<Value>) {
                     "type": "dynamic_tool",
                     "runId": "r1",
                     "status": "completed",
-                    "toolName": "html_render",
-                    "input": { "title": "chart", "html": "<h1>98ms p95</h1>" },
-                    "output": {
-                        "htmlRender": { "attachmentId": "chart", "title": "chart", "height": 240 },
-                        "html": "<h1>98ms p95</h1>"
-                    }
+                    "toolName": "chart",
+                    "output": { "unblockMcpApp": { "tool": "chart", "html": "<h1>98ms p95</h1>" } }
                 } }]
             }
         }),

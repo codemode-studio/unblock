@@ -15,6 +15,7 @@ export const FRAME_SCENARIOS = [
   "browser",
   "side-chat",
   "typing",
+  "pages",
   "inbox-open",
   "inbox-scroll",
   "inbox-select",

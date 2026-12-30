@@ -97,6 +97,7 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as SecretValues from "./secret-values.ts";
 import * as PullRequestHost from "./pull-request-host.ts";
+import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as PullRequestSyncReactor from "../orchestration/PullRequestSyncReactor.ts";
 import * as PullRequestWatchReactor from "../orchestration/PullRequestWatchReactor.ts";
@@ -948,6 +949,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
     layerContinuationWorker,
     layerDelegatedTaskQuestions,
     layerUsageLimitRecovery,
+    HtmlRender.layer.pipe(Layer.provide(McpProviderSessions.layer)),
   );
   const layerStarted = Layer.effectDiscard(
     Effect.gen(function* () {

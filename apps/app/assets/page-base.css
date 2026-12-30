@@ -1,0 +1,31 @@
+/* From T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/htmlRender/base.css. Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE. */
+html {
+  box-sizing: border-box;
+  padding: 8px;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  scrollbar-width: none;
+}
+html::-webkit-scrollbar {
+  display: none;
+}
+body {
+  margin: 0;
+}
+code,
+kbd,
+pre,
+samp {
+  font-family: var(--font-mono);
+}
+:where(:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+:where(img:not(a[href] img, button img)) {
+  cursor: zoom-in;
+}

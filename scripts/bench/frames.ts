@@ -106,6 +106,7 @@ const ScriptedTurnSchema = S.decodeUnknownSync(
     runId: S.String,
     text: S.String,
     cwd: S.String,
+    environment: S.Record(S.String, S.String),
   }),
 );
 
@@ -158,6 +159,13 @@ const longReply = () =>
       `Closing ${i + 1}.`,
   ).join("\n\n");
 
+const htmlPage = (at: number) =>
+  `<h3>Machine ${at}</h3><div style="display:flex;align-items:flex-end;gap:8px;height:180px">${Array.from(
+    { length: 24 },
+    (_, bar) =>
+      `<div style="flex:1;height:${20 + ((bar * at * 37) % 150)}px;background:var(--chart-1, teal)"></div>`,
+  ).join("")}</div>`;
+
 const sampleSource = (version: number) =>
   Array.from(
     { length: 48 },
@@ -194,10 +202,10 @@ const runSingle = async (
   });
 
   const execFileAsync = promisify(execFile);
-  const execute = async (file: string, args: string[]) => {
+  const execute = async (file: string, args: string[], over: Record<string, string> = {}) => {
     const { stdout } = await execFileAsync(process.execPath, [file, ...args], {
       cwd: REPO,
-      env,
+      env: { ...env, ...over },
       timeout: 120_000,
     });
     return stdout.trim();
@@ -606,6 +614,48 @@ const runSingle = async (
         });
         await sleep(120);
       });
+
+      if (want.has("pages")) {
+        const { threadId: paged } = (await invoke("threads.create", {
+          folder: repo,
+          title: "Pages in a thread",
+          modelSelection: MODEL_SELECTION,
+          accessMode: ACCESS_MODE,
+        })) as { threadId: string };
+        const sent = (await invoke("threads.send", {
+          threadId: paged,
+          text: "Show every machine.",
+        })) as { runId: string };
+        const { turn, environment } = await nextTurn(paged);
+        await inSequence(indexes(24), async (at) => {
+          const page = { title: `Machine ${at + 1}`, html: htmlPage(at + 1), height: 260 };
+          const args = ["run", "threads.renderHtml", "--input", JSON.stringify(page)];
+          const output = JSON.parse(await execute("apps/cli/src/main.ts", args, environment));
+          const item = {
+            kind: "tool",
+            itemId: `page-${at}`,
+            toolName: "mcp__un__threads_renderHtml",
+          };
+          await invoke("scripted.items", { turn, items: [{ ...item, input: page, output }] });
+        });
+        await invoke("scripted.complete", { turn });
+        await waitForRun(paged, sent.runId);
+        await tap(paged);
+        const viewport = `transcript-${paged}-viewport`;
+        await wait({ key: viewport });
+        await sleep(2_500);
+        const { tree } = (await call("tree")) as { tree: { elements: ReadonlyArray<TreeElement> } };
+        assert.ok(
+          tree.elements.some((e) => e.key?.startsWith("html-page-tool") && e.opacity !== 0),
+          "No page drew itself",
+        );
+        await measure("pages", async () => {
+          await inSequence(indexes(120), async (i) => {
+            await input([{ type: "wheel", key: viewport, dy: i < 60 ? 100 : -100, precise: true }]);
+          });
+          await sleep(300);
+        });
+      }
 
       if (inbox) {
         const wheel = (dy: number) =>

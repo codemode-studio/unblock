@@ -5012,6 +5012,7 @@ impl View {
             .node(crate::video_surface::node())
             .node(crate::terminal_surface::node(current.clone(), sizes.clone()))
             .node(crate::browser_surface::node(current.clone(), picker.clone()))
+            .node(crate::html_page::node(current.clone()))
             .node(crate::extension_views::node(extension_views.clone()))
             .node(icons::node())
             .node(crate::file_icons::node())
