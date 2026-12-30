@@ -618,7 +618,8 @@ const make = Effect.gen(function* () {
                 const outcome = yield* follow;
                 if (Result.isSuccess(outcome)) return;
                 const error = outcome.failure;
-                if (!passing(error)) {
+                const dropped = away && error._tag === "StreamNotFound";
+                if (!passing(error) && !dropped) {
                   return yield* error._tag === "CallNotSent" || error._tag === "LinkNotFound"
                     ? error
                     : failed(error.message);

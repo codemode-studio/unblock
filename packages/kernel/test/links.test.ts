@@ -13,6 +13,7 @@ import {
 import { ExtensionId } from "@unblock/contracts/extension";
 import type { Link, LinksFile } from "@unblock/contracts/link";
 import { SettingsUnavailable } from "@unblock/contracts/setting";
+import { StreamEnded, StreamNotFound } from "@unblock/contracts/stream";
 import {
   base32,
   codeFingerprint,
@@ -1053,5 +1054,46 @@ describe("unlinking", () => {
       remaining: 0,
     });
     expect(JSON.parse(files.get("links.json")!)).toEqual({ version: 1, links: [] });
+  });
+});
+
+const item = (sequence: number) => Stream.succeed({ sequence, item: "shown" });
+
+describe("streams of a linked machine", () => {
+  const id = "threads.shell";
+  const watched = (...answers: Array<ReturnType<RemoteDialer.Dialed["subscribe"]>>) => {
+    const dialer = new FakeDialer();
+    dialer.answer = (urls) =>
+      Effect.succeed({
+        ...dialer.reached(urls[0] ?? "", () => Effect.succeed("ok")),
+        subscribe: () => answers.shift() ?? Stream.never,
+      });
+    return run(
+      Effect.gen(function* () {
+        const service = yield* links;
+        const following = yield* service
+          .watch("bot-box", { stream: id, input: {}, caller: owner })
+          .pipe(
+            Stream.map((each) => ("away" in each ? "away" : each.sequence)),
+            Stream.take(3),
+            Stream.runCollect,
+            outcome,
+            Effect.forkScoped,
+          );
+        yield* TestClock.adjust("1 minute");
+        return yield* Fiber.join(following);
+      }),
+      dialer,
+      fileOf(linkTo(BOT_BOX)),
+    );
+  };
+
+  it("waits for a stream that machine dropped while it stops, and not for one it never had", async () => {
+    const missing = Stream.fail(new StreamNotFound({ id }));
+    const stopping = Stream.concat(item(1), Stream.fail(new StreamEnded({ id })));
+    expect(await watched(stopping, missing, item(2))).toEqual({ ok: [1, "away", 2] });
+    expect(await watched(missing)).toEqual({
+      error: "threads.shell on bot-box stopped: No stream named threads.shell.",
+    });
   });
 });
