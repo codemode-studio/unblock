@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::sync::{Mutex, OnceLock};
 
 use rune_notify::{Identity, Permission};
@@ -31,6 +32,15 @@ pub trait NotificationSink {
 struct PendingState {
     probe_done: bool,
     queue: Vec<PostedNotification>,
+    /// What macOS shows once the person answers its permission prompt.
+    awaiting: Vec<PostedNotification>,
+}
+
+impl PendingState {
+    fn forget(&mut self, gone: impl Fn(&PostedNotification) -> bool) {
+        self.queue.retain(|item| !gone(item));
+        self.awaiting.retain(|item| !gone(item));
+    }
 }
 
 fn clicks() -> &'static Mutex<Vec<String>> {
@@ -121,7 +131,10 @@ fn handle_readiness(permission: Permission) {
     }
 }
 
+static REGISTERED: OnceLock<()> = OnceLock::new();
+
 pub fn register() {
+    let _ = REGISTERED.set(());
     let _ = rune_notify::register(&Identity::new("unblock", "Unblock"));
     rune_notify::on_click(|click| {
         if let Some(thread_id) = click.get("threadId") {
@@ -131,6 +144,26 @@ pub fn register() {
     rune_notify::on_permission_change(handle_readiness);
     rune_notify::permission(handle_readiness);
     rune_notify::prepare();
+}
+
+/// Where a window's notifications go: the system, or nowhere in an app that never registered.
+pub fn sink() -> Rc<dyn NotificationSink> {
+    match REGISTERED.get() {
+        Some(()) => Rc::new(OsNotificationSink),
+        None => Rc::new(Silent),
+    }
+}
+
+struct Silent;
+
+impl NotificationSink for Silent {
+    fn post(&self, _: &PostedNotification) {}
+    fn dismiss(&self, _: &str) {}
+    fn dismiss_group(&self, _: &str) {}
+    fn preview(&self, _: &str) {}
+    fn poll_clicks(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 #[derive(Default)]
@@ -161,14 +194,14 @@ impl NotificationSink for OsNotificationSink {
 
     fn dismiss(&self, id: &str) {
         if let Ok(mut state) = pending().lock() {
-            state.queue.retain(|entry| entry.id != id);
+            state.forget(|item| item.id == id);
         }
         rune_notify::remove(&[id]);
     }
 
     fn dismiss_group(&self, thread_id: &str) {
         if let Ok(mut state) = pending().lock() {
-            state.queue.retain(|entry| entry.thread_id != thread_id);
+            state.forget(|item| item.thread_id == thread_id);
         }
         rune_notify::remove_group(thread_id);
     }
@@ -301,17 +334,31 @@ mod tests {
         );
     }
 
-    #[test]
-    fn upsert_pending_replaces_same_id_and_preserves_order() {
-        let mut queue = Vec::new();
-        let sample = |id: &str, body: &str| PostedNotification {
+    fn sample(id: &str, body: &str) -> PostedNotification {
+        PostedNotification {
             id: id.to_owned(),
             thread_id: "t1".to_owned(),
             title: "T".to_owned(),
             body: body.to_owned(),
             time_sensitive: false,
             sound: Some("felt".to_owned()),
-        };
+        }
+    }
+
+    #[test]
+    fn a_dismissed_notification_no_longer_waits_for_permission() {
+        let mut state = PendingState::default();
+        upsert_pending(&mut state.awaiting, sample("a", "one"));
+        upsert_pending(&mut state.awaiting, sample("b", "two"));
+        state.forget(|item| item.id == "a");
+        assert_eq!(state.awaiting, [sample("b", "two")]);
+        state.forget(|item| item.thread_id == "t1");
+        assert!(state.awaiting.is_empty());
+    }
+
+    #[test]
+    fn upsert_pending_replaces_same_id_and_preserves_order() {
+        let mut queue = Vec::new();
         upsert_pending(&mut queue, sample("a", "one"));
         upsert_pending(&mut queue, sample("b", "two"));
         upsert_pending(&mut queue, sample("a", "updated"));

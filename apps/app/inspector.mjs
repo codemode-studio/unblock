@@ -38,12 +38,7 @@ export async function withApp(args, out, drive, env = process.env, profile = "de
   const app = spawn(
     `.scratch/target/app/${profile === "dev" ? "debug" : profile}/unblock`,
     [...args, "--inspect-socket", relative(root, path)],
-    // The window gets no session bus, so its notifications and their sounds never reach the person here.
-    {
-      cwd: root,
-      env: { ...env, DBUS_SESSION_BUS_ADDRESS: "unix:path=/nonexistent" },
-      stdio: "inherit",
-    },
+    { cwd: root, env, stdio: "inherit" },
   );
   const exited = once(app, "exit");
   let socket;

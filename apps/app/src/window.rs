@@ -1134,7 +1134,7 @@ impl Window {
             #[cfg(test)]
             notifications: Rc::new(crate::notifications::RecordingSink::default()),
             #[cfg(not(test))]
-            notifications: Rc::new(crate::notifications::OsNotificationSink),
+            notifications: crate::notifications::sink(),
             pending_fonts: None,
             quit_requested: false,
             developer_tools: None,

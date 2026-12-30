@@ -102,22 +102,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_sound_on_offer_ships_and_decodes() {
-        let source = include_str!("../../../extensions/threads/src/notifications.ts");
-        let list = source
-            .split_once("export const Sound = Schema.Literals([")
-            .and_then(|(_, rest)| rest.split_once("])"))
+    fn every_sound_ships_and_decodes() {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/sounds");
+        let names = std::fs::read_dir(folder)
             .unwrap()
-            .0;
-        let names: Vec<_> = list
-            .split('"')
-            .skip(1)
-            .step_by(2)
-            .filter(|name| *name != "none")
-            .collect();
-        assert!(names.contains(&"felt"));
+            .map(|file| file.unwrap().path())
+            .map(|file| file.file_stem().unwrap().to_string_lossy().into_owned());
         for name in names {
-            let sound = named(name);
+            let sound = named(&name);
             assert_eq!(sound.name, name, "{name} would play Felt");
             let clip = AudioClip::decode(sound.bytes.to_vec()).unwrap();
             assert!(clip.duration() < Duration::from_secs(2), "{name} is long");

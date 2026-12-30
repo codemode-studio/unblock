@@ -5,7 +5,7 @@
 use rune_notify::PermissionOptions;
 use rune_objc::{AnyObject, Block, NSString, Retained, autoreleasepool, class, msg_send};
 
-use super::PostedNotification;
+use super::{PostedNotification, pending, upsert_pending};
 
 /// `UNNotificationInterruptionLevel`.
 const ACTIVE: usize = 1;
@@ -16,10 +16,20 @@ pub fn post(item: &PostedNotification) -> bool {
     if !rune_notify::available() {
         return false;
     }
-    let item = item.clone();
+    let id = item.id.clone();
+    upsert_pending(
+        &mut pending().lock().unwrap_or_else(|e| e.into_inner()).awaiting,
+        item.clone(),
+    );
     rune_notify::request_permission_with_options(
         PermissionOptions::new().sound(true),
         move |permission| {
+            // Held while adding, so a dismissal comes either before it or after it.
+            let mut state = pending().lock().unwrap_or_else(|e| e.into_inner());
+            let Some(at) = state.awaiting.iter().position(|item| item.id == id) else {
+                return;
+            };
+            let item = state.awaiting.remove(at);
             if permission.is_allowed() {
                 add(&item);
             }

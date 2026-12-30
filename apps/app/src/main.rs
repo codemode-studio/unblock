@@ -53,6 +53,11 @@ fn checkout() -> Option<PathBuf> {
     cfg!(debug_assertions).then(|| PathBuf::from(folder))
 }
 
+/// Whether a test drives this window, which then keeps its notifications and sounds to itself.
+fn is_inspected(args: &[String]) -> bool {
+    args.iter().any(|arg| arg.starts_with("--inspect-socket"))
+}
+
 fn main() {
     let (launch, args) = options(std::env::args().skip(1)).unwrap_or_else(|reason| {
         eprintln!("{reason}");
@@ -65,7 +70,9 @@ fn main() {
     {
         return;
     }
-    unblock_app::notifications::register();
+    if !is_inspected(&args) {
+        unblock_app::notifications::register();
+    }
     unblock_app::window::app(launch, checkout())
         .args(args)
         .run();
