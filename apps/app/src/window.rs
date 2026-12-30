@@ -7350,6 +7350,25 @@ mod tests {
         assert!(rt.find("preview-thread-007").is_none());
     }
 
+    /// Reads the window before and after a frame that no image finished decoding for, since one
+    /// that did draws the window again.
+    fn across_a_quiet_frame<T>(
+        rt: &mut Runtime<Window>,
+        read: impl Fn(&Window) -> T,
+        between: impl Fn(),
+    ) -> (T, T) {
+        loop {
+            let images = rt.state.image_revision;
+            let before = read(&rt.state);
+            between();
+            rt.update(|_, _| {});
+            rt.frame(1. / 60.);
+            if rt.state.image_revision == images {
+                return (before, read(&rt.state));
+            }
+        }
+    }
+
     #[test]
     fn unchanged_frame_skips_both_scripts() {
         let mut rt = desktop_runtime();
@@ -7361,9 +7380,8 @@ mod tests {
         };
         let initial = calls(&rt.state);
         assert!(initial.0 > 0 && initial.1 > 0);
-        rt.update(|_, _| {});
-        rt.frame(1. / 60.);
-        assert_eq!(initial, calls(&rt.state));
+        let (before, after) = across_a_quiet_frame(&mut rt, calls, || {});
+        assert_eq!(before, after);
     }
 
     #[test]
@@ -7713,7 +7731,11 @@ mod tests {
                 .unwrap()
                 .iter()
                 .any(|v| v["item"]["status"] == "running");
-            let mut rt = runtime(init());
+            let mut rt = runtime(Window::new(
+                shell_sources(desktop()),
+                serde_json::from_str(include_str!("../fixtures/threads.sidebar.json")).unwrap(),
+                json!({ "bots": [] }),
+            ));
             rt.state
                 .rows
                 .script

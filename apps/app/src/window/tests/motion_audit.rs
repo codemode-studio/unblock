@@ -747,26 +747,27 @@ fn rows_updates_hovers_and_shimmer_skip_shell_redraws() {
 fn media_loaded_for_a_window_on_another_thread_redraws_nothing_here() {
     let mut rt = desktop_runtime();
     rt.frame(0.4);
-    let drawn = |rt: &Runtime<Window>| (rt.state.shell.drawn(), rt.state.rows.drawn());
-    let before = drawn(&rt);
-    std::thread::spawn(|| {
-        let (decoded, woken) = channel();
-        crate::images::set_waker(std::sync::Arc::new(move || {
-            let _ = decoded.send(());
-        }));
-        let images = crate::images::revision();
-        crate::images::resolve_image("provider-icon://antigravity", None).unwrap();
-        while crate::images::revision() == images {
-            woken.recv().unwrap();
-        }
-        let previews = web_surface::revision();
-        let _shown = super::pages::shown_preview();
-        assert_ne!(web_surface::revision(), previews);
-    })
-    .join()
-    .unwrap();
-    rt.frame(1. / 60.);
-    assert_eq!(drawn(&rt), before);
+    let drawn = |window: &Window| (window.shell.drawn(), window.rows.drawn());
+    let load_elsewhere = || {
+        std::thread::spawn(|| {
+            let (decoded, woken) = channel();
+            crate::images::set_waker(std::sync::Arc::new(move || {
+                let _ = decoded.send(());
+            }));
+            let images = crate::images::revision();
+            crate::images::resolve_image("provider-icon://antigravity", None).unwrap();
+            while crate::images::revision() == images {
+                woken.recv().unwrap();
+            }
+            let previews = web_surface::revision();
+            let _shown = super::pages::shown_preview();
+            assert_ne!(web_surface::revision(), previews);
+        })
+        .join()
+        .unwrap();
+    };
+    let (before, after) = across_a_quiet_frame(&mut rt, drawn, load_elsewhere);
+    assert_eq!(after, before);
 }
 
 #[test]

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { makeFakeGitHub } from "../apps/cli/test/fake-github.ts";
 import { signInGh } from "../apps/cli/test/gh-accounts.ts";
 import { checkTemplates } from "./verify-workflows.mjs";
+import { addIcon } from "./verify-workspace.mjs";
 
 /** Creates, changes, runs and repairs automations in the window, checking each step at the kernel. */
 export async function checkAutomations({
@@ -194,6 +195,7 @@ export async function checkGitHubTriggers({
       execFileSync("git", args, { env });
     }
     const { project: watched } = await run("projects.add", { folder, title: "vorea" });
+    await addIcon(run, env, watched, folder, "vorea");
     await run("threads.create", {
       folder,
       title: "Polish the page",
@@ -339,7 +341,7 @@ export async function checkGitHubTriggers({
     await tap("routine-field-opt-0");
     await capture("routine-github-check");
     await tap("routine-close");
-    const [bot] = (await run("bots.list")).bots;
+    const bot = (await run("bots.list")).bots.find(({ name }) => name === "Radar");
     assert.deepEqual(bot.avatar, {
       color: "green",
       face: { character: "sprout", style: "soft-matte" },

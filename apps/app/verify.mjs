@@ -36,20 +36,13 @@ function destructiveButton(elements, key, height) {
   assert.equal(button.shadows?.length ?? 0, 0, key);
 }
 
-function workingBot(elements) {
-  const chief = elements.filter((e) => e.path.includes("/bot-chief/"));
-  const ring = chief.find((e) => e.radius > 12 && e.fill === "#00000000");
-  assert(ring, "Working bot has no ring");
-  const parent = ring.path.slice(0, ring.path.lastIndexOf("/"));
-  const letter = chief.find((e) => e.text === "C" && e.path.startsWith(parent));
-  assert(letter, "Working bot has no initial");
-  const avatar = chief.find((e) => e.path === letter.path.slice(0, letter.path.lastIndexOf("/")));
-  assert(avatar);
-  for (const axis of [0, 1]) {
-    const center = letter.rect[axis] + letter.rect[axis + 2] / 2;
-    assert.equal(Math.round(ring.rect[axis]) + ring.rect[axis + 2] / 2, Math.round(center));
-  }
-  return [avatar.rect, ring.rect];
+/** Where a bot's avatar sits and where its eyes, drawn over it last, are at this moment. */
+function botAvatar(elements, id) {
+  const drawn = elements.filter(
+    (e) => e.path.includes(`/${id}/`) && e.rect[2] === 22 && e.rect[3] === 22,
+  );
+  assert(drawn.length > 1, id + " has no avatar of 22 pixels");
+  return { rect: drawn[0].rect, eyes: drawn.at(-1).rect };
 }
 
 const base = resolve(import.meta.dirname, "../../.scratch/app");
@@ -93,7 +86,14 @@ await withApp(
     const stack = await capture("bot-stack");
     await tap("bots");
     await call("clock", { advance: 0.5 });
-    assert.deepEqual(workingBot(stack), workingBot(selected));
+    assert.deepEqual(botAvatar(stack, "bot-chief").rect, botAvatar(selected, "bot-chief").rect);
+    const looks = new Set();
+    for (let look = 0; look < 4; look++) {
+      await call("clock", { advance: 0.2 });
+      const { tree } = await call("tree");
+      looks.add(botAvatar(tree.elements, "bot-chief").eyes[0]);
+    }
+    assert(looks.size > 1, "A working bot's eyes stay still");
     await tap("thread-003");
     await tap("thread-options");
     await press("Down");

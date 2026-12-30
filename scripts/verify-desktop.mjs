@@ -14,6 +14,7 @@ import { checkPairing } from "./verify-pairing.mjs";
 import { checkSideChats } from "./verify-side-chats.mjs";
 import { checkTerminal, shellSays } from "./verify-terminal.mjs";
 import { checkWorkflows } from "./verify-workflows.mjs";
+import { addBots, addIcon } from "./verify-workspace.mjs";
 
 const JOURNEYS = [
   "threads",
@@ -285,6 +286,8 @@ const check = async (socket) => {
     value: { enabled: true, host: "127.0.0.1", port: 0 },
   });
   const { project } = await run("projects.add", { folder: repo, title: projectTitle });
+  await addIcon(run, env, project, repo, "monodrive");
+  await addBots(run, modelSelection);
   const { threadId, agentFolder } = await run("threads.create", {
     folder: repo,
     title: threadTitle,
@@ -574,6 +577,7 @@ const check = async (socket) => {
         folder: other,
         title: "Unblock",
       });
+      await addIcon(run, env, empty, other, "unblock");
       const defaultModelSelection = { instanceId: "scripted", model: "sync-model" };
       await run("projects.update", { projectId: empty.id, defaultModelSelection });
       await tap("new-thread");

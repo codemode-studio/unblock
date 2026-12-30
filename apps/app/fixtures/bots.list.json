@@ -3,25 +3,25 @@
     {
       "id": "bot-chief",
       "name": "Chief of Staff",
-      "avatar": { "color": "green" },
+      "avatar": { "color": "green", "face": { "style": "soft-matte", "character": "rover" } },
       "state": { "kind": "working" }
     },
     {
       "id": "bot-shipwright",
       "name": "Shipwright",
-      "avatar": { "color": "blue" },
+      "avatar": { "color": "blue", "face": { "style": "dither", "character": "nova" } },
       "state": { "kind": "watching", "subject": "#212" }
     },
     {
       "id": "bot-courier",
       "name": "Courier",
-      "avatar": { "color": "pink" },
+      "avatar": { "color": "pink", "face": { "style": "soft-matte", "character": "bun" } },
       "state": { "kind": "needsYou" }
     },
     {
       "id": "bot-radar",
       "name": "Radar",
-      "avatar": { "color": "orange" },
+      "avatar": { "color": "orange", "face": { "style": "dither", "character": "sprout" } },
       "state": { "kind": "scheduled", "nextRun": "Mon 8:00" }
     }
   ]
