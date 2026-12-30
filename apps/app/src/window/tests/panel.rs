@@ -1612,7 +1612,7 @@ fn linked_items_modal_keeps_refusals_in_dialog_and_read_errors_compact() {
 
 #[test]
 fn code_html_and_3d_previews_fill_panel_and_resolve_inside_worktree() {
-    let _browser = web_surface::fake::install();
+    let browser = web_surface::fake::install();
     let base = crate::scratch_path("code-preview");
     let repo = base.join("repo");
     let worktree = base.join("worktree");
@@ -1682,6 +1682,41 @@ fn code_html_and_3d_previews_fill_panel_and_resolve_inside_worktree() {
         shows(&rt, "<h1>Updated</h1>") && !shows(&rt, "<h1>Report</h1>"),
         "HTML preview reload must re-read the file from disk and clear cached source highlights"
     );
+
+    let start = "<h1>Long</h1>";
+    std::fs::write(worktree.join("long.html"), format!("{start}<p>The end</p>")).unwrap();
+    rt.update(|s, _| {
+        s.shell
+            .script
+            .call(
+                "patch",
+                [Data::from_json(
+                    &json!({"t":{"openPanel":{"kind":"code","path":"long.html"}}}),
+                )],
+            )
+            .unwrap();
+    });
+    rt.frame(0.4);
+    let read_long = next_call(&rx, "projects.readFile");
+    reply(
+        &mut rt,
+        &read_long,
+        json!({"relativePath":"long.html","binary":false,"contents":start,"byteLength":2_000_000,"truncated":true}),
+    );
+    rt.frame(0.2);
+    let drawn = |text: &str| {
+        browser.borrow().iter().any(|(method, params)| {
+            method == "Page.setDocumentContent" && params["html"].as_str().unwrap().contains(text)
+        })
+    };
+    assert!(
+        drawn("The end"),
+        "a page too long to read whole must still be drawn to its end"
+    );
+    assert!(!shows(&rt, "Showing the first 1 MiB"));
+    rt.click("code-preview");
+    rt.frame(0.2);
+    assert!(shows(&rt, "Showing the first 1 MiB"));
 
     rt.update(|s, _| {
         s.shell

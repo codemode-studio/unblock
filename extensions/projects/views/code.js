@@ -156,6 +156,24 @@ function mediaOf(input, file) {
   return root ? { kind, path: within(root, rel) } : null;
 }
 
+const isPage = (doc) => doc.html && !doc.source;
+
+/** Whether the start of a file is all this tab shows. A page is drawn from the file itself. */
+const isCut = (doc, file) => Boolean(file?.truncated) && !isPage(doc);
+
+/** What a page is drawn from: the file when its text was too long to read, else that text. */
+function pageOf(input, doc, file) {
+  const folder = input.cwd ?? input.project?.workspaceRoot;
+  if (!file.truncated || input.tab.side === "old")
+    return { html: doc.body ?? doc.lines.join("\n"), cwd: input.linked ? undefined : folder };
+  const { root, rel, node } = placeOf(input, file);
+  if (node) return { node };
+  return {
+    src: rel.replace(/[%?#]/g, encodeURIComponent),
+    cwd: rel.startsWith("/") ? rel.slice(0, rel.lastIndexOf("/")) || "/" : root,
+  };
+}
+
 function content(input, doc, file, line, find) {
   if (!file) return label("File unavailable", "body", { pad: 16 });
   const named = file.relativePath ?? input.tab.path ?? "";
@@ -166,7 +184,7 @@ function content(input, doc, file, line, find) {
   const { root, rel, node } = drawn ? placeOf(input, file) : {};
   if (node) return node;
   const panelW = Math.max(240, Math.round(input.width ?? 480));
-  const chromeH = 44 + (find ? 44 : 0) + (file.truncated ? 24 : 0);
+  const chromeH = 44 + (find ? 44 : 0) + (isCut(doc, file) ? 24 : 0);
   const panelH = Math.max(120, Math.round((input.height ?? 520) - chromeH));
   if (isModel) {
     return box({ key: "binary-preview", w: "full", grow: 1, minH: 0, clip: true }, [
@@ -221,14 +239,15 @@ function content(input, doc, file, line, find) {
     ]);
   }
   if (doc.markdown && !doc.source) return markdown(input, doc);
-  if (doc.html && !doc.source) {
+  if (isPage(doc)) {
+    const { node: waiting, ...page } = pageOf(input, doc, file);
+    if (waiting) return waiting;
     return box({ key: "html-preview", w: "full", grow: 1, minH: 0, clip: true }, [
       ui.webSurface({
         id: "code-html-" + doc.key,
         kind: "html",
         title: nameOf(input.tab.path),
-        html: doc.body ?? doc.lines.join("\n"),
-        cwd: input.linked ? undefined : (input.cwd ?? input.project?.workspaceRoot),
+        ...page,
         width: panelW,
         height: panelH,
         open: true,
@@ -279,12 +298,12 @@ module.exports = (input) => {
   const isModel = isModelPath(file?.relativePath ?? path);
   const canTogglePreview = doc.markdown || doc.html || (isModel && !file?.binary);
   const preview = canTogglePreview && !doc.source;
-  const webPreview = (doc.html && !doc.source) || (isModel && (file?.binary || !doc.source));
+  const webPreview = isPage(doc) || (isModel && (file?.binary || !doc.source));
   const line = find?.query ? find.matches[find.index] : doc.line;
   const media = mediaOf(input, file);
   if (input.bare)
     return col({ key: "code-view", exit: "none", w: "full", grow: 1, minH: 0 }, [
-      file?.truncated ? label("Showing the first 1 MiB", "meta", { px: 14, pb: 8 }) : null,
+      isCut(doc, file) ? label("Showing the first 1 MiB", "meta", { px: 14, pb: 8 }) : null,
       file?.loading ? null : content(input, doc, file, line, null),
     ]);
   return col({ key: "code-view", exit: "none", w: "full", grow: 1, minH: 0 }, [
@@ -356,7 +375,7 @@ module.exports = (input) => {
           doc.find = null;
         })
       : null,
-    file?.truncated ? label("Showing the first 1 MiB", "meta", { px: 14, pb: 8 }) : null,
+    isCut(doc, file) ? label("Showing the first 1 MiB", "meta", { px: 14, pb: 8 }) : null,
     file?.loading ? null : content(input, doc, file, line, find),
   ]);
 };
