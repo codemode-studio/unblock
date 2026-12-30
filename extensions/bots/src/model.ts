@@ -29,17 +29,22 @@ export const AVATAR_COLORS: ReadonlyArray<AvatarColor> = [
   "purple",
 ];
 
-export const colorForName = (name: string): AvatarColor => {
+const hashOf = (name: string): number => {
   let hash = 0;
   for (let i = 0; i < name.length; i++) {
     hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
   }
-  return AVATAR_COLORS[hash % AVATAR_COLORS.length] ?? "blue";
+  return hash;
 };
+
+export const colorForName = (name: string): AvatarColor =>
+  AVATAR_COLORS[hashOf(name) % AVATAR_COLORS.length] ?? "blue";
+
+const Character = Schema.Literals(["rover", "wisp", "nova", "sprout", "bun"]);
 
 const Face = Schema.Struct({
   style: Schema.Literals(["dither", "soft-matte"]),
-  character: Schema.Literals(["rover", "wisp", "nova", "sprout", "bun"]),
+  character: Character,
 });
 
 export const Avatar = Schema.Struct({
@@ -50,6 +55,14 @@ export const Avatar = Schema.Struct({
   ),
 });
 export type Avatar = typeof Avatar.Type;
+
+export const avatarForName = (name: string): Avatar => ({
+  color: colorForName(name),
+  face: {
+    style: "dither",
+    character: Character.literals[hashOf(name) % Character.literals.length] ?? "rover",
+  },
+});
 
 export const AccessMode = Schema.Literals([
   "approval-required",

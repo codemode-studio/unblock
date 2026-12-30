@@ -32,7 +32,11 @@ const SLOW = { timeout: 90_000 };
 interface BotRecord {
   readonly id: string;
   readonly name: string;
-  readonly avatar: { readonly color: string; readonly glyph?: string };
+  readonly avatar: {
+    readonly color: string;
+    readonly face?: { readonly character: string };
+    readonly glyph?: string;
+  };
   readonly instructions: string;
   readonly accessMode: string;
   readonly threadId: string | null;
@@ -336,6 +340,7 @@ describe("bots", () => {
           });
           const { bot: full } = yield* invoke<{ bot: BotRecord }>("bots.create", {
             name: "Admin Bot",
+            avatar: { color: "red" },
             modelSelection: scripted,
             accessMode: "full-access",
           });
@@ -476,7 +481,7 @@ describe("bots", () => {
             selfSend,
             foreign,
             ownInstructions: ownUpdate.bot.instructions,
-            agentForPersonColor: agentForPerson.bot.avatar.color,
+            avatars: [full, shipwright, agentForPerson.bot].map(({ avatar }) => avatar),
             depths: [s0.depth, s1.depth, s2.depth, s3.depth],
             s4Refused,
             snapshotCount,
@@ -493,7 +498,10 @@ describe("bots", () => {
         expect(refusal).toContain("only the bot whose thread it is");
       }
       expect(setup.ownInstructions).toBe("Ship carefully.");
-      expect(setup.agentForPersonColor).toBe("green");
+      const [coloredOnly, unchosen, recolored] = setup.avatars;
+      expect(coloredOnly).toMatchObject({ color: "red", face: { character: expect.any(String) } });
+      expect(unchosen?.face).toBeDefined();
+      expect(recolored).toEqual({ ...unchosen, color: "green" });
       expect(setup.depths).toEqual([0, 1, 2, 3]);
       expect(setup.s4Refused).toContain("depth 3");
       expect(setup.snapshotCount).toBeGreaterThanOrEqual(3);

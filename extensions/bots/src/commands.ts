@@ -11,6 +11,7 @@ import * as Memory from "./memory.ts";
 import {
   AccessMode,
   Avatar,
+  avatarForName,
   Bot,
   BotActivity,
   BotId,
@@ -433,7 +434,7 @@ export const register = Effect.fnUntraced(function* (options: {
       let bot = yield* ready
         .create({
           name: input.name,
-          avatar: input.avatar,
+          avatar: { ...avatarForName(input.name), ...input.avatar },
           instructions: input.instructions,
           modelSelection: input.modelSelection ?? (yield* defaultModel(caller)),
           accessMode: input.accessMode,
@@ -477,7 +478,11 @@ export const register = Effect.fnUntraced(function* (options: {
       if (change.accessMode !== undefined) {
         yield* within(caller, change.accessMode, "The change");
       }
-      const bot = yield* ready.update(before.id, change).pipe(Effect.mapError(explain));
+      const { face } = before.avatar;
+      const avatar = change.avatar && { ...(face && { face }), ...change.avatar };
+      const bot = yield* ready
+        .update(before.id, { ...change, avatar })
+        .pipe(Effect.mapError(explain));
       return { bot };
     }).pipe(options.alone),
   );
