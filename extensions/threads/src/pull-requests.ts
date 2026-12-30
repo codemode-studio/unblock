@@ -5,6 +5,8 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import type { ToolCall } from "./tool-calls.ts";
+
 export type PullRequest = PullRequestHost.PullRequest;
 export type Change = PullRequestHost.Change;
 export type Named = PullRequestHost.Named;
@@ -20,7 +22,16 @@ export type Descriptor = typeof Descriptor.Type;
  * folders its threads work in, and the implementation decides how often a
  * read reaches the host; `fresh` says the caller has reason to read now.
  */
-export type Implementation = PullRequestHost.PullRequestHost["Service"];
+export type Implementation = PullRequestHost.PullRequestHost["Service"] & {
+  /**
+   * The pull requests a finished tool call of a thread working in `cwd` opened, or was told its
+   * branch already has, as their host names them.
+   */
+  readonly created?: (input: {
+    readonly cwd: string;
+    readonly call: ToolCall;
+  }) => Effect.Effect<ReadonlyArray<Named>, PullRequestHost.PullRequestHostError>;
+};
 
 export const point = ExtensionPoint.make<Descriptor, Implementation>("threads/pull-requests");
 

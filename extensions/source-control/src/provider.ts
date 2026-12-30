@@ -4,6 +4,7 @@ import type { SourceControlHost } from "@unblock/source-control-core/server/Sour
 import type { SourceControlProvider } from "@unblock/source-control-core/server/SourceControlProvider";
 import { PullRequestCheckStatus } from "@unblock/orchestration-contracts";
 import * as Environment from "@unblock/extension-threads/environment";
+import type { ToolCall } from "@unblock/extension-threads/tool-calls";
 import { ExtensionPoint } from "@unblock/sdk";
 import type * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
@@ -68,6 +69,16 @@ export interface ChangeRequestAddress {
   readonly host: string;
   readonly repository: string;
   readonly number: number;
+}
+
+export type { ToolCall };
+
+/** An item a tool call says it opened, by its web URL. */
+export interface CreatedItem {
+  readonly kind: "pull-request" | "issue";
+  readonly url: string;
+  /** The host refused a second pull request for the branch and named the one it has. */
+  readonly existed: boolean;
 }
 
 /** One repository returned by a code host provider for live pickers (e.g. automations). */
@@ -161,6 +172,11 @@ export interface Implementation {
   readonly issueUrl?: (url: string) => Effect.Effect<IssueAddress | null>;
   /** The repository and number a pull request's web URL names on one of the hosts, or null when it names none. */
   readonly changeRequestUrl?: (url: string) => Effect.Effect<ChangeRequestAddress | null>;
+  /**
+   * What a finished tool call says it opened on one of the hosts, read from the call alone. Every
+   * finished call is asked about, so it does no work for one that has nothing to do with the hosts.
+   */
+  readonly created?: (call: ToolCall) => ReadonlyArray<CreatedItem>;
   /** Whether the hosts' issue trackers could name an issue by `key`; one they could not belongs to another tracker. */
   readonly isIssueKey?: (key: string) => boolean;
   /** Builds a connection that acts as `account` for as long as the scope lasts. */

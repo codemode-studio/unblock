@@ -26,6 +26,7 @@ import * as Checkouts from "@unblock/extension-git/checkouts";
 import * as GitWriter from "@unblock/extension-git/writer";
 import * as Environment from "@unblock/extension-threads/environment";
 import * as PullRequests from "@unblock/extension-threads/pull-requests";
+import type { ToolCall } from "@unblock/extension-threads/tool-calls";
 import * as ThreadsWriter from "@unblock/extension-threads/writer";
 import { parseGitRemoteHost } from "@unblock/source-control-core/shared/definition";
 import {
@@ -592,6 +593,15 @@ const readDetail = (reader: ActionReads.PullRequestReader) =>
   Effect.all([reader.detail, reader.activity], { concurrency: 2 }).pipe(
     Effect.map(([detail, activity]) => detailOf(detail, activity)),
     Effect.mapError(explain),
+  );
+
+const createdBy = (call: ToolCall, kind: Provider.CreatedItem["kind"]) =>
+  ExtensionPoint.contributions(Provider.point).pipe(
+    Effect.map((all) =>
+      serving(all)
+        .accepted.flatMap(({ implementation }) => implementation.created?.(call) ?? [])
+        .filter((item) => item.kind === kind),
+    ),
   );
 
 const PASSED: ReadonlySet<string> = new Set(["success", "neutral", "skipped"]);
@@ -1259,16 +1269,15 @@ export default Extension.make({
       EffectStream.runDrain,
       Effect.forkIn(scope),
     );
-    const reads = yield* PullRequestReads.make<PullRequests.PullRequest>(accounts);
+    const reads = yield* PullRequestReads.make<
+      PullRequests.PullRequest & { readonly createdAt: string }
+    >(accounts);
     const watchReads = yield* PullRequestReads.make<Watched>(accounts);
     const branchNumbers = new Map<string, number>();
     const changes = yield* PubSub.unbounded<PullRequests.Change>();
     const accountOf = (repository: Repository) => `${repository.host}/${repository.account.login}`;
 
-    const pullRequestOf = (
-      repository: Repository,
-      read: ProviderChangeRequestDetail,
-    ): PullRequests.PullRequest => ({
+    const pullRequestOf = (repository: Repository, read: ProviderChangeRequestDetail) => ({
       number: read.number,
       title: read.title,
       url: read.url,
@@ -1276,6 +1285,7 @@ export default Extension.make({
       isDraft: read.isDraft,
       headBranch: read.headBranch,
       baseBranch: read.baseBranch,
+      createdAt: read.createdAt,
       updatedAt: read.updatedAt,
       closedAt: read.closedAt ?? null,
       mergedAt: read.mergedAt ?? null,
@@ -1502,6 +1512,18 @@ export default Extension.make({
         return { ...watched, glanced, readAt, read: { ...watched.read, readAt } };
       });
 
+    const namedOf = (
+      repository: Repository,
+      read: Pick<PullRequests.PullRequest, "number" | "url" | "title" | "state">,
+    ) => ({
+      host: repository.host,
+      repository: repository.repository,
+      number: read.number,
+      url: read.url,
+      title: read.title,
+      state: read.state,
+    });
+
     yield* ExtensionPoint.contribute(PullRequests.point, {
       descriptor: { title: "Code host pull requests" },
       implementation: {
@@ -1540,15 +1562,25 @@ export default Extension.make({
             const repository = yield* repositoryOf(found.value);
             const number = yield* numberNamed(repository, pullRequest);
             if (number === null) return null;
-            const read = yield* readForThread(repository, number, true);
-            return {
-              host: repository.host,
-              repository: repository.repository,
-              number: read.number,
-              url: read.url,
-              title: read.title,
-              state: read.state,
-            };
+            return namedOf(repository, yield* readForThread(repository, number, true));
+          }).pipe(Effect.provideService(Registry, registry), Effect.mapError(unavailable)),
+        created: ({ cwd, call }) =>
+          Effect.gen(function* () {
+            const items = yield* createdBy(call, "pull-request");
+            if (items.length === 0) return [];
+            const found = yield* threadIdentity(cwd);
+            if (Option.isNone(found)) return [];
+            const repository = yield* repositoryOf(found.value);
+            const recent: Array<PullRequests.Named> = [];
+            for (const { url, existed } of items) {
+              const number = yield* numberNamed(repository, url);
+              if (number === null) continue;
+              const read = yield* readForThread(repository, number, true);
+              if (existed || Issues.openedDuring(call, read.createdAt)) {
+                recent.push(namedOf(repository, read));
+              }
+            }
+            return recent;
           }).pipe(Effect.provideService(Registry, registry), Effect.mapError(unavailable)),
         watchRead: ({ cwd, repository: name, number, fresh }) =>
           Effect.gen(function* () {
@@ -1591,6 +1623,24 @@ export default Extension.make({
       },
     });
 
+    const calls = yield* Calls.Calls;
+    /** Ties what a thread's agent just opened to its thread; the item is open whether or not that works. */
+    const linkCreated: Issues.LinkCreated = (caller, item) =>
+      caller.thread === undefined || !ownsWork(caller)
+        ? Effect.void
+        : calls
+            .run(
+              "threads.linkCreated",
+              { threadId: caller.thread, ...item },
+              { who: "automation", level: caller.level, for: caller },
+            )
+            .pipe(
+              Effect.catch((error) =>
+                Effect.logWarning(`Could not link what thread ${caller.thread} opened`, error),
+              ),
+              Effect.asVoid,
+            );
+
     yield* Issues.register({
       at: (folder, caller) =>
         repositoryAt(folder, caller).pipe(Effect.provideService(Registry, registry)),
@@ -1599,6 +1649,8 @@ export default Extension.make({
           Effect.flatMap((found) => (found === null ? Effect.succeed(null) : repositoryOf(found))),
           Effect.provideService(Registry, registry),
         ),
+      createdBy: (call) => createdBy(call, "issue").pipe(Effect.provideService(Registry, registry)),
+      linkCreated,
     });
 
     yield* Avatars.register(
@@ -1774,14 +1826,16 @@ export default Extension.make({
       }),
     );
 
-    const calls = yield* Calls.Calls;
     const linked = <A extends { readonly pullRequest: Summary }>(
+      repository: Repository,
       result: A,
       threadId: string | undefined,
       caller: Caller,
     ) =>
       threadId === undefined
-        ? Effect.succeed(result)
+        ? linkCreated(caller, {
+            pullRequest: namedOf(repository, result.pullRequest),
+          }).pipe(Effect.as(result))
         : calls
             .run(
               "threads.linkPullRequest",
@@ -1835,7 +1889,12 @@ export default Extension.make({
         }
         const existing = yield* findFor(repository, branch);
         if (existing !== null && existing.state === "open") {
-          return yield* linked({ created: false, pullRequest: existing }, threadId, caller);
+          return yield* linked(
+            repository,
+            { created: false, pullRequest: existing },
+            threadId,
+            caller,
+          );
         }
         const baseBranch =
           base ??
@@ -1878,7 +1937,7 @@ export default Extension.make({
             reason: `${repository.host} accepted the pull request from ${branch}, but does not list it yet. Find it with source-control.find in a moment.`,
           });
         }
-        return yield* linked({ created: true, pullRequest: created }, threadId, caller);
+        return yield* linked(repository, { created: true, pullRequest: created }, threadId, caller);
       }),
     );
 

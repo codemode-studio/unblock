@@ -55,6 +55,7 @@ import * as Environment from "./environment.ts";
 import * as Fork from "./fork.ts";
 import * as Clone from "./clone.ts";
 import * as Composer from "./composer.ts";
+import * as CreatedLinks from "./created-links.ts";
 import * as GitFolders from "./git-folders.ts";
 import * as Handoff from "./handoff.ts";
 import * as Groups from "./groups.ts";
@@ -810,6 +811,7 @@ export default Extension.make({
     yield* IssueLinks.register(drive).pipe(Effect.provideContext(services));
     yield* Groups.register(drive, groups);
     yield* PullRequestLinks.register(drive).pipe(Effect.provideContext(services));
+    yield* CreatedLinks.register(drive).pipe(Effect.provideContext(services));
     yield* Attachments.register.pipe(Effect.provideContext(services));
     yield* Composer.register(drive, agents.list).pipe(Effect.provideContext(services));
     yield* Pickers.register(drive, linkFolders, isListedProject).pipe(

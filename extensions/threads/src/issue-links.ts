@@ -14,7 +14,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { type Drive, newId, refuse, threadOf } from "./commands.ts";
 import * as Issues from "./issues.ts";
 
-const MAX_ISSUES = 20;
+export const MAX_ISSUES = 20;
 
 const IssueName = TrimmedNonEmptyString.check(Schema.isMaxLength(2_048)).annotate({
   description: "The issue's key in the thread's repository, such as 12, or its URL.",

@@ -3,6 +3,8 @@ import { ExtensionPoint } from "@unblock/sdk";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import type { ToolCall } from "./tool-calls.ts";
+
 /** An extension that names issues for threads, from the trackers it reaches. */
 export const Descriptor = Schema.Struct({ title: Schema.String });
 export type Descriptor = typeof Descriptor.Type;
@@ -34,6 +36,11 @@ export interface Implementation {
     readonly folder: string;
     readonly issue: string;
   }) => Effect.Effect<Issue | null, Unavailable>;
+  /** The issues a finished tool call of a thread working in `folder` opened. */
+  readonly created?: (input: {
+    readonly folder: string;
+    readonly call: ToolCall;
+  }) => Effect.Effect<ReadonlyArray<Issue>, Unavailable>;
 }
 
 export const point = ExtensionPoint.make<Descriptor, Implementation>("threads/issues");

@@ -13,6 +13,7 @@ import * as Schema from "effect/Schema";
 
 import * as Artifacts from "./artifacts.ts";
 import * as Avatars from "./avatars.ts";
+import * as Created from "./created.ts";
 import * as Gh from "./gh.ts";
 import * as Releases from "./releases.ts";
 import * as Repositories from "./repositories.ts";
@@ -142,6 +143,7 @@ export default Extension.make({
                 : { host: found.host, repository: found.repository, number: found.number };
             }),
           ),
+        created: Created.created,
         isIssueKey: (key) => /^[1-9]\d*$/.test(key) && Number(key) <= 2_147_483_647,
         connect: (account) =>
           Effect.gen(function* () {

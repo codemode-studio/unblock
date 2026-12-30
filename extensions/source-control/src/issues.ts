@@ -16,6 +16,8 @@ import type {
   TrackerIssueSummary,
 } from "@unblock/source-control-core/server/IssueTracker";
 import * as ThreadIssues from "@unblock/extension-threads/issues";
+import type * as PullRequests from "@unblock/extension-threads/pull-requests";
+import type { ToolCall } from "@unblock/extension-threads/tool-calls";
 import { Command, ExtensionPoint } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -339,6 +341,18 @@ const entryOf = (
   commentCount: issue.commentCount,
 });
 
+/** How far the clock here and a code host's may differ. */
+const CLOCK_SLACK_MS = 60_000;
+
+/** Whether an item is new since `call` started, so an older one whose address the call printed is told apart. */
+export const openedDuring = (call: ToolCall, createdAt: string) =>
+  Date.parse(createdAt) >= call.startedAt - CLOCK_SLACK_MS;
+
+export type LinkCreated = (
+  caller: Caller,
+  item: { readonly pullRequest: PullRequests.Named } | { readonly issue: ThreadIssues.Issue },
+) => Effect.Effect<void>;
+
 export const register = Effect.fnUntraced(function* (resolve: {
   /** The folder's repository, when `caller` may read it. */
   readonly at: (folder: string, caller: Caller) => Effect.Effect<Repository, Command.Failure>;
@@ -347,6 +361,9 @@ export const register = Effect.fnUntraced(function* (resolve: {
    * when the folder has no remote on a code host.
    */
   readonly forThread: (folder: string) => Effect.Effect<Repository | null, Command.Failure>;
+  /** The issues a finished tool call says it opened on a code host. */
+  readonly createdBy: (call: ToolCall) => Effect.Effect<ReadonlyArray<Provider.CreatedItem>>;
+  readonly linkCreated: LinkCreated;
 }) {
   const open = Effect.fnUntraced(function* (folder: string, caller: Caller) {
     const repository = yield* resolve.at(folder, caller);
@@ -457,7 +474,7 @@ export const register = Effect.fnUntraced(function* (resolve: {
         labels: labels ?? [],
         assignees: assignees ?? [],
       }).pipe(Effect.mapError(explain));
-      return {
+      const opened = {
         tracker: tracker.kind,
         host: repository.host,
         scope,
@@ -465,6 +482,8 @@ export const register = Effect.fnUntraced(function* (resolve: {
         displayKey: created.displayKey,
         url: created.url,
       };
+      yield* resolve.linkCreated(caller, { issue: { ...opened, title } });
+      return opened;
     }),
   );
 
@@ -603,6 +622,34 @@ export const register = Effect.fnUntraced(function* (resolve: {
             displayKey: named.displayKey,
             title: named.title,
           };
+        }).pipe(
+          Effect.mapError((refused) => new ThreadIssues.Unavailable({ reason: refused.reason })),
+        ),
+      created: ({ folder, call }) =>
+        Effect.gen(function* () {
+          const items = yield* resolve.createdBy(call);
+          if (items.length === 0) return [];
+          const repository = yield* resolve.forThread(folder);
+          if (repository === null) return [];
+          const tracker = yield* trackerOf(repository);
+          const opened: Array<ThreadIssues.Issue> = [];
+          for (const { url } of items) {
+            const { host, scope, key, cwd } = yield* locate(repository, url);
+            const read = yield* tracker
+              .getIssue({ cwd, host, scope, key })
+              .pipe(Effect.mapError(explain));
+            if (!openedDuring(call, read.createdAt)) continue;
+            opened.push({
+              tracker: tracker.kind,
+              host,
+              scope,
+              key,
+              url: read.url,
+              displayKey: read.displayKey,
+              title: read.title,
+            });
+          }
+          return opened;
         }).pipe(
           Effect.mapError((refused) => new ThreadIssues.Unavailable({ reason: refused.reason })),
         ),
