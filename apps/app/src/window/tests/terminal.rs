@@ -76,6 +76,30 @@ impl Shell {
         runtime_on(self.socket.clone(), false)
     }
 
+    /// Connects the window itself, which reads the kernel's replies from then on.
+    pub(super) fn connect(&self, rt: &mut Runtime<Window>) {
+        rt.update(|window, _| window.kernel.as_mut().unwrap().start(Arc::new(|| {})));
+        until(rt, "the kernel", |rt| {
+            let kernel = rt.state.kernel.as_ref().unwrap();
+            kernel.connected_at.is_some()
+        });
+    }
+
+    /// The next call of `wanted`, past any others, from a window that draws nothing meanwhile.
+    pub(super) fn covered(&self, rt: &mut Runtime<Window>, wanted: &str) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            rt.hidden_wake();
+            match self.calls.recv_timeout(Duration::from_millis(1)) {
+                Ok(call) if name(&call) == wanted => return call,
+                _ => assert!(
+                    Instant::now() < deadline,
+                    "{wanted} waited for the window to draw"
+                ),
+            }
+        }
+    }
+
     pub(super) fn write(&self, frame: Value) {
         let mut terminal = self.terminal.lock().unwrap();
         writeln!(terminal.as_mut().unwrap(), "{frame}").unwrap();

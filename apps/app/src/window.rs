@@ -2859,6 +2859,9 @@ pub fn spec() -> AppSpec<Window> {
             | moved
             | polled
             | reloaded;
+        if received {
+            s.dispatch();
+        }
         if std::mem::take(&mut s.quit_requested) {
             tx.quit();
         }
@@ -3480,7 +3483,12 @@ mod tests {
     }
 
     fn live_draft() -> (Runtime<Window>, Receiver<Value>) {
-        let (mut rt, rx) = live_runtime();
+        drafting(live_runtime())
+    }
+
+    fn drafting(
+        (mut rt, rx): (Runtime<Window>, Receiver<Value>),
+    ) -> (Runtime<Window>, Receiver<Value>) {
         let stream = connect(&mut rt, &rx);
         deliver(
             &mut rt,

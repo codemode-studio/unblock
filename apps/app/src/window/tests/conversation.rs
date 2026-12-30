@@ -1,4 +1,4 @@
-use super::*;
+use super::{terminal::Shell, *};
 
 #[test]
 fn instructions_sent_with_a_message_stay_folded_under_it() {
@@ -174,6 +174,25 @@ fn pending_command_keeps_typed_approval_and_custom_answers_intact() {
         answered["params"],
         json!({"id":"threads.respond","input":{"threadId":"t","requestId":"req-2","answers":{"target":"src/main.rs"}}})
     );
+}
+
+#[test]
+fn a_new_threads_message_is_sent_while_the_window_is_covered() {
+    let kernel = Shell::new();
+    let (mut rt, _) = drafting(kernel.runtime());
+    kernel.connect(&mut rt);
+    rt.use_clipboard(&rune::clipboard::memory());
+    let prompt = "Check the sync settings.";
+    rt.click("composer-new");
+    rt.paste(prompt);
+    rt.click("send");
+    rt.frame(0.1);
+    let create = kernel.covered(&mut rt, "threads.create");
+    kernel.write(json!({"id":create["id"],"result":{"threadId":"made","worktreePath":"/made"}}));
+
+    let send = kernel.covered(&mut rt, "threads.send");
+    assert_eq!(send["params"]["input"]["threadId"], "made");
+    assert_eq!(send["params"]["input"]["text"], prompt);
 }
 
 #[test]
