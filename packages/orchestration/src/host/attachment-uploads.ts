@@ -161,6 +161,16 @@ export class AttachmentUploads extends Context.Service<
       | Orchestrator.OrchestratorV2Error
       | ThreadManagement.ThreadManagementError
     >;
+    /** Edits a queued message, claiming the finished uploads among the files it is to have. */
+    readonly edit: (
+      attachments: ReadonlyArray<ChatAttachment>,
+      command: Orchestrator.QueuedRunEditCommand,
+    ) => Effect.Effect<
+      Orchestrator.OrchestratorV2DispatchResult,
+      | AttachmentClaims.AttachmentClaimError
+      | Orchestrator.OrchestratorV2Error
+      | ThreadManagement.ThreadManagementError
+    >;
   }
 >()("unblock/orchestration/host/AttachmentUploads") {}
 
@@ -412,10 +422,19 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  const send: AttachmentUploads["Service"]["send"] = (attachments, input) =>
+  /** Dispatches with `attachments` claimed for the thread, then removes the copies it didn't keep. */
+  const claiming = <
+    A,
+    E extends Orchestrator.OrchestratorV2Error | ThreadManagement.ThreadManagementError,
+  >(
+    threadId: string,
+    attachments: ReadonlyArray<ChatAttachment>,
+    dispatch: (claimed: ReadonlyArray<ChatAttachment>) => Effect.Effect<A, E>,
+    keptBy: (result: A, claimed: ReadonlyArray<ChatAttachment>) => ReadonlyArray<ChatAttachment>,
+  ) =>
     Effect.gen(function* () {
       const claimed = yield* AttachmentClaims.claimPendingAttachments({
-        threadId: input.threadId,
+        threadId,
         attachments,
       }).pipe(
         Effect.provideService(DocumentText.DocumentText, { ensure: () => Effect.undefined }),
@@ -423,10 +442,10 @@ export const make = Effect.gen(function* () {
       );
       const release = (paths: ReadonlyArray<string>) =>
         AttachmentClaims.releaseClaimedAttachments(paths).pipe(Effect.provideContext(claimContext));
-      return yield* threads.sendToThread({ ...input, attachments: claimed.attachments }).pipe(
+      return yield* dispatch(claimed.attachments).pipe(
         Effect.tap((result) => {
           const kept = new Set(
-            result.message.attachments.flatMap((attachment) => {
+            keptBy(result, claimed.attachments).flatMap((attachment) => {
               const path = resolveAttachmentPath({
                 attachmentsDir: config.attachmentsDir,
                 attachment,
@@ -444,7 +463,23 @@ export const make = Effect.gen(function* () {
       );
     });
 
-  return AttachmentUploads.of({ begin, chunk, finish, finished, copy, drop, send });
+  const send: AttachmentUploads["Service"]["send"] = (attachments, input) =>
+    claiming(
+      input.threadId,
+      attachments,
+      (claimed) => threads.sendToThread({ ...input, attachments: claimed }),
+      ({ message }) => message.attachments,
+    );
+
+  const edit: AttachmentUploads["Service"]["edit"] = (attachments, command) =>
+    claiming(
+      command.threadId,
+      attachments,
+      (claimed) => threads.dispatch({ ...command, attachments: claimed }),
+      (_, claimed) => claimed,
+    );
+
+  return AttachmentUploads.of({ begin, chunk, finish, finished, copy, drop, send, edit });
 });
 
 export const layer = Layer.effect(AttachmentUploads, make);

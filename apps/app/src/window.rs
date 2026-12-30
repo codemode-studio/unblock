@@ -681,6 +681,10 @@ fn thread_sources(entry: Source) -> ViewSources {
         )
         .with("dock.js", extension_view!("threads/views/dock.js"))
         .with("queue.js", extension_view!("threads/views/queue.js"))
+        .with(
+            "queued-edit.js",
+            extension_view!("threads/views/queued-edit.js"),
+        )
         .with("island.js", extension_view!("threads/views/island.js"))
         .with("events.js", extension_view!("threads/views/events.js"))
         .with(

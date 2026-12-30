@@ -283,6 +283,16 @@ fn a_queued_image_shows_before_its_message_runs() {
     assert!(rt.find("queue-image-empty-r2-0").is_none());
     assert_eq!(rect(&rt, "queue-image-r2-0"), place);
     assert!(shows(&rt, "Queued 2"));
+
+    rt.click("queue-edit-r2");
+    rt.frame(0.1);
+    rt.frame(0.1);
+    assert!(rt.find("attachment-preview-0").is_some());
+    assert_eq!(
+        count(&rt, "screen.png"),
+        0,
+        "the picture stands for its name"
+    );
 }
 
 #[test]
@@ -422,23 +432,42 @@ fn primary_enter_in_an_empty_composer_sends_the_next_message_now() {
     );
 }
 
+fn field_text(rt: &Runtime<Window>) -> String {
+    let (_, edit) = rt
+        .state
+        .text_fields
+        .iter()
+        .find(|(key, _)| key.starts_with("queued-edit-"))
+        .expect("the composer holds the queued message");
+    edit.text.clone()
+}
+
+fn draft_text(rt: &Runtime<Window>) -> Option<&str> {
+    let draft = rt.state.text_fields.get("composer-t");
+    draft.map(|edit| edit.text.as_str())
+}
+
 #[test]
-fn an_edit_happens_in_the_row_and_keeps_its_text_until_it_is_saved() {
+fn a_queued_message_is_edited_in_the_composer_and_the_draft_comes_back() {
     let (mut rt, rx, stream) = open_thread(2);
+    rt.click("composer-t");
+    rt.paste("My next idea");
     rt.click("queue-edit-r2");
     rt.frame(0.1);
+    assert!(shows(&rt, "Editing queued message"));
+    assert_eq!(field_text(&rt), "Queued 2");
+    assert!(rt.find("queue-cancel-r2").is_none() && rt.find("queue-cancel-r3").is_some());
     rt.paste(" with cookies");
     rt.frame(0.1);
-    assert!(rt.find("queue-cancel-r2").is_none() && rt.find("queue-cancel-r3").is_some());
     press(&mut rt, rune::Key::Enter);
     let edit = rx.try_recv().unwrap();
     assert_eq!(
-        edit["params"]["input"],
-        json!({"threadId": "t", "runId": "r2", "text": "Queued 2 with cookies"})
+        edit["params"],
+        json!({"id": "threads.editQueued",
+            "input": {"threadId": "t", "runId": "r2", "text": "Queued 2 with cookies"}})
     );
     reply(&mut rt, &edit, json!({}));
     rt.frame(0.1);
-    assert_eq!(count(&rt, "Queued 2"), 0, "the old text must not come back");
     event(
         &mut rt,
         &stream,
@@ -446,15 +475,120 @@ fn an_edit_happens_in_the_row_and_keeps_its_text_until_it_is_saved() {
         json!({"id": "m2", "role": "user", "text": "Queued 2 with cookies"}),
     );
     rt.frame(0.1);
-    assert!(rt.find("queue-editor-r2").is_none() && rt.find("queue-stale-notice").is_none());
+    assert!(rt.find("queued-edit-bar").is_none());
     assert_eq!(count(&rt, "Queued 2 with cookies"), 1);
+    assert_eq!(draft_text(&rt), Some("My next idea"));
 
     rt.click("queue-edit-r2");
     rt.frame(0.1);
+    rt.paste(" and more");
     press(&mut rt, rune::Key::Escape);
     rt.frame(0.1);
-    assert!(rt.find("queue-editor-r2").is_none());
+    rt.frame(0.1);
+    assert!(rt.find("queued-edit-bar").is_none());
+    assert_eq!(count(&rt, "Queued 2 with cookies"), 1);
+    rt.paste(", or two");
+    rt.frame(0.1);
+    assert_eq!(draft_text(&rt), Some("My next idea, or two"));
     assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn files_come_off_a_queued_message_in_the_composer() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let mut thread = running_thread(1);
+    let file = |id: &str| json!({"type": "file", "id": id, "name": format!("{id}.txt"), "mimeType": "text/plain", "sizeBytes": 9});
+    thread["projection"]["messages"][1]["attachments"] = json!([file("first"), file("second")]);
+    deliver(&mut rt, &stream, thread);
+    rt.frame(0.3);
+    unfold(&mut rt);
+    let _ = rx.try_iter().collect::<Vec<_>>();
+    rt.click("queue-edit-r2");
+    rt.frame(0.1);
+    rt.click("remove-attachment-0");
+    rt.frame(0.1);
+    assert!(rt.find("attachment-1").is_none() && shows(&rt, "second.txt"));
+    rt.click("composer-t");
+
+    press(&mut rt, rune::Key::Enter);
+    let edit = rx.try_recv().unwrap();
+    assert_eq!(
+        edit["params"]["input"],
+        json!({"threadId": "t", "runId": "r2", "text": "Queued 2", "attachments": ["second"]})
+    );
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id": edit["id"], "error": {"message": "Refused"}})),
+    );
+    rt.frame(0.1);
+    assert!(rt.find("queued-edit-bar").is_some() && shows(&rt, "second.txt"));
+
+    offline(&mut rt);
+    let stream = connect(&mut rt, &rx);
+    let mut thread = running_thread(1);
+    thread["projection"]["messages"][1]["attachments"] = json!([file("first"), file("second")]);
+    deliver(&mut rt, &stream, thread);
+    rt.frame(0.3);
+    let _ = rx.try_iter().collect::<Vec<_>>();
+    press(&mut rt, rune::Key::Enter);
+    let edit = rx.try_recv().unwrap();
+    assert_eq!(edit["params"]["input"]["attachments"], json!(["second"]));
+    reply(&mut rt, &edit, json!({}));
+    event(
+        &mut rt,
+        &stream,
+        "message.updated",
+        json!({"id": "m2", "role": "user", "text": "Queued 2", "attachments": [file("second")]}),
+    );
+    rt.frame(0.1);
+    assert!(rt.find("queued-edit-bar").is_none() && rt.find("attachment-0").is_none());
+}
+
+#[test]
+fn an_edit_saved_as_the_connection_drops_closes_on_reconnect() {
+    let (mut rt, rx, _) = open_thread(1);
+    rt.click("queue-edit-r2");
+    rt.frame(0.1);
+    rt.paste(" with cookies");
+    press(&mut rt, rune::Key::Enter);
+    assert_eq!(rx.try_recv().unwrap()["params"]["id"], "threads.editQueued");
+    offline(&mut rt);
+    rt.frame(0.1);
+    assert!(rt.find("queued-edit-bar").is_some());
+    let stream = connect(&mut rt, &rx);
+    let mut thread = running_thread(1);
+    thread["projection"]["messages"][1]["text"] = json!("Queued 2 with cookies");
+    deliver(&mut rt, &stream, thread);
+    rt.frame(0.3);
+    assert!(rt.find("queued-edit-bar").is_none());
+    assert_eq!(count(&rt, "Queued 2 with cookies"), 1);
+}
+
+#[test]
+fn an_edit_whose_message_already_ran_is_sent_as_a_new_one() {
+    let (mut rt, rx, stream) = open_thread(2);
+    let started = |id: &str, n: u8| json!({"id": id, "ordinal": n, "status": "running", "userMessageId": format!("m{n}")});
+    rt.click("queue-edit-r2");
+    rt.frame(0.1);
+    event(&mut rt, &stream, "run.updated", started("r2", 2));
+    rt.frame(0.1);
+    assert!(rt.find("queued-edit-bar").is_none(), "nothing was changed");
+
+    rt.click("queue-edit-r3");
+    rt.frame(0.1);
+    rt.paste(" and the docs");
+    rt.frame(0.1);
+    event(&mut rt, &stream, "run.updated", started("r3", 3));
+    rt.frame(0.1);
+    assert!(shows(&rt, "No longer in the queue"));
+    assert_eq!(field_text(&rt), "Queued 3 and the docs");
+    press(&mut rt, rune::Key::Enter);
+    let send = rx.try_recv().unwrap();
+    assert_eq!(send["params"]["id"], "threads.send");
+    assert_eq!(send["params"]["input"]["text"], "Queued 3 and the docs");
+    rt.frame(0.1);
+    assert!(rt.find("queued-edit-bar").is_none());
 }
 
 #[test]

@@ -1,16 +1,19 @@
 import type { Caller } from "@unblock/contracts/caller";
 import {
+  ChatAttachmentId,
   clampedPositiveInt,
   CommandId,
   ModelSelection,
   NonNegativeInt,
   OrchestrationV2DispatchCommandResult,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type ProjectId,
   RunId,
   ThreadId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
 } from "@unblock/orchestration-contracts";
+import * as AttachmentUploads from "@unblock/orchestration/host/attachment-uploads";
 import { isBufferedProviderNotification } from "@unblock/orchestration/orchestration/NotificationMailbox";
 import {
   isAutomaticCompletionRun,
@@ -21,6 +24,7 @@ import { Command } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { ownerOf } from "./attachments.ts";
 import { type Drive, newId, notOwnAgent, OwnThreadId, refuse, threadOf } from "./commands.ts";
 import { AgentModelSelection } from "./workspaces.ts";
 
@@ -32,6 +36,7 @@ const QueuedMessage = Schema.Struct({
   runId: RunId,
   text: Schema.String,
   truncated: Schema.Boolean,
+  attachments: Schema.Array(Schema.Struct({ id: ChatAttachmentId, name: Schema.String })),
   modelSelection: ModelSelection,
   automatic: Schema.Boolean.annotate({
     description:
@@ -75,11 +80,19 @@ const OWN_THREAD = " Omit threadId for this thread.";
 const Edit = Command.make("threads.editQueued", {
   ...changesQueue,
   title: "Edit a queued message",
-  description: `Replaces the text of a message waiting in a thread's queue, its runId from threads.queue, and with modelSelection the agent and model it runs with. A thread's agent can't edit its own queue.${OWN_THREAD}`,
+  description: `Replaces the text of a message waiting in a thread's queue, its runId from threads.queue, with attachments its files, and with modelSelection the agent and model it runs with. A thread's agent can't edit its own queue.${OWN_THREAD}`,
   input: Schema.Struct({
     threadId: OwnThreadId,
     runId: RunId,
-    text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100_000)),
+    text: Schema.String.check(Schema.isMaxLength(100_000)),
+    attachments: Schema.optional(
+      Schema.Array(ChatAttachmentId)
+        .check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS))
+        .annotate({
+          description:
+            "Every file it is to have: ids threads.queue lists for it, or threads.attachmentFinish gave. Omit to keep its files.",
+        }),
+    ),
     modelSelection: Schema.optional(AgentModelSelection),
   }),
 });
@@ -138,6 +151,7 @@ export const register = Effect.fnUntraced(function* ({
   underLinkCaps,
 }: Drive) {
   const threads = yield* ThreadManagementService.ThreadManagementService;
+  const uploads = yield* AttachmentUploads.AttachmentUploads;
 
   const queueOf = (thread: { readonly id: ThreadId; readonly projectId: ProjectId }) =>
     Effect.gen(function* () {
@@ -192,6 +206,7 @@ export const register = Effect.fnUntraced(function* ({
           runId: run.id,
           text: text.slice(0, maxChars),
           truncated: text.length > maxChars,
+          attachments: (message?.attachments ?? []).map(({ id, name }) => ({ id, name })),
           modelSelection: runsOn(run, message, shell.modelSelection),
           automatic: isAutomaticCompletionRun(projection, run),
         };
@@ -219,19 +234,34 @@ export const register = Effect.fnUntraced(function* ({
 
   yield* Command.handle(Edit, (input, caller) =>
     Effect.gen(function* () {
-      const { threadId } = yield* change(caller, input.threadId, {
+      const { threadId, thread } = yield* change(caller, input.threadId, {
         doing: "editing its queue",
         notByOwnAgent: "edit the queue of",
       });
       if (input.modelSelection !== undefined) yield* checkModel(input.modelSelection);
-      return yield* dispatch({
+      const command = {
         type: "queued-run.edit",
         commandId: commandId(),
         threadId,
         runId: input.runId,
         text: input.text,
         ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
-      });
+      } as const;
+      if (input.attachments === undefined) return yield* dispatch(command);
+      const { ordered, messages } = yield* queueOf(thread);
+      const run = ordered.find(({ id }) => id === input.runId);
+      const current =
+        (run === undefined ? undefined : messages.get(run.userMessageId))?.attachments ?? [];
+      const added = yield* uploads
+        .finished(
+          ownerOf(caller),
+          input.attachments.filter((id) => !current.some((kept) => kept.id === id)),
+        )
+        .pipe(Effect.mapError(failure));
+      const known = new Map([...current, ...added].map((each) => [each.id, each]));
+      const attachments = input.attachments.flatMap((id) => known.get(id) ?? []);
+      const { sequence } = yield* uploads.edit(attachments, command).pipe(Effect.mapError(failure));
+      return { sequence };
     }),
   );
 

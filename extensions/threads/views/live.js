@@ -4,6 +4,7 @@ const { box, button, col, feedback, keymap, motion, noProject, emptyState } = re
 const timeline = require("./thread");
 const checkpoints = require("./checkpoints");
 const queue = require("./queue");
+const queuedEdit = require("./queued-edit");
 const requestCard = require("./request");
 const header = require("./header");
 const context = require("./context");
@@ -1111,7 +1112,13 @@ function sentToBot(bot, result) {
   refresh();
 }
 
-function submit(threadId, text, primary, reply, waits) {
+/** Gives the composer back to the thread's own draft. */
+function closeQueuedEdit(threadId, saved) {
+  queuedEdit.end(threadId);
+  timeline.unparkDraft(threadId, saved);
+}
+
+function submit(threadId, text, primary, reply, waits, filesKey) {
   if (pendings.has(threadId)) return;
   const key = threadId === "new" ? draftId : threadId;
   if (!recoveries.get(key)?.edited) overtake(key);
@@ -1122,7 +1129,7 @@ function submit(threadId, text, primary, reply, waits) {
   const submission = begin(threadId, text, queued || waits);
   submission.nextModel = nextModel;
   submission.reply = reply;
-  submission.attachments = attachments.take(key, text);
+  submission.attachments = attachments.take(filesKey ?? key, text);
   if (threadId === "new") {
     submission.draftVersion = activeDraft;
     submission.draftId = key;
@@ -1439,7 +1446,7 @@ function composerBeside(threadId) {
     ...held,
     put(note, file, send) {
       const picture = file && pageNotes.pictureOf(note.id);
-      if (file) attachments.attach(threadId, file, picture);
+      if (file) attachments.attach(queuedEdit.filesKey(threadId), file, picture);
       put(picture ? { ...note, picture } : note, send);
     },
   };
@@ -2892,6 +2899,10 @@ function content(view, input, drawing) {
   });
   const queueBusy = () => pendings.has(threadId) || (!!bot && pendings.has(bot.id));
   const waits = (runId) => !queueBusy() && runs.get(runId)?.status === "queued";
+  if (!unavailable) {
+    const ended = queuedEdit.follow(threadId, queueState.entries);
+    if (ended) closeQueuedEdit(threadId, ended === "saved");
+  }
   const queueRows = queue.render({
     threadId,
     state: queueState,
@@ -2900,10 +2911,10 @@ function content(view, input, drawing) {
     busy: !!pending,
     unavailable,
     actions: {
-      edit(runId, text) {
-        if (!waits(runId)) return false;
-        command("threads.editQueued", { threadId, runId, text }, text);
-        return true;
+      edit(entry) {
+        if (!waits(entry.runId)) return;
+        if (!queuedEdit.of(threadId)) timeline.parkDraft(threadId);
+        queuedEdit.begin(threadId, entry);
       },
       move(runId, beforeRunId) {
         if (!waits(runId) || (beforeRunId !== null && !waits(beforeRunId))) return false;
@@ -2927,6 +2938,33 @@ function content(view, input, drawing) {
       },
     },
   });
+  const edit = queuedEdit.of(threadId);
+  const sendNew = (text, primary, reply, filesKey) =>
+    submit(threadId, text, primary, reply, !!running && steering === false, filesKey);
+  const sendToBot = (text, mentions) =>
+    submitToBot(bot, threadId, text, mentions, waitsForRun, !!running && steering === false);
+  const editing = edit && {
+    ...edit,
+    onChange({ text }) {
+      edit.text = text;
+    },
+    cancel() {
+      closeQueuedEdit(threadId, false);
+      timeline.focusComposer(threadId);
+    },
+    submit(text, primary) {
+      if (queueBusy()) return;
+      if (edit.left) {
+        if (bot) sendToBot(text);
+        else sendNew(text, primary, undefined, edit.files);
+        return closeQueuedEdit(threadId, true);
+      }
+      const changes = queuedEdit.changes(threadId, text);
+      if (!changes) return closeQueuedEdit(threadId, false);
+      queuedEdit.sending(threadId, changes);
+      command("threads.editQueued", { threadId, ...changes });
+    },
+  };
   const canCenterEmpty =
     !occupiedThreads.has(threadId) &&
     (loaded || emptyThreads.has(threadId)) &&
@@ -3023,16 +3061,19 @@ function content(view, input, drawing) {
     unavailable,
     refer: bot
       ? undefined
-      : placeOf(threadId, cwd, modelSelection, [
-          ...(agents.find(({ id }) => id === modelSelection?.instanceId)?.compactsContext
-            ? ["compact"]
-            : []),
-          ...(input.sideChatOf ? [] : ["btw"]),
-        ]),
+      : edit
+        ? { ...placeOf(threadId, cwd, modelSelection, []), commands: [] }
+        : placeOf(threadId, cwd, modelSelection, [
+            ...(agents.find(({ id }) => id === modelSelection?.instanceId)?.compactsContext
+              ? ["compact"]
+              : []),
+            ...(input.sideChatOf ? [] : ["btw"]),
+          ]),
+    editing,
     recovery: recoveryFor(threadId),
     draftId: draft ? draftId : undefined,
     ...attachments.controls(
-      draft ? draftId : threadId,
+      draft ? draftId : queuedEdit.filesKey(threadId),
       callFor(threadId),
       !!pending || !!awaitingRun || unavailable,
       unavailable,
@@ -3052,10 +3093,8 @@ function content(view, input, drawing) {
     elsewhere: !!current.machine,
     canCenterEmpty: !thread || canCenterEmpty,
     send: bot
-      ? (text, _primary, mentions) =>
-          submitToBot(bot, threadId, text, mentions, waitsForRun, !!running && steering === false)
-      : (text, primary, _mentions, reply) =>
-          submit(threadId, text, primary, reply, !!running && steering === false),
+      ? (text, _primary, mentions) => sendToBot(text, mentions)
+      : (text, primary, _mentions, reply) => sendNew(text, primary, reply),
     stop: pending ? undefined : () => command("threads.interrupt", { threadId, runId: running.id }),
     drawChange: changeCards.draw,
     sideChat:

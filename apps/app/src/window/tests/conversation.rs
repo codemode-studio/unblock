@@ -2186,10 +2186,8 @@ fn message_mode_requests_and_approval_capabilities_follow_backend_contract() {
 }
 
 #[test]
-fn live_queue_visibility_actions_and_paused_stale_safety() {
+fn live_queue_visibility_actions_and_pause() {
     let (mut rt, rx) = live_runtime();
-    let clipboard = rune::clipboard::memory();
-    rt.use_clipboard(&clipboard);
     let stream = connect(&mut rt, &rx);
 
     let snapshot = json!({
@@ -2240,31 +2238,21 @@ fn live_queue_visibility_actions_and_paused_stale_safety() {
 
     rt.click("queue-edit-r2");
     rt.frame(0.1);
-    rt.click("queue-edit-input-r2");
     rt.paste(" updated");
-    rt.click("queue-edit-save");
-    rt.frame(0.1);
+    press(&mut rt, rune::Key::Enter);
     let edit_cmd = rx.try_recv().expect("threads.editQueued");
-    assert_eq!(
-        edit_cmd["params"],
-        json!({"id": "threads.editQueued", "input": {"threadId": "t", "runId": "r2", "text": "Second queued updated"}})
-    );
     receive(
         &mut rt,
         Data::from_json(&json!({"id": edit_cmd["id"], "error": {"message": "Queue locked"}})),
     );
     assert_local_feedback(&rt, "queue-error", "Queue locked");
-    assert_eq!(
-        rt.state
-            .text_fields
-            .get("queue-edit-input-r2")
-            .map(|e| e.text.as_str()),
-        Some("Second queued updated"),
-        "failed editQueued must preserve edited text in the inline editor"
-    );
-    rt.click("queue-edit-save");
-    rt.frame(0.1);
+    press(&mut rt, rune::Key::Enter);
     let edit_retry = rx.try_recv().expect("retry threads.editQueued");
+    assert_eq!(
+        edit_retry["params"],
+        json!({"id": "threads.editQueued", "input": {"threadId": "t", "runId": "r2", "text": "Second queued updated"}}),
+        "a refused edit keeps its text"
+    );
     reply(&mut rt, &edit_retry, json!({}));
     deliver(
         &mut rt,
@@ -2364,32 +2352,6 @@ fn live_queue_visibility_actions_and_paused_stale_safety() {
         json!({"id": "threads.startQueued", "input": {"threadId": "t"}})
     );
     reply(&mut rt, &resume_all, json!({}));
-
-    rt.click("queue-edit-r3");
-    rt.frame(0.1);
-    rt.click("queue-edit-input-r3");
-    rt.paste(" unsent edit");
-    rt.frame(0.1);
-    deliver(
-        &mut rt,
-        &stream,
-        json!({"kind": "event", "event": {"type": "run.updated", "payload": {"id": "r3", "ordinal": 4, "status": "running", "userMessageId": "m3"}}}),
-    );
-    assert!(
-        rt.find("queue-edit-save").is_none(),
-        "stale edit must block saving once run leaves queue"
-    );
-    assert!(
-        rt.find("queue-stale-notice").is_some(),
-        "stale dirty edit must warn locally instead of silently dropping text"
-    );
-    rt.click("queue-copy-draft");
-    rt.frame(0.1);
-    assert_eq!(
-        clipboard.content().unwrap().text(),
-        "Third queued unsent edit"
-    );
-    assert!(rx.try_recv().is_err());
 
     deliver(
         &mut rt,

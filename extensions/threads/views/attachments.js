@@ -12,6 +12,7 @@ const SLOW_MS = 400;
 /**
  * The files of each message being written. One with a `pick` is still the window's to read: it
  * waits, uploads or has failed. One that is `pending` was uploaded before a restart, and is checked.
+ * One that is `held` belongs to the queued message being edited.
  */
 const files = new Map();
 /** The files each message lost with their bytes, by name. */
@@ -22,6 +23,9 @@ const checks = new Map();
 const calls = new Map();
 /** The upload on its way. The window reads one file at a time. */
 let current = null;
+
+/** Files of a queued message being edited are kept apart from every draft, and until it closes. */
+const QUEUED = "queued:";
 
 const listOf = (threadId) => files.get(threadId) ?? [];
 const waits = (file) => file.pick && !file.failed;
@@ -168,6 +172,11 @@ function receive(frame) {
   return true;
 }
 
+function sentWith(list, text) {
+  const noted = pageNotes.picturesIn(text);
+  return list.filter(({ name }) => !pageNotes.isPicture(name) || noted.has(name));
+}
+
 function failedOf(list) {
   const failed = list.filter((file) => file.failed);
   if (failed.length > 1) return failed.length + " files weren’t attached.";
@@ -180,6 +189,7 @@ module.exports = {
   snapshot() {
     const result = [];
     for (const threadId of new Set([...files.keys(), ...missingFiles.keys()])) {
+      if (threadId.startsWith(QUEUED)) continue;
       const all = listOf(threadId);
       const list = all.filter((file) => !file.pick).map(({ id, name }) => ({ id, name }));
       const missing = [
@@ -281,8 +291,26 @@ module.exports = {
     errors.delete(threadId);
     const list = files.get(threadId);
     files.delete(threadId);
-    const noted = pageNotes.picturesIn(text ?? "");
-    return list?.filter(({ name }) => !pageNotes.isPicture(name) || noted.has(name));
+    return list && sentWith(list, text ?? "");
+  },
+  queuedKey: (runId) => QUEUED + runId,
+  hold(key, list) {
+    files.set(
+      key,
+      list.map((file) => ({ ...file, held: true })),
+    );
+  },
+  /** Leaves the files a queued message took with it, and keeps those added to it since. */
+  release(key) {
+    files.set(
+      key,
+      listOf(key).filter((file) => !file.held),
+    );
+  },
+  /** The files under `key`, only those that go with `text` when it is given. */
+  ids(key, text) {
+    const list = listOf(key);
+    return (text === undefined ? list : sentWith(list, text)).map((file) => file.id ?? file.pick);
   },
   restore({ threadId, attachments }) {
     if (attachments?.length) files.set(threadId, [...attachments, ...listOf(threadId)]);
@@ -295,7 +323,7 @@ module.exports = {
     for (const [id, list] of files)
       files.set(
         id,
-        list.flatMap((file) => (file.pick ? [file] : pendingFiles([file]))),
+        list.flatMap((file) => (file.pick || file.held ? [file] : pendingFiles([file]))),
       );
   },
 };
