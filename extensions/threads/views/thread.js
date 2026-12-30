@@ -5125,7 +5125,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       : actions?.refer;
   const pointing =
     refer &&
-    references.menu(threadId, actions.draftId ? "composer-new" : field, (source, command) => {
+    references.menu(threadId, actions.draftId ? "composer-new" : composerId, (source, command) => {
       state.referred = { request: (state.referred?.request ?? 0) + 1, source };
       state.replyFocus++;
       if (command === "model") openModel();

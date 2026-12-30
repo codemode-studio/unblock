@@ -494,6 +494,26 @@ fn a_queued_message_is_edited_in_the_composer_and_the_draft_comes_back() {
 }
 
 #[test]
+fn a_file_is_picked_from_the_menu_into_a_queued_message() {
+    let (mut rt, rx, _) = open_thread(1);
+    rt.click("queue-edit-r2");
+    rt.frame(0.1);
+    terminal::types(&mut rt, " in @que");
+    references::answer_files(&mut rt, &rx, &["src/queue.ts"]);
+    terminal::until(&mut rt, "the menu", |rt| rt.find("reference-0").is_some());
+    press(&mut rt, rune::Key::Enter);
+    terminal::until(&mut rt, "the file", |rt| {
+        field_text(rt) == "Queued 2 in queue.ts "
+    });
+    press(&mut rt, rune::Key::Enter);
+    let edit = panel::next_call(&rx, "threads.editQueued");
+    assert_eq!(
+        edit["params"]["input"]["text"],
+        "Queued 2 in [queue.ts](src/queue.ts)"
+    );
+}
+
+#[test]
 fn files_come_off_a_queued_message_in_the_composer() {
     let (mut rt, rx) = live_runtime();
     let stream = connect(&mut rt, &rx);
