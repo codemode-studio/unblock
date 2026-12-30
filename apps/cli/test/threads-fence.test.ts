@@ -625,7 +625,7 @@ describe("work from a link", () => {
   );
 
   it(
-    "stamps the threads a link starts at any level and the threads their agents start, which no input sets or clears, and a full-access link still removes no worktree by its path, and no one watches a pull request for such a thread before a person adopts it",
+    "stamps the threads a link starts at any level and the threads their agents start, which no input sets or clears, and a full-access link still removes no worktree by its path but may have a title rewritten, and no one watches a pull request for such a thread before a person adopts it",
     SLOW,
     async () => {
       const repo = repository("stamped");
@@ -1905,12 +1905,25 @@ describe("work from a link", () => {
             text: `I used ${secret} for it.`,
             completed: true,
           });
+          const keep = (value: string) =>
+            invoke<{ file: string }>("threads.keepSecret", { name: "DOOR_CODE", value });
+          const refused = yield* Effect.forEach(["739", "opens"], (value) =>
+            Effect.flip(keep(value)),
+          );
+          yield* keep("7391");
+          yield* invoke("scripted.text", {
+            turn: turn.turn,
+            itemId: "short",
+            text: "Door 17391 opens with 7391.",
+            completed: true,
+          });
           yield* complete(turn.turn);
           yield* invoke("threads.wait", { threadId, timeoutSeconds: 60 });
           const read = JSON.stringify(
             yield* invoke("threads.read", { threadId, view: "activity" }),
           );
-          return { waits: threads.some((each) => each.threadId === threadId), saved, read };
+          const waits = threads.some((each) => each.threadId === threadId);
+          return { waits, saved, read, refused: refused.map(String) };
         }),
       );
       expect(result.waits).toBe(true);
@@ -1921,6 +1934,8 @@ describe("work from a link", () => {
       expect(NodeFS.statSync(file).mode & 0o777).toBe(0o600);
       expect(result.read).toContain("I used [secret] for it.");
       expect(result.read).not.toContain(secret);
+      expect(result.read).toContain("Door 17391 opens with [secret].");
+      for (const reason of result.refused) expect(reason).toContain("too short to keep out");
     },
   );
 });

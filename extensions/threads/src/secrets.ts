@@ -8,6 +8,7 @@ import {
   SECRET_REQUEST_UNSAVED_NOTE,
   secretRequestPageUrl,
 } from "@unblock/orchestration-contracts/secretRequest";
+import { canRedact } from "@unblock/orchestration/host/secret-values";
 import * as ThreadManagement from "@unblock/orchestration/orchestration/ThreadManagementService";
 import { Command } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
@@ -21,8 +22,6 @@ import { type Drive, linkedPerson, newId, refuse, threadOf } from "./commands.ts
 const WAIT_SECONDS = 300;
 /** An agent that still needs a secret after this asks again. */
 const KEPT_MS = 24 * 60 * 60 * 1000;
-/** A shorter value is too likely to be a common word to take out of what an agent says. */
-const HIDDEN_LEAST = 8;
 
 const Name = Schema.String.check(Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/)).annotate({
   description: "What to call it, like an environment variable: STRIPE_SECRET_KEY.",
@@ -80,6 +79,9 @@ const KeepSecret = Command.make("threads.keepSecret", {
   output: Schema.Struct({ file: Schema.String }),
 });
 
+const TOO_SHORT =
+  "This is too short to keep out of what the agent says. Use 8 characters or more, or at least 4 with a digit or symbol.";
+
 const fileError = (error: unknown) =>
   new Command.Failure({
     reason: `The secret could not be saved: ${error instanceof Error ? error.message : String(error)}`,
@@ -89,21 +91,24 @@ const fileError = (error: unknown) =>
 const makeStore = (folder: string, hide: (value: string) => void) => {
   const root = NodePath.join(folder, "thread-secrets");
   const save = (id: string, name: string, value: string) =>
-    Effect.tryPromise({
-      try: async () => {
-        const own = NodePath.join(root, NodeCrypto.createHash("sha256").update(id).digest("hex"));
-        const file = NodePath.join(own, name);
-        await NodeFS.mkdir(own, { recursive: true, mode: 0o700 });
-        await NodeFS.chmod(root, 0o700);
-        const partial = `${file}.partial`;
-        await NodeFS.rm(partial, { force: true });
-        await NodeFS.writeFile(partial, value, { mode: 0o600, flag: "wx" });
-        await NodeFS.rename(partial, file);
-        if (value.length >= HIDDEN_LEAST) hide(value);
-        return file;
-      },
-      catch: fileError,
-    });
+    Effect.andThen(
+      canRedact(value) ? Effect.void : refuse(TOO_SHORT),
+      Effect.tryPromise({
+        try: async () => {
+          const own = NodePath.join(root, NodeCrypto.createHash("sha256").update(id).digest("hex"));
+          const file = NodePath.join(own, name);
+          await NodeFS.mkdir(own, { recursive: true, mode: 0o700 });
+          await NodeFS.chmod(root, 0o700);
+          const partial = `${file}.partial`;
+          await NodeFS.rm(partial, { force: true });
+          await NodeFS.writeFile(partial, value, { mode: 0o600, flag: "wx" });
+          await NodeFS.rename(partial, file);
+          hide(value);
+          return file;
+        },
+        catch: fileError,
+      }),
+    );
   const fileOf = (id: string, name: string) =>
     NodePath.join(root, NodeCrypto.createHash("sha256").update(id).digest("hex"), name);
   /** Deletes what is older than a day, and keeps the rest out of what agents say. */
@@ -117,7 +122,7 @@ const makeStore = (folder: string, hide: (value: string) => void) => {
       }
       for (const name of await NodeFS.readdir(own)) {
         const value = await NodeFS.readFile(NodePath.join(own, name), "utf8");
-        if (value.length >= HIDDEN_LEAST) hide(value);
+        if (canRedact(value)) hide(value);
       }
     }
   }).pipe(
