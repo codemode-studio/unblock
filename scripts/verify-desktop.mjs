@@ -725,10 +725,7 @@ const check = async (socket) => {
       assert.equal(comparison.find((e) => e.key === "diff-scope")?.label, scope);
       once(comparison, after);
       await tap("open-line-0-new-1");
-      const firstLine = {
-        key: `line-source-${created.threadId}-${relativePath}-new-1`,
-        text: after,
-      };
+      const firstLine = { key: "code-view", text: after };
       await wait(firstLine);
       const source = await capture("source");
       once(source, after);
