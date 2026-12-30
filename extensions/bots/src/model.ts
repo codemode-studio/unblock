@@ -126,6 +126,10 @@ export const Bot = Schema.Struct({
 });
 export type Bot = typeof Bot.Type;
 
+/** A bot another machine may have too, since older versions copied them, and whether it was used. */
+export const Copy = Schema.Struct({ id: BotId, used: Schema.Boolean });
+export type Copy = typeof Copy.Type;
+
 export const Mention = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("bot"),

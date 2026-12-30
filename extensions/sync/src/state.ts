@@ -133,6 +133,18 @@ const COPY = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const LATEST = 8.64e15;
 const isStamp = ([by, at]: readonly [string, number]) => COPY.test(by) && at >= 1 && at <= LATEST;
 
+const BotAction = Schema.Struct({
+  action: Schema.Struct({
+    kind: Schema.Literal("command"),
+    command: Schema.Literals(["bots.send", "bots.consolidate"]),
+  }),
+});
+const runsBot = Schema.is(BotAction);
+
+/** Whether it is a bot or what runs one, which stay on one computer. Older versions share them. */
+export const staysHome = ({ key, entry }: Keyed) =>
+  key.startsWith("bots/") || entry.siblings.some(({ value }) => runsBot(value));
+
 /** Those of `sent` that an engine like this one could have made. */
 export const sound = (sent: ReadonlyArray<unknown>): ReadonlyArray<Keyed> =>
   sent.flatMap((each) => {
@@ -142,6 +154,7 @@ export const sound = (sent: ReadonlyArray<unknown>): ReadonlyArray<Keyed> =>
     const isSound =
       keyed.key.length <= KEY_MOST &&
       KINDS.has(KEY.exec(keyed.key)?.[1] ?? "") &&
+      !staysHome(keyed) &&
       Object.entries(context).every(isStamp) &&
       siblings.length > 0 &&
       siblings.every(

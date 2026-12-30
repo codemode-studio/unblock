@@ -515,44 +515,56 @@ describe("automations", () => {
     );
   });
 
-  it("returns the same worker receipt after a lost answer and rejects the old ticket after history expires", async () => {
+  it("drops the copy of a bot's routine another computer schedules, and keeps a handed-over one off", async () => {
     await test(
       Effect.gen(function* () {
         const fake = yield* fakeThreads(true);
         const source = yield* engineOn(memoryStorage(), fake.threads);
         const storage = memoryStorage();
-        const other = yield* engineOn(storage, fake.threads, 4, noCommands, [], "machine:there");
-        const task = yield* source.engine.create(settings({ accessMode: "full-access" }), {
-          who: "person",
+        const copies = yield* engineOn(storage, fake.threads, 4, noCommands, [], "machine:there");
+        const routine = (name: string) =>
+          source.engine.create(
+            settings({
+              name,
+              action: {
+                kind: "command",
+                command: "bots.send",
+                input: { bot: "bot-a", text: "Go" },
+              },
+            }),
+            { who: "person" },
+          );
+        const [copied, returned, ordinary] = [
+          yield* routine("Copied"),
+          yield* routine("Handed over"),
+          yield* source.engine.create(settings(), { who: "person" }),
+        ];
+        for (const each of [copied, returned, ordinary]) {
+          yield* copies.engine.replaceShared(undefined, each);
+        }
+        const target = yield* copies.engine.get(returned.id);
+        const { released } = yield* source.engine.release(
+          yield* source.engine.get(returned.id),
+          "machine:there",
+          target.ticket!,
+          "same",
+        );
+        const taken = yield* copies.engine.acquire(target, "machine:here", released!);
+        yield* copies.engine.release(taken, "machine:here", "never-arrived", "same");
+        yield* copies.stop;
+
+        const later = yield* engineOn(storage, fake.threads, 4, noCommands, [], "machine:there");
+        const left = yield* later.engine.list;
+        expect(left.map(({ id }) => id).toSorted()).toEqual([returned.id, ordinary.id].toSorted());
+        expect(yield* later.engine.get(returned.id)).toMatchObject({
+          machine: "machine:there",
+          enabled: false,
+          nextRunAt: null,
         });
-        yield* other.engine.replaceShared(undefined, task);
-        const copy = yield* other.engine.get(task.id);
-        const work = {
-          id: RunId.make("run-sent"),
-          ticket: copy.ticket!,
-          triggerId: "t1",
-          triggerKind: "schedule",
-          createdAt: HOUR,
-          scheduledFor: HOUR,
-          depth: 0 as const,
-          revision: "same",
-        };
-        yield* other.engine.accept(copy, task.machine, work);
-        yield* settle;
-        yield* other.stop;
-        const second = yield* engineOn(storage, fake.threads, 4, noCommands, [], "machine:there");
-        const current = yield* second.engine.get(task.id);
-        yield* second.engine.accept(current, task.machine, work);
-        const history = yield* Store.collection(Engine.Runs).pipe(
-          Effect.provideService(Store.Storage, storage),
-        );
-        yield* history.delete(work.id);
-        expect(yield* outcome(second.engine.accept(current, task.machine, work))).not.toEqual(
-          "done",
-        );
-        expect(fake.count()).toBe(1);
+        yield* later.engine.update(returned.id, { enabled: true }, { who: "person" });
+        expect((yield* later.engine.get(returned.id)).nextRunAt).not.toBeNull();
         yield* source.stop;
-        yield* second.stop;
+        yield* later.stop;
       }),
     );
   });

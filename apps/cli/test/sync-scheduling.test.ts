@@ -15,40 +15,30 @@ import {
   type ScriptedKernel,
   why,
 } from "./scripted-kernel.ts";
-import { applied, set, SLOW, synced } from "./sync-kernels.ts";
+import { applied, arrived, set, SLOW, synced, until } from "./sync-kernels.ts";
 
-const setup = async (accessMode = "full-access") => {
+/** A PC and a Mac that sync, each with a checkout of one repository, and the PC's project for it. */
+const checkouts = async () => {
   const { pc, mac } = await synced();
-  const { bot } = await pc.run(
-    invoke<{ bot: { id: string } }>("bots.create", {
-      name: "Radar",
-      instructions: "Check the build",
-      accessMode,
-      modelSelection: scripted,
+  const [project] = await Promise.all(
+    [pc, mac].map(async (k) => {
+      const folder = repository(NodePath.join(k.home, "monodrive"));
+      gitIn(folder, "remote", "add", "origin", "https://github.com/example/monodrive.git");
+      await set(k, "threads.linkFolders", [k.home]);
+      return (await k.run(invoke<{ project: { id: string } }>("projects.add", { folder }))).project;
     }),
   );
-  await applied(mac, `bots/${bot.id}`);
-  const { automationId } = await pc.run(
-    invoke<{ automationId: string }>("bots.addRoutine", {
-      bot: bot.id,
-      name: "Morning",
-      prompt: "Review changes",
-      triggers: [{ kind: "schedule", everyMinutes: 60 }],
-    }),
-  );
-  await applied(mac, `automations/${automationId}`);
-  const get = async (k: ScriptedKernel) =>
-    (await k.run(invoke<{ automation: Automation }>("automations.get", { automationId })))
-      .automation;
-  const inspect = async (k: ScriptedKernel) =>
-    k.run(
-      invoke<{ machine: string; local: boolean; targets: { machine: string; name: string }[] }>(
-        "automations.scheduling",
-        { automationId, inspect: true },
-      ),
-    );
-  return { pc, mac, automationId, get, inspect };
+  return { pc, mac, projectId: project!.id };
 };
+const review = {
+  name: "Review",
+  triggers: [{ kind: "schedule", everyMinutes: 60 }],
+  prompt: "Review the build",
+  accessMode: "full-access",
+  modelSelection: scripted,
+  workspace: "folder",
+};
+
 const latest = (k: ScriptedKernel, id: string, started = false) =>
   k.run(
     Effect.gen(function* () {
@@ -75,10 +65,25 @@ const latest = (k: ScriptedKernel, id: string, started = false) =>
   );
 
 it(
-  "hands a routine over and back on a single link, preserving its due time across restarts",
+  "hands a schedule over and back on a single link, preserving its due time across restarts",
   SLOW,
   async () => {
-    const { pc, mac, automationId, get, inspect } = await setup();
+    const { pc, mac, projectId } = await checkouts();
+    const { automation } = await pc.run(
+      invoke<{ automation: Automation }>("automations.create", { ...review, projectId }),
+    );
+    const automationId = automation.id;
+    await applied(mac, `automations/${automationId}`);
+    const get = async (k: ScriptedKernel) =>
+      (await k.run(invoke<{ automation: Automation }>("automations.get", { automationId })))
+        .automation;
+    const inspect = async (k: ScriptedKernel) =>
+      k.run(
+        invoke<{ machine: string; local: boolean; targets: { machine: string; name: string }[] }>(
+          "automations.scheduling",
+          { automationId, inspect: true },
+        ),
+      );
     const before = await get(pc);
     const here = await inspect(pc);
     expect(here).toMatchObject({ local: true, targets: [{ name: "mac" }] });
@@ -109,73 +114,25 @@ it(
     await move(before.machine);
     expect(await get(pc)).toMatchObject({ machine: before.machine, nextRunAt: before.nextRunAt });
     expect((await get(mac)).nextRunAt).toBeNull();
-    await mac.run(invoke("automations.update", { automationId, name: "Review" }));
-    await applied(pc, `automations/${automationId}`, { name: "Review" });
-    expect((await get(pc)).name).toBe("Review");
+    await mac.run(invoke("automations.update", { automationId, name: "Morning" }));
+    await applied(pc, `automations/${automationId}`, { name: "Morning" });
+    expect((await get(pc)).name).toBe("Morning");
     expect((await inspect(pc)).targets).toEqual([{ machine, name: "mac" }]);
     expect((await get(pc)).nextRunAt).toEqual(before.nextRunAt);
   },
 );
-it(
-  "Auto sends a full-access routine to one synced computer and records the worker on both",
-  SLOW,
-  async () => {
-    const { pc, mac, automationId, get, inspect } = await setup();
-    await set(pc, "threads.placement", { mac: "prefer" });
-    const here = await inspect(pc);
-    expect(here.targets).toHaveLength(1);
-    const worker = here.targets[0]!.machine;
-    await pc.run(invoke("automations.run", { automationId }));
-    const executed = await latest(pc, automationId);
-    expect(executed).toMatchObject({ status: "succeeded", machine: worker });
-    expect((await get(mac)).lastRun).toMatchObject({
-      id: executed!.id,
-      status: "succeeded",
-      machine: worker,
-    });
-    expect([await events(pc), await events(mac)]).toEqual([0, 1]);
-  },
-);
-
 const threadsOn = async (k: ScriptedKernel) =>
   (await k.run(invoke<{ threads: unknown[] }>("threads.list", {}))).threads.length;
-
-const events = async (k: ScriptedKernel) =>
-  (await k.run(invoke<{ events: unknown[] }>("events.list", { pattern: "bot.message.sent" })))
-    .events.length;
-
-it("keeps a lower-access routine local even with a synced preferred worker", SLOW, async () => {
-  const { pc, mac, automationId, inspect } = await setup("auto-accept-edits");
-  await set(pc, "threads.placement", { mac: "prefer" });
-  expect((await inspect(pc)).targets).toHaveLength(1);
-  await pc.run(invoke("automations.run", { automationId }));
-  expect(await latest(pc, automationId)).toMatchObject({ status: "succeeded" });
-  expect([await events(pc), await events(mac)]).toEqual([1, 0]);
-});
 
 it(
   "starts threads on the machine it names, rejoins one after a restart, and lets Auto choose again",
   SLOW,
   async () => {
-    const { pc, mac } = await synced();
-    const [project] = await Promise.all(
-      [pc, mac].map(async (k) => {
-        const folder = repository(NodePath.join(k.home, "monodrive"));
-        gitIn(folder, "remote", "add", "origin", "https://github.com/example/monodrive.git");
-        await set(k, "threads.linkFolders", [k.home]);
-        return (await k.run(invoke<{ project: { id: string } }>("projects.add", { folder })))
-          .project;
-      }),
-    );
+    const { pc, mac, projectId } = await checkouts();
     const { automation } = await pc.run(
       invoke<{ automation: Automation }>("automations.create", {
-        name: "Review",
-        projectId: project!.id,
-        triggers: [{ kind: "schedule", everyMinutes: 60 }],
-        prompt: "Review the build",
-        accessMode: "full-access",
-        modelSelection: scripted,
-        workspace: "folder",
+        ...review,
+        projectId,
         runsOn: "mac",
       }),
     );
@@ -214,5 +171,70 @@ it(
     const local = await pc.run(invoke<{ turn: number }>("scripted.next-turn", {}));
     await pc.run(invoke("scripted.complete", { turn: local.turn }));
     expect([await threadsOn(pc), await threadsOn(mac)]).toEqual([1, 1]);
+  },
+);
+
+it(
+  "only lets the computer that schedules an automation turn it into work for a bot",
+  SLOW,
+  async () => {
+    const { pc, mac, projectId } = await checkouts();
+    const { automation } = await pc.run(
+      invoke<{ automation: Automation }>("automations.create", { ...review, projectId }),
+    );
+    const automationId = automation.id;
+    await applied(mac, `automations/${automationId}`);
+    await pc.run(invoke("automations.run", { automationId }));
+    const { turn } = await pc.run(invoke<{ turn: number }>("scripted.next-turn", {}));
+    await pc.run(invoke("scripted.complete", { turn }));
+    await latest(pc, automationId);
+
+    const forItsBot = async (k: ScriptedKernel) => {
+      const { bot } = await k.run(
+        invoke<{ bot: { id: string } }>("bots.create", {
+          name: "Radar",
+          instructions: "Review builds.",
+          modelSelection: scripted,
+          accessMode: "full-access",
+        }),
+      );
+      const input = { bot: bot.id, text: "Review the build" };
+      const action = { kind: "command", command: "bots.send", input };
+      return invoke("automations.update", { automationId, action });
+    };
+    const both = async () => {
+      const list = invoke<{ automations: Automation[] }>("automations.list", {});
+      const { runs } = await pc.run(
+        invoke<{ runs: unknown[] }>("automations.runs", { automationId }),
+      );
+      const [onPc, onMac] = await Promise.all([pc, mac].map((k) => k.run(list)));
+      return { pc: onPc!.automations, mac: onMac!.automations, runs: runs.length };
+    };
+    /** The PC has what the Mac sent since it started. */
+    const heard = async (model: string) => {
+      await mac.restart();
+      await set(mac, "bots.defaultModel", { ...scripted, model });
+      await until(pc, arrived("settings/user/bots.defaultModel", { ...scripted, model }));
+    };
+
+    const refused = await mac.run(Effect.result(await forItsBot(mac)));
+    await heard("first");
+    expect(await both()).toMatchObject({
+      pc: [{ id: automationId }],
+      mac: [{ id: automationId }],
+      runs: 1,
+    });
+    expect(refused).toMatchObject({
+      failure: { message: expect.stringContaining("on the computer that schedules it") },
+    });
+
+    await pc.run(await forItsBot(pc));
+    await heard("second");
+    expect(await both()).toMatchObject({
+      pc: [{ id: automationId, action: { command: "bots.send" } }],
+      mac: [{ id: automationId, machine: automation.machine, nextRunAt: null }],
+      runs: 1,
+    });
+    expect(await mac.run(why(invoke("automations.run", { automationId })))).toContain("schedules");
   },
 );

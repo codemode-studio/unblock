@@ -38,17 +38,9 @@ const KINDS = {
   "project-scripts": { symbol: "terminal", removed: "change.removed" },
   "mcp-servers": { symbol: "link", removed: "change.removed" },
   automations: { symbol: "automations", removed: "change.removed" },
-  bots: { symbol: "bot", removed: "change.removed" },
 };
 const breakable = (names) => names.replaceAll("_", "_\u200b");
 const kindOf = ({ key }) => key.slice(0, key.indexOf("/"));
-const agentFields = {
-  name: ({ name }) => name,
-  access: ({ accessMode }) => accessMode,
-  model: ({ modelSelection: model }) => model && [model.model, model.instanceId],
-  options: ({ modelSelection }) =>
-    modelSelection?.options?.map(({ id, value }) => id + " " + value),
-};
 
 function fieldsText(value) {
   if (Array.isArray(value)) return value.map(fieldsText).join(", ");
@@ -59,15 +51,12 @@ function fieldsText(value) {
 }
 
 const PARTS = {
-  bots: {
-    ...agentFields,
-    avatar: ({ avatar }) =>
-      avatar &&
-      [avatar.glyph, avatar.face?.character, avatar.face?.style, avatar.color].filter(Boolean),
-    instructions: ({ instructions }) => instructions,
-  },
   automations: {
-    ...agentFields,
+    name: ({ name }) => name,
+    access: ({ accessMode }) => accessMode,
+    model: ({ modelSelection: model }) => model && [model.model, model.instanceId],
+    options: ({ modelSelection }) =>
+      modelSelection?.options?.map(({ id, value }) => id + " " + value),
     enabled: ({ enabled }) => enabled,
     project: ({ project }) => project,
     triggers: ({ triggers }) => triggers?.map(({ id: _id, ...trigger }) => fieldsText(trigger)),
@@ -291,7 +280,7 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail, di
     if (PARTS[kind]) {
       const parts = Object.entries(PARTS[kind]).filter(([, read]) => differ(values, read));
       const lines = parts.map(([part, read]) => ({
-        title: t((kind === "bots" || kind === "automations" ? "agent" : kind) + "." + part),
+        title: t((kind === "automations" ? "agent" : kind) + "." + part),
         texts: words((value) => partText(read(value))),
       }));
       return { ...shown, lines };
@@ -913,7 +902,7 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail, di
     const half = (width - 48) / 2;
     const title = thisComputer() || t("computer.title");
     const countText = (counts) =>
-      ["settings", "extensions", "projects", "mcp-servers", "automations", "bots"]
+      ["settings", "extensions", "projects", "mcp-servers", "automations"]
         .filter((kind) => counts[kind])
         .map((kind) => t("offer." + kind, { count: counts[kind] }))
         .join(", ") || t("offer.settings", { count: 0 });

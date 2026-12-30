@@ -1254,3 +1254,70 @@ describe("a message sent again", () => {
     expect(result.after).toBe(result.asking);
   });
 });
+
+describe("copies an older version made of a bot", () => {
+  const [low, high] = ["ed25519:a", "ed25519:b"] as const;
+  type Side = { chat?: true; note?: string };
+
+  /** The bot's chat and note on each side that still has it, after `first` asks the other. */
+  const settled = (sides: Record<string, Side>, first: string) => {
+    const id = BotId.make("bot-radar");
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        const engines = new Map<string, Engine.Engine>();
+        for (const machine of [low, high]) {
+          const { chat, note } = sides[machine]!;
+          const engine = yield* Engine.make({
+            dataDir: makeTempDir(),
+            threads: fakeThreads().threads,
+          }).pipe(Effect.provideService(Store.Storage, memoryStorage()));
+          yield* engine.start;
+          const bot = yield* engine.create({
+            id,
+            name: "Radar",
+            modelSelection: model,
+            accessMode: "full-access",
+            machine,
+          });
+          if (chat) yield* engine.send({ target: id, text: "Hello" });
+          if (note) yield* Memory.writeNote(bot.memoryPath, "index.md", note);
+          engines.set(machine, engine);
+        }
+        const second = first === low ? high : low;
+        for (const [here, there] of [
+          [first, second],
+          [second, first],
+        ] as const) {
+          const [asking, asked] = [engines.get(here)!, engines.get(there)!];
+          const kept = yield* asked.settleCopies(yield* asking.copies, {
+            here: there,
+            there: here,
+          });
+          yield* asking.settleCopies(kept, { here, there });
+        }
+        const left: Record<string, Side> = {};
+        for (const [machine, engine] of engines) {
+          for (const bot of yield* engine.list) {
+            const note = yield* Memory.readIndex(bot.memoryPath);
+            left[machine] = { ...(bot.threadId && { chat: true }), ...(note && { note }) };
+          }
+        }
+        return left;
+      }).pipe(Effect.scoped),
+    );
+  };
+
+  it("keeps every used one with its chat and note, and one of those nobody used", async () => {
+    const chat = { chat: true } as const;
+    const note = { note: "Watch the nightly build." };
+    for (const first of [low, high]) {
+      expect(await settled({ [low]: chat, [high]: note }, first)).toEqual({
+        [low]: chat,
+        [high]: note,
+      });
+      expect(await settled({ [low]: {}, [high]: note }, first)).toEqual({ [high]: note });
+      expect(await settled({ [low]: chat, [high]: {} }, first)).toEqual({ [low]: chat });
+      expect(await settled({ [low]: {}, [high]: {} }, first)).toEqual({ [low]: {} });
+    }
+  });
+});

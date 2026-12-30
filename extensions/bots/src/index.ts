@@ -8,9 +8,9 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import * as Commands from "./commands.ts";
+import * as Copies from "./copies.ts";
 import * as Engine from "./engine.ts";
 import * as Routines from "./routines.ts";
-import * as Shared from "./shared.ts";
 import * as Waiting from "./waiting.ts";
 import { type AccessMode, ModelSelection } from "./model.ts";
 
@@ -445,14 +445,11 @@ export default Extension.make({
     const { started } = yield* Extensions.Extensions;
     const engine = yield* Deferred.make<Engine.Engine>();
 
-    const alone = yield* Shared.register({
-      engine: Deferred.await(engine),
-      machine: machine.id,
-      calls,
-    });
-    yield* Commands.register({ engine, machine: machine.id, alone });
+    yield* Commands.register({ engine, machine: machine.id });
+    const links = yield* Machine.Links;
+    yield* Copies.settle({ engine: Deferred.await(engine), machine: machine.id, links });
     yield* Waiting.register({
-      links: yield* Machine.Links,
+      links,
       calls,
       folder: NodePath.join(dataDir, "waiting"),
     });

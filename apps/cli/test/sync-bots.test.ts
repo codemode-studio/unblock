@@ -1,9 +1,13 @@
+import * as NodePath from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import * as KernelClient from "@unblock/client";
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import { expect, it } from "vite-plus/test";
 
 import type { Bot } from "../../../extensions/bots/src/model.ts";
-import type { Status } from "../../../extensions/sync/src/model.ts";
 import { invoke, scripted, type ScriptedKernel } from "./scripted-kernel.ts";
-import { applied, computer, link, SLOW, status, synced, until } from "./sync-kernels.ts";
+import { arrived, computer, link, set, SLOW, status, synced, until } from "./sync-kernels.ts";
 
 const definition = {
   name: "Radar",
@@ -65,160 +69,36 @@ it("a retried mention starts one turn and emits one event for the peer", SLOW, a
   expect(events).toHaveLength(1);
 });
 
-const held = (now: Status, id: string) => now.held.find(({ key }) => key === `bots/${id}`);
 const list = async (kernel: ScriptedKernel) =>
   (await kernel.run(invoke<{ bots: Bot[] }>("bots.list", {}))).bots;
 
-it(
-  "syncs bot definitions automatically, retaining local chats and memory across updates",
-  SLOW,
-  async () => {
-    const { pc, mac } = await synced();
-    const bot = await create(pc, { dailyMemory: true });
-    const key = `bots/${bot.id}`;
-    const write = (kernel: ScriptedKernel, content: string) =>
-      kernel.run(invoke("bots.memoryWrite", { bot: bot.id, path: "index.md", content }));
-    const read = () =>
-      mac.run(invoke<{ bot: Bot; index: string; notes: string[] }>("bots.get", { bot: bot.id }));
-    const send = (kernel: ScriptedKernel) =>
-      kernel.run(invoke<{ threadId: string }>("bots.send", { bot: bot.id, text: "Hello" }));
-    await write(pc, "Only the PC remembers this");
-    const original = await send(pc);
-    await applied(mac, key);
-    await applied(mac, `automations/${bot.routines![0]}`);
-    const imported = await read();
-    expect(imported.bot).toMatchObject({
-      ...definition,
-      id: bot.id,
-      threadId: null,
-      routines: bot.routines,
-    });
-    expect(imported.bot.machine).not.toBe(bot.machine);
-    expect(imported.bot.memoryPath).not.toBe(bot.memoryPath);
-    expect(imported.index).not.toContain("Only the PC");
-    const snapshot = JSON.stringify(await status(mac));
-    expect(snapshot).not.toContain(bot.memoryPath);
-    expect(snapshot).not.toContain(original.threadId);
-    expect(snapshot).not.toContain("Only the PC");
-    await write(mac, "Only the Mac remembers this");
-    const local = await send(mac);
-    const update = {
-      instructions: "Review all local changes.",
-      accessMode: "auto",
-      avatar: { color: "green", face: { style: "soft-matte", character: "sprout" } },
-    };
-    await pc.run(invoke("bots.update", { bot: bot.id, ...update }));
-    await applied(mac, key, update);
-    const after = await read();
-    expect(after.bot).toMatchObject({
-      ...update,
-      threadId: local.threadId,
-      memoryPath: imported.bot.memoryPath,
-    });
-    expect(after.index).toContain("Only the Mac");
-  },
-);
+it("a bot and what runs it stay on their computer while the rest syncs", SLOW, async () => {
+  const { pc, mac } = await synced();
+  const bot = await create(pc, { dailyMemory: true });
+  const { automation } = await pc.run(
+    invoke<{ automation: { id: string } }>("automations.create", {
+      name: "Report",
+      projectId: (await list(pc))[0]!.memoryProjectId,
+      triggers: [{ kind: "manual" }],
+      accessMode: "auto-accept-edits",
+      action: { kind: "command", command: "bots.send", input: { bot: bot.id, text: "Report" } },
+    }),
+  );
+  await set(pc, "bots.defaultModel", scripted);
+  await until(mac, arrived("settings/user/bots.defaultModel", scripted));
+  const other = { ...scripted, model: "other-model" };
+  await set(mac, "bots.defaultModel", other);
+  await until(pc, arrived("settings/user/bots.defaultModel", other));
 
-it(
-  "holds unknown agents, name collisions and secret instructions without installing a bot",
-  SLOW,
-  async () => {
-    const [pc, mac] = await Promise.all([computer("pc"), computer("mac")]);
-    const local = await create(mac);
-    const remote = await create(pc);
-    await link(pc, mac, "mac", "full-access");
-    await pc.run(invoke("sync.enable", { machine: "mac" }));
-    const unavailable = await create(pc, {
-      name: "Review",
-      modelSelection: { instanceId: "missing-agent", model: "model" },
-    });
-    const privateBot = await create(pc, {
-      name: "Ship",
-      instructions: "Use token=very-private-value",
-    });
-    const credential = await create(pc, {
-      name: "Credentials",
-      modelSelection: {
-        ...scripted,
-        options: [{ id: "apiKey", value: "planted-model-credential" }],
-      },
-    });
-    const localStatus = await until(
-      pc,
-      (now) =>
-        !!held(now, privateBot.id) &&
-        (!!held(now, credential.id) ||
-          now.changes.some((item) => item.key === `bots/${credential.id}`)),
-    );
-    expect(held(localStatus, credential.id)?.reason).toContain("secret");
-    expect(held(localStatus, privateBot.id)?.reason).toContain("secret");
-    const remoteStatus = await until(
-      mac,
-      (now) => !!held(now, remote.id) && !!held(now, unavailable.id),
-    );
-    expect(held(remoteStatus, remote.id)?.reason).toContain("name");
-    expect(held(remoteStatus, unavailable.id)?.reason).toContain("missing-agent");
-    expect(JSON.stringify(remoteStatus)).not.toContain("very-private-value");
-    expect(await list(mac)).toEqual([local]);
-  },
-);
-
-it(
-  "binds the synced daily and ordinary routines to one local bot without scheduling a second copy",
-  SLOW,
-  async () => {
-    const { pc, mac } = await synced();
-    const bot = await create(pc, { dailyMemory: true });
-    const daily = bot.routines![0]!;
-    const { automationId: regular } = await pc.run(
-      invoke<{ automationId: string }>("bots.addRoutine", {
-        bot: bot.id,
-        name: "Scan",
-        triggers: [{ kind: "manual" }],
-        prompt: "Report changes.",
-      }),
-    );
-    const routines = async () =>
-      (
-        await mac.run(
-          invoke<{
-            automations: {
-              id: string;
-              projectId: string;
-              machine: string;
-              nextRunAt: number | null;
-            }[];
-          }>("automations.list", {}),
-        )
-      ).automations;
-    await applied(mac, `automations/${daily}`);
-    await applied(mac, `automations/${regular}`);
-    const instructions = "Read today's summary before running.";
-    await pc.run(invoke("bots.update", { bot: bot.id, instructions }));
-    await applied(mac, `bots/${bot.id}`, { instructions });
-    const [imported] = await list(mac);
-    expect(imported!.routines?.toSorted()).toEqual([daily, regular].toSorted());
-    expect(imported!.memoryProjectId).toBeTruthy();
-    expect(imported!.memoryProjectId).not.toBe(bot.memoryProjectId);
-    const copies = await routines();
-    expect(copies.map((each) => each.id).toSorted()).toEqual([daily, regular].toSorted());
-    for (const copy of copies) {
-      expect(copy).toMatchObject({
-        projectId: imported!.memoryProjectId,
-        machine: bot.machine,
-        nextRunAt: null,
-      });
-    }
-    await pc.run(invoke("bots.removeRoutine", { bot: bot.id, automationId: regular }));
-    await until(mac, (now) =>
-      now.changes.some((each) => each.key === `automations/${regular}` && each.after === undefined),
-    );
-    expect((await list(mac))[0]!.routines).toEqual([daily]);
-    await mac.restart();
-    expect((await list(mac))[0]!.routines).toEqual([daily]);
-    expect((await routines()).map((item) => item.id)).toEqual([daily]);
-  },
-);
+  for (const kernel of [pc, mac]) {
+    const shown = JSON.stringify(await status(kernel));
+    for (const id of [bot.id, bot.routines![0]!, automation.id]) expect(shown).not.toContain(id);
+  }
+  expect(await list(mac)).toEqual([]);
+  const { automations } = await mac.run(invoke<{ automations: unknown[] }>("automations.list", {}));
+  expect(automations).toEqual([]);
+  expect(await list(pc)).toHaveLength(1);
+});
 
 it(
   "reconciles bot membership on startup after a routine was deleted through automations",
@@ -229,5 +109,74 @@ it(
     await pc.run(invoke("automations.remove", { automationId: bot.routines![0] }));
     await pc.restart();
     expect((await list(pc))[0]!.routines).toEqual([]);
+  },
+);
+
+const idOf = async (kernel: ScriptedKernel) =>
+  (await kernel.run(invoke<{ machine: string }>("machines.status", {}))).machine;
+
+/** Gives `to` the bots of `from` under the same ids, as syncing did before bots had one computer. */
+const copyBots = async (from: ScriptedKernel, to: ScriptedKernel) => {
+  const [here, there] = await Promise.all([from, to].map(idOf));
+  const [source, target] = [from, to].map(
+    ({ home }) => new DatabaseSync(NodePath.join(home, "spaces", "default", "data.db")),
+  );
+  target!.exec("PRAGMA busy_timeout = 5000");
+  const put = target!.prepare("INSERT INTO store_documents VALUES ('bots', 'bots', ?, ?, ?)");
+  for (const { key, version, data } of source!
+    .prepare("SELECT * FROM store_documents WHERE extension_id = 'bots' AND collection = 'bots'")
+    .all()) {
+    put.run(key!, version!, String(data).replaceAll(from.home, to.home).replaceAll(here!, there!));
+  }
+  source!.close();
+  target!.close();
+};
+
+/** Waits until it has no more than `most` bots. */
+const left = (kernel: ScriptedKernel, most: number) =>
+  kernel.run(
+    Effect.gen(function* () {
+      const client = yield* KernelClient.KernelClient;
+      yield* client["stream.subscribe"]({ id: "bots.all", input: {} }).pipe(
+        Stream.mapEffect(() => invoke<{ bots: Bot[] }>("bots.list", {})),
+        Stream.filter(({ bots }) => bots.length <= most),
+        Stream.runHead,
+      );
+    }),
+  );
+
+const note = (kernel: ScriptedKernel, bot: string, content: string) =>
+  kernel.run(invoke("bots.memoryWrite", { bot, path: "index.md", content }));
+
+const names = async (kernel: ScriptedKernel) =>
+  (await list(kernel)).map(({ name }) => name).toSorted();
+
+const index = async (kernel: ScriptedKernel) =>
+  (await kernel.run(invoke<{ index: string }>("bots.get", { bot: "Both" }))).index;
+
+it.each(["larger", "smaller"])(
+  "keeps every used copy of a bot and one unused one, when the computer with the %s id links",
+  SLOW,
+  async (linker) => {
+    const pair = await Promise.all([computer("pc"), computer("mac")]);
+    const [first] = pair;
+    for (const name of ["Both", "Idle", "Larger", "Smaller"]) await create(first, { name });
+    await copyBots(first, pair[1]);
+    await Promise.all(pair.map((kernel) => kernel.restart()));
+    const ids = await Promise.all(pair.map(idOf));
+    const [smaller, larger] = ids[0]! < ids[1]! ? pair : [pair[1], pair[0]];
+    await note(larger, "Both", "Kept on the larger");
+    await note(smaller, "Both", "Kept on the smaller");
+    await note(larger, "Larger", "Only here");
+    await note(smaller, "Smaller", "Only here");
+
+    if (linker === "larger") await link(larger, smaller, "other", "full-access");
+    else await link(smaller, larger, "other", "full-access");
+    await Promise.all([left(larger, 2), left(smaller, 3)]);
+
+    expect(await names(larger)).toEqual(["Both", "Larger"]);
+    expect(await names(smaller)).toEqual(["Both", "Idle", "Smaller"]);
+    expect(await index(larger)).toContain("Kept on the larger");
+    expect(await index(smaller)).toContain("Kept on the smaller");
   },
 );

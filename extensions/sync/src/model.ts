@@ -18,7 +18,6 @@ export const KINDS: ReadonlyMap<string, string> = new Map([
   ["projects", "projects"],
   ["project-scripts", "projects"],
   ["automations", "automations"],
-  ["bots", "bots"],
   ["mcp-servers", "mcp-servers"],
 ]);
 

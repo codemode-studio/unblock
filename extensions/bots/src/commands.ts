@@ -394,7 +394,6 @@ const notItsThread = (doing: string, bot: Bot) =>
 
 export const register = Effect.fnUntraced(function* (options: {
   readonly engine: Deferred.Deferred<Engine.Engine>;
-  readonly alone: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   readonly machine: string;
 }) {
   const engine = Deferred.await(options.engine);
@@ -488,7 +487,7 @@ export const register = Effect.fnUntraced(function* (options: {
         bot = yield* ready.find(bot.id).pipe(Effect.mapError(explain));
       }
       return { bot };
-    }).pipe(options.alone),
+    }),
   );
 
   yield* Command.handle(Update, ({ bot: ref, ...change }, caller) =>
@@ -506,7 +505,7 @@ export const register = Effect.fnUntraced(function* (options: {
         .update(before.id, { ...change, avatar })
         .pipe(Effect.mapError(explain));
       return { bot };
-    }).pipe(options.alone),
+    }),
   );
 
   yield* Command.handle(Remove, ({ bot: ref }, caller) =>
@@ -517,7 +516,7 @@ export const register = Effect.fnUntraced(function* (options: {
       yield* ownBotOnly(ready, caller, before, notItsThread("delete", before));
       yield* ready.remove(before.id).pipe(Effect.mapError(explain));
       return { removed: true };
-    }).pipe(options.alone),
+    }),
   );
 
   yield* Command.handle(AddRoutine, (input, caller) =>
@@ -526,7 +525,11 @@ export const register = Effect.fnUntraced(function* (options: {
       const bot = yield* resolveBot(ready, input.bot, caller);
       yield* within(caller, bot.accessMode, `Adding a routine to ${bot.name}, which`);
       yield* ownBotOnly(ready, caller, bot, notItsThread("add routines to", bot));
-      if (caller.who === "agent" && (input.eventRunsPerHour ?? 0) > EVENT_RUNS_PER_HOUR) {
+      if (
+        caller.who === "agent" &&
+        !linkedPerson(caller) &&
+        (input.eventRunsPerHour ?? 0) > EVENT_RUNS_PER_HOUR
+      ) {
         return yield* refuse(
           `Only a person lets events start more than ${EVENT_RUNS_PER_HOUR} runs an hour.`,
         );

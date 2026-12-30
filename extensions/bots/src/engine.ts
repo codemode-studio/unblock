@@ -17,6 +17,7 @@ import {
   Bot,
   BotActivity,
   BotId,
+  type Copy,
   colorForName,
   MAX_BOTS,
   MAX_BOT_MESSAGE_DEPTH,
@@ -261,6 +262,11 @@ export interface EmitEvent {
   readonly payload: Readonly<Record<string, Schema.Json>>;
 }
 
+const isUsed = (bot: Bot) =>
+  bot.threadId !== null || (bot.routines?.length ?? 0) > 0
+    ? Effect.succeed(true)
+    : Memory.hasText(bot.memoryPath).pipe(Effect.orElseSucceed(() => true));
+
 export const make = Effect.fnUntraced(function* (options: {
   readonly dataDir: string;
   readonly threads: Threads;
@@ -475,11 +481,6 @@ export const make = Effect.fnUntraced(function* (options: {
     ),
     find: (botOrName: string) => lock.withPermit(requireLocked(botOrName)),
     findByThread: (threadId: string | undefined) => Effect.sync(() => findByThreadLocked(threadId)),
-    routineBot: Effect.fnUntraced(function* (id: string) {
-      const bot = cache.get(id);
-      if (!bot || removing.has(id)) return undefined;
-      return { ...bot, memoryProjectId: yield* ensureProjectLocked(bot) };
-    }, lock.withPermit),
     setRoutine: Effect.fnUntraced(function* (id: string, automationId: string, owned: boolean) {
       const bot = cache.get(id);
       if (!bot || removing.has(id)) {
@@ -534,7 +535,7 @@ export const make = Effect.fnUntraced(function* (options: {
           return yield* saveLocked(bot);
         }),
       ),
-    update: (botOrName: string, change: UpdateInput, source: "local" | "sync" = "local") =>
+    update: (botOrName: string, change: UpdateInput) =>
       Effect.gen(function* () {
         const target = yield* lock.withPermit(requireLocked(botOrName));
         return yield* mutationLockFor(target.id).withPermit(
@@ -573,7 +574,7 @@ export const make = Effect.fnUntraced(function* (options: {
                     Effect.ignore(setThreadAccess(changedBot, threadId, before.accessMode)),
                   );
                 }
-                if (source === "local" && updateRoutineAccess !== undefined) {
+                if (updateRoutineAccess !== undefined) {
                   for (const automationId of before.routines ?? []) {
                     yield* updateRoutineAccess(before, automationId, accessMode);
                     undo.push(
@@ -622,12 +623,45 @@ export const make = Effect.fnUntraced(function* (options: {
           }),
         );
       }),
+    /**
+     * Older versions copied bots to linked machines. Of a bot that `there` has too, says which
+     * stay here after dropping each copy nobody used that the other side has a better claim to.
+     */
+    settleCopies: Effect.fnUntraced(function* (
+      theirs: ReadonlyArray<Copy>,
+      between: { readonly here: string; readonly there: string },
+    ) {
+      const kept: Array<Copy> = [];
+      for (const their of theirs) {
+        yield* Effect.gen(function* () {
+          const bot = cache.get(their.id);
+          if (bot === undefined || removing.has(bot.id)) return;
+          const used = yield* isUsed(bot);
+          if (used || (!their.used && between.here < between.there)) {
+            kept.push({ id: bot.id, used });
+            return;
+          }
+          yield* Effect.orDie(bots.delete(bot.id));
+          cache.delete(bot.id);
+          if (bot.memoryProjectId != null && options.threads.removeMemoryProject !== undefined) {
+            yield* options.threads
+              .removeMemoryProject(bot, bot.memoryProjectId)
+              .pipe(Effect.catch((error) => Effect.logWarning(error.message)));
+          }
+        }).pipe(lock.withPermit, mutationLockFor(their.id).withPermit);
+      }
+      return kept;
+    }),
+    copies: Effect.suspend(() =>
+      Effect.forEach([...cache.values()], (bot) =>
+        Effect.map(isUsed(bot), (used): Copy => ({ id: bot.id, used })),
+      ),
+    ),
     remove: (
       botOrName: string,
       cleanupOptions?: {
         readonly removeMemoryProject?: boolean;
         readonly removeMemoryDir?: boolean;
-        readonly keepRoutines?: boolean;
       },
     ) =>
       Effect.gen(function* () {
@@ -637,9 +671,6 @@ export const make = Effect.fnUntraced(function* (options: {
             const bot = yield* lock.withPermit(
               Effect.gen(function* () {
                 const found = yield* requireLocked(target.id);
-                if (cleanupOptions?.keepRoutines && found.routines?.length) {
-                  return yield* refuse("Remove this bot’s routines here before removing the bot.");
-                }
                 removing.add(found.id);
                 return found;
               }),

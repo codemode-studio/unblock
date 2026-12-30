@@ -24,10 +24,12 @@ const computer = (
     readonly after?: Effect.Effect<void>;
     readonly extensions?: Kind;
     readonly projects?: Kind;
+    /** What an engine kept before this one. */
+    readonly db?: Map<string, unknown>;
   } = {},
 ) => {
   const settings = new Map<string, unknown>();
-  const db = new Map<string, unknown>();
+  const db = options.db ?? new Map<string, unknown>();
   const shared = kind(() => ["theme", "order"], settings);
   const engine = Effect.runSync(
     Engine.make({
@@ -120,6 +122,8 @@ const met = async (options?: Parameters<typeof computer>[0]) => {
   await run(mac.engine.receive(await run(pc.engine.entries)));
   return { pc, mac };
 };
+
+const action = (command: string) => ({ action: { kind: "command", command, input: {} } });
 
 describe("one computer's side of sync", () => {
   it("replaces its own older value while a choice is open, and keeps the other's", async () => {
@@ -270,6 +274,42 @@ describe("one computer's side of sync", () => {
 
     expect(pc.settings.get("theme")).toBe("forest");
     expect(mac.settings.get("theme")).toBe("midnight");
+  });
+
+  it("neither keeps, sends nor takes the bots and routines an older version shared", async () => {
+    const write = { by: ROGUE, at: 9 };
+    const entryOf = (value: unknown) => ({
+      context: { [ROGUE]: 9 },
+      siblings: [{ ...write, of: ROGUE, from: "mac", value }],
+    });
+    const shared = {
+      "bots/bot-radar": { name: "Radar" },
+      "automations/automation-morning": action("bots.send"),
+      "automations/automation-memory": action("bots.consolidate"),
+      "automations/automation-deploy": action("workflows.start"),
+    };
+    const db = new Map<string, unknown>();
+    for (const [key, value] of Object.entries(shared)) {
+      db.set(`states/${key}`, {
+        key,
+        entry: entryOf(value),
+        on: [write],
+        base: value,
+        changes: [],
+      });
+    }
+    const upgraded = computer({ db });
+    const keys = async (engine: Engine.Engine) =>
+      (await run(engine.entries)).map(({ key }) => key).filter((key) => key in shared);
+    expect(await keys(upgraded.engine)).toEqual(["automations/automation-deploy"]);
+
+    const fresh = computer();
+    await run(
+      fresh.engine.receive(
+        Object.entries(shared).map(([key, value]) => ({ key, entry: entryOf(value) })),
+      ),
+    );
+    expect(await keys(fresh.engine)).toEqual(["automations/automation-deploy"]);
   });
 
   it("takes in only entries an engine can make, and the rest of a batch with them", async () => {

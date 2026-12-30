@@ -24,6 +24,7 @@ import {
   sendable,
   settled,
   sound,
+  staysHome,
   undoable,
   without,
 } from "./state.ts";
@@ -61,6 +62,11 @@ export const make = Effect.fnUntraced(function* (options: {
     // Files can be newer than a database that was put back, so nobody knows what they replaced.
     for (const state of yield* states.query()) yield* states.put({ ...state, on: [] });
     yield* savedCopy.set({ id: copy, file: options.file });
+  }
+
+  // Without them, going back to an older version can't take a bot that left here for one removed.
+  for (const state of yield* states.query()) {
+    if (staysHome(state)) yield* states.delete(state.key);
   }
 
   const author = Effect.all({

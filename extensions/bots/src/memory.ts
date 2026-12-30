@@ -271,3 +271,12 @@ export const deleteNote = (
         }),
     });
   });
+
+/** Whether any note says something. A new bot's index is empty. */
+export const hasText = (memoryPath: string) =>
+  Effect.gen(function* () {
+    for (const note of yield* listNotes(memoryPath)) {
+      if ((yield* readNote(memoryPath, note)).trim() !== "") return true;
+    }
+    return false;
+  });

@@ -11,7 +11,6 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import {
   type Action,
-  type Assignment,
   type Handoff,
   actionBy,
   Automation,
@@ -22,6 +21,7 @@ import {
   RunDepth,
   RunId,
   RUNS_KEPT,
+  runsBot,
   Starts,
   EVENT_RUNS_PER_HOUR,
   StoredTrigger,
@@ -290,11 +290,6 @@ const newRunId = () => RunId.make(`run-${crypto.randomUUID()}`);
 
 type Outcome = Pick<Run, "status" | "error">;
 export interface Dispatch {
-  readonly assign: (
-    automation: Automation,
-    run: Run,
-    pin: (machine: string, name: string) => Effect.Effect<void, RunFailed>,
-  ) => Effect.Effect<Outcome | undefined, RunFailed>;
   readonly follow: (
     machine: string,
     automationId: AutomationId,
@@ -651,32 +646,20 @@ export const make = Effect.fnUntraced(function* (options: {
       );
       if (started === undefined) return;
       const { automation, run } = started;
-      if (options.dispatch !== undefined && owns(automation) && run.threadId === null) {
-        const pin = (machine: string, name: string) =>
-          lock.withPermit(
-            Effect.gen(function* () {
-              if (cache.get(automation.id) !== automation)
-                return yield* new RunFailed({
-                  message: "The automation changed before it could be sent.",
-                });
-              yield* record({ ...run, machine, machineName: name });
-            }),
-          );
-        const remote =
-          run.machine !== undefined
-            ? options.dispatch.follow(run.machine, automation.id, run.id)
-            : options.dispatch.assign(automation, run, pin);
-        const result = yield* remote.pipe(
-          Effect.catch((error) => Effect.succeed(failedWith(error.message))),
-        );
-        if (result !== undefined) {
-          const status = result.status;
-          yield* finishRun(runId, {
-            status: status === "succeeded" || status === "waiting" ? status : "failed",
-            error: result.error,
-          });
-          return;
-        }
+      if (
+        options.dispatch !== undefined &&
+        owns(automation) &&
+        run.threadId === null &&
+        run.machine !== undefined
+      ) {
+        const { status, error } = yield* options.dispatch
+          .follow(run.machine, automation.id, run.id)
+          .pipe(Effect.catch((failure) => Effect.succeed(failedWith(failure.message))));
+        yield* finishRun(runId, {
+          status: status === "succeeded" || status === "waiting" ? status : "failed",
+          error,
+        });
+        return;
       }
       const action = automation.action;
       const outcome =
@@ -967,11 +950,26 @@ export const make = Effect.fnUntraced(function* (options: {
     }
   });
 
+  /**
+   * Older versions copied a bot's routines to other computers. One that another computer schedules
+   * goes. One this computer handed over may never have arrived there, so it stays, off.
+   */
+  const keepOwn = (automation: Automation) => {
+    const { machine } = options;
+    if (machine === undefined || owns(automation) || !runsBot(automation)) return Effect.void;
+    const { released, ticket: _ticket, ...rest } = automation;
+    return released === undefined
+      ? Effect.catch(erase(automation), (error) =>
+          Effect.logWarning(`Could not drop a copy of ${automation.name}. ${error.message}`),
+        )
+      : Effect.asVoid(save({ ...rest, machine, enabled: false, nextRuns: {} }));
+  };
+
   const recover = lock.withPermit(
     Effect.gen(function* () {
-      for (const automation of yield* Effect.orDie(automations.query())) {
-        cache.set(automation.id, automation);
-      }
+      const all = yield* Effect.orDie(automations.query());
+      for (const automation of all) cache.set(automation.id, automation);
+      yield* Effect.forEach(all, keepOwn, { discard: true });
       for (const { automationId, times } of yield* Effect.orDie(startTimes.query())) {
         eventStarts.set(automationId, times);
       }
@@ -1447,56 +1445,6 @@ export const make = Effect.fnUntraced(function* (options: {
           });
         }),
       ),
-    available: (id: AutomationId) =>
-      Effect.map(
-        options.maxRunning,
-        (limit) => !active.has(id) && inLine(id) === 0 && active.size < limit,
-      ),
-    accept: (expected: Automation, source: string, work: Assignment) =>
-      lock.withPermit(
-        Effect.gen(function* () {
-          const prior = yield* Effect.orDie(runs.get(work.id));
-          if (
-            prior._tag === "Some" &&
-            prior.value.automationId === expected.id &&
-            prior.value.machine === options.machine
-          )
-            return;
-          yield* idle(expected);
-          if (
-            owns(expected) ||
-            expected.machine !== source ||
-            expected.ticket !== work.ticket ||
-            !expected.enabled ||
-            active.size >= (yield* options.maxRunning)
-          ) {
-            return yield* new Refused({
-              message: "This computer cannot take the run. Check the schedule and available slots.",
-            });
-          }
-          const run: Run = {
-            id: work.id,
-            automationId: expected.id,
-            triggerId: work.triggerId,
-            triggerKind: work.triggerKind,
-            scheduledFor: work.scheduledFor,
-            createdAt: work.createdAt,
-            depth: work.depth,
-            machine: options.machine,
-            machineName: "This computer",
-            status: "running",
-            startedAt: yield* Clock.currentTimeMillis,
-            finishedAt: null,
-            error: null,
-            threadId: null,
-            eventKey: null,
-            ...(expected.action?.kind === "command" ? { command: expected.action.command } : {}),
-          };
-          yield* save({ ...expected, ticket: crypto.randomUUID() });
-          yield* record(run);
-          yield* launch(run, cache.get(expected.id));
-        }),
-      ),
     start,
     fire,
     list: Effect.sync(() => [...cache.values()].toSorted((a, b) => a.createdAt - b.createdAt)),
@@ -1574,6 +1522,11 @@ export const make = Effect.fnUntraced(function* (options: {
                 : actionBy(before),
             updatedAt: now,
           };
+          if (!owns(before) && runsBot(after)) {
+            return yield* new Refused({
+              message: `Another computer schedules ${before.name}. To make it run a bot, change it on the computer that schedules it.`,
+            });
+          }
           return yield* applyUpdate(before, after, now);
         }),
       );

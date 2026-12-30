@@ -1241,14 +1241,14 @@ fn management_machines_review_the_same_scripts_from_cards_nodes_and_links() {
 }
 
 #[test]
-fn management_machines_show_synced_schedules_and_conflicting_bot_edits() {
+fn management_machines_show_synced_schedules_and_conflicting_edits() {
     let (mut rt, _, _) = management_synced(sync_status(json!({
         "changes":[{"id":"a","key":"automations/a","title":"Morning review",
             "from":"mac","at":1,"here":false,"undoable":true,"undone":false,
             "before":{"prompt":"Review changes"},"after":{"prompt":"Review releases"}}],
-        "choices":[{"key":"bots/c","title":"Reviewer","choices":[
-            choice("1","mac",true,json!({"instructions":"Review changes"})),
-            choice("2","mini",false,json!({"instructions":"Run checks"}))
+        "choices":[{"key":"automations/c","title":"Reviewer","choices":[
+            choice("1","mac",true,json!({"prompt":"Review changes"})),
+            choice("2","mini",false,json!({"prompt":"Run checks"}))
         ]}]
     })));
     rt.click("machine-link-0-sync-open");
@@ -1257,7 +1257,7 @@ fn management_machines_show_synced_schedules_and_conflicting_bot_edits() {
     assert!(shows(&rt, "Prompt: Review changes → Review releases"));
     assert!(shows(
         &rt,
-        "Instructions: mac Review changes · mini Run checks"
+        "Prompt: mac Review changes · mini Run checks"
     ));
     assert!(!shows(&rt, "Approve"));
 }
@@ -1361,7 +1361,7 @@ fn management_machines_show_the_exact_commands_and_addresses_that_wait() {
 #[test]
 fn management_machines_lay_cards_out_in_two_to_four_columns() {
     let (mut rt, _, _) = management_synced(sync_status(json!({"choices":[
-        {"key":"bots/c","title":"Reviewer","choices":[
+        {"key":"automations/c","title":"Reviewer","choices":[
             choice("1","mac",true,json!({"name":"a"})),choice("2","mini",false,json!({"name":"b"}))
         ]}
     ]})));
@@ -1642,10 +1642,8 @@ fn management_machines_compare_before_syncing_and_keep_a_failure_in_the_dialog()
     );
     rt.frame(0.2);
     assert!(
-        shows(
-            &rt,
-            "1 setting, 2 projects, 1 MCP server, 3 automations, 1 bot"
-        ) && shows(&rt, "0 settings")
+        shows(&rt, "1 setting, 2 projects, 1 MCP server, 3 automations")
+            && shows(&rt, "0 settings")
     );
     rt.click("sync-prefer-there");
     rt.click("sync-enable");

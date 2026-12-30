@@ -251,6 +251,11 @@ export const Automation = Schema.Struct({
 });
 export type Automation = typeof Automation.Type;
 
+/** Whether it messages a bot or tidies its memory, which only the computer the bot lives on does. */
+export const runsBot = ({ action }: Pick<Automation, "action">) =>
+  action?.kind === "command" &&
+  (action.command === "bots.send" || action.command === "bots.consolidate");
+
 /** Who set what `automation` does. One kept before `actionBy` answers its agent, when one made or last changed it. */
 export const actionBy = (
   automation: Pick<Automation, "actionBy" | "createdBy" | "updatedBy">,

@@ -1,7 +1,6 @@
 import * as NodeCrypto from "node:crypto";
 
 import { MachineId } from "@unblock/contracts/machine";
-import * as Routines from "@unblock/extension-bots/routines";
 import * as Sync from "@unblock/extension-sync/kind";
 import { seemsSecret, textOf } from "@unblock/extension-sync/secrets";
 import {
@@ -22,7 +21,7 @@ import * as Struct from "effect/Struct";
 import { byAgent } from "./command.ts";
 import { checkAction, settingsFields } from "./commands.ts";
 import * as Engine from "./engine.ts";
-import { type Action, actionBy, type Automation, AutomationId, StoredTrigger } from "./model.ts";
+import { actionBy, type Automation, AutomationId, runsBot, StoredTrigger } from "./model.ts";
 
 const Agent = ExtensionPoint.make<{ readonly id: string }, never>("threads/provider");
 const Workflow = ExtensionPoint.make<
@@ -56,7 +55,6 @@ const Value = Schema.Struct({
   ...Struct.omit(settingsFields, ["machine", "projectId"]),
   origin: MachineId,
   project: Schema.NonEmptyString,
-  routine: Schema.optionalKey(Schema.Literal(true)),
   triggers: Schema.Array(StoredTrigger).check(Schema.isMinLength(1)),
   prompt: Schema.String,
   action: Schema.optionalKey(settingsFields.action),
@@ -74,21 +72,9 @@ const failed = (error: { readonly message: string }) =>
   new Sync.SyncFailed({ reason: error.message });
 const waiting = (message: string) => Effect.fail(new Sync.SyncFailed({ reason: message }));
 
-const isBot = (
-  action: Action | undefined,
-): action is Extract<Action, { kind: "command" }> & { command: "bots.send" | "bots.consolidate" } =>
-  action?.kind === "command" &&
-  (action.command === "bots.send" || action.command === "bots.consolidate");
-
 const unsafe = ({ origin: _origin, runsOn: _runsOn, ...value }: Value) => {
-  const { action } = value;
-  const bot = isBot(action) ? action.input.bot : undefined;
-  const text =
-    typeof bot === "string" && /^bot-[a-z0-9-]+$/.test(bot)
-      ? JSON.stringify(value).replaceAll(JSON.stringify(bot), '""')
-      : JSON.stringify(value);
   if (
-    seemsSecret(text) ||
+    seemsSecret(JSON.stringify(value)) ||
     value.triggers.some((trigger) => trigger.kind === "webhook" && trigger.headers !== undefined)
   ) {
     return "It may contain a secret, so it stays on this computer. Remove the secret or webhook header filters.";
@@ -143,10 +129,6 @@ const digest = (id: string, value: Value, dependency: unknown) =>
 
 export const make = Effect.fnUntraced(function* (calls: Calls.Calls["Service"]) {
   const registry = yield* Registry;
-  const routines = Effect.map(
-    registry.contributions(Routines.point),
-    (all) => all.find((each) => each.extensionId === "bots")?.implementation,
-  );
   const commands = {
     named: (id: string) =>
       Effect.map(
@@ -159,23 +141,7 @@ export const make = Effect.fnUntraced(function* (calls: Calls.Calls["Service"]) 
       ),
   };
 
-  const botOf = Effect.fnUntraced(function* (action: Action | undefined) {
-    if (!isBot(action)) return undefined;
-    const id = action.input.bot;
-    const service = yield* routines;
-    if (typeof id !== "string" || service === undefined)
-      return yield* waiting("This action needs a bot's ID.");
-    const bot = yield* service.get(id).pipe(Effect.mapError(failed));
-    if (bot === undefined) return yield* waiting("Waiting for the bot to sync to this computer.");
-    return { ...bot, id, set: service.set };
-  });
-
-  const dependencyOf = Effect.fnUntraced(function* (
-    value: Value,
-    projects: Projects,
-    bot: Routines.Binding | undefined,
-  ) {
-    if (bot !== undefined) return { bot: bot.name, hash: bot.hash };
+  const dependencyOf = Effect.fnUntraced(function* (value: Value, projects: Projects) {
     const action = value.action;
     if (action?.kind !== "command" || action.command !== "workflows.start") return undefined;
     const { workflow, version } = action.input;
@@ -200,9 +166,9 @@ export const make = Effect.fnUntraced(function* (calls: Calls.Calls["Service"]) 
       return yield* waiting(
         "The agent's permissions belong to a thread here, so the automation stays here.",
       );
-    const bot = yield* botOf(automation.action);
+    if (runsBot(automation))
+      return yield* waiting("It runs a bot, so it stays on the computer the bot lives on.");
     const project = (id: string) => {
-      if (id === bot?.memoryProjectId) return Effect.succeed(bot.id);
       const name = projects.ids.get(id);
       if (name === undefined) return waiting("Its project needs a Git remote to sync.");
       if (projects.names.get(name) !== id)
@@ -216,9 +182,6 @@ export const make = Effect.fnUntraced(function* (calls: Calls.Calls["Service"]) 
       origin: originOf(automation),
       enabled: automation.enabled,
       project: yield* project(automation.projectId),
-      ...(bot && (bot.routines.includes(automation.id) || automation.routineBotId === bot.id)
-        ? { routine: true }
-        : {}),
       prompt: automation.prompt,
       accessMode: automation.accessMode,
       workspace: automation.workspace,
@@ -236,13 +199,13 @@ export const make = Effect.fnUntraced(function* (calls: Calls.Calls["Service"]) 
     if (value === undefined) return yield* waiting(Sync.unreadable.held);
     const problem = unsafe(value);
     if (problem !== undefined) return yield* waiting(problem);
-    return { value, bot };
+    return value;
   });
 
   const fingerprint = Effect.fnUntraced(function* (automation: Automation) {
     const projects = yield* projectsOf(calls);
-    const { value, bot } = yield* portable(automation, projects);
-    return digest(automation.id, value, yield* dependencyOf(value, projects, bot));
+    const value = yield* portable(automation, projects);
+    return digest(automation.id, value, yield* dependencyOf(value, projects));
   });
 
   const register = Effect.fnUntraced(function* (ready: Engine.Engine, self: string) {
@@ -256,12 +219,16 @@ export const make = Effect.fnUntraced(function* (calls: Calls.Calls["Service"]) 
       if (!automations.length) return all;
       const projects = yield* projectsOf(calls);
       for (const automation of automations) {
+        if (runsBot(automation)) {
+          all.delete(automation.id);
+          continue;
+        }
         const result = yield* Effect.result(portable(automation, projects));
         const title = automation.name;
         all.set(
           automation.id,
           result._tag === "Success"
-            ? { title, value: encode(result.success.value) }
+            ? { title, value: encode(result.success) }
             : { title, held: result.failure.message },
         );
       }
@@ -274,18 +241,8 @@ export const make = Effect.fnUntraced(function* (calls: Calls.Calls["Service"]) 
       const automations = yield* ready.list;
       const before = automations.find((each) => each.id === id);
       const here = before && (yield* portable(before, projects));
-      if (!Equal.equals(here && encode(here.value), expected)) return "changed" as const;
-      const save = Effect.fnUntraced(function* (next?: Automation, owned?: typeof here) {
-        const outcome = yield* ready.replaceShared(before, next);
-        if (outcome === "saved") {
-          const previous = here?.value.routine ? here.bot : undefined;
-          const current = owned?.value.routine ? owned.bot : undefined;
-          if (previous && previous.id !== current?.id) yield* previous.set(previous.id, id, false);
-          if (current && current.id !== previous?.id) yield* current.set(current.id, id, true);
-        }
-        return outcome;
-      });
-      if (wanted === undefined) return yield* save();
+      if (!Equal.equals(here && encode(here), expected)) return "changed" as const;
+      if (wanted === undefined) return yield* ready.replaceShared(before, undefined);
       const value = read(wanted);
       if (value === undefined) return Sync.unreadable;
       titles.set(id, value.name);
@@ -304,10 +261,7 @@ export const make = Effect.fnUntraced(function* (calls: Calls.Calls["Service"]) 
       ) {
         return Sync.hold(Sync.missingAgent(agent));
       }
-      const bot = yield* botOf(value.action);
-      if (value.routine && !bot) return Sync.unreadable;
       const project = (name: string) => {
-        if (name === bot?.id) return Effect.succeed(bot.memoryProjectId);
         const found = projects.names.get(name);
         if (found === null)
           return waiting(
@@ -319,7 +273,7 @@ export const make = Effect.fnUntraced(function* (calls: Calls.Calls["Service"]) 
       };
       const projectId = yield* project(value.project);
       const local = yield* references(value, project);
-      yield* dependencyOf(value, projects, bot);
+      yield* dependencyOf(value, projects);
       if (!before && value.enabled) {
         const similar = automations.find((each) => {
           if (!each.enabled || each.machine !== self) return false;
@@ -342,29 +296,25 @@ export const make = Effect.fnUntraced(function* (calls: Calls.Calls["Service"]) 
           );
       }
       const now = yield* Clock.currentTimeMillis;
-      const { origin, project: _project, routine: _routine, ...settings } = value;
+      const { origin, project: _project, ...settings } = value;
       const person = { who: "person" } as const;
-      return yield* save(
-        {
-          ...settings,
-          ...local,
-          id,
-          projectId,
-          machine: before?.machine ?? origin,
-          originMachine: origin,
-          ...(value.routine && bot ? { routineBotId: bot.id } : {}),
-          createdAt: before?.createdAt ?? now,
-          updatedAt: now,
-          createdBy: before?.createdBy ?? person,
-          actionBy: person,
-          updatedBy: person,
-          threadId: null,
-          lastRun: null,
-          nextRuns: {},
-          nextRunAt: null,
-        },
-        { value, bot },
-      );
+      return yield* ready.replaceShared(before, {
+        ...settings,
+        ...local,
+        id,
+        projectId,
+        machine: before?.machine ?? origin,
+        originMachine: origin,
+        createdAt: before?.createdAt ?? now,
+        updatedAt: now,
+        createdBy: before?.createdBy ?? person,
+        actionBy: person,
+        updatedBy: person,
+        threadId: null,
+        lastRun: null,
+        nextRuns: {},
+        nextRunAt: null,
+      });
     });
 
     const implementation: Sync.Kind = {

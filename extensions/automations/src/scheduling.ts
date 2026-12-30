@@ -7,16 +7,7 @@ import * as Schema from "effect/Schema";
 import * as Events from "effect/Stream";
 
 import * as Engine from "./engine.ts";
-import {
-  actionBy,
-  Assignment,
-  Automation,
-  AutomationId,
-  Handoff,
-  ModelSelection,
-  Run,
-  RunId,
-} from "./model.ts";
+import { Assignment, Automation, AutomationId, Handoff, Run, RunId, runsBot } from "./model.ts";
 
 const Computer = Schema.Struct({ machine: Schema.String, name: Schema.String });
 const Partners = Schema.Struct({ machines: Schema.Array(Computer) });
@@ -84,26 +75,6 @@ const person = (caller: Caller) =>
     : refuse("Only a person on this computer can manage scheduling.");
 const kernel = { who: "kernel", level: "full-access" } as const;
 const as = { who: "automation", level: "full-access" } as const;
-const Project = Schema.Struct({ project: Schema.Struct({ workspaceRoot: Schema.String }) });
-const Bots = Schema.Struct({
-  bots: Schema.Array(
-    Schema.Struct({
-      id: Schema.String,
-      threadId: Schema.NullOr(Schema.String),
-      modelSelection: ModelSelection,
-      accessMode: Schema.String,
-    }),
-  ),
-});
-const Choice = Schema.Struct({ auto: Schema.NullOr(Schema.String) });
-
-const portableRun = (automation: Automation) =>
-  automation.enabled &&
-  automation.accessMode === "full-access" &&
-  actionBy(automation).who !== "agent" &&
-  (automation.action?.kind === "command"
-    ? automation.action.command === "bots.send"
-    : automation.threadMode === "new");
 
 export const register = Effect.fnUntraced(function* (
   self: string,
@@ -168,7 +139,6 @@ export const register = Effect.fnUntraced(function* (
           return {
             owner: automation.machine,
             ticket: automation.ticket,
-            available: yield* current.available(automation.id),
             releasedTo: automation.released?.ticket,
           };
         case "Release": {
@@ -188,24 +158,8 @@ export const register = Effect.fnUntraced(function* (
           const saved = yield* current.acquire(automation, source, request.handoff);
           return { owner: saved.machine };
         }
-        case "Run": {
-          const { work } = request;
-          if (
-            !portableRun(automation) ||
-            automation.machine !== source ||
-            work.revision !== revision ||
-            !(
-              work.triggerKind === "manual" ||
-              (work.triggerKind === "schedule" &&
-                automation.triggers.some(
-                  (trigger) => trigger.kind === work.triggerKind && trigger.id === work.triggerId,
-                ))
-            )
-          )
-            return yield* refuse("This run must stay on its scheduler.");
-          yield* current.accept(automation, source, work);
-          return { owner: source };
-        }
+        case "Run":
+          return yield* refuse("This run must stay on its scheduler.");
       }
     }).pipe(Effect.mapError(failure)),
   );
@@ -269,86 +223,6 @@ export const register = Effect.fnUntraced(function* (
         ),
       );
 
-  const requirements = Effect.fnUntraced(function* (automation: Automation) {
-    if (automation.action?.kind === "command") {
-      const id = automation.action.input.bot;
-      const { bots } = yield* calls
-        .run("bots.list", {}, as)
-        .pipe(Effect.flatMap(Schema.decodeUnknownEffect(Bots)));
-      const bot = bots.find((each) => each.id === id);
-      if (!bot || bot.threadId !== null || bot.accessMode !== "full-access") return undefined;
-      return { folder: null, modelSelection: bot.modelSelection };
-    }
-    const { project } = yield* calls
-      .run("projects.get", { projectId: automation.projectId }, as)
-      .pipe(Effect.flatMap(Schema.decodeUnknownEffect(Project)));
-    return { folder: project.workspaceRoot, modelSelection: automation.modelSelection };
-  });
-
-  const choose = Effect.fnUntraced(function* (automation: Automation) {
-    const peers = yield* partners;
-    if (peers.length === 0) return;
-    const linked = yield* outgoing(peers);
-    if (!linked.length) return;
-    const needs = yield* requirements(automation);
-    if (!needs) return;
-    const revision = yield* fingerprint(automation);
-    if (!revision) return;
-    const offers = yield* Effect.forEach(
-      linked,
-      (link) =>
-        inspectPeer(link.machine, automation.id, revision).pipe(
-          Effect.map((reply) =>
-            reply.available && reply.owner === self && reply.ticket !== undefined
-              ? { link, ticket: reply.ticket, revision }
-              : undefined,
-          ),
-          Effect.orElseSucceed(() => undefined),
-        ),
-      { concurrency: "unbounded" },
-    );
-    const eligible = offers.filter((offer) => offer !== undefined);
-    if (!eligible.length) return;
-    const { auto } = yield* calls
-      .run(
-        "threads.placeOptions",
-        {
-          ...needs,
-          accessMode: automation.accessMode,
-          machines: eligible.map(({ link }) => link.machine),
-        },
-        as,
-      )
-      .pipe(Effect.flatMap(Schema.decodeUnknownEffect(Choice)));
-    return eligible.find(({ link }) => link.name === auto);
-  });
-
-  const assign: Engine.Dispatch["assign"] = Effect.fnUntraced(function* (automation, run, pin) {
-    if (
-      automation.action?.kind !== "command" ||
-      !portableRun(automation) ||
-      run.stayLocal ||
-      run.fromEvent ||
-      run.data !== undefined ||
-      run.retryOf !== undefined ||
-      !["manual", "schedule"].includes(run.triggerKind)
-    )
-      return;
-    const choice = yield* choose(automation).pipe(Effect.orElseSucceed(() => undefined));
-    if (!choice) return;
-    const { link, revision, ticket } = choice;
-    const { id, triggerId, triggerKind, createdAt, scheduledFor, depth } = run;
-    yield* pin(link.machine, link.label);
-    yield* ask(link.machine, automation.id, revision, {
-      _tag: "Run",
-      work: { id, triggerId, triggerKind, createdAt, scheduledFor, depth, revision, ticket },
-    }).pipe(
-      Effect.catchTag("CallOutcomeUnknown", () => Effect.void),
-      Effect.mapError((error) => new Engine.RunFailed({ message: error.message })),
-    );
-    return yield* follow(link.machine, automation.id, id);
-  });
-
   yield* Command.handle(Scheduling, ({ automationId, inspect }, caller) =>
     Effect.gen(function* () {
       yield* person(caller);
@@ -360,8 +234,9 @@ export const register = Effect.fnUntraced(function* (
       const name = local
         ? here.name
         : (peers.find((peer) => peer.machine === machine)?.name ?? "Another computer");
-      const info = { local, machine, name, synced: !local || peers.length > 0 };
-      if (!inspect) return { ...info, targets: [] };
+      const synced = !runsBot(automation) && (!local || peers.length > 0);
+      const info = { local, machine, name, synced };
+      if (!inspect || runsBot(automation)) return { ...info, targets: [] };
       const revision = yield* fingerprint(automation);
       if (!revision || (automation.threadMode === "continue" && automation.threadId !== null))
         return {
@@ -443,5 +318,5 @@ export const register = Effect.fnUntraced(function* (
     }).pipe(Effect.mapError(failure)),
   );
 
-  return { assign, follow };
+  return { follow };
 });

@@ -73,7 +73,7 @@ const GetPreview = Command.make("sync.preview", {
 const Enable = Command.make("sync.enable", {
   title: "Sync setup with a computer",
   description:
-    "Requires full access. Both computers can run synced bots and automations, including edits. `prefer` picks a default for conflicts. Threads, accounts and secrets stay local.",
+    "Requires full access. Both computers can run synced automations, including edits. `prefer` picks a default for conflicts. Bots, threads, accounts and secrets stay local.",
   access: "admin",
   expose: ["palette", "cli"],
   input: Schema.Struct({ machine: Schema.String, prefer: Schema.optional(Side) }),
