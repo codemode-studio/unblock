@@ -9,6 +9,7 @@ import * as PullRequestReads from "./pull-request-reads.ts";
 
 const REPOSITORIES_PER_SEARCH = 100;
 const ROWS_PER_SEARCH = 100;
+const DIFF_SIZES_PER_REQUEST = 25;
 const RECHECK_UNREADABLE_MS = 60 * 60 * 1_000;
 
 const STRENGTH: ReadonlyArray<InboxSource.Reason> = [
@@ -35,7 +36,7 @@ export interface Account {
 export interface Searches {
   readonly pullRequests: Pick<
     PullRequestProviderApi,
-    "listChangeRequests" | "listChangeRequestsAcross"
+    "listChangeRequests" | "listChangeRequestsAcross" | "listChangeRequestStats"
   >;
   readonly issues?: Pick<IssueTrackerApi, "listIssues" | "listIssuesAcross"> | undefined;
 }
@@ -179,6 +180,21 @@ const readinessOf = (item: {
   return item.checksState === "pending" ? 2 : 3;
 };
 
+interface Actor {
+  readonly login: string;
+  readonly avatarUrl?: string | null | undefined;
+}
+
+const authorOf = (author: Actor | null | undefined) =>
+  author == null
+    ? {}
+    : {
+        author: {
+          login: author.login,
+          ...(author.avatarUrl == null ? {} : { avatarUrl: author.avatarUrl }),
+        },
+      };
+
 const pullRequestRow = (
   item: {
     readonly number: number;
@@ -187,10 +203,10 @@ const pullRequestRow = (
     readonly state: "open" | "closed" | "merged";
     readonly isDraft: boolean;
     readonly updatedAt: string;
-    readonly author?: { readonly login: string } | null | undefined;
+    readonly author?: Actor | null | undefined;
     readonly labels?: ReadonlyArray<{ readonly name: string }> | undefined;
     readonly reviewDecision?: string | null | undefined;
-    readonly checksState?: string | null | undefined;
+    readonly checksState?: InboxSource.Checks | null | undefined;
     readonly mergeability?: string | undefined;
   },
   repository: string,
@@ -210,6 +226,8 @@ const pullRequestRow = (
     state: item.isDraft && item.state === "open" ? "draft" : item.state,
     reason: involvement === "reviewing" ? "review_requested" : "authored",
     updatedAt: item.updatedAt,
+    ...authorOf(item.author),
+    ...(item.checksState == null ? {} : { checks: item.checksState }),
     facets: facetsOf({
       author: [item.author?.login],
       labels: (item.labels ?? []).map((label) => label.name),
@@ -271,7 +289,7 @@ const issueRow = (
     readonly url: string;
     readonly state: { readonly category: string };
     readonly updatedAt: string;
-    readonly author?: { readonly login: string } | null | undefined;
+    readonly author?: Actor | null | undefined;
     readonly labels?: ReadonlyArray<{ readonly name: string }> | undefined;
   },
   repository: string,
@@ -285,6 +303,7 @@ const issueRow = (
   state: item.state.category === "closed" ? "closed" : "open",
   reason: involvement,
   updatedAt: item.updatedAt,
+  ...authorOf(item.author),
   facets: facetsOf({
     author: [item.author?.login],
     labels: (item.labels ?? []).map((label) => label.name),
@@ -407,6 +426,15 @@ interface Refusal {
   readonly reason: string;
   readonly checkedAt: number;
 }
+
+interface DiffSize {
+  readonly updatedAt: string;
+  readonly additions: number;
+  readonly deletions: number;
+}
+
+const itemKey = (item: { readonly repository: string; readonly number: number }) =>
+  `${lower(item.repository)}#${item.number}`;
 
 interface Unreadable {
   readonly fingerprint: string;
@@ -584,6 +612,79 @@ export const make = <P, A extends Account>(options: Options<P, A>): InboxSource.
     return known.repositories;
   };
 
+  const diffSizes = new Map<string, ReadonlyMap<string, DiffSize>>();
+
+  const withDiffSizes = Effect.fnUntraced(function* (
+    connection: Searches,
+    group: Group,
+    account: string,
+    spend: (count: number) => Effect.Effect<string | undefined>,
+    repositories: ReadonlyArray<InboxSource.RepositoryRead>,
+  ) {
+    const known = diffSizes.get(account);
+    const listed = repositories
+      .flatMap((repository) => ("error" in repository ? [] : repository.items))
+      .filter((item) => item.kind === "pull_request");
+    const sizes = new Map(
+      listed.flatMap((item) => {
+        const size = known?.get(itemKey(item));
+        return size === undefined ? [] : [[itemKey(item), size] as const];
+      }),
+    );
+    const moved = new Map(
+      listed
+        .filter((item) => sizes.get(itemKey(item))?.updatedAt !== item.updatedAt)
+        .map((item) => [itemKey(item), item]),
+    );
+    const read = connection.pullRequests.listChangeRequestStats;
+    if (
+      read !== undefined &&
+      moved.size > 0 &&
+      (yield* spend(Math.ceil(moved.size / DIFF_SIZES_PER_REQUEST))) === undefined
+    ) {
+      const answered = yield* read({
+        cwd: group.repositories[0]!.root,
+        host: group.host,
+        changeRequests: [...moved.values()].map(({ repository, number }) => ({
+          repository,
+          number,
+        })),
+      }).pipe(
+        Effect.catch((error: Refused) =>
+          Effect.as(
+            error.reason === "rate-limited"
+              ? PullRequestReads.pause(options.accounts, account, error.retryAt)
+              : Effect.void,
+            [],
+          ),
+        ),
+      );
+      for (const stat of answered) {
+        const item = moved.get(itemKey(stat));
+        if (item === undefined) continue;
+        sizes.set(itemKey(stat), {
+          updatedAt: item.updatedAt,
+          additions: stat.additions,
+          deletions: stat.deletions,
+        });
+      }
+    }
+    diffSizes.set(account, sizes);
+    return repositories.map((repository) =>
+      "error" in repository
+        ? repository
+        : {
+            ...repository,
+            items: repository.items.map((item) => {
+              const size = item.kind === "pull_request" ? sizes.get(itemKey(item)) : undefined;
+              return size === undefined
+                ? item
+                : { ...item, additions: size.additions, deletions: size.deletions };
+            }),
+          },
+    );
+  });
+
   const readGroup = (
     placed: Group<P, A>,
     fresh: boolean,
@@ -612,7 +713,10 @@ export const make = <P, A extends Account>(options: Options<P, A>): InboxSource.
           (repository) => readSlice(connection, group, [repository]),
           { concurrency: 1 },
         );
-        return { account, repositories: each.flat() };
+        return {
+          account,
+          repositories: yield* withDiffSizes(connection, group, account, spend, each.flat()),
+        };
       }
       const refusals = unreadableOf(account, group);
       const now = yield* Clock.currentTimeMillis;
@@ -636,16 +740,17 @@ export const make = <P, A extends Account>(options: Options<P, A>): InboxSource.
       const read = new Map(
         outcome.flat().map((repository) => [lower(repository.repository), repository]),
       );
+      const repositories = group.repositories.map(
+        (each) =>
+          read.get(lower(each.repository)) ?? {
+            repository: each.repository,
+            projects: each.projects,
+            error: unreadableReason(account, refusals.get(lower(each.repository))!),
+          },
+      );
       return {
         account,
-        repositories: group.repositories.map(
-          (each) =>
-            read.get(lower(each.repository)) ?? {
-              repository: each.repository,
-              projects: each.projects,
-              error: unreadableReason(account, refusals.get(lower(each.repository))!),
-            },
-        ),
+        repositories: yield* withDiffSizes(connection, group, account, spend, repositories),
       };
     }).pipe(
       Effect.catch((error: Refused) =>

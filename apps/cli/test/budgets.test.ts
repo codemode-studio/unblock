@@ -73,8 +73,8 @@ const CEILINGS = {
   "terminal.output of 30 KB": { bytes: 41_500 },
   "workflows.get of a full-size run": { bytes: 9_200 },
   "workflows.all snapshot with a full-size run": { bytes: 1_750 },
-  "inbox.all snapshot at the cap": { bytes: 243_500 },
-  "inbox.all one change": { bytes: 570 },
+  "inbox.all snapshot at the cap": { bytes: 304_000 },
+  "inbox.all one change": { bytes: 700 },
   "inbox.unread at the cap": { bytes: 40 },
 } satisfies Record<string, Measured>;
 

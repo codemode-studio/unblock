@@ -43,6 +43,16 @@ export type State = typeof State.Type;
 export const Reason = Schema.Literals(["review_requested", "assigned", "mentioned", "authored"]);
 export type Reason = typeof Reason.Type;
 
+export const Author = Schema.Struct({
+  login: Schema.String,
+  avatarUrl: Schema.optional(Schema.String),
+});
+export type Author = typeof Author.Type;
+
+/** How the checks on a pull request's latest commit stand together. */
+export const Checks = Schema.Literals(["passing", "failing", "pending"]);
+export type Checks = typeof Checks.Type;
+
 /** A pull request or issue as a source lists it. */
 export interface Found {
   readonly kind: Kind;
@@ -57,6 +67,12 @@ export interface Found {
   readonly updatedAt: string;
   /** The project whose repository it belongs to. */
   readonly project?: string;
+  readonly author?: Author;
+  /** The lines a pull request adds. */
+  readonly additions?: number;
+  /** The lines a pull request removes. */
+  readonly deletions?: number;
+  readonly checks?: Checks;
   /** Its values for each of the source's filters, by filter id. */
   readonly facets?: Readonly<Record<string, ReadonlyArray<string>>>;
   /** Its number for each of the source's sorts, by rank. */

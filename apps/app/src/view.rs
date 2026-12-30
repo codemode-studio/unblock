@@ -642,6 +642,10 @@ impl Motion {
         self.revision.set(self.revision.get().wrapping_add(1));
     }
 
+    pub(crate) fn media_revision(&self) -> u64 {
+        self.media_revision.get()
+    }
+
     pub(crate) fn invalidate_media(&self) {
         self.media_revision
             .set(self.media_revision.get().wrapping_add(1));
@@ -3759,6 +3763,9 @@ struct TextField {
     focus_request: Option<f64>,
     submit_request: Option<f64>,
     citation_request: Option<f64>,
+    on_page_notes: Option<Press>,
+    /// The page notes in the text, as the view last heard.
+    page_notes: Rc<RefCell<Vec<(usize, String)>>>,
     /// The last reference put in the text, since the view can be drawn again before it is.
     referred: Rc<Cell<Option<f64>>>,
     focus_id: Option<String>,
@@ -3890,6 +3897,26 @@ fn changed(fields: &TextFields, id: &str, window: &mut Window, tx: &mut rune::Tx
     }
     window.dispatch();
     tx.retained_only(region);
+}
+
+fn tell_page_notes(
+    fields: &TextFields,
+    id: &str,
+    known: &RefCell<Vec<(usize, String)>>,
+    notes: Vec<(usize, String)>,
+    window: &mut Window,
+    tx: &mut rune::Tx,
+) {
+    let handler = fields.borrow().get(id).and_then(|f| f.on_page_notes.clone());
+    let Some(handler) = handler else {
+        return;
+    };
+    let listed = notes
+        .iter()
+        .map(|(at, link)| Data::from_json(&serde_json::json!({"at": at, "link": link})));
+    let listed = Data::List(listed.collect());
+    known.replace(notes);
+    handler.run(window, tx, vec![("notes", listed)]);
 }
 
 #[derive(Clone)]
@@ -4191,6 +4218,8 @@ fn text_field(
         field.on_paste_files = args.press_later("onPasteFiles");
         field.on_citation = args.press_later("onCitation");
         let cites = field.on_citation.is_some();
+        field.on_page_notes = args.press_later("onPageNotes");
+        let page_notes = field.on_page_notes.is_some().then(|| field.page_notes.clone());
         field.on_trigger = args.press_later("onTrigger");
         field.on_choose = args.press_later("onChoose");
         let refers = field.on_trigger.is_some();
@@ -4568,6 +4597,21 @@ fn text_field(
                     field =
                         field.children(citation::pencils(edit, &id, &focus_id, md_theme.link, cx));
                 }
+                if let Some(known) = &page_notes {
+                    let notes = citation::page_notes(edit);
+                    if *known.borrow() != notes {
+                        let (fields, target, known) =
+                            (editor_fields.clone(), id.clone(), known.clone());
+                        field = field.child(
+                            el().key(format!("{id}-page-notes-{}", citation::marked(&notes)))
+                                .pin(Some(0.), Some(0.), None, None)
+                                .size(0., 0.)
+                                .on_mount(move |window: &mut Window, tx| {
+                                    tell_page_notes(&fields, &target, &known, notes, window, tx);
+                                }),
+                        );
+                    }
+                }
                 if replace_value && let Some(ver) = value_version {
                     let target = id.clone();
                     let next = next_value.unwrap_or_default();
@@ -4661,6 +4705,7 @@ fn text_field(
                 | "onPasteFiles"
                 | "pasteFiles"
                 | "onCitation"
+                | "onPageNotes"
                 | "citation"
                 | "citationRequest"
                 | "citationAt"
@@ -4976,7 +5021,7 @@ impl View {
             .node(web_surface::node(current.clone()))
             .node(crate::video_surface::node())
             .node(crate::terminal_surface::node(current.clone(), sizes.clone()))
-            .node(crate::browser_surface::node(current.clone()))
+            .node(crate::browser_surface::node(current.clone(), picker.clone()))
             .node(crate::extension_views::node(extension_views.clone()))
             .node(icons::node())
             .node(crate::file_icons::node())

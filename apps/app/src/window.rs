@@ -2452,6 +2452,10 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
             let mut chrome_map = std::collections::BTreeMap::from([
                 ("aroundPage".to_owned(), Data::String(around_page)),
                 ("height".to_owned(), Data::Number(f64::from(height))),
+                (
+                    "mediaRevision".to_owned(),
+                    Data::Number(state.shell.motion.media_revision() as f64),
+                ),
                 ("titlebarInset".to_owned(), Data::Number(f64::from(inset))),
                 ("width".to_owned(), Data::Number(f64::from(width))),
             ]);

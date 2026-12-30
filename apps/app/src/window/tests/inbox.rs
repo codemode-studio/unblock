@@ -204,10 +204,8 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     );
 
     assert!(shows(&rt, "Tighten sidebar spacing"));
-    assert!(shows(&rt, "Pull request · donnes/unblock"));
-    assert!(shows(&rt, "donnes/unblock"));
+    assert!(shows(&rt, "unblock"));
     assert!(shows(&rt, "#48"));
-    assert!(shows(&rt, "In a thread"));
     assert!(
         rt.find("inbox-count").is_some(),
         "sidebar should show unread badge"
@@ -257,10 +255,6 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     assert_eq!(row0[0], list_pane[0] + 10.);
     assert_eq!(row0[2], 420.);
     assert_eq!(unread0[2..], [6., 6.]);
-    assert!(
-        (unread0[0] + unread0[2] - (row0[0] + row0[2] - 12.)).abs() < 1.5,
-        "unread dot must sit at the right edge of the inbox item row: row={row0:?} dot={unread0:?}"
-    );
 
     assert_eq!(rect(&rt, "pr-actions")[2..], [28., 28.]);
 
@@ -289,7 +283,6 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
         issue_read["params"]["input"],
         json!({"folder": "/repo", "issue": "https://github.com/donnes/unblock/issues/12"})
     );
-    assert!(shows(&rt, "Issue · donnes/unblock"));
     assert!(shows(&rt, "#12"));
     assert!(rt.find("inbox-open-thread").is_some());
     rt.click("inbox-item-0");
@@ -1421,6 +1414,86 @@ fn opening_an_inbox_item_marks_it_read_once() {
 }
 
 #[test]
+fn an_inbox_row_shows_who_opened_an_item_and_how_it_stands() {
+    let (mut rt, rx) = live_header();
+    let mut pull = inbox_pull_request();
+    pull["author"] = json!({"login": "zoe", "avatarUrl": "https://avatars.githubusercontent.com/u/1?v=4"});
+    pull["additions"] = json!(128_640);
+    pull["deletions"] = json!(1_204);
+    pull["checks"] = json!("failing");
+    let mut issue = inbox_issue_in(12, "donnes/unblock", "p", "Fix reconnect race");
+    issue["author"] = json!({"login": "zoe", "avatarUrl": "https://avatars.githubusercontent.com/u/1?v=4"});
+    issue["threadId"] = json!("t-linked");
+    let unsigned = inbox_issue_in(13, "donnes/unblock", "p", "Nobody signed this");
+    open_inbox(&mut rt, &rx, json!([pull, issue, unsigned]));
+
+    let within = |rt: &Runtime<Window>, key: &str| {
+        let [x, y, w, h] = rect(rt, key);
+        rt.elements()
+            .iter()
+            .filter(|e| {
+                let [ex, ey, ew, eh] = e.rect;
+                ex >= x && ey >= y && ex + ew <= x + w && ey + eh <= y + h
+            })
+            .filter_map(|e| e.text.clone())
+            .collect::<Vec<_>>()
+    };
+    let first = within(&rt, "inbox-item-0");
+    for text in ["z", "zoe", "unblock", "#48", "+129k", "−1,204"] {
+        assert!(first.iter().any(|each| each == text), "{text} is missing from {first:?}");
+    }
+    let mut helps = |key: &str| {
+        let [x, y, w, h] = rect(&rt, key);
+        let mut seen = Vec::<String>::new();
+        for across in (0..w as usize).step_by(5) {
+            for down in [h / 2. - 9., h / 2. + 11.] {
+                rt.pointer_move(x + across as f32, y + down);
+                rt.frame(0.4);
+                rt.frame(0.4);
+                if let Some((text, _)) = rt.help_tooltip()
+                    && !seen.iter().any(|each| each == text)
+                {
+                    seen.push(text.to_string());
+                }
+            }
+        }
+        seen
+    };
+    let of_pull = helps("inbox-item-0");
+    for text in ["Open pull request", "donnes/unblock · GitHub · donnes", "Review requested", "Checks failing"] {
+        assert!(of_pull.iter().any(|each| each == text), "{text} is missing from {of_pull:?}");
+    }
+    let of_issue = helps("inbox-item-1");
+    for text in ["Open issue", "In a thread", "Assigned"] {
+        assert!(of_issue.iter().any(|each| each == text), "{text} is missing from {of_issue:?}");
+    }
+    assert!(helps("inbox-item-2").iter().any(|each| each == "Open issue"));
+
+    let asked: Vec<_> = rx
+        .try_iter()
+        .filter(|call| call["params"]["id"] == "source-control.avatar")
+        .collect();
+    let [asked] = &asked[..] else {
+        panic!("one picture is asked for once, got {asked:?}")
+    };
+    let picture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEElEQVR42mNgOMGAHQ0tCQCJ5TIBgf2TMgAAAABJRU5ErkJggg==";
+    let decoded = crate::images::revision();
+    reply(&mut rt, asked, json!({"image": picture}));
+    let image = crate::images::resolve_image_at(picture, None, Some(32.)).unwrap();
+    while !image.is_ready() || crate::images::revision() == decoded {
+        std::thread::yield_now();
+    }
+    rt.frame(1. / 60.);
+    rt.frame(1. / 60.);
+    for key in ["inbox-item-0", "inbox-item-1"] {
+        assert!(
+            !within(&rt, key).iter().any(|text| text == "z"),
+            "the picture replaces the letter in {key}"
+        );
+    }
+}
+
+#[test]
 fn inbox_draws_only_what_a_change_shows() {
     let (mut rt, rx) = empty_workspace_with(json!([{"id":"inbox","state":"active"}]));
     rx.try_iter().for_each(drop);
@@ -1505,7 +1578,7 @@ fn an_item_you_are_reading_stays_put_when_another_arrives_above_it() {
         rt.elements().iter().find(|e| e.label.as_deref() == Some(label)).map(|e| e.rect[1])
     };
     let [x, y, ..] = rect(&rt, "inbox-item-0");
-    rt.wheel(x + 200., y + 200., -1600.);
+    rt.wheel(x + 200., y + 200., -1100.);
     rt.frame(1.);
     let reading = "unblock#22 Older";
     let before = at(&rt, reading).expect("the item is on screen");
@@ -1661,7 +1734,7 @@ fn a_scrolled_inbox_reopens_where_it_was_left() {
     open_inbox(&mut rt, &rx, json!(items));
     rt.frame(1.);
     let (x, y) = rt.find("inbox-item-2").unwrap();
-    rt.wheel(x, y, -1500.);
+    rt.wheel(x, y, -1000.);
     rt.frame(1.);
     let place = |rt: &Runtime<Window>| rect(rt, "inbox-item-20");
     let left = place(&rt);

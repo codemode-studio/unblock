@@ -161,4 +161,91 @@ describe("the code hosts' inbox source", () => {
     expect(outcome.added).toMatchObject({ requests: 6, result: { read: 3 } });
     expect(outcome.seen).toMatchObject({ requests: 6, result: { read: 4, unread: [] } });
   });
+
+  it("asks for a pull request's diff size once until it changes, and keeps the last one when it cannot ask", async () => {
+    const asked: Array<ReadonlyArray<number>> = [];
+    let updatedAt = "2026-12-15T10:00:00Z";
+    let additions = 18;
+    const { searches } = host(new Set());
+    const accounts = PullRequestReads.makeAccounts();
+    const pullRequest = {
+      number: 48,
+      title: "Tighten sidebar spacing",
+      url: "https://github.com/donnes/unblock/pull/48",
+      repository: "donnes/unblock",
+      state: "open" as const,
+      isDraft: false,
+      author: { login: "alex", name: null, avatarUrl: "https://avatars.example.invalid/alex" },
+      checksState: "failing" as const,
+      headBranch: "spacing",
+      baseBranch: "main",
+      createdAt: updatedAt,
+      additions: 0,
+      deletions: 0,
+      mergeability: "unknown" as const,
+      reviewRequestLogins: [],
+      labels: [],
+    };
+    const inbox = source(
+      {
+        ...searches,
+        pullRequests: {
+          ...searches.pullRequests,
+          listChangeRequestsAcross: ({ involvement }) =>
+            Effect.succeed({
+              items: involvement === "reviewing" ? [{ ...pullRequest, updatedAt }] : [],
+              truncated: false,
+            }),
+          listChangeRequestStats: ({ changeRequests }) =>
+            Effect.sync(() => {
+              asked.push(changeRequests.map(({ number }) => number));
+              return changeRequests.map((each) => ({ ...each, additions, deletions: 4 }));
+            }),
+        },
+      },
+      accounts,
+    );
+    const listed = Effect.gen(function* () {
+      const answer = yield* inbox.read({
+        projects: [{ projectId: "p", folder: "/donnes/unblock" }],
+        fresh: false,
+      });
+      const [account] = answer.accounts;
+      if (account === undefined || "error" in account) return undefined;
+      const [repository] = account.repositories;
+      return repository === undefined || "error" in repository ? undefined : repository.items[0];
+    });
+    const outcome = await run(
+      Effect.gen(function* () {
+        const first = yield* listed;
+        yield* TestClock.adjust(5 * MINUTE);
+        const quiet = yield* listed;
+        updatedAt = "2026-12-15T11:00:00Z";
+        additions = 30;
+        yield* TestClock.adjust(5 * MINUTE);
+        const moved = yield* listed;
+        updatedAt = "2026-12-15T12:00:00Z";
+        additions = 99;
+        yield* TestClock.adjust(5 * MINUTE);
+        yield* PullRequestReads.take(
+          accounts,
+          ACCOUNT,
+          PullRequestReads.READS_PER_MINUTE - 5,
+          true,
+        );
+        return { first, quiet, moved, refused: yield* listed };
+      }),
+    );
+
+    expect(outcome.first).toMatchObject({
+      author: { login: "alex", avatarUrl: "https://avatars.example.invalid/alex" },
+      checks: "failing",
+      additions: 18,
+      deletions: 4,
+    });
+    expect(outcome.quiet).toEqual(outcome.first);
+    expect(outcome.moved).toMatchObject({ additions: 30 });
+    expect(outcome.refused).toMatchObject({ updatedAt: "2026-12-15T12:00:00Z", additions: 30 });
+    expect(asked).toEqual([[48], [48]]);
+  });
 });

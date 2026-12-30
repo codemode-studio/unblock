@@ -1,6 +1,7 @@
 const {
   afterFrame,
   anchored,
+  avatar,
   box,
   button,
   chip: sharedChip,
@@ -80,7 +81,9 @@ const PAGE = 50;
 const LIST_WIDTH = 440;
 const MIN_LIST_WIDTH = 320;
 const MIN_DETAIL_WIDTH = 400;
-const ROW_HEIGHT = 84;
+const STATE_BADGE = 20;
+const ROW_GAP = 1;
+const ROW_HEIGHT = 56 + 2 * ROW_GAP;
 const LIST_TOP = 96;
 const SPLIT_HANDLE_WIDTH = 9;
 
@@ -210,13 +213,26 @@ function stateInfo(item) {
     return { symbol: "pull-request", text: "Open", color: "status-success" };
   }
   if (item.state === "closed") {
-    return { symbol: "settled", text: "Closed", color: "text-interactive" };
+    return { symbol: "issue-closed", text: "Closed", color: "text-interactive" };
   }
   if (item.state === "draft") {
-    return { symbol: "details", text: "Draft", color: "text-weak" };
+    return { symbol: "issue", text: "Draft", color: "text-weak" };
   }
-  return { dot: true, text: "Open", color: "status-success" };
+  return { symbol: "issue", text: "Open", color: "status-success" };
 }
+
+const kindNames = { pull_request: "pull request", issue: "issue" };
+
+const reasonSymbols = { review_requested: "eye", assigned: "account", mentioned: "at" };
+
+const checkStates = {
+  passing: { symbol: "passed", text: "Checks passing", color: "status-success" },
+  failing: { symbol: "failed", text: "Checks failing", color: "status-danger" },
+  pending: { symbol: "waiting", text: "Checks running", color: "text-weaker" },
+};
+
+const lineCount = (count) =>
+  count < 10000 ? String(count).replace(/\B(?=(\d{3})+$)/g, ",") : Math.round(count / 1000) + "k";
 
 function chip(text) {
   return sharedChip({ text, tone: "subtle" });
@@ -261,7 +277,7 @@ function sourceItemTab(item) {
     repository,
     host,
     projectId: item.project,
-    author: item.author,
+    author: item.author?.login,
     updatedAt: item.updatedAt,
     labels: item.labels,
     checks: item.checks,
@@ -319,7 +335,7 @@ function createView({
       const same =
         last?.entry === entry ||
         (last?.drawn && JSON.stringify(last.entry) === JSON.stringify(entry));
-      versions.set(entry.id, same ? last : { entry, drawn: false, version: ++rowVersionSeq * 4 });
+      versions.set(entry.id, same ? last : { entry, drawn: false, version: ++rowVersionSeq * 8 });
     }
     versioned = { items, versions };
     return versions;
@@ -330,9 +346,17 @@ function createView({
     else inbox.actionKey = invoke(command, input);
   }
 
-  function updateRow({ url, title, updatedAt }, state) {
+  function updateRow({ url, title, updatedAt, additions, deletions }, state) {
     inbox.items = inbox.items.map((entry) =>
-      issueView.sameUrl(entry.url, url) ? { ...entry, title, state, updatedAt } : entry,
+      issueView.sameUrl(entry.url, url)
+        ? {
+            ...entry,
+            title,
+            state,
+            updatedAt,
+            ...(additions == null || deletions == null ? {} : { additions, deletions }),
+          }
+        : entry,
     );
   }
 
@@ -812,16 +836,74 @@ function createView({
     );
   }
 
+  const pictureOf = (item) =>
+    ctx.connected ? avatars.pictureAt(call, item.author?.avatarUrl) : undefined;
+
+  function rowLead(item, selected) {
+    const state = stateInfo(item);
+    const glyph = (size) =>
+      tooltip({ text: state.text + " " + kindNames[item.kind] }, [
+        icon(state.symbol, state.color, size),
+      ]);
+    if (!item.author) return row({ w: 32, h: 32, center: true, shrink: false }, [glyph(20)]);
+    return box({ w: 32, h: 32, shrink: false }, [
+      avatar(item.author.login, "violet", 32, { src: pictureOf(item) }),
+      row(
+        {
+          key: "inbox-item-state-" + item.id,
+          pin: { right: -6, bottom: -5 },
+          w: STATE_BADGE,
+          h: STATE_BADGE,
+          center: true,
+          radius: STATE_BADGE / 2,
+          fill: selected ? "surface-1" : "bg-base",
+        },
+        [
+          selected
+            ? null
+            : box({
+                pin: { left: 0, right: 0, top: 0, bottom: 0 },
+                radius: STATE_BADGE / 2,
+                fill: "surface-hover",
+                revealOnHover: true,
+                hoverTransition: 0.075,
+              }),
+          glyph(14),
+        ],
+      ),
+    ]);
+  }
+
+  function rowFacts(item) {
+    const wake = wakeOf(item);
+    const reason = reasonSymbols[item.reason];
+    const checks = checkStates[item.checks];
+    return row({ gap: 8, align: "center", shrink: false }, [
+      wake
+        ? row({ align: "center", gap: 4, shrink: false }, [
+            icon("snoozed", "icon-weak", 11),
+            label(wake, "meta", { size: 11, lineHeight: 14 }),
+          ])
+        : null,
+      item.threadId
+        ? tooltip({ text: "In a thread" }, [icon("comment", "text-interactive", 13)])
+        : null,
+      reason ? tooltip({ text: reasonLabels[item.reason] }, [icon(reason, "text-weak", 14)]) : null,
+      item.additions != null && item.deletions != null
+        ? row({ gap: 4, align: "center", shrink: false }, [
+            label("+" + lineCount(item.additions), "reference", { color: "status-success" }),
+            label("−" + lineCount(item.deletions), "reference", { color: "status-danger" }),
+          ])
+        : null,
+      checks ? tooltip({ text: checks.text }, [icon(checks.symbol, checks.color, 14)]) : null,
+    ]);
+  }
+
   function inboxRow(item, selected) {
-    const kindLabel = item.kind === "pull_request" ? "Pull request" : "Issue";
     const numbered = item.repository && item.number != null;
-    const where = numbered ? item.repository : item.ref;
-    const reason = reasonLabels[item.reason] ?? item.reason;
     const unseen = !item.seenAt && !item.doneAt;
     const muted = !unseen && !selected;
     const age = formatAge(item.updatedAt);
-    const state = item.state && item.state !== "open" ? stateInfo(item) : null;
-    const wake = wakeOf(item);
 
     return row(
       {
@@ -830,10 +912,10 @@ function createView({
         selected,
         focusable: true,
         w: "full",
+        h: ROW_HEIGHT - 2 * ROW_GAP,
         px: 12,
-        py: 10,
-        gap: 10,
-        align: "start",
+        gap: 12,
+        align: "center",
         shrink: false,
         radius: radius.lg,
         fill: selected ? "surface-1" : undefined,
@@ -856,90 +938,57 @@ function createView({
         },
       },
       [
-        tooltip({ text: sourceTitle(item) }, [
-          box({ pt: 1, shrink: false }, [icon(sourceGlyph(item), "icon-strong", 16)]),
-        ]),
-        col({ grow: 1, minW: 0, gap: 3 }, [
-          row({ w: "full", align: "center", gap: 8 }, [
+        rowLead(item, selected),
+        col({ grow: 1, minW: 0, gap: 4 }, [
+          row({ w: "full", h: 18, align: "center", gap: 8 }, [
+            label(item.title, "control", {
+              size: 13,
+              lineHeight: 18,
+              weight: 500,
+              color: muted ? "text-weak" : "text-strong",
+              truncate: true,
+              grow: 1,
+              minW: 0,
+            }),
+            hoverActions(
+              [
+                unseen
+                  ? tooltip({ text: "Unread" }, [
+                      box({
+                        key: "inbox-item-unread-" + item.id,
+                        w: 6,
+                        h: 6,
+                        radius: 3,
+                        fill: "text-interactive",
+                        shrink: false,
+                      }),
+                    ])
+                  : null,
+                age
+                  ? label(age, "meta", { size: 11, lineHeight: 14, shrink: false, tabular: true })
+                  : null,
+              ],
+              (held) => rowActions(item, held),
+              hideMenuOpen(item),
+              item.doneAt || item.snoozedUntil ? 22 : 48,
+            ),
+          ]),
+          row({ w: "full", h: 16, align: "center", gap: 8 }, [
             row({ grow: 1, minW: 0, gap: 6, align: "center" }, [
-              label(kindLabel + " · " + where, "reference", { minW: 0, truncate: true }),
+              item.author
+                ? label(item.author.login, "meta", { color: "text-weak", minW: 0, truncate: true })
+                : null,
+              tooltip({ text: [item.repository, sourceTitle(item)].filter(Boolean).join(" · ") }, [
+                label(numbered ? item.repository.split("/").at(-1) : item.ref, "meta", {
+                  minW: 0,
+                  truncate: true,
+                }),
+              ]),
               numbered ? label("#" + item.number, "reference", { shrink: false }) : null,
             ]),
-            row({ h: 16, align: "center", shrink: false }, [
-              hoverActions(
-                [
-                  age
-                    ? label(age, "meta", {
-                        size: 11,
-                        lineHeight: 14,
-                        shrink: false,
-                        tabular: true,
-                      })
-                    : null,
-                ],
-                (held) => rowActions(item, held),
-                hideMenuOpen(item),
-                item.doneAt || item.snoozedUntil ? 22 : 48,
-              ),
-            ]),
-          ]),
-          label(item.title, "control", {
-            size: 13,
-            lineHeight: 18,
-            weight: 500,
-            color: muted ? "text-weak" : "text-strong",
-            truncate: true,
-            minW: 0,
-          }),
-          row({ w: "full", align: "center", gap: 6, pt: 2 }, [
-            chip(reason),
-            state
-              ? label(state.text, "meta", {
-                  size: 11,
-                  lineHeight: 14,
-                  color: state.color,
-                  shrink: false,
-                })
-              : null,
-            wake
-              ? row({ align: "center", gap: 4, shrink: false }, [
-                  icon("snoozed", "icon-weak", 11),
-                  label(wake, "meta", { size: 11, lineHeight: 14 }),
-                ])
-              : null,
-            item.threadId ? box({ grow: 1 }) : null,
-            item.threadId
-              ? row({ align: "center", gap: 4, shrink: false }, [
-                  icon("comment", "text-interactive", 11),
-                  label("In a thread", "meta", {
-                    size: 11,
-                    lineHeight: 14,
-                    color: "text-interactive",
-                  }),
-                ])
-              : null,
+            rowFacts(item),
           ]),
         ]),
-        unseen
-          ? tooltip({ text: "Unread" }, [
-              box({
-                key: "inbox-item-unread-" + item.id,
-                w: 6,
-                h: 6,
-                mt: 6,
-                radius: 3,
-                fill: "text-interactive",
-                shrink: false,
-              }),
-            ])
-          : box({
-              key: "inbox-item-unread-" + item.id,
-              w: 6,
-              h: 6,
-              mt: 6,
-              radius: 3,
-              shrink: false,
-            }),
       ],
     );
   }
@@ -1439,9 +1488,7 @@ function createView({
           label(selected.title, "title", { wrap: true, selectable: true }),
           row({ w: "full", align: "center", gap: 8 }, [
             row({ align: "center", gap: 5, shrink: false }, [
-              state.dot
-                ? box({ w: 7, h: 7, radius: 3.5, fill: state.color, shrink: false })
-                : icon(state.symbol, state.color, 13),
+              icon(state.symbol, state.color, 13),
               label(state.text, "meta", { color: state.color, weight: 500 }),
             ]),
             updated ? label(updated, "meta", { color: "text-weak", shrink: false }) : null,
@@ -1595,8 +1642,12 @@ function createView({
     const filterCount = Object.keys(chosenFilters(inbox)).length;
     const hasQuery = !!inbox.query?.trim();
     const versions = versionsFor(visibleItems);
+    const pictures = new Set(visibleItems.filter(pictureOf).map(({ id }) => id));
     const itemVersion = (id) =>
-      versions.get(id).version + (id === selected?.id ? 1 : 0) + (hideMenuOpen({ id }) ? 2 : 0);
+      versions.get(id).version +
+      (id === selected?.id ? 1 : 0) +
+      (hideMenuOpen({ id }) ? 2 : 0) +
+      (pictures.has(id) ? 4 : 0);
     const registered = inbox.choices?.sources;
     let empty =
       !inbox.loaded || visibleItems.length || filterCount > 0 || hasQuery
@@ -1864,7 +1915,7 @@ function createView({
                               scrollY: false,
                               shrink: false,
                               count: visibleItems.length + (inbox.more ? 1 : 0),
-                              estimatedRowHeight: 88,
+                              estimatedRowHeight: ROW_HEIGHT,
                               version: [minute, ...visibleItems.map(({ id }) => id)],
                               rowKey: (index) => visibleItems[index]?.id ?? "load-more",
                               rowVersions: [
@@ -1874,11 +1925,15 @@ function createView({
                               renderRow: (index) =>
                                 index < visibleItems.length
                                   ? pace.row(visibleItems[index].id, () =>
-                                      box({ w: "full", px: 10, py: 1, shrink: false }, [
+                                      box({ w: "full", px: 10, py: ROW_GAP, shrink: false }, [
                                         row({ key: "inbox-item-" + index, w: "full" }, [
                                           chrome.memo(
                                             "inbox-row-" + visibleItems[index].id,
-                                            [minute, itemVersion(visibleItems[index].id)],
+                                            [
+                                              minute,
+                                              chrome.mediaRevision,
+                                              itemVersion(visibleItems[index].id),
+                                            ],
                                             () => {
                                               const item = visibleItems[index];
                                               versions.get(item.id).drawn = true;

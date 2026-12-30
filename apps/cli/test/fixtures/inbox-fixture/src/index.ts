@@ -36,6 +36,13 @@ const items = (count: number): ReadonlyArray<Source.Found> =>
       reason: issue ? "assigned" : index % 2 === 0 ? "review_requested" : "authored",
       updatedAt: new Date(Date.UTC(2026, 11, 1, 9, index)).toISOString(),
       project: `project-${repository.split("/")[1]}`,
+      author: {
+        login: "donnes",
+        avatarUrl: `https://avatars.githubusercontent.com/u/${10_000 + (index % 20)}?v=4`,
+      },
+      ...(issue
+        ? {}
+        : { additions: 10 + index, deletions: index, checks: index % 7 ? "passing" : "failing" }),
     };
   });
 

@@ -111,6 +111,10 @@ export const merged = (
     snoozedUntil: reopened ? null : (previous?.snoozedUntil ?? null),
     doneAt: reopened ? null : (previous?.doneAt ?? null),
     goneAt: null,
+    ...(found.author === undefined ? {} : { author: found.author }),
+    ...(found.additions === undefined ? {} : { additions: found.additions }),
+    ...(found.deletions === undefined ? {} : { deletions: found.deletions }),
+    ...(found.checks === undefined ? {} : { checks: found.checks }),
     ...(found.facets === undefined ? {} : { facets: found.facets }),
     ...(found.ranks === undefined ? {} : { ranks: found.ranks }),
   };

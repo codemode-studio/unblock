@@ -1,7 +1,7 @@
 import { Collection } from "@unblock/sdk";
 import * as Schema from "effect/Schema";
 
-import { Kind, Reason, State } from "./source.ts";
+import { Author, Checks, Kind, Reason, State } from "./source.ts";
 
 const Time = Schema.NullOr(Schema.String);
 
@@ -25,6 +25,10 @@ export const Item = Schema.Struct({
   snoozedUntil: Time,
   doneAt: Time,
   goneAt: Time,
+  author: Schema.optional(Author),
+  additions: Schema.optional(Schema.Int),
+  deletions: Schema.optional(Schema.Int),
+  checks: Schema.optional(Checks),
   facets: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.String))),
   ranks: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
 });

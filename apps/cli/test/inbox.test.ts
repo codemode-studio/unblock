@@ -276,6 +276,7 @@ const REFRESH = [
   "IssueSearchWithStatus",
   "PullRequestSearchWithStacks",
   "PullRequestSearchWithStacks",
+  "PullRequestStats",
 ];
 
 const onlyLists = (id: string) =>
@@ -395,6 +396,13 @@ describe("the inbox", IN_ORDER, () => {
         ]),
       );
       expect(all.items).toHaveLength(7);
+      expect(all.items.find((item) => item.title === "Sync folders in parallel")).toMatchObject({
+        author: {
+          login: "donnes-work",
+          avatarUrl: "https://avatars.example.invalid/donnes-work",
+        },
+        additions: 3,
+      });
       expect(
         all.items
           .filter((item) => item.repository === "donnes-work/vorea")
