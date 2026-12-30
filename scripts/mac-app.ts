@@ -93,3 +93,13 @@ export const compileIcon = (icons: string, resources: string) => {
   );
   if (converted.status !== 0) throw new Error("The app icon could not be made.");
 };
+
+/** Puts the notification sounds in `resources` as WAV, since Notification Center finds no FLAC or CAF by name. */
+export const addSounds = (sounds: string, resources: string) => {
+  for (const file of fs.globSync("*.flac", { cwd: sounds })) {
+    const sound = path.join(resources, `${path.basename(file, ".flac")}.wav`);
+    const args = ["-f", "WAVE", "-d", "LEI16", path.join(sounds, file), sound];
+    const converted = spawnSync("afconvert", args, { stdio: ["ignore", "ignore", "inherit"] });
+    if (converted.status !== 0) throw new Error(`The sound ${file} could not be made.`);
+  }
+};

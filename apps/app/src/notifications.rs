@@ -1,7 +1,12 @@
 use std::sync::{Mutex, OnceLock};
 
-use rune_notify::{Identity, Notification, Permission, Urgency};
+use rune_notify::{Identity, Permission};
 use rune_psychoscript::Data;
+
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(target_os = "macos")]
+use mac::post as post_now;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PostedNotification {
@@ -63,21 +68,22 @@ fn push_click(thread_id: &str) {
     }
 }
 
-fn build_notification(item: &PostedNotification) -> Notification {
+#[cfg(not(target_os = "macos"))]
+fn post_now(item: &PostedNotification) -> bool {
+    use rune_notify::{Notification, Urgency};
+
     let urgency = if item.time_sensitive {
         Urgency::TimeSensitive
     } else {
         Urgency::Normal
     };
-    Notification::new(&item.id, &item.title)
-        .body(&item.body)
-        .info("threadId", &item.thread_id)
-        .group(&item.thread_id)
-        .urgency(urgency)
-}
-
-fn post_now(item: &PostedNotification) -> bool {
-    let posted = rune_notify::post(&build_notification(item));
+    let posted = rune_notify::post(
+        &Notification::new(&item.id, &item.title)
+            .body(&item.body)
+            .info("threadId", &item.thread_id)
+            .group(&item.thread_id)
+            .urgency(urgency),
+    );
     if posted && let Some(sound) = &item.sound {
         crate::chime::alert(sound);
     }

@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
-import { compileIcon, infoPlist, OLDEST_MACOS } from "../mac-app.ts";
+import { addSounds, compileIcon, infoPlist, OLDEST_MACOS } from "../mac-app.ts";
 import { compare, format, parse, releases, REPOSITORY } from "../release-tags.ts";
 import { crateParts, noticesIn, noticesOf, npmParts } from "./notices.ts";
 
@@ -337,6 +337,7 @@ const assembleApp = (tree: string, source: string, version: string, built: strin
   fs.symlinkSync("../Resources/app/bin/un", path.join(programs, "un"));
   fs.writeFileSync(path.join(contents, "Info.plist"), infoPlist({ version, build: built }));
   compileIcon(path.join(source, "assets/app-icons"), resources);
+  addSounds(path.join(source, "apps/app/sounds"), resources);
   return app;
 };
 

@@ -21,6 +21,8 @@ mod pdf;
 mod persistent;
 mod player;
 mod popup;
+#[cfg(not(target_os = "macos"))]
+mod quiet;
 mod surface_link;
 mod terminal_surface;
 mod theme;

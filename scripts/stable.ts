@@ -12,7 +12,7 @@ import {
   openWindow,
   registerApp,
 } from "./desktop.ts";
-import { compileIcon, infoPlist } from "./mac-app.ts";
+import { addSounds, compileIcon, infoPlist } from "./mac-app.ts";
 import { format, newest, releases, type Track, versionOf } from "./release-tags.ts";
 import {
   type Failure,
@@ -260,6 +260,7 @@ const assembleApp = (checkout: string) => {
     fs.writeFileSync(path.join(contents, "MacOS/un"), launcher(), { mode: 0o755 });
     fs.writeFileSync(path.join(contents, "Info.plist"), infoPlist());
     compileIcon(path.join(checkout, "assets/app-icons"), resources);
+    addSounds(path.join(checkout, "apps/app/sounds"), resources);
     const identity = signer();
     for (const signed of [path.join(contents, "MacOS/un"), next]) {
       build(checkout, "codesign", ["--force", "--timestamp=none", "--sign", identity, signed]);

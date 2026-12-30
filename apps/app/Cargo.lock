@@ -3008,6 +3008,7 @@ dependencies = [
  "rune",
  "rune-kit",
  "rune-notify",
+ "rune-objc",
  "rune-psychoscript",
  "rusty_vp9",
  "serde",

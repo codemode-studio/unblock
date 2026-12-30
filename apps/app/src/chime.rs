@@ -8,45 +8,48 @@ use rune::{AudioClip, AudioClipPlayer, AudioOutputSpec, SampleFormat};
 const TAIL: Duration = Duration::from_millis(400);
 
 struct Chime {
-    name: String,
-    alert: bool,
+    sound: &'static Sound,
+    allowed: fn() -> bool,
 }
+
+pub struct Sound {
+    pub name: &'static str,
+    bytes: &'static [u8],
+}
+
+macro_rules! sound {
+    ($name:literal) => {
+        Sound {
+            name: $name,
+            bytes: include_bytes!(concat!("../sounds/", $name, ".flac")),
+        }
+    };
+}
+
+static SOUNDS: [Sound; 8] = [
+    sound!("felt"),
+    sound!("rise"),
+    sound!("climb"),
+    sound!("repeat"),
+    sound!("denied"),
+    sound!("uh-oh"),
+    sound!("wilt"),
+    sound!("sour"),
+];
 
 /// The sound called `name`, or Felt for one this app does not have yet.
-fn bytes(name: &str) -> &'static [u8] {
-    match name {
-        "rise" => include_bytes!("../sounds/rise.ogg"),
-        "climb" => include_bytes!("../sounds/climb.ogg"),
-        "repeat" => include_bytes!("../sounds/repeat.ogg"),
-        "denied" => include_bytes!("../sounds/denied.ogg"),
-        "uh-oh" => include_bytes!("../sounds/uh-oh.ogg"),
-        "wilt" => include_bytes!("../sounds/wilt.ogg"),
-        "sour" => include_bytes!("../sounds/sour.ogg"),
-        _ => include_bytes!("../sounds/felt.ogg"),
-    }
+pub fn named(name: &str) -> &'static Sound {
+    SOUNDS
+        .iter()
+        .find(|sound| sound.name == name)
+        .unwrap_or(&SOUNDS[0])
 }
 
-fn open(name: &str) -> Option<AudioClipPlayer> {
-    let clip = AudioClip::decode(bytes(name).to_vec()).ok()?;
+fn open(sound: &Sound) -> Option<AudioClipPlayer> {
+    let clip = AudioClip::decode(sound.bytes.to_vec()).ok()?;
     let spec = AudioOutputSpec::new(SampleFormat::F32, clip.sample_rate(), clip.channels())
         .app_name("Unblock");
     AudioClipPlayer::open_with_spec(clip, spec).ok()
-}
-
-/// Whether the person asked their system for quiet.
-fn quiet() -> bool {
-    match rune_notify::interruptions_allowed() {
-        Some(allowed) => !allowed,
-        None => cfg!(target_os = "linux") && omarchy_is_quiet(),
-    }
-}
-
-/// Omarchy's notification server keeps Do Not Disturb to its own shell.
-fn omarchy_is_quiet() -> bool {
-    std::process::Command::new("omarchy-shell")
-        .args(["notifications", "isDnd"])
-        .output()
-        .is_ok_and(|out| out.stdout.trim_ascii() == b"on")
 }
 
 /// Plays one sound at a time and closes the output after it, since an open one holds the machine's.
@@ -57,9 +60,7 @@ fn player() -> &'static Sender<Chime> {
         std::thread::spawn(move || {
             let mut next = chimes.recv().ok();
             while let Some(chime) = next.take() {
-                let playing = (!chime.alert || !quiet())
-                    .then(|| open(&chime.name))
-                    .flatten();
+                let playing = (chime.allowed)().then(|| open(chime.sound)).flatten();
                 let Some(playing) = playing else {
                     next = chimes.recv().ok();
                     continue;
@@ -79,19 +80,20 @@ fn player() -> &'static Sender<Chime> {
     })
 }
 
-/// Plays the sound of a notification, unless the system asks for quiet.
+/// Plays the sound of a notification, unless the system asks for quiet. macOS plays its own.
+#[cfg(not(target_os = "macos"))]
 pub fn alert(name: &str) {
     let _ = player().send(Chime {
-        name: name.to_owned(),
-        alert: true,
+        sound: named(name),
+        allowed: crate::quiet::alerts_allowed,
     });
 }
 
 /// Plays a sound the person asked to hear.
 pub fn preview(name: &str) {
     let _ = player().send(Chime {
-        name: name.to_owned(),
-        alert: false,
+        sound: named(name),
+        allowed: || true,
     });
 }
 
@@ -115,11 +117,9 @@ mod tests {
             .collect();
         assert!(names.contains(&"felt"));
         for name in names {
-            assert!(
-                name == "felt" || !std::ptr::eq(bytes(name), bytes("felt")),
-                "{name} would play Felt"
-            );
-            let clip = AudioClip::decode(bytes(name).to_vec()).unwrap();
+            let sound = named(name);
+            assert_eq!(sound.name, name, "{name} would play Felt");
+            let clip = AudioClip::decode(sound.bytes.to_vec()).unwrap();
             assert!(clip.duration() < Duration::from_secs(2), "{name} is long");
         }
     }
