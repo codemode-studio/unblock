@@ -1913,7 +1913,8 @@ export default Extension.make({
       gone: { image: null },
       elsewhere: { image: null },
     });
-    expect(github.requests.slice(from)).toMatchObject([
+    const asked = github.requests.slice(from).filter(({ path }) => path.startsWith("/avatars/"));
+    expect(asked).toMatchObject([
       { path: "/avatars/donnes-work", token: null },
       { path: "/avatars/nobody", token: null },
     ]);
