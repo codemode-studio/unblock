@@ -285,7 +285,7 @@ const AutoResumeLimitedThreads = Setting.make("threads.autoResumeLimitedThreads"
   description: "Automatically continue a thread once its provider's usage window resets.",
   sync: true,
   schema: Schema.Boolean,
-  default: DEFAULT_SERVER_SETTINGS.autoResumeLimitedThreads,
+  default: true,
   ui: {
     page: "threads",
     sectionKey: "section.conversation",

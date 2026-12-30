@@ -126,6 +126,7 @@ afterAll(async () => {
 /** What goes to the person's other computers when they sync a space. Everything else stays. */
 const SYNCED = [
   "bots.defaultModel",
+  "browser.agents",
   "inbox.pollInterval",
   "machines.icons",
   "settings.developerTools",
@@ -182,6 +183,8 @@ const LOCAL = [
   "automations.maxRunning",
   "automations.webhookHost",
   "automations.webhookPort",
+  "browser.agentProjects",
+  "browser.signIns",
   ...(process.platform === "linux" ? ["device.openh264"] : []),
   "extensions.autoUpdate",
   "git.fetchInterval",

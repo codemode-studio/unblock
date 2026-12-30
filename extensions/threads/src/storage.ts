@@ -42,7 +42,7 @@ export const DeleteOldToolCalls = Setting.make("threads.deleteOldToolCalls", {
   description:
     "Deletes tool calls and reasoning for good once a subagent is idle for 2 days or another thread for 30, and shortens long tool input and output from before a compaction after 2 days. Messages, answers, failed steps, side chats and what a live fork still shows stay. Runs only while the threads database holds over 1 GiB. Turning it off stops a run at work.",
   schema: Schema.Boolean,
-  default: false,
+  default: true,
   ui: {
     page: "threads",
     sectionKey: "section.lifecycle",
