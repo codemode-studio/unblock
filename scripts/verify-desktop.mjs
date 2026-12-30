@@ -12,7 +12,7 @@ import { checkBrowser } from "./verify-browser.mjs";
 import { checkCitations } from "./verify-citations.mjs";
 import { checkPairing } from "./verify-pairing.mjs";
 import { checkSideChats } from "./verify-side-chats.mjs";
-import { checkTerminal } from "./verify-terminal.mjs";
+import { checkTerminal, shellSays } from "./verify-terminal.mjs";
 import { checkWorkflows } from "./verify-workflows.mjs";
 
 const JOURNEYS = [
@@ -729,30 +729,36 @@ const check = async (socket) => {
       const target = { threadId: created.threadId };
       await tap("panel-new");
       await tap("surface-terminal");
-      await wait({ key: "terminal-prompt" });
-      await input(
-        { type: "type", text: "cat " + relativePath, every: 0 },
-        { type: "key", name: "Enter" },
-        { type: "key-up", name: "Enter" },
-      );
-      await wait({ key: "terminal-view", text: after });
-      once(await capture("terminal"), after);
-      const { terminal, text } = await run("terminal.read", target);
+      await wait({ key: "terminal-end" });
+      const enter = (text) =>
+        input(
+          { type: "type", text, every: 0 },
+          { type: "key", name: "Enter" },
+          { type: "key-up", name: "Enter" },
+        );
+      const showsOnce = async (text) => {
+        await tap("terminal-find");
+        await input({ type: "type", text, every: 0 });
+        await wait({ key: "terminal-find-bar", text: "1 / 1" });
+        await escape();
+        await gone("terminal-find-bar");
+      };
+      await enter("cat " + relativePath);
+      await shellSays(run, target, new RegExp("^" + after + "$", "m"));
+      await showsOnce(after);
+      await capture("terminal");
+      const { terminal } = await run("terminal.read", target);
       assert.equal(terminal.cwd, folder);
-      assert.ok(text.includes(after));
       await tap("panel-close-terminal-1");
       await tap("panel-new");
       await tap("surface-terminal");
-      await wait({ key: "terminal-prompt", text: after });
+      await wait({ key: "terminal-end" });
       const shell = await capture("terminal-reopened");
-      assert.ok(shell.some((e) => e.focused && e.key?.startsWith("prompt-")));
+      assert.ok(shell.some((e) => e.focused && e.key?.startsWith("terminal-screen-")));
       assert.ok(!shell.some((e) => e.key === "terminal-control"));
-      await input(
-        { type: "type", text: "printf '%s-%s\\n' resumed shell", every: 0 },
-        { type: "key", name: "Enter" },
-        { type: "key-up", name: "Enter" },
-      );
-      await wait({ key: "terminal-view", text: "resumed-shell" });
+      await enter("printf '%s-%s\\n' resumed shell");
+      await shellSays(run, target, /^resumed-shell$/m);
+      await showsOnce(after);
       const { terminals } = await run("terminal.list", target);
       assert.deepEqual(
         terminals.map((session) => session.terminalId),
@@ -760,14 +766,19 @@ const check = async (socket) => {
       );
       await tap("terminal-new");
       await wait({ key: "panel-tab-terminal-3" });
-      await wait({ key: "terminal-prompt" });
+      await wait({ key: "terminal-end" });
+      const shells = (await run("terminal.list", target)).terminals;
+      assert.equal(shells.length, 2);
+      const { terminalId } = shells.find((each) => each.terminalId !== terminal.terminalId);
+      await enter("echo busy-$((20 + 3)); sleep 60");
+      await shellSays(run, { ...target, terminalId }, /^busy-23$/m);
       await capture("terminal-tabs");
-      assert.equal((await run("terminal.list", target)).terminals.length, 2);
       await tap("terminal-end");
       await wait({ key: "terminal-end-dialog" });
       await capture("terminal-confirm");
       await tap("terminal-end-confirm");
-      await wait({ key: "terminal-view", text: "resumed-shell" });
+      await gone("panel-tab-terminal-3");
+      await showsOnce("resumed-shell");
       await tap("terminal-end");
       await tap("terminal-end-confirm");
       await wait({ key: "entry-" + relativePath });

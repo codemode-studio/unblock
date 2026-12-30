@@ -197,50 +197,53 @@ await withApp(
     await tap("script-dev");
     const session = await capture("terminal");
     toolbarSpacing(session, "terminal-find", "terminal-new", "terminal-end");
-    assert(shows(session, "terminal-view", "$ pnpm dev"));
+    const printed = async (text) => {
+      await tap("terminal-find");
+      await type(text);
+      const count = (await screen()).find((e) => e.key?.endsWith("match-count")).text;
+      await press("Escape");
+      return Number(count.split(" / ")[1]);
+    };
+    assert.equal(await printed("$ pnpm dev"), 1);
     const width = terminalWidth(session);
     await tap("panel-expand");
     assert(terminalWidth(await screen()) > width);
     await tap("panel-expand");
     assert.equal(terminalWidth(await screen()), width);
+    await tap("terminal-body");
     await type("echo first");
     await tap("terminal-new");
-    await type("echo second\npwd");
+    await type("echo second");
     await press("Enter");
-    assert(find(await capture("multiline"), "terminal-run"));
-    await tap("terminal-run");
-    const second = await capture("terminal-second");
-    assert(shows(second, "terminal-view", "second"));
-    assert(!shows(second, "terminal-view", "first"));
+    await capture("terminal-second");
+    assert.equal(await printed("second"), 2);
+    assert.equal(await printed("first"), 0);
     await press("Up");
-    assert(shows(await screen(), "terminal-prompt", "echo second\npwd"));
+    assert.equal(await printed("$ echo second"), 2);
+    await press("Down");
     await tap("panel-close-terminal-2");
-    assert(shows(await screen(), "terminal-prompt", "echo first"));
+    assert.equal(await printed("$ echo first"), 1);
     await tap("terminal-menu");
     await tap("attach-terminal-2");
-    assert(shows(await screen(), "terminal-view", "second"));
-    await press("Escape");
-    await type("exit");
+    assert.equal(await printed("second"), 2);
+    await type("echo Preview http://localhost:5173/ is ready");
     await press("Enter");
-    assert(find(await screen(), "terminal-restart"));
-    await tap("terminal-restart");
-    const restarted = await screen();
-    assert(!shows(restarted, "terminal-view", "second"));
-    assert(
-      !shows(restarted, "terminal-prompt", "echo second\npwd"),
-      "Restart must clear recalled commands",
-    );
-    const linkOutput = "Preview http://localhost:5173/ is ready";
-    await type("echo " + linkOutput);
-    await press("Enter");
-    assert(
-      shows(await capture("terminal-url"), "terminal-view", linkOutput),
-      "A link must preserve the rest of its line",
-    );
+    await capture("terminal-url");
+    assert.equal(await printed("Preview http://localhost:5173/ is ready"), 2);
     await tap("terminal-end");
     assert(!find(await screen(), "panel-tab-terminal-2"));
-    const link = (await screen()).find((e) => e.label?.startsWith("Open http://localhost:5173"));
-    await tap(link.key);
+    await tap("terminal-find");
+    await type("localhost:5173");
+    const [left, top, wide, high] = find(await screen(), "terminal-hit-0").rect;
+    await press("Escape");
+    const link = { x: left + wide / 2, y: top + high / 2 };
+    await input(
+      { hold: process.platform === "darwin" ? "cmd" : "ctrl" },
+      { type: "move", ...link },
+      { type: "down", ...link },
+      { type: "up", ...link },
+      { hold: "" },
+    );
     const landing = await capture("browser");
     toolbarSpacing(landing, "browser-back", "browser-forward", "browser-reload");
     assert(find(landing, "page-new"));
@@ -265,13 +268,13 @@ await withApp(
     await tap("browser-reload");
     assert(shows(await screen(), "page-bag", "Adicionar à sacola"));
     await tap("panel-tab-terminal-1");
-    assert(shows(await screen(), "terminal-prompt", "echo first"));
+    assert.equal(await printed("$ echo first"), 1);
     await tap("panel-close-terminal-1");
     const browser = (await screen()).find((e) => e.key?.startsWith("panel-close-browser-"));
     await tap(browser.key);
     assert(!find(await screen(), "panel"));
     console.log(
-      "PASS script, terminal resize, sessions, history, paste confirmation, preview links, history and reload",
+      "PASS script, terminal resize, sessions, history, preview links, history and reload",
     );
 
     const toggle = find((await call("tree")).tree.elements, "right-panel").rect;

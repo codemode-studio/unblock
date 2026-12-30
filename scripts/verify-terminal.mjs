@@ -25,6 +25,17 @@ for i in 16 52 88 124 160 196 202 208 214 220 226; do printf "\\033[48;5;\${i}m 
 echo README.md:3
 `;
 
+/** Waits for a thread's shell to print `pattern` and returns everything it shows. */
+export async function shellSays(run, target, pattern) {
+  const deadline = Date.now() + 8_000;
+  for (;;) {
+    const { text } = await run("terminal.read", { rows: 60, ...target });
+    if (pattern.test(text)) return text;
+    assert.ok(Date.now() < deadline, `The shell never said ${pattern}:\n${text}`);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+  }
+}
+
 /** Uses the terminal beside a thread as a person does, and reads the shell to see what reached it. */
 export async function checkTerminal(tools) {
   const { run, passed, modelSelection, repo, wait, tap, input, capture } = tools;
@@ -41,19 +52,8 @@ export async function checkTerminal(tools) {
     const mods = Object.fromEntries(held.map((mod) => [mod === "ctrl" ? "cmd" : mod, true]));
     return input({ type: "key", name, ...mods }, { type: "key-up", name, ...mods });
   };
-  const says = async (pattern, terminalId) => {
-    const deadline = Date.now() + 8_000;
-    for (;;) {
-      const { text } = await run("terminal.read", {
-        threadId,
-        rows: 60,
-        ...(terminalId ? { terminalId } : {}),
-      });
-      if (pattern.test(text)) return text;
-      assert.ok(Date.now() < deadline, `The shell never said ${pattern}:\n${text}`);
-      await new Promise((resolve) => setTimeout(resolve, 60));
-    }
-  };
+  const says = (pattern, terminalId) =>
+    shellSays(run, { threadId, ...(terminalId ? { terminalId } : {}) }, pattern);
 
   await tap(threadId);
   await wait({ key: "composer-" + threadId });
