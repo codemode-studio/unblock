@@ -5691,6 +5691,7 @@ module.exports = {
             instantHeight: true,
             onNearStart: older && !older.error && !older.key ? older.load : undefined,
             stickBottom: !hit && (!!actions || live || state.sent > 0),
+            scrollBar: true,
             grow: 1,
             minH: 96,
             w: "full",

@@ -205,7 +205,9 @@ export type ViewMotion = typeof ViewMotion.Type;
  * is hidden. With `instantHeight`, new rows occupy their full height from the first frame.
  * A view makes one with the kit's `virtualRows(props, list, before, footer)`, which sets `list`.
  * With `stickyFooter`, the last child stays over the scrolling rows. The list reserves
- * its measured height at the end so the last row can scroll fully into view.
+ * its measured height at the end so the last row can scroll fully into view. With `scrollBar`,
+ * a thumb over the right edge shows the position while the pointer is over the rows or they
+ * scroll, and drags them.
  * `switching` shows another arrangement of the same rows, which crossfade in place. With `navigate`,
  * the list is one Tab stop: Up and Down ask the view's export of that name for the key of the
  * row after or before the last focused one, given its key and 1 or -1, and focus it. With
@@ -218,6 +220,7 @@ export const ViewVirtualRows = Schema.Struct({
   list: Schema.NonEmptyString,
   stickBottom: Schema.optionalKey(Schema.Boolean),
   stickyFooter: Schema.optionalKey(Schema.Boolean),
+  scrollBar: Schema.optionalKey(Schema.Boolean),
   instantHeight: Schema.optionalKey(Schema.Boolean),
   navigate: Schema.optionalKey(Schema.NonEmptyString),
   switching: Schema.optionalKey(Schema.Boolean),

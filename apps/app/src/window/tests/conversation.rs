@@ -1599,6 +1599,36 @@ fn a_long_answer_builds_only_the_blocks_near_the_viewport() {
 }
 
 #[test]
+fn the_scroll_thumb_beside_the_composer_drags_the_thread_to_its_start_and_back() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    deliver_answer(&mut rt, &stream, long_answer(1..=140));
+    let view = rect(&rt, "transcript-t-viewport");
+    rt.pointer_move(view[0] + view[2] / 2., view[1] + view[3] / 3.);
+    rt.frame(0.3);
+    let end = element(&rt, "transcript-t").scrolled[1];
+    let thumb = rect(&rt, "thumb");
+    let composer = rect(&rt, "composer");
+    assert!(end > view[3]);
+    assert!(thumb[1] + thumb[3] > composer[1], "it rests by the composer");
+    let x = thumb[0] + thumb[2] / 2.;
+    let y = thumb[1] + thumb[3] / 2.;
+    rt.pointer_move(x, y);
+    rt.frame(0.3);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x, view[1]);
+    rt.frame(0.1);
+    assert_eq!(element(&rt, "transcript-t").scrolled[1], 0.);
+    assert!(shows(&rt, "Paragraph 1 of a long answer."));
+    rt.pointer_move(x, view[1] + view[3]);
+    rt.pointer_up(x, view[1] + view[3]);
+    rt.frame(0.3);
+    rt.frame(0.1);
+    assert!(element(&rt, "transcript-t").scrolled[1] >= end - 1.);
+    assert!(rt.find("scroll-to-end").is_none());
+}
+
+#[test]
 fn find_reveals_a_match_in_a_block_of_a_long_answer_that_is_not_built() {
     let (mut rt, rx) = live_runtime();
     let stream = connect(&mut rt, &rx);

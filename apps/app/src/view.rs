@@ -10,6 +10,7 @@ use crate::{
     window::Window,
 };
 use rune::{Align, Anim, El, Shadow, Side, Spring, Transition, el};
+use rune_kit::{Kit, ScrollBar, ScrollBarStyle};
 use rune_psychoscript::{
     Data, HostCtx, HostNode, JsFn, Press, Script, ScriptOptions, Sources, Val,
 };
@@ -954,6 +955,17 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
         };
         let mut list = children.pop().ok_or("Expected a virtual list")?;
         let stick_bottom = args.flag("stickBottom");
+        let scroll_bar = if args.flag("scrollBar") {
+            let thumb = args.palette("border-weak").ok_or("Missing thumb color")?;
+            let hover = args.palette("border-strong").ok_or("Missing thumb color")?;
+            Some(
+                ScrollBarStyle::scroll_view(&Kit::neutral(true))
+                    .thumb(thumb)
+                    .thumb_hover(hover),
+            )
+        } else {
+            None
+        };
         let mut viewport = rune::col()
             .w_full()
             .grow(1.)
@@ -1126,6 +1138,10 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
                     ..Default::default()
                 })
         };
+        let with_bar = |viewport: El| match scroll_bar {
+            Some(style) => viewport.scroll_bar_styled(style),
+            None => viewport,
+        };
         if let Some(footer) = footer {
             children.push(rune::col().w_full().grow(1.).child(list));
             if let Some(reserve) = footer_reserve_el {
@@ -1135,14 +1151,14 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
             if let Some(key) = stage_key {
                 stage = stage.key(&key);
             }
-            Ok(stage.child(viewport.children(children)).child(
+            Ok(stage.child(with_bar(viewport.children(children))).child(
                 footer
                     .pin(Some(0.), None, Some(0.), Some(0.))
                     .frame_motion(Anim::INSTANT),
             ))
         } else {
             children.push(list);
-            Ok(viewport.children(children))
+            Ok(with_bar(viewport.children(children)))
         }
     })
     .props(|p| {
@@ -1155,6 +1171,7 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
                 | "instantHeight"
                 | "onNearStart"
                 | "stickyFooter"
+                | "scrollBar"
                 | "rowIds"
                 | "rowEstimates"
         )
