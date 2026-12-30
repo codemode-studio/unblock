@@ -1,0 +1,263 @@
+import * as NodeFS from "node:fs";
+
+import * as KernelClient from "@unblock/client";
+import type { Caller } from "@unblock/contracts/caller";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import { afterEach, expect, it } from "vite-plus/test";
+import { WebSocket } from "ws";
+
+import type { Bot } from "../../../extensions/bots/src/model.ts";
+import { relay } from "./relay.ts";
+import { invoke, scripted, type ScriptedKernel, upload, why } from "./scripted-kernel.ts";
+import { computer, SLOW } from "./sync-kernels.ts";
+
+const closing: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  for (const close of closing.splice(0)) await close();
+});
+
+/** A PC linked at full access to a studio, through a cable that can be cut or lose the studio's answers. */
+const linked = async () => {
+  const debug = { UNBLOCK_LOG_LEVEL: "debug" };
+  const [pc, studio] = await Promise.all([computer("pc", debug), computer("studio", debug)]);
+  const cable = { cut: false, mute: false, sockets: new Set<WebSocket>() };
+  const { listen } = await studio.run(invoke<{ listen: { url: string } }>("machines.status", {}));
+  const { url, close } = await relay(listen.url, (device, kernel) => {
+    if (cable.cut) return device.terminate();
+    cable.sockets.add(device);
+    const early: Array<Buffer> = [];
+    device.on("message", (data: Buffer) => {
+      if (kernel.readyState === WebSocket.OPEN) kernel.send(data);
+      else early.push(Buffer.from(data));
+    });
+    kernel.once("open", () => {
+      for (const message of early.splice(0)) kernel.send(message);
+    });
+    kernel.on("message", (data: Buffer) => {
+      if (!cable.mute) device.send(data);
+    });
+  });
+  closing.push(close);
+  const { code } = await studio.run(
+    invoke<{ code: string }>("machines.pair", { kind: "link", level: "full-access" }),
+  );
+  await pc.run(
+    invoke("machines.link", { candidates: [{ url, route: "given" }], code, name: "studio" }),
+  );
+  return {
+    pc,
+    studio,
+    /** Passes requests on but none of the answers. */
+    mute: () => {
+      cable.mute = true;
+    },
+    cut: () => {
+      cable.cut = true;
+      for (const socket of cable.sockets) socket.terminate();
+      cable.sockets.clear();
+    },
+    join: () => {
+      cable.cut = false;
+      cable.mute = false;
+    },
+  };
+};
+
+const create = async (kernel: ScriptedKernel, name: string) =>
+  (
+    await kernel.run(
+      invoke<{ bot: Bot }>("bots.create", {
+        name,
+        modelSelection: scripted,
+        accessMode: "full-access",
+      }),
+    )
+  ).bot;
+
+interface Item {
+  readonly id: string;
+  readonly machine: string;
+  readonly at: number;
+  readonly messageId: string;
+  readonly text: string;
+  readonly held?: string;
+  readonly files: ReadonlyArray<{ readonly name: string; readonly path: string }>;
+}
+/** What waits on `kernel`, once `holds` accepts it. */
+const waiting = (kernel: ScriptedKernel, holds: (items: ReadonlyArray<Item>) => boolean) =>
+  kernel.run(
+    Effect.gen(function* () {
+      const client = yield* KernelClient.KernelClient;
+      const found = yield* client["stream.subscribe"]({ id: "bots.waiting", input: {} }).pipe(
+        Stream.scan(
+          (): ReadonlyMap<string, Item> | undefined => undefined,
+          (all, { item }) => {
+            const change = item as
+              | { _tag: "Snapshot"; documents: ReadonlyArray<Item> }
+              | { _tag: "Put"; document: Item }
+              | { _tag: "Deleted"; key: string };
+            if (change._tag === "Snapshot") {
+              return new Map(change.documents.map((each) => [each.id, each]));
+            }
+            const next = new Map(all);
+            if (change._tag === "Put") next.set(change.document.id, change.document);
+            else next.delete(change.key);
+            return next;
+          },
+        ),
+        Stream.filter((all) => all !== undefined && holds([...all.values()])),
+        Stream.runHead,
+      );
+      return [...Option.getOrThrow(found)!.values()].toSorted((a, b) => a.at - b.at);
+    }),
+  );
+
+const asked = async (kernel: ScriptedKernel, bot: string) => {
+  const { bot: now } = await kernel.run(invoke<{ bot: Bot }>("bots.get", { bot }));
+  const { projection } = await kernel.run(
+    invoke<{ projection: { messages: ReadonlyArray<{ role: string; text: string }> } }>(
+      "threads.get",
+      { threadId: now.threadId },
+    ),
+  );
+  return projection.messages.filter(({ role }) => role === "user").map(({ text }) => text);
+};
+
+it(
+  "a message whose answer was lost arrives once, and so does its mention, 101 others later",
+  SLOW,
+  async () => {
+    const { pc, studio, mute, cut, join } = await linked();
+    const radar = await create(studio, "Radar");
+    const scribe = await create(studio, "Scribe");
+    const mentions = [{ kind: "bot", id: scribe.id }];
+    const message = {
+      machine: "studio",
+      bot: radar.id,
+      messageId: "lost",
+      text: "Check the nightly build",
+      mentions,
+    };
+
+    await pc.run(invoke("machines.call", { machine: "studio", command: "bots.list", input: {} }));
+    mute();
+    const answered = pc.run(invoke<{ state: string }>("bots.enqueue", message));
+    await studio.logged("Command ended", "command=bots.send");
+    cut();
+    expect(await answered).toEqual({ state: "waiting" });
+
+    await studio.run(
+      Effect.gen(function* () {
+        for (const { id } of [radar, scribe]) {
+          yield* invoke("bots.memoryWrite", {
+            bot: id,
+            path: "index.md",
+            content: "The nightly build moved to 03:00.",
+          });
+        }
+        for (let index = 0; index < 101; index++) {
+          yield* invoke("bots.send", {
+            bot: radar.id,
+            messageId: `other-${index}`,
+            text: `Other ${index}`,
+            mentions,
+          });
+        }
+      }),
+    );
+    join();
+    expect(await waiting(pc, (items) => items.every(({ held }) => held !== undefined))).toEqual([]);
+
+    expect(await pc.run(invoke("bots.enqueue", message))).toMatchObject({
+      state: "sent",
+      botId: radar.id,
+      deliveredTo: [{ botId: scribe.id }],
+    });
+    for (const { id } of [radar, scribe]) {
+      const texts = await asked(studio, id);
+      expect(texts).toHaveLength(102);
+      expect(texts.filter((text) => text.includes(message.text))).toHaveLength(1);
+    }
+  },
+);
+
+it(
+  "a waiting message keeps its file and its place through a restart, for a person at this machine",
+  SLOW,
+  async () => {
+    const { pc, studio, cut, join } = await linked();
+    const radar = await create(studio, "Radar");
+    const to = { machine: "studio", bot: radar.id };
+    const bytes = Buffer.from("step 4 failed\n".repeat(30_000));
+    cut();
+    const { attachment } = await pc.run(upload("build.log", "text/plain", bytes));
+    const first = {
+      ...to,
+      messageId: "first",
+      text: "Read this log",
+      attachments: [attachment.id],
+    };
+    expect(await pc.run(invoke("bots.enqueue", first))).toEqual({ state: "waiting" });
+    expect(
+      await pc.run(invoke("bots.enqueue", { ...to, messageId: "second", text: "Then fix it" })),
+    ).toEqual({ state: "waiting" });
+
+    await pc.restart();
+    const kept = await waiting(pc, (items) => items.length === 2);
+    expect(kept.map(({ text }) => text)).toEqual(["Read this log", "Then fix it"]);
+    const file = kept[0]!.files[0]!;
+    expect(NodeFS.readFileSync(file.path).equals(bytes)).toBe(true);
+
+    const agent: Caller = { who: "agent", level: "full-access", thread: "other" };
+    const seen = Effect.flatMap(KernelClient.KernelClient, (client) =>
+      Stream.runHead(client["stream.subscribe"]({ id: "bots.waiting", input: {}, caller: agent })),
+    );
+    expect(await pc.run(why(seen))).toContain("Only a person at this machine");
+
+    join();
+    await waiting(pc, (items) => items.length === 0);
+    expect(NodeFS.existsSync(file.path)).toBe(false);
+    const texts = await asked(studio, radar.id);
+    expect(texts).toHaveLength(2);
+    expect(texts[0]).toContain("Read this log");
+    expect(texts[1]).toContain("Then fix it");
+    const { bot } = await studio.run(invoke<{ bot: Bot }>("bots.get", { bot: radar.id }));
+    const turn = await studio.run(
+      invoke<{ attachments: ReadonlyArray<{ name: string; sizeBytes: number }> }>(
+        "scripted.next-turn",
+        { threadId: bot.threadId },
+      ),
+    );
+    expect(turn.attachments).toMatchObject([{ name: "build.log", sizeBytes: bytes.length }]);
+  },
+);
+
+it("a refused message holds the bot's later ones until the person removes it", SLOW, async () => {
+  const { pc, studio } = await linked();
+  const radar = await create(studio, "Radar");
+  const scribe = await create(studio, "Scribe");
+  await studio.run(invoke("bots.remove", { bot: scribe.id }));
+  const to = { machine: "studio", bot: radar.id };
+  const refused = {
+    ...to,
+    messageId: "refused",
+    text: "Ask Scribe",
+    mentions: [{ kind: "bot", id: scribe.id }],
+  };
+  expect(await pc.run(invoke("bots.enqueue", refused))).toEqual({ state: "waiting" });
+  expect(
+    await pc.run(invoke("bots.enqueue", { ...to, messageId: "later", text: "Then report" })),
+  ).toEqual({ state: "waiting" });
+  const [first, later] = await waiting(pc, (items) => items.length === 2);
+  expect(first).toMatchObject({ messageId: "refused", held: expect.stringContaining(scribe.id) });
+  expect(later!.held).toBeUndefined();
+
+  const { machine } = first!;
+  await pc.run(invoke("bots.cancelWaiting", { ...to, machine, messageId: "refused" }));
+  await waiting(pc, (items) => items.length === 0);
+  const texts = await asked(studio, radar.id);
+  expect(texts).toHaveLength(1);
+  expect(texts[0]).toContain("Then report");
+});

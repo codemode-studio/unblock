@@ -5,10 +5,20 @@ import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
-import { invoke, invokeAs, start, why, scripted, type Client } from "./scripted-kernel.ts";
+import {
+  type Attachment,
+  CHUNK_BYTES,
+  type Client,
+  invoke,
+  invokeAs,
+  scripted,
+  sha256,
+  start,
+  upload,
+  why,
+} from "./scripted-kernel.ts";
 
 const SLOW = { timeout: 120_000 };
-const CHUNK_BYTES = 160 * 1024;
 
 let kernel: Awaited<ReturnType<typeof start>>;
 
@@ -28,38 +38,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await kernel.stop();
 });
-
-interface Attachment {
-  readonly type: string;
-  readonly id: string;
-  readonly name: string;
-  readonly mimeType: string;
-  readonly sizeBytes: number;
-}
-
-const sha256 = (bytes: Buffer) => NodeCrypto.createHash("sha256").update(bytes).digest("hex");
-
-/** Uploads `bytes` in chunks as threads.attachmentBegin asks, and finishes it. */
-const upload = (name: string, mimeType: string, bytes: Buffer) =>
-  Effect.gen(function* () {
-    const begun = yield* invoke<{ attachmentId: string; missing: ReadonlyArray<number> }>(
-      "threads.attachmentBegin",
-      { name, mimeType, size: bytes.length, sha256: sha256(bytes) },
-    );
-    for (const index of begun.missing) {
-      yield* invoke("threads.attachmentChunk", {
-        attachmentId: begun.attachmentId,
-        index,
-        data: bytes.subarray(index * CHUNK_BYTES, (index + 1) * CHUNK_BYTES).toString("base64"),
-      });
-    }
-    const finished = yield* invoke<{ attachment: Attachment; path: string }>(
-      "threads.attachmentFinish",
-      { attachmentId: begun.attachmentId },
-    );
-    expect(NodeFS.readFileSync(finished.path).equals(bytes)).toBe(true);
-    return finished;
-  });
 
 const attachmentsDir = () =>
   NodePath.join(kernel.home, "spaces", "default", "data", "threads", "userdata", "attachments");

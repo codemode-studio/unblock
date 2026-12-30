@@ -186,5 +186,35 @@ export const BotActivity = Schema.Struct({
 });
 export type BotActivity = typeof BotActivity.Type;
 
+const Delivered = Schema.Struct({
+  messageId: Schema.String,
+  runId: Schema.String,
+  delivery: Schema.String,
+  sequence: Schema.Number,
+});
+
+/**
+ * What became of a message sent with an id: written with the message as it was prepared before it
+ * goes to the bot's thread, and completed after.
+ */
+export const Receipt = Schema.Struct({
+  id: Schema.String,
+  botId: BotId,
+  /** Tells a repeated message from another one with the same id. */
+  asked: Schema.String,
+  threadId: Schema.String,
+  depth: Schema.Int,
+  at: Schema.Number,
+  outcome: Schema.Union([
+    Schema.TaggedStruct("Prepared", {
+      prompt: Schema.String,
+      modelSelection: ModelSelection,
+      files: Schema.Array(Schema.String),
+    }),
+    Schema.TaggedStruct("Delivered", Delivered.fields),
+  ]),
+});
+export type Receipt = typeof Receipt.Type;
+
 export const pairKeyFor = (leftId: string, rightId: string): string =>
   leftId.localeCompare(rightId) <= 0 ? `${leftId}:${rightId}` : `${rightId}:${leftId}`;

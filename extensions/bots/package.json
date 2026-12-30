@@ -12,6 +12,7 @@
   "dependencies": {
     "@unblock/contracts": "workspace:*",
     "@unblock/extension-sync": "workspace:*",
+    "@unblock/orchestration": "workspace:*",
     "@unblock/sdk": "workspace:*",
     "effect": "catalog:"
   },

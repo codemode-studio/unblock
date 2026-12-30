@@ -2,6 +2,8 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { CallOutcomeUnknown } from "@unblock/contracts/link";
+import { MachineId } from "@unblock/contracts/machine";
 import { Store } from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -12,7 +14,8 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import * as Engine from "../src/engine.ts";
 import * as Memory from "../src/memory.ts";
-import { MAX_BOT_MESSAGE_DEPTH, type Bot } from "../src/model.ts";
+import { type Bot, BotId, MAX_BOT_MESSAGE_DEPTH } from "../src/model.ts";
+import * as Waiting from "../src/waiting.ts";
 
 const tempDirs: Array<string> = [];
 
@@ -99,8 +102,14 @@ const fakeThreads = () => {
     sendToBot: (bot, threadId, text) =>
       Effect.sync(() => {
         sent.push({ botId: bot.id, threadId, text });
-        return { runId: `run-${nextRun++}`, sequence: nextRun };
+        return {
+          runId: `run-${nextRun++}`,
+          sequence: nextRun,
+          messageId: `message-${nextRun}`,
+          delivery: "started",
+        };
       }),
+    recorded: () => Effect.succeed(false),
     startCodingThread: (input) =>
       Effect.sync(() => {
         const id = `thread-code-${nextThread++}`;
@@ -1153,5 +1162,95 @@ describe("bots engine", () => {
       "bot.message.sent",
       "bot.mentioned",
     ]);
+  });
+});
+
+describe("a message sent again", () => {
+  it("is finished as it was prepared when the kernel died before it had the answer", async () => {
+    const fake = fakeThreads();
+    const recorded = new Set<string>();
+    const threads: Engine.Threads = {
+      ...fake.threads,
+      sendToBot: (bot, threadId, text, options) =>
+        Effect.andThen(fake.threads.sendToBot(bot, threadId, text, options), (sent) => {
+          const first = !recorded.has(options.messageId!);
+          recorded.add(options.messageId!);
+          return first ? Effect.interrupt : Effect.succeed(sent);
+        }),
+      recorded: (_threadId, messageId) => Effect.sync(() => recorded.has(messageId)),
+    };
+    const { again, changed } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const engine = yield* Engine.make({ dataDir: makeTempDir(), threads });
+        yield* engine.start;
+        const bot = yield* engine.create({
+          name: "Radar",
+          machine: "pc",
+          modelSelection: model,
+          accessMode: "full-access",
+        });
+        const send = (text: string) => engine.send({ target: bot.id, text, messageId: "one" });
+        yield* Effect.exit(send("Check the nightly build"));
+        yield* Memory.writeNote(bot.memoryPath, "index.md", "The nightly build moved.");
+        yield* engine.update(bot.id, { modelSelection: { ...model, model: "scripted-2" } });
+        return {
+          again: yield* send("Check the nightly build"),
+          changed: yield* Effect.flip(send("Check the weekly build")),
+        };
+      }).pipe(Effect.scoped, Effect.provideService(Store.Storage, memoryStorage())),
+    );
+    expect(fake.sent).toHaveLength(2);
+    expect(fake.sent[1]).toEqual(fake.sent[0]);
+    expect(again.threadId).toBe(fake.sent[0]!.threadId);
+    expect(changed.message).toContain("already used for another message");
+  });
+
+  it("asks the person once its outcome stayed unknown for 14 days", async () => {
+    let calls = 0;
+    const machine = MachineId.make(`ed25519:${"s".repeat(43)}`);
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const waiting = yield* Waiting.make({
+          links: {
+            list: Effect.succeed([
+              {
+                machine,
+                name: "studio",
+                label: "studio",
+                level: "full-access",
+                addresses: [],
+                linkedAt: 0,
+                linkedBy: { who: "person" },
+                lastReachedAt: 0,
+              },
+            ]),
+            call: (name, { command }) =>
+              Effect.suspend(() => {
+                calls++;
+                return Effect.fail(new CallOutcomeUnknown({ machine: name, command, why: "lost" }));
+              }),
+          },
+          calls: { run: () => Effect.die("not used") },
+          folder: makeTempDir(),
+        });
+        const message = { machine, bot: BotId.make("bot-radar"), messageId: "one", text: "Hello" };
+        const person = { who: "person", level: "full-access" } as const;
+        const { state } = yield* waiting.enqueue(message, person);
+        yield* TestClock.adjust("13 days");
+        const before = calls;
+        yield* TestClock.adjust("2 days");
+        const asking = calls;
+        yield* TestClock.adjust("2 days");
+        const after = calls;
+        return { state, before, asking, after };
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(Store.Storage, memoryStorage()),
+        Effect.provide(TestClock.layer()),
+      ),
+    );
+    expect(result.state).toBe("waiting");
+    expect(result.asking).toBeGreaterThan(result.before);
+    expect(result.after).toBe(result.asking);
   });
 });

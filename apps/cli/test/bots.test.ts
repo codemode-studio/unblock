@@ -6,6 +6,7 @@ import * as NodeURL from "node:url";
 
 import * as KernelClient from "@unblock/client";
 import type { Caller } from "@unblock/contracts/caller";
+import { DeviceId } from "@unblock/contracts/machine";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Effect from "effect/Effect";
@@ -19,7 +20,7 @@ import { socketPaths } from "../src/paths.ts";
 import "./fake-claude.ts";
 import "./fake-codex.ts";
 import "./fake-tailscale.ts";
-import { invoke, invokeAs, repository, scripted, why } from "./scripted-kernel.ts";
+import { invoke, invokeAs, repository, scripted, upload, why } from "./scripted-kernel.ts";
 import { overMcp } from "./stdio-mcp.ts";
 import { runOptions } from "./test-signal.ts";
 
@@ -598,6 +599,60 @@ describe("bots", () => {
     );
 
     expect(modes).toEqual(["auto-accept-edits", "approval-required"]);
+  });
+
+  it("hands a bot the files a person's own device uploaded, once", SLOW, async () => {
+    const phone = {
+      who: "person",
+      level: "full-access",
+      device: DeviceId.make(`ed25519:${"p".repeat(43)}`),
+    } as const;
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const { bot } = yield* invoke<{ bot: BotRecord }>("bots.create", {
+          name: "Filed",
+          modelSelection: scripted,
+          accessMode: "full-access",
+        });
+        const { attachment } = yield* upload(
+          "build.log",
+          "text/plain",
+          Buffer.from("step 4 failed"),
+          phone,
+        );
+        const message = { bot: bot.id, text: "", attachments: [attachment.id], messageId: "one" };
+        const refused = yield* why(
+          invokeAs({ who: "agent", level: "full-access", thread: "other" }, "bots.send", message),
+        );
+        const sent = yield* invokeAs<{ threadId: string; messageId: string; delivery: string }>(
+          phone,
+          "bots.send",
+          message,
+        );
+        const again = yield* invokeAs<{ messageId: string }>(phone, "bots.send", message);
+        const turn = yield* invoke<{ turn: number; attachments: ReadonlyArray<{ name: string }> }>(
+          "scripted.next-turn",
+          { threadId: sent.threadId },
+        );
+        yield* invoke("scripted.complete", { turn: turn.turn });
+        const { projection } = yield* invoke<{
+          projection: { messages: ReadonlyArray<{ id: string; role: string }> };
+        }>("threads.get", { threadId: sent.threadId });
+        return {
+          refused,
+          sent,
+          again,
+          files: turn.attachments.map((file) => file.name),
+          asked: projection.messages.filter((each) => each.role === "user").map((each) => each.id),
+        };
+      }),
+    );
+
+    expect(result.refused).toContain("Only a person attaches files.");
+    expect(result.files).toEqual(["build.log"]);
+    expect(result.sent.delivery).toBe("started");
+    expect(result.again.messageId).toBe(result.sent.messageId);
+    expect(result.asked).toEqual([result.sent.messageId]);
   });
 
   it(

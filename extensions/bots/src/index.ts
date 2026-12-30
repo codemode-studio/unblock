@@ -1,13 +1,17 @@
-import { rank } from "@unblock/contracts/caller";
+import * as NodePath from "node:path";
+
+import { type Caller, rank } from "@unblock/contracts/caller";
 import { Calls, DataDirectory, Extension, Extensions, Machine, Setting } from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import * as Commands from "./commands.ts";
 import * as Engine from "./engine.ts";
 import * as Routines from "./routines.ts";
 import * as Shared from "./shared.ts";
+import * as Waiting from "./waiting.ts";
 import { type AccessMode, ModelSelection } from "./model.ts";
 
 const runLevel = (mode: AccessMode): AccessMode =>
@@ -20,7 +24,12 @@ const higher = (a: AccessMode, b: AccessMode): AccessMode => (rank(a) >= rank(b)
 
 const Created = Schema.Struct({ threadId: Schema.String });
 const ModeSet = Schema.Struct({ sequence: Schema.Number });
-const Sent = Schema.Struct({ runId: Schema.String, sequence: Schema.Number });
+const Sent = Schema.Struct({
+  runId: Schema.String,
+  sequence: Schema.Number,
+  messageId: Schema.String,
+  delivery: Schema.String,
+});
 const ThreadDetail = Schema.Struct({
   projection: Schema.Struct({
     thread: Schema.Struct({
@@ -71,8 +80,9 @@ const makeThreads = (calls: Calls.Calls["Service"]): Engine.Threads => {
     command: string,
     input: unknown,
     output: S,
+    caller?: Caller,
   ) =>
-    calls.run(command, input, { who: "bot", level: runLevel(mode) }).pipe(
+    calls.run(command, input, { who: "bot", level: runLevel(mode), for: caller }).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(output)),
       Effect.mapError((error) => new Engine.Refused({ message: `${command}: ${error.message}` })),
     );
@@ -263,9 +273,18 @@ const makeThreads = (calls: Calls.Calls["Service"]): Engine.Threads => {
           modelSelection: bot.modelSelection,
           ...(options.mode === undefined ? {} : { mode: options.mode }),
           ...(options.messageId === undefined ? {} : { messageId: options.messageId }),
+          ...(options.files === undefined ? {} : { attachments: options.files.ids }),
         },
         Sent,
+        options.files?.from,
       ),
+    recorded: (threadId, messageId) =>
+      call(
+        "approval-required",
+        "threads.checkSend",
+        { threadId, messageId },
+        Schema.Struct({ recorded: Schema.Boolean }),
+      ).pipe(Effect.map(({ recorded }) => recorded)),
     startCodingThread: (input) =>
       Effect.gen(function* () {
         const { project } = yield* call(
@@ -432,6 +451,11 @@ export default Extension.make({
       calls,
     });
     yield* Commands.register({ engine, machine: machine.id, alone });
+    yield* Waiting.register({
+      links: yield* Machine.Links,
+      calls,
+      folder: NodePath.join(dataDir, "waiting"),
+    });
     yield* Effect.gen(function* () {
       yield* started;
       const emitEvent = (event: Engine.EmitEvent) =>
@@ -444,6 +468,10 @@ export default Extension.make({
         emitEvent,
       });
       yield* ready.start;
+      yield* ready.forgetOldReceipts.pipe(
+        Effect.repeat(Schedule.spaced("1 day")),
+        Effect.forkScoped,
+      );
       yield* Routines.reconcile(ready, calls).pipe(
         Effect.catch((error) =>
           Effect.logWarning(`Could not check bot routines. ${error.message}`),

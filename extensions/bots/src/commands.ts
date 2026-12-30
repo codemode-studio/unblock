@@ -1,4 +1,4 @@
-import { type Caller, mayGrant, rank } from "@unblock/contracts/caller";
+import { type Caller, linkConnection, mayGrant, rank } from "@unblock/contracts/caller";
 import { SettingState } from "@unblock/contracts/setting";
 import { Calls, Collection, Command, Setting, Store, Stream } from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
@@ -178,6 +178,39 @@ const Consolidate = Command.make("bots.consolidate", {
   }),
 });
 
+/** A message to a bot as its sender writes it. */
+export const Message = {
+  text: Schema.String,
+  attachments: Schema.optional(
+    Schema.Array(Schema.String)
+      .check(Schema.isMaxLength(100))
+      .annotate({ description: "Ids threads.attachmentFinish gave a person." }),
+  ),
+  mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
+  mentions: Schema.optional(Schema.Array(Mention).check(Schema.isMaxLength(20))),
+};
+export const MessageId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._:-]{1,128}$/));
+
+/** What sending a message to a bot answers. */
+export const Sent = Schema.Struct({
+  botId: BotId,
+  threadId: Schema.String,
+  messageId: Schema.String,
+  runId: Schema.String,
+  delivery: Schema.String,
+  sequence: Schema.Number,
+  depth: Schema.Int,
+  deliveredTo: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        botId: BotId,
+        threadId: Schema.String,
+        runId: Schema.String,
+      }),
+    ),
+  ),
+});
+
 const Send = Command.make("bots.send", {
   title: "Message a bot",
   description:
@@ -187,28 +220,11 @@ const Send = Command.make("bots.send", {
   acceptsAutomations: true,
   input: Schema.Struct({
     bot: BotRef,
-    text: Schema.NonEmptyString,
-    mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
-    messageId: Schema.optional(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._:-]{1,128}$/))),
+    ...Message,
+    messageId: Schema.optional(MessageId),
     data: Schema.optional(Schema.Json),
-    mentions: Schema.optional(Schema.Array(Mention).check(Schema.isMaxLength(20))),
   }),
-  output: Schema.Struct({
-    botId: BotId,
-    threadId: Schema.String,
-    runId: Schema.String,
-    sequence: Schema.Number,
-    depth: Schema.Int,
-    deliveredTo: Schema.optional(
-      Schema.Array(
-        Schema.Struct({
-          botId: BotId,
-          threadId: Schema.String,
-          runId: Schema.String,
-        }),
-      ),
-    ),
-  }),
+  output: Sent,
 });
 
 const Activity = Command.make("bots.activity", {
@@ -339,6 +355,12 @@ const ActivityStream = Stream.make("bots.activityStream", {
 });
 
 const refuse = (reason: string) => Effect.fail(new Command.Failure({ reason }));
+
+/** The person at a machine linked at full access, whose calls arrive as an agent's. */
+const linkedPerson = (caller: Caller) => linkConnection(caller) && caller.level === "full-access";
+
+const fromPerson = (caller: Caller) =>
+  linkedPerson(caller) || ((caller.who ?? "person") === "person" && caller.thread === undefined);
 const explain = (error: { readonly message: string }) =>
   new Command.Failure({ reason: error.message });
 
@@ -553,6 +575,13 @@ export const register = Effect.fnUntraced(function* (options: {
 
   yield* Command.handle(Send, (input, caller) =>
     Effect.gen(function* () {
+      const attachments = input.attachments ?? [];
+      if (input.text === "" && attachments.length === 0) {
+        return yield* refuse("Write a message or attach a file.");
+      }
+      if (attachments.length > 0 && !fromPerson(caller)) {
+        return yield* refuse("Only a person attaches files. Give the file's path in the text.");
+      }
       const ready = yield* engine;
       const target = yield* ready.find(input.bot).pipe(Effect.mapError(explain));
       yield* within(caller, target.accessMode, `Messaging ${target.name}, which`);
@@ -568,6 +597,7 @@ export const register = Effect.fnUntraced(function* (options: {
           text: input.text,
           mode: input.mode,
           messageId: input.messageId,
+          ...(attachments.length === 0 ? {} : { files: { ids: attachments, from: caller } }),
           data: input.data,
           mentions: input.mentions,
           callerThread: caller.thread,

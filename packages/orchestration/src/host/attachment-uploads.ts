@@ -83,6 +83,47 @@ const chunkLength = (size: number, index: number) =>
   index < chunksIn(size) - 1 ? CHUNK_BYTES : size - CHUNK_BYTES * (chunksIn(size) - 1);
 const mebibytes = (bytes: number) => `${bytes / 1024 / 1024} MiB`;
 
+/** Uploads the file at `path` to another machine, and says what it is there. */
+export const uploadFile = <E, A>(
+  upload: Pick<Upload, "sha256" | "path"> & {
+    readonly attachment: Pick<ChatAttachment, "name" | "mimeType" | "sizeBytes">;
+  },
+  target: Pick<UploadTarget<E>, "begin" | "chunk"> & {
+    readonly finish: (input: { readonly attachmentId: string }) => Effect.Effect<A, E>;
+  },
+) =>
+  Effect.gen(function* () {
+    const { name, mimeType, sizeBytes: size } = upload.attachment;
+    const { attachmentId, missing } = yield* target.begin({
+      name,
+      mimeType,
+      size,
+      sha256: upload.sha256,
+    });
+    yield* Effect.acquireUseRelease(
+      Effect.tryPromise({
+        try: () => NodeFS.promises.open(upload.path, "r"),
+        catch: () => refused(`${name} is no longer here. Attach it again.`),
+      }),
+      (file) =>
+        Effect.forEach(
+          missing,
+          (index) =>
+            Effect.gen(function* () {
+              const bytes = Buffer.alloc(chunkLength(size, index));
+              yield* Effect.tryPromise({
+                try: () => file.read(bytes, 0, bytes.length, index * CHUNK_BYTES),
+                catch: () => refused(`${name} could not be read. Attach it again.`),
+              });
+              yield* target.chunk({ attachmentId, index, data: bytes.toString("base64") });
+            }),
+          { concurrency: CHUNKS_IN_FLIGHT, discard: true },
+        ),
+      (file) => Effect.promise(() => file.close()),
+    );
+    return yield* target.finish({ attachmentId });
+  });
+
 // These failures precede commitCommand; generic dispatch errors can follow commits and remain ambiguous.
 const dispatchWasNotAccepted = (
   error: Orchestrator.OrchestratorV2Error | ThreadManagement.ThreadManagementError,
@@ -365,39 +406,6 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  const copyOne = <E>(upload: Upload, target: UploadTarget<E>) =>
-    Effect.gen(function* () {
-      const { name, mimeType, sizeBytes: size } = upload.attachment;
-      const { attachmentId, missing } = yield* target.begin({
-        name,
-        mimeType,
-        size,
-        sha256: upload.sha256,
-      });
-      yield* Effect.acquireUseRelease(
-        Effect.tryPromise({
-          try: () => NodeFS.promises.open(upload.path, "r"),
-          catch: () => refused(`${name} is no longer here. Attach it again.`),
-        }),
-        (file) =>
-          Effect.forEach(
-            missing,
-            (index) =>
-              Effect.gen(function* () {
-                const bytes = Buffer.alloc(chunkLength(size, index));
-                yield* Effect.tryPromise({
-                  try: () => file.read(bytes, 0, bytes.length, index * CHUNK_BYTES),
-                  catch: () => refused(`${name} could not be read. Attach it again.`),
-                });
-                yield* target.chunk({ attachmentId, index, data: bytes.toString("base64") });
-              }),
-            { concurrency: CHUNKS_IN_FLIGHT, discard: true },
-          ),
-        (file) => Effect.promise(() => file.close()),
-      );
-      return (yield* target.finish({ attachmentId })).attachment;
-    });
-
   const copy: AttachmentUploads["Service"]["copy"] = (owner, attachmentIds, target) =>
     Effect.gen(function* () {
       yield* finished(owner, attachmentIds);
@@ -410,7 +418,9 @@ export const make = Effect.gen(function* () {
           ),
       };
       return yield* Effect.forEach(attachmentIds, (attachmentId) =>
-        Effect.flatMap(owned(owner, attachmentId), (upload) => copyOne(upload, noted)),
+        Effect.flatMap(owned(owner, attachmentId), (upload) => uploadFile(upload, noted)).pipe(
+          Effect.map(({ attachment }) => attachment),
+        ),
       ).pipe(Effect.tapError(() => target.drop(begun)));
     });
 

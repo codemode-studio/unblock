@@ -1,4 +1,5 @@
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
@@ -188,6 +189,50 @@ export const invokeAs = <A>(caller: Caller, id: string, input: object) =>
   Effect.gen(function* () {
     const client = yield* KernelClient.KernelClient;
     return (yield* client["command.invoke"]({ id, input, caller })) as A;
+  });
+
+export const CHUNK_BYTES = 160 * 1024;
+
+export interface Attachment {
+  readonly type: string;
+  readonly id: string;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+}
+
+export const sha256 = (bytes: Buffer) =>
+  NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+
+/** Uploads `bytes` in chunks as threads.attachmentBegin asks, and finishes it. */
+export const upload = (
+  name: string,
+  mimeType: string,
+  bytes: Buffer,
+  caller: Caller = { who: "person", level: "full-access" },
+) =>
+  Effect.gen(function* () {
+    const begun = yield* invokeAs<{ attachmentId: string; missing: ReadonlyArray<number> }>(
+      caller,
+      "threads.attachmentBegin",
+      { name, mimeType, size: bytes.length, sha256: sha256(bytes) },
+    );
+    for (const index of begun.missing) {
+      yield* invokeAs(caller, "threads.attachmentChunk", {
+        attachmentId: begun.attachmentId,
+        index,
+        data: bytes.subarray(index * CHUNK_BYTES, (index + 1) * CHUNK_BYTES).toString("base64"),
+      });
+    }
+    const finished = yield* invokeAs<{ attachment: Attachment; path: string }>(
+      caller,
+      "threads.attachmentFinish",
+      { attachmentId: begun.attachmentId },
+    );
+    if (!NodeFS.readFileSync(finished.path).equals(bytes)) {
+      throw new Error(`${finished.path} does not hold what was uploaded.`);
+    }
+    return finished;
   });
 
 /** What the kernel said when it refused `effect`. */

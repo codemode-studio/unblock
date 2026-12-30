@@ -729,6 +729,9 @@ importers:
       '@unblock/extension-sync':
         specifier: workspace:*
         version: link:../sync
+      '@unblock/orchestration':
+        specifier: workspace:*
+        version: link:../../packages/orchestration
       '@unblock/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk

@@ -3,5 +3,5 @@
   "name": "Bots",
   "version": "0.1.0",
   "description": "Named agents with memory and routines.",
-  "capabilities": ["commands"]
+  "capabilities": ["commands", "links"]
 }
