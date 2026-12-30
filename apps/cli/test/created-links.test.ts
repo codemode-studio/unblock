@@ -1,20 +1,25 @@
 import * as NodeChildProcess from "node:child_process";
+import * as NodePath from "node:path";
 
 import * as KernelClient from "@unblock/client";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
+import { signInGh } from "./fake-gh.ts";
 import { type FakeIssue, type FakePull, type FakeRepository } from "./fake-github.ts";
 import { connect } from "./http-mcp.ts";
+import { gitIn, type ScriptedKernel, repository as repositoryIn } from "./scripted-kernel.ts";
 import {
   MAIN,
+  SIGNED_IN,
   checkout,
   github,
   invoke,
   startKernel,
   stopKernel,
 } from "./source-control-kernel.ts";
+import { computer, link, set, SLOW } from "./sync-kernels.ts";
 
 let kernel: Awaited<ReturnType<typeof startKernel>>;
 beforeAll(async () => {
@@ -265,4 +270,66 @@ describe("what an agent opens", () => {
     expect(result.task).toEqual(result.expected);
     expect(result.parent).toEqual(result.expected);
   });
+
+  it(
+    "looks up and links nothing for a thread a limited link started, and links a full-access link's",
+    SLOW,
+    async () => {
+      const [limited, full, studio] = await Promise.all([
+        computer("limited"),
+        computer("macbook"),
+        computer("studio"),
+      ]);
+      signInGh(studio.home, SIGNED_IN);
+      await link(limited, studio, "studio", "auto-accept-edits");
+      await link(full, studio, "studio", "full-access");
+      await set(studio, "github.apiUrl", github.url);
+      await set(studio, "threads.linkFolders", [studio.home]);
+
+      const started = async (from: ScriptedKernel, name: string, accessMode: string) => {
+        const repository = github.repository(AUTHOR, name, { members: [AUTHOR] });
+        const folder = repositoryIn(NodePath.join(studio.home, name));
+        gitIn(folder, "remote", "add", "origin", `https://github.com/${AUTHOR}/${name}.git`);
+        const over = (command: string, input: object) =>
+          from.run(invoke("machines.call", { machine: "studio", command, input }));
+        const { output } = (await over("threads.create", {
+          folder,
+          modelSelection: { instanceId: "scripted", model: "scripted-model" },
+          accessMode,
+        })) as { output: { threadId: string } };
+        await over("threads.send", { threadId: output.threadId, text: "Open it." });
+        const turn = (await studio.run(invoke("scripted.next-turn", output))) as Turn;
+        return { repository, turn, threadId: output.threadId };
+      };
+      const fenced = await started(limited, "fsearch-limited", "auto-accept-edits");
+      const trusted = await started(full, "fsearch-full", "full-access");
+      const open = ({ repository, turn }: typeof fenced) =>
+        Effect.gen(function* () {
+          const pull = github.pull(repository, { title: "Sync", head: "sync", author: AUTHOR });
+          const issue = github.issue(repository, { title: "Quiet hours", author: AUTHOR });
+          const exists = `a pull request for branch "sync" into branch "main" already exists:\n${pullUrl(repository, pull)}`;
+          yield* ran(turn, "issue", "gh issue create -t A -b a", issueUrl(repository, issue));
+          yield* ran(turn, "pull", "gh pr create --fill", exists);
+          return { pullRequests: [pull.number], issues: [issue.number] };
+        });
+
+      const asked = github.requests.length;
+      const result = await studio.run(
+        Effect.gen(function* () {
+          yield* open(fenced);
+          const expected = yield* open(trusted);
+          const trustedLinks = yield* linksWhen(trusted.threadId, hasPullRequest);
+          return { expected, trustedLinks, fencedLinks: yield* linksOf(fenced.threadId) };
+        }),
+      );
+      const lookedUp = (name: string) =>
+        github.requests
+          .slice(asked)
+          .filter(({ variables }) => variables?.name === name && variables.number !== undefined);
+      expect(lookedUp("fsearch-limited")).toEqual([]);
+      expect(result.fencedLinks).toEqual({ pullRequests: [], issues: [] });
+      expect(lookedUp("fsearch-full")).not.toEqual([]);
+      expect(result.trustedLinks).toEqual(result.expected);
+    },
+  );
 });

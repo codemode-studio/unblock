@@ -145,7 +145,7 @@ const namedOf = (link: Pick<ThreadPullRequestLink, "host" | "repository" | "numb
 });
 
 /** A thread from a link below full access reads as no account until a person here adopts it. */
-const signedOut = ({ linkOrigin }: Pick<OrchestrationV2AppThread, "linkOrigin">) =>
+export const signedOut = ({ linkOrigin }: Pick<OrchestrationV2AppThread, "linkOrigin">) =>
   linkOrigin !== undefined && linkOriginIsFenced(linkOrigin);
 
 const sourceOf = (caller: Caller): ThreadPullRequestLinkSource =>

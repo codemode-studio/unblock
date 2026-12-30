@@ -27,7 +27,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { type Drive, newId } from "./commands.ts";
 import { MAX_ISSUES } from "./issue-links.ts";
 import * as Issues from "./issues.ts";
-import { MAX_PULL_REQUESTS } from "./pull-request-links.ts";
+import { MAX_PULL_REQUESTS, signedOut } from "./pull-request-links.ts";
 import * as PullRequests from "./pull-requests.ts";
 import type { ToolCall } from "./tool-calls.ts";
 
@@ -73,13 +73,15 @@ export const register = Effect.fnUntraced(function* ({ threadRecord, mayDrive, d
 
   /**
    * The threads that show what `threadId`'s agent opened: its own, unless it is a provider's own
-   * subagent, whose thread only shows its work, and each thread it is a task of.
+   * subagent, whose thread only shows its work, and each thread it is a task of. None at all when
+   * one of them reads code hosts as no account.
    */
   const threadsShowing = Effect.fnUntraced(function* (threadId: ThreadId) {
     const showing: Array<OrchestrationV2AppThread> = [];
     let next: ThreadId | null = threadId;
     while (next !== null && !showing.some(({ id }) => id === next)) {
       const thread: OrchestrationV2AppThread = yield* threadRecord(next);
+      if (signedOut(thread)) return [];
       if (thread.deletedAt === null && !isProviderNativeSubagentThread(thread)) {
         showing.push(thread);
       }
@@ -152,6 +154,7 @@ export const register = Effect.fnUntraced(function* ({ threadRecord, mayDrive, d
 
   const openedBy = (item: OrchestrationV2TurnItem, call: ToolCall) =>
     Effect.gen(function* () {
+      if ((yield* threadsShowing(item.threadId)).length === 0) return;
       const [folder] = yield* ThreadFolders.ofThread(item.threadId).pipe(
         Effect.provideService(SqlClient.SqlClient, sql),
       );
