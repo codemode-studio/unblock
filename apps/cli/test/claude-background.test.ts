@@ -96,6 +96,7 @@ interface Subagents {
   readonly subagents: ReadonlyArray<{
     readonly id: string;
     readonly parentNodeId: string;
+    readonly childThreadId: string;
     readonly title: string;
     readonly status: string;
     readonly stoppable: boolean;
@@ -110,23 +111,36 @@ it(
       Effect.gen(function* () {
         const client = yield* KernelClient.KernelClient;
         const threadId = yield* claudeThread;
-        const changes = yield* Queue.unbounded<Subagents["subagents"][number]>();
-        yield* client["stream.subscribe"]({ id: "threads.subagents", input: { threadId } }).pipe(
-          Stream.runForEach(({ item }) =>
-            // `threads.subagents` declares this item's Schema.
-            Queue.offerAll(changes, (item as Subagents).subagents),
-          ),
-          Effect.forkScoped,
-        );
-        const next = (status: string, title = "Audit the parser") =>
-          Queue.take(changes).pipe(
-            Effect.repeat({ until: (each) => each.status === status && each.title === title }),
-          );
+        const follow = (followed: string) =>
+          Effect.gen(function* () {
+            const changes = yield* Queue.unbounded<Subagents["subagents"][number]>();
+            yield* client["stream.subscribe"]({
+              id: "threads.subagents",
+              input: { threadId: followed },
+            }).pipe(
+              Stream.runForEach(({ item }) =>
+                // `threads.subagents` declares this item's Schema.
+                Queue.offerAll(changes, (item as Subagents).subagents),
+              ),
+              Effect.forkScoped,
+            );
+            return (status: string, title = "Audit the parser") =>
+              Queue.take(changes).pipe(
+                Effect.repeat({ until: (each) => each.status === status && each.title === title }),
+              );
+          });
+        const next = yield* follow(threadId);
         yield* invoke("threads.send", { threadId, text: "Ask a subagent" });
         const working = yield* next("running");
         const nested = yield* next("running", "Check the lexer");
+        const nextOfIts = yield* follow(working.childThreadId);
+        const itsOwn = yield* nextOfIts("running", "Check the lexer");
+        const lineage = yield* invoke<Subagents>("threads.lineage", {
+          threadId: working.childThreadId,
+        });
         yield* invoke("threads.stopBackground", { threadId, taskId: working.id });
         const stopped = yield* next("cancelled");
+        const itsOwnEnded = yield* nextOfIts("cancelled", "Check the lexer");
         const waited = yield* invoke<{ status: string }>("threads.wait", {
           threadId,
           timeoutSeconds: 30,
@@ -134,12 +148,24 @@ it(
         const again = yield* why(
           invoke("threads.stopBackground", { threadId, taskId: working.id }),
         );
-        return { working, nested, stopped, run: waited.status, again };
+        return {
+          working,
+          nested,
+          itsOwn,
+          itsOwnEnded,
+          started: lineage.subagents.map(({ title }) => title),
+          stopped,
+          run: waited.status,
+          again,
+        };
       }),
     );
     expect(seen).toMatchObject({
       working: { stoppable: true },
       nested: { parentNodeId: seen.working.id },
+      itsOwn: { id: seen.nested.id },
+      itsOwnEnded: { id: seen.nested.id },
+      started: ["Check the lexer"],
       stopped: { id: seen.working.id, stoppable: false },
       run: "completed",
       again: expect.stringContaining("It is no longer running."),

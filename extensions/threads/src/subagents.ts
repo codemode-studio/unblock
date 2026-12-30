@@ -73,24 +73,54 @@ export const register = Effect.fnUntraced(function* ({ threadRecord, failure }: 
       Effect.gen(function* () {
         const afterSequence = yield* events.latestApplicationSequence;
         const parents = yield* parentsOf(threadId);
-        const { threadIds, subagents } = yield* TaskList.familyOf(threadId);
-        const family = new Set(threadIds);
-        const changes = threads
+        const { members, subagents } = yield* TaskList.familyOf(threadId);
+        const ids = new Set(members.map(({ id }) => id));
+        const threadIds = new Set([
+          threadId,
+          ...members.flatMap(({ childThreadId }) => childThreadId ?? []),
+        ]);
+        const undoneRuns = new Set(
+          subagents.flatMap(({ undone, runId }) => (undone && runId !== null ? [runId] : [])),
+        );
+        const changed = threads
           .streamStoredEventsFrom({ eventType: "subagent.updated", afterSequence })
           .pipe(
             Stream.filterMap(({ event }) => {
               if (event.type !== "subagent.updated") return Result.failVoid;
               const { payload } = event;
-              if (!family.has(payload.threadId) && payload.childThreadId !== threadId)
+              if (
+                !threadIds.has(payload.threadId) &&
+                !ids.has(payload.parentNodeId) &&
+                payload.childThreadId !== threadId
+              )
                 return Result.failVoid;
-              if (payload.childThreadId !== null) family.add(payload.childThreadId);
-              return Result.succeed(TaskList.listed(payload));
+              ids.add(payload.id);
+              if (payload.childThreadId !== null) threadIds.add(payload.childThreadId);
+              const isUndone = payload.runId !== null && undoneRuns.has(payload.runId);
+              return Result.succeed({
+                ...TaskList.listed(payload),
+                ...(isUndone && { undone: isUndone }),
+              });
             }),
-            Stream.groupedWithin(CHANGES_AT_ONCE, "50 millis"),
-            Stream.map((changed) => ({
-              subagents: [...new Map(changed.map((each) => [each.id, each])).values()],
-            })),
           );
+        const undone = threads
+          .streamStoredEventsFrom({ eventType: "run.updated", afterSequence })
+          .pipe(
+            Stream.filterMap(({ event }) => {
+              if (event.type !== "run.updated" || event.payload.status !== "rolled_back")
+                return Result.failVoid;
+              undoneRuns.add(event.payload.id);
+              return Result.succeed(event.payload.id);
+            }),
+            Stream.mapEffect((runId) => TaskList.subagentsOfRun(runId, ids)),
+            Stream.flatMap((started) => Stream.fromIterable(started.subagents)),
+          );
+        const changes = Stream.merge(changed, undone).pipe(
+          Stream.groupedWithin(CHANGES_AT_ONCE, "50 millis"),
+          Stream.map((together) => ({
+            subagents: [...new Map(together.map((each) => [each.id, each])).values()],
+          })),
+        );
         return Stream.concat(Stream.succeed({ parents, subagents }), changes).pipe(
           Stream.mapAccum(
             () => 0,

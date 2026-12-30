@@ -366,7 +366,7 @@ function watchLinked() {
 /** The thread `chat` is a side chat of, also while no tab shows it. */
 function sideChatHost(chat) {
   return (
-    panels.hostOf(chat) ??
+    panels.hostOf(chat, selection) ??
     snapshot.threads
       .values()
       .find(({ sideChats }) => sideChats?.some(({ threadId }) => threadId === chat))?.threadId
@@ -1177,7 +1177,7 @@ module.exports = {
         closeSideChat(id, patch.sideChat.chat);
       if (patch.opened?.parents && patch.opened.worktreePath)
         worktrees.set(id, { cwd: patch.opened.worktreePath, branch: patch.opened.branch });
-      const host = patch.openPanel && id !== selection && panels.hostOf(id);
+      const host = patch.openPanel && id !== selection && panels.hostOf(id, selection);
       if (host) for (const request of [patch.openPanel].flat()) openPanel(host, request, id);
       if (patch.botThread) pages.botThread(id, patch.botThread);
       if (patch.botSent) pages.refreshBotActivity(id);

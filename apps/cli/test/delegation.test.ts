@@ -629,10 +629,19 @@ describe("delegation", () => {
         });
         const stopped = yield* top.changed(subtask.childThreadId, "interrupted");
         const own = yield* deepest.changed(subtask.childThreadId, "interrupted");
-        const read = yield* invoke("threads.read", {
-          threadId: subtask.childThreadId,
-          view: "activity",
+        yield* invokeAs({ who: "automation", level: "full-access" }, "threads.stopBackground", {
+          threadId: parent.threadId,
+          taskId: task.taskId,
         });
+        yield* top.changed(task.childThreadId, "interrupted");
+        const [byAutomation, byPerson] = yield* Effect.all(
+          [task, subtask].map(({ childThreadId }) =>
+            Effect.map(
+              invoke("threads.read", { threadId: childThreadId, view: "activity" }),
+              JSON.stringify,
+            ),
+          ),
+        );
         yield* invoke("threads.interrupt", { threadId: parent.threadId });
         yield* wait(parent.threadId);
         yield* wait(task.childThreadId);
@@ -646,7 +655,9 @@ describe("delegation", () => {
           parents: deepest.first.parents?.map(({ threadId }) => threadId),
           stopped,
           own,
-          why: JSON.stringify(read),
+          byAutomation,
+          byPerson,
+          runId: parent.turn.runId,
           parent: parent.threadId,
           task,
           subtask,
@@ -656,14 +667,77 @@ describe("delegation", () => {
     const { parent, task, subtask } = result;
     expect(result).toMatchObject({
       empty: [],
-      started: { id: task.taskId, threadId: parent, stoppable: true },
+      started: { id: task.taskId, threadId: parent, runId: result.runId, stoppable: true },
       nested: { id: subtask.taskId, threadId: task.childThreadId, stoppable: true },
       again: [task.taskId, subtask.taskId].toSorted(),
       deepest: [subtask.taskId],
       parents: [parent, task.childThreadId],
       stopped: { id: subtask.taskId, stoppable: false },
       own: { id: subtask.taskId },
-      why: expect.stringContaining("Stopped by user"),
+      byAutomation: expect.stringContaining("Stopped by an automation."),
+      byPerson: expect.stringContaining("Stopped by user"),
+    });
+  });
+
+  it("marks the subagents of undone turns, at once and when read again", SLOW, async () => {
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        interface Item {
+          readonly subagents: ReadonlyArray<{ readonly id: string; readonly undone?: boolean }>;
+        }
+        const client = yield* KernelClient.KernelClient;
+        const follow = (threadId: string) =>
+          Effect.gen(function* () {
+            const items = yield* Queue.unbounded<Item>();
+            yield* client["stream.subscribe"]({
+              id: "threads.subagents",
+              input: { threadId },
+            }).pipe(
+              Stream.runForEach(({ item }) =>
+                // `threads.subagents` declares this item's Schema.
+                Queue.offer(items, item as Item),
+              ),
+              Effect.forkScoped,
+            );
+            return items;
+          });
+        const undoneIn = ({ subagents }: Item) =>
+          subagents.filter(({ undone }) => undone).map(({ id }) => id);
+        const root = yield* parentAt();
+        const kept = yield* root.agent.json<Task>("threads_delegate", { task: "Keep it" });
+        yield* finish((yield* nextTurn(kept.childThreadId)).turn, "Kept.");
+        const task = yield* root.agent.json<Task>("threads_delegate", { task: "Audit it" });
+        const child = yield* nextTurn(task.childThreadId);
+        const subtask = yield* (yield* agentOf(child)).json<Task>("threads_delegate", {
+          task: "Audit the tests",
+        });
+        const deepest = yield* nextTurn(subtask.childThreadId);
+        yield* finish(child.turn, "Delegated the tests.");
+        yield* wait(task.childThreadId);
+        yield* finish(deepest.turn, "Audited.");
+        yield* finish((yield* nextTurn(task.childThreadId)).turn, "Audited them all.");
+        yield* wait(task.childThreadId, { untilDelegatedWorkSettled: true });
+        const items = yield* follow(root.threadId);
+        const before = undoneIn(yield* Queue.take(items));
+        yield* invoke("threads.rollback", {
+          threadId: task.childThreadId,
+          turn: 0,
+          restoreFiles: false,
+        });
+        const live = yield* Queue.take(items).pipe(
+          Effect.map(undoneIn),
+          Effect.repeat({ until: (ids) => ids.length > 0 }),
+        );
+        const again = undoneIn(yield* Queue.take(yield* follow(root.threadId)));
+        yield* invoke("threads.interrupt", { threadId: root.threadId });
+        return { before, live, again, subtask: subtask.taskId };
+      }),
+    );
+    expect(result).toEqual({
+      before: [],
+      live: [result.subtask],
+      again: [result.subtask],
+      subtask: result.subtask,
     });
   });
 

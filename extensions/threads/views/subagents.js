@@ -228,7 +228,8 @@ const hasWork = (rows) => rows.some(({ subagent }) => isLive(subagent));
 /**
  * The subagents as rows, each followed by those it started, which are one deeper. One a provider
  * runs names its starter, any other is in its starter's thread. One whose starter isn't known
- * stands at the top, and one with a subagent still at work counts as at work.
+ * stands at the top, and one with a subagent still at work counts as at work. One of an undone turn
+ * is left out with all it started once none of them is at work.
  */
 function tree(records) {
   const all = ordered(records);
@@ -239,10 +240,15 @@ function tree(records) {
   const rowsUnder = (id, depth) =>
     (under.get(id) ?? [])
       .map((subagent) => [{ subagent, depth }, ...rowsUnder(subagent.id, depth + 1)])
+      .filter((rows) => hasWork(rows) || !rows[0].subagent.undone)
       .toSorted((a, b) => Number(hasWork(b)) - Number(hasWork(a)))
       .flat();
   return rowsUnder(null, 0);
 }
+
+/** The records of the subagents a thread still has after a rewind. */
+const remaining = (records) =>
+  new Map(tree(records).map(({ subagent }) => [subagent.id, subagent]));
 
 function stopButton(key, subagent, stop, size) {
   const busy = stop.busy(subagent);
@@ -317,10 +323,15 @@ function list(records, { loading, error, retry, ...actions }) {
         : undefined,
     });
   }
-  return col(
-    { key: "subagents", w: "full", grow: 1, minH: 0, scrollY: true, pad: 8, gap: 2 },
-    tree(records).map((entry) => listed(entry, actions)),
-  );
+  return col({ key: "subagents", w: "full", grow: 1, minH: 0, scrollY: true, pad: 8, gap: 2 }, [
+    error
+      ? row({ key: "subagents-error", w: "full", px: 10, py: 4, gap: 10, align: "center" }, [
+          label(error, "control", { color: "text-weak", grow: 1, minW: 0, wrap: true }),
+          button({ key: "subagents-retry", title: "Try again", compact: true, onPress: retry }),
+        ])
+      : null,
+    ...tree(records).map((entry) => listed(entry, actions)),
+  ]);
 }
 
 /** The line over a subagent's own thread in the side panel. */
@@ -407,4 +418,16 @@ function menuItems(records, { providers, open, openList }) {
   ];
 }
 
-module.exports = { bar, card, isLive, list, logo, menuItems, ordered, rowOf, strip, titleOf };
+module.exports = {
+  bar,
+  card,
+  isLive,
+  list,
+  logo,
+  menuItems,
+  ordered,
+  remaining,
+  rowOf,
+  strip,
+  titleOf,
+};

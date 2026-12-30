@@ -781,14 +781,14 @@ export const make = Effect.gen(function* () {
   const cancel = Effect.fn("DelegatedTasks.cancel")(function* (input: {
     readonly parentThreadId: ThreadId;
     readonly taskId: NodeId;
-    readonly reason?: string | undefined;
-    readonly byPerson?: boolean;
+    /** What the stopped run says about why. Without it, a person stopped it. */
+    readonly reason: string | undefined;
     readonly limits: {
       readonly runtimeMode: RuntimeMode;
       readonly interactionMode: ProviderInteractionMode;
     };
   }) {
-    const { parentThreadId, taskId } = input;
+    const { parentThreadId, taskId, reason } = input;
     const current = yield* read(parentThreadId, taskId);
     const childThreadId = current.childThreadId;
     if (childThreadId === null) return yield* taskNotFound(parentThreadId, taskId);
@@ -815,11 +815,6 @@ export const make = Effect.gen(function* () {
                   }),
               ),
             );
-    const byParent =
-      input.reason === undefined
-        ? "Cancelled by its parent."
-        : `Cancelled by its parent: ${input.reason}`;
-    const reason = input.byPerson ? undefined : byParent;
     const stopChild = Effect.gen(function* () {
       const commandId = commandIdFor(parentThreadId, key, "cancel");
       yield* threads

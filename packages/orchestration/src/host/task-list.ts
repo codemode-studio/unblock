@@ -4,6 +4,7 @@ import {
   NodeId,
   OrchestrationV2Subagent,
   OrchestrationV2SubagentJson,
+  RunId,
   ThreadId,
 } from "@unblock/orchestration-contracts";
 import * as NodeSqliteClient from "@unblock/orchestration-shared/nodeSqliteClient";
@@ -54,6 +55,7 @@ const SUBAGENTS_MOST = 200;
 const listedFields = [
   "id",
   "threadId",
+  "runId",
   "parentNodeId",
   "childThreadId",
   "origin",
@@ -72,13 +74,16 @@ const listedFields = [
   "completedAt",
   "updatedAt",
 ] as const;
-const storedFields = [...listedFields, "runId", "nativeTaskRef"] as const;
+const storedFields = [...listedFields, "nativeTaskRef"] as const;
 
 /** A subagent as a list shows it, with only the start of its prompt, progress and result. */
 export const ListedSubagent = OrchestrationV2Subagent.mapFields(Struct.pick(listedFields)).pipe(
   Schema.fieldsAssign({
     stoppable: Schema.Boolean.annotate({
       description: "Whether threads.stopBackground can end it now, by its id.",
+    }),
+    undone: Schema.optionalKey(Schema.Literal(true)).annotate({
+      description: "Set once the turn that started it was rewound.",
     }),
   }),
 );
@@ -111,6 +116,7 @@ const decodeStored = Schema.decodeUnknownEffect(
       subagent: Schema.fromJsonString(
         OrchestrationV2SubagentJson.mapFields(Struct.pick(storedFields)),
       ),
+      undone: Schema.BooleanFromBit,
       total: Schema.Number,
     }),
   ),
@@ -128,50 +134,86 @@ const read = Effect.fnUntraced(function* (where: Fragment, order: Fragment, limi
         '$.progress', ${start("$.progress")},
         '$.result', ${start("$.result")}
       ) AS subagent,
+      EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runs AS runs
+        WHERE runs.run_id = orchestration_v2_projection_subagents.run_id
+          AND runs.status = 'rolled_back'
+      ) AS undone,
       COUNT(*) OVER () AS total
     FROM orchestration_v2_projection_subagents
     WHERE ${where} AND json_valid(payload_json)
     ORDER BY ${order}
     LIMIT ${limit}
   `.pipe(NodeSqliteClient.readOnly, Effect.flatMap(decodeStored));
-  return { subagents: rows.map(({ subagent }) => listed(subagent)), total: rows[0]?.total ?? 0 };
+  return {
+    subagents: rows.map(({ subagent, undone }) => ({
+      ...listed(subagent),
+      ...(undone && { undone }),
+    })),
+    total: rows[0]?.total ?? 0,
+  };
 });
 
 const newestFirst = (sql: SqlClient.SqlClient) => sql`updated_at DESC, subagent_id DESC`;
 
 /** Every subagent a thread started, its provider's own too, last changed first. */
-export const subagentsOf = (parentThreadId: ThreadId) =>
+export const subagentsOf = (threadId: ThreadId) =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    read(sql`thread_id = ${parentThreadId}`, newestFirst(sql), SUBAGENTS_MOST),
+    read(
+      sql`(
+        thread_id = ${threadId} OR parent_node_id IN (
+          SELECT subagent_id FROM orchestration_v2_projection_subagents
+          WHERE child_thread_id = ${threadId}
+        )
+      )`,
+      newestFirst(sql),
+      SUBAGENTS_MOST,
+    ),
   );
 
-const ThreadIds = Schema.Array(Schema.Struct({ threadId: ThreadId }));
-const decodeThreadIds = Schema.decodeUnknownEffect(ThreadIds);
+const decodeFamily = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ id: NodeId, childThreadId: Schema.NullOr(ThreadId) })),
+);
 
 /**
- * The thread and every thread of a subagent under it, and those subagents, at work first and then
- * last changed first, with the one the thread itself works as.
+ * The subagents under a thread at any depth, and the one the thread itself works as: the ids of
+ * them all, and the subagents, at work first and then last changed first. A provider's own names
+ * its starter as its parent node, whichever thread it is stored in.
  */
 export const familyOf = (threadId: ThreadId) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql`
-      WITH RECURSIVE family(threadId) AS (
-        SELECT ${threadId}
+    const members = yield* sql`
+      WITH RECURSIVE family(id, childThreadId) AS (
+        SELECT subagent_id, child_thread_id
+        FROM orchestration_v2_projection_subagents
+        WHERE thread_id = ${threadId} OR child_thread_id = ${threadId}
         UNION
-        SELECT subagents.child_thread_id
-        FROM orchestration_v2_projection_subagents AS subagents
-        JOIN family ON subagents.thread_id = family.threadId
-        WHERE subagents.child_thread_id IS NOT NULL
+        SELECT subagents.subagent_id, subagents.child_thread_id
+        FROM family
+        CROSS JOIN orchestration_v2_projection_subagents AS subagents
+          ON subagents.thread_id = family.childThreadId OR subagents.parent_node_id = family.id
       )
-      SELECT threadId FROM family
-    `.pipe(NodeSqliteClient.readOnly, Effect.flatMap(decodeThreadIds));
-    const threadIds = rows.map((row) => row.threadId);
+      SELECT id, childThreadId FROM family
+    `.pipe(NodeSqliteClient.readOnly, Effect.flatMap(decodeFamily));
     const { subagents } = yield* read(
-      sql`thread_id IN ${sql.in(threadIds)}`,
-      sql`status IN ('pending', 'running', 'waiting') DESC, ${newestFirst(sql)}`,
+      sql`subagent_id IN ${sql.in(members.map(({ id }) => id))}`,
+      sql`
+        child_thread_id IS ${threadId} DESC,
+        status IN ('pending', 'running', 'waiting') DESC,
+        ${newestFirst(sql)}
+      `,
       SUBAGENTS_MOST,
     );
-    const own = yield* read(sql`child_thread_id = ${threadId}`, newestFirst(sql), 1);
-    return { threadIds, subagents: [...own.subagents, ...subagents] };
+    return { members, subagents };
   });
+
+/** The subagents a turn started, among `ids`. */
+export const subagentsOfRun = (runId: RunId, ids: Iterable<NodeId>) =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    read(
+      sql`run_id = ${runId} AND subagent_id IN ${sql.in([...ids])}`,
+      newestFirst(sql),
+      SUBAGENTS_MOST,
+    ),
+  );

@@ -848,9 +848,10 @@ module.exports = {
     }
     activate(panel, tab);
   },
-  /** The thread whose panel shows the side chat or subagent `chat`. */
-  hostOf(chat) {
-    for (const [id, panel] of panels) if (showing(panel, chat)) return id;
+  /** The thread whose panel shows the side chat or subagent `chat`, the `selected` one first. */
+  hostOf(chat, selected) {
+    const hosts = [...panels].flatMap(([id, panel]) => (showing(panel, chat) ? [id] : []));
+    return hosts.includes(selected) ? selected : hosts.at(-1);
   },
   /** Gives a tab the side chat its request started. False when the tab closed meanwhile. */
   sideChatStarted(id, { tabId, chat }) {

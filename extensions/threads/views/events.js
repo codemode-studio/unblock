@@ -20,6 +20,7 @@ const outcomes = {
   completed: "finished",
   failed: "failed",
   cancelled: "was stopped",
+  interrupted: "was stopped",
   updated: "needs an answer",
 };
 const wakeSymbols = {

@@ -127,6 +127,14 @@ export async function checkSubagents(tools) {
   await input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
   passed("Its result came back to the thread, whose details list both");
 
+  await tap("subagent-back");
+  await wait({ key: "subagents-" + queue.taskId });
+  await run("threads.rollback", { threadId, turn: 0, restoreFiles: false });
+  await gone("subagents-" + queue.taskId);
+  await wait({ text: "No subagents yet" });
+  await capture("subagents-rewound");
+  passed("Rewinding the thread took the subagents of the undone turns off the list");
+
   await checkOneClaudeRuns(tools);
 }
 

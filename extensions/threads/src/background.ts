@@ -1,3 +1,4 @@
+import type { Caller, CallerKind } from "@unblock/contracts/caller";
 import {
   CommandId,
   type NodeId,
@@ -20,6 +21,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { type Drive, newId, refuse, threadOf } from "./commands.ts";
+import { BY_ITS_PARENT } from "./delegation.ts";
 
 const OUTPUT_LINES = 8;
 const OUTPUT_LINE_CHARS = 240;
@@ -81,6 +83,17 @@ const lastLines = (text: string) =>
     )
     .join("\n");
 
+const STOPPED_BY: Partial<Record<CallerKind, string>> = {
+  agent: "Stopped by an agent.",
+  automation: "Stopped by an automation.",
+  bot: "Stopped by a bot.",
+  extension: "Stopped by an extension.",
+};
+
+/** Why a stopped subagent's run says it ended, or nothing when a person stopped it. */
+const stoppedBy = ({ who, thread }: Caller) =>
+  thread === undefined ? who && STOPPED_BY[who] : BY_ITS_PARENT;
+
 export const register = Effect.fnUntraced(function* (
   { mayDrive, mayStop, threadRecord, failure }: Drive,
   tasks: DelegatedTasks,
@@ -118,7 +131,7 @@ export const register = Effect.fnUntraced(function* (
           tasks.cancel({
             parentThreadId: threadId,
             taskId,
-            byPerson: caller.thread === undefined,
+            reason: stoppedBy(caller),
             limits: { runtimeMode, interactionMode },
           }),
       }).pipe(

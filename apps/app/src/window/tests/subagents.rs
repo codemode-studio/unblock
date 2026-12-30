@@ -1,4 +1,4 @@
-use super::side_chats::{START, answered, command, message, sent, unique_keys};
+use super::side_chats::{START, answered, command, kept_in, message, sent, unique_keys};
 use super::*;
 
 const AUDIT: &str = "thread:audit";
@@ -361,6 +361,103 @@ fn a_thread_come_back_to_follows_the_subagents_it_starts_from_then_on() {
 }
 
 #[test]
+fn a_rewound_turn_takes_its_subagents_along_once_they_ended() {
+    let (mut rt, rx, _, family) = delegated_with_family();
+    let mut undone = task("audit", "Audit the parser", AUDIT, "completed");
+    undone["undone"] = json!(true);
+    deliver(
+        &mut rt,
+        &family,
+        json!({"subagents":[undone, nested("running")]}),
+    );
+    rt.click("subagent-item-audit");
+    rt.frame(0.3);
+    rt.click("subagent-back");
+    rt.frame(0.5);
+    sent(&rx);
+    assert!(rt.find("subagents-lexer").is_some(), "still at work");
+    assert!(rt.find("subagents-audit").is_some(), "leads to it");
+    let changed = task("audit", "Audit the parser", AUDIT, "completed");
+    deliver(
+        &mut rt,
+        &family,
+        json!({"subagents":[changed, nested("completed")]}),
+    );
+    rt.frame(0.5);
+    assert!(rt.find("subagents-lexer").is_none());
+    assert!(rt.find("subagents-audit").is_none());
+    assert!(rt.find("subagents-docs").is_some());
+    rt.click("thread-details");
+    rt.frame(0.3);
+    assert!(rt.find("details-subagent-audit").is_none());
+    assert!(rt.find("details-subagent-docs").is_some());
+}
+
+#[test]
+fn a_list_that_stopped_updating_says_so_and_goes_on_when_asked() {
+    let (mut rt, rx, _, family) = delegated_with_family();
+    rt.click("subagent-item-audit");
+    rt.frame(0.3);
+    rt.click("subagent-back");
+    rt.frame(0.5);
+    sent(&rx);
+    assert!(rt.find("subagents-retry").is_none());
+    let failed = Data::from_json(&json!({"id":family,"error":{"data":[
+        {"_tag":"Fail","error":{"_tag":"StreamFailed","reason":"The disk is full."}}]}}));
+    rt.update(|window, _| window.thread_frame(failed).unwrap());
+    rt.frame(0.3);
+    assert!(shows(&rt, "The disk is full."));
+    assert!(rt.find("subagents-audit").is_some());
+    rt.click("subagents-retry");
+    rt.frame(0.3);
+    let again = command(&sent(&rx), "threads.subagents");
+    deliver(
+        &mut rt,
+        again["id"].as_str().unwrap(),
+        json!({"parents":[],"subagents":[nested("running")]}),
+    );
+    rt.frame(0.3);
+    assert!(rt.find("subagents-retry").is_none());
+    assert!(rt.find("subagents-lexer").is_some());
+}
+
+#[test]
+fn the_line_over_a_subagent_opened_again_shows_its_status_and_stop() {
+    let folder = crate::scratch_path("subagent-line");
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("desktop.json");
+    let (mut rt, rx) = kept_in(&file);
+    rt.click("right-panel");
+    rt.frame(0.45);
+    rt.click("surface-agent");
+    rt.frame(0.3);
+    let family = command(&sent(&rx), "threads.subagents");
+    let audit = stoppable(task("audit", "Audit the parser", AUDIT, "running"));
+    deliver(
+        &mut rt,
+        family["id"].as_str().unwrap(),
+        json!({"parents":[],"subagents":[audit]}),
+    );
+    rt.frame(0.3);
+    rt.click("subagents-audit");
+    rt.frame(0.5);
+    drop(rt);
+
+    let (mut rt, rx) = kept_in(&file);
+    assert!(rt.find("subagent-strip-stop").is_none());
+    let family = command(&sent(&rx), "threads.subagents");
+    deliver(
+        &mut rt,
+        family["id"].as_str().unwrap(),
+        json!({"parents":[],"subagents":[audit]}),
+    );
+    rt.frame(0.3);
+    assert!(rt.find("subagent-strip-stop").is_some());
+    drop(rt);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
 fn a_subagent_is_stopped_from_its_row_or_its_own_line() {
     let (mut rt, rx, _, family) = delegated_with_family();
     let mut fixed = task("fixed", "Follow a workflow", "thread:fixed", "running");
@@ -422,6 +519,11 @@ fn a_wake_names_each_of_the_agents_own_subagents() {
     rt.frame(0.3);
     assert!(!shows(&rt, "2 subagents finished"));
     assert!(shows(&rt, "failed") && shows(&rt, "finished"));
+    let mut stopped = task("tests", "Run the tests", "thread:tests", "interrupted");
+    stopped["origin"] = json!("provider_native");
+    deliver(&mut rt, &family, json!({"subagents":[stopped]}));
+    rt.frame(0.3);
+    assert!(shows(&rt, "was stopped") && !shows(&rt, "finished"));
     rt.click("event-wake-tests");
     rt.frame(0.5);
     stream_of(&sent(&rx), "thread:tests");
@@ -472,6 +574,63 @@ fn a_file_a_subagent_names_opens_from_its_own_worktree() {
     rt.frame(0.5);
     let read = command(&sent(&rx), "projects.readFile");
     assert_eq!(read["params"]["input"]["cwd"], "/worktrees/audit");
+}
+
+#[test]
+fn a_file_opens_beside_the_thread_on_screen_when_two_show_its_subagent() {
+    let (mut rt, rx, _, family) = delegated_with_family();
+    rt.click("subagent-item-audit");
+    rt.frame(0.5);
+    rt.click("subagent-back");
+    rt.frame(0.5);
+    deliver(&mut rt, &family, json!({"subagents":[nested("running")]}));
+    rt.frame(0.3);
+    rt.click("subagents-lexer");
+    rt.frame(0.5);
+    sent(&rx);
+    rt.click("subagent-open-main");
+    rt.frame(0.5);
+    let mut lexer = child("thread:lexer", "Check the lexer", "mcp");
+    lexer["projection"]["thread"]["lineage"]["parentThreadId"] = json!(AUDIT);
+    lexer["projection"]["thread"]["worktreePath"] = json!("/worktrees/lexer");
+    lexer["projection"]["visibleTurnItems"][1]["item"]["text"] =
+        json!("[The lexer](/worktrees/lexer/src/lexer.ts)");
+    let frames = sent(&rx);
+    deliver(&mut rt, &stream_of(&frames, "thread:lexer"), lexer.clone());
+    rt.frame(0.5);
+    let family = command(&sent(&rx), "threads.subagents");
+    deliver(
+        &mut rt,
+        family["id"].as_str().unwrap(),
+        json!({"parents":[{"threadId":"t","title":"Live"},{"threadId":AUDIT,"title":"Audit the parser"}],"subagents":[]}),
+    );
+    rt.frame(0.3);
+    rt.click("header-parent");
+    rt.frame(0.5);
+    let stream = stream_of(&sent(&rx), AUDIT);
+    deliver(&mut rt, &stream, child(AUDIT, "Audit the parser", "mcp"));
+    rt.frame(0.5);
+    let family = command(&sent(&rx), "threads.subagents");
+    rt.click("right-panel");
+    rt.frame(0.45);
+    rt.click("surface-agent");
+    rt.frame(0.3);
+    deliver(
+        &mut rt,
+        family["id"].as_str().unwrap(),
+        json!({"parents":[{"threadId":"t","title":"Live"}],"subagents":[nested("running")]}),
+    );
+    rt.frame(0.3);
+    rt.click("subagents-lexer");
+    rt.frame(0.5);
+    let stream = stream_of(&sent(&rx), "thread:lexer");
+    deliver(&mut rt, &stream, lexer);
+    rt.frame(0.5);
+    sent(&rx);
+    click_words(&mut rt, "The lexer");
+    rt.frame(0.5);
+    let read = command(&sent(&rx), "projects.readFile");
+    assert_eq!(read["params"]["input"]["cwd"], "/worktrees/lexer");
 }
 
 #[test]

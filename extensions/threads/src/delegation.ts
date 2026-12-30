@@ -117,6 +117,8 @@ const lower = (left: RuntimeMode, right: Caller["level"]): RuntimeMode =>
 const explain = (error: { readonly message: string }) =>
   new Command.Failure({ reason: error.message });
 
+export const BY_ITS_PARENT = "Cancelled by its parent.";
+
 /** The caller's own thread: only a thread's agent delegates, checks and cancels tasks. */
 const parentOf = (caller: Caller, doing: string) =>
   caller.thread === undefined
@@ -327,7 +329,7 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
         .cancel({
           parentThreadId,
           taskId,
-          reason,
+          reason: reason === undefined ? BY_ITS_PARENT : `Cancelled by its parent: ${reason}`,
           limits: {
             runtimeMode: lower(parent.runtimeMode, caller.level),
             interactionMode: parent.interactionMode,

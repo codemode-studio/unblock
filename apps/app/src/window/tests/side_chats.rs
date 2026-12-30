@@ -377,7 +377,7 @@ fn the_side_chats_model_shortcut_reaches_the_conversation_the_caret_is_in() {
 }
 
 /// A window that keeps its session in `file`, as the installed app does.
-fn kept_in(file: &Path) -> (Runtime<Window>, Receiver<Value>) {
+pub(super) fn kept_in(file: &Path) -> (Runtime<Window>, Receiver<Value>) {
     let (mut rt, rx) = live_runtime();
     rt.update(|window, _| {
         window

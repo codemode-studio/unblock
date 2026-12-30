@@ -461,8 +461,13 @@ function openSubagent(threadId, subagent) {
 function knowSubagent(next) {
   const among = next.childThreadId === active ? worksAs : subagents;
   const known = among.get(next.id);
-  if (known && Date.parse(known.updatedAt) > Date.parse(next.updatedAt)) return;
-  among.set(next.id, { ...next, stoppable: next.stoppable ?? known?.stoppable });
+  const isOlder = known && Date.parse(known.updatedAt) > Date.parse(next.updatedAt);
+  const [was, is] = isOlder ? [next, known] : [known, next];
+  among.set(next.id, {
+    ...is,
+    stoppable: is.stoppable ?? was?.stoppable,
+    undone: is.undone ?? was?.undone,
+  });
 }
 
 function followFamily(threadId) {
@@ -477,7 +482,9 @@ function followFamily(threadId) {
 function familyChanged({ chunk, result, error }) {
   if (!chunk) {
     family.key = null;
-    family.error = rpc.reason(error, "Try again.");
+    family.error = rpc.interrupted(error)
+      ? null
+      : rpc.reason(error, "Couldn’t update the subagents.");
     return;
   }
   family.loaded = true;
@@ -1548,6 +1555,7 @@ function panel(view, input) {
 
 /** The subagents' tab: all of them, or the line over the one whose thread shows below it. */
 function subagentsPanel({ threadId, tab }) {
+  if (loaded && !family) followFamily(threadId);
   const agents = agentsOf(threadId);
   const stop = backgroundWork.stopSubagent(threadId);
   const show = (side, title) =>
@@ -1567,8 +1575,7 @@ function subagentsPanel({ threadId, tab }) {
       stop,
     });
   }
-  if (loaded && !family) followFamily(threadId);
-  return subagentsView.list(subagents, {
+  return subagentsView.list(subagentsView.remaining(subagents), {
     providers: agents,
     open: (subagent) => openSubagent(threadId, subagent),
     stop,
@@ -3296,7 +3303,7 @@ module.exports = {
       find: connected ? openFind : undefined,
       subagents: ready
         ? {
-            records: subagents,
+            records: subagentsView.remaining(subagents),
             providers: agentsOf(threadId),
             open: (subagent) => openSubagent(threadId, subagent),
             openList: () =>
