@@ -1,4 +1,5 @@
 const {
+  agentIcon,
   col,
   elapsed,
   icon,
@@ -60,6 +61,7 @@ function running({ thread, agents, items, runs, since }) {
           ? { threadId: task.sourceThreadId ?? item.threadId ?? thread?.id, itemId: item.id }
           : null,
       doing: item?.type === "subagent" ? line(item.progress ?? item.prompt ?? "") : "",
+      agent: item?.type === "subagent" ? item : null,
       child: task.childThreadId ?? item?.childThreadId ?? null,
       since: item?.startedAt ?? since,
     });
@@ -110,7 +112,7 @@ function output(text) {
 }
 
 /** The background work of one open thread at a time, with the output of the command it shows. */
-module.exports = function background({ call, interrupt, failed, openThread }) {
+module.exports = function background({ call, interrupt, failed, openSubagent }) {
   const opened = new Map();
   const stopping = new Set();
   let printed = null;
@@ -134,7 +136,7 @@ module.exports = function background({ call, interrupt, failed, openThread }) {
     setTimeout(() => stopping.delete(asked), STOPPING_MOST_MS);
   };
 
-  const details = ({ command, output: source, doing, child }) => {
+  const details = ({ command, output: source, doing, child, name }) => {
     const text = source && printed?.itemId === source.itemId ? printed.text : "";
     return col(
       {
@@ -165,7 +167,7 @@ module.exports = function background({ call, interrupt, failed, openThread }) {
                   role: "button",
                   label: "Open thread",
                   focusable: true,
-                  onPress: () => openThread(child),
+                  onPress: () => openSubagent({ title: name, childThreadId: child }),
                 },
                 [label("Open thread", "control", { color: "text-interactive" })],
               ),
@@ -203,7 +205,9 @@ module.exports = function background({ call, interrupt, failed, openThread }) {
           hoverGroup: true,
         },
         [
-          icon(SYMBOLS[kind] ?? "terminal", "icon-weaker", 14),
+          task.agent
+            ? agentIcon(task.agent.driver, 14, task.agent.providerInstanceId)
+            : icon(SYMBOLS[kind] ?? "terminal", "icon-weaker", 14),
           label(name, "control", { color: "text-strong", minW: 0, truncate: true }),
           alone ? null : elapsed(key + "-time", since, "control", { color: "text-weaker" }),
           row({ grow: 1 }, []),
@@ -278,7 +282,11 @@ module.exports = function background({ call, interrupt, failed, openThread }) {
             : waits
               ? "Waiting"
               : "Running in the background",
-        detail: forUser.length ? forUser.map(({ name }) => name).join(", ") : null,
+        detail: forUser.length
+          ? forUser.map(({ name }) => name).join(", ")
+          : alone && tasks[0].agent
+            ? tasks[0].name
+            : null,
         time:
           alone && !forUser.length
             ? elapsed("background-time", tasks[0].since, "control", { color: "text-weaker" })

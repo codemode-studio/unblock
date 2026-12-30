@@ -1,6 +1,7 @@
-const { agentIcon, box, icon, label, row } = require("./view");
+const { agentIcon, box, col, icon, label, row } = require("./view");
 const { displayName, entryOf } = require("./pickers");
 const { tokens } = require("./usage-limits");
+const subagents = require("./subagents");
 
 const types = new Set([
   "compaction",
@@ -14,6 +15,12 @@ const types = new Set([
 const restarts = {
   "Server restarted": "Unblock restarted",
   "Server shut down": "Unblock shut down",
+};
+const outcomes = {
+  completed: "finished",
+  failed: "failed",
+  cancelled: "was stopped",
+  updated: "needs an answer",
 };
 const wakeSymbols = {
   background_command: "terminal",
@@ -68,6 +75,55 @@ function interruptDivider(item) {
       ]),
       rule(),
     ],
+  );
+}
+
+/** The subagents a wake is about, once their records are known. */
+function wokenBy({ source }, records) {
+  if (!records?.size || wakeSymbols[source.work ?? source.kind] !== "agent") return [];
+  const tasks = source.taskIds?.map((id) => records.get(id));
+  if (tasks?.length) return tasks.every(Boolean) ? tasks : [];
+  const child =
+    source.childThreadId &&
+    [...records.values()].find(({ childThreadId }) => childThreadId === source.childThreadId);
+  return child ? [child] : [];
+}
+
+function wake(item, woken, providers, openSubagent) {
+  return col(
+    { key: "event-" + item.id, role: "status", label: item.summary, w: "full", shrink: false },
+    woken.map((subagent) => {
+      const { id, status, childThreadId } = subagent;
+      const said = outcomes[item.outcome === "updated" ? "updated" : status] ?? "finished";
+      const title = subagents.titleOf(subagent);
+      return row(
+        {
+          key: "event-" + item.id + "-" + id,
+          role: childThreadId ? "button" : undefined,
+          label: title + " " + said,
+          focusable: !!childThreadId,
+          onPress: childThreadId ? () => openSubagent(subagent) : undefined,
+          w: "full",
+          h: 24,
+          gap: 8,
+          align: "center",
+          shrink: false,
+        },
+        [
+          subagents.logo(subagent, providers, 14),
+          label(title, "control", { color: "text-weak", minW: 0, truncate: true }),
+          label(said, "control", {
+            color:
+              said === outcomes.failed
+                ? "status-danger"
+                : said === outcomes.updated
+                  ? "status-warning"
+                  : "text-weaker",
+            shrink: false,
+          }),
+        ],
+      );
+    }),
   );
 }
 
@@ -178,7 +234,7 @@ function fork(item, openThread) {
   });
 }
 
-function draw(item, { providers = [], openThread }) {
+function draw(item, { providers = [], records, openThread, openSubagent }) {
   switch (item.type) {
     case "compaction":
       return compaction(item);
@@ -189,10 +245,12 @@ function draw(item, { providers = [], openThread }) {
     case "handoff":
       return handoff(item, providers);
     case "notification": {
+      const woken = wokenBy(item, records);
+      if (woken.length) return wake(item, woken, providers, openSubagent);
       const failed = item.outcome === "failed";
       return line(
         item,
-        failed ? "failed" : (wakeSymbols[item.source.kind] ?? "bell"),
+        failed ? "failed" : (wakeSymbols[item.source.work ?? item.source.kind] ?? "bell"),
         item.summary,
       );
     }
@@ -235,12 +293,15 @@ function pendingHandoff(runs, selection, providers) {
 }
 
 /** What `draw` shows of `item` that the item itself doesn't hold. */
-function names(item, providers) {
-  return item.type === "handoff"
-    ? endpoints(item, providers)
-        .map(({ name }) => name)
-        .join("\0")
-    : "";
+function names(item, providers, records) {
+  if (item.type === "handoff")
+    return endpoints(item, providers)
+      .map(({ name }) => name)
+      .join("\0");
+  if (item.type !== "notification") return "";
+  return wokenBy(item, records)
+    .map((subagent) => subagents.titleOf(subagent) + "\0" + subagent.status)
+    .join("\0");
 }
 
 module.exports = { draw, isEvent, names, pendingHandoff };

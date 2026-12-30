@@ -23,6 +23,7 @@ const surfaces = [
   { kind: "gallery", title: "Gallery", symbol: "image", key: "G" },
   { kind: "device", title: "Device", symbol: "phone", key: "M" },
   { kind: "side-chat", title: "Side chat", symbol: "comment", key: "S" },
+  { kind: "subagents", title: "Subagents", symbol: "agent", key: "A" },
 ];
 const liveSurfaces = surfaces.filter(
   ({ kind }) =>
@@ -32,6 +33,7 @@ const liveSurfaces = surfaces.filter(
     kind === "gallery" ||
     kind === "device" ||
     kind === "side-chat" ||
+    kind === "subagents" ||
     kind === "diff" ||
     kind === "linked" ||
     kind === "pull-request",
@@ -106,8 +108,10 @@ function sideChatTab(target) {
   return { ...target, side, id: "side-chat-" + (side.chat ?? side.requestId) };
 }
 
+const holdsThread = ({ kind }) => kind === "side-chat" || kind === "subagents";
+
 const showing = (panel, chat) =>
-  panel.tabs.find((tab) => tab.kind === "side-chat" && tab.side.chat === chat);
+  panel.tabs.find((tab) => holdsThread(tab) && tab.side?.chat === chat);
 
 function activate(panel, target) {
   const asked = typeof target === "string" ? { kind: target } : target;
@@ -135,6 +139,7 @@ function activate(panel, target) {
     panel.tabs.push(tab);
   }
   if (kind === "code") Object.assign(tab, { line: null, side: null });
+  if (kind === "subagents") Object.assign(tab, { side: null, title: info.title });
   if (kind === "files") tab.reveal = null;
   if (kind === "diff") tab.branchRange = false;
   if (kind === "pull-request" && tab.link && !tab.link.viaIssue && request.link?.viaIssue)
@@ -211,6 +216,7 @@ function picker(
     : surfaces;
   const isEnabled = (kind) =>
     (kind !== "side-chat" || (live && !departed)) &&
+    (kind !== "subagents" || live) &&
     (kind !== "pull-request" || hasPullRequest) &&
     (kind !== "linked" || hasLinkedItems);
   const shortcuts = available.filter(({ kind, key }) => key && isEnabled(kind));
@@ -564,6 +570,13 @@ function layout(
             : {}),
         }
       : null;
+  const surface =
+    slotInput &&
+    ui.slot({
+      name: "panel.right",
+      id: "surface-" + threadId + "-" + active.id,
+      input: slotInput,
+    });
   const pullRequestLinked = hasPullRequest ?? Boolean(thread?.pullRequest);
   const linkedItemsPresent = hasLinkedItems ?? Boolean(pullRequestLinked || thread?.issues?.length);
   const content = visible
@@ -626,23 +639,29 @@ function layout(
                   )
                 : isView(active.kind)
                   ? drawView(active.kind.slice(5), panelWidth, panelHeight, thread)
-                  : active.kind === "side-chat"
+                  : active.side && holdsThread(active)
                     ? col({ key: "side-chat", w: "full", grow: 1, minH: 0 }, [
+                        active.kind === "subagents"
+                          ? col({ key: "subagent-over", w: "full", h: 41, shrink: false }, [
+                              surface,
+                            ])
+                          : null,
                         ui.slot({
                           name: "thread.side",
                           id: "side-" + threadId + "-" + active.id,
                           input: {
                             ...conversation,
                             threadId,
-                            tab: { id: active.id, title: active.title, side: active.side },
+                            tab: {
+                              id: active.id,
+                              kind: active.kind,
+                              title: active.title,
+                              side: active.side,
+                            },
                           },
                         }),
                       ])
-                    : ui.slot({
-                        name: "panel.right",
-                        id: "surface-" + threadId + "-" + active.id,
-                        input: slotInput,
-                      }),
+                    : surface,
             ]),
           ]),
         ],
@@ -789,8 +808,11 @@ module.exports = {
   contribute,
   closeTabs,
   toggleInset,
-  open(id, tab) {
+  open(id, tab, from) {
     const panel = state(id);
+    const shown = tab.kind === "subagents" && tab.side && from && showing(panel, from);
+    if (shown?.kind === "subagents")
+      tab = { ...tab, side: { ...tab.side, from: { title: shown.title, side: shown.side } } };
     if (tab.uncoverThread) {
       panel.full = false;
       if (panel.covers) panel.visible = false;
@@ -820,7 +842,7 @@ module.exports = {
     }
     activate(panel, tab);
   },
-  /** The thread whose panel shows the side chat `chat`. */
+  /** The thread whose panel shows the side chat or subagent `chat`. */
   hostOf(chat) {
     for (const [id, panel] of panels) if (showing(panel, chat)) return id;
   },
@@ -833,7 +855,8 @@ module.exports = {
   closeSideChat(chat) {
     for (const panel of panels.values()) {
       const tab = showing(panel, chat);
-      if (tab) close(panel, tab);
+      if (tab?.kind === "subagents") Object.assign(tab, { side: null, title: "Subagents" });
+      else if (tab) close(panel, tab);
     }
   },
   title(id, { tabId, title }) {
@@ -925,6 +948,9 @@ module.exports = {
             ...(raw.named === true ? { named: true } : {}),
             ...(raw.link && typeof raw.link === "object" ? { link: raw.link } : {}),
             ...(raw.kind === "side-chat" ? { side: raw.side } : {}),
+            ...(raw.kind === "subagents"
+              ? { side: typeof raw.side?.chat === "string" ? raw.side : null }
+              : {}),
           });
         }
         if (!restoredTabs.length) continue;

@@ -212,8 +212,8 @@ function initialWorkspace() {
   }
 }
 
-function openPanel(threadId, request) {
-  if (request.kind !== "browser" || pages.enabled("browser")) panels.open(threadId, request);
+function openPanel(threadId, request, from) {
+  if (request.kind !== "browser" || pages.enabled("browser")) panels.open(threadId, request, from);
   else if (request.url) pages.openExternal(request.url);
 }
 
@@ -363,6 +363,14 @@ function sideChatHost(chat) {
       .values()
       .find(({ sideChats }) => sideChats?.some(({ threadId }) => threadId === chat))?.threadId
   );
+}
+
+/** The thread a subagent works for, by its latest title. */
+function parentOf({ parents }) {
+  const parent = parents?.at(-1);
+  if (!parent) return null;
+  const { threadId } = parent;
+  return { threadId, title: snapshot.threads.get(threadId)?.title ?? parent.title };
 }
 
 /** The kernel deletes a side chat that closes before anyone wrote in it. */
@@ -1159,13 +1167,13 @@ module.exports = {
       if (patch.held !== undefined) drafts.hold(id, patch.held);
       if (patch.sideChat && !panels.sideChatStarted(id, patch.sideChat))
         closeSideChat(id, patch.sideChat.chat);
-      const host = patch.openPanel && panels.hostOf(id);
-      if (host) for (const request of [patch.openPanel].flat()) openPanel(host, request);
+      const host = patch.openPanel && id !== selection && panels.hostOf(id);
+      if (host) for (const request of [patch.openPanel].flat()) openPanel(host, request, id);
       if (patch.botThread) pages.botThread(id, patch.botThread);
       if (patch.botSent) pages.refreshBotActivity(id);
       if (patch.botUpdated) pages.updateBot(patch.botUpdated);
       if (patch.placed) placed.set(id, patch.placed);
-      if (patch.openThread) select(patch.openThread);
+      if (patch.openThread) select(patch.openThread, undefined, undefined, machineOf(id));
       if (patch.openChange) pages.open("extensions", { change: patch.openChange });
       if (patch.openBot) pages.chooseBot(patch.openBot);
       if (patch.openPairChat) pages.openPairChat(patch.openPairChat);
@@ -1199,8 +1207,13 @@ module.exports = {
     if (patches.new?.addProject) addProjectToDraft("draft-project");
     const opened = patches[selection]?.opened;
     if (opened && !snapshot.threads.has(selection)) {
-      const project = snapshot.projectById.get(opened.projectId) ?? projects?.get(opened.projectId);
-      offPage = { thread: { ...offPage?.thread, ...opened }, project: project ?? offPage?.project };
+      const machine = placed.get(selection);
+      const thread = machine ? fromMachine(machine, opened) : opened;
+      const project = snapshot.projectById.get(thread.projectId) ?? projects?.get(thread.projectId);
+      offPage = {
+        thread: { ...offPage?.thread, ...thread },
+        project: project ?? offPage?.project,
+      };
     }
     if (patches[selection]?.openHandoff && connected) pages.open("handoff");
     if (patches[selection]?.panelTitle) panels.title(selection, patches[selection].panelTitle);
@@ -1443,7 +1456,12 @@ module.exports = {
       project: projects?.get(projectId) ?? snapshot.projectById.get(projectId) ?? noProject,
     }));
     snapshot.unsent = drafts.unsent(snapshot.threads, selection);
-    const selectedRow = inline ? null : draft ? "draft:" + drafts.current() : selection;
+    const above = known?.parents?.findLast(({ threadId }) => snapshot.threads.has(threadId));
+    const selectedRow = inline
+      ? null
+      : draft
+        ? "draft:" + drafts.current()
+        : (above?.threadId ?? selection);
     pages.beginViews();
     panels.contribute(pages.viewPanels());
     if (!pages.enabled("browser")) panels.closeTabs((tab) => tab.kind === "browser");
@@ -1464,7 +1482,8 @@ module.exports = {
           const input = { threadId, tabId: closed.browserTabId };
           invoke("browser.close", input, machineOf(threadId));
         }
-        if (closed?.side?.chat) closeSideChat(threadId, closed.side.chat);
+        if (closed?.kind === "side-chat" && closed.side?.chat)
+          closeSideChat(threadId, closed.side.chat);
       },
     });
     if (pages.selectedBot() && (!panel.sidebar || chrome.width >= 1040))
@@ -1619,6 +1638,7 @@ module.exports = {
           sideChats: known.sideChats,
           modelSelection: known.modelSelection,
           unlisted: !snapshot.threads.has(known.threadId),
+          parent: parentOf(known),
         }
       : null;
     const drawing = panels.frame(

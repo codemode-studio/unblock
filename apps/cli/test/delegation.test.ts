@@ -507,6 +507,67 @@ describe("delegation", () => {
     },
   );
 
+  it("says which threads a task descends from and what each one started", SLOW, async () => {
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        interface Lineage {
+          readonly parents: ReadonlyArray<{ readonly threadId: string; readonly title: string }>;
+          readonly subagents: ReadonlyArray<Record<string, unknown>>;
+          readonly total: number;
+        }
+        const lineage = (threadId: string) => invoke<Lineage>("threads.lineage", { threadId });
+        const parent = yield* parentAt();
+        const task = yield* parent.agent.json<Task>("threads_delegate", {
+          task: "Audit it",
+          title: "Audit",
+        });
+        const child = yield* nextTurn(task.childThreadId);
+        const childAgent = yield* agentOf(child);
+        const subtask = yield* childAgent.json<Task>("threads_delegate", {
+          task: "Audit the tests",
+          title: "Tests",
+        });
+        const grandchild = yield* nextTurn(subtask.childThreadId);
+        const working = yield* lineage(parent.threadId);
+        const deepest = yield* lineage(subtask.childThreadId);
+        yield* finish(child.turn, "Delegated the tests.");
+        yield* finish(grandchild.turn, "x".repeat(5_000));
+        yield* nextTurn(task.childThreadId);
+        const ended = yield* lineage(task.childThreadId);
+        yield* invoke("threads.interrupt", { threadId: parent.threadId });
+        yield* wait(parent.threadId);
+        yield* wait(task.childThreadId);
+        return {
+          working,
+          deepest: { ...deepest, parents: deepest.parents.map(({ threadId }) => threadId) },
+          ended,
+          expected: [parent.threadId, task.childThreadId],
+          subtask,
+        };
+      }),
+    );
+    expect(result.working).toMatchObject({
+      parents: [],
+      subagents: [
+        {
+          id: expect.any(String),
+          childThreadId: result.expected[1],
+          title: "Audit",
+          status: "running",
+          providerInstanceId: scripted.instanceId,
+          modelSelection: scripted,
+          result: null,
+        },
+      ],
+      total: 1,
+    });
+    expect(result.deepest).toEqual({ parents: result.expected, subagents: [], total: 0 });
+    expect(result.ended.parents.map(({ threadId }) => threadId)).toEqual([result.expected[0]]);
+    expect(result.ended.subagents).toMatchObject([
+      { childThreadId: result.subtask.childThreadId, status: "completed", result: "x".repeat(280) },
+    ]);
+  });
+
   it("lowers a parent's tasks with it, and raises none", SLOW, async () => {
     const result = await kernel.run(
       Effect.gen(function* () {

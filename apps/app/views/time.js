@@ -37,4 +37,15 @@ function ago(time) {
   return Math.floor(minutes / 1440) + "d ago";
 }
 
-module.exports = { ago, snoozeTimes };
+function seconds(from, to) {
+  return Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 1000));
+}
+
+function duration(total) {
+  if (total < 60) return total + "s";
+  const minutes = Math.floor(total / 60);
+  if (minutes < 60) return minutes + "m " + (total % 60) + "s";
+  return Math.floor(minutes / 60) + "h " + (minutes % 60) + "m";
+}
+
+module.exports = { ago, duration, seconds, snoozeTimes };

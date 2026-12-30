@@ -18,6 +18,7 @@ const deviceSession = require("./device-session");
 const linkedView = require("./linked");
 const avatars = require("./avatars");
 const issueView = require("./issue");
+const subagentsView = require("./subagents");
 const galleryView = require("./gallery");
 const edits = new Map();
 const attachments = require("./attachments");
@@ -60,6 +61,10 @@ const messages = new Map();
 const providerSessions = new Map();
 /** The commands and subagents each provider thread left running, by its id. */
 const background = new Map();
+/** The subagents of the open thread, by the task's id. */
+const subagents = new Map();
+/** The threads above the open one, and the read that brings them with its ended subagents. */
+let lineage = null;
 const checkpointStore = checkpoints.createStore();
 let rollbackDialog = null;
 let rollbackNotice = null;
@@ -223,6 +228,8 @@ function keepThread() {
     messages: [...messages],
     providerSessions: [...providerSessions],
     background: [...background],
+    subagents: [...subagents],
+    parents: lineage?.parents,
     runs: [...runs],
     checkpointScopes: [...checkpointStore.scopes.values()],
     checkpoints: [...checkpointStore.checkpoints.values()],
@@ -240,9 +247,11 @@ function restoreThread(threadId) {
     [messages, thread.messages],
     [providerSessions, thread.providerSessions],
     [background, thread.background],
+    [subagents, thread.subagents],
     [runs, thread.runs],
   ])
     for (const [id, value] of entries) map.set(id, value);
+  if (thread.parents) lineage = { threadId, parents: thread.parents };
   checkpointStore.loadSnapshot(thread);
   ({ sequence, items, older, run, meter, selectedThread } = thread);
   if (older) older.key = null;
@@ -265,13 +274,18 @@ function resetThread(threadId) {
     messages.clear();
     providerSessions.clear();
     background.clear();
+    subagents.clear();
+    lineage = null;
     runs.clear();
     checkpointStore.clear();
     rollbackDialog = null;
     rollbackNotice = null;
     rewinding = null;
     requestedTurnDiff = null;
-  } else if (older) older.key = null;
+  } else {
+    if (older) older.key = null;
+    if (lineage) lineage.key = null;
+  }
   stream = null;
   sequence = null;
   active = threadId;
@@ -315,7 +329,7 @@ const backgroundWork = require("./background")({
   call,
   interrupt,
   failed: (threadId, reason) => commandErrors.set(threadId, { reason }),
-  openThread: (threadId) => timeline.patch(active, { openThread: threadId }),
+  openSubagent: (subagent) => openSubagent(active, subagent),
 });
 
 function subscribe(threadId) {
@@ -426,6 +440,53 @@ function markOccupied(threadId) {
   emptyThreads.delete(threadId);
 }
 
+function openSubagent(threadId, subagent) {
+  timeline.patch(threadId, {
+    openPanel: {
+      kind: "subagents",
+      title: subagentsView.titleOf(subagent),
+      side: { chat: subagent.childThreadId },
+    },
+  });
+}
+
+function knowSubagent(next) {
+  const known = subagents.get(next.id);
+  if (known && Date.parse(known.updatedAt) > Date.parse(next.updatedAt)) return;
+  subagents.set(next.id, next);
+}
+
+function readLineage(threadId) {
+  if (threadId !== active || lineage?.key) return;
+  lineage = {
+    ...lineage,
+    threadId,
+    error: null,
+    key: call("command.invoke", "threads.lineage", { threadId }),
+  };
+}
+
+function lineageRead({ result, error }) {
+  lineage.key = null;
+  if (error) {
+    lineage.error = rpc.reason(error, "Try again.");
+    return;
+  }
+  lineage.parents = result.parents;
+  for (const subagent of result.subagents) knowSubagent(subagent);
+  if (!loaded) return;
+  announceThread();
+  return refresh();
+}
+
+const isSubagent = (thread) => thread?.lineage?.relationshipToParent === "subagent";
+
+function wantsLineage() {
+  if (isSubagent(selectedThread) || subagents.size) return true;
+  for (const item of items.values()) if (item.type === "subagent") return true;
+  return false;
+}
+
 function syncLinkedSurfaces(thread) {
   if (!thread?.id) return;
   const hasLinkedFields =
@@ -467,6 +528,9 @@ function announceThread() {
         branch,
         worktreePath,
         settledAt,
+        ...(isSubagent(selectedThread) && {
+          parents: lineage?.parents ?? [{ threadId: selectedThread.lineage.parentThreadId }],
+        }),
         section: settledAt ? "settled" : "active",
         working: !!activeRun(),
       },
@@ -504,6 +568,8 @@ function apply(item) {
     run = resolveRun();
     meter = context(item.projection, runs);
     selectedThread = item.projection.thread;
+    for (const subagent of item.projection.subagents ?? []) knowSubagent(subagent);
+    if (wantsLineage()) readLineage(active);
     announceThread();
     shownFiles.again(active);
     loaded = true;
@@ -576,6 +642,11 @@ function apply(item) {
             task.needsUserAction !== before[index].needsUserAction,
         )
       );
+    }
+    if (type === "subagent.updated") {
+      knowSubagent(payload);
+      if (!lineage) readLineage(active);
+      return true;
     }
     if (type === "runtime-request.updated") {
       recordDecision(payload);
@@ -848,6 +919,7 @@ function refresh() {
     rewindPoints(),
     media?.files,
     shownFiles,
+    subagents,
   );
   if (received) {
     markOccupied(current);
@@ -1306,6 +1378,14 @@ function panel(view, input) {
     browser.detach();
     browser = null;
   }
+  if (input.tab.kind === "subagents") {
+    pullRequest?.detach();
+    pullRequest = null;
+    terminal?.detach();
+    terminal = null;
+    comparison = reader = linked = null;
+    return subagentsPanel(input);
+  }
   const thread = selectedThread?.id === threadId ? selectedThread : null;
   if (input.tab.kind === "linked" || input.tab.kind === "issue") {
     pullRequest?.detach();
@@ -1431,6 +1511,35 @@ function panel(view, input) {
   return motion({ w: "full", grow: 1, minH: 0 }, [
     diff.render({ ...input, state, open, refresh: () => loadDiff(state) }),
   ]);
+}
+
+/** The subagents' tab: all of them, or the line over the one whose thread shows below it. */
+function subagentsPanel({ threadId, tab }) {
+  const agents = agentsOf(threadId);
+  const show = (side, title) =>
+    timeline.patch(threadId, { openPanel: { kind: "subagents", side, title } });
+  if (tab.side) {
+    const { chat, from } = tab.side;
+    return subagentsView.strip({
+      title: tab.title,
+      subagent: subagentsView
+        .ordered(subagents)
+        .find(({ childThreadId }) => childThreadId === chat),
+      providers: agents,
+      back: from
+        ? { title: "Back to " + from.title, run: () => show(from.side, from.title) }
+        : { title: "All subagents", run: () => show(null) },
+      openMain: () => timeline.patch(threadId, { openThread: chat }),
+    });
+  }
+  if (loaded && !lineage) readLineage(threadId);
+  return subagentsView.list(subagents, {
+    providers: agents,
+    open: (subagent) => openSubagent(threadId, subagent),
+    loading: !loaded || !!lineage?.key,
+    error: lineage?.error,
+    retry: () => readLineage(threadId),
+  });
 }
 
 function historyPage(cursor) {
@@ -1791,6 +1900,7 @@ function receive(answer) {
     }
     return;
   }
+  if (lineage?.key && frame.id === lineage.key) return lineageRead(frame);
   for (const start of sideStarts.values())
     if (start.key && start.key === frame.id) return sideChatStarted(start, frame);
   if (details?.chatsKey && frame.id === details.chatsKey) {
@@ -2736,15 +2846,17 @@ function content(view, input, drawing) {
               },
             });
           },
-    addToChat: input.sideChatOf
-      ? (message) => {
-          timeline.patch(input.sideChatOf, {
-            quoted: timeline.quoteOf(message),
-            openPanel: { uncoverThread: true },
-          });
-        }
-      : null,
+    addToChat:
+      input.sideChatOf && !input.isTask
+        ? (message) => {
+            timeline.patch(input.sideChatOf, {
+              quoted: timeline.quoteOf(message),
+              openPanel: { uncoverThread: true },
+            });
+          }
+        : null,
     mostAccess: input.mostAccess,
+    readOnly: isSubagent(selectedThread) && selectedThread.creationSource === "provider",
     fork: bot
       ? null
       : (runId) => {
@@ -3140,9 +3252,19 @@ module.exports = {
       deletion: check,
       autoSettle: current ? selectedThread.autoSettleDisabledAt == null : null,
       find: connected ? openFind : undefined,
+      subagents: ready
+        ? {
+            records: subagents,
+            providers: agentsOf(threadId),
+            open: (subagent) => openSubagent(threadId, subagent),
+            openList: () =>
+              timeline.patch(threadId, { openPanel: { kind: "subagents", side: null } }),
+          }
+        : null,
       loadDetails() {
         if (details) details.openError = null;
         refreshDetails();
+        if (ready && !lineage && older?.cursor) readLineage(threadId);
         rereadLinkedAgents(threadId);
         if (input.thread.unlisted && details && !details.chatsKey)
           details.chatsKey = call(
@@ -3303,6 +3425,7 @@ module.exports = {
       if (active) module.exports.rest();
       return startingSideChat(input);
     }
+    const isTask = tab.kind === "subagents";
     const own = selectedThread?.id === chat ? selectedThread : parent;
     const thread = {
       ...parent,
@@ -3317,7 +3440,14 @@ module.exports = {
     };
     return module.exports.thread(
       view,
-      { ...rest, thread, sideChatOf: input.threadId, mostAccess: parent.runtimeMode },
+      {
+        ...rest,
+        ...(isTask && own.worktreePath && { cwd: own.worktreePath }),
+        thread,
+        sideChatOf: input.threadId,
+        isTask,
+        mostAccess: isTask ? undefined : parent.runtimeMode,
+      },
       drawing,
     );
   },

@@ -1180,6 +1180,7 @@ describe("the threads extension", IN_ORDER, () => {
             "threads_handoffOptions",
             "threads_history",
             "threads_interrupt",
+            "threads_lineage",
             "threads_linkIssue",
             "threads_linkPullRequest",
             "threads_list",
@@ -1640,7 +1641,7 @@ describe("the threads extension", IN_ORDER, () => {
           ),
         },
       }).toEqual({
-        tools: { threads: 69, search: [] },
+        tools: { threads: 70, search: [] },
         shortTools: [
           "callTool",
           "mcp-servers_tools",

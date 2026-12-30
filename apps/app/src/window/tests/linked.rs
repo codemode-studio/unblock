@@ -169,6 +169,51 @@ fn threads_of_a_linked_machine_are_listed_and_everything_they_ask_goes_there() {
     assert!(rt.find("far").is_none() && rt.find("t").is_some());
 }
 
+#[test]
+fn a_subagent_on_another_machine_opens_its_own_files_in_the_main_view() {
+    let (mut rt, rx, _) = linked();
+    let stream = open_far(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"item":{"kind":"event","event":{"type":"turn-item.updated","payload":{
+            "id":"task","type":"subagent","subagentId":"audit","childThreadId":"far-child",
+            "title":"Audit the parser","status":"running","driver":"codex","startedAt":"2026-12-15T10:10:00Z"
+        }}}}),
+    );
+    rt.frame(0.3);
+    rt.click("subagent-task");
+    rt.frame(0.5);
+    let _ = rx.try_iter().count();
+    rt.click("subagent-open-main");
+    rt.frame(0.5);
+    let opened = there(&rx, "threads.thread");
+    assert_eq!(opened["params"]["input"]["machine"], "studio");
+    deliver(
+        &mut rt,
+        opened["id"].as_str().unwrap(),
+        json!({"item":{"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[],"thread":{
+            "id":"far-child","projectId":"p","title":"Audit the parser","providerInstanceId":"codex",
+            "lineage":{"parentThreadId":"far","relationshipToParent":"subagent"}
+        }}}}),
+    );
+    rt.frame(0.5);
+    assert!(rt.find("header-parent").is_some());
+    let _ = rx.try_iter().count();
+    rt.click("right-panel");
+    rt.frame(0.3);
+    rt.click("surface-folder");
+    rt.frame(0.5);
+    let calls: Vec<Value> = rx.try_iter().collect();
+    assert!(
+        calls
+            .iter()
+            .any(|call| call["params"]["input"]["machine"] == "studio"
+                && call["params"]["input"]["input"]["cwd"] == "/there/repo"),
+        "{calls:?}"
+    );
+}
+
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures");
 const ICON: &str = "project-icons/monodrive.png";
 

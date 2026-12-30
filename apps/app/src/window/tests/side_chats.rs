@@ -1,13 +1,13 @@
 use super::*;
 
-const START: &str = "2026-01-01T00:00:00.000Z";
+pub(super) const START: &str = "2026-01-01T00:00:00.000Z";
 
 /// Every request waiting to be answered, in order.
-fn sent(rx: &Receiver<Value>) -> Vec<Value> {
+pub(super) fn sent(rx: &Receiver<Value>) -> Vec<Value> {
     rx.try_iter().collect()
 }
 
-fn command(frames: &[Value], id: &str) -> Value {
+pub(super) fn command(frames: &[Value], id: &str) -> Value {
     frames
         .iter()
         .find(|frame| frame["params"]["id"] == id)
@@ -27,19 +27,19 @@ fn awaited(rx: &Receiver<Value>, id: &str) -> Value {
     }
 }
 
-fn message(id: &str, kind: &str, run: &str, text: &str) -> Value {
+pub(super) fn message(id: &str, kind: &str, run: &str, text: &str) -> Value {
     json!({"item":{"id":id,"messageId":id,"runId":run,"type":kind,"status":"completed",
         "text":text,"startedAt":START,"completedAt":START}})
 }
 
-fn snapshot(thread: &str, title: &str, runs: Value, items: Value) -> Value {
+pub(super) fn snapshot(thread: &str, title: &str, runs: Value, items: Value) -> Value {
     json!({"kind":"snapshot","projection":{
         "thread":{"id":thread,"title":title,"runtimeMode":"auto","branch":null,"worktreePath":null,
             "providerInstanceId":"agent","modelSelection":{"instanceId":"agent","model":"demo"}},
         "runs":runs,"visibleTurnItems":items}})
 }
 
-fn answered(thread: &str, title: &str) -> Value {
+pub(super) fn answered(thread: &str, title: &str) -> Value {
     snapshot(
         thread,
         title,
@@ -61,14 +61,14 @@ fn answered(thread: &str, title: &str) -> Value {
     )
 }
 
-fn row(side_chats: Value) -> Value {
+pub(super) fn row(side_chats: Value) -> Value {
     json!({"kind":"row.updated","row":{"threadId":"t","projectId":"p","title":"Live","runtimeMode":"auto",
         "providerInstanceId":"agent","modelSelection":{"instanceId":"agent","model":"demo"},
         "section":"active","orderKey":"a","updatedAt":START,"sideChats":side_chats}})
 }
 
 /// A thread with an answered run, nothing left to answer.
-fn parent() -> (Runtime<Window>, Receiver<Value>) {
+pub(super) fn parent() -> (Runtime<Window>, Receiver<Value>) {
     let (mut rt, rx) = live_runtime();
     let stream = connect(&mut rt, &rx);
     sidebar_change(&mut rt, row(json!([])));
@@ -107,12 +107,12 @@ fn open_from_panel(rt: &mut Runtime<Window>, rx: &Receiver<Value>, chat: &str) -
 }
 
 /// Each key a view gives names one element, though two conversations are on screen.
-fn unique_keys(rt: &Runtime<Window>) {
+pub(super) fn unique_keys(rt: &Runtime<Window>) {
     let mut seen = HashMap::new();
     for e in rt.elements().into_iter().filter(|e| !e.exiting) {
         if let Some(key) = e
             .key
-            .filter(|k| !matches!(&**k, "contents" | "edge" | "scroll") && !k.starts_with("swap-"))
+            .filter(|k| !matches!(&**k, "contents" | "edge" | "scroll" | "spin-start") && !k.starts_with("swap-"))
             && let Some(other) = seen.insert(key.clone(), e.path.clone())
         {
             panic!("{key} names {other} and {}", e.path);

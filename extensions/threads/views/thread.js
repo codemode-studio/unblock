@@ -58,15 +58,20 @@ const citations = require("./citations");
 const dock = require("./dock");
 const { island, spinner } = require("./island");
 const events = require("./events");
+const subagents = require("./subagents");
+const { duration, seconds } = require("./time");
 
 const column = 744;
 const botColumn = 640;
 const itemGap = 20;
+const agentsGap = 2;
 const timerGap = 4;
 const bubbleGap = 12;
 const footerGap = 4;
 const aroundComposer = 240;
 const doneShows = 2400;
+const PEEK_AFTER_MS = 350;
+const PROMPT_FOLDS = 160;
 let transcripts = {};
 
 const opened = new Set();
@@ -402,6 +407,8 @@ function stateOf(threadId) {
       replyFocus: 0,
       focusNext: false,
       passage: null,
+      peek: null,
+      peekTimer: null,
       version: 0,
       received: 0,
       listVersion: 0,
@@ -423,17 +430,6 @@ function waitsOn(item) {
 
 function isLive(item) {
   return item.streaming || item.status === "running" || waitsOn(item);
-}
-
-function seconds(from, to) {
-  return Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 1000));
-}
-
-function duration(total) {
-  if (total < 60) return total + "s";
-  const minutes = Math.floor(total / 60);
-  if (minutes < 60) return minutes + "m " + (total % 60) + "s";
-  return Math.floor(minutes / 60) + "h " + (minutes % 60) + "m";
 }
 
 function splitParagraphs(content, cut = 0) {
@@ -1450,6 +1446,42 @@ function instructionsFold(message, id, onToggle) {
   ]);
 }
 
+/** A long message another agent wrote, such as the task a subagent was given. */
+const isAgentPrompt = ({ createdBy, text }) =>
+  createdBy === "agent" && !!text && (text.length > PROMPT_FOLDS || text.trim().includes("\n"));
+
+function promptToggle(key, text, open, onToggle) {
+  return row(
+    {
+      key,
+      role: "button",
+      focusable: true,
+      label: open ? "Hide prompt" : "Show prompt",
+      minW: 0,
+      gap: 8,
+      align: "center",
+      onPress: () => {
+        if (open) openedTools.delete(key);
+        else openedTools.add(key);
+        onToggle();
+      },
+    },
+    [
+      icon("agent", "icon-weak", 14),
+      open
+        ? label("Prompt", "control", { color: "text-weak", grow: 1 })
+        : label(firstLine(text.trim()), "control", {
+            color: "text-strong",
+            minW: 0,
+            truncate: true,
+          }),
+      row({ w: 12, h: 12, center: true, shrink: false, rotate: open ? 90 : 0 }, [
+        icon("right", "text-weaker", 11),
+      ]),
+    ],
+  );
+}
+
 function thoughtRow(item, links, onToggle) {
   const thinking = item.streaming || item.status === "running";
   const text = item.text.trim();
@@ -1856,45 +1888,30 @@ function renderMarkdown(
   ]);
 }
 
-function agentRow(item, threadId) {
-  const child = item.childThreadId;
-  const title = item.title || item.prompt || item.driver || "Subagent";
-  const status = item.status ?? "pending";
-  const text = status[0].toUpperCase() + status.slice(1);
-  const color =
-    status === "failed"
-      ? "status-danger"
-      : status === "waiting"
-        ? "status-warning"
-        : status === "running"
-          ? "text-interactive"
-          : "text-weaker";
-  return row(
-    {
-      key: "subagent-" + item.id,
-      w: "full",
-      minH: 28,
-      gap: 8,
-      align: "center",
-      role: child ? "button" : undefined,
-      focusable: !!child,
-      label: child ? "Open subagent thread · " + title : title,
-      hover: child ? "surface-hover" : undefined,
-      radius: radius.md,
-      onPress: child ? () => patch(threadId, { openThread: child }) : undefined,
+function openSubagent({ threadId, bot }, { childThreadId: chat, ...subagent }) {
+  if (bot) return patch(threadId, { openThread: chat });
+  patch(threadId, {
+    openPanel: { kind: "subagents", title: subagents.titleOf(subagent), side: { chat } },
+  });
+}
+
+function peekAt(threadId, item, inside) {
+  const state = stateOf(threadId);
+  clearTimeout(state.peekTimer);
+  if (inside) state.peekTimer = setTimeout(() => (state.peek = item.id), PEEK_AFTER_MS);
+  else state.peek = null;
+}
+
+function agentRow(item, links) {
+  return subagents.rowOf(item, {
+    providers: links.providers,
+    records: links.detail?.subagents,
+    open(subagent) {
+      peekAt(links.threadId, item, false);
+      openSubagent(links, subagent);
     },
-    [
-      icon("agent", color, 14),
-      col({ grow: 1, minW: 0, gap: 2 }, [
-        label(firstLine(title), "control", { truncate: true }),
-        item.progress && isLive(item)
-          ? label(firstLine(item.progress), "meta", { truncate: true })
-          : null,
-      ]),
-      label(text, "meta", { color, shrink: false }),
-      child ? icon("right", "text-weaker", 12) : null,
-    ],
-  );
+    onHover: ({ inside }) => peekAt(links.threadId, item, inside),
+  });
 }
 
 function workBlocks(items) {
@@ -1943,12 +1960,14 @@ function workBlocks(items) {
 function eventRow(item, links) {
   return events.draw(item, {
     providers: links.providers,
+    records: links.detail?.subagents,
     openThread: (id) => patch(links.threadId, { openThread: id }),
+    openSubagent: (subagent) => openSubagent(links, subagent),
   });
 }
 
 function drawBlock(block, links, onToggle) {
-  if (block.agent) return agentRow(block.agent, links.threadId);
+  if (block.agent) return agentRow(block.agent, links);
   if (block.event) return eventRow(block.event, links);
   if (block.notice) return noticeRow(block.tools, links, onToggle);
   if (block.tools) return toolGroup(block.tools, links, onToggle);
@@ -2171,8 +2190,10 @@ function timeline(detail, messages, request, bot, changes, settled) {
   if (detail.submitted && !isCompactCommand(detail.submitted))
     rows.push({ key: "user-pending", user: detail.submitted });
   if (working) rows.push({ key: "working-" + working.id, working });
-  for (const [index, entry] of rows.entries())
+  for (const [index, entry] of rows.entries()) {
     if (entry.working || entry.worked) entry.answered = !!rows[index + 1]?.message;
+    if (entry.agent) entry.grouped = !!rows[index + 1]?.agent;
+  }
   return { rows, streams, settled: kept };
 }
 
@@ -2582,7 +2603,8 @@ function drawRow(entry, first, last, threadId, links) {
   const place = (child, props) => centered(child, props, width);
   const footed = entry.user || (entry.message && !entry.interim && !changesHeight(entry));
   const chatGap = footed ? footerGap : bubbleGap;
-  const gap = links.bot ? chatGap : entry.answered && !opened.has(entry.key) ? timerGap : itemGap;
+  const itemsGap = entry.grouped ? agentsGap : itemGap;
+  const gap = links.bot ? chatGap : entry.answered && !opened.has(entry.key) ? timerGap : itemsGap;
   const frame = { w: "full", pt: first ? 32 - itemGap : 0, pb: last ? 16 : gap };
   const bumpRow = () => bumpRowKey(threadId, entry.key);
   if (entry.agent) return fold(frame, [place(drawBlock(entry, links, bumpRow))]);
@@ -2780,6 +2802,9 @@ function drawRow(entry, first, last, threadId, links) {
     const hasBubble = !!(fromBot || mentions?.length || (message && message.trim()));
     const launch = launchOf(threadId, entry.user);
     const userHit = links.hit?.item.id && links.hit.item.id === entry.user.id ? links.hit : null;
+    const folds = !isBotChat && isAgentPrompt(entry.user);
+    const promptKey = "prompt-" + msgKey;
+    const unfolded = !folds || !!userHit || openedTools.has(promptKey);
     const bubble = hasBubble
       ? col(
           {
@@ -2800,7 +2825,10 @@ function drawRow(entry, first, last, threadId, links) {
               ? label("From " + fromBot, "meta", { color: "text-weaker", weight: 500 })
               : null,
             renderInlineMentions(mentions, threadId),
-            ...userParts(entry.user.id ?? entry.key, message ?? "", links, userHit, bumpRow),
+            folds ? promptToggle(promptKey, message, unfolded, bumpRow) : null,
+            ...(unfolded
+              ? userParts(entry.user.id ?? entry.key, message ?? "", links, userHit, bumpRow)
+              : []),
           ],
         )
       : null;
@@ -3298,6 +3326,7 @@ function rowDrawn(entry, index, count, detail) {
       copiedTimers.has("copy-user-" + msgKey),
       copiedTimers.has("copy-link-user-" + msgKey),
       openedTools.has("instructions-" + msgKey),
+      openedTools.has("prompt-" + msgKey),
       first,
       last,
     ];
@@ -4649,6 +4678,7 @@ function aboveComposer(threadId, actions, failure, { list = null, request = null
 function composer(thread, request, providers, actions, draftControls, failure, isCentered = false) {
   const threadId = thread.threadId;
   if (thread.move?.state === "departed") return movedNotice(thread);
+  if (actions?.readOnly && !request) return box({ h: 8, shrink: false });
   if (request)
     return requestComposer(threadId, request, actions, actions?.answer(request), failure);
   const bot = actions?.bot;
@@ -5035,6 +5065,7 @@ module.exports = {
     checkpointsData,
     files,
     shownFiles,
+    knownSubagents,
   ) {
     const state = stateOf(threadId);
     if (submitted?.sentAt) state.launched = submitted;
@@ -5062,6 +5093,7 @@ module.exports = {
         checkpoints: checkpointsData ?? null,
         files,
         shownFiles,
+        subagents: knownSubagents,
       },
     };
     state.version++;
@@ -5105,7 +5137,9 @@ module.exports = {
         entry.user
           ? allVersions[i] + rewindVersion
           : entry.event
-            ? allVersions[i] + ":" + events.names(entry.event, agents)
+            ? allVersions[i] +
+              ":" +
+              events.names(entry.event, agents, transcripts[threadId]?.subagents)
             : allVersions[i],
       );
     }
@@ -5264,17 +5298,24 @@ module.exports = {
             : drawComposer(),
         );
     const dropTarget =
-      !actions?.bot && !activeRequest && thread.move?.state !== "departed" && !!actions?.pick;
+      !actions?.bot &&
+      !actions?.readOnly &&
+      !activeRequest &&
+      thread.move?.state !== "departed" &&
+      !!actions?.pick;
     const dropOver = dropTarget && dropOverTarget === threadId;
+    const records = transcripts[threadId]?.subagents;
+    const peeked = state.peek && allRows.find(({ agent }) => agent?.id === state.peek)?.agent;
     const root = col({ key: "thread-" + threadId, w: "full", grow: 1, minH: 0 }, [
       body,
       dropOver ? fileDropOverlay() : null,
-      thread.move?.state === "departed"
+      thread.move?.state === "departed" || actions?.readOnly
         ? null
         : passageToolbar(thread, state, {
             sideChat: actions?.sideChat,
             canSend: !activeRequest,
           }),
+      peeked ? subagents.card(peeked, { providers: agents, records }) : null,
       find
         ? anchored({ anchor: "options-anchor", side: "bottom", align: "start", gap: 6 }, [
             findBar("thread", find, null, find.dismiss),

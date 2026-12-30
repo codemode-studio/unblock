@@ -667,6 +667,10 @@ fn thread_sources(entry: Source) -> ViewSources {
         .with("dock.js", extension_view!("threads/views/dock.js"))
         .with("island.js", extension_view!("threads/views/island.js"))
         .with("events.js", extension_view!("threads/views/events.js"))
+        .with(
+            "subagents.js",
+            extension_view!("threads/views/subagents.js"),
+        )
         .with("pickers.js", extension_view!("threads/views/pickers.js"))
         .with(
             "checkpoints.js",
@@ -2900,6 +2904,7 @@ mod tests {
     mod shell;
     mod terminal;
     mod side_chats;
+    mod subagents;
     mod workflows;
 
     fn press(list: &mut Runtime<Window>, key: rune::Key) {
@@ -3158,10 +3163,6 @@ mod tests {
         receive(rt, chunk(id, item));
     }
 
-    fn offline(rt: &mut Runtime<Window>) {
-        rt.update(|s, _| s.offline().unwrap());
-        rt.frame(0.2);
-    }
     /// The stream of bots that the shell of `live_header` follows.
     const BOTS_STREAM: &str = "pages:1";
 
@@ -3169,6 +3170,10 @@ mod tests {
         deliver(rt, stream, json!({"_tag":"Snapshot","documents":bots}));
     }
 
+    fn offline(rt: &mut Runtime<Window>) {
+        rt.update(|s, _| s.offline().unwrap());
+        rt.frame(0.2);
+    }
 
     /// Waits for `src` to finish decoding on Rune's decode threads, then draws the frame its wake
     /// asks for, so the view shows the image instead of its placeholder.

@@ -38,6 +38,7 @@ const {
   usageWindowsFor,
 } = require("./usage-limits");
 const { git, patch, usage } = require("./thread");
+const subagents = require("./subagents");
 
 let open = null;
 let sub = null;
@@ -311,6 +312,21 @@ function changeCount(sign, count, color) {
   return label(sign + (count ?? 0), "reference", { color: count ? color : "text-weaker" });
 }
 
+function subagentsSection({ records, providers, open: show, openList }) {
+  if (!records.size) return [];
+  return [
+    menuDivider(),
+    row({ h: 26, px: menuLayout.rowPad, align: "center", shrink: false }, [
+      label("Subagents", "section"),
+    ]),
+    ...subagents.menuItems(records, {
+      providers,
+      open: (subagent) => act(() => show(subagent))(),
+      openList: act(openList),
+    }),
+  ];
+}
+
 function detailsMenu({
   machine,
   thread,
@@ -318,6 +334,7 @@ function detailsMenu({
   hasScripts,
   addScript,
   sideChats,
+  tasks,
   provider,
   context,
   folderApps,
@@ -433,6 +450,7 @@ function detailsMenu({
       : addScript
         ? addScriptItem(addScript)
         : null,
+    ...(tasks ? subagentsSection(tasks) : []),
     ...(sideChats?.length
       ? [
           menuDivider(),
@@ -824,6 +842,36 @@ function heading(id, project, compact, children) {
   );
 }
 
+/** The thread a subagent works for, which leads back to it. */
+function parentCrumb(threadId, parent) {
+  if (!parent?.title) return [];
+  return [
+    tooltip({ text: "Open parent thread", side: "bottom" }, [
+      row(
+        {
+          key: "header-parent",
+          role: "button",
+          label: "Open parent thread · " + parent.title,
+          focusable: true,
+          h: 26,
+          px: 6,
+          mx: -6,
+          minW: 40,
+          maxW: 220,
+          align: "center",
+          radius: radius.md,
+          hover: "surface-hover",
+          press: "surface-press",
+          hoverTransition: 0.1,
+          onPress: () => patch(threadId, { openThread: parent.threadId }),
+        },
+        [label(parent.title, "body", { color: "text-weak", minW: 0, truncate: true })],
+      ),
+    ]),
+    label("/", "body", { key: "header-parent-slash", color: "icon-weaker", shrink: false }),
+  ];
+}
+
 function contextUse(context) {
   const { usedTokens, maxTokens } = context ?? {};
   if (
@@ -885,6 +933,7 @@ module.exports = function header(
     invoke,
     busy,
     details,
+    subagents: tasks,
     notice,
     loadDetails,
     addScript,
@@ -927,6 +976,7 @@ module.exports = function header(
   });
   const ctrl = headerCtrl(thread.threadId);
   return heading(thread.threadId, project, compact, [
+    ...parentCrumb(thread.threadId, thread.parent),
     threadTitle(thread, invoke),
     row({ key: "options-anchor", ml: -15, pl: 15, shrink: false }, [
       find
@@ -997,6 +1047,7 @@ module.exports = function header(
               hasScripts: Boolean(scripts?.length),
               addScript,
               sideChats: thread.sideChats ?? details?.sideChats,
+              tasks,
               provider: providers?.find((each) => each.id === thread.modelSelection?.instanceId),
               context: contextUsage,
               folderApps,

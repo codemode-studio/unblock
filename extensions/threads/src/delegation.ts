@@ -2,6 +2,7 @@ import { type Caller, fenced, rank } from "@unblock/contracts/caller";
 import {
   NodeId,
   type ModelSelection,
+  NonNegativeInt,
   type OrchestrationV2AppThread,
   OrchestratorMcpDelegateTaskInput,
   OrchestratorMcpRuntimeMode,
@@ -13,6 +14,7 @@ import {
   TrimmedNonEmptyString,
 } from "@unblock/orchestration-contracts";
 import * as DelegatedTasks from "@unblock/orchestration/host/delegated-tasks";
+import * as TaskList from "@unblock/orchestration/host/task-list";
 import * as ThreadWorkspaces from "@unblock/orchestration/host/thread-workspaces";
 import {
   providerOptionDescriptors,
@@ -107,6 +109,21 @@ const TaskCancel = Command.make("threads.taskCancel", {
     reason: OrchestratorMcpTaskCancelInput.fields.reason,
   }),
   output: DelegatedTasks.CancelResult,
+});
+
+const Lineage = Command.make("threads.lineage", {
+  title: "Read a thread's parents and subagents",
+  description:
+    "The threads a subagent's thread descends from, outermost first, and the subagents this thread started, last changed first: the tasks it delegated and its agent's own. Long prompts, progress and results are cut short; threads.read reads a childThreadId in full.",
+  access: "read",
+  expose: ["cli", "agent"],
+  acceptsLinks: true,
+  input: Schema.Struct({ threadId: ThreadId }),
+  output: Schema.Struct({
+    parents: Schema.Array(Schema.Struct({ threadId: ThreadId, title: Schema.String })),
+    subagents: Schema.Array(TaskList.ListedSubagent),
+    total: NonNegativeInt,
+  }),
 });
 
 const decodeOptions = Schema.decodeUnknownEffect(Schema.Array(ProviderOptionSelection));
@@ -316,6 +333,23 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
       return yield* tasks
         .read(parentThreadId, taskId, { acknowledge: true })
         .pipe(Effect.mapError(explain));
+    }),
+  );
+
+  yield* Command.handle(Lineage, ({ threadId }) =>
+    Effect.gen(function* () {
+      const parents: Array<{ readonly threadId: ThreadId; readonly title: string }> = [];
+      let { lineage } = yield* threadRecord(threadId);
+      while (lineage.relationshipToParent === "subagent" && lineage.parentThreadId !== null) {
+        const parent = yield* threadRecord(lineage.parentThreadId).pipe(
+          Effect.orElseSucceed(() => null),
+        );
+        if (parent === null || parents.some((each) => each.threadId === parent.id)) break;
+        parents.unshift({ threadId: parent.id, title: parent.title });
+        lineage = parent.lineage;
+      }
+      const listed = yield* TaskList.subagentsOf(threadId).pipe(Effect.mapError(drive.failure));
+      return { parents, ...listed };
     }),
   );
 
