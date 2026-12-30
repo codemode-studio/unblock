@@ -144,7 +144,7 @@ function rowAt({ lines, long }, index) {
 
 /** The first row of `line`. */
 const rowOf = ({ long }, line) =>
-  long.reduce((row, each) => (each.line < line ? row + each.starts.length - 1 : row), line);
+  long.reduce((first, each) => (each.line < line ? first + each.starts.length - 1 : first), line);
 
 function codeRows(doc, file, key, line) {
   const { lines } = doc;

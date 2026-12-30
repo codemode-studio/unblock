@@ -169,7 +169,7 @@ function list(input, state, listed) {
         if (index === rows) return tryAgain(listed.moreError, listed.retry, "gallery-more");
         const asked = input.linked?.asked;
         const asksMore = (index + 1) * columns > entries.length - ahead && listed.more();
-        const drawn = files
+        const line = files
           ? box({ w: "full", px: 4, shrink: false }, [fileRow(entries[index], now, choose)])
           : row(
               { w: "full", px: inset, pb: index === rows - 1 ? inset : gap, gap, shrink: false },
@@ -177,7 +177,7 @@ function list(input, state, listed) {
                 .slice(index * columns, (index + 1) * columns)
                 .map((entry) => tile(input, entry, width, height, choose)),
             );
-        return asksMore || input.linked?.asked !== asked ? ui.rowWithCalls({}, [drawn]) : drawn;
+        return asksMore || input.linked?.asked !== asked ? ui.rowWithCalls({}, [line]) : line;
       },
     },
   );

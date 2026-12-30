@@ -17,12 +17,12 @@ module.exports = function checkout({ threadId, cwd, tab }, call) {
   }
 
   /** Asks `id` for `result`, which `landed` puts the answer in. */
-  function ask(result, id, input, landed) {
+  function ask(result, id, fields, landed) {
     dropRequest(result);
     result.error = null;
     result.loading = !result.loaded;
-    result.retry = () => ask(result, id, input, landed);
-    result.requestId = call("command.invoke", id, { cwd, ...input });
+    result.retry = () => ask(result, id, fields, landed);
+    result.requestId = call("command.invoke", id, { cwd, ...fields });
     requests.set(result.requestId, { result, landed });
     workspace.revision++;
   }
@@ -94,8 +94,8 @@ module.exports = function checkout({ threadId, cwd, tab }, call) {
     render(input, open) {
       const context = { ...input, workspace, open };
       if (tab.kind === "files") return files(context);
-      file ??= readFile((result, input, landed) =>
-        ask(result, "projects.readFile", { relativePath: tab.path, ...input }, landed),
+      file ??= readFile((result, part, landed) =>
+        ask(result, "projects.readFile", { relativePath: tab.path, ...part }, landed),
       );
       if (file.error && !file.loaded)
         return col({ w: "full", pad: 16, gap: 10 }, [

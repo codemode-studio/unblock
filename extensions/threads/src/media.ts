@@ -375,10 +375,10 @@ export const register = Effect.fnUntraced(function* (
           }
         }
       }
-      const { only, attachments } = input;
+      const { only, attachments: asked } = input;
       const query = folded(input.query?.trim() ?? "");
       const isAsked = (id: ChatAttachmentId | undefined) =>
-        attachments === undefined || (id !== undefined && attachments.includes(id));
+        asked === undefined || (id !== undefined && asked.includes(id));
       const wanted = [...found.values()].filter(
         ({ kind, name, attachmentId, position }) =>
           (only === undefined || (kind === "file") === (only === "files")) &&

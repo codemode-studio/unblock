@@ -106,7 +106,7 @@ export const entryPathOf = (root: string, folder: string) =>
 const names = new Intl.Collator();
 
 /** The order a folder is listed in: folders first, then by name. */
-const byName = (a: Listed, b: Listed) =>
+const listedBefore = (a: Listed, b: Listed) =>
   Number(b.kind === "directory") - Number(a.kind === "directory") ||
   names.compare(a.name, b.name) ||
   (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
@@ -413,9 +413,9 @@ export const list = (root: string, folder: string, hidden?: string, cursor?: str
         (child) =>
           child.name !== ".git" &&
           !isUnder(pathOf(child.name), hidden) &&
-          (after === undefined || byName(after, child) < 0),
+          (after === undefined || listedBefore(after, child) < 0),
       )
-      .toSorted(byName);
+      .toSorted(listedBefore);
     const shown = children.slice(0, LIST_MAX_ENTRIES);
     const last = shown.at(-1);
     const paths = shown.map(({ name }) => pathOf(name));

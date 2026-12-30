@@ -1311,8 +1311,8 @@ function locateAttachments() {
   media ??= newMedia();
   const missing = [...attached].filter((id) => !media.files.has(id));
   for (let next = 0; next < missing.length; next += LOCATED_MOST) {
-    const attachments = missing.slice(next, next + LOCATED_MOST);
-    media.locating.add(askMedia({ attachments, limit: LOCATED_MOST }));
+    const ids = missing.slice(next, next + LOCATED_MOST);
+    media.locating.add(askMedia({ attachments: ids, limit: LOCATED_MOST }));
   }
   media.asked = attached;
 }

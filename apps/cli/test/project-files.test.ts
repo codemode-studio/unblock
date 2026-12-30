@@ -28,6 +28,9 @@ interface Read {
   readonly contents?: string;
 }
 
+const pathsOn = (pages: ReadonlyArray<Entries>) =>
+  pages.flatMap(({ entries }) => entries.map(({ path }) => path));
+
 describe("a project's files", () => {
   it(
     "lists and searches a repository whose fsmonitor never answers, and ends what git started",
@@ -194,16 +197,14 @@ describe("a project's files", () => {
         };
       }),
     );
-    const paths = (pages: ReadonlyArray<Entries>) =>
-      pages.flatMap(({ entries }) => entries.map(({ path }) => path));
     expect(listed.map(({ entries }) => entries.length)).toEqual([2_000, 51]);
     expect(listed.map(({ truncated }) => truncated)).toEqual([true, false]);
-    expect(paths(listed)[0]).toBe("shots/zoom");
-    expect(paths(listed).toSorted()).toEqual([...files, "shots/zoom"].toSorted());
+    expect(pathsOn(listed)[0]).toBe("shots/zoom");
+    expect(pathsOn(listed).toSorted()).toEqual([...files, "shots/zoom"].toSorted());
     const matches = files.filter((path) => path.includes("shot-20"));
     expect(found.length).toBeGreaterThan(1);
     expect(
-      paths(found)
+      pathsOn(found)
         .filter((path) => path.includes("shot-20"))
         .toSorted(),
     ).toEqual(matches.toSorted());
