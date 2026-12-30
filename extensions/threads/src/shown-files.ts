@@ -47,9 +47,7 @@ const File = Command.make("threads.file", {
   expose: ["cli", "link"],
   acceptsLinks: true,
   input: Schema.Struct({
-    threadId: Schema.optional(ThreadId).annotate({
-      description: "Omit for a file no thread shows yet, by its absolute path.",
-    }),
+    threadId: Schema.optional(ThreadId),
     path: Schema.NonEmptyString.check(Schema.isMaxLength(4096)).annotate({
       description: "Absolute, or from the thread's folder. For a page the thread shows, its id.",
     }),
@@ -57,7 +55,7 @@ const File = Command.make("threads.file", {
       description: "path is the attachmentId threads.renderHtml answered with.",
     }),
     model: Schema.optional(Schema.Literal(true)).annotate({
-      description: "path is a 3D model, wanted as one file with its geometry and images inside.",
+      description: "Answer with a 3D model as one file, its parts inside.",
     }),
     machine: Schema.optional(Schema.String.check(Schema.isMaxLength(64))).annotate({
       description: "The linked machine it runs on.",
