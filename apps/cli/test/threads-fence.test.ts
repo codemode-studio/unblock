@@ -603,11 +603,13 @@ describe("work from a link", () => {
     "has this machine's agents write commit messages for a person on a full-access link, and nothing for its agents or a link below",
     SLOW,
     async () => {
+      const elsewhere = NodePath.join(home, "no-project-of-writers");
+      NodeFS.mkdirSync(elsewhere);
       const reasons = await run(
         Effect.gen(function* () {
           const below = yield* linkAs("writers-below", "auto-accept-edits");
           const full = yield* linkAs("writers-full", "full-access");
-          const commit = ["git.writeCommitMessage", { folder: folder() }] as const;
+          const commit = ["git.writeCommitMessage", { folder: elsewhere }] as const;
           return yield* Effect.all([
             why(full.call(...commit)),
             why(below.call(...commit)),
