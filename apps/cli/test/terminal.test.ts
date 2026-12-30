@@ -341,6 +341,38 @@ describe("a thread's terminal", () => {
   );
 
   it(
+    "tells a shell at its prompt from one running a script in the same shell program",
+    SLOW,
+    async () => {
+      const busy = await kernel.run(
+        Effect.gen(function* () {
+          const { threadId, folder } = yield* createThread(kernel.home, "foreground");
+          NodeFS.writeFileSync(NodePath.join(folder, "wait"), "echo script-up\nread -r line\n");
+          const opened = yield* invoke<Terminal>("terminal.open", { threadId });
+          const key = { threadId, terminalId: opened.terminalId };
+          const shell = yield* watch(key);
+          yield* invoke<Ran>("terminal.run", { ...key, command: "true" });
+          const state = Effect.gen(function* () {
+            const listed = yield* invoke<{ terminals: ReadonlyArray<{ busy?: boolean }> }>(
+              "terminal.list",
+              { threadId },
+            );
+            const read = yield* invoke<{ terminal: { busy?: boolean } }>("terminal.read", key);
+            return [listed.terminals[0]?.busy, read.terminal.busy];
+          });
+          const atPrompt = yield* state;
+          yield* invoke("terminal.write", { ...key, data: `${SYSTEM_SHELL} wait\n` });
+          yield* shell.shows("script-up");
+          const inScript = yield* state;
+          yield* invoke("terminal.close", key);
+          return { atPrompt, inScript };
+        }),
+      );
+      expect(busy).toEqual({ atPrompt: [false, false], inScript: [true, true] });
+    },
+  );
+
+  it(
     "gives a free shell to just one of two windows and keeps the other watching",
     SLOW,
     async () => {

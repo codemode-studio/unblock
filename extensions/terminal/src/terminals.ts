@@ -20,6 +20,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as Daemon from "./daemon.ts";
+import * as Foreground from "./foreground.ts";
 import * as Run from "./run.ts";
 
 export const Cols = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 }));
@@ -300,6 +301,25 @@ export const make = (options: {
       openedBy: opened.get(process.id)?.openedBy ?? "person",
     });
 
+    const withForeground = (processes: ReadonlyArray<Daemon.ProcessInfo>) =>
+      Effect.gen(function* () {
+        const shells = processes.flatMap(({ pid, lifecycle }) =>
+          pid !== null && lifecycle.status === "running" ? [pid] : [],
+        );
+        const foreground = yield* Foreground.read(shells);
+        return processes.map((each): Terminal => {
+          const terminal = toTerminal(each);
+          const found = each.pid === null ? undefined : foreground.get(each.pid);
+          if (found === undefined) return terminal;
+          const name = found.name ?? terminal.foregroundProcess;
+          return {
+            ...terminal,
+            foregroundProcess: name,
+            busy: found.group !== each.pid || name !== shellOf(each),
+          };
+        });
+      });
+
     const settle = (processes: ReadonlyArray<Daemon.ProcessInfo>) =>
       Effect.forEach(
         processes,
@@ -333,7 +353,7 @@ export const make = (options: {
         return response.process;
       });
 
-    const list = (threadId: string, caller: Caller) =>
+    const processesOf = (threadId: string, caller: Caller) =>
       Effect.gen(function* () {
         yield* reach(caller, threadId);
         const response = yield* daemon
@@ -341,10 +361,11 @@ export const make = (options: {
           .pipe(Effect.mapError(explain));
         if (response === undefined || response.type !== "processes") return [];
         yield* settle(response.processes);
-        return response.processes
-          .filter((process) => process.group_id === threadId)
-          .map(toTerminal);
+        return response.processes.filter((process) => process.group_id === threadId);
       });
+
+    const list = (threadId: string, caller: Caller) =>
+      Effect.flatMap(processesOf(threadId, caller), withForeground);
 
     const open = (
       input: { threadId: string; cols?: number | undefined; rows?: number | undefined },
@@ -635,8 +656,8 @@ export const make = (options: {
     const chosen = (threadId: string, terminalId: number | undefined, caller: Caller) =>
       terminalId !== undefined
         ? Effect.map(find(threadId, terminalId), toTerminal)
-        : Effect.map(list(threadId, caller), (terminals) =>
-            terminals.findLast((terminal) => terminal.status === "running"),
+        : Effect.map(processesOf(threadId, caller), (processes) =>
+            processes.map(toTerminal).findLast((terminal) => terminal.status === "running"),
           );
 
     const read = (
@@ -662,8 +683,11 @@ export const make = (options: {
         const lines = response.lines.slice(kept).every((line) => line === "")
           ? response.lines.slice(0, kept)
           : response.lines;
+        const [described = toTerminal(response.process)] = yield* withForeground([
+          response.process,
+        ]);
         return {
-          terminal: toTerminal(response.process),
+          terminal: described,
           text: lines.slice(-want).join("\n"),
           cursor: { x: response.cursor_x, y: response.cursor_y },
         };
@@ -684,11 +708,13 @@ export const make = (options: {
         const found =
           input.terminalId !== undefined
             ? toTerminal(yield* find(input.threadId, input.terminalId))
-            : (yield* list(input.threadId, caller)).findLast(
-                (terminal) =>
-                  terminal.status === "running" &&
-                  (!ownAgent(caller, input.threadId) || terminal.openedBy === "agent"),
-              );
+            : (yield* processesOf(input.threadId, caller))
+                .map(toTerminal)
+                .findLast(
+                  (terminal) =>
+                    terminal.status === "running" &&
+                    (!ownAgent(caller, input.threadId) || terminal.openedBy === "agent"),
+                );
         const terminal = found ?? (yield* open({ threadId: input.threadId }, caller));
         const openedHere = found === undefined;
         if (terminal.status !== "running") {

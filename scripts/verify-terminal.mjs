@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+const MAC = process.platform === "darwin";
+
 const KEYS = `import sys, termios, tty
 saved = termios.tcgetattr(0)
 tty.setraw(0)
@@ -51,7 +53,9 @@ export async function checkTerminal(tools) {
   writeFileSync(join(repo, "keys.py"), KEYS);
   const type = (text) => input({ type: "type", text, every: 0 });
   const press = (name, ...held) => {
-    const mods = Object.fromEntries(held.map((mod) => [mod === "ctrl" ? "cmd" : mod, true]));
+    const mods = Object.fromEntries(
+      held.map((mod) => [mod === "ctrl" && !MAC ? "cmd" : mod, true]),
+    );
     return input({ type: "key", name, ...mods }, { type: "key-up", name, ...mods });
   };
   const says = (pattern, terminalId) =>
@@ -90,17 +94,17 @@ export async function checkTerminal(tools) {
     y: grid.rect[1] + (row + 0.5) * (grid.rect[3] / Number(lines)),
   };
   await input(
-    { modifier: "ControlLeft", down: true, mods: "ctrl" },
+    { hold: MAC ? "cmd" : "ctrl" },
     { type: "move", ...at },
     { type: "down", ...at },
     { type: "up", ...at },
-    { modifier: "ControlLeft", down: false, mods: "" },
+    { hold: "" },
   );
   await wait({ key: "panel-tab-code-README.md" });
   await capture("terminal-followed");
   await tap("panel-tab-terminal-1");
   await wait({ key: "terminal-view" });
-  passed("Ctrl+click on a file the shell printed opens it beside the thread");
+  passed("Following a file the shell printed opens it beside the thread");
 
   await type("ech");
   await press("Tab");
@@ -141,7 +145,7 @@ export async function checkTerminal(tools) {
   await says(/^400$/m);
   await press("PageUp", "shift");
   await capture("terminal-scrolled");
-  await press("f", "ctrl", "shift");
+  await (MAC ? press("f", "cmd") : press("f", "ctrl", "shift"));
   await type("137");
   await capture("terminal-find");
   await press("Escape");
