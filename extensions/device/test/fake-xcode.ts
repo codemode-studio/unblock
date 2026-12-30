@@ -79,7 +79,7 @@ exports.SimCapture = class {
       await on(Buffer.from("${HEADER}", "hex"), 1206, 2622, 1);
       await on(chunk("whole" + watch, "rest"), 1206, 2622, 2);
       await on(chunk("next" + watch), 1206, 2622, 0);
-      if (fs.existsSync(folder + "/crash")) process.abort();
+      if (fs.existsSync(folder + "/crash")) process.kill(process.pid, "SIGKILL");
     })();
     return () => note(["left", watch]);
   }
