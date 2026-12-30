@@ -64,6 +64,7 @@ const botColumn = 640;
 const itemGap = 20;
 const timerGap = 4;
 const bubbleGap = 12;
+const footerGap = 4;
 const aroundComposer = 240;
 const doneShows = 2400;
 let transcripts = {};
@@ -2585,7 +2586,9 @@ function workingSince(threadId, { startedAt, requestedAt, userMessageId }) {
 function drawRow(entry, first, last, threadId, links) {
   const width = links.bot ? botColumn : column;
   const place = (child, props) => centered(child, props, width);
-  const gap = links.bot ? bubbleGap : entry.answered && !opened.has(entry.key) ? timerGap : itemGap;
+  const footed = entry.user || (entry.message && !entry.interim && !changesHeight(entry));
+  const chatGap = footed ? footerGap : bubbleGap;
+  const gap = links.bot ? chatGap : entry.answered && !opened.has(entry.key) ? timerGap : itemGap;
   const frame = { w: "full", pt: first ? 32 - itemGap : 0, pb: last ? 16 : gap };
   const bumpRow = () => bumpRowKey(threadId, entry.key);
   if (entry.agent) return fold(frame, [place(drawBlock(entry, links, bumpRow))]);
@@ -2828,7 +2831,7 @@ function drawRow(entry, first, last, threadId, links) {
       ? row(
           {
             key: "user-footer-" + msgKey,
-            w: isBotChat ? undefined : "full",
+            w: "full",
             h: 24,
             shrink: false,
             justify: fromBot ? "start" : "end",
@@ -2894,9 +2897,7 @@ function drawRow(entry, first, last, threadId, links) {
               : null,
           ],
         )
-      : isBotChat
-        ? null
-        : box({ h: 24, shrink: false });
+      : box({ h: 24, shrink: false });
     const carried =
       bubble && launch ? flight("prompt-" + launch, { maxW: 460, minW: 0 }, bubble) : bubble;
     return fold(frame, [
@@ -2913,16 +2914,9 @@ function drawRow(entry, first, last, threadId, links) {
           [
             imageGrid,
             fileChips,
-            bubble
-              ? row(
-                  { w: "full", justify: fromBot ? "start" : "end", align: "end", gap: 6 },
-                  isBotChat && !fromBot
-                    ? [userFooter, carried]
-                    : [carried, isBotChat && userFooter],
-                )
-              : isBotChat && userFooter,
+            bubble ? row({ w: "full", justify: fromBot ? "start" : "end" }, [carried]) : null,
             instructionsFold(entry.user, msgKey, bumpRow),
-            isBotChat ? null : userFooter,
+            userFooter,
           ],
         ),
       ),
@@ -2961,7 +2955,7 @@ function drawRow(entry, first, last, threadId, links) {
         : row(
             {
               key: "assistant-footer-" + entry.message.id,
-              w: links.bot ? undefined : "full",
+              w: "full",
               h: 24,
               shrink: false,
               justify: "start",
@@ -3048,40 +3042,31 @@ function drawRow(entry, first, last, threadId, links) {
               hoverTransition: 0.1,
             },
             [
-              row(
-                { key: "bot-bubble-" + entry.message.id + "-0", w: "full", align: "end", gap: 6 },
+              col(
+                {
+                  key: "bot-bubble-" + entry.message.id + "-0",
+                  maxW: 480,
+                  minW: 0,
+                  py: 10,
+                  px: 14,
+                  fill: "surface-1",
+                  radius: radius.panel,
+                },
                 [
-                  col(
-                    {
-                      maxW: 480,
-                      minW: 0,
-                      shrink: true,
-                      py: 10,
-                      px: 14,
-                      fill: "surface-1",
-                      radius: radius.panel,
-                    },
-                    [
-                      renderMarkdown(
-                        entry.message.id,
-                        entry.message.text,
-                        links,
-                        entry.message.streaming,
-                        452,
-                        null,
-                        bumpRow,
-                        (picked) =>
-                          selectPassage(
-                            threadId,
-                            entry.message.messageId ?? entry.message.id,
-                            picked,
-                          ),
-                      ),
-                    ],
+                  renderMarkdown(
+                    entry.message.id,
+                    entry.message.text,
+                    links,
+                    entry.message.streaming,
+                    452,
+                    null,
+                    bumpRow,
+                    (picked) =>
+                      selectPassage(threadId, entry.message.messageId ?? entry.message.id, picked),
                   ),
-                  assistantFooter,
                 ],
               ),
+              assistantFooter,
             ],
           ),
         ),

@@ -1271,6 +1271,18 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
         rt.find("bot-bubble-a1-0").is_some(),
         "Bot assistant messages must render inside a bot bubble"
     );
+    for (bubble, footer) in [
+        ("user-bubble-u1", "user-footer-u1"),
+        ("bot-bubble-a1-0", "assistant-footer-a1"),
+    ] {
+        let [_, y, _, height] = rect(&rt, bubble);
+        let top = rect(&rt, footer)[1];
+        assert!(
+            top >= y + height && top <= y + height + 8.,
+            "{footer} at {top} must sit just under {bubble}, which ends at {}",
+            y + height
+        );
+    }
     assert!(
         !shows(&rt, "secret-shell-cmd") && !shows(&rt, "tool call"),
         "Bot chat must hide ordinary coding tool calls"
