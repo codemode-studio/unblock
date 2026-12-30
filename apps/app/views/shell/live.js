@@ -388,6 +388,7 @@ function notified(frame, name) {
 
 function watchLinked() {
   if (!connected || linkedWatch || !pages.running("machines")) return;
+  pages.fetchMachine();
   linkedWatch = "shell:" + ++serial;
   outgoing.push({
     id: linkedWatch,
@@ -479,12 +480,31 @@ function linksChanged(frame) {
     const machine = machines.get(name);
     if (machine.label === machineLabel) continue;
     machine.label = machineLabel;
-    for (const kind of ["rows", "projects"])
-      machine[kind] = machine[kind].map((each) => Object.assign({}, each, { machineLabel }));
+    mark(machine, { machineLabel });
   }
+  pages.machineIcons.readLinks();
   watchBrowser();
   reindex();
   return true;
+}
+
+/** Puts what a machine is now `shown` as on its rows and projects. */
+function mark(machine, shown) {
+  for (const kind of ["rows", "projects"])
+    machine[kind] = machine[kind].map((each) => Object.assign({}, each, shown));
+}
+
+/** Gives the rows of linked machines their icons, and says whether any changed. */
+function iconsChanged() {
+  let changed = false;
+  for (const [name, machine] of machines) {
+    const machineIcon = pages.machineIcons.linked(name);
+    if (machine.icon === machineIcon) continue;
+    machine.icon = machineIcon;
+    mark(machine, { machineIcon });
+    changed = true;
+  }
+  return changed;
 }
 
 /** A row or project of the machine `name`, told apart from this machine's own. */
@@ -494,6 +514,7 @@ function fromMachine(name, { projectId, ...thread }) {
     projectId: name + "/" + projectId,
     machine: name,
     machineLabel: machines.get(name)?.label,
+    machineIcon: machines.get(name)?.icon,
   };
 }
 
@@ -503,6 +524,7 @@ function projectFrom(name, project) {
     id: name + "/" + project.id,
     machine: name,
     machineLabel: machines.get(name)?.label,
+    machineIcon: machines.get(name)?.icon,
   };
 }
 
@@ -563,6 +585,7 @@ function linkedSidebar(name, machine, frame) {
         machine.projects = item.projects.map((each) => projectFrom(name, each));
         for (const each of machine.rows) placed.delete(each.threadId);
         rereadProjectsOf(name, machine);
+        pages.machineIcons.answers(name);
         break;
       case "row.updated":
         placed.delete(item.row.threadId);
@@ -662,6 +685,7 @@ function receive(answer) {
       if (changed && layout !== grouping) setLayout(grouping, false);
       else if (reflow) reindex();
     }
+    if (iconsChanged()) reindex();
     initialWorkspace();
     if (pages.updates.takeQuit())
       return { ...(typeof result === "object" ? result : {}), quit: true };
@@ -1467,6 +1491,10 @@ module.exports = {
           machineLabels: Object.fromEntries(
             [...machines].map(([name, each]) => [name, each.label]),
           ),
+          machineIcons: {
+            here: pages.machineIcons.here(),
+            ...Object.fromEntries([...machines].map(([name, each]) => [name, each.icon])),
+          },
           machinesAway: [...machines].flatMap(([name, each]) => (each.away ? [name] : [])),
           placement: preferences["threads.placement"],
           projectReady: connected && !projectsList && !listError && !!projects,
@@ -1485,6 +1513,9 @@ module.exports = {
           noProject: thread.noProject,
           title: thread.title,
           machine: thread.machine,
+          machineIcon: thread.machine
+            ? pages.machineIcons.linked(thread.machine)
+            : pages.machineIcons.here(),
           away: machines.get(thread.machine)?.away,
           branch: thread.branch,
           worktreePath: thread.worktreePath,
@@ -1550,6 +1581,7 @@ module.exports = {
     const target = !projectsList && panel.sidebar && layout === "by-project" ? revealProject : null;
     if (target) revealProject = null;
     snapshot.activePanel = panel.active;
+    snapshot.machineIcon = pages.machineIcons.here();
     snapshot.spaces = pages.spaceManager.switcher();
     snapshot.live = {
       discardDraft,
@@ -1687,6 +1719,7 @@ module.exports = {
           noProject: known.noProject,
           title: known.title,
           machine: known.machine,
+          machineIcon: contentThread.machineIcon,
           section: known.section,
           needsYou: known.needsYou,
           unread: known.unread,

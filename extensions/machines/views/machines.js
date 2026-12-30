@@ -51,15 +51,6 @@ const LOCAL_NETWORK = "machines.local-network";
 const CODE_CHARS = 6;
 const CARD_WIDTH = 300;
 const CARD_GAP = 12;
-const SHAPES = [
-  ["server", "Server", "servers"],
-  ["cloud", "Cloud VM", "cloud"],
-  ["linux", "Linux/WSL", "linux"],
-  ["desktop", "Desktop", "machines"],
-  ["laptop", "Laptop", "laptop"],
-  ["mini-pc", "Mini PC", "mini-pc"],
-  ["workstation", "Workstation", "workstation"],
-];
 const SEARCH_AGAIN = 4_000;
 const errors = {
   pair: "Couldn’t generate a pairing code.",
@@ -350,9 +341,6 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   let blocked;
   let searching;
   const read = { links: false, devices: false };
-  /** What each linked machine says its hardware is, by its id, and the calls that ask. */
-  const detected = new Map();
-  const detecting = new Map();
   const sync = createSync({
     invoke,
     ctx,
@@ -369,18 +357,10 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     return machine && (ctx.localSetting?.("machines.name")?.value ?? machine.name);
   }
 
-  const detectedOf = (id) => (id === machine?.machine ? machine?.detected : detected.get(id));
-
-  function iconOf(id) {
-    const shape = ctx.localSetting?.("machines.icons")?.value[id] ?? detectedOf(id);
-    return SHAPES.find(([each]) => each === shape)?.[2] ?? "machines";
-  }
+  const iconOf = ctx.machineIcons.of;
 
   function detectLinked() {
-    const asked = new Set(detecting.values());
-    for (const { machine: id, level, status } of links)
-      if (status === "reachable" && level === "full-access" && !detected.has(id) && !asked.has(id))
-        detecting.set(invoke("machines.call", { machine: id, command: "machines.status" }), id);
+    for (const link of links) if (link.status === "reachable") ctx.machineIcons.detect(link);
   }
 
   /** A closed Share stops being found and ends its code and its link. */
@@ -461,8 +441,6 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     links = [];
     requests.clear();
     devices.clear();
-    detected.clear();
-    detecting.clear();
     error = null;
   }
 
@@ -556,11 +534,6 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       }
       return true;
     }
-    if (detecting.has(frame.id)) {
-      if (!frame.error) detected.set(detecting.get(frame.id), frame.result.output.detected);
-      detecting.delete(frame.id);
-      return true;
-    }
     if (frame.id === routesKey && routesKey) {
       if (!frame.chunk) routesKey = null;
       else if (machine) {
@@ -585,6 +558,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         } else error = { message: "Couldn’t read this machine.", retry: true };
       } else {
         machine = frame.result;
+        ctx.machineIcons.setHere(machine);
         if (panel?.enabling) {
           panel.enabling = false;
           if (!routeOptions().find((entry) => entry.id === panel.route)?.address)
@@ -2327,7 +2301,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     if (!setting) return tile(item.icon, 36);
     const key = item.key + "-icon";
     const isOpen = options === key;
-    const found = detectedOf(item.id);
+    const found = ctx.machineIcons.detectedOf(item.id);
     const choose = (shape) => {
       options = null;
       if (pending) return;
@@ -2380,7 +2354,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
             [
               menu(
                 { key: "machine-icons", width: 190, label: "Icon" },
-                SHAPES.map(([shape, title, symbol]) =>
+                ctx.machineIcons.SHAPES.map(([shape, title, symbol]) =>
                   menuItem({
                     key: "machine-icon-" + shape,
                     title,

@@ -1301,7 +1301,12 @@ function overlay(snapshot, id) {
         slot({
           name: "sidebar.thread-preview",
           id: "preview-" + id,
-          input: { thread, project, driver },
+          input: {
+            thread,
+            project,
+            driver,
+            machineIcon: thread.machineIcon ?? snapshot.machineIcon,
+          },
         }),
       ],
     ),
@@ -1815,7 +1820,7 @@ function render(
       ? row({ shrink: false, align: "center", gap: 6 }, [
           urgent,
           count,
-          icon("machines", "icon-weak", 13, "grid", "text-strong"),
+          icon(project.machineIcon ?? "machines", "icon-weak", 13, "grid", "text-strong"),
         ])
       : hoverActions(
           [urgent, count],

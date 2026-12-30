@@ -698,7 +698,7 @@ module.exports = function createView({
                     shrink: false,
                   },
                   [
-                    icon("machines", "icon-base", 13),
+                    icon(ctx.machineIcons.of(entry.machine), "icon-base", 13),
                     label(entry.name, "control", {
                       color: "text-strong",
                       grow: 1,
@@ -810,6 +810,7 @@ module.exports = function createView({
     settingRow: (setting, options) =>
       renderSettingRow({ setting, meta: { ...settingMeta(setting), hint: undefined, ...options } }),
     invoke: (command, input) => trackInvoke(invoke(command, input), settings.target),
+    machineIcon: ctx.machineIcons.of,
     invokeOnMachine: (target, command, input) =>
       trackInvoke(invokeOnMachine(target, command, input), target),
     unwrapForMachine: (frame, target) => unwrap(frame, target ?? null),
@@ -1702,7 +1703,7 @@ module.exports = function createView({
     const machineRow = (target, index) =>
       menuItem({
         key: "settings-machine-" + (!target ? "all" : !target.remote ? "local" : index),
-        symbol: "machines",
+        symbol: target ? ctx.machineIcons.of(target.machine) : "machines",
         title: target?.name ?? "All machines",
         detail: target?.disabled
           ? "Requires full access"
@@ -1961,7 +1962,9 @@ module.exports = function createView({
                     : null,
                   settingsSelectTrigger({
                     key: "settings-machine",
-                    symbol: "machines",
+                    symbol: currentMachine
+                      ? ctx.machineIcons.of(currentMachine.machine)
+                      : "machines",
                     title: "Machine",
                     valueText: selectedMachineLabel,
                     valueNode: headerName(selectedMachineLabel),

@@ -175,6 +175,7 @@ function failedOf(list) {
 
 module.exports = {
   receive,
+  pending: pendingFiles,
   snapshot() {
     const result = [];
     for (const threadId of new Set([...files.keys(), ...missingFiles.keys()])) {

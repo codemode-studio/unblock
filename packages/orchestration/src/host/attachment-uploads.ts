@@ -34,6 +34,7 @@ export { CHUNK_BYTES };
 /** Uploads one sender may have begun and not yet sent, as many as a message may carry. */
 export const PENDING_PER_OWNER = PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
 export const PENDING_BYTES_PER_OWNER = 512 * 1024 * 1024;
+const CHUNKS_IN_FLIGHT = 4;
 
 export class UploadRefused extends Schema.TaggedError<UploadRefused>()("UploadRefused", {
   message: Schema.String,
@@ -44,6 +45,26 @@ export const UploadState = Schema.Struct({
   missing: Schema.Array(Schema.Int),
 });
 export type UploadState = typeof UploadState.Type;
+
+interface UploadStart {
+  readonly name: string;
+  readonly mimeType: string;
+  readonly size: number;
+  readonly sha256: string;
+}
+
+/** Where another machine takes an upload, in the steps this one does. */
+export interface UploadTarget<E> {
+  readonly begin: (input: UploadStart) => Effect.Effect<UploadState, E>;
+  readonly chunk: (input: {
+    readonly attachmentId: string;
+    readonly index: number;
+    readonly data: string;
+  }) => Effect.Effect<unknown, E>;
+  readonly finish: (input: {
+    readonly attachmentId: string;
+  }) => Effect.Effect<{ readonly attachment: ChatAttachment }, E>;
+}
 
 interface Upload {
   readonly owner: string;
@@ -90,14 +111,12 @@ export class AttachmentUploads extends Context.Service<
   AttachmentUploads,
   {
     /** Begins, or resumes, an upload and says which chunks are missing. */
-    readonly begin: (input: {
-      readonly owner: string;
-      readonly name: string;
-      readonly mimeType: string;
-      readonly size: number;
-      readonly sha256: string;
-      readonly attachmentId?: string | undefined;
-    }) => Effect.Effect<UploadState, UploadRefused>;
+    readonly begin: (
+      input: UploadStart & {
+        readonly owner: string;
+        readonly attachmentId?: string | undefined;
+      },
+    ) => Effect.Effect<UploadState, UploadRefused>;
     readonly chunk: (input: {
       readonly owner: string;
       readonly attachmentId: string;
@@ -117,6 +136,14 @@ export class AttachmentUploads extends Context.Service<
       owner: string,
       attachmentIds: ReadonlyArray<string>,
     ) => Effect.Effect<ReadonlyArray<ChatAttachment>, UploadRefused>;
+    /** Uploads the owner's finished uploads to another machine too, and says what each is there. */
+    readonly copy: <E>(
+      owner: string,
+      attachmentIds: ReadonlyArray<string>,
+      target: UploadTarget<E>,
+    ) => Effect.Effect<ReadonlyArray<ChatAttachment>, UploadRefused | E>;
+    /** Removes the owner's uploads that won't be sent from here. */
+    readonly drop: (owner: string, attachmentIds: ReadonlyArray<string>) => Effect.Effect<void>;
     /**
      * Sends to the thread with finished uploads, each claimed as the thread's own attachment; a
      * copy the orchestrator did not take is removed again.
@@ -322,6 +349,55 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const copyOne = <E>(upload: Upload, target: UploadTarget<E>) =>
+    Effect.gen(function* () {
+      const { name, mimeType, sizeBytes: size } = upload.attachment;
+      const { attachmentId, missing } = yield* target.begin({
+        name,
+        mimeType,
+        size,
+        sha256: upload.sha256,
+      });
+      yield* Effect.acquireUseRelease(
+        Effect.tryPromise({
+          try: () => NodeFS.promises.open(upload.path, "r"),
+          catch: () => refused(`${name} is no longer here. Attach it again.`),
+        }),
+        (file) =>
+          Effect.forEach(
+            missing,
+            (index) =>
+              Effect.gen(function* () {
+                const bytes = Buffer.alloc(chunkLength(size, index));
+                yield* Effect.tryPromise({
+                  try: () => file.read(bytes, 0, bytes.length, index * CHUNK_BYTES),
+                  catch: () => refused(`${name} could not be read. Attach it again.`),
+                });
+                yield* target.chunk({ attachmentId, index, data: bytes.toString("base64") });
+              }),
+            { concurrency: CHUNKS_IN_FLIGHT, discard: true },
+          ),
+        (file) => Effect.promise(() => file.close()),
+      );
+      return (yield* target.finish({ attachmentId })).attachment;
+    });
+
+  const copy: AttachmentUploads["Service"]["copy"] = (owner, attachmentIds, target) =>
+    Effect.gen(function* () {
+      yield* finished(owner, attachmentIds);
+      return yield* Effect.forEach(attachmentIds, (attachmentId) =>
+        Effect.flatMap(owned(owner, attachmentId), (upload) => copyOne(upload, target)),
+      );
+    });
+
+  const drop: AttachmentUploads["Service"]["drop"] = (owner, attachmentIds) =>
+    dropSent(
+      attachmentIds.flatMap((attachmentId) => {
+        const upload = uploads.get(attachmentId);
+        return upload?.owner === owner ? [upload.attachment] : [];
+      }),
+    );
+
   const send: AttachmentUploads["Service"]["send"] = (attachments, input) =>
     Effect.gen(function* () {
       const claimed = yield* AttachmentClaims.claimPendingAttachments({
@@ -354,7 +430,7 @@ export const make = Effect.gen(function* () {
       );
     });
 
-  return AttachmentUploads.of({ begin, chunk, finish, finished, send });
+  return AttachmentUploads.of({ begin, chunk, finish, finished, copy, drop, send });
 });
 
 export const layer = Layer.effect(AttachmentUploads, make);

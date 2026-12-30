@@ -1,7 +1,7 @@
 const onlyPage = require("@unblock/onlyPage");
 const rpc = require("./rpc");
 const { ago } = require("./time");
-const { machineMenu, machineTitle, settingsModelPicker } = require("./pickers");
+const { machineMenu, machineSymbol, machineTitle, settingsModelPicker } = require("./pickers");
 const {
   choiceMenu,
   choiceRow,
@@ -941,6 +941,10 @@ module.exports = function createPage({
   const elsewhere = (values) => !["auto", "here"].includes(placeName(values));
   const machineLabels = () =>
     Object.fromEntries(links.map(({ name, label: called }) => [name, called || name]));
+  const machineIcons = () => ({
+    here: ctx.machineIcons.here(),
+    ...Object.fromEntries(links.map((each) => [each.name, ctx.machineIcons.of(each.machine)])),
+  });
   const placeTitle = (values) => {
     const name = placeName(values);
     return name ? machineTitle(name, machineLabels()) : "Another machine";
@@ -973,7 +977,7 @@ module.exports = function createPage({
       selectTrigger({
         key,
         title: "Runs on",
-        symbol: "machines",
+        symbol: machineSymbol(placeName(values), machineIcons()),
         valueText: placeTitle(values),
         open: openMenu === "machine",
         disabled: busy || !here,
@@ -994,6 +998,7 @@ module.exports = function createPage({
                 key,
                 names: links.map((each) => each.name),
                 labels: machineLabels(),
+                icons: machineIcons(),
                 found: places,
                 value: placeName(values),
                 autoStays: !full,
@@ -1106,7 +1111,7 @@ module.exports = function createPage({
         ? place
         : showMachine && machine?.name
           ? row({ align: "center", gap: 6, px: 4, minW: 0 }, [
-              icon("machines", "icon-weak", 14),
+              icon(ctx.machineIcons.here(), "icon-weak", 14),
               label(machine.name, "control", { truncate: true }),
             ])
           : null,

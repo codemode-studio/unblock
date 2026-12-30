@@ -91,6 +91,10 @@ const ctx = {
   spaceKey: null,
   localSetting,
   describeSetting,
+  machineIcons: require("./machine-icons")({
+    invoke,
+    chosen: () => localSetting("machines.icons")?.value,
+  }),
   get preferences() {
     const { local } = settings;
     if (preferences.from !== local) {
@@ -2022,7 +2026,7 @@ function receive(frame) {
     }
     return true;
   }
-  if (updates.receive(frame)) return true;
+  if (updates.receive(frame) || ctx.machineIcons.receive(frame)) return true;
   if (paletteView.receive(frame)) return true;
   if (extensionViews.heard(frame)) return { sameStructure: true };
   if (extensionViews.receive(frame)) return pageChanged(currentPage);
@@ -2308,6 +2312,7 @@ function receive(frame) {
   if (frame.id === ctx.machineKey) {
     ctx.machineKey = null;
     ctx.localMachine = frame.result ?? null;
+    if (ctx.localMachine) ctx.machineIcons.setHere(ctx.localMachine);
     return true;
   }
 
@@ -2662,6 +2667,7 @@ function disconnect() {
 
   ctx.machineKey = null;
   ctx.localMachine = null;
+  ctx.machineIcons.disconnect();
   ctx.spaceKey = null;
   ctx.space = null;
   bots.stream = null;
@@ -2886,6 +2892,9 @@ function botInspector(chrome, sidebar) {
     bot: selected,
     detail: bots.details.get(selected.id),
     machine: ctx.localMachine,
+    machineIcon: ["local", undefined].includes(selected.machine)
+      ? ctx.machineIcons.here()
+      : ctx.machineIcons.of(selected.machine),
     state: botState(selected),
     connected: ctx.connected,
     automationsEnabled: enabled("automations"),
@@ -3336,7 +3345,7 @@ function renderHandoff(chrome, thread) {
         handoff.options.map((option) =>
           menuItem({
             key: "handoff-machine-" + option.machine,
-            symbol: "machines",
+            symbol: ctx.machineIcons.linked(option.machine),
             title: option.label || option.machine,
             detail: option.usable ? undefined : option.reason,
             wrapDetail: true,
@@ -3613,6 +3622,8 @@ module.exports = {
   watchSettings,
   preferences: () => settings.local,
   localSetting,
+  fetchMachine,
+  machineIcons: ctx.machineIcons,
   botRoster: () => bots.items,
   botState,
   selectedBot,

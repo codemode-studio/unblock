@@ -1081,7 +1081,13 @@ function submit(threadId, text, primary, reply, waits) {
     submission.draftVersion = activeDraft;
     submission.draftId = key;
     submission.choiceKey = created.choiceKey;
-    command(created.input.machine ? "threads.place" : "threads.create", created.input, text);
+    const { input } = created;
+    const files = input.machine && submission.attachments;
+    command(
+      input.machine ? "threads.place" : "threads.create",
+      files?.length ? { ...input, attachments: files.map((file) => file.id) } : input,
+      text,
+    );
   } else {
     sendSubmitted(submission, queued);
   }
@@ -2228,6 +2234,8 @@ function receive(answer) {
       if (chosen && chosen !== "here") {
         placed.set(threadId, chosen);
         timeline.patch(threadId, { placed: chosen });
+        if (frame.result.attachments)
+          submission.attachments = attachments.pending(frame.result.attachments);
       }
       const source = submission.draftId;
       const choiceKey = submission.choiceKey;
@@ -2635,6 +2643,7 @@ function draftComposer(view, input) {
 function placements({
   machines,
   machineLabels = {},
+  machineIcons = {},
   machinesAway,
   placement = {},
   draftVersion,
@@ -2645,6 +2654,7 @@ function placements({
   return {
     names: machines,
     labels: machineLabels,
+    icons: machineIcons,
     preferred: machines.some(uses) ? "auto" : "here",
     look(input) {
       const wanted = JSON.stringify(input);
@@ -2838,7 +2848,7 @@ function content(view, input, drawing) {
     activities: input.activities,
     commandError: commandErrorFor(bot?.id ?? threadId),
     threadError:
-      threadError(threadId, connected) ??
+      threadError(threadId, connected, input.thread?.machineIcon) ??
       (bot || input.sideChatOf ? (editError(threadId) ?? historyError(threadId)) : null),
     fallbackNotice: bot
       ? null
@@ -2990,7 +3000,7 @@ function editError(threadId) {
     : null;
 }
 
-function threadError(threadId, connected) {
+function threadError(threadId, connected, symbol = "machines") {
   if (active === threadId && loadError)
     return {
       key: "thread-error",
@@ -3005,6 +3015,7 @@ function threadError(threadId, connected) {
   if (active === threadId && away.has(threadId))
     return {
       key: "machine-away",
+      symbol,
       reason: placed.get(threadId) + " isn’t answering. This thread continues when it does.",
     };
   return null;

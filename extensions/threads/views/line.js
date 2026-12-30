@@ -71,7 +71,7 @@ module.exports = function render(
       thread.machine && !byProject && !actionsOpen
         ? hideOnHover([
             tooltip({ text: thread.machineLabel ?? thread.machine, side: "right" }, [
-              icon("machines", "icon-weak", 13),
+              icon(thread.machineIcon ?? "machines", "icon-weak", 13),
             ]),
           ])
         : null,

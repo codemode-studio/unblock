@@ -652,6 +652,94 @@ fn a_file_attached_to_a_thread_elsewhere_is_uploaded_there() {
 }
 
 #[test]
+fn files_attached_to_a_draft_go_along_to_the_machine_it_starts_on() {
+    let (mut rt, rx, _) = linked();
+    rt.click("new-thread");
+    rt.frame(0.5);
+    for call in rx.try_iter().collect::<Vec<_>>() {
+        if call["params"]["id"] == "projects.list" {
+            reply(
+                &mut rt,
+                &call,
+                json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo",
+                    "defaultModelSelection":{"instanceId":"agent","model":"demo"}}]}),
+            );
+        }
+    }
+    rt.frame(0.1);
+    let look = rx
+        .try_iter()
+        .filter(|call| call["params"]["id"] == "threads.placeOptions")
+        .last()
+        .expect("ask where it could run");
+    reply(
+        &mut rt,
+        &look,
+        json!({"auto":"studio","candidates":[
+            {"machine":"here","label":"PC","weight":"normal","eligible":true,"reason":"3 of 16 busy"},
+            {"machine":"studio","label":"Studio","weight":"normal","eligible":true,"reason":"1 of 8 busy"}
+        ]}),
+    );
+    let (wake, ready) = channel();
+    rt.update(|s, _| {
+        s.rows.script.set_waker(std::sync::Arc::new(move || {
+            let _ = wake.send(());
+        }))
+    });
+    rt.click("attach");
+    rt.frame(0.1);
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/brands/github.svg");
+    rt.resolve_file_dialog_files(Some(vec![file.parent().unwrap().into(), file.clone()]))
+        .unwrap();
+    rt.frame(0.1);
+    let begin = loop {
+        if let Ok(request) = rx.try_recv() {
+            break request;
+        }
+        ready
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .expect("the file worker did not wake Rune");
+        rt.frame(0.1);
+    };
+    assert_eq!(begin["params"]["id"], "threads.attachmentBegin");
+    reply(
+        &mut rt,
+        &begin,
+        json!({"attachment":{"name":"github.svg","id":"kept-here","type":"file"}}),
+    );
+    rt.frame(0.1);
+
+    rt.click("draft-machine");
+    rt.frame(0.3);
+    assert!(!element(&rt, "draft-machine-auto").disabled);
+    assert!(!element(&rt, "draft-machine-studio").disabled);
+    rt.click("draft-machine-auto");
+    rt.frame(0.3);
+    assert_eq!(element(&rt, "draft-machine").label.as_deref(), Some("Auto"));
+    rt.click("composer-new");
+    rt.paste("Look at this");
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.2);
+    let place = rx.try_recv().expect("place the thread");
+    assert_eq!(place["params"]["id"], "threads.place");
+    assert_eq!(place["params"]["input"]["machine"], "auto");
+    assert_eq!(place["params"]["input"]["attachments"], json!(["kept-here"]));
+    reply(
+        &mut rt,
+        &place,
+        json!({"threadId":"made","machine":"studio","reason":"chosen by Auto",
+            "attachments":[{"name":"github.svg","id":"copied-there","type":"file"}]}),
+    );
+    rt.frame(0.3);
+    let send = there(&rx, "threads.send");
+    assert_eq!(send["params"]["input"]["machine"], "studio");
+    assert_eq!(
+        send["params"]["input"]["input"]["attachments"],
+        json!(["copied-there"])
+    );
+}
+
+#[test]
 fn a_new_thread_starts_on_the_machine_picked_under_the_composer() {
     let (mut rt, rx, _) = linked();
     rt.click("new-thread");

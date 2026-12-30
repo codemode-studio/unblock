@@ -1812,18 +1812,19 @@ function settingsModelPicker({
 
 const machineTitle = (name, labels) =>
   name === "auto" ? "Auto" : name === "here" ? "This machine" : (labels[name] ?? name);
+const machineSymbol = (name, icons) => icons[name] ?? "machines";
 
 /**
  * Where new work runs: Auto, this machine or the linked machine `names`. `found` is what
- * threads.placeOptions answered; `autoBlocked` and `linkedBlocked` say why those can't be picked.
+ * threads.placeOptions answered; `linkedBlocked` says why a linked machine can't be picked.
  */
 function machineMenu({
   key,
   names,
   labels,
+  icons,
   found,
   value,
-  autoBlocked,
   autoStays,
   linkedBlocked,
   onSelect,
@@ -1833,7 +1834,7 @@ function machineMenu({
   const option = (name, detail, disabled) =>
     menuItem({
       key: key + "-" + name,
-      symbol: "machines",
+      symbol: machineSymbol(name, icons),
       title: machineTitle(name, labels),
       height: 48,
       detail,
@@ -1848,9 +1849,8 @@ function machineMenu({
   return menu({ key: key + "-menu", width: 240, label: "Runs on" }, [
     option(
       "auto",
-      autoBlocked ||
-        (auto === null ? "No machine can take it" : auto && machineTitle(auto, labels)),
-      !!autoBlocked || auto === null,
+      auto === null ? "No machine can take it" : auto && machineTitle(auto, labels),
+      auto === null,
     ),
     machine("here"),
     menuDivider(),
@@ -1871,6 +1871,7 @@ module.exports = {
   openModel,
   fromKernelPreset,
   machineMenu,
+  machineSymbol,
   machineTitle,
   orderProviders,
   setDefaultPresets,

@@ -1,4 +1,5 @@
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
@@ -53,6 +54,9 @@ const link = async (from: Machine, to: Machine, level = "full-access", name = to
   await from.run(invoke("machines.link", { link: invitation, name }));
 };
 
+const threadsOn = async (on: Machine) =>
+  ((await on.run(invoke("threads.list"))) as { threads: ReadonlyArray<unknown> }).threads;
+
 const call = (name: string, command: string, input: object) =>
   Effect.map(
     invoke("machines.call", { machine: name, command, input }),
@@ -68,6 +72,34 @@ const busy = (folder: string) =>
       accessMode: "full-access",
     })) as { threadId: string };
     yield* invoke("threads.send", { threadId, text: "Keep going" });
+  });
+
+const CHUNK_BYTES = 160 * 1024;
+const sha256 = (bytes: Buffer) => NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+const beginning = (name: string, bytes: Buffer) => ({
+  name,
+  mimeType: "text/plain",
+  size: bytes.length,
+  sha256: sha256(bytes),
+});
+
+/** Attaches `bytes` on the machine it runs on, as the composer does, and gives the upload's id. */
+const attach = (name: string, bytes: Buffer) =>
+  Effect.gen(function* () {
+    const { attachmentId, missing } = (yield* invoke(
+      "threads.attachmentBegin",
+      beginning(name, bytes),
+    )) as { attachmentId: string; missing: ReadonlyArray<number> };
+    for (const index of missing) {
+      const data = bytes.subarray(index * CHUNK_BYTES, (index + 1) * CHUNK_BYTES);
+      yield* invoke("threads.attachmentChunk", {
+        attachmentId,
+        index,
+        data: data.toString("base64"),
+      });
+    }
+    yield* invoke("threads.attachmentFinish", { attachmentId });
+    return attachmentId;
   });
 
 interface Options {
@@ -225,6 +257,70 @@ describe("placing a new thread", () => {
         threads: ReadonlyArray<unknown>;
       };
       expect(onOther.threads).toHaveLength(0);
+    },
+  );
+
+  it(
+    "takes attached files along to the machine it starts on, once for a retried request, and starts nothing where they can't go",
+    SLOW,
+    async () => {
+      const [here, b] = await Promise.all([machine("here"), machine("b")]);
+      await link(here, b);
+      await here.run(invoke("settings.set", { id: "threads.placement", value: { b: "prefer" } }));
+      const place = (requestId: string, attachments: ReadonlyArray<string>) =>
+        here.run(
+          invoke("threads.place", {
+            folder: here.repo,
+            modelSelection: scripted,
+            accessMode: "full-access",
+            requestId,
+            attachments,
+          }),
+        ) as Promise<{
+          threadId: string;
+          machine: string;
+          attachments: ReadonlyArray<{ id: string; name: string }>;
+        }>;
+
+      const log = NodeCrypto.randomBytes(CHUNK_BYTES * 5 + 7);
+      const note = Buffer.from("from here");
+      const ids = await here.run(Effect.all([attach("build.log", log), attach("note.txt", note)]));
+      const placed = await place("with-files", ids);
+      expect(placed.machine).toBe("b");
+      expect(placed.attachments.map(({ name }) => name)).toEqual(["build.log", "note.txt"]);
+      expect(await place("with-files", ids)).toEqual(placed);
+      expect(await threadsOn(b)).toHaveLength(1);
+      expect(
+        await here.run(why(invoke("threads.attachmentFinish", { attachmentId: ids[0] }))),
+      ).toContain("There is no upload");
+
+      const { threadId } = placed;
+      await here.run(
+        call("b", "threads.send", {
+          threadId,
+          text: "Read these",
+          attachments: placed.attachments.map(({ id }) => id),
+        }),
+      );
+      const turn = (await b.run(invoke("scripted.next-turn", { threadId }))) as {
+        attachments: ReadonlyArray<{ name: string; sha256: string }>;
+      };
+      expect(turn.attachments.map((file) => [file.name, file.sha256])).toEqual([
+        ["build.log", sha256(log)],
+        ["note.txt", sha256(note)],
+      ]);
+
+      await here.run(
+        Effect.forEach(
+          Array.from({ length: 100 }, (_, index) => `waiting-${index}.txt`),
+          (name) => call("b", "threads.attachmentBegin", beginning(name, note)),
+          { concurrency: 8 },
+        ),
+      );
+      const kept = await here.run(attach("note.txt", note));
+      const stayed = await place("no-room", [kept]);
+      expect(stayed).toMatchObject({ machine: "here", attachments: [{ id: kept }] });
+      expect(await threadsOn(b)).toHaveLength(1);
     },
   );
 });

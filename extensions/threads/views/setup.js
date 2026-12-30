@@ -240,7 +240,10 @@ module.exports = function createSetup({
       }
     } else if (frame.id === machineKey) {
       machineKey = null;
-      if (!frame.error) machine = ctx.localMachine = frame.result;
+      if (!frame.error) {
+        machine = ctx.localMachine = frame.result;
+        ctx.machineIcons.setHere(machine);
+      }
     } else if (frame.id === nearbyKey) {
       nearbyKey = null;
       if (!frame.error) nearby = frame.result;
@@ -516,7 +519,7 @@ module.exports = function createSetup({
               label("Machines", "control", { weight: 500 }),
             ]),
             row({ h: 36, w: "full", align: "center", gap: 10 }, [
-              tooltip({ text: "This machine" }, [icon("machines")]),
+              tooltip({ text: "This machine" }, [icon(ctx.machineIcons.here())]),
               machine?.name
                 ? label(machine.name, "card", { color: "text-strong", truncate: true })
                 : null,

@@ -17,7 +17,7 @@ export const ownerOf = (caller: Caller) =>
       ? `device:${caller.device}`
       : "here";
 
-const Begin = Command.make("threads.attachmentBegin", {
+export const Begin = Command.make("threads.attachmentBegin", {
   title: "Begin attaching a file",
   description: `Begins the upload of an image or file to send with threads.send, in chunks of ${AttachmentUploads.CHUNK_BYTES} bytes, and says which are missing; with attachmentId, says it again. Images up to 10 MiB, other files up to ${PROVIDER_SEND_TURN_MAX_FILE_BYTES / 1024 / 1024} MiB, at most ${AttachmentUploads.PENDING_PER_OWNER} waiting to be sent. An upload is lost when the kernel restarts, and removed when it is not sent within a day.`,
   access: "write",
@@ -32,7 +32,7 @@ const Begin = Command.make("threads.attachmentBegin", {
   output: AttachmentUploads.UploadState,
 });
 
-const Chunk = Command.make("threads.attachmentChunk", {
+export const Chunk = Command.make("threads.attachmentChunk", {
   title: "Send a chunk of a file",
   description: "Writes one numbered chunk of an upload, base64; a chunk sent again is kept once.",
   access: "write",
@@ -45,7 +45,7 @@ const Chunk = Command.make("threads.attachmentChunk", {
   output: Schema.Struct({ missing: Schema.Int }),
 });
 
-const Finish = Command.make("threads.attachmentFinish", {
+export const Finish = Command.make("threads.attachmentFinish", {
   title: "Finish attaching a file",
   description:
     "Checks an upload whose chunks have all arrived against its sha256. Pass its attachmentId in threads.send's attachments.",

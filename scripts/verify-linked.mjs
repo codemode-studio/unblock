@@ -395,6 +395,8 @@ await there.verify(async () => {
           });
           await wait({ text: "Projects" });
           await shot("2e-by-project");
+          const { machine: studio } = await there.run("machines.status");
+          await set(here, "machines.icons", { [studio]: "cloud" });
           await tap("new-thread");
           await tap("draft-machine");
           await wait({ key: "draft-machine-studio", text: "busy" });
@@ -415,6 +417,10 @@ await there.verify(async () => {
           });
           await wait({ text: "Starting there." });
           await shot("4-placed");
+          await tap("thread-details");
+          await wait({ key: "details-machine", text: "studio" });
+          await shot("4-thread-details");
+          await input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
 
           const bothHave = async (id, value) => {
             for (const kernel of [here, there]) {
@@ -455,7 +461,6 @@ await there.verify(async () => {
           await wait({ key: "machine-icons" });
           await shot("6-machine-icons");
           await tap("machine-icon-server");
-          const { machine: studio } = await there.run("machines.status");
           for (const kernel of [here, there]) {
             const saved = async () =>
               (await kernel.run("settings.get", { id: "machines.icons" })).value[studio];

@@ -1631,6 +1631,11 @@ fn machines_running(rt: &mut Runtime<Window>, rx: &Receiver<Value>) -> Value {
             {"id":"machines","source":"builtin","path":"/machines","generation":1,"state":"active"}
         ]}]})),
     );
+    let own = rx
+        .try_iter()
+        .find(|call| call["params"]["id"] == "machines.status")
+        .expect("read this machine for its icon");
+    reply(rt, &own, listening_machine());
     watch["id"].clone()
 }
 
@@ -1879,6 +1884,7 @@ fn management_navigation_follows_extension_availability_without_a_restart() {
         rt.find("extension-machines-toggle").is_some(),
         "newly optional extension should gain its switch immediately"
     );
+    while rx.try_recv().is_ok() {}
     send(
         &mut rt,
         json!({"_tag":"Updated","status":{"id":"machines","state":"disabled"}}),

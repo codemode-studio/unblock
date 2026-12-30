@@ -1391,6 +1391,7 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
         .with("updates.js", app_view!("shell/updates.js"))
         .with("drafts.js", app_view!("shell/drafts.js"))
         .with("project-icons.js", app_view!("shell/project-icons.js"))
+        .with("machine-icons.js", app_view!("shell/machine-icons.js"))
         .with("workspace-pages.js", app_view!("shell/workspace-pages.js"))
         .from_checkout(checkout.clone()),
         theme,

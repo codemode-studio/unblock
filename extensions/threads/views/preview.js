@@ -24,7 +24,12 @@ function pullRequest(pr) {
   ]);
 }
 
-module.exports = function preview(view, { thread, project, driver }, machine, providers) {
+module.exports = function preview(
+  view,
+  { thread, project, driver, machineIcon = "machines" },
+  machine,
+  providers,
+) {
   const pr = thread.pullRequest;
   const { instanceId, model: slug } = thread.modelSelection ?? {};
   const provider = providers.find((candidate) => candidate.id === instanceId);
@@ -40,7 +45,7 @@ module.exports = function preview(view, { thread, project, driver }, machine, pr
       label(thread.title, "card", { w: "full", truncate: true }),
       col({ w: "full", gap: 9 }, [
         project ? detail(tile(project, 16), pr?.repository ?? project.title) : null,
-        machine?.name ? detail(icon("machines", "icon-weak"), machine.name) : null,
+        machine?.name ? detail(icon(machineIcon, "icon-weak"), machine.name) : null,
         thread.branch ? detail(icon("branch", "icon-weak"), thread.branch, true) : null,
         worktree ? detail(icon("folder", "icon-weak"), worktree, true) : null,
         slug

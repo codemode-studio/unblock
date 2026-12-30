@@ -51,7 +51,7 @@ const {
   videoStill,
 } = require("./view");
 const { approval, pending, question } = require("./request");
-const { controls, machineMenu, machineTitle, openModel } = require("./pickers");
+const { controls, machineMenu, machineSymbol, machineTitle, openModel } = require("./pickers");
 const { formatResetTime } = require("./usage-limits");
 const checkpointsUi = require("./checkpoints");
 const { opensOver, sourceOf } = require("./gallery");
@@ -3837,8 +3837,6 @@ function toolbarButton(key, title, leading, onPress) {
   ]);
 }
 
-const filesStay = "Attached files stay here";
-
 function startThread(project, title, selection, { group = null, worktree = true, draft: initial }) {
   drafting.started++;
   const threadId = "thread-new-" + drafting.started;
@@ -3916,15 +3914,13 @@ function draft(view, input, providers, actions) {
           accessMode: thread.runtimeMode,
         })
       : null;
-  const carriesFiles = !!actions?.attachments.length;
-  const machine =
-    !places || carriesFiles
-      ? "here"
-      : drafting.machine === "auto" ||
-          drafting.machine === "here" ||
-          places.names.includes(drafting.machine)
-        ? drafting.machine
-        : places.preferred;
+  const machine = !places
+    ? "here"
+    : drafting.machine === "auto" ||
+        drafting.machine === "here" ||
+        places.names.includes(drafting.machine)
+      ? drafting.machine
+      : places.preferred;
   const submit = (message, selection) => {
     if (!message.trim() && !actions?.attachments.length) return;
     if (actions) {
@@ -3993,7 +3989,7 @@ function draft(view, input, providers, actions) {
               ? toolbarButton(
                   "draft-machine",
                   machineTitle(machine, places.labels),
-                  icon("machines", "text-weaker", 13),
+                  icon(machineSymbol(machine, places.icons), "text-weaker", 13),
                   toggleMenu("draft-machine"),
                 )
               : null,
@@ -4091,8 +4087,6 @@ function draft(view, input, providers, actions) {
                   ...places,
                   found: placing,
                   value: machine,
-                  autoBlocked: carriesFiles && filesStay,
-                  linkedBlocked: carriesFiles && filesStay,
                   onSelect: (name) =>
                     choose(() => {
                       drafting.machine = name;
@@ -4665,7 +4659,7 @@ function doneState(state, detail, working) {
 function threadError(error) {
   if (!error) return null;
   return error.key === "machine-away"
-    ? { key: error.key, tone: "warning", symbol: "machines", ...dock.sentence(error.reason) }
+    ? { key: error.key, tone: "warning", symbol: error.symbol, ...dock.sentence(error.reason) }
     : errorRow(error);
 }
 

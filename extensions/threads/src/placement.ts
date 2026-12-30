@@ -3,7 +3,9 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { type AccessLevel, type Caller, LINK_FENCED_MOST, rank } from "@unblock/contracts/caller";
+import { ChatAttachment } from "@unblock/orchestration-contracts";
 import * as KeyedLock from "@unblock/orchestration-shared/KeyedLock";
+import * as AttachmentUploads from "@unblock/orchestration/host/attachment-uploads";
 import * as RepositoryIdentityResolver from "@unblock/orchestration/project/RepositoryIdentityResolver";
 import { Collection, Command, Machine, Setting, Store } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
@@ -11,8 +13,8 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import { ownerOf } from "./attachments.ts";
-import { ClientId, CreateInput, CreateOutput, type Drive, refuse } from "./commands.ts";
+import * as Attachments from "./attachments.ts";
+import { ClientId, CreateInput, CreateOutput, type Drive, Message, refuse } from "./commands.ts";
 import { TargetsOutput } from "./handoff.ts";
 
 /** Whether Auto may choose a machine: more often, as often as its free room says, or never. */
@@ -86,11 +88,15 @@ const Place = Command.make("threads.place", {
     ...CreateInput.fields,
     machine: Schema.optional(MachineChoice),
     requestId: ClientId,
+    /** Finished uploads here for the first message, copied to the machine it runs on. */
+    attachments: Message.attachments,
   }),
   output: Schema.Struct({
     ...CreateOutput.fields,
     machine: Schema.String,
     reason: Schema.String,
+    /** The uploads as that machine knows them, in their order, for `threads.send` there. */
+    attachments: Schema.optional(Schema.Array(ChatAttachment)),
   }),
 });
 
@@ -104,6 +110,7 @@ const Placement = Schema.Struct({
   folder: Schema.NullOr(Schema.String),
   requestId: Schema.String,
   reason: Schema.String,
+  attachments: Schema.optional(Schema.Array(ChatAttachment)),
   at: Schema.Int,
 });
 const Placements = Collection.make("placements", { schema: Placement, key: "id" });
@@ -120,6 +127,8 @@ interface Wanted {
 const ASK_DEADLINE = "12 seconds";
 const decodeTargets = Schema.decodeUnknownEffect(TargetsOutput);
 const decodeCreated = Schema.decodeUnknownEffect(CreateOutput);
+const decodeBegun = Schema.decodeUnknownEffect(Attachments.Begin.output);
+const decodeFinished = Schema.decodeUnknownEffect(Attachments.Finish.output);
 
 const digest = (...parts: ReadonlyArray<string>) =>
   NodeCrypto.createHash("sha256").update(JSON.stringify(parts)).digest("base64url").slice(0, 40);
@@ -149,13 +158,26 @@ const explain = (machine: string) => (error: { readonly _tag: string; readonly m
       ? error
       : new Command.Failure({ reason: error.message });
 
+class FilesNotCopied extends Schema.TaggedError<FilesNotCopied>()("FilesNotCopied", {
+  machine: Schema.String,
+  detail: Schema.String,
+}) {
+  override get message() {
+    return `The attached files didn't reach ${this.machine}, so nothing was started there: ${this.detail}`;
+  }
+}
+
 /** The other machine said no before making anything, so the next one may take the thread. */
 const declined = (error: { readonly _tag: string }) =>
-  error._tag === "CallRefused" || error._tag === "CallFailed" || error._tag === "CallNotSent";
+  error._tag === "CallRefused" ||
+  error._tag === "CallFailed" ||
+  error._tag === "CallNotSent" ||
+  error._tag === "FilesNotCopied";
 
 export const register = Effect.fnUntraced(function* (drive: Drive) {
   yield* Setting.declare(Weights);
   const links = yield* Machine.Links;
+  const uploads = yield* AttachmentUploads.AttachmentUploads;
   const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const placements = yield* Store.collection(Placements);
   const placing = yield* KeyedLock.make<string>();
@@ -334,6 +356,19 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
             ),
           );
 
+  /** Uploads the caller's files to `machine`, as the caller does when it attaches one there. */
+  const copyTo = (machine: string, attachmentIds: ReadonlyArray<string>, caller: Caller) => {
+    const ask = (command: string, input: unknown) =>
+      links.call(machine, { command, input, caller });
+    return uploads
+      .copy(Attachments.ownerOf(caller), attachmentIds, {
+        begin: (input) => Effect.flatMap(ask(Attachments.Begin.id, input), decodeBegun),
+        chunk: (input) => ask(Attachments.Chunk.id, input),
+        finish: (input) => Effect.flatMap(ask(Attachments.Finish.id, input), decodeFinished),
+      })
+      .pipe(Effect.mapError(({ message }) => new FilesNotCopied({ machine, detail: message })));
+  };
+
   yield* Command.handle(Place, ({ machine, requestId, ...rest }, caller) =>
     Effect.gen(function* () {
       if (caller.origin !== undefined) {
@@ -351,7 +386,7 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
       if (refusal !== undefined && named !== undefined && named !== HERE) {
         return yield* refuse(refusal.message);
       }
-      const id = digest(ownerOf(caller), requestId);
+      const id = digest(Attachments.ownerOf(caller), requestId);
       return yield* placing.withLock(id, place(id, named, rest, caller));
     }),
   );
@@ -359,10 +394,24 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
   const place = (
     id: string,
     named: string | undefined,
-    rest: typeof CreateInput.Type,
+    {
+      attachments: attachmentIds = [],
+      ...rest
+    }: Omit<typeof Place.input.Type, "machine" | "requestId">,
     caller: Caller,
   ) =>
     Effect.gen(function* () {
+      const owner = Attachments.ownerOf(caller);
+      const answer = (
+        created: typeof CreateOutput.Type,
+        placed: Pick<typeof Placement.Type, "machine" | "reason" | "attachments">,
+      ) =>
+        Effect.as(placed.machine === HERE ? Effect.void : uploads.drop(owner, attachmentIds), {
+          ...created,
+          machine: placed.machine,
+          reason: placed.reason,
+          ...(placed.attachments === undefined ? {} : { attachments: placed.attachments }),
+        });
       const kept = Option.getOrUndefined(yield* Effect.orDie(placements.get(id)));
       if (kept !== undefined) {
         const now =
@@ -380,8 +429,11 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
           machine: now,
           folder: kept.folder,
         }).pipe(Effect.mapError(explain(now)));
-        return { ...created, machine: now, reason: kept.reason };
+        return yield* answer(created, { ...kept, machine: now });
       }
+      const files = yield* uploads
+        .finished(owner, attachmentIds)
+        .pipe(Effect.catch(({ message }) => refuse(message)));
       const wanted = {
         folder: rest.folder,
         model: rest.modelSelection,
@@ -393,22 +445,30 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
         reason: string,
       ) =>
         Effect.gen(function* () {
+          const { machine } = pick.candidate;
+          const attachments =
+            files.length === 0
+              ? undefined
+              : machine === HERE
+                ? files
+                : yield* copyTo(machine, attachmentIds, caller);
           yield* Effect.orDie(
             placements.put({
               id,
-              machine: pick.candidate.machine,
+              machine,
               ...(pick.key === undefined ? {} : { key: pick.key }),
               folder: pick.folder,
               requestId: downstream,
               reason,
+              ...(attachments === undefined ? {} : { attachments }),
               at: Date.now(),
             }),
           );
           const created = yield* send({ ...rest, requestId: downstream }, caller, {
-            machine: pick.candidate.machine,
+            machine,
             folder: pick.folder,
           });
-          return { ...created, machine: pick.candidate.machine, reason };
+          return yield* answer(created, { machine, reason, attachments });
         });
       if (named !== undefined) {
         const pick = (yield* survey(caller, wanted, { auto: false, only: named }))[0];

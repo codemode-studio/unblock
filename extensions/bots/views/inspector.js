@@ -209,7 +209,7 @@ module.exports = function createBotInspector({
     return false;
   }
 
-  function render({ bot, detail, machine, connected, chrome, sidebar, state }) {
+  function render({ bot, detail, machine, machineIcon, connected, chrome, sidebar, state }) {
     syncBot(bot);
     const room = chrome.width - sidebar - 2 * GUTTER - MIN_CHAT_WIDTH;
     const clamp = (value) => Math.max(WIDTH.min, Math.min(WIDTH.max, room, value));
@@ -442,7 +442,7 @@ module.exports = function createBotInspector({
         [
           col({ w: "full", radius: radius.panel, clip: true }, [
             row({ w: "full", px: 12, py: 10, gap: 8, align: "center" }, [
-              icon("machines", "icon-base", 15),
+              icon(machineIcon, "icon-base", 15),
               label(machineLabel, "control", { grow: 1, color: "text-strong", truncate: true }),
               machineConnected
                 ? row({ align: "center", gap: 6, shrink: false }, [

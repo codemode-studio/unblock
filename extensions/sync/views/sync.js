@@ -333,7 +333,7 @@ module.exports = function createSync({ invoke, ctx, tile, thisComputer, fail, di
         menuItem({
           key: "sync-separate",
           title: t("entry.separate", { name: here() }),
-          symbol: "machines",
+          symbol: ctx.machineIcons.here(),
           onPress: () => run("separate", { key: entry.key, separate: true }),
         }),
     ].filter(Boolean);

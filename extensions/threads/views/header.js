@@ -358,7 +358,7 @@ function detailsMenu({
           col({ grow: 1, minW: 0 }, [
             menuItem({
               key: "details-machine",
-              symbol: "machines",
+              symbol: thread.machineIcon ?? "machines",
               title: named,
               readOnly: true,
               height: 34,

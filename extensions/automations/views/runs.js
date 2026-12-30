@@ -93,7 +93,11 @@ function createScheduling({ prefix, invoke, ctx }) {
     if (!shared() && !error && !moving) return null;
     return col({ w: "full", gap: 6, shrink: false }, [
       row({ w: "full", align: "center", gap: 8 }, [
-        icon("machines", "icon-weak", 14),
+        icon(
+          status && !status.local ? ctx.machineIcons.of(owner) : ctx.machineIcons.here(),
+          "icon-weak",
+          14,
+        ),
         label(
           status ? (status.local ? "Scheduled here" : "Scheduled by " + status.name) : "Scheduling",
           "control",

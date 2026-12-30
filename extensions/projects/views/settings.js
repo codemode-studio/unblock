@@ -731,7 +731,7 @@ module.exports = function createProjectSettingsViews(host) {
                         center: true,
                         shrink: false,
                       },
-                      [icon("machines", "icon-base", 14)],
+                      [icon(host.machineIcon(inst.target.machine), "icon-base", 14)],
                     ),
                   ],
                 ),
@@ -862,7 +862,7 @@ module.exports = function createProjectSettingsViews(host) {
                     shrink: false,
                   },
                   [
-                    icon("machines", "icon-base", 13),
+                    icon(host.machineIcon(inst.target?.machine), "icon-base", 13),
                     label(inst.target?.name ?? "This machine", "control", {
                       color: "text-strong",
                       grow: 1,
