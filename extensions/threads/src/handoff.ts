@@ -10,6 +10,7 @@ import {
   linkConnection,
   localPerson,
 } from "@unblock/contracts/caller";
+import { invokeFailures } from "@unblock/contracts/wire";
 import {
   CommandId,
   type EnvironmentId,
@@ -287,7 +288,7 @@ const HandoffCancel = Command.make("threads.handoffCancel", {
 const kernelCaller: Caller = { level: "full-access", who: "kernel" };
 
 const SAME_VERSION =
-  "Linked machines must run the same version of Unblock for now: update both, then move the thread again.";
+  "Linked machines must run the same version of Unblock for now: update both, then try again.";
 
 const callError = (
   error: {
@@ -309,7 +310,9 @@ const callError = (
     case "CallRefused":
       return new ThreadMoves.Refused({
         reason:
-          typeof error.detail === "string" && error.detail.startsWith("Input for ")
+          typeof error.detail === "string" &&
+          (error.detail.startsWith("Input for ") ||
+            error.detail === invokeFailures.CommandNotFound({ id: command }))
             ? `${String(error.machine)} could not read the ${command} this machine sent, so it runs another version of Unblock. ${SAME_VERSION}`
             : error.message,
       });
@@ -330,9 +333,10 @@ const callError = (
   }
 };
 
-/** The other machine through its link, called by this machine's kernel at full access. */
-const destinationOver = (links: Machine.Links["Service"]): ThreadMoves.Destination => {
-  const call = <A>(machine: string, command: string, input: unknown, output: Schema.Decoder<A>) =>
+/** Calls another machine through its link, as this machine's kernel at full access. */
+export const callOver =
+  (links: Machine.Links["Service"]) =>
+  <A>(machine: string, command: string, input: unknown, output: Schema.Decoder<A>) =>
     links.call(machine, { command, input, caller: kernelCaller }).pipe(
       Effect.mapError((error) => callError(error, command)),
       Effect.flatMap((raw) =>
@@ -346,6 +350,9 @@ const destinationOver = (links: Machine.Links["Service"]): ThreadMoves.Destinati
         ),
       ),
     );
+
+const destinationOver = (links: Machine.Links["Service"]): ThreadMoves.Destination => {
+  const call = callOver(links);
   return {
     links: links.list.pipe(
       Effect.map((all) =>

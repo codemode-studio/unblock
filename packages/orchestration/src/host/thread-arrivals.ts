@@ -44,12 +44,13 @@ export const BYTES_PER_LINK = 110 * 1024 * 1024;
 export const BYTES_IN_ALL = 512 * 1024 * 1024;
 export const FREE_SPACE_FLOOR = 1024 * 1024 * 1024;
 export const UPLOAD_EXPIRY_MS = 10 * 60 * 1000;
+export const PARCEL_BYTES_MAX = 1024 * 1024 * 1024;
 export const TOMBSTONE_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 const SWEEP_EVERY = "1 minute";
 const HISTORY_MESSAGES_MAX = 2_000;
 const MESSAGE_CHARACTERS_MAX = 200_000;
 
-export type UploadKind = "bundle" | "history" | "attachments";
+export type UploadKind = "bundle" | "history" | "attachments" | "parcel";
 
 /** What an arrival refuses, said for the machine that sent it. */
 export class ArrivalRefused extends Schema.TaggedError<ArrivalRefused>()("ArrivalRefused", {
@@ -66,7 +67,7 @@ const Meta = Schema.Struct({
   version: Schema.Literal(1),
   link: Schema.String,
   handoffId: Schema.String,
-  kind: Schema.Literals(["bundle", "history", "attachments"]),
+  kind: Schema.Literals(["bundle", "history", "attachments", "parcel"]),
   size: Schema.Int,
   sha256: Schema.String,
   received: Schema.Array(Schema.Int),
@@ -170,6 +171,11 @@ export interface UploadsOptions {
   readonly folder: string;
   /** Bytes free where `folder` is. */
   readonly freeBytes?: (folder: string) => Effect.Effect<number>;
+  readonly limits?: {
+    readonly bytesPerLink: number;
+    readonly bytesInAll: number;
+    readonly expiryMs: number;
+  };
 }
 
 /**
@@ -179,6 +185,11 @@ export interface UploadsOptions {
 export const makeUploads = Effect.fnUntraced(function* (options: UploadsOptions) {
   const root = NodePath.join(options.folder, "uploads");
   const freeBytes = options.freeBytes ?? statfsFree;
+  const { bytesPerLink, bytesInAll, expiryMs } = options.limits ?? {
+    bytesPerLink: BYTES_PER_LINK,
+    bytesInAll: BYTES_IN_ALL,
+    expiryMs: UPLOAD_EXPIRY_MS,
+  };
   NodeFS.mkdirSync(root, { recursive: true, mode: 0o700 });
   NodeFS.chmodSync(root, 0o700);
   const uploads = new Map<string, Meta>();
@@ -207,7 +218,7 @@ export const makeUploads = Effect.fnUntraced(function* (options: UploadsOptions)
       NodeFS.rmSync(NodePath.join(root, uploadId), { recursive: true, force: true });
     });
   const remove = (uploadId: string) => locks.withLock(uploadId, removeNow(uploadId));
-  const expired = (meta: Meta, now: number) => now - meta.touchedAt > UPLOAD_EXPIRY_MS;
+  const expired = (meta: Meta, now: number) => now - meta.touchedAt > expiryMs;
 
   const owned = (link: string, uploadId: string) =>
     Effect.gen(function* () {
@@ -241,7 +252,15 @@ export const makeUploads = Effect.fnUntraced(function* (options: UploadsOptions)
             `A conversation sent here may be at most ${MAX_HISTORY_BYTES / 1024 / 1024} MiB.`,
           );
         }
-        if (input.kind !== "history" && input.size > HandoffGit.MAX_HANDOFF_BUNDLE_BYTES) {
+        if (input.kind === "parcel" && input.size > PARCEL_BYTES_MAX) {
+          return yield* refuse(
+            `What is sent here at once may be at most ${PARCEL_BYTES_MAX / 1024 / 1024} MiB.`,
+          );
+        }
+        if (
+          (input.kind === "bundle" || input.kind === "attachments") &&
+          input.size > HandoffGit.MAX_HANDOFF_BUNDLE_BYTES
+        ) {
           return yield* refuse(
             `The work and the attachments sent here may be at most ${HandoffGit.MAX_HANDOFF_BUNDLE_BYTES / 1024 / 1024} MiB.`,
           );
@@ -272,12 +291,12 @@ export const makeUploads = Effect.fnUntraced(function* (options: UploadsOptions)
         const ofLink = all.filter((meta) => meta.link === input.link);
         const bytes = (metas: ReadonlyArray<Meta>) =>
           metas.reduce((sum, meta) => sum + meta.size, 0);
-        if (ofLink.length >= UPLOADS_PER_LINK || bytes(ofLink) + input.size > BYTES_PER_LINK) {
+        if (ofLink.length >= UPLOADS_PER_LINK || bytes(ofLink) + input.size > bytesPerLink) {
           return yield* refuse(
             `This link already has ${ofLink.length} uploads here waiting to be imported. Finish or cancel a move first.`,
           );
         }
-        if (all.length >= UPLOADS_IN_ALL || bytes(all) + input.size > BYTES_IN_ALL) {
+        if (all.length >= UPLOADS_IN_ALL || bytes(all) + input.size > bytesInAll) {
           return yield* refuse(
             "This machine is taking in as many uploads as it holds at once. Try again in a few minutes.",
           );

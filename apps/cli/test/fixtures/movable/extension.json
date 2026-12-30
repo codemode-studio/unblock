@@ -1,0 +1,6 @@
+{
+  "name": "Movable",
+  "version": "0.1.0",
+  "description": "Keeps notes with a chat that move between machines, and stops at any step a test names.",
+  "capabilities": ["commands"]
+}

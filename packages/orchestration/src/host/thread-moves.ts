@@ -552,7 +552,10 @@ export const staysLine = (carried: Carried) =>
     : `${STAYS.slice(0, -1)}, and ${carried.left.length === 1 ? "this attachment" : `these ${carried.left.length} attachments`}, named in their messages there: ${carried.left.join(", ")}.`;
 
 /** A moved message names the files it carried that do not move with it. */
-const withAttachmentNames = (text: string, attachments: ReadonlyArray<{ readonly name: string }>) =>
+export const withAttachmentNames = (
+  text: string,
+  attachments: ReadonlyArray<{ readonly name: string }>,
+) =>
   attachments.length === 0
     ? text
     : `${text}\n\n[Attached on the machine this thread moved from, and not moved with it: ${attachments.map((attachment) => attachment.name).join(", ")}]`.slice(
@@ -647,7 +650,7 @@ type Reached =
   | { readonly _tag: "Waiting" };
 
 /** Calls again after a lost answer or a call not sent; while `progressAt` is recent, a busy link waits. */
-const retrying = <A>(call: () => Effect.Effect<A, CallError>, progressAt?: () => number) =>
+export const retrying = <A>(call: () => Effect.Effect<A, CallError>, progressAt?: () => number) =>
   Effect.gen(function* () {
     for (let attempt = 0; ;) {
       const result = yield* Effect.result(call());

@@ -27,6 +27,7 @@ import type * as McpSessionRegistry from "@unblock/orchestration/mcp/McpSessionR
 import * as ProjectionStore from "@unblock/orchestration/orchestration/ProjectionStore";
 import * as ProjectStore from "@unblock/orchestration/orchestration/ProjectStore";
 import * as ThreadSearch from "@unblock/orchestration/orchestration/ThreadSearch";
+import * as ThreadCommandExecutor from "@unblock/orchestration/orchestration/ThreadCommandExecutor";
 import * as OrchestrationEventStore from "@unblock/orchestration/persistence/OrchestrationEventStore";
 import * as VcsProcess from "@unblock/orchestration/vcs/VcsProcess";
 import {
@@ -35,6 +36,7 @@ import {
   DataDirectory,
   Extension,
   ExtensionPoint,
+  Extensions,
   KernelHome,
   Registry,
   Setting,
@@ -49,6 +51,7 @@ import * as EffectStream from "effect/Stream";
 
 import * as Attachments from "./attachments.ts";
 import * as Background from "./background.ts";
+import * as Carrying from "./carrying.ts";
 import { register } from "./commands.ts";
 import * as Delegation from "./delegation.ts";
 import * as Environment from "./environment.ts";
@@ -65,6 +68,7 @@ import * as PullRequestLinks from "./pull-request-links.ts";
 import * as Lifecycle from "./lifecycle.ts";
 import * as Media from "./media.ts";
 import * as ModelManifestOffer from "./model-manifest-offer.ts";
+import * as MoveEnds from "./move-ends.ts";
 import * as Notifications from "./notifications.ts";
 import * as Origin from "./origin.ts";
 import * as Pages from "./pages.ts";
@@ -88,7 +92,7 @@ import * as Offered from "./offered.ts";
 import * as Subagents from "./subagents.ts";
 import * as ThreadStream from "./thread-stream.ts";
 import { agentCaller, register as offerWorkspaces } from "./workspace-offer.ts";
-import { AgentModelSelection } from "./workspaces.ts";
+import { AgentModelSelection, runs } from "./workspaces.ts";
 import * as Writing from "./writing.ts";
 
 const SidebarGrouping = Setting.make("threads.sidebarGrouping", {
@@ -725,11 +729,24 @@ export default Extension.make({
     const agents = yield* Providers.make;
     const machine = yield* machineIn(folder);
     const secrets = makeSecrets();
+    const { started } = yield* Extensions.Extensions;
 
     const runtime = OrchestrationRuntime.layer({
       baseDir: folder,
       cwd: folder,
       environmentId: machine,
+      heldBy: ({ id, workflowRun }) =>
+        workflowRun === undefined
+          ? Effect.succeed(undefined)
+          : MoveEnds.loaded(
+              ExtensionPoint.contributions(runs).pipe(Effect.provideService(Registry, registry)),
+              started,
+              workflowRun.workflow,
+            ).pipe(
+              Effect.flatMap(
+                (owner) => owner?.heldBy?.(workflowRun.runId, id) ?? Effect.succeed(undefined),
+              ),
+            ),
       adapters: agents.keepInSync.pipe(Effect.provideService(Registry, registry), Effect.as([])),
       settings: Effect.all({
         responseStreamingMode: Setting.get(ResponseStreaming),
@@ -786,6 +803,7 @@ export default Extension.make({
         ThreadSearch.layer,
         AttachmentUploads.layer,
         VcsProcess.layer,
+        ThreadCommandExecutor.layer,
       ).pipe(Layer.provideMerge(runtime)),
     );
 
@@ -847,6 +865,11 @@ export default Extension.make({
       ),
       folder,
     }).pipe(Effect.provideContext(services));
+    const moveEnds = yield* MoveEnds.register({
+      folder: NodePath.join(folder, "chat-moves"),
+      environmentId: machine,
+    }).pipe(Effect.provideContext(services));
+    yield* Carrying.register(moveEnds);
     yield* Placement.register(drive).pipe(Effect.provideContext(services));
     yield* Clone.register({
       cloneFolder: Setting.get(CloneFolder).pipe(

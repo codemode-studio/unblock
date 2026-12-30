@@ -145,6 +145,7 @@ import { outputRequestProblem, wasCutOwingOutput } from "./runOutput.ts";
 import { BACKGROUND_WORK_REFUSALS, userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as AssistantTextHub from "../host/assistant-text-hub.ts";
+import { HeldThreads } from "../host/held-threads.ts";
 import { ServerActivation, withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@unblock/orchestration-shared/paletteSearch";
 import { isSlashCommand } from "@unblock/orchestration-shared/composerTrigger";
@@ -450,6 +451,16 @@ export class OrchestratorThreadMovedError extends Schema.TaggedError<Orchestrato
   }
 }
 
+/** What the thread belongs to lets nothing start in it now, such as while it moves to another machine. */
+export class OrchestratorThreadHeldError extends Schema.TaggedError<OrchestratorThreadHeldError>()(
+  "OrchestratorThreadHeldError",
+  { commandId: CommandId, threadId: ThreadId, reason: Schema.String },
+) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
 export class OrchestratorThreadAboveModeLimitError extends Schema.TaggedError<OrchestratorThreadAboveModeLimitError>()(
   "OrchestratorThreadAboveModeLimitError",
   {
@@ -560,6 +571,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorCommandIdConflictError,
   OrchestratorSubagentThreadReadOnlyError,
   OrchestratorThreadMovedError,
+  OrchestratorThreadHeldError,
   OrchestratorThreadAboveModeLimitError,
   OrchestratorProviderSelectionBusyError,
   OrchestratorRuntimeModeAboveCeilingError,
@@ -7907,6 +7919,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...refusal,
       ...runtimeModeCeiling,
     });
+  });
+
+  const heldBy = yield* HeldThreads;
+  const refuseHeldThread = Effect.fn("orchestrationV2.dispatch.refuseHeldThread")(function* (
+    command: OrchestrationV2ServerCommand,
+    events: ReadonlyArray<OrchestrationV2DomainEvent>,
+  ) {
+    if (heldBy === undefined) return;
+    for (const threadId of threadsStartingWork(events)) {
+      const thread = yield* findThread(threadId);
+      const reason = thread === null ? undefined : yield* heldBy(thread);
+      if (reason === undefined) continue;
+      return yield* new OrchestratorThreadHeldError({
+        commandId: command.commandId,
+        threadId,
+        reason,
+      });
+    }
   });
 
   const dispatchThreadFork = Effect.fn("orchestrationV2.dispatch.threadFork")(function* (
@@ -20806,6 +20836,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const plan = yield* dispatchOnce(command, cascadeIds, pendingRestartStop, launcher).pipe(
       Effect.tap((planned) => refuseAboveRuntimeModeCeiling(command, planned.events)),
+      Effect.tap((planned) => refuseHeldThread(command, planned.events)),
       Effect.filterOrFail(
         (planned) =>
           planned.events.length > 0 ||
@@ -20844,6 +20875,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           if (
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
+            cause._tag === "OrchestratorThreadHeldError" ||
             cause._tag === "OrchestratorSteerBlockedByQuestionError"
           ) {
             return yield* cause;

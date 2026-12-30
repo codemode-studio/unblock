@@ -107,6 +107,7 @@ import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceCont
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as AttachmentCleanup from "./attachment-cleanup.ts";
 import * as AssistantTextHub from "./assistant-text-hub.ts";
+import * as HeldThreads from "./held-threads.ts";
 import * as RepositoryClones from "./repository-clones.ts";
 import type { TextWriter } from "./text-writer.ts";
 import * as ThreadWorkspaces from "./thread-workspaces.ts";
@@ -174,6 +175,8 @@ export interface OrchestrationRuntimeOptions<E> {
   /** Runs while the runtime starts, before it recovers runs; returns adapters to keep for its lifetime. */
   readonly adapters: Effect.Effect<ReadonlyArray<Adapter>, E, AdapterHost | Adapters>;
   readonly settings: Effect.Effect<ServerSettingsValue, ServerSettingsError>;
+  /** Why nothing may start in a thread now; without it every thread may run. */
+  readonly heldBy?: HeldThreads.HeldBy;
   /** Emits when the settings may have changed, so what reads them can act without a restart. */
   readonly settingsChanged?: Stream.Stream<void>;
   /** How threads' pull requests are found and read; without it no thread has one. */
@@ -776,6 +779,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
         layerRunExecutionService,
         ThreadForkService.layer,
         layerContinuationRequests,
+        Layer.succeed(HeldThreads.HeldThreads, options.heldBy),
       ),
     ),
   );

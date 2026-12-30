@@ -468,7 +468,7 @@
       "upstream": "apps/server/src/orchestration-v2/Orchestrator.ts",
       "local": "src/orchestration/Orchestrator.ts",
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
-      "patch": "Titles a feedback request as a report: Unblock has no team inbox it goes to. Closers that end streaming assistant text without the provider (Stop's settlement of messages and text turn items, native subagents' runless turns) close each item through Unblock's AssistantTextHub (src/host/) when the host provides one: the closing record takes the latest delivered text, since that text is stored only at checkpoints, and the hub takes no more text for the item, so nothing is shown that the closed item lacks. The provider handoff's item read takes the latest delivered text too. A delegated task's wake without its result names threads_taskStatus, the tool this build serves for upstream's task_status. Imports Unblock's own files by their kebab-case names. A fork takes the worktree and branch its thread.fork command names, in place of its source's, so it is never recorded in its source's worktree. A stop following a restart accepts a run that settled after selection, since the provider can finish outside the command lock. A queued message that has files can be edited to have no text, as it can be sent."
+      "patch": "Titles a feedback request as a report: Unblock has no team inbox it goes to. Closers that end streaming assistant text without the provider (Stop's settlement of messages and text turn items, native subagents' runless turns) close each item through Unblock's AssistantTextHub (src/host/) when the host provides one: the closing record takes the latest delivered text, since that text is stored only at checkpoints, and the hub takes no more text for the item, so nothing is shown that the closed item lacks. The provider handoff's item read takes the latest delivered text too. A delegated task's wake without its result names threads_taskStatus, the tool this build serves for upstream's task_status. Imports Unblock's own files by their kebab-case names. A fork takes the worktree and branch its thread.fork command names, in place of its source's, so it is never recorded in its source's worktree. A stop following a restart accepts a run that settled after selection, since the provider can finish outside the command lock. A queued message that has files can be edited to have no text, as it can be sent. Before a run is written, its host is asked (src/host/held-threads.ts) whether the thread is held, such as while its bot moves to another machine, and a held one refuses without a receipt, so the same command works once it is let go."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/PendingSettleScripts.ts",
@@ -636,7 +636,7 @@
       "upstream": "apps/server/src/orchestration-v2/ThreadImportService.ts",
       "local": "src/orchestration/ThreadImportService.ts",
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
-      "patch": "A moved thread carries its messages' attachments: its continuation gives them to the agent here, since the imported history reaches an agent as text only. Exports the import event prefix so the threads extension appends later source messages under the same ids, where a repeated append collides instead of duplicating."
+      "patch": "A moved thread carries its messages' attachments: its continuation gives them to the agent here, since the imported history reaches an agent as text only. Exports the import event prefix so the threads extension appends later source messages under the same ids, where a repeated append collides instead of duplicating. An import can name the workflow run its thread belongs to, for a chat that arrives with its owner."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ThreadLiveEventCoalescer.ts",
@@ -729,7 +729,7 @@
       "upstream": "apps/server/src/orchestration-v2/importedHistory.ts",
       "local": "src/orchestration/importedHistory.ts",
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
-      "patch": "A moved thread carries its messages' attachments, so an imported message keeps the ones it names."
+      "patch": "A moved thread carries its messages' attachments, so an imported message keeps the ones it names. An agent's message keeps them too, and the id an imported message gets is exported, so an interrupted import finds what it wrote."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/legacy/LegacyV1ThreadImporter.ts",

@@ -99,6 +99,8 @@ export class ThreadImportService extends Context.Service<
         readonly runtimeMode: RuntimeMode;
         readonly interactionMode: ProviderInteractionMode;
         readonly linkOrigin: OrchestrationV2LinkOrigin | undefined;
+        /** What the thread is a step of, or the chat of. */
+        readonly workflowRun?: OrchestrationV2AppThread["workflowRun"];
         /** Files the continuation carries, which this machine already keeps. */
         readonly continuationAttachments?: ReadonlyArray<ChatAttachment>;
         /** Prepares the thread's checkout, only when this import creates the thread. */
@@ -212,6 +214,7 @@ const make = Effect.gen(function* () {
           ? { movedSubagentBranches: input.subagentBranches.map(({ branch }) => branch) }
           : {}),
         ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
+        ...(input.workflowRun === undefined ? {} : { workflowRun: input.workflowRun }),
         lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
         forkedFrom: null,
         createdAt: now,

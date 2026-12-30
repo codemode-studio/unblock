@@ -108,6 +108,11 @@ export const point = ExtensionPoint.make<Descriptor, Implementation>("threads/wo
 export interface Runs {
   /** The access its run `reference` works at while it can still take a step's answer. */
   readonly levelOf: (reference: string) => Effect.Effect<AccessLevel | undefined>;
+  /**
+   * Why nothing may start in the thread `threadId` of `reference` now, such as while it moves to
+   * another machine. Asked as a run is about to be written, whatever started it.
+   */
+  readonly heldBy?: (reference: string, threadId: string) => Effect.Effect<string | undefined>;
 }
 
 /** Keeps a caller below a run's level from driving the threads whose answers the run takes. */
