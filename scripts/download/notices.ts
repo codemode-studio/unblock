@@ -9,11 +9,13 @@ const ALLOWED = new Set([
   "BlueOak-1.0.0",
   "BSD-2-Clause",
   "BSD-3-Clause",
+  "CC-BY-4.0",
   "CDLA-Permissive-2.0",
   "ISC",
   "MIT",
   "OFL-1.1",
   "Unicode-3.0",
+  "Unlicense",
   "Zlib",
 ]);
 const NOTICE = /^(?:licen[cs]e|copying|copyright|notice|ofl|thirdpartynotice)/i;
