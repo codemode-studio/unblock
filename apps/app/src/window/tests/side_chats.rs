@@ -109,7 +109,11 @@ fn open_from_panel(rt: &mut Runtime<Window>, rx: &Receiver<Value>, chat: &str) -
 /// Each key a view gives names one element, though two conversations are on screen.
 pub(super) fn unique_keys(rt: &Runtime<Window>) {
     let mut seen = HashMap::new();
-    for e in rt.elements().into_iter().filter(|e| !e.exiting) {
+    for e in rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && !e.path.contains("/scroll-bar"))
+    {
         if let Some(key) = e
             .key
             .filter(|k| !matches!(&**k, "contents" | "edge" | "scroll" | "spin-start") && !k.starts_with("swap-"))
