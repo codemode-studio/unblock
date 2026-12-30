@@ -219,7 +219,7 @@ function steps(entries, entry, go, name) {
   };
 }
 
-function modal({ entry, among, go, linked, room, readText, focusReturn, close }) {
+function modal({ entry, among, go, linked, modelAt, room, readText, focusReturn, close }) {
   const audio = entry.kind === "audio";
   const width = audio ? 560 : Math.min(1120, room.width - 80);
   const height = audio ? 180 : Math.min(800, room.height - 80);
@@ -239,7 +239,12 @@ function modal({ entry, among, go, linked, room, readText, focusReturn, close })
     [
       ui.audioKeys({ id: "preview" }, [
         col({ key: "file-" + entry.path, w: "full", grow: 1, minH: 0 }, [
-          content({ threadId: "preview", linked, readText }, entry, width, height - 53),
+          content(
+            { threadId: "preview", linked, modelAt, readText, dialog: true },
+            entry,
+            width,
+            height - 53,
+          ),
         ]),
       ]),
     ],
@@ -258,6 +263,20 @@ function modal({ entry, among, go, linked, room, readText, focusReturn, close })
 function content(input, entry, width, height) {
   if (entry.sizeBytes == null)
     return ui.emptyState({ symbol: symbolOf(entry), title: entry.name, detail: "Unavailable" });
+  if (entry.kind === "model") {
+    const { file, node } = input.modelAt(entry);
+    if (!file) return node;
+    return ui.htmlPage({
+      id: "gallery-" + input.threadId + "-" + entry.path,
+      title: entry.name,
+      model: file.path,
+      revision: file.modifiedAt,
+      width,
+      height,
+      wheelZooms: true,
+      dialog: input.dialog,
+    });
+  }
   if (input.linked && !isText(entry) && !entry.drawn) {
     const { file, node } = input.linked.bring(entry, symbolOf(entry));
     if (!file) return node;
@@ -291,11 +310,11 @@ function content(input, entry, width, height) {
         ],
       ),
     ]);
-  if (entry.kind === "html" || entry.kind === "model")
+  if (entry.kind === "html")
     return box({ w: "full", grow: 1, minH: 0, clip: true }, [
       ui.webSurface({
         id: "gallery-" + input.threadId + "-" + entry.path,
-        kind: /\.blend$/i.test(entry.path) ? "blender" : entry.kind === "model" ? "3d" : "html",
+        kind: "html",
         title: entry.name,
         src: entry.path.split("/").pop().replace(/[%?#]/g, encodeURIComponent),
         cwd,

@@ -4,6 +4,8 @@ const { button, emptyState } = require("./view");
 const REMOTE = /^(?:(?!file:)[a-z][a-z\d+.-]+:|\/\/)/i;
 const IMAGE = /!\[[^\]]*\]\(\s*(?:<([^>\n]+)>|([^\s()]+(?:\([^\s()]*\)[^\s()]*)*))[^()\n]*\)/g;
 
+const keyOf = (path, as) => (as === "model" ? "model:" + path : path);
+
 const written = (path) =>
   path.startsWith("file:") ? path : path.replace(/[%?#]/g, encodeURIComponent);
 
@@ -14,7 +16,7 @@ function drawn(shown) {
 }
 
 /** Where the files a thread shows are on this machine, which the kernel says for each path. */
-module.exports = function createShownFiles({ call, machineOf, changed }) {
+module.exports = function createShownFiles({ call, machineOf, isDraft, changed }) {
   const threads = new Map();
   const web = new Map();
   let version = 0;
@@ -30,11 +32,15 @@ module.exports = function createShownFiles({ call, machineOf, changed }) {
     shown.key = call("command.invoke", shown.command, shown.input(), undefined, null);
   }
 
-  /** The file at `path` as Markdown writes it, asked for the first time it is wanted. */
-  function shownAt(threadId, path, page, glance) {
+  /**
+   * The file at `path` as Markdown writes it, asked for the first time it is wanted: a "page" the
+   * thread shows by its id, a "model" as one file, or any other as it is.
+   */
+  function shownAt(threadId, path, as, glance) {
     if (!threads.has(threadId)) threads.set(threadId, new Map());
     const files = threads.get(threadId);
-    let shown = files.get(path);
+    const known = keyOf(path, as);
+    let shown = files.get(known);
     if (!shown) {
       shown = {
         command: "threads.file",
@@ -42,14 +48,14 @@ module.exports = function createShownFiles({ call, machineOf, changed }) {
         input() {
           const machine = machineOf(threadId);
           return {
-            threadId,
+            ...(!isDraft(threadId) && { threadId }),
             path,
-            ...(page && { page }),
+            ...(as && { [as]: true }),
             ...(machine && { machine, ...(shown.glance && { glance: true }) }),
           };
         },
       };
-      files.set(path, shown);
+      files.set(known, shown);
       ask(shown);
     }
     return shown;
@@ -58,7 +64,12 @@ module.exports = function createShownFiles({ call, machineOf, changed }) {
   /** What a file on `machine` shows until it is here, or why it didn't come. */
   function waiting(shown, { name, path }, machine, symbol) {
     const title = name ?? path.split("/").pop();
-    if (shown.key) return emptyState({ symbol, title, detail: `Copying from ${machine}…` });
+    if (shown.key)
+      return emptyState({
+        symbol,
+        title,
+        detail: machine ? `Copying from ${machine}…` : undefined,
+      });
     return emptyState({
       symbol,
       title,
@@ -68,8 +79,8 @@ module.exports = function createShownFiles({ call, machineOf, changed }) {
   }
 
   /** `entry` with its place on this machine as `file`, or the `node` to show until then or if it `failed`. */
-  function bring(threadId, entry, symbol = "file") {
-    const shown = shownAt(threadId, written(entry.path));
+  function bring(threadId, entry, symbol = "file", as) {
+    const shown = shownAt(threadId, written(entry.path), as);
     if (shown.glance && (shown.key || shown.file?.held)) ask(shown);
     shown.glance = false;
     const { file } = shown;
@@ -111,7 +122,7 @@ module.exports = function createShownFiles({ call, machineOf, changed }) {
   return {
     /** The HTML file at `path`, or of the page with that id: undefined until it is here, null when it can't be. */
     page(threadId, path, byId) {
-      const shown = shownAt(threadId, byId ? path : written(path), byId);
+      const shown = shownAt(threadId, byId ? path : written(path), byId ? "page" : undefined);
       shown.image = !byId;
       return shown.file;
     },
@@ -127,6 +138,19 @@ module.exports = function createShownFiles({ call, machineOf, changed }) {
       const { held, head, modifiedAt } = file;
       return { path: file.path, held, head, revision: modifiedAt, ...sourceOf(file) };
     },
+    /**
+     * The 3D model at `path` as one file: undefined until it is here, and `failed` with why when
+     * it can't be.
+     */
+    model(threadId, path) {
+      const shown = shownAt(threadId, written(path), "model", true);
+      shown.image = true;
+      const { file, error } = shown;
+      if (!file) return file === null ? { failed: error } : undefined;
+      return { path: file.path, held: file.held, revision: file.modifiedAt };
+    },
+    /** `entry`, a 3D model the person opened, as `file`, or the `node` to show until then. */
+    bringModel: (threadId, entry) => bring(threadId, entry, "grid", "model"),
     image: (threadId, path) => drawn(shownAt(threadId, written(path))),
     /** How to show the files of a thread on another machine, or null for one that runs here. */
     linked: (threadId) =>
@@ -144,10 +168,12 @@ module.exports = function createShownFiles({ call, machineOf, changed }) {
         : null,
     /** Asks for the file at `path` again if it was asked for, now whole, since it can have come or changed. */
     renew(threadId, path) {
-      const shown = threads.get(threadId)?.get(written(path));
-      if (!shown) return;
-      shown.glance = false;
-      ask(shown);
+      for (const as of [undefined, "model"]) {
+        const shown = threads.get(threadId)?.get(keyOf(written(path), as));
+        if (!shown) continue;
+        shown.glance = false;
+        ask(shown);
+      }
     },
     /** How many times it has called the kernel. */
     get asked() {

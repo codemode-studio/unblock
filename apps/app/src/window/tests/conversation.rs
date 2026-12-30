@@ -2654,7 +2654,7 @@ fn html_in_a_code_block_opens_as_a_page_on_a_click() {
                         "type": "assistant_message",
                         "phase": "final_answer",
                         "runId": "r1",
-                        "text": "Here is an HTML snippet:\n\n```html\n<button>Click me</button>\n```\n\nAnd a scene: [demo.blend](/tmp/nonexistent-demo.blend \"The scene\")",
+                        "text": "Here is an HTML snippet:\n\n```html\n<button>Click me</button>\n```",
                         "streaming": false
                     } }
                 ]
@@ -2663,19 +2663,13 @@ fn html_in_a_code_block_opens_as_a_page_on_a_click() {
     );
     rt.frame(0.3);
 
-    assert!(
-        rt.find("ws-card-embed-a1-0-false").is_some(),
-        "blender link must mount a webSurface card"
-    );
-    assert!(shows(&rt, "Blender"));
-
     assert!(rt.find("html-page-frame-fence-a1-0").is_none());
     rt.click("a1-preview-0");
     rt.frame(0.2);
     assert!(rt.find("html-page-frame-fence-a1-0").is_some());
     assert!(
         browser.borrow().is_empty(),
-        "a card nobody clicked started a browser"
+        "a page with an engine of its own started the other browser"
     );
 }
 

@@ -6,7 +6,6 @@ use rune::{
 };
 use rune_psychoscript::HostNode;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{
     cell::RefCell,
     collections::{HashMap, hash_map::DefaultHasher},
@@ -33,14 +32,6 @@ pub(crate) fn font_style() -> &'static str {
     &FONT_STYLE
 }
 
-static VIEWER_3D_HTML: LazyLock<String> = LazyLock::new(|| {
-    include_str!("../assets/viewer3d.html").replacen(
-        "</head>",
-        &format!("{}</head>", *FONT_STYLE),
-        1,
-    )
-});
-const MAX_3D_BYTES: u64 = 48 * 1024 * 1024;
 const MAX_HTML_BYTES: u64 = 16 * 1024 * 1024;
 const REFUSING_PROXY: &str = "127.0.0.1:9";
 const PROXY_LOOPBACK_TOO: &str = "<-loopback>";
@@ -83,16 +74,12 @@ impl Changes {
 pub enum SurfaceKind {
     Html,
     McpApp,
-    Model3d,
-    Blender,
 }
 
 impl SurfaceKind {
     fn parse(raw: &str) -> Self {
         match raw.to_ascii_lowercase().as_str() {
             "mcp-app" | "mcp_app" | "mcp" => Self::McpApp,
-            "3d" | "model3d" | "glb" | "gltf" | "stl" | "obj" => Self::Model3d,
-            "blender" | "blend" => Self::Blender,
             _ => Self::Html,
         }
     }
@@ -101,27 +88,6 @@ impl SurfaceKind {
         match self {
             Self::Html => "HTML",
             Self::McpApp => "MCP App",
-            Self::Model3d => "3D",
-            Self::Blender => "Blender",
-        }
-    }
-
-    fn icon(&self) -> &'static str {
-        match self {
-            Self::Html | Self::McpApp => "globe",
-            Self::Model3d | Self::Blender => "grid",
-        }
-    }
-
-    fn captures_wheel_inline(&self) -> bool {
-        matches!(self, Self::Model3d | Self::Blender)
-    }
-
-    fn loading(&self) -> &'static str {
-        match self {
-            Self::Blender => "Exporting Blender scene…",
-            Self::Model3d => "Loading 3D model…",
-            Self::Html | Self::McpApp => "Rendering preview…",
         }
     }
 }
@@ -324,7 +290,7 @@ impl Store {
     }
 
     fn load(&self, spec: &SurfaceSpec, shown: &Shown) {
-        shown.snapshot.lock().unwrap().status = SurfaceStatus::Loading(spec.kind.loading());
+        shown.snapshot.lock().unwrap().status = SurfaceStatus::Loading("Rendering preview…");
         self.send(WorkerCmd::Open {
             spec: spec.clone(),
             snapshot: shown.snapshot.clone(),
@@ -428,7 +394,7 @@ pub fn render_surface_card(spec: SurfaceSpec, palette: &theme::Palette, expanded
         .gap(8.0)
         .center_y()
         .fill(surface_1);
-    if let Some(glyph) = icons::render(spec.kind.icon(), 13.0, text_weak) {
+    if let Some(glyph) = icons::render("globe", 13.0, text_weak) {
         header = header.child(glyph);
     }
     header = header
@@ -589,16 +555,11 @@ pub fn render_surface_card(spec: SurfaceSpec, palette: &theme::Palette, expanded
                 }
                 _ => {
                     let (drag_id, wheel_id) = (spec.id.clone(), spec.id.clone());
-                    let capture_wheel = expanded || spec.kind.captures_wheel_inline();
                     let mut canvas = el()
                         .key(format!("ws-canvas-{}-{}", spec.id, expanded))
                         .size(w, h)
                         .pixels(&pixels)
-                        .cursor(if spec.kind.captures_wheel_inline() {
-                            Cursor::Grab
-                        } else {
-                            Cursor::Pointer
-                        })
+                        .cursor(Cursor::Pointer)
                         .on_drag(move |_: &mut Window, drag: &mut Drag, tx: &mut rune::Tx| {
                             let (event_type, buttons, click_count) = match drag.phase {
                                 Phase::Down => ("mousePressed", 1, 1),
@@ -621,7 +582,7 @@ pub fn render_surface_card(spec: SurfaceSpec, palette: &theme::Palette, expanded
                             STORE.with(|store| store.send(cmd));
                             tx.live_only();
                         });
-                    if capture_wheel {
+                    if expanded {
                         canvas = canvas.on_wheel(
                             move |_: &mut Window, event: WheelEvent, tx: &mut rune::Tx| {
                                 let cmd = WorkerCmd::Wheel {
@@ -742,7 +703,7 @@ fn render_full_surface(spec: SurfaceSpec, palette: &theme::Palette) -> El {
                         .center()
                         .gap(10.0)
                         .fill(bg_base);
-                    if let Some(glyph) = icons::render(spec.kind.icon(), 24.0, icon_weak) {
+                    if let Some(glyph) = icons::render("globe", 24.0, icon_weak) {
                         error_col = error_col.child(glyph);
                     }
                     error_col = error_col
@@ -769,17 +730,11 @@ fn render_full_surface(spec: SurfaceSpec, palette: &theme::Palette) -> El {
                     let focus_key = canvas_key.clone();
                     let (drag_id, wheel_id, key_id) =
                         (spec.id.clone(), spec.id.clone(), spec.id.clone());
-                    let cursor = if matches!(spec.kind, SurfaceKind::Model3d | SurfaceKind::Blender)
-                    {
-                        Cursor::Grab
-                    } else {
-                        Cursor::Default
-                    };
                     el().key(canvas_key)
                         .size(w, h)
                         .focusable(true)
                         .pixels(&pixels)
-                        .cursor(cursor)
+                        .cursor(Cursor::Default)
                         .on_drag(move |_: &mut Window, drag: &mut Drag, tx: &mut rune::Tx| {
                             if drag.phase == Phase::Down {
                                 tx.focus(focus_key.clone(), false);
@@ -872,14 +827,10 @@ pub fn node(palette_map: theme::Colors) -> HostNode {
             .number("width")
             .map(|n| n.clamp(240.0, max_w) as u32)
             .unwrap_or(720);
-        let default_h = match kind {
-            SurfaceKind::Model3d | SurfaceKind::Blender => 360.0,
-            _ => 320.0,
-        };
         let height = args
             .number("height")
             .map(|n| n.clamp(100.0, max_h) as u32)
-            .unwrap_or(default_h as u32);
+            .unwrap_or(320);
         let revision = args
             .number("revision")
             .filter(|n| n.is_finite() && *n >= 0.0)
@@ -1031,11 +982,6 @@ fn describe_cdp_error(raw: &str) -> String {
 enum Page {
     Url(String),
     Document(String),
-    Model {
-        name: String,
-        ext: String,
-        base64: String,
-    },
 }
 
 impl Page {
@@ -1069,47 +1015,6 @@ impl Page {
                 let contents = std::fs::read_to_string(&path)
                     .map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
                 Ok(Self::Document(wrap_html_with_theme(&contents)))
-            }
-            SurfaceKind::Model3d | SurfaceKind::Blender => {
-                let src = spec
-                    .src
-                    .as_deref()
-                    .ok_or("Missing 3D or Blender file path")?;
-                let path = in_folder(src)?;
-                if !path.is_file() {
-                    return Err(format!("File not found: {}", path.display()));
-                }
-                let name = path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("model")
-                    .to_owned();
-                let extension = path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .unwrap_or("glb")
-                    .to_ascii_lowercase();
-                let (model_path, ext) = if spec.kind == SurfaceKind::Blender || extension == "blend"
-                {
-                    (export_blend_to_glb(&path)?, "glb".to_owned())
-                } else {
-                    (path, extension)
-                };
-                let meta = std::fs::metadata(&model_path)
-                    .map_err(|e| format!("Cannot read 3D file: {e}"))?;
-                if meta.len() > MAX_3D_BYTES {
-                    return Err(format!(
-                        "3D model exceeds {} MiB limit.",
-                        MAX_3D_BYTES / (1024 * 1024)
-                    ));
-                }
-                let bytes =
-                    std::fs::read(&model_path).map_err(|e| format!("Cannot read 3D file: {e}"))?;
-                Ok(Self::Model {
-                    name,
-                    ext,
-                    base64: STANDARD.encode(&bytes),
-                })
             }
         }
     }
@@ -1465,20 +1370,6 @@ fn show_page<B: Cdp>(
             }
         }
         Page::Document(html) => set_document(cdp, session, &html)?,
-        Page::Model { name, ext, base64 } => {
-            set_document(cdp, session, &VIEWER_3D_HTML)?;
-            let expr = format!(
-                "window.__UNBLOCK_LOAD_3D__({}, {}, {})",
-                serde_json::to_string(&name).unwrap(),
-                serde_json::to_string(&ext).unwrap(),
-                serde_json::to_string(&base64).unwrap(),
-            );
-            cdp.call(
-                session,
-                "Runtime.evaluate",
-                json!({ "expression": expr, "awaitPromise": false }),
-            )?;
-        }
     }
     Ok(session_id)
 }
@@ -1593,123 +1484,6 @@ html::-webkit-scrollbar, body::-webkit-scrollbar { display: none; }
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\">{theme_style}</head><body>{trimmed}</body></html>"
     )
-}
-
-fn export_blend_to_glb(blend_path: &Path) -> Result<PathBuf, String> {
-    let meta = std::fs::metadata(blend_path)
-        .map_err(|e| format!("Cannot read {}: {e}", blend_path.display()))?;
-    let mtime = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let mut hasher = Sha256::new();
-    hasher.update(blend_path.to_string_lossy().as_bytes());
-    hasher.update(b":");
-    hasher.update(mtime.to_le_bytes());
-    hasher.update(meta.len().to_le_bytes());
-    let digest = hasher.finalize();
-    let mut hex = String::with_capacity(24);
-    for b in &digest[..12] {
-        use std::fmt::Write;
-        let _ = write!(hex, "{b:02x}");
-    }
-    let cache_dir = std::env::temp_dir().join("unblock-blender-cache");
-    std::fs::create_dir_all(&cache_dir)
-        .map_err(|e| format!("Cannot create Blender cache directory: {e}"))?;
-    let out_glb = cache_dir.join(format!("{hex}.glb"));
-    if out_glb.is_file() && std::fs::metadata(&out_glb).is_ok_and(|m| m.len() > 0) {
-        return Ok(out_glb);
-    }
-
-    let blender = find_blender().ok_or_else(|| {
-        "Blender is not installed on PATH. Install Blender to preview .blend files.".to_owned()
-    })?;
-
-    static NEXT_EXPORT: AtomicU64 = AtomicU64::new(0);
-    let id = NEXT_EXPORT.fetch_add(1, Ordering::Relaxed);
-    let temporary = cache_dir.join(format!("{hex}-{}-{id}.glb", std::process::id()));
-    let result = run_blender(&blender, blend_path, &temporary).and_then(|()| {
-        std::fs::rename(&temporary, &out_glb)
-            .map_err(|e| format!("Cannot cache Blender preview: {e}"))
-    });
-    if let Err(error) = result {
-        let _ = std::fs::remove_file(&temporary);
-        return Err(error);
-    }
-    Ok(out_glb)
-}
-
-fn run_blender(blender: &Path, blend_path: &Path, out_glb: &Path) -> Result<(), String> {
-    let py = format!(
-        "import bpy; bpy.ops.export_scene.gltf(filepath={}, export_format='GLB')",
-        serde_json::to_string(&out_glb.to_string_lossy()).unwrap()
-    );
-    let output = Command::new(blender)
-        .arg("--background")
-        .arg("--factory-startup")
-        .arg("--disable-autoexec")
-        .arg(blend_path)
-        .args(["--python-exit-code", "1"])
-        .arg("--python-expr")
-        .arg(&py)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| format!("Failed to launch Blender: {e}"))?;
-
-    if !output.status.success() || !out_glb.metadata().is_ok_and(|m| m.len() > 0) {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let tail = stderr
-            .lines()
-            .rev()
-            .take(4)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect::<Vec<_>>()
-            .join(" ");
-        return Err(format!(
-            "Blender export failed (exit {:?}): {}",
-            output.status.code(),
-            if tail.is_empty() {
-                "no output".into()
-            } else {
-                tail
-            }
-        ));
-    }
-    Ok(())
-}
-
-fn find_blender() -> Option<PathBuf> {
-    if let Ok(p) = std::env::var("UNBLOCK_BLENDER") {
-        let path = PathBuf::from(p);
-        if path.is_file() {
-            return Some(path);
-        }
-    }
-    for candidate in [
-        "/usr/bin/blender",
-        "/usr/local/bin/blender",
-        "/Applications/Blender.app/Contents/MacOS/Blender",
-    ] {
-        let path = PathBuf::from(candidate);
-        if path.is_file() {
-            return Some(path);
-        }
-    }
-    if let Ok(paths) = std::env::var("PATH") {
-        for dir in std::env::split_paths(&paths) {
-            let p = dir.join("blender");
-            if p.is_file() {
-                return Some(p);
-            }
-        }
-    }
-    None
 }
 
 fn find_chromium() -> Option<PathBuf> {

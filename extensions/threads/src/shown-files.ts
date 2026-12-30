@@ -15,9 +15,11 @@ import * as ThreadManagementService from "@unblock/orchestration/orchestration/T
 import { Command, Machine } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import { type Drive, refuse } from "./commands.ts";
 import { kindOf, pathIn, reachedBy } from "./media.ts";
+import * as Models from "./models.ts";
 import * as WebImages from "./web-image.ts";
 
 const MIB = 1024 * 1024;
@@ -26,6 +28,7 @@ const PART_MOST = 2_900_000;
 /** What comes over as soon as it is on screen. A larger image never does, any other file when the person opens it. */
 const IMAGE_MOST = 64 * MIB;
 const FILE_MOST = 512 * MIB;
+const MODEL_MOST = 256 * MIB;
 const COPIES_MOST = 2048 * MIB;
 /** What the thread draws small from its first lines. */
 const READABLE = /\.(md|markdown|txt|csv|tsv)$/i;
@@ -44,12 +47,17 @@ const File = Command.make("threads.file", {
   expose: ["cli", "link"],
   acceptsLinks: true,
   input: Schema.Struct({
-    threadId: ThreadId,
+    threadId: Schema.optional(ThreadId).annotate({
+      description: "Omit for a file no thread shows yet, by its absolute path.",
+    }),
     path: Schema.NonEmptyString.check(Schema.isMaxLength(4096)).annotate({
       description: "Absolute, or from the thread's folder. For a page the thread shows, its id.",
     }),
     page: Schema.optional(Schema.Literal(true)).annotate({
       description: "path is the attachmentId threads.renderHtml answered with.",
+    }),
+    model: Schema.optional(Schema.Literal(true)).annotate({
+      description: "path is a 3D model, wanted as one file with its geometry and images inside.",
     }),
     machine: Schema.optional(Schema.String.check(Schema.isMaxLength(64))).annotate({
       description: "The linked machine it runs on.",
@@ -82,9 +90,11 @@ const WebImage = Command.make("threads.webImage", {
   output: Schema.Struct(Place),
 });
 
-const found = async (path: string, reached: "any" | ReadonlyArray<string>) => {
+const isShown = (path: string) => kindOf(path) !== null;
+
+const found = async (path: string, reached: "any" | ReadonlyArray<string>, allowed = isShown) => {
   const real = await NodeFS.promises.realpath(path);
-  if (kindOf(real) === null) return null;
+  if (!allowed(real)) return null;
   if (reached !== "any" && !reached.some((folder) => Folders.isWithin(real, folder))) return null;
   const stat = await NodeFS.promises.stat(real);
   return stat.isFile() && stat.size > 0
@@ -148,6 +158,7 @@ const makeCopies = (root: string, failure: Drive["failure"]) => {
     name: string,
     fill: (
       append: (bytes: Uint8Array) => Effect.Effect<void, Command.Failure>,
+      partial: string,
     ) => Effect.Effect<void, Command.Failure>,
   ) => {
     const folder = NodePath.join(root, hashOf(JSON.stringify(key)));
@@ -156,10 +167,10 @@ const makeCopies = (root: string, failure: Drive["failure"]) => {
     const partial = `${folder}.${NodeCrypto.randomUUID()}`;
     return Effect.gen(function* () {
       yield* step(() => NodeFS.promises.mkdir(partial, { recursive: true, mode: 0o700 }));
-      yield* fill((bytes) =>
-        step(() =>
-          NodeFS.promises.appendFile(NodePath.join(partial, name), bytes, { mode: 0o600 }),
-        ),
+      const written = NodePath.join(partial, name);
+      yield* fill(
+        (bytes) => step(() => NodeFS.promises.appendFile(written, bytes, { mode: 0o600 })),
+        written,
       );
       yield* step(async () => {
         await NodeFS.promises.rename(partial, folder).catch((error: unknown) => {
@@ -189,20 +200,56 @@ export const register = Effect.fnUntraced(function* (
       ? resolveAttachmentPathById({ attachmentsDir, attachmentId })
       : null;
 
-  const here = ({ threadId, path, page, from }: Input, caller: Caller) =>
+  const making = yield* Semaphore.make(1);
+  const forModel = <A>(run: (signal: AbortSignal) => Promise<A>) =>
+    Effect.tryPromise({
+      try: run,
+      catch: (error) =>
+        error instanceof Models.Unshowable
+          ? new Command.Failure({ reason: error.message })
+          : failure(error),
+    });
+
+  /** The model `file` as one file, which it can be already. */
+  const wholeModel = (file: Models.Found, reached: "any" | ReadonlyArray<string>) =>
     Effect.gen(function* () {
-      const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(failure));
-      if (shell === null || shell.deletedAt !== null) {
-        return yield* refuse(`There is no thread ${threadId}.`);
-      }
-      const folder = yield* workspaces.agentFolder(shell).pipe(Effect.mapError(failure));
+      const whole = yield* forModel(() =>
+        Models.wholeOf(file, (part) => found(part, reached, Models.isPart), MODEL_MOST),
+      );
+      if (whole === null) return file;
+      const path = yield* making.withPermit(
+        Effect.suspend(() =>
+          copies.keep(whole.key, whole.name, (_, to) =>
+            forModel((signal) => whole.write(to, signal)),
+          ),
+        ),
+      );
+      const { size } = yield* forModel(() => NodeFS.promises.stat(path));
+      return { path, sizeBytes: size, modifiedAt: whole.modifiedAt };
+    });
+
+  const folderOf = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(failure));
+    if (shell === null || shell.deletedAt !== null) {
+      return yield* refuse(`There is no thread ${threadId}.`);
+    }
+    return yield* workspaces.agentFolder(shell).pipe(Effect.mapError(failure));
+  });
+
+  const here = ({ threadId, path, page, model, from }: Input, caller: Caller) =>
+    Effect.gen(function* () {
+      const folder = threadId === undefined ? "/" : yield* folderOf(threadId);
       const named = page ? pageAt(path) : pathIn(path, folder);
       const reached = page ? "any" : yield* reachedBy(caller, folders);
-      const file =
+      const written =
         named === null
           ? null
           : yield* Effect.promise(() => found(named, reached).catch(() => null));
-      if (file === null) return yield* refuse(`There is no file to show at ${path}.`);
+      if (written === null) return yield* refuse(`There is no file to show at ${path}.`);
+      if (model && kindOf(written.path) !== "model") {
+        return yield* refuse(`${path} is not a 3D model.`);
+      }
+      const file = model ? yield* wholeModel(written, reached) : written;
       if (from === undefined) {
         if (!READABLE.test(file.path)) return file;
         const head = yield* Effect.tryPromise({ try: () => headOf(file.path), catch: failure });
@@ -215,13 +262,23 @@ export const register = Effect.fnUntraced(function* (
       return { ...file, data };
     });
 
-  const copied = (machine: string, { threadId, path, page, glance }: Input, caller: Caller) =>
+  const copied = (
+    machine: string,
+    { threadId, path, page, model, glance }: Input,
+    caller: Caller,
+  ) =>
     Effect.gen(function* () {
       const ask = (part: Pick<Input, "from"> = {}) =>
         links
           .call(machine, {
             command: File.id,
-            input: { threadId, path, ...(page && { page }), ...part },
+            input: {
+              ...(threadId && { threadId }),
+              path,
+              ...(page && { page }),
+              ...(model && { model }),
+              ...part,
+            },
             caller,
           })
           .pipe(Effect.flatMap(Schema.decodeUnknownEffect(File.output)), Effect.mapError(failure));

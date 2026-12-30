@@ -1,6 +1,8 @@
 const {
   audioStrip,
   fileKind,
+  htmlPage,
+  iconButton,
   mediaBlock,
   mediaKind,
   pdfCover,
@@ -19,8 +21,11 @@ const LINK =
 const TEXT = /\.(md|markdown|txt|csv|tsv)$/i;
 const DEFINITION = /^ {0,3}\[[^\]]+\]:\s*\S/;
 
-const kindOf = (path) =>
-  fileKind(path) === "image" ? "image" : (mediaKind(path) ?? (TEXT.test(path) ? "text" : null));
+const kindOf = (path) => {
+  const kind = fileKind(path);
+  if (kind === "image" || kind === "model") return kind;
+  return mediaKind(path) ?? (TEXT.test(path) ? "text" : null);
+};
 
 const COMMAS = /,(?:"((?:[^"]|"")*)"|([^,]*))/g;
 const TABS = /\t(?:"((?:[^"]|"")*)"|([^\t]*))/g;
@@ -28,6 +33,9 @@ const TABS = /\t(?:"((?:[^"]|"")*)"|([^\t]*))/g;
 const MARKS = /!?\[([^\]]*)\]\([^)]*\)|\*\*|__|`/g;
 
 const AUDIO_HEIGHT = 56;
+const MODEL_HEIGHT = 420;
+const MODEL_BESIDE_HEIGHT = 270;
+const MODEL_GAP = 4;
 const docWidth = 240;
 const docHeight = 132;
 const docLines = 8;
@@ -95,11 +103,11 @@ function split(markdown, streaming) {
 }
 
 /** A file that is gone, or that this thread may not show. */
-const lostLine = ({ key, title }) =>
+const lostLine = ({ key, title, failed }) =>
   row({ key, w: "full", h: 20, gap: 8, align: "center" }, [
     icon("file", "icon-weaker", 14),
-    label(title, "meta", { truncate: true, minW: 0 }),
-    label("Unavailable", "meta", { color: "text-weaker", shrink: false }),
+    label(failed ?? title, "meta", { truncate: true, minW: 0 }),
+    failed ? null : label("Unavailable", "meta", { color: "text-weaker", shrink: false }),
   ]);
 
 const line = (text, props) =>
@@ -153,7 +161,8 @@ function sheet({ path, at }) {
 /** A document as a small picture of how it starts, with its name beneath. */
 function document(file, open) {
   const { key, kind, title, at } = file;
-  const face = icon(kind === "audio" ? "audio" : "file", "icon-weaker", 20);
+  const symbol = { audio: "audio", model: "grid" }[kind] ?? "file";
+  const face = icon(symbol, "icon-weaker", 20);
   const bare = row({ w: "full", h: docHeight, center: true }, [face]);
   const drawn =
     kind === "pdf" && at?.path && !at.held
@@ -202,9 +211,56 @@ const recording = ({ key, title, at }) =>
     label(title, "meta", { truncate: true, minW: 0 }),
   ]);
 
+/** A 3D model, live on the thread's own background. */
+const model = (file, width, height, open) =>
+  col({ key: "model-" + file.key, w: width, gap: 4, shrink: false }, [
+    box({ w: width, h: height, hoverGroup: true, hoverTransition: 0.15 }, [
+      file.at
+        ? htmlPage({
+            id: file.key,
+            title: file.title,
+            model: file.at.path,
+            revision: file.at.revision,
+            width,
+            height,
+          })
+        : null,
+      box({ pin: { top: 8, right: 8 }, revealOnHover: true, hoverTransition: 0.15 }, [
+        iconButton({
+          key: file.key,
+          title: "Open full screen",
+          symbol: "expand",
+          fill: "surface-floating",
+          border: "border-base",
+          borderWidth: 0.5,
+          onPress: () => open(file),
+        }),
+      ]),
+    ]),
+    label(file.title, "meta", { w: "full", truncate: true, textAlign: "center" }),
+  ]);
+
+/** Models two beside each other, the first of an odd number across the whole width. */
+function models(files, width, open) {
+  const odd = files.length % 2;
+  const half = Math.floor((width - MODEL_GAP) / 2);
+  const pairs = files
+    .slice(odd)
+    .flatMap((file, index, rest) => (index % 2 ? [] : [[file, rest[index + 1]]]));
+  return [
+    ...files.slice(0, odd).map((file) => model(file, width, MODEL_HEIGHT, open)),
+    ...pairs.map((pair) =>
+      row(
+        { key: "models-" + pair[0].key, w: "full", gap: MODEL_GAP },
+        pair.map((file) => model(file, half, MODEL_BESIDE_HEIGHT, open)),
+      ),
+    ),
+  ];
+}
+
 /**
- * Files next to each other in a message: its images and videos as one block, then what can be
- * heard, then the documents, then a line for each that is gone. A file's `at` is where it is on
+ * Files next to each other in a message: its images and videos as one block, then its 3D models,
+ * then what can be heard, then the documents, then a line for each that is gone. A file's `at` is where it is on
  * this machine, undefined until it is there and null when it can't be. `open` hears which to show
  * larger.
  */
@@ -212,7 +268,8 @@ function group({ id, files, width, height, end, captions, open }) {
   const there = files.filter(({ at }) => at !== null);
   const visual = there.filter(({ kind }) => kind === "image" || kind === "video");
   const heard = there.filter(({ kind, at }) => kind === "audio" && !at?.held);
-  const documents = there.filter((file) => !visual.includes(file) && !heard.includes(file));
+  const live = there.filter(({ kind, at }) => kind === "model" && !at?.held);
+  const documents = there.filter((file) => ![visual, heard, live].flat().includes(file));
   return col({ w: "full", gap: 12, align: end ? "end" : "start" }, [
     visual.length
       ? mediaBlock({
@@ -237,6 +294,7 @@ function group({ id, files, width, height, end, captions, open }) {
           onOpen: ({ index }) => open(files[index]),
         })
       : null,
+    ...models(live, width, open),
     ...heard.map(recording),
     documents.length
       ? row(

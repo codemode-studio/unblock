@@ -487,9 +487,8 @@ function isImagePath(path, mimeType) {
 function previewKindForPath(path) {
   if (!path || typeof path !== "string") return null;
   const clean = path.split(/[?#]/)[0].toLowerCase();
-  if (clean.endsWith(".blend")) return "blender";
   const kind = fileKind(clean);
-  if (kind === "model") return "3d";
+  if (kind === "model") return "model";
   return kind === "page" ? "html" : mediaKind(clean);
 }
 
@@ -596,13 +595,12 @@ const mediaCards = {
   video: { symbol: "play", title: "Video" },
   audio: { symbol: "audio", title: "Audio" },
   pdf: { symbol: "file", title: "PDF" },
+  model: { symbol: "grid", title: "3D model" },
 };
 
 const cards = {
   ...mediaCards,
   html: { symbol: "globe", title: "Page" },
-  "3d": { symbol: "grid", title: "3D model" },
-  blender: { symbol: "grid", title: "3D model" },
 };
 
 const symbolOf = (name) => mediaCards[mediaKind(name)]?.symbol ?? "file";
@@ -1970,18 +1968,26 @@ function placed(id, shown, links) {
     const at = !path
       ? null
       : files
-        ? files.file(links.threadId, path)
+        ? (file.kind === "model" ? files.model : files.file)(links.threadId, path)
         : { path, revision: 0, ...sourceOf({ path }) };
     const title = file.title || file.path.split("/").pop();
-    return { ...file, key: "media-" + id + "-" + index, title, path, at };
+    const failed = at?.failed;
+    return {
+      ...file,
+      key: "media-" + id + "-" + index,
+      title,
+      path,
+      at: failed ? null : at,
+      failed,
+    };
   });
 }
 
 /** Shows `file` larger over the thread, with the others of its message beside it. */
 function openShown(files, links) {
-  const entryOf = ({ key, path, at, title }) => ({
+  const entryOf = ({ key, kind, path, at, title }) => ({
     ...(path
-      ? entryAt(elsewhere(links) ? path : (at?.path ?? path))
+      ? entryAt(elsewhere(links) || kind === "model" ? path : (at?.path ?? path))
       : { ...attachedEntry({ name: title, path: key }), kind: "image", drawn: at }),
     name: title,
     modifiedAt: at?.revision ?? 0,
@@ -2157,17 +2163,7 @@ function renderProse(
     ...embeds.map((embed, idx) =>
       embed.kind === "html" && !isUrl(embed.src)
         ? pageIn("embed-" + id + "-" + idx, embed, links, surfaceW)
-        : mediaCards[embed.kind] || embed.kind === "html" || elsewhere(links)
-          ? renderMediaChip(embed, "media-" + id + "-" + idx, links)
-          : webSurface({
-              id: "embed-" + id + "-" + idx,
-              kind: embed.kind,
-              title: embed.title,
-              src: embed.src,
-              cwd: links?.cwd,
-              width: surfaceW,
-              height: 360,
-            }),
+        : renderMediaChip(embed, "media-" + id + "-" + idx, links),
     ),
   ]);
 }
@@ -4391,7 +4387,7 @@ function commentChips(threadId) {
 
 const thumbnail = 64;
 
-const entryKinds = { blender: "model", "3d": "model", pdf: "file" };
+const entryKinds = { pdf: "file" };
 
 /** An attached file as the gallery lists it. */
 function attachedEntry({ name, path, type, mimeType, sizeBytes }) {

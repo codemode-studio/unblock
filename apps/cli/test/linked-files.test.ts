@@ -1,5 +1,6 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as Effect from "effect/Effect";
@@ -148,6 +149,101 @@ it(
       expect(await studio.run(why(invoke("threads.file", outside)))).toContain("no file to show");
     } finally {
       vi.unstubAllEnvs();
+    }
+  },
+);
+
+const buffers = (uri: string) => JSON.stringify({ buffers: [{ uri }], images: [] });
+const data = (type: string, text: string) =>
+  `data:${type};base64,${Buffer.from(text).toString("base64")}`;
+
+it(
+  "makes a 3D model one file with its parts inside, here and on a linked machine, takes no part from outside, and exports Blender's",
+  SLOW,
+  async () => {
+    const tools = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "un-blender-"));
+    const blender = NodePath.join(tools, "blender");
+    const exporter = `#!/bin/sh
+case "$*" in *broken.blend*) exit 1;; esac
+for last; do :; done
+to=$(printf %s "$last" | sed 's/.*filepath="\\([^"]*\\)".*/\\1/')
+printf 'exported ' > "$to"
+`;
+    NodeFS.writeFileSync(blender, exporter, { mode: 0o755 });
+    vi.stubEnv("UNBLOCK_BLENDER", blender);
+    try {
+      const [here, studio] = await Promise.all([computer("macbook"), computer("studio")]);
+      await link(here, studio, "studio", "full-access");
+      const folder = repository(NodePath.join(studio.home, "monodrive"));
+      const write = (name: string, text: string) => {
+        const path = NodePath.join(folder, name);
+        NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
+        NodeFS.writeFileSync(path, text);
+      };
+      NodeFS.writeFileSync(NodePath.join(studio.home, "outside.bin"), "outside");
+      write("the parts/crate.bin", "geometry");
+      write("skin.png", "skin");
+      write(
+        "crate.gltf",
+        JSON.stringify({
+          buffers: [{ uri: "the%20parts/crate.bin" }],
+          images: [{ uri: "skin.png" }, { uri: "gone.png" }, { bufferView: 0 }],
+        }),
+      );
+      write("outside.gltf", buffers("../outside.bin"));
+      write("secret.gltf", buffers("../.env"));
+      write("crate.obj", "mtllib crate.mtl\nv 0 0 0\n");
+      write(
+        "crate.mtl",
+        "newmtl a\nmap_Kd -s 2 2 2 -clamp on C:\\art\\skin.png\nmap_Bump no.png\n",
+      );
+      write("crate.blend", "blend");
+      write("broken.blend", "blend");
+      const { threadId } = await studio.run(
+        invoke<{ threadId: string }>("threads.create", {
+          folder,
+          workspace: { type: "folder" },
+          modelSelection: scripted,
+          accessMode: "full-access",
+        }),
+      );
+      const model = (path: string) => ({ threadId, path, model: true });
+      const far = (path: string) =>
+        invoke<Place>("threads.file", { ...model(path), machine: "studio" });
+
+      const gltf = await here.run(far("crate.gltf"));
+      expect(gltf.path.startsWith(here.home)).toBe(true);
+      const whole = JSON.parse(NodeFS.readFileSync(gltf.path, "utf8"));
+      expect(whole.buffers).toEqual([{ uri: data("application/octet-stream", "geometry") }]);
+      expect(whole.images[0]).toEqual({ uri: data("image/png", "skin") });
+      expect(whole.images[1].uri).toMatch(/^data:image\/png/);
+      expect(whole.images[2]).toEqual({ bufferView: 0 });
+
+      write("the parts/crate.bin", "other geometry");
+      const again = await here.run(far("crate.gltf"));
+      expect(NodeFS.readFileSync(again.path, "utf8")).toContain(
+        data("application/octet-stream", "other geometry"),
+      );
+
+      const obj = NodeFS.readFileSync((await here.run(far("crate.obj"))).path, "utf8");
+      const [, library = ""] = obj.match(/^mtllib data:text\/plain;base64,(\S+)$/m) ?? [];
+      expect(Buffer.from(library, "base64").toString()).toBe(
+        `newmtl a\nmap_Kd -s 2 2 2 ${data("image/png", "skin")}\n\n`,
+      );
+
+      const blend = await here.run(far("crate.blend"));
+      expect(NodePath.basename(blend.path)).toBe("crate.glb");
+      expect(NodeFS.readFileSync(blend.path, "utf8")).toBe("exported ");
+      expect(await here.run(why(far("broken.blend")))).toContain("couldn't export broken.blend");
+
+      const limited = { who: "person", level: "read-only" } as const;
+      expect(
+        await studio.run(why(invokeAs(limited, "threads.file", model("outside.gltf")))),
+      ).toContain("needs ../outside.bin, which isn't there");
+      expect(await here.run(why(far("secret.gltf")))).toContain("needs ../.env");
+    } finally {
+      vi.unstubAllEnvs();
+      NodeFS.rmSync(tools, { recursive: true, force: true });
     }
   },
 );

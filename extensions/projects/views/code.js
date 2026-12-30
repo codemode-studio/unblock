@@ -284,28 +284,28 @@ function pageOf(input, doc, file) {
 function content(input, doc, file, line, find) {
   if (!file) return label("File unavailable", "body", { pad: 16 });
   const named = file.relativePath ?? input.tab.path ?? "";
-  const isBlend = /\.blend$/i.test(named);
   const isModel = ui.fileKind(named) === "model" && (file.binary || !doc.source);
   const isImage = file.binary && ui.fileKind(named) === "image";
-  const drawn = isModel || isImage || (file.binary && ui.mediaKind(named));
+  const drawn = isImage || (file.binary && ui.mediaKind(named));
   const { root, rel, node } = drawn ? placeOf(input, file) : {};
   if (node) return node;
   const panelW = Math.max(240, Math.round(input.width ?? 480));
   const chromeH = 44 + (find ? 44 : 0) + (isCut(doc, file) ? 24 : 0);
   const panelH = Math.max(120, Math.round((input.height ?? 520) - chromeH));
   if (isModel) {
+    const { file: model, node: waiting } = input.modelAt({
+      path: within(input.cwd ?? input.project?.workspaceRoot, named),
+    });
+    if (!model) return waiting;
     return box({ key: "binary-preview", w: "full", grow: 1, minH: 0, clip: true }, [
-      ui.webSurface({
+      ui.htmlPage({
         id: "code-3d-" + doc.key,
-        kind: isBlend ? "blender" : "3d",
         title: nameOf(named),
-        src: rel,
-        cwd: root,
+        model: model.path,
+        revision: model.modifiedAt,
         width: panelW,
         height: panelH,
-        open: true,
-        chromeless: true,
-        revision: doc.revision ?? 0,
+        wheelZooms: true,
       }),
     ]);
   }

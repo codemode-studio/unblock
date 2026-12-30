@@ -26,6 +26,7 @@ const IGNORED = [
   "refs/**",
   ".claude/**",
   "assets/**",
+  "apps/app/assets/model-viewer/**",
   "node_modules",
   "dist",
   "target",

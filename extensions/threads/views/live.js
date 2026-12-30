@@ -404,6 +404,7 @@ const changeCards = require("./change-card")({
 const shownFiles = require("./shown-files")({
   call,
   machineOf: (threadId) => placed.get(threadId),
+  isDraft: (threadId) => threadId === draftId,
   changed: () => loaded && refresh(),
 });
 
@@ -1459,6 +1460,7 @@ function filePreview() {
     among,
     go: (next) => previewFile(next, focusReturn, among),
     linked: shownFiles.linked(threadId),
+    modelAt: (model) => shownFiles.bringModel(threadId, model),
     room,
     focusReturn,
     readText(_, size) {
@@ -1479,6 +1481,7 @@ function gallery(input) {
     ...input,
     lists: media.lists,
     linked: shownFiles.linked(input.threadId),
+    modelAt: (model) => shownFiles.bringModel(input.threadId, model),
     readText(entry, size) {
       reader = Object.assign(fileText(reader, input.threadId, entry), { gallery: true });
       return reader.render({ ...input, ...size });
@@ -1688,7 +1691,14 @@ function panel(view, input) {
       if (input.tab.path) shownFiles.renew(threadId, folder + "/" + input.tab.path);
     }
     return motion({ w: "full", grow: 1, minH: 0 }, [
-      reader.render({ ...input, linked: shownFiles.linked(threadId) }, open),
+      reader.render(
+        {
+          ...input,
+          linked: shownFiles.linked(threadId),
+          modelAt: (model) => shownFiles.bringModel(threadId, model),
+        },
+        open,
+      ),
     ]);
   }
   reader = null;

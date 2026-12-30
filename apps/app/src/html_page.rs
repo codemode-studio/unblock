@@ -1,6 +1,6 @@
 //! The HTML pages a thread shows in place. An engine of their own draws them, each only while its
 //! row is on or near the screen. They load what is public on the web, and nothing on this machine
-//! or its network.
+//! or its network. A 3D model is such a page too, which loads nothing but itself.
 
 use crate::{
     browser_surface::tunnel::{self, Proxy},
@@ -13,8 +13,8 @@ use crate::{
 };
 use browser_pane::{BrowserHost, ContextKind, EngineStatus};
 use rune::{
-    Color, El, Key, KeyEvent, MagnifyEvent, RegionToken, RetainedRegion, TextStyle, Tx, WheelEvent,
-    col, el, text, time::Instant,
+    Color, El, Key, KeyEvent, MagnifyEvent, PointerButton, RegionToken, RetainedRegion, TextStyle,
+    Tx, WheelEvent, col, el, text, time::Instant,
 };
 use rune_psychoscript::{HostNode, NodeArgs};
 use serde_json::{Value, json};
@@ -45,25 +45,59 @@ const ASKS_AGAIN: f64 = 0.3;
 const SCROLL_GOES_ON: Duration = Duration::from_millis(200);
 
 /// A page runs scripts. It opens no windows, saves no files and gets none of this machine's devices.
-const HEADERS: &str = "Content-Type: text/html; charset=utf-8\r\n\
-    Content-Security-Policy: sandbox allow-scripts allow-same-origin\r\n\
-    Permissions-Policy: camera=(), microphone=(), geolocation=(), display-capture=(), \
-    clipboard-read=(), usb=(), serial=(), hid=(), midi=(), local-fonts=(), idle-detection=()\r\n\
+const RULES: &str = "sandbox allow-scripts allow-same-origin";
+const MODEL_RULES: &str = "sandbox allow-scripts allow-same-origin; default-src 'none'; \
+    script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src blob:; \
+    connect-src 'self' data: blob:; img-src data: blob:; style-src 'unsafe-inline'; font-src data:";
+const HEADERS: &str = "Permissions-Policy: camera=(), microphone=(), geolocation=(), \
+    display-capture=(), clipboard-read=(), usb=(), serial=(), hid=(), midi=(), local-fonts=(), \
+    idle-detection=()\r\n\
     Referrer-Policy: no-referrer\r\n\
     Cache-Control: no-store\r\n\
     X-Content-Type-Options: nosniff\r\n\
     Connection: close\r\n";
+
+const HTML: &str = "text/html; charset=utf-8";
+/// Built by `scripts/model-viewer/build.ts`.
+const VIEWER: [(&str, &str, &[u8]); 3] = [
+    (
+        "/viewer.js",
+        "text/javascript",
+        include_bytes!("../assets/model-viewer/viewer.js"),
+    ),
+    (
+        "/draco/draco_wasm_wrapper.js",
+        "text/javascript",
+        include_bytes!("../assets/model-viewer/draco_wasm_wrapper.js"),
+    ),
+    (
+        "/draco/draco_decoder.wasm",
+        "application/wasm",
+        include_bytes!("../assets/model-viewer/draco_decoder.wasm"),
+    ),
+];
+const MODEL_STYLE: &str = "html{padding:0}html,body{height:100%;overflow:hidden}\
+    body{display:grid;place-items:center;font-size:13px;color:var(--muted-foreground);\
+    user-select:none}\
+    canvas{display:block;width:100%;height:100%;cursor:grab;outline:none;\
+    mask:linear-gradient(transparent,#000 20px calc(100% - 20px),transparent),\
+    linear-gradient(to right,transparent,#000 20px calc(100% - 20px),transparent);mask-composite:intersect}\
+    canvas:active{cursor:grabbing}";
+/// How much nearer or farther a point of scrolling takes a model.
+const ZOOMS_BY: f32 = 0.0015;
 
 const LEAST_HEIGHT: f32 = 80.;
 /// The engine draws no larger side than this, in the display's own pixels.
 const LARGEST_SIDE: f32 = 8192.;
 const HEIGHTS_KEPT: usize = 400;
 const LARGEST_FILE: u64 = 16 * 1024 * 1024;
+const LARGEST_MODEL: u64 = 256 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Source {
     Html(Arc<str>),
     File { path: PathBuf, revision: u64 },
+    Model { path: PathBuf, revision: u64 },
 }
 
 /// What a page asked of the window.
@@ -74,6 +108,7 @@ enum Wish {
 
 /// What the engine gets when it asks for a page.
 struct Document {
+    title: String,
     source: Source,
     theme: Arc<Value>,
     /// The theme it was last sent with.
@@ -115,6 +150,8 @@ struct Page {
     drawn: bool,
     /// Whether what is under the pointer can go up, down, left and right.
     scrolls: [bool; 4],
+    /// The wheel takes a model nearer instead of scrolling what is around it.
+    wheel_zooms: bool,
     failed: bool,
     note: Option<String>,
 }
@@ -220,6 +257,7 @@ impl Page {
         self.sends = 0;
         let context = Pages::context(&self.name, Some(pages.proxy()?));
         let document = Document {
+            title: self.title.clone(),
             source: self.source.clone(),
             theme: self.theme.clone(),
             sent: self.theme.clone(),
@@ -272,6 +310,10 @@ impl Page {
             lock(&pages.documents).remove(&self.name);
         }
         self.forget();
+    }
+
+    fn is_model(&self) -> bool {
+        matches!(self.source, Source::Model { .. })
     }
 
     fn tell(&self, host: &mut BrowserHost, script: String) {
@@ -333,7 +375,8 @@ impl Page {
     }
 
     fn hear(&mut self, id: &str, said: &Value, news: &mut News) {
-        if let Some(height) = said["height"].as_f64() {
+        let height = said["height"].as_f64();
+        if let Some(height) = height.filter(|_| !self.is_model()) {
             let height = height as f32;
             HEIGHTS.with_borrow_mut(|heights| {
                 if heights.len() >= HEIGHTS_KEPT && !heights.contains_key(id) {
@@ -520,29 +563,75 @@ fn engine_note(status: &EngineStatus) -> Option<String> {
     }
 }
 
-/// The page called `host`, as the engine gets it. Nothing else is at its address.
+/// What the page called `host` has at `path`, as the engine gets it.
 fn answer(documents: &Documents, host: &str, path: &str) -> Option<Vec<u8>> {
-    let (source, theme) = {
-        let mut documents = lock(documents);
-        let document = documents.get_mut(host)?;
-        if path.split('?').next() != Some("/") {
-            return Some(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec());
-        }
-        document.sends += 1;
-        document.sent = document.theme.clone();
-        (document.source.clone(), document.theme.clone())
-    };
-    let html = match source {
-        Source::Html(html) => Some(html.to_string()),
-        Source::File { path, .. } => read_file(&path),
+    let path = path.split('?').next().unwrap_or_default();
+    let mut documents = lock(documents);
+    let document = documents.get_mut(host)?;
+    let (title, source) = (document.title.clone(), document.source.clone());
+    if path != "/" {
+        drop(documents);
+        return Some(match source {
+            Source::Model { path: model, .. } => model_part(&model, path),
+            _ => missing(),
+        });
+    }
+    document.sends += 1;
+    document.sent = document.theme.clone();
+    let theme = document.theme.clone();
+    drop(documents);
+    let (html, rules) = match source {
+        Source::Html(html) => (Some(html.to_string()), RULES),
+        Source::File { path, .. } => (read_file(&path), RULES),
+        Source::Model { path, .. } => (Some(model_page(&title, &path)), MODEL_RULES),
     };
     let Some(html) = html else {
         return Some(Vec::new());
     };
-    let body = document(&html, &head(&theme));
+    Some(sent(
+        HTML,
+        rules,
+        html_document(&html, &head(&theme)).as_bytes(),
+    ))
+}
+
+fn sent(kind: &str, rules: &str, body: &[u8]) -> Vec<u8> {
     let length = body.len();
-    let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n{HEADERS}\r\n");
-    Some([head.as_bytes(), body.as_bytes()].concat())
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {length}\r\n\
+        Content-Security-Policy: {rules}\r\n{HEADERS}\r\n"
+    );
+    [head.as_bytes(), body].concat()
+}
+
+fn missing() -> Vec<u8> {
+    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec()
+}
+
+fn model_page(title: &str, path: &Path) -> String {
+    let title = title.replace('&', "&amp;").replace('<', "&lt;");
+    let format = path.extension().and_then(|name| name.to_str());
+    let format: String = (format.unwrap_or_default().chars())
+        .filter(char::is_ascii_alphanumeric)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    format!(
+        "<!doctype html><title>{title}</title><style>{MODEL_STYLE}</style>\
+        <body data-format=\"{format}\"><script type=\"module\" src=\"/viewer.js\"></script>"
+    )
+}
+
+/// The model at `model`, or a part of what draws it.
+fn model_part(model: &Path, path: &str) -> Vec<u8> {
+    if path == "/model" {
+        let fits = std::fs::metadata(model).is_ok_and(|file| file.len() <= LARGEST_MODEL);
+        let bytes = fits.then(|| std::fs::read(model).ok()).flatten();
+        return bytes.map_or_else(missing, |bytes| {
+            sent("application/octet-stream", MODEL_RULES, &bytes)
+        });
+    }
+    let part = VIEWER.iter().find(|(name, ..)| *name == path);
+    part.map_or_else(missing, |(_, kind, bytes)| sent(kind, MODEL_RULES, bytes))
 }
 
 fn read_file(path: &Path) -> Option<String> {
@@ -569,7 +658,7 @@ fn head(theme: &Value) -> String {
 
 /// `html` with the theme and the bridge at its start. A page the kernel published has a place for
 /// them, and its own base styles.
-fn document(html: &str, head: &str) -> String {
+fn html_document(html: &str, head: &str) -> String {
     if let Some(at) = html.find(THEME_TAG)
         && let Some(end) = html[at..].find("</style>")
     {
@@ -669,13 +758,18 @@ fn theme(palette: &Palette, sans: &str, mono: &str) -> Value {
 fn mount(args: &NodeArgs, colors: &Colors) -> Result<(String, Rc<RefCell<Page>>), String> {
     let named = |name: &str| args.string(name).filter(|value| !value.is_empty());
     let id = named("id").ok_or("Missing htmlPage id")?.to_owned();
-    let source = match (named("html"), named("path")) {
-        (Some(html), _) => Source::Html(html.into()),
-        (None, Some(path)) => Source::File {
+    let revision = args.number("revision").unwrap_or_default() as u64;
+    let source = match (named("html"), named("path"), named("model")) {
+        (Some(html), ..) => Source::Html(html.into()),
+        (_, Some(path), _) => Source::File {
             path: PathBuf::from(path),
-            revision: args.number("revision").unwrap_or_default() as u64,
+            revision,
         },
-        (None, None) => return Err("htmlPage needs html or a path".to_owned()),
+        (.., Some(path)) => Source::Model {
+            path: PathBuf::from(path),
+            revision,
+        },
+        _ => return Err("htmlPage needs html, a path or a model".to_owned()),
     };
     let side = |name: &str| {
         args.number(name)
@@ -719,6 +813,7 @@ fn mount(args: &NodeArgs, colors: &Colors) -> Result<(String, Rc<RefCell<Page>>)
                     again_at: None,
                     drawn: false,
                     scrolls: [false; 4],
+                    wheel_zooms: false,
                     failed: false,
                     note: None,
                 }))
@@ -730,6 +825,7 @@ fn mount(args: &NodeArgs, colors: &Colors) -> Result<(String, Rc<RefCell<Page>>)
         page.title = named("title").unwrap_or("this page").to_owned();
         page.size = (width, height);
         page.zoom = args.number("zoom").unwrap_or(1.);
+        page.wheel_zooms = args.flag("wheelZooms");
         if page.theme != theme {
             page.theme = theme;
         }
@@ -745,6 +841,10 @@ fn mount(args: &NodeArgs, colors: &Colors) -> Result<(String, Rc<RefCell<Page>>)
 fn wheel(window: &mut Window, page: &RefCell<Page>, event: WheelEvent, tx: &mut Tx) -> bool {
     let page = page.borrow();
     let Some(tab) = page.tab else { return false };
+    if page.is_model() {
+        let zooms = page.wheel_zooms || event.mods.cmd;
+        return zooms && zoom_model(window, &page, (-event.dy * ZOOMS_BY).exp(), tx);
+    }
     let [up, down, left, right] = page.scrolls;
     let can = match event.dy.abs() >= event.dx.abs() {
         true if event.dy > 0. => up,
@@ -762,6 +862,13 @@ fn wheel(window: &mut Window, page: &RefCell<Page>, event: WheelEvent, tx: &mut 
     }
     let host = &mut window.browser.shown_pages.host;
     host.embed_wheel(tab, event.x, event.y, event.dx, event.dy, event.mods);
+    tx.live_only();
+    true
+}
+
+fn zoom_model(window: &mut Window, page: &Page, by: f32, tx: &mut Tx) -> bool {
+    let host = &mut window.browser.shown_pages.host;
+    page.tell(host, format!("globalThis.unblockZoom?.({by})"));
     tx.live_only();
     true
 }
@@ -826,7 +933,12 @@ pub(crate) fn node(colors: Colors) -> HostNode {
                     palette["bg-base"].luminance() < palette["text-strong"].luminance(),
                 );
                 host.set_render_tier(cx.render_tier());
-                let wheeled = Rc::downgrade(&shared);
+                // A model is moved with the right button, which only clicks in a page.
+                let drags = shared
+                    .borrow()
+                    .is_model()
+                    .then_some(PointerButton::Secondary);
+                let (wheeled, pinched) = (Rc::downgrade(&shared), Rc::downgrade(&shared));
                 host.surface_el_with_read(
                     surface_key.clone(),
                     tab,
@@ -849,7 +961,14 @@ pub(crate) fn node(colors: Colors) -> HostNode {
                         .upgrade()
                         .is_some_and(|page| wheel(window, &page, event, tx))
                 })
-                .on_magnify(|_: &mut Window, _: MagnifyEvent, _| false)
+                .pointer_buttons(drags)
+                .on_magnify(move |window: &mut Window, event: MagnifyEvent, tx| {
+                    pinched.upgrade().is_some_and(|page| {
+                        let page = page.borrow();
+                        let by = 1. / (1. + event.delta).max(0.1);
+                        page.is_model() && zoom_model(window, &page, by, tx)
+                    })
+                })
             }))
     })
     .props(|name| {
@@ -858,6 +977,8 @@ pub(crate) fn node(colors: Colors) -> HostNode {
             "id" | "title"
                 | "html"
                 | "path"
+                | "model"
+                | "wheelZooms"
                 | "revision"
                 | "width"
                 | "height"

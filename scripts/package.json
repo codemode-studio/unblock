@@ -17,6 +17,7 @@
     "@tufjs/repo-mock": "catalog:",
     "@types/node": "catalog:",
     "effect": "catalog:",
+    "three": "catalog:",
     "typescript": "catalog:",
     "vite-plus": "catalog:"
   }

@@ -1736,14 +1736,23 @@ fn code_html_and_3d_previews_fill_panel_and_resolve_inside_worktree() {
         &read_stl,
         json!({"relativePath":"shape.stl","binary":true,"byteLength":19,"truncated":false}),
     );
-    let stl_surface = rect(&rt, "ws-surface-code-3d-source-t-shape.stl-new");
+    let read_model = next_call(&rx, "threads.file");
+    let shape = worktree.join("shape.stl").to_string_lossy().into_owned();
+    assert_eq!(
+        read_model["params"]["input"],
+        json!({"threadId":"t","path":shape,"model":true}),
+        "3D file in worktree must resolve against worktree cwd, not project root"
+    );
+    reply(
+        &mut rt,
+        &read_model,
+        json!({"path":shape,"sizeBytes":19,"modifiedAt":1}),
+    );
+    rt.frame(0.2);
+    let stl_surface = rect(&rt, "html-page-frame-code-3d-source-t-shape.stl-new");
     assert_eq!(
         stl_surface[2], panel_rect[2],
         "3D file preview must fill the full panel width without a card wrapper"
-    );
-    assert!(
-        !shows(&rt, "Preview unavailable"),
-        "3D file in worktree must resolve against worktree cwd, not project root"
     );
     let _ = std::fs::remove_dir_all(&base);
 }

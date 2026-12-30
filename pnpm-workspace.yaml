@@ -46,6 +46,7 @@ catalog:
   remark-parse: 11.0.0
   remark-rehype: 11.1.2
   sigstore: 5.0.3
+  three: 0.186.1
   typescript: 7.0.2
   unicode-segmenter: 0.17.3
   unified: 11.0.5

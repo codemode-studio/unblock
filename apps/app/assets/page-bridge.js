@@ -107,7 +107,7 @@
     });
   });
   const start = async () => {
-    await document.fonts.ready;
+    await Promise.all([document.fonts.ready, globalThis.unblockReady]);
     const observer = new ResizeObserver(measure);
     observer.observe(root);
     if (document.body) observer.observe(document.body);

@@ -455,6 +455,11 @@ const build = async (commit: string, version: string, out: string) => {
           texts: noticesIn(path.join(source, "assets/files"), 0),
         },
         {
+          name: "three.js, meshoptimizer and Draco in the model viewer",
+          licence: "MIT AND Apache-2.0",
+          texts: noticesIn(path.join(source, "apps/app/assets/model-viewer"), 0),
+        },
+        {
           name: "Geist",
           licence: "OFL-1.1",
           texts: [read(path.join(source, "apps/app/fonts/Geist-LICENSE.txt"))],

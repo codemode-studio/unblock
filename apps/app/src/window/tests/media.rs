@@ -159,3 +159,36 @@ fn a_message_with_many_files_shows_six_and_opens_the_rest_from_the_last() {
     }
     assert_eq!(label(&rt, "file-preview"), "Shot 8");
 }
+
+#[test]
+fn models_stand_beside_each_other_and_one_that_cannot_be_shown_says_why() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let text =
+        "![Crate](/tmp/crate.gltf)\n![Scene](/tmp/scene.blend)\n\nOr [this](/tmp/other.stl).";
+    replied(&mut rt, &stream, text, false);
+    let calls = asked(&rx);
+    assert_eq!(calls.len(), 2, "a model named in a sentence stays a link");
+    assert!(
+        calls
+            .iter()
+            .all(|call| call["params"]["input"]["model"] == true)
+    );
+    let model = json!({"path":"/tmp/kept/crate.gltf","sizeBytes":9,"modifiedAt":1});
+    reply(&mut rt, &calls[0], model);
+    rt.frame(0.3);
+    let [x, _, width, _] = rect(&rt, "html-page-frame-media-a-0");
+    let beside = rect(&rt, "model-media-a-1");
+    assert_eq!(beside[0], x + width + 4.);
+    assert_eq!(beside[2], width);
+
+    let why = "Install Blender to see scene.blend.";
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":calls[1]["id"],"error":{"message":why}})),
+    );
+    rt.frame(0.3);
+    assert!(shows(&rt, why));
+    let alone = rect(&rt, "html-page-frame-media-a-0");
+    assert!(alone[2] > width * 2. && alone[3] > 400.);
+}

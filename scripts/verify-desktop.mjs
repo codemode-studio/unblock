@@ -15,6 +15,7 @@ import { checkPageComments } from "./verify-page-comments.mjs";
 import { checkGallery } from "./verify-gallery.mjs";
 import { checkMcpServers, withoutBrowser } from "./verify-mcp-servers.mjs";
 import { checkMedia } from "./verify-media.mjs";
+import { checkModels } from "./verify-models.mjs";
 import { checkPages } from "./verify-pages.mjs";
 import { checkPairing } from "./verify-pairing.mjs";
 import { checkSecrets } from "./verify-secrets.mjs";
@@ -32,6 +33,7 @@ const JOURNEYS = [
   "page-comments",
   "pages",
   "media",
+  "models",
   "gallery",
   "extensions",
   "machines",
@@ -1362,6 +1364,7 @@ const check = async (socket) => {
       "page-comments": () => checkPageComments({ ...page, repo, gone, type }),
       pages: () => checkPages({ ...page, call, repo, gone, type }),
       media: () => checkMedia({ ...page, call, repo, gone, type }),
+      models: () => checkModels({ ...page, call, repo, gone, type }),
       gallery: () => checkGallery({ ...page, call, repo, gone, type }),
       extensions,
       machines,
