@@ -25,6 +25,9 @@ const scriptedTurn = S.decodeUnknownSync(
     instanceId: S.String,
     model: S.String,
     accessMode: S.String,
+    attachments: S.Array(
+      S.Struct({ name: S.String, sizeBytes: S.Number, sha256: S.NullOr(S.String) }),
+    ),
   }),
 );
 const agentShell = S.decodeUnknownSync(S.Struct({ environment: S.Record(S.String, S.String) }));

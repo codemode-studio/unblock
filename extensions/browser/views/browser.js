@@ -1,6 +1,7 @@
 const act = require("@unblock/browser");
 const ui = require("./view");
 const { label, col, row, box, icon, iconButton, radius, tooltip } = ui;
+const comments = require("./browser-comments");
 const tabs = new Map();
 
 const hostOf = (url) => (url ?? "").replace(/^[a-z]+:\/\//i, "").split("/")[0];
@@ -387,7 +388,7 @@ function renderLive(input) {
   const { threadId, live } = input;
   const current = live.tab;
   const key = threadId + "-" + (current?.tabId ?? input.tab.id);
-  if (!tabs.has(key)) tabs.set(key, { id: key, editing: false, told: {} });
+  if (!tabs.has(key)) tabs.set(key, { id: key, editing: false, told: {}, comments: comments(key) });
   const state = tabs.get(key);
   const { told } = state;
   const url = told.url && told.shown ? told.url : (current?.url ?? null);
@@ -404,6 +405,8 @@ function renderLive(input) {
   const width = Math.max(1, Math.round(input.width || 520));
   const height = Math.max(1, Math.round((input.height || 480) - TOOLBAR - (above ? TOOLBAR : 0)));
   const instead = current?.url ? stand(state, url) : null;
+  const { composer = null } = input;
+  const page = { url, title: told.title || current?.title };
 
   return col({ key: "browser-view", w: "full", grow: 1, minH: 0 }, [
     ui.toolbar([
@@ -432,6 +435,7 @@ function renderLive(input) {
           ])
         : null,
       current?.openedBy === "agent" ? agentBadge() : null,
+      state.comments.button(composer, told.shown && !instead),
       iconButton({
         key: "browser-terminal",
         title: "New terminal",
@@ -462,6 +466,7 @@ function renderLive(input) {
             onMenu: (menu) => {
               state.menu = menu;
             },
+            ...state.comments.surface(composer, page),
           })
         : ui.emptyState({
             symbol: "globe",
@@ -488,6 +493,7 @@ function renderLive(input) {
           ])
         : null,
       ...(state.menu ? contextMenu(state, input) : []),
+      ...state.comments.editor(composer, told.zoom),
     ]),
   ]);
 }

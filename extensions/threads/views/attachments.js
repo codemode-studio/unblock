@@ -2,6 +2,7 @@ const read = require("@unblock/readPicked");
 const chunk = require("@unblock/pickedChunk");
 const release = require("@unblock/releasePicked");
 const { reason, interrupted } = require("./rpc");
+const pageNotes = require("./page-notes");
 
 const chunkSize = 160 * 1024;
 const MOST = 100;
@@ -221,7 +222,10 @@ module.exports = {
     const uploading = list.some(waits);
     const checking = list.some((file) => file.pending);
     const lost = missingFiles.get(threadId);
-    const shown = list.filter((file) => !waits(file) || file.slow);
+    // A page note in the text stands for its picture, which shows itself only to be tried again.
+    const shown = list.filter(
+      (file) => file.failed || ((!waits(file) || file.slow) && !pageNotes.isPicture(file.name)),
+    );
     return {
       busy: busy || uploading || checking || !!lost || list.some((file) => file.failed),
       uploading,
@@ -267,11 +271,18 @@ module.exports = {
     errors.delete(threadId);
     return kept;
   },
-  take(threadId) {
+  /** Adds the picture `file` of a page note under `name`. */
+  attach(threadId, { pick }, name) {
+    files.set(threadId, [...listOf(threadId), { pick, name }]);
+    next();
+  },
+  /** The files to send with `text`, without the pictures of page notes taken out of it. */
+  take(threadId, text) {
     errors.delete(threadId);
     const list = files.get(threadId);
     files.delete(threadId);
-    return list;
+    const noted = pageNotes.picturesIn(text ?? "");
+    return list?.filter(({ name }) => !pageNotes.isPicture(name) || noted.has(name));
   },
   restore({ threadId, attachments }) {
     if (attachments?.length) files.set(threadId, [...attachments, ...listOf(threadId)]);

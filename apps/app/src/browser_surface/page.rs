@@ -62,6 +62,18 @@ pub(super) struct Page {
     pub(super) reported: Value,
     /// The match of the text searched for that the page last went to.
     pub(super) found: Option<(String, u32)>,
+    pub(super) point: Point,
+}
+
+/// What `point.js` shows over the page, and what this window waits to hear from it.
+#[derive(Default)]
+pub(super) struct Point {
+    pub(super) shown: Option<Value>,
+    /// The call that ends once a person points at something.
+    pub(super) listening: Option<u64>,
+    pub(super) again_at: Option<Instant>,
+    /// Pictures being taken, each by its call, for the note with that id.
+    pub(super) pictures: Vec<(u64, String)>,
 }
 
 impl Page {
@@ -77,6 +89,7 @@ impl Page {
             awake_until: None,
             reported: Value::Null,
             found: None,
+            point: Point::default(),
         }
     }
 
@@ -122,6 +135,36 @@ pub(super) fn go_to_match(query: &str, number: u32) -> Value {
     )})
 }
 
+/// Has the page show `wanted` from now on.
+pub(super) fn show_point(wanted: &Value) -> Value {
+    const SCRIPT: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../extensions/browser/views/point.js"
+    ));
+    json!({"expression": format!("(() => {{ const module = {{}}; {SCRIPT}\nmodule.exports({wanted}); }})()")})
+}
+
+/// Ends with what a person points at next, or with nothing in a page that shows no `point.js`.
+pub(super) fn next_point() -> Value {
+    json!({
+        "expression": "globalThis.__unblockPoint?.next() ?? null",
+        "awaitPromise": true,
+        "returnByValue": true,
+    })
+}
+
+/// A picture of the part `clip` of the document, which the engine wants as large as it is drawn.
+pub(super) fn picture(clip: &Value, zoom: f64) -> Value {
+    let drawn = |side: &str| json!(clip[side].as_f64().unwrap_or_default() * zoom);
+    json!({"format": "png", "clip": {
+        "x": drawn("x"),
+        "y": drawn("y"),
+        "width": drawn("width"),
+        "height": drawn("height"),
+        "scale": 1,
+    }})
+}
+
 /// Why the page shows no document.
 pub(super) fn failed(tab: &BrowserTab) -> Option<String> {
     let error = tab.load_error.as_deref()?;
@@ -157,6 +200,10 @@ pub(super) struct Surface {
     pub(super) was_mounted: bool,
     pub(super) state: Option<Press>,
     pub(super) menu: Option<Press>,
+    /// What a person can point at in the page, when they can.
+    pub(super) point: Option<Value>,
+    pub(super) on_point: Option<Press>,
+    pub(super) picker: crate::files::Picker,
     pub(super) told: Value,
 }
 

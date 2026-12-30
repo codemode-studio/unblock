@@ -12,6 +12,8 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { pageNotesToPlainText } from "./pageNotes.ts";
+
 const CITATION_PROTOCOL = "un-citation:";
 const CITATION_HREF_PREFIX = `${CITATION_PROTOCOL}//v1/`;
 // Percent encoding needs up to nine characters per UTF-16 code unit; 1k covers keys and offsets.
@@ -135,7 +137,7 @@ export function collectAssistantCitations(text: string) {
 }
 
 export function assistantCitationsToPlainText(prompt: string): string {
-  return prompt.replace(CITATION_LINK, (source: string, href: string) => {
+  return pageNotesToPlainText(prompt).replace(CITATION_LINK, (source: string, href: string) => {
     const citation = parseAssistantCitationHref(href);
     if (!citation) return source;
     return citation.comment === undefined

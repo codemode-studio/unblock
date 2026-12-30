@@ -666,6 +666,10 @@ fn thread_sources(entry: Source) -> ViewSources {
             extension_view!("threads/views/citations.js"),
         )
         .with(
+            "page-notes.js",
+            extension_view!("threads/views/page-notes.js"),
+        )
+        .with(
             "references.js",
             extension_view!("threads/views/references.js"),
         )
@@ -970,6 +974,10 @@ impl Window {
                     include_str!("../fixtures/preview-page.js"),
                 )
                 .with("browser.js", extension_view!("browser/views/browser.js"))
+                .with(
+                    "browser-comments.js",
+                    extension_view!("browser/views/comments.js"),
+                )
                 .with("terminal-fixture.js", app_view!("terminal-fixture.js"))
                 .with("rpc.js", app_view!("rpc.js"))
                 .with("remote.js", app_view!("remote.js"))
@@ -1225,6 +1233,10 @@ fn live_thread_sources() -> ViewSources {
             extension_view!("device/views/session.js"),
         )
         .with("browser.js", extension_view!("browser/views/browser.js"))
+        .with(
+            "browser-comments.js",
+            extension_view!("browser/views/comments.js"),
+        )
         .with(
             "browser-sign-in.js",
             extension_view!("browser/views/sign-in.js"),

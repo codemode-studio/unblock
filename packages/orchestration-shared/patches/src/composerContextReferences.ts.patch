@@ -1,14 +1,16 @@
 --- a/src/composerContextReferences.ts
 +++ b/src/composerContextReferences.ts
-@@ -21,6 +21,7 @@ import { unified } from "unified";
+@@ -20,7 +20,9 @@ import remarkParse from "remark-parse";
+ import { unified } from "unified";
  
  import { expandAssistantCitationsForProvider } from "./assistantCitations.ts";
++import { withPageNotes } from "./pageNotes.ts";
  import { graphemeCutIndex, trimCutPrefix } from "./String.ts";
 +import { withThreadReferences } from "./threadReferences.ts";
  import { replaceThreadLinks, threadLinkCandidates, threadLinkLabelText } from "./threadLinks.ts";
  
  const CONTEXT_PROTOCOL = "un-context:";
-@@ -548,9 +549,34 @@ function formatEnvelopeEntry(
+@@ -548,9 +550,34 @@ function formatEnvelopeEntry(
    return `${open}>\n${escapeComposerContextPayloadText(body)}\n</${CONTEXT_ENTRY_TAG}>`;
  }
  
@@ -20,7 +22,7 @@
    records: ReadonlyArray<ComposerContextRecord>;
 +}): string {
 +  return withInstructions(
-+    withThreadReferences(projectComposerReferencesForProvider(input)),
++    withPageNotes(withThreadReferences(projectComposerReferencesForProvider(input))),
 +    input.records,
 +  );
 +}

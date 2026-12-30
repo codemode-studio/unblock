@@ -306,6 +306,15 @@ impl Picker {
         ("files", Data::List(files.collect()))
     }
 
+    /// Holds a picture for a view to read, and names it for that view.
+    pub fn hold_picture(&self, png: Vec<u8>) -> Data {
+        let name = "picture.png".to_owned();
+        match self.hold([PickedItem::Image { name, png }]).1 {
+            Data::List(mut files) => files.pop().unwrap_or_default(),
+            _ => Data::Nil,
+        }
+    }
+
     pub fn stage_paths(&self, paths: Vec<PathBuf>) -> Picked {
         if paths.len() <= 100 {
             self.hold(paths.into_iter().map(PickedItem::Path))

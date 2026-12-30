@@ -11,6 +11,7 @@ import { checkAutomations, checkGitHubTriggers } from "./verify-automations.mjs"
 import { checkBrowser, forgetBrowsers, withFirefox } from "./verify-browser.mjs";
 import { checkCitations } from "./verify-citations.mjs";
 import { checkReferences } from "./verify-references.mjs";
+import { checkPageComments } from "./verify-page-comments.mjs";
 import { checkPairing } from "./verify-pairing.mjs";
 import { checkSideChats } from "./verify-side-chats.mjs";
 import { checkSubagents } from "./verify-subagents.mjs";
@@ -22,6 +23,7 @@ const JOURNEYS = [
   "threads",
   "terminal",
   "browser",
+  "page-comments",
   "extensions",
   "machines",
   "pairing",
@@ -1292,6 +1294,7 @@ const check = async (socket) => {
       threads,
       terminal: () => checkTerminal({ ...page, repo }),
       browser: () => checkBrowser({ ...page, un, home, repo, socket, display: display.env }),
+      "page-comments": () => checkPageComments({ ...page, repo, gone, type }),
       extensions,
       machines,
       pairing,
@@ -1317,7 +1320,9 @@ const check = async (socket) => {
       throw error;
     }
   };
-  const surroundings = chosen.includes("browser")
+  const surroundings = chosen.some(
+    (journey) => journey === "browser" || journey === "page-comments",
+  )
     ? withFirefox(display.env, join(home, "../person"))
     : display.env;
   try {

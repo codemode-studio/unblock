@@ -24,6 +24,7 @@ const galleryView = require("./gallery");
 const edits = new Map();
 const references = require("./references");
 const attachments = require("./attachments");
+const pageNotes = require("./page-notes");
 const { orderProviders, visibleProviders } = require("./pickers");
 const { resolveNewThreadModelSelection } = require("./usage-limits");
 let serial = 1;
@@ -1076,7 +1077,7 @@ function submit(threadId, text, primary, reply, waits) {
   const submission = begin(threadId, text, queued || waits);
   submission.nextModel = nextModel;
   submission.reply = reply;
-  submission.attachments = attachments.take(key);
+  submission.attachments = attachments.take(key, text);
   if (threadId === "new") {
     submission.draftVersion = activeDraft;
     submission.draftId = key;
@@ -1367,6 +1368,20 @@ function gallery(input) {
   });
 }
 
+/** The composer of the thread for its browser to put comments on pages in, or null without one. */
+function composerBeside(threadId) {
+  if (selectedThread?.id !== threadId || isSubagent(selectedThread)) return null;
+  const { put, ...held } = timeline.pageNotes(threadId);
+  return {
+    ...held,
+    put(note, file, send) {
+      const picture = file && pageNotes.pictureOf(note.id);
+      if (file) attachments.attach(threadId, file, picture);
+      put(picture ? { ...note, picture } : note, send);
+    },
+  };
+}
+
 function panel(view, input) {
   const { threadId, cwd: folder, connected } = input;
   if (media && input.tab.kind !== "gallery") media.open = false;
@@ -1436,7 +1451,9 @@ function panel(view, input) {
       const runsOn = { machine: placed.get(threadId) };
       browser = browserSession({ ...input, ...runsOn }, call, interrupt, open, setTitle);
     }
-    return motion({ w: "full", grow: 1, minH: 0 }, [browser.render(input)]);
+    return motion({ w: "full", grow: 1, minH: 0 }, [
+      browser.render({ ...input, composer: input.covers ? null : composerBeside(threadId) }),
+    ]);
   }
   if (browser) {
     browser.detach();
@@ -2913,7 +2930,7 @@ function content(view, input, drawing) {
       bot || input.sideChatOf
         ? null
         : (side) => {
-            const files = side.text ? attachments.take(threadId) : null;
+            const files = side.text ? attachments.take(threadId, side.text) : null;
             timeline.patch(threadId, {
               openPanel: {
                 kind: "side-chat",

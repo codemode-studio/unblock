@@ -8,10 +8,12 @@ mod sign_ins;
 mod tunnel;
 
 use crate::{
+    files::Picker,
     surface_link::{self, Call, Source, lock},
     theme::Colors,
     window::Window,
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use browser_pane::{
     BrowserHost, ContextKind, ContextMenuCommand, EngineStatus, PermissionDecision, installer,
 };
@@ -37,6 +39,8 @@ use tunnel::Proxy;
 
 /// The size a page nobody looks at has.
 const UNSEEN: (f32, f32) = (1280., 800.);
+/// How long after a page didn't say what a person points at it is asked again.
+const ASKS_AGAIN: Duration = Duration::from_millis(300);
 /// A page an agent used keeps running out of sight for this long.
 const AWAKE: Duration = Duration::from_secs(10);
 
@@ -163,6 +167,13 @@ fn wake_after(wait: Duration) {
 
 fn surfaces() -> Vec<Rc<RefCell<Surface>>> {
     SURFACES.with_borrow(|surfaces| surfaces.values().cloned().collect())
+}
+
+/// Runs a script in a page whose answer nobody waits for.
+fn tell_page(host: &mut BrowserHost, page: u64, script: Value) {
+    if let Ok(call) = host.send_cdp(page, "Runtime.evaluate", script, None) {
+        host.cancel_cdp(call);
+    }
 }
 
 fn text(value: &Value) -> String {
@@ -727,9 +738,7 @@ impl Browser {
             page.found = found;
             if let Some((query, number)) = &page.found {
                 let go = page::go_to_match(query, *number);
-                if let Ok(call) = self.host.send_cdp(page.id, "Runtime.evaluate", go, None) {
-                    self.host.cancel_cdp(call);
-                }
+                tell_page(&mut self.host, page.id, go);
             }
         }
     }
@@ -891,12 +900,83 @@ impl Browser {
                 }
                 self.host.dismiss_blocked_popup(id);
             }
+            "picture" => {
+                let zoom = self.host.tab(id).map_or(1., |tab| f64::from(tab.zoom));
+                let take = page::picture(&value["clip"], zoom);
+                let taken = self.host.send_cdp(id, "Page.captureScreenshot", take, None);
+                if let (Ok(call), Some(page)) = (taken, self.pages.get_mut(&name)) {
+                    page.point.pictures.push((call, text(&value["id"])));
+                }
+            }
             "menu" => {
                 let command = serde_json::from_value::<ContextMenuCommand>(value["run"].clone());
                 self.host.run_context_menu_action(id, prompt, command.ok());
             }
             _ => {}
         }
+    }
+
+    /// Has the page of `surface` show what a person can point at, and takes what they pointed at.
+    /// Returns when to look again.
+    fn point(&mut self, surface: &Surface, now: Instant) -> (Vec<Value>, Option<Instant>) {
+        let mut events = Vec::new();
+        let Some(page) = self.pages.get_mut(&surface.name) else {
+            return (events, None);
+        };
+        let (id, rests) = (page.id, page.left_at + LEAVES);
+        let point = &mut page.point;
+        let host = &mut self.host;
+        point.pictures.retain(|(call, note)| {
+            let Some(answer) = host.take_cdp_response(*call) else {
+                return true;
+            };
+            let data = answer.ok().map(|answer| answer["data"].clone());
+            events.push(json!({"type": "picture", "id": note, "data": data}));
+            false
+        });
+        let loaded = host
+            .tab(id)
+            .is_some_and(|tab| tab.engine_confirmed() && !tab.loading && tab.load_error.is_none());
+        if !loaded || now < rests {
+            if let Some(call) = point.listening.take() {
+                host.cancel_cdp(call);
+            }
+            point.shown = None;
+            return (events, (loaded && surface.point.is_some()).then_some(rests));
+        }
+        if let Some(answer) = point
+            .listening
+            .and_then(|call| host.take_cdp_response(call))
+        {
+            point.listening = None;
+            match answer.map(|mut answer| answer["result"]["value"].take()) {
+                // A picture comes from the engine, never from the page.
+                Ok(event) if event.is_object() && event["type"] != "picture" => events.push(event),
+                // Another document took this one's place, or it is one that can't be pointed at.
+                _ => {
+                    point.shown = None;
+                    point.again_at = Some(now + ASKS_AGAIN);
+                }
+            }
+        }
+        if let Some(at) = point.again_at.filter(|at| now < *at) {
+            return (events, Some(at));
+        }
+        point.again_at = None;
+        if point.shown != surface.point {
+            let nothing = json!({"on": false, "notes": []});
+            let show = page::show_point(surface.point.as_ref().unwrap_or(&nothing));
+            tell_page(host, id, show);
+            point.shown = surface.point.clone();
+        }
+        if point.shown.is_some() && point.listening.is_none() {
+            let next = page::next_point();
+            point.listening = host.send_cdp(id, "Runtime.evaluate", next, None).ok();
+            // An engine that answers nothing for a while counts as hung, and a person takes longer
+            // than that to point at something. Its answer to this one shows that it isn't.
+            tell_page(host, id, json!({"expression": "0"}));
+        }
+        (events, None)
     }
 
     /// Asks the kernel for the tab's page, which another window may have.
@@ -1012,6 +1092,17 @@ fn fields(value: &Value) -> Fields {
         .into_iter()
         .filter_map(|name| Some((name, Data::from_json(value.get(name)?))))
         .collect()
+}
+
+/// What a person pointed at. A picture is held like a pasted image, for the view to attach.
+fn pointed(mut event: Value, picker: &Picker) -> Fields {
+    let picture = event["data"].take();
+    let picture = picture.as_str().and_then(|data| STANDARD.decode(data).ok());
+    let mut event = Data::from_json(&event);
+    if let (Data::Map(event), Some(png)) = (&mut event, picture) {
+        event.insert("file".to_owned(), picker.hold_picture(png));
+    }
+    vec![("event", event)]
 }
 
 /// Closes nothing by itself: the window that leaves a space drops its browser, and what the views
@@ -1210,6 +1301,16 @@ pub(crate) fn poll(window: &mut Window, focused: bool, tx: &mut Tx) -> bool {
             tx.invalidate_region(surface.region.token());
         }
     }
+    for surface in &shown {
+        let surface = surface.borrow();
+        let (events, look_at) = browser.point(&surface, now);
+        due = due.into_iter().chain(look_at).min();
+        if let Some(press) = &surface.on_point {
+            for event in events {
+                runs.push((press.clone(), pointed(event, &surface.picker)));
+            }
+        }
+    }
     if let Some(due) = due {
         wake_after(
             due.saturating_duration_since(now)
@@ -1274,7 +1375,7 @@ pub(crate) fn register(host: &mut Host<'_>) {
     host.register_module("@unblock/browser", act);
 }
 
-fn mount(args: &NodeArgs) -> Result<Rc<RefCell<Surface>>, String> {
+fn mount(args: &NodeArgs, picker: &Picker) -> Result<Rc<RefCell<Surface>>, String> {
     let need = |name: &str| {
         args.string(name)
             .filter(|value| !value.is_empty())
@@ -1294,6 +1395,14 @@ fn mount(args: &NodeArgs) -> Result<Rc<RefCell<Surface>>, String> {
     let holder = args.string("holder").map(str::to_owned);
     let opened_by = args.string("openedBy").unwrap_or("person").to_owned();
     let (state, menu) = (args.press_later("onState"), args.press_later("onMenu"));
+    let on_point = args.press_later("onPoint");
+    let ink = |name: &str| args.palette(name).map(|color| color.hex());
+    let point = args.string("point").and_then(|point| {
+        let mut point: Value = serde_json::from_str(point).ok()?;
+        point["color"] = json!(ink("text-interactive")?);
+        point["ink"] = json!(ink("bg-base")?);
+        Some(point)
+    });
     let surface = SURFACES.with_borrow_mut(|surfaces| {
         let known = surfaces.get(&id);
         let same = known
@@ -1312,6 +1421,9 @@ fn mount(args: &NodeArgs) -> Result<Rc<RefCell<Surface>>, String> {
                 was_mounted: false,
                 state: None,
                 menu: None,
+                point: None,
+                on_point: None,
+                picker: picker.clone(),
                 told: Value::Null,
             }));
             surfaces.insert(id.clone(), surface.clone());
@@ -1328,6 +1440,8 @@ fn mount(args: &NodeArgs) -> Result<Rc<RefCell<Surface>>, String> {
         surface.holder = holder;
         surface.state = state;
         surface.menu = menu;
+        surface.point = point;
+        surface.on_point = on_point;
     }
     wake();
     Ok(surface)
@@ -1338,7 +1452,7 @@ fn app_key(window: &Window, event: &KeyEvent, tx: &Tx) -> bool {
     window.shortcut_for(event, tx).is_some()
 }
 
-pub(crate) fn node(colors: Colors) -> HostNode {
+pub(crate) fn node(colors: Colors, picker: Picker) -> HostNode {
     HostNode::new("browserSurface", move |args| {
         let side = |name: &str| {
             args.number(name)
@@ -1347,7 +1461,7 @@ pub(crate) fn node(colors: Colors) -> HostNode {
         };
         let (w, h) = (side("width")? as f32, side("height")? as f32);
         let label = args.string("label").unwrap_or("Browser").to_owned();
-        let surface = mount(args)?;
+        let surface = mount(args, &picker)?;
         // The surface owns the region, so what it draws must not own it back.
         let (drawn, name) = (Rc::downgrade(&surface), surface.borrow().name.clone());
         let colors = colors.clone();
@@ -1399,6 +1513,8 @@ pub(crate) fn node(colors: Colors) -> HostNode {
                 | "label"
                 | "onState"
                 | "onMenu"
+                | "point"
+                | "onPoint"
         )
     })
 }

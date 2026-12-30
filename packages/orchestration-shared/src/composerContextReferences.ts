@@ -20,6 +20,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 import { expandAssistantCitationsForProvider } from "./assistantCitations.ts";
+import { withPageNotes } from "./pageNotes.ts";
 import { graphemeCutIndex, trimCutPrefix } from "./String.ts";
 import { withThreadReferences } from "./threadReferences.ts";
 import { replaceThreadLinks, threadLinkCandidates, threadLinkLabelText } from "./threadLinks.ts";
@@ -557,7 +558,7 @@ export function projectComposerContextForProvider(input: {
   records: ReadonlyArray<ComposerContextRecord>;
 }): string {
   return withInstructions(
-    withThreadReferences(projectComposerReferencesForProvider(input)),
+    withPageNotes(withThreadReferences(projectComposerReferencesForProvider(input))),
     input.records,
   );
 }

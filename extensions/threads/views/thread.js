@@ -6,6 +6,7 @@ const {
   box,
   button,
   citedPassage,
+  commentBox,
   col,
   copyText,
   dropFiles,
@@ -36,7 +37,6 @@ const {
   selectionToolbar,
   shimmer,
   stopMark,
-  keymap,
   submitField,
   swap,
   textField,
@@ -56,6 +56,7 @@ const { formatResetTime } = require("./usage-limits");
 const checkpointsUi = require("./checkpoints");
 const { opensOver, sourceOf } = require("./gallery");
 const citations = require("./citations");
+const pageNotes = require("./page-notes");
 const references = require("./references");
 const dock = require("./dock");
 const queue = require("./queue");
@@ -286,81 +287,43 @@ function passageToolbar(thread, state, { sideChat, canSend }) {
   ]);
 }
 
-/** Takes the comment on a passage, then puts both in the composer or sends them with it. */
+/** Puts `link` where the composer's caret is, or in place of the citation `at`. */
+function cite(state, link, at) {
+  state.cited = { request: (state.cited?.request ?? 0) + 1, link, at };
+}
+
+/** Takes the comment on a passage or on part of a page, then puts it in the composer or sends it. */
 function citationEditor(thread, state, canSend) {
-  const { at, anchor, ...citing } = state.citing;
+  const { at, anchor, note, ...citing } = state.citing;
   const cancel = () => {
     state.citing = null;
     state.replyFocus++;
   };
   const save = () => {
     const comment = state.citing.comment.trim().slice(0, citations.most);
-    const link = citations.format({ ...citing, machine: thread.machine, comment });
-    state.cited = { request: (state.cited?.request ?? 0) + 1, link, at };
+    const link = note
+      ? pageNotes.format({ ...note, comment })
+      : citations.format({ ...citing, machine: thread.machine, comment });
+    cite(state, link, at);
     cancel();
   };
   const saveAndSend = () => {
     save();
     state.sendRequest++;
   };
-  const submit = ({ primary }) => (primary && canSend ? saveAndSend() : save());
   return selectionToolbar({ width: 320, height: 184, anchor, onCancel: cancel, onDismiss: save }, [
-    col(
-      {
-        key: "citation-editor",
-        role: "dialog",
-        label: "Cite",
-        w: 320,
-        pad: 12,
-        gap: 12,
-        ...passageSurface,
+    commentBox({
+      key: "citation",
+      field: "citation-comment-" + thread.threadId,
+      label: note ? "Comment on " + note.name : "Cite",
+      text: state.citing.comment,
+      onText: (text) => {
+        if (state.citing) state.citing.comment = text;
       },
-      [
-        box({ w: "full", minH: 44 }, [
-          textField({
-            id: "citation-comment-" + thread.threadId,
-            placeholder: "Add an optional comment",
-            maxLines: 5,
-            autoFocus: true,
-            transient: true,
-            initial: state.citing.comment,
-            quiet: true,
-            keepText: true,
-            onChange: ({ text }) => {
-              if (state.citing) state.citing.comment = text;
-            },
-            onSubmit: submit,
-            onSubmitBlank: submit,
-          }),
-        ]),
-        dialogActions([
-          button({
-            key: "citation-cancel",
-            title: "Cancel",
-            compact: true,
-            quiet: true,
-            onPress: cancel,
-          }),
-          button({
-            key: "citation-save",
-            title: "Save",
-            compact: true,
-            primary: true,
-            keys: keymap.text({ key: "enter" }),
-            onPress: save,
-          }),
-          canSend
-            ? button({
-                key: "citation-send",
-                title: "Send",
-                compact: true,
-                keys: keymap.text({ key: "enter", modKey: true }),
-                onPress: saveAndSend,
-              })
-            : null,
-        ]),
-      ],
-    ),
+      cancel,
+      save,
+      send: canSend ? saveAndSend : null,
+    }),
   ]);
 }
 
@@ -397,7 +360,9 @@ function stateOf(threadId) {
       cited: null,
       citing: null,
       referred: null,
+      pageNotes: [],
       sendRequest: 0,
+      sendSoon: false,
       mentions: [],
       mentionOpen: false,
       mentionQuery: "",
@@ -1741,22 +1706,72 @@ function withApprovals(items, working) {
 }
 
 /** What a person wrote, each passage they cited as a card with their comment under it. */
-function userParts(id, content, links, hit, onToggle) {
+function userParts(id, content, links, hit, onToggle, pictures) {
   const draw = (key, text, found) =>
     renderMarkdown(key, text, links, false, 432, found, onToggle, undefined, true);
   const parts = citations.split(content);
-  if (!parts.some(({ citation }) => citation))
+  if (!parts.some(({ citation, note }) => citation || note))
     return content.trim() ? [draw(id, content, hit)] : [];
   const words = hit?.query?.toLowerCase();
   return parts
-    .flatMap((part) => [part, ...(part.citation?.comment ? [{ text: part.citation.comment }] : [])])
-    .map(({ text, citation }, index) => {
+    .flatMap((part) => {
+      const comment = (part.citation ?? part.note)?.comment;
+      return comment ? [part, { text: comment }] : [part];
+    })
+    .map(({ text, citation, note }, index) => {
       const key = id + "-" + index;
+      if (note) return pageNoteCard(key, note, links, pictures.get(note.picture));
       if (citation) return citedCard(key, citation, links);
       const found = words && text.toLowerCase().includes(words) ? hit : null;
       if (found) hit = null;
       return draw(key, text, found);
     });
+}
+
+const noteCard = { w: 320, h: 140 };
+
+/** What a person commented on in a page: its picture and its name. Pressing it opens the page. */
+function pageNoteCard(key, { name, url }, links, picture) {
+  return col(
+    {
+      key,
+      role: "button",
+      label: "Open the page",
+      focusable: true,
+      w: noteCard.w,
+      minW: 0,
+      shrink: true,
+      clip: true,
+      radius: radius.lg,
+      fill: "bg-base",
+      onPress: () => patch(links.threadId, { openPanel: { kind: "browser", url } }),
+    },
+    [
+      picture
+        ? image(
+            {
+              src: picture.imgSrc,
+              cwd: picture.cwd ?? links.cwd,
+              maxW: noteCard.w,
+              maxH: noteCard.h,
+              cover: true,
+              alt: name,
+            },
+            [box({ w: "full", h: 40 })],
+          )
+        : null,
+      row({ w: "full", px: 10, py: 6, gap: 8, align: "center" }, [
+        icon("point", "icon-weak", 13),
+        label(name, "meta", { color: "text-weak", minW: 0, truncate: true }),
+        label(pageNotes.place(url), "meta", {
+          grow: 1,
+          minW: 0,
+          truncate: true,
+          color: "text-weaker",
+        }),
+      ]),
+    ],
+  );
 }
 
 function citedCard(key, { threadId, messageId, prefix, text, suffix }, links) {
@@ -2750,6 +2765,8 @@ function drawRow(entry, first, last, threadId, links) {
     const userAttachments = entry.user.attachments?.length
       ? entry.user.attachments
       : (msgRecord?.attachments ?? []);
+    const noted = pageNotes.picturesIn(message ?? "");
+    const notePictures = new Map();
     const imageAttachments = [];
     const fileAttachments = [];
     for (const a of userAttachments) {
@@ -2760,7 +2777,8 @@ function drawRow(entry, first, last, threadId, links) {
           : stored;
       const imgSrc = a.dataUrl ?? a.url ?? a.path ?? a.filePath ?? file?.src ?? null;
       const isImg = a.type === "image" || isImagePath(imgSrc ?? a.name, a.mimeType ?? a.type);
-      if (isImg && imgSrc) imageAttachments.push({ ...a, imgSrc, cwd: file?.cwd });
+      if (noted.has(a.name)) notePictures.set(a.name, imgSrc && { imgSrc, cwd: file?.cwd });
+      else if (isImg && imgSrc) imageAttachments.push({ ...a, imgSrc, cwd: file?.cwd });
       else fileAttachments.push({ ...a, isImg });
     }
     const imageGrid = imageAttachments.length
@@ -2885,7 +2903,7 @@ function drawRow(entry, first, last, threadId, links) {
     const promptKey = "prompt-" + msgKey;
     const unfolded = !folds || !!userHit || openedTools.has(promptKey);
     const parts = () =>
-      userParts(entry.user.id ?? entry.key, message ?? "", links, userHit, bumpRow);
+      userParts(entry.user.id ?? entry.key, message ?? "", links, userHit, bumpRow, notePictures);
     const bubble = hasBubble
       ? col(
           {
@@ -4811,6 +4829,12 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       !actions.busy &&
       (!draftControls || (thread.modelSelection && draftControls.listed)));
 
+  // A page note is sent once its picture is up. When that fails, the message stays to be sent.
+  if (state.sendSoon && !actions?.uploading) {
+    state.sendSoon = false;
+    if (canSubmit) state.sendRequest++;
+  }
+
   const launch = isCentered ? nextLaunch(threadId) : state.launched?.launch;
   const focusNow = state.focusNext && !actions?.unavailable;
   if (focusNow) state.focusNext = false;
@@ -5007,10 +5031,21 @@ function composer(thread, request, providers, actions, draftControls, failure, i
         markdown: true,
         ...(state.replyFocus ? { focusRequest: state.replyFocus } : {}),
         onCitation: ({ at, link, anchor }) => {
+          const note = pageNotes.all(link)[0];
+          if (note) {
+            state.passage = null;
+            state.citing = { note, comment: note.comment ?? "", at, anchor };
+            return;
+          }
           const citation = citations.of(link);
           if (!citation) return actions?.draftId ? undefined : openNamed(threadId, link);
           state.passage = null;
           state.citing = { ...citation, comment: citation.comment ?? "", at, anchor };
+        },
+        onPageNotes: ({ notes }) => {
+          state.pageNotes = notes.flatMap(({ at, link }) =>
+            pageNotes.all(link).map((note) => ({ ...note, at })),
+          );
         },
         ...(state.cited
           ? {
@@ -5141,6 +5176,19 @@ function composer(thread, request, providers, actions, draftControls, failure, i
 module.exports = {
   comments(threadId) {
     return stateOf(threadId).comments;
+  },
+  /** The page notes in the composer's text, and what puts one there. */
+  pageNotes(threadId) {
+    const state = stateOf(threadId);
+    return {
+      notes: state.pageNotes,
+      editing: state.citing?.note?.id ?? null,
+      put(note, sends) {
+        const at = state.pageNotes.find(({ id }) => id === note.id)?.at;
+        cite(state, pageNotes.format(note), at);
+        state.sendSoon = !!sends;
+      },
+    };
   },
   git(threadId) {
     return transcripts[threadId]?.git ?? null;

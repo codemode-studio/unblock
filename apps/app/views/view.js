@@ -1513,6 +1513,68 @@ function settingRow({ key, title, detail, hint, leading }, children) {
   );
 }
 
+/** Takes an optional comment on what a person pointed at: a passage, or part of a page. */
+function commentBox({ key, field, label: name, width = 320, text, onText, cancel, save, send }) {
+  const submit = ({ primary }) => (primary && send ? send() : save());
+  return ui.col(
+    {
+      key: key + "-editor",
+      role: "dialog",
+      label: name,
+      w: width,
+      pad: 12,
+      gap: 12,
+      radius: radius.panel,
+      fill: "surface-floating",
+      shadow: "floating",
+    },
+    [
+      ui.box({ w: "full", minH: 44 }, [
+        ui.textField({
+          id: field,
+          placeholder: "Add an optional comment",
+          maxLines: 5,
+          autoFocus: true,
+          transient: true,
+          initial: text,
+          quiet: true,
+          keepText: true,
+          onChange: ({ text: typed }) => onText(typed),
+          onSubmit: submit,
+          onSubmitBlank: submit,
+          onEscape: cancel,
+        }),
+      ]),
+      dialogActions([
+        button({
+          key: key + "-cancel",
+          title: "Cancel",
+          compact: true,
+          quiet: true,
+          onPress: cancel,
+        }),
+        button({
+          key: key + "-save",
+          title: "Save",
+          compact: true,
+          primary: true,
+          keys: shortcuts.text({ key: "enter" }),
+          onPress: save,
+        }),
+        send
+          ? button({
+              key: key + "-send",
+              title: "Send",
+              compact: true,
+              keys: shortcuts.text({ key: "enter", modKey: true }),
+              onPress: send,
+            })
+          : null,
+      ]),
+    ],
+  );
+}
+
 function dialogActions(children, { key } = {}) {
   return ui.row(
     { ...(key ? { key } : {}), w: "full", align: "center", justify: "end", gap: toolbarLayout.gap },
@@ -2791,6 +2853,7 @@ module.exports = {
   settingsControlGap,
   settingsControls,
   dialog,
+  commentBox,
   dialogActions,
   confirmDialog,
   searchField,

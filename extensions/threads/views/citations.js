@@ -1,5 +1,9 @@
+const pageNotes = require("./page-notes");
+
 const prefix = "un-citation://v1/";
 const link = /\[Assistant quote\]\((un-citation:\/\/v1\/[^\s)]+)\)/g;
+/** A citation or a page note. */
+const either = new RegExp(link.source + "|" + pageNotes.link.source, "g");
 /** What the kernel takes for a passage and for a comment. */
 const most = 8000;
 
@@ -33,18 +37,19 @@ function parse(href) {
   }
 }
 
-/** `content` as the runs of text and the citations in it, in order. */
+/** `content` as the runs of text, the citations and the page notes in it, in order. */
 function split(content) {
   const parts = [];
   let at = 0;
   const push = (text) => {
     if (text.trim()) parts.push({ text: text.trim() });
   };
-  for (const match of content.matchAll(link)) {
-    const citation = parse(match[1]);
-    if (!citation) continue;
+  for (const match of content.matchAll(either)) {
+    const [, quote, page] = match;
+    const part = quote ? { citation: parse(quote) } : { note: pageNotes.parse(page) };
+    if (!part.citation && !part.note) continue;
     push(content.slice(at, match.index));
-    parts.push({ citation });
+    parts.push(part);
     at = match.index + match[0].length;
   }
   push(content.slice(at));
@@ -66,17 +71,25 @@ function quoted({ text, comment }) {
   return comment ? blockquote(text) + "\n\n" + comment : blockquote(text);
 }
 
+function commented({ name, url, comment }) {
+  return blockquote(name + " (" + url + ")") + (comment ? "\n\n" + comment : "");
+}
+
 function plain(content) {
-  if (!content.includes(prefix)) return content;
+  if (content.search(either) < 0) return content;
   return split(content)
-    .map(({ text, citation }) => (citation ? quoted(citation) : text))
+    .map(({ text, citation, note }) => {
+      if (note) return commented(note);
+      return citation ? quoted(citation) : text;
+    })
     .join("\n\n");
 }
 
 function preview(content) {
-  return content.replace(link, (source, href) => {
-    const citation = parse(href);
-    return citation ? (citation.comment ?? citation.text).replace(/\s+/g, " ") : source;
+  return content.replace(either, (source, quote, page) => {
+    const citation = quote ? parse(quote) : pageNotes.parse(page);
+    if (!citation) return source;
+    return (citation.comment ?? citation.text ?? citation.name).replace(/\s+/g, " ");
   });
 }
 

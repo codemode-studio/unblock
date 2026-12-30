@@ -1,6 +1,7 @@
 //! Citations of a reply. In a message each is a Markdown link the kernel reads
 //! (`packages/orchestration-shared/src/assistantCitations.ts`), in a text field one pill whose id is
-//! that link, and in a sent message a card.
+//! that link, and in a sent message a card. A comment on something a page shows, a page note, is one
+//! too, with a link of its own (`packages/orchestration-shared/src/pageNotes.ts`).
 
 use std::borrow::Cow;
 use std::ops::Range;
@@ -11,7 +12,8 @@ use rune_psychoscript::HostNode;
 use crate::window::Window;
 use crate::{icons, reference};
 
-const OPEN: &str = "[Assistant quote](un-citation://v1/";
+const QUOTE: &str = "[Assistant quote](un-citation://v1/";
+const PAGE_NOTE: &str = "[Page note](un-page://v1/";
 const LABEL: usize = 38;
 /// Ends every label, for the pencil the field draws over it.
 const PENCIL: char = '\u{2003}';
@@ -165,8 +167,10 @@ pub fn pencils(edit: &TextEdit, id: &str, field: &str, color: Color, cx: &Cx<Win
 fn links(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
     let mut at = 0;
     std::iter::from_fn(move || {
-        let start = at + text[at..].find(OPEN)?;
-        let href = start + OPEN.len();
+        let opens = [QUOTE, PAGE_NOTE].map(|open| Some((text[at..].find(open)?, open.len())));
+        let (next, open) = opens.into_iter().flatten().min()?;
+        let start = at + next;
+        let href = start + open;
         let end = text[href..].find(|c: char| c == ')' || c.is_whitespace());
         let end = href + end.filter(|end| text[href + end..].starts_with(')'))? + 1;
         at = end;
@@ -175,11 +179,29 @@ fn links(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
 }
 
 fn is_citation(link: &str) -> bool {
-    link.starts_with(OPEN)
+    link.starts_with(QUOTE) || link.starts_with(PAGE_NOTE)
+}
+
+/// The page notes in `edit`, each by its place among the pills.
+pub fn page_notes(edit: &TextEdit) -> Vec<(usize, String)> {
+    edit.pills()
+        .enumerate()
+        .filter(|(_, (_, link))| link.starts_with(PAGE_NOTE))
+        .map(|(at, (_, link))| (at, link.to_owned()))
+        .collect()
+}
+
+/// A mark that differs between different lists of page notes.
+pub fn marked(notes: &[(usize, String)]) -> u64 {
+    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+    BuildHasherDefault::<DefaultHasher>::default().hash_one(notes)
 }
 
 /// The icon of the pill whose id is `link`.
 pub fn icon(link: &str) -> &'static str {
+    if link.starts_with(PAGE_NOTE) {
+        return "point";
+    }
     reference::icon(link).unwrap_or("quote")
 }
 
@@ -201,6 +223,7 @@ fn label(link: &str) -> String {
     };
     let shown = field("comment")
         .or_else(|| field("text"))
+        .or_else(|| field("name"))
         .unwrap_or_else(|| "Citation".to_owned());
     let mut out: String = shown.chars().take(LABEL).collect();
     if out.len() < shown.len() {

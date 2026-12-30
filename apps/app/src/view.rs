@@ -3761,10 +3761,13 @@ struct TextField {
     keep_text: bool,
     backspace_boundary: bool,
     focus_request: Option<f64>,
-    submit_request: Option<f64>,
-    citation_request: Option<f64>,
-    /// The last reference put in the text, since the view can be drawn again before it is.
+    on_page_notes: Option<Press>,
+    /// The page notes in the text, as the view last heard.
+    page_notes: Rc<RefCell<Vec<(usize, String)>>>,
+    /// The last of each that was done, since the view can be drawn again before it is.
     referred: Rc<Cell<Option<f64>>>,
+    cited: Rc<Cell<Option<f64>>>,
+    submitted: Rc<Cell<Option<f64>>>,
     focus_id: Option<String>,
     value_version: Option<f64>,
     transient: bool,
@@ -3894,6 +3897,26 @@ fn changed(fields: &TextFields, id: &str, window: &mut Window, tx: &mut rune::Tx
     }
     window.dispatch();
     tx.retained_only(region);
+}
+
+fn tell_page_notes(
+    fields: &TextFields,
+    id: &str,
+    known: &RefCell<Vec<(usize, String)>>,
+    notes: Vec<(usize, String)>,
+    window: &mut Window,
+    tx: &mut rune::Tx,
+) {
+    let handler = fields.borrow().get(id).and_then(|f| f.on_page_notes.clone());
+    let Some(handler) = handler else {
+        return;
+    };
+    let listed = notes
+        .iter()
+        .map(|(at, link)| Data::from_json(&serde_json::json!({"at": at, "link": link})));
+    let listed = Data::List(listed.collect());
+    known.replace(notes);
+    handler.run(window, tx, vec![("notes", listed)]);
 }
 
 #[derive(Clone)]
@@ -4195,13 +4218,21 @@ fn text_field(
         field.on_paste_files = args.press_later("onPasteFiles");
         field.on_citation = args.press_later("onCitation");
         let cites = field.on_citation.is_some();
+        field.on_page_notes = args.press_later("onPageNotes");
+        let page_notes = field.on_page_notes.is_some().then(|| field.page_notes.clone());
         field.on_trigger = args.press_later("onTrigger");
         field.on_choose = args.press_later("onChoose");
         let refers = field.on_trigger.is_some();
         let reference_request = args.number("referenceRequest");
+        let submit_request = args.number("submitRequest");
+        let citation_request = args.number("citationRequest");
         let referred = field.referred.clone();
+        let cited = field.cited.clone();
+        let submitted = field.submitted.clone();
         if !field.region.is_mounted() {
             referred.set(reference_request);
+            cited.set(citation_request);
+            submitted.set(submit_request);
         }
         let referring = args.string("reference").map(str::to_owned);
         let paste_files = args.flag("pasteFiles");
@@ -4211,13 +4242,7 @@ fn text_field(
         let request = args.number("focusRequest");
         let refocus = field.region.is_mounted() && field.focus_request != request;
         field.focus_request = request;
-        let submit_request = args.number("submitRequest");
-        let resubmit = field.region.is_mounted() && field.submit_request != submit_request;
-        field.submit_request = submit_request;
-        let citation_request = args.number("citationRequest");
-        let recite = field.region.is_mounted() && field.citation_request != citation_request;
-        field.citation_request = citation_request;
-        let cited = args.string("citation").map(str::to_owned);
+        let citation = args.string("citation").map(str::to_owned);
         let cited_at = args.number("citationAt").map(|at| at as usize);
         field.focus_id = args.string("focusId").map(str::to_owned);
         let focus_id = field.focus_id.clone().unwrap_or_else(|| id.clone());
@@ -4572,6 +4597,22 @@ fn text_field(
                     field =
                         field.children(citation::pencils(edit, &id, &focus_id, md_theme.link, cx));
                 }
+                if let Some(known) = &page_notes {
+                    let notes = citation::page_notes(edit);
+                    if *known.borrow() != notes {
+                        let (fields, target, known) =
+                            (editor_fields.clone(), id.clone(), known.clone());
+                        field = field.child(
+                            el().key(format!("{id}-page-notes-{}", citation::marked(&notes)))
+                                .pin(Some(0.), Some(0.), None, None)
+                                .size(0., 0.)
+                                .on_mount(move |window: &mut Window, tx| {
+                                    let notes = notes.clone();
+                                    tell_page_notes(&fields, &target, &known, notes, window, tx);
+                                }),
+                        );
+                    }
+                }
                 if replace_value && let Some(ver) = value_version {
                     let target = id.clone();
                     let next = next_value.unwrap_or_default();
@@ -4598,7 +4639,10 @@ fn text_field(
                             .on_mount(move |_: &mut Window, tx| tx.focus(target.clone(), false)),
                     );
                 }
-                if recite && let (Some(request), Some(link)) = (citation_request, &cited) {
+                if let (Some(request), Some(link)) = (citation_request, &citation)
+                    && cited.get() != citation_request
+                {
+                    let cited = cited.clone();
                     let target = id.clone();
                     let fields = editor_fields.clone();
                     let link = link.clone();
@@ -4608,6 +4652,7 @@ fn text_field(
                             .pin(Some(0.), Some(0.), None, None)
                             .size(0., 0.)
                             .on_mount(move |window: &mut Window, tx| {
+                                cited.set(Some(request));
                                 let edit = window.text_fields.entry(target.clone()).or_default();
                                 citation::cite(edit, &link, cited_at);
                                 tx.invalidate_region(token.clone());
@@ -4636,7 +4681,10 @@ fn text_field(
                             }),
                     );
                 }
-                if resubmit && let Some(request) = submit_request {
+                if let Some(request) = submit_request
+                    && submitted.get() != submit_request
+                {
+                    let submitted = submitted.clone();
                     let target = id.clone();
                     let fields = editor_fields.clone();
                     field = field.child(
@@ -4644,6 +4692,7 @@ fn text_field(
                             .pin(Some(0.), Some(0.), None, None)
                             .size(0., 0.)
                             .on_mount(move |window: &mut Window, tx| {
+                                submitted.set(Some(request));
                                 submit(&fields, &target, false, window, tx);
                             }),
                     );
@@ -4665,6 +4714,7 @@ fn text_field(
                 | "onPasteFiles"
                 | "pasteFiles"
                 | "onCitation"
+                | "onPageNotes"
                 | "citation"
                 | "citationRequest"
                 | "citationAt"
@@ -4980,7 +5030,7 @@ impl View {
             .node(web_surface::node(current.clone()))
             .node(crate::video_surface::node())
             .node(crate::terminal_surface::node(current.clone(), sizes.clone()))
-            .node(crate::browser_surface::node(current.clone()))
+            .node(crate::browser_surface::node(current.clone(), picker.clone()))
             .node(crate::extension_views::node(extension_views.clone()))
             .node(icons::node())
             .node(crate::file_icons::node())

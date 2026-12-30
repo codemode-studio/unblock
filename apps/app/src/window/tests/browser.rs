@@ -16,6 +16,8 @@ struct Engine {
     socket: PathBuf,
     told: Receiver<Value>,
     app: Arc<Mutex<Option<UnixStream>>>,
+    /// The call that ends once a person points at something.
+    waits: Arc<Mutex<Option<Value>>>,
 }
 
 impl Drop for Engine {
@@ -38,6 +40,8 @@ impl Engine {
         let (seen, told) = channel();
         let app = Arc::new(Mutex::new(None));
         let open = app.clone();
+        let waits = Arc::new(Mutex::new(None));
+        let pointing = waits.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { return };
@@ -52,6 +56,13 @@ impl Engine {
                             "partitions": true, "remote_proxy": true, "agent_tools": true,
                             "tab_lifecycle": true})),
                         "open_tab" | "navigate" => Some(shown(tab, call["url"].as_str().unwrap())),
+                        // A test says what a person points at, and what the page looks like.
+                        "cdp_call"
+                            if call["params"]["awaitPromise"] == true
+                                || call["method"] == "Page.captureScreenshot" =>
+                        {
+                            None
+                        }
                         "cdp_call" => Some(json!({"type": "cdp_response", "tab_id": tab,
                             "request_id": call["request_id"], "ok": true,
                             "result": {"said": call["method"]}})),
@@ -60,13 +71,35 @@ impl Engine {
                     if let Some(reply) = reply {
                         writeln!(answer, "{reply}").unwrap();
                     }
+                    if call["params"]["awaitPromise"] == true {
+                        *pointing.lock().unwrap() = Some(call.clone());
+                    }
                     if seen.send(call).is_err() {
                         return;
                     }
                 }
             }
         });
-        Self { socket, told, app }
+        Self {
+            socket,
+            told,
+            app,
+            waits,
+        }
+    }
+
+    /// The page's answer to who waits for what a person points at.
+    fn points(&self, rt: &mut Runtime<Window>, event: Value) {
+        let mut waits = None;
+        until(rt, "the wait for a person to point", |_| {
+            waits = self.waits.lock().unwrap().take();
+            waits.is_some()
+        });
+        let waits = waits.unwrap();
+        self.says(
+            json!({"type": "cdp_response", "tab_id": waits["tab_id"], "ok": true,
+            "request_id": waits["request_id"], "result": {"result": {"value": event}}}),
+        );
     }
 
     fn says(&self, message: Value) {
@@ -347,4 +380,87 @@ fn a_page_another_window_has_is_offered_and_its_questions_are_asked_here() {
         close["params"]["input"],
         json!({"threadId":"t","tabId":"tab-1"})
     );
+}
+
+/// Has the kernel take one file, and returns what it was told of it.
+fn upload(rt: &mut Runtime<Window>, rx: &Receiver<Value>, id: &str) -> Value {
+    let said = |rt: &mut Runtime<Window>, wanted: &str| {
+        let mut found = None;
+        until(rt, wanted, |_| {
+            found = rx.try_iter().find(|call| call["params"]["id"] == wanted);
+            found.is_some()
+        });
+        found.unwrap()
+    };
+    let begin = said(rt, "threads.attachmentBegin");
+    let input = begin["params"]["input"].clone();
+    reply(rt, &begin, json!({"attachmentId": id, "missing": []}));
+    let finish = said(rt, "threads.attachmentFinish");
+    let file = json!({"id": id, "name": input["name"], "type": "image"});
+    reply(
+        rt,
+        &finish,
+        json!({"attachment": file, "path": "/files/note.png"}),
+    );
+    input
+}
+
+#[test]
+fn comments_on_a_page_go_into_the_message_and_only_those_left_in_it_are_sent() {
+    let Browsing {
+        mut rt, rx, engine, ..
+    } = browsing();
+    rt.state.browser.host.set_keep_engine(true);
+    until(&mut rt, "the button", |rt| {
+        rt.find("browser-comment").is_some()
+    });
+    rt.click("browser-comment");
+    let pick = |name: &str| {
+        json!({"type": "pick", "name": name, "selector": "main > button",
+            "rect": {"x": 40, "y": 60, "width": 120, "height": 30},
+            "clip": {"x": 0, "y": 5, "width": 320, "height": 140}})
+    };
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    for (name, id) in [("Upgrade button", "one"), ("Pricing heading", "two")] {
+        // A page can say it as it likes: half an emoji can't be in a link.
+        let mut event = pick(name);
+        event["html"] = json!("x".repeat(999) + "🎈");
+        engine.points(&mut rt, event);
+        until(&mut rt, "the box", |rt| {
+            rt.find("page-comment-editor").is_some()
+        });
+        let mut asked = Value::Null;
+        until(&mut rt, "the picture", |_| {
+            let pictures = |told: &Value| told["method"] == "Page.captureScreenshot";
+            asked = engine.told.try_iter().find(pictures).unwrap_or_default();
+            !asked.is_null()
+        });
+        assert_eq!(asked["params"]["clip"]["y"], 5.);
+        press(&mut rt, rune::Key::Enter);
+        until(&mut rt, "the box gone", |rt| {
+            rt.find("page-comment-editor").is_none()
+        });
+        engine.says(
+            json!({"type": "cdp_response", "tab_id": asked["tab_id"], "ok": true,
+            "request_id": asked["request_id"], "result": {"data": png}}),
+        );
+        let file = upload(&mut rt, &rx, id);
+        assert!(file["name"].as_str().unwrap().starts_with("page-note-"));
+        until(&mut rt, "the comment", |rt| {
+            rt.state.text_fields["composer-t"].text.contains(name)
+        });
+        assert!(rt.find("attachment-0").is_none());
+    }
+
+    let edit = rt.state.text_fields.get_mut("composer-t").unwrap();
+    let (first, _) = edit.pills().next().unwrap();
+    edit.set_selection(first.start, first.end);
+    edit.insert("");
+    rt.click("composer-t");
+    press(&mut rt, rune::Key::Enter);
+    let send = next_call(&rx, "threads.send");
+    let input = &send["params"]["input"];
+    let text = input["text"].as_str().unwrap();
+    assert!(text.contains("name=Pricing%20heading") && !text.contains("Upgrade"));
+    assert_eq!(input["attachments"], json!(["two"]));
 }
