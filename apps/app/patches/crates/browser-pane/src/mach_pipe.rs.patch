@@ -1,0 +1,11 @@
+--- a/crates/browser-pane/src/mach_pipe.rs
++++ b/crates/browser-pane/src/mach_pipe.rs
+@@ -264,7 +264,7 @@ impl MachReceiver {
+         unique_tag: u64,
+     ) -> Result<Self, String> {
+         let service_name = format!(
+-            "co.anomaly.opencode.browser.{}.{}",
++            "studio.codemode.unblock.browser.{}.{}",
+             std::process::id(),
+             unique_tag
+         );

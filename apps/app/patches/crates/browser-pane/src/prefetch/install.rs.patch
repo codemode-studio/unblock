@@ -1,0 +1,11 @@
+--- a/crates/browser-pane/src/prefetch/install.rs
++++ b/crates/browser-pane/src/prefetch/install.rs
+@@ -270,7 +270,7 @@ impl Job {
+                 {
+                     use std::os::unix::fs::PermissionsExt;
+                     let bin = installer::bin_in(stage);
+-                    for program in [bin.with_file_name("opencode-browser-engine-helper"), bin] {
++                    for program in [bin.with_file_name("unblock-browser-engine-helper"), bin] {
+                         if !program.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o100 != 0) {
+                             return Err(Cut::Rejected(Fault::Corrupt));
+                         }

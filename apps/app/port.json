@@ -158,7 +158,7 @@
       "upstream": "crates/browser-pane/src/installer.rs",
       "local": "crates/browser-pane/src/installer.rs",
       "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
-      "patch": "Uses Unblock's folders, and a socket for each profile."
+      "patch": "Uses Unblock's folders, a socket for each profile, and our own build of the engine."
     },
     {
       "upstream": "crates/browser-pane/src/keys.rs",
@@ -174,7 +174,8 @@
     {
       "upstream": "crates/browser-pane/src/mach_pipe.rs",
       "local": "crates/browser-pane/src/mach_pipe.rs",
-      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "The engine is our own build under our name."
     },
     {
       "upstream": "crates/browser-pane/src/machine.rs",
@@ -184,7 +185,8 @@
     {
       "upstream": "crates/browser-pane/src/prefetch/install.rs",
       "local": "crates/browser-pane/src/prefetch/install.rs",
-      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "The engine is our own build under our name."
     },
     {
       "upstream": "crates/browser-pane/src/prefetch/job.rs",
@@ -347,7 +349,8 @@
     {
       "upstream": "crates/browser-pane/src/unpack.rs",
       "local": "crates/browser-pane/src/unpack.rs",
-      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "The engine is our own build under our name."
     },
     {
       "upstream": "crates/browser-policy/src/agent.rs",

@@ -259,6 +259,12 @@ secrets of the environment `mac-signing`, which only `main` may use.
 Installed copies run only what `release.yml` signed on `main` in this repository.
 Before renaming either one, ship a version that also accepts the new name.
 
+The browser engine has [a workflow of its own](.github/workflows/engine.yml), run by hand
+when `scripts/engine/` changes. It builds and signs the engine, and with a tag such as
+`browser-engine-158.0.7.58` it also publishes it. Then write the names, sizes and hashes
+from its `SHA256SUMS` in `apps/app/crates/browser-pane/src/source.rs`: the app takes no
+other engine.
+
 The [AUR workflow](.github/workflows/aur.yml) then brings `unblock-nightly-bin`, and
 `unblock-bin` once there is a stable release, up to the newest one. It does nothing
 until the repository variable `PUBLISH_AUR` is `true`, and needs `AUR_SSH_KEY` as a

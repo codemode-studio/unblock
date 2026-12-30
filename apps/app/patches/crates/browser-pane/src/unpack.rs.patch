@@ -1,0 +1,11 @@
+--- a/crates/browser-pane/src/unpack.rs
++++ b/crates/browser-pane/src/unpack.rs
+@@ -206,7 +206,7 @@ pub(crate) fn grant_sandbox_rx(dir: &Path) -> std::io::Result<()> {
+     let (ro_handle, _) = open_no_reparse(dir, READ_CONTROL.0, Some(true))?;
+     // Guardrail: never touch a folder that isn't an engine bundle or CEF runtime directory.
+     let _ = open_no_reparse(&dir.join("libcef.dll"), READ_CONTROL.0, Some(false))?;
+-    if open_no_reparse(&dir.join("opencode-browser-engine.exe"), READ_CONTROL.0, Some(false)).is_err() {
++    if open_no_reparse(&dir.join("unblock-browser-engine.exe"), READ_CONTROL.0, Some(false)).is_err() {
+         let _ = open_no_reparse(&dir.join("dxcompiler.dll"), READ_CONTROL.0, Some(false))?;
+     }
+     let mut fs_flags = 0u32;

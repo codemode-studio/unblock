@@ -132,7 +132,8 @@ jobs:
           path: out
           pattern: engine-*
           merge-multiple: true
-      # A draft until every file is on it: nothing can be added to a release once it is out.
+      # A draft until every file is on it: nothing can be added to a release once it is out. A
+      # prerelease, or it could become the latest release, which install.sh takes for the app.
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -142,6 +143,6 @@ jobs:
           test "$(find out -type f | wc -l)" -eq 5
           (cd out && sha256sum -- * >SHA256SUMS && stat -c '%s %n' -- *)
           cat out/SHA256SUMS
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --latest=false --title "Browser engine ${TAG#browser-engine-}" \
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title "Browser engine ${TAG#browser-engine-}" \
             --notes "The Chromium the desktop app downloads for its browser. Built from OpenCode's browser engine (MIT) by scripts/engine/." out/*
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false

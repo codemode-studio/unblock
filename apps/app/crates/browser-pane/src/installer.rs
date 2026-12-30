@@ -25,16 +25,16 @@ pub(crate) use net_trust::sidecar::{debug_env_os as dev_override, is_reparse_or_
 /// that accepts it.
 pub const ENGINE_REVISION: u32 = 58;
 pub const ENGINE_BUNDLE_NAME: &str = if cfg!(any(windows, target_os = "linux")) {
-    "OpenCode Browser Engine"
+    "Unblock Browser Engine"
 } else {
-    "OpenCode Browser Engine.app"
+    "Unblock Browser Engine.app"
 };
 pub const ENGINE_BIN_REL: &str = if cfg!(windows) {
-    "opencode-browser-engine.exe"
+    "unblock-browser-engine.exe"
 } else if cfg!(target_os = "linux") {
-    "opencode-browser-engine"
+    "unblock-browser-engine"
 } else {
-    "Contents/MacOS/opencode-browser-engine"
+    "Contents/MacOS/unblock-browser-engine"
 };
 /// Approximate archive size in decimal megabytes shown before the first download (macOS 128 MB,
 /// Linux 131 MB, Windows 142 MB; the index gives the exact size once read).
@@ -404,9 +404,9 @@ pub(crate) fn is_complete(version_dir: &Path) -> bool {
         return false;
     }
     #[cfg(windows)]
-    let extras = ["opencode-browser-engine.dll", "chrome_elf.dll", "libcef.dll"];
+    let extras = ["unblock-browser-engine.dll", "chrome_elf.dll", "libcef.dll"];
     #[cfg(target_os = "linux")]
-    let extras = ["opencode-browser-engine-helper", "libcef.so"];
+    let extras = ["unblock-browser-engine-helper", "libcef.so"];
     #[cfg(target_os = "macos")]
     let extras = [
         "Contents/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework",
@@ -568,7 +568,7 @@ pub(crate) fn remove_old(root: &Path, keep: Version) {
                 Err(e) => Err(e),
             };
             let Ok(main) = open(bin.clone()) else { continue };
-            let Ok(helper) = open(bin.with_file_name("opencode-browser-engine-helper")) else { continue };
+            let Ok(helper) = open(bin.with_file_name("unblock-browser-engine-helper")) else { continue };
             (main, helper)
         };
         if move_dir_to_trash(root, &dir, &name) {
