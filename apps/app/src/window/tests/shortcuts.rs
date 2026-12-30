@@ -830,7 +830,7 @@ fn an_open_image_preview_keeps_keys_from_the_views_behind_it() {
     decoded(&mut rt, tiny_png);
     rt.click("user-att-img-u1-0");
     rt.frame(0.1);
-    keys_stay_behind(&mut rt, "image-lightbox");
+    keys_stay_behind(&mut rt, "file-preview");
 }
 
 pub(super) fn shown_preview() -> (Runtime<Window>, Receiver<Value>) {

@@ -2860,7 +2860,7 @@ fn user_message_renders_selectable_markdown_context_pills_and_attachment_preview
     );
 
     // Image preview grid sits above the user message bubble, and non-image file renders as a chip
-    let img_grid = rect(&rt, "user-att-images-u1");
+    let img_grid = rect(&rt, "media-user-att-u1");
     let bubble = rect(&rt, "user-bubble-u1");
     assert!(
         img_grid[1] + img_grid[3] <= bubble[1] + 0.5,
@@ -2872,24 +2872,21 @@ fn user_message_renders_selectable_markdown_context_pills_and_attachment_preview
     assert!(shows(&rt, "trace.log"));
     assert!(shows(&rt, "4 KB"));
 
-    // Clicking anywhere on an attached image's tile opens the lightbox and closing dismisses it
+    // Clicking anywhere on an attached image's tile opens it over the thread and closing dismisses it
     let tile = rect(&rt, "user-att-img-u1-0");
     let previews = rt
         .elements()
         .into_iter()
-        .filter(|e| e.label.as_deref() == Some("Preview shot-a.png"))
+        .filter(|e| e.label.as_deref() == Some("Open shot-a.png"))
         .map(|e| e.rect)
         .collect::<Vec<_>>();
     assert_eq!(previews, [tile], "the whole tile opens the image");
     rt.click("user-att-img-u1-0");
     rt.frame(0.1);
-    assert!(
-        rt.find("image-lightbox").is_some(),
-        "clicking user image thumbnail must open the lightbox"
-    );
-    rt.click("lightbox-close");
-    rt.frame(0.1);
-    assert!(rt.find("image-lightbox").is_none());
+    assert!(rt.find("file-preview").is_some() && shows(&rt, "shot-a.png"));
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.3);
+    assert!(rt.find("file-preview").is_none());
 
     // Short user message bubble shrink-wraps tightly instead of stretching to maxW
     let short_bubble = rect(&rt, "user-bubble-u2");
@@ -5516,34 +5513,6 @@ fn a_sent_file_opens_over_the_thread() {
     assert!(!element(&rt, "user-att-file-u-2").focusable);
 }
 
-#[test]
-fn a_reply_shows_its_videos_as_cards_from_the_first_word_to_the_last() {
-    let (mut rt, rx) = live_runtime();
-    let stream = connect(&mut rt, &rx);
-    let clips = (1..=5).map(|n| format!("![Take {n}](/files/take-{n}.mp4)"));
-    let text = clips.collect::<Vec<_>>().join("\n\n");
-    for streaming in [true, false] {
-        deliver(
-            &mut rt,
-            &stream,
-            json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":[
-                {"item":{"id":"a","type":"assistant_message","messageId":"m","text":text,"streaming":streaming}}]}}),
-        );
-        rt.frame(0.3);
-        let broken: Vec<_> = rt
-            .elements()
-            .into_iter()
-            .filter(|e| !e.exiting && e.role == "image")
-            .map(|e| e.path)
-            .collect();
-        assert!(broken.is_empty(), "streaming {streaming}: {broken:?}");
-        assert!(rt.find("media-a-4").is_some());
-    }
-    rt.click("media-a-0");
-    rt.frame(0.3);
-    assert!(rt.find("file-preview").is_some());
-}
-
 fn image_calls(rx: &Receiver<Value>) -> Vec<Value> {
     rx.try_iter()
         .filter(|call| call["params"]["id"] == "threads.file")
@@ -5612,6 +5581,7 @@ fn an_image_from_the_web_loads_in_its_place_only_when_the_person_asks() {
 fn a_reply_shows_an_image_from_outside_the_threads_folder_once_its_file_is_there() {
     let folder = crate::scratch_path("reply-image");
     std::fs::create_dir_all(&folder).unwrap();
+    let folder = std::fs::canonicalize(folder).unwrap();
     let path = folder.join("shot.png");
     std::fs::copy(UPLOADED, &path).unwrap();
     let (mut rt, rx) = live_runtime();
@@ -5640,7 +5610,7 @@ fn a_reply_shows_an_image_from_outside_the_threads_folder_once_its_file_is_there
         Data::from_json(&json!({"id":asked[0]["id"],"error":{"message":"There is no image"}})),
     );
     rt.frame(0.3);
-    assert!(shows(&rt, "The shot"));
+    assert!(shows(&rt, "The shot") && shows(&rt, "Unavailable"));
     assert!(image_calls(&rx).is_empty());
 
     deliver(
@@ -5664,10 +5634,9 @@ fn a_reply_shows_an_image_from_outside_the_threads_folder_once_its_file_is_there
     }
     rt.frame(0.1);
     rt.frame(0.1);
-    assert!(
-        !shows(&rt, "The shot"),
-        "its picture stands in for its name"
-    );
+    rt.click("media-a-0");
+    rt.frame(0.3);
+    assert!(rt.find("file-preview").is_some());
     assert!(shows(&rt, "Load image from example.com"));
     std::fs::remove_dir_all(&folder).unwrap();
 }

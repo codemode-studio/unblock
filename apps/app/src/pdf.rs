@@ -47,6 +47,8 @@ struct Document {
     at: usize,
     asked: Wanted,
     drawn: BTreeMap<usize, (f32, Pixels)>,
+    /// Only its first page is shown.
+    cover: bool,
 }
 
 thread_local! {
@@ -116,7 +118,13 @@ fn read(path: &Path, asks: &Receiver<Wanted>, answers: &Sender<Answer>) -> Optio
 }
 
 impl Document {
-    fn open(key: String, path: PathBuf, region: Rc<RetainedRegion>, width: f32) -> Self {
+    fn open(
+        key: String,
+        path: PathBuf,
+        region: Rc<RetainedRegion>,
+        width: f32,
+        cover: bool,
+    ) -> Self {
         let (asks, asked) = channel();
         let (done, answers) = channel();
         let started = std::thread::Builder::new()
@@ -135,6 +143,7 @@ impl Document {
             at: 0,
             asked: Wanted::new(),
             drawn: BTreeMap::new(),
+            cover,
         }
     }
 
@@ -176,7 +185,12 @@ impl Document {
 
     fn receive(&mut self, answer: Answer) {
         match answer {
-            Answer::Opened(pages) => self.pages = pages,
+            Answer::Opened(mut pages) => {
+                if self.cover {
+                    pages.truncate(1);
+                }
+                self.pages = pages;
+            }
             Answer::Drawn(page, scale, pixels) => {
                 self.asked.retain(|asked| *asked != (page, scale));
                 self.drawn.insert(page, (scale, pixels));
@@ -253,7 +267,8 @@ pub fn poll(tx: &mut Tx) {
 }
 
 /// The pages of the PDF at `path` in a column `width` wide, each drawn when it is about to show.
-/// The children are the sheet behind a page and what to show when the file can't be read.
+/// The children are the sheet behind a page and what to show when the file can't be read. A `cover`
+/// is its first page alone.
 pub fn pages() -> HostNode {
     HostNode::new("pdfPages", |args| {
         let [sheet, fallback]: [El; 2] = std::mem::take(&mut args.children)
@@ -264,6 +279,7 @@ pub fn pages() -> HostNode {
             return Err("Expected the absolute path of a PDF".into());
         }
         let width = args.number("width").ok_or("Missing width")? as f32;
+        let cover = args.flag("cover");
         let id = args.string("id").unwrap_or_default();
         let revision = args.number("revision").unwrap_or_default();
         let key = format!("pdf-{id}-{revision}-{}", path.display());
@@ -286,6 +302,7 @@ pub fn pages() -> HostNode {
                         path.clone(),
                         host.clone(),
                         width,
+                        cover,
                     ));
                 });
                 tx.wake_after(Duration::ZERO);
@@ -311,5 +328,5 @@ pub fn pages() -> HostNode {
                 })
             }))
     })
-    .props(|p| matches!(p, "id" | "path" | "revision" | "width"))
+    .props(|p| matches!(p, "id" | "path" | "revision" | "width" | "cover"))
 }

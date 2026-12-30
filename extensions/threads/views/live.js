@@ -1373,17 +1373,20 @@ function split(path) {
   return [path.slice(0, slash) || "/", path.slice(slash + 1)];
 }
 
-function previewFile(entry, focusReturn) {
+/** Shows `entry` over the thread, with those `among` it a step away. */
+function previewFile(entry, focusReturn, among = [entry]) {
   const threadId = active ?? draftId;
   shownFiles.renew(threadId, entry.path);
-  previewed = { entry, focusReturn, threadId, reader: null };
+  previewed = { entry, among, focusReturn, threadId, reader: null };
 }
 
 function filePreview() {
   if (!previewed) return null;
-  const { entry, focusReturn, threadId } = previewed;
+  const { entry, among, focusReturn, threadId } = previewed;
   return galleryView.modal({
     entry,
+    among,
+    go: (next) => previewFile(next, focusReturn, among),
     linked: shownFiles.linked(threadId),
     room,
     focusReturn,

@@ -2,17 +2,24 @@
 use crate::film::Film;
 use crate::window::Window;
 use rune::{
-    AudioClip, AudioClipPlayer, AudioOutputSpec, Color, El, Key, KeyEvent, Phase, Player,
-    PlayerState, RetainedRegion, SampleFormat, SurfaceFit, Tx, WaveformConfig, WaveformMipmap,
+    AudioClip, AudioClipPlayer, AudioOutputSpec, Color, El, IntersectionSpec, Key, KeyEvent, Phase,
+    Player, PlayerState, RetainedRegion, SampleFormat, SurfaceFit, Tx, WaveformConfig,
+    WaveformMipmap,
 };
 use rune_psychoscript::{HostNode, NodeArgs, spawn_blocking};
 use std::{
     cell::RefCell,
+    collections::HashMap,
     path::{Path, PathBuf},
     rc::Rc,
     sync::mpsc::{Receiver, TryRecvError, channel},
     time::Duration,
 };
+
+mod bento;
+mod block;
+
+pub use block::block;
 
 const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
 const REDRAW: Duration = Duration::from_millis(33);
@@ -150,10 +157,20 @@ struct Recording {
     media: Media,
     dragged: Option<f64>,
     playing: bool,
+    /// Where it goes once it is ready, and whether it plays from there.
+    start: Option<(f64, bool)>,
+    /// The picture shown until the video that takes its place has one.
+    cover: Option<Video>,
+    /// The recording that lent it its video, which gets it back.
+    lender: Option<String>,
 }
 
 thread_local! {
     static OPEN: RefCell<Vec<Recording>> = const { RefCell::new(Vec::new()) };
+    /// The sizes of the videos seen, so that one scrolled back to takes its place at once.
+    static SIZES: RefCell<HashMap<String, (u32, u32)>> = RefCell::default();
+    /// The recording whose video goes on in the player that opens next.
+    static LENT: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 fn decode(path: &Path) -> Option<Decoded> {
@@ -222,7 +239,69 @@ fn ready((clip, waveform): Decoded) -> Media {
 }
 
 impl Recording {
+    fn new(key: String, path: PathBuf, region: Rc<RetainedRegion>, media: Media) -> Self {
+        Self {
+            key,
+            path,
+            region,
+            media,
+            dragged: None,
+            playing: false,
+            start: None,
+            cover: None,
+            lender: None,
+        }
+    }
+
+    /// Trades videos with `other`, each going on from where it was.
+    fn trade(&mut self, other: &mut Self) {
+        std::mem::swap(&mut self.media, &mut other.media);
+        std::mem::swap(&mut self.start, &mut other.start);
+        std::mem::swap(&mut self.cover, &mut other.cover);
+    }
+
+    /// Makes a video that is only looked at one that plays.
+    fn rouse(&mut self) {
+        if !matches!(self.media, Media::Still(_)) {
+            return;
+        }
+        self.media = match std::mem::replace(&mut self.media, Media::Failed) {
+            #[cfg(target_os = "linux")]
+            Media::Still(still @ Video::Own(_)) => {
+                self.cover = Some(still);
+                Media::Video(Video::Own(Film::open(&self.path, false)))
+            }
+            Media::Still(video) => Media::Video(video),
+            media => media,
+        };
+        self.start = Some((0., false));
+    }
+
+    /// Goes where it is to start, once it can.
+    fn begin(&mut self) {
+        let Media::Video(video) = &self.media else {
+            return;
+        };
+        if video.state() == PlayerState::Loading {
+            return;
+        }
+        if let Some((at, plays)) = self.start.take() {
+            if at > 0. {
+                video.seek(at);
+            }
+            if plays {
+                video.play();
+            }
+        }
+        if video.size().is_some() && !video.is_seeking() {
+            self.cover = None;
+        }
+    }
+
     fn is_playing(&self) -> bool {
+        if let Some((_, plays)) = self.start {
+            return plays;
+        }
         match &self.media {
             Media::Audio { player, .. } => player.as_ref().is_some_and(AudioClipPlayer::is_playing),
             Media::Video(video) => video.is_playing(),
@@ -267,7 +346,8 @@ impl Recording {
     }
 
     fn at(&self) -> f64 {
-        self.dragged.unwrap_or_else(|| match &self.media {
+        let waits = self.dragged.or(self.start.map(|(at, _)| at));
+        waits.unwrap_or_else(|| match &self.media {
             Media::Audio {
                 player: Some(player),
                 ..
@@ -279,6 +359,10 @@ impl Recording {
 
     fn seek(&mut self, seconds: f64) {
         let to = seconds.clamp(0., self.length());
+        if let Some((at, _)) = &mut self.start {
+            *at = to;
+            return;
+        }
         if let Media::Video(video) = &self.media {
             video.seek(to);
         } else if let Some(sound) = self.sound() {
@@ -295,7 +379,10 @@ impl Recording {
         }
     }
 
-    fn pause(&self) {
+    fn pause(&mut self) {
+        if let Some((_, plays)) = &mut self.start {
+            *plays = false;
+        }
         match &self.media {
             Media::Audio {
                 player: Some(player),
@@ -307,7 +394,10 @@ impl Recording {
     }
 
     fn play(&mut self) {
-        if let Media::Video(video) = &self.media {
+        if let Some((_, plays)) = &mut self.start {
+            *plays = true;
+            self.begin();
+        } else if let Media::Video(video) = &self.media {
             video.play();
         } else if let Some(sound) = self.sound() {
             sound.play();
@@ -329,6 +419,17 @@ fn with_open(key: &str, tx: &mut Tx, change: impl FnOnce(&mut Recording)) {
     });
 }
 
+/// Pauses what plays, but for the recording with `key`.
+fn pause_others(key: Option<&str>, tx: &mut Tx) {
+    OPEN.with_borrow_mut(|open| {
+        let others = open.iter_mut().filter(|open| Some(&*open.key) != key);
+        for open in others.filter(|open| open.is_playing()) {
+            open.pause();
+            open.redraw(tx);
+        }
+    });
+}
+
 /// Plays or pauses the recording with `key`. Only one plays at a time.
 fn toggle(key: &str, tx: &mut Tx) {
     OPEN.with_borrow_mut(|open| {
@@ -337,6 +438,7 @@ fn toggle(key: &str, tx: &mut Tx) {
             .any(|open| open.key == key && !open.is_playing());
         for open in open.iter_mut() {
             if play && open.key == key {
+                open.rouse();
                 open.play();
             } else {
                 open.pause();
@@ -377,6 +479,12 @@ fn poll_one(open: &mut Recording, tx: &mut Tx) {
         } else {
             changing |= video.state() == PlayerState::Loading || video.is_seeking();
         }
+    }
+    open.begin();
+    if let Media::Video(video) | Media::Still(video) = &open.media
+        && let Some(size) = video.size()
+    {
+        SIZES.with_borrow_mut(|sizes| sizes.insert(open.key.clone(), size));
     }
     if changing || open.playing {
         tx.invalidate_region(open.region.token());
@@ -498,6 +606,74 @@ fn track(key: &str, drawn: El, at: f64, total: f64, height: f32) -> El {
         })
 }
 
+fn key_prefix(id: &str) -> String {
+    format!("player-{id}-")
+}
+
+fn key_of(id: &str, revision: f64, path: &Path) -> String {
+    format!("{}{revision}-{}", key_prefix(id), path.display())
+}
+
+/// Has the recording with `key`, if it is open, redraw in `region`.
+fn move_to(key: &str, region: &Rc<RetainedRegion>) {
+    OPEN.with_borrow_mut(|open| {
+        if let Some(open) = open.iter_mut().find(|open| open.key == key) {
+            open.region = region.clone();
+        }
+    });
+}
+
+/// `on` with the recording at `path` open for as long as it is on screen. One that `borrows` goes on
+/// with the video that was lent, and gives it back.
+fn held(
+    on: El,
+    key: &str,
+    path: PathBuf,
+    region: Rc<RetainedRegion>,
+    load: impl Fn(&Path) -> Media + 'static,
+    borrows: bool,
+) -> El {
+    let (mounted, unmounted) = (key.to_owned(), key.to_owned());
+    on.key(key)
+        .on_mount(move |_: &mut Window, tx: &mut Tx| {
+            let lender = if borrows { LENT.take() } else { None };
+            OPEN.with_borrow_mut(|open| {
+                open.retain(|open| open.key != mounted);
+                let lender = open
+                    .iter_mut()
+                    .find(|open| lender.as_ref() == Some(&open.key) && open.path == path);
+                let media = match lender {
+                    Some(_) => load_still(&path),
+                    None => load(&path),
+                };
+                let mut recording =
+                    Recording::new(mounted.clone(), path.clone(), region.clone(), media);
+                if let Some(lender) = lender {
+                    recording.trade(lender);
+                    recording.lender = Some(lender.key.clone());
+                    lender.redraw(tx);
+                }
+                open.push(recording);
+            });
+            tx.wake_after(Duration::ZERO);
+            tx.live_only();
+        })
+        .on_unmount(move |_: &mut Window, tx: &mut Tx| {
+            OPEN.with_borrow_mut(|open| {
+                let Some(at) = open.iter().position(|open| open.key == unmounted) else {
+                    return;
+                };
+                let mut closed = open.remove(at);
+                if let Some(lender) = open.iter_mut().find(|open| closed.lender.as_ref() == Some(&open.key)) {
+                    closed.pause();
+                    lender.trade(&mut closed);
+                    lender.redraw(tx);
+                }
+            });
+            tx.live_only();
+        })
+}
+
 /// The recording a node draws, opened while it is on screen.
 struct Shown {
     key: String,
@@ -515,13 +691,9 @@ impl Shown {
         }
         let revision = args.number("revision").unwrap_or_default();
         let id = args.string("id").unwrap_or_default();
-        let key = format!("player-{id}-{revision}-{}", path.display());
+        let key = key_of(id, revision, &path);
         let region = Rc::new(RetainedRegion::new());
-        OPEN.with_borrow_mut(|open| {
-            if let Some(open) = open.iter_mut().find(|open| open.key == key) {
-                open.region = region.clone();
-            }
-        });
+        move_to(&key, &region);
         Ok(Self {
             key,
             path,
@@ -544,34 +716,16 @@ impl Shown {
     fn open(
         self,
         load: impl Fn(&Path) -> Media + 'static,
+        borrows: bool,
         draw: impl Fn(Option<&Recording>, &str) -> El + 'static,
     ) -> El {
         let Self {
-            key, path, region, ..
+            key,
+            path,
+            region,
+            ..
         } = self;
-        let (mounted, unmounted, host) = (key.clone(), key.clone(), region.clone());
-        rune::col()
-            .key(key.clone())
-            .w_full()
-            .on_mount(move |_: &mut Window, tx: &mut Tx| {
-                OPEN.with_borrow_mut(|open| {
-                    open.retain(|open| open.key != mounted);
-                    open.push(Recording {
-                        key: mounted.clone(),
-                        path: path.clone(),
-                        region: host.clone(),
-                        media: load(&path),
-                        dragged: None,
-                        playing: false,
-                    });
-                });
-                tx.wake_after(Duration::ZERO);
-                tx.live_only();
-            })
-            .on_unmount(move |_: &mut Window, tx: &mut Tx| {
-                OPEN.with_borrow_mut(|open| open.retain(|open| open.key != unmounted));
-                tx.live_only();
-            })
+        held(rune::col().w_full(), &key, path, region.clone(), load, borrows)
             .retained(&region, move |_: &Window, _| {
                 OPEN.with_borrow(|open| draw(open.iter().find(|open| open.key == key), &key))
             })
@@ -623,7 +777,7 @@ pub fn audio() -> HostNode {
                 ]),
             ])
         };
-        Ok(shown.open(|path| load(path.to_owned()), draw))
+        Ok(shown.open(|path| load(path.to_owned()), false, draw))
     })
     .props(|p| matches!(p, "id" | "path" | "revision"))
 }
@@ -714,12 +868,17 @@ pub fn video() -> HostNode {
                     .children(sound),
             ])
         };
-        Ok(shown.open(load_video, draw))
+        Ok(shown.open(load_video, true, draw))
     })
     .props(|p| {
         matches!(
             p,
-            "id" | "path" | "revision" | "width" | "height" | "radius"
+            "id"
+                | "path"
+                | "revision"
+                | "width"
+                | "height"
+                | "radius"
         )
     })
 }
@@ -758,7 +917,7 @@ pub fn still() -> HostNode {
             let row = rune::row().w_full().child(shown);
             if end { row.justify_end() } else { row }
         };
-        Ok(Shown::new(args)?.open(load_still, draw))
+        Ok(Shown::new(args)?.open(load_still, false, draw))
     })
     .props(|p| {
         matches!(
@@ -768,19 +927,20 @@ pub fn still() -> HostNode {
     })
 }
 
-/// Lets Space play and pause the last recording opened while its child has the focus.
+/// Lets Space play and pause the recording opened under `id` while its child has the focus.
 pub fn keys() -> HostNode {
     HostNode::new("audioKeys", |args| {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
             .try_into()
             .map_err(|_| "Expected one child")?;
-        Ok(child.chain_on_key(|_: &mut Window, event, tx| {
+        let opened = key_prefix(args.string("id").unwrap_or_default());
+        Ok(child.chain_on_key(move |_: &mut Window, event, tx| {
             if !is_space(event) || !tx.key_on_focused() || tx.key_repeat() {
                 return false;
             }
             let Some(key) = OPEN.with_borrow(|open| {
                 open.iter()
-                    .rfind(|open| !matches!(open.media, Media::Still(_)))
+                    .rfind(|open| open.key.starts_with(&opened))
                     .map(|open| open.key.clone())
             }) else {
                 return false;
@@ -789,5 +949,5 @@ pub fn keys() -> HostNode {
             true
         }))
     })
-    .props(|_| false)
+    .props(|p| p == "id")
 }

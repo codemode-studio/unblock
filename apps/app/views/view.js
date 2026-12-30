@@ -1055,6 +1055,24 @@ const mediaSymbols = { video: "play", audio: "audio", pdf: "file" };
 const playerTime = (key) => label("0:00", "meta", { key, shrink: false, tabular: true });
 const playerButton = (key, title, symbol) => button({ key, title, symbol, tooltip: false });
 
+const playerToggles = () => [
+  playerButton("player-toggle", "Play", "play"),
+  playerButton("player-toggle", "Pause", "pause"),
+];
+
+/** A recording as its waveform, played in place, or `fallback` when it can't be played here. */
+const audioStrip = ({ id, path, revision = 0 }, fallback) =>
+  ui.audioPlayer({ id, path, revision }, [
+    ...playerToggles(),
+    playerTime("player-elapsed"),
+    playerTime("player-length"),
+    fallback,
+  ]);
+
+/** The first page of a PDF, `width` wide, or `fallback` when it can't be read. */
+const pdfCover = ({ id, path, revision = 0, width }, fallback) =>
+  ui.pdfPages({ id, path, revision, width, cover: true }, [ui.box({}), fallback]);
+
 /** A video, a recording or a PDF shown in place. `path` is absolute and on this machine. */
 function mediaViewer({ id, path, kind, name, revision = 0, width, height }) {
   const inset = 12;
@@ -1073,14 +1091,11 @@ function mediaViewer({ id, path, kind, name, revision = 0, width, height }) {
         fallback(),
       ]),
     ]);
-  const toggles = [
-    playerButton("player-toggle", "Play", "play"),
-    playerButton("player-toggle", "Pause", "pause"),
-  ];
+  const toggles = playerToggles();
   const times = [playerTime("player-elapsed"), playerTime("player-length")];
   if (kind === "audio")
     return ui.col({ w: "full", grow: 1, minH: 0, center: true, px: 24 }, [
-      ui.box({ w: "full", maxW: 560 }, [ui.audioPlayer(file, [...toggles, ...times, fallback()])]),
+      ui.box({ w: "full", maxW: 560 }, [audioStrip(file, fallback())]),
     ]);
   return ui.col({ w: "full", grow: 1, minH: 0, center: true }, [
     ui.videoPlayer(
@@ -1131,6 +1146,36 @@ function videoStill(
       ],
     ),
     or,
+  ]);
+}
+
+const blockButton = (key, title, symbol) =>
+  iconButton({ key, title, symbol, size: 28, color: "icon-strong", tooltip: false });
+
+/**
+ * Images and videos as one block, whose videos play in place. Each item has a `key`, its `index`
+ * for `onOpen`, a `kind`, a `name`, and unless its file is on its way the `path` to it.
+ */
+function mediaBlock({ id, items, width, height = 480, end, captions = true, onOpen }) {
+  const plate = { fill: "surface-floating", shrink: false };
+  return ui.mediaBlock({ id, items, width, height, radius: radius.panel, end, captions, onOpen }, [
+    ui.box({ fill: "surface-1" }),
+    ui.row({ ...plate, w: 48, h: 48, center: true, radius: 24 }, [icon("play", "icon-strong", 20)]),
+    ui.row({ ...plate, h: 20, px: 6, align: "center", radius: radius.sm, shrink: true, minW: 0 }),
+    label("0:00", "meta", { color: "text-strong", truncate: true, minW: 0, tabular: true }),
+    ui.row({ ...plate, h: 36, px: 4, gap: 6, align: "center", radius: radius.lg }),
+    blockButton("player-toggle", "Play", "play"),
+    blockButton("player-toggle", "Pause", "pause"),
+    blockButton("player-mute", "Mute", "volume"),
+    blockButton("player-mute", "Unmute", "mute"),
+    blockButton("player-larger", "Open larger", "expand"),
+    playerTime("player-elapsed"),
+    playerTime("player-length"),
+    label("0:00", "meta", { truncate: true, minW: 0 }),
+    ui.row({ center: true, fill: "scrim" }),
+    ui.row({ ...plate, h: 36, px: 14, center: true, radius: 18 }),
+    label("0:00", "control", { color: "text-strong", weight: 500, tabular: true }),
+    icon("image", "icon-weaker", 20),
   ]);
 }
 
@@ -2836,6 +2881,9 @@ module.exports = {
   videoSurface: ui.videoSurface,
   terminalSurface: ui.terminalSurface,
   browserSurface: ui.browserSurface,
+  mediaBlock,
+  audioStrip,
+  pdfCover,
   videoStill,
   image: ui.image,
   textField: ui.textField,

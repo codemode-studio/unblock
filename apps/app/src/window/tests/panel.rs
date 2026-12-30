@@ -2240,7 +2240,7 @@ fn gallery_browses_a_threads_files_and_follows_new_ones() {
     );
 }
 
-fn recording(name: &str, seconds: u32) -> std::path::PathBuf {
+pub(super) fn recording(name: &str, seconds: u32) -> std::path::PathBuf {
     const RATE: u32 = 8000;
     let samples = seconds * RATE;
     let mut wav = Vec::from(*b"RIFF");
@@ -2324,14 +2324,14 @@ fn gallery_plays_a_recording_in_place_and_stops_it_when_left() {
     std::fs::remove_file(path).unwrap();
 }
 
-fn temp_file(name: &str, bytes: impl AsRef<[u8]>) -> std::path::PathBuf {
+pub(super) fn temp_file(name: &str, bytes: impl AsRef<[u8]>) -> std::path::PathBuf {
     let path = std::env::temp_dir().join(format!("unblock-{}-{name}", std::process::id()));
     std::fs::write(&path, bytes).unwrap();
     path
 }
 
 /// A PDF of `count` pages, each a black square 100 points wide.
-fn black_pages(count: usize) -> String {
+pub(super) fn black_pages(count: usize) -> String {
     let kids = (0..count).map(|page| format!("{} 0 R ", page + 4));
     let mut objects = vec![
         "<</Type/Catalog/Pages 2 0 R>>".to_owned(),

@@ -59,6 +59,7 @@ const { opensOver, sourceOf } = require("./gallery");
 const citations = require("./citations");
 const pageNotes = require("./page-notes");
 const secrets = require("./secrets");
+const media = require("./media");
 const references = require("./references");
 const dock = require("./dock");
 const { island, spinner } = require("./island");
@@ -1939,6 +1940,53 @@ function decoded(path) {
   }
 }
 
+/** The files `shown` in a message, each with where it is on this machine. */
+function placed(id, shown, links) {
+  const files = links?.detail?.shownFiles;
+  return shown.map((file, index) => {
+    const path =
+      links?.cwd || file.path.startsWith("/") ? pathOf(file.path, links?.cwd ?? "/") : null;
+    const at = !path
+      ? null
+      : files
+        ? files.file(links.threadId, path)
+        : { path, revision: 0, ...sourceOf({ path }) };
+    const title = file.title || file.path.split("/").pop();
+    return { ...file, key: "media-" + id + "-" + index, title, path, at };
+  });
+}
+
+/** Shows `file` larger over the thread, with the others of its message beside it. */
+function openShown(files, links) {
+  const entryOf = ({ key, path, at, title }) => ({
+    ...(path
+      ? entryAt(elsewhere(links) ? path : (at?.path ?? path))
+      : { ...attachedEntry({ name: title, path: key }), kind: "image", drawn: at }),
+    name: title,
+    modifiedAt: at?.revision ?? 0,
+  });
+  const among = files.filter(({ kind, at }) => at !== null && (kind !== "audio" || at?.held));
+  const entries = among.map(entryOf);
+  return (file) => {
+    const entry = entries[among.indexOf(file)];
+    if (entry) links?.previewFile?.(entry, file.key, entries);
+  };
+}
+
+/** The part of a message with the match `hit` is at, and that match counted from its start. */
+function hitIn(parts, hit) {
+  let occurrence = hit?.occurrence ?? 0;
+  if (!hit?.query) return { hit };
+  const query = hit.query.toLowerCase();
+  for (const part of parts) {
+    const count = (part.text ?? "").toLowerCase().split(query).length - 1;
+    if (occurrence < count) return { part, hit: { ...hit, occurrence } };
+    occurrence -= count;
+  }
+  return {};
+}
+
+/** Markdown with the files it shows on lines of their own drawn where they are. */
 function renderMarkdown(
   id,
   content,
@@ -1951,6 +1999,67 @@ function renderMarkdown(
   asReferences = false,
 ) {
   const activeHit = hit ?? (links?.hit?.item.id === id ? links.hit : null);
+  const parts = media.split(content, streaming);
+  if (!parts.some(({ files }) => files))
+    return renderProse(
+      id,
+      content,
+      links,
+      streaming,
+      maxWidth,
+      activeHit,
+      onToggle,
+      onSelect,
+      asReferences,
+    );
+  const files = placed(
+    id,
+    parts.flatMap((part) => part.files ?? []),
+    links,
+  );
+  const open = openShown(files, links);
+  const found = hitIn(parts, activeHit);
+  let taken = 0;
+  return col(
+    { w: "full", gap: 12 },
+    parts.map((part, index) => {
+      const partId = index ? id + "~" + index : id;
+      if (part.files) {
+        const from = taken;
+        taken += part.files.length;
+        return media.group({
+          id: partId,
+          files: files.slice(from, taken),
+          width: maxWidth,
+          open,
+        });
+      }
+      return renderProse(
+        partId,
+        part.text,
+        links,
+        streaming && index === parts.length - 1,
+        maxWidth,
+        found.part === part ? found.hit : null,
+        onToggle,
+        onSelect,
+        asReferences,
+      );
+    }),
+  );
+}
+
+function renderProse(
+  id,
+  content,
+  links,
+  streaming,
+  maxWidth,
+  activeHit,
+  onToggle,
+  onSelect,
+  asReferences,
+) {
   const previews = extractMarkdownPreviews(content);
   const embeds = streaming ? previews.filter(({ kind }) => mediaCards[kind]) : previews;
   const text = previews.reduce(
@@ -2853,60 +2962,49 @@ function drawRow(entry, first, last, threadId, links) {
     const notePictures = new Map();
     const imageAttachments = [];
     const fileAttachments = [];
+    const storedAt = (id) => links.detail?.files?.get(id)?.entry;
+    const isVideo = ({ id, name }) => mediaKind(name) === "video" && !!storedAt(id);
     for (const a of userAttachments) {
       const { image: isImg, source } = attachedImage(a, threadId, links.detail, elsewhere(links));
       const shown = source && { imgSrc: source.src, cwd: source.cwd };
       if (noted.has(a.name)) notePictures.set(a.name, shown);
       else if (isImg && shown) imageAttachments.push({ ...a, ...shown });
-      else fileAttachments.push({ ...a, isImg });
+      else if (!isVideo(a)) fileAttachments.push({ ...a, isImg });
     }
-    const imageGrid = imageAttachments.length
-      ? row(
-          {
-            key: "user-att-images-" + msgKey,
-            w: "full",
-            maxW: 460,
-            wrap: true,
-            gap: 8,
-            justify: fromBot ? "start" : "end",
+    const sentMedia = userAttachments.flatMap((a, index) => {
+      const key = "user-att-img-" + msgKey + "-" + index;
+      const picture = imageAttachments.find(({ id, name }) => id === a.id && name === a.name);
+      const { path = "", sizeBytes, modifiedAt } = storedAt(a.id) ?? {};
+      const file = { key, title: a.name ?? "Attachment", path };
+      if (picture)
+        return {
+          ...file,
+          kind: "image",
+          at: {
+            path,
+            src: picture.imgSrc,
+            cwd: picture.cwd ?? links.cwd,
+            revision: modifiedAt,
           },
-          imageAttachments.map((a, idx) =>
-            row(
-              {
-                key: "user-att-img-" + msgKey + "-" + idx,
-                radius: radius.lg,
-                fill: "surface-1",
-                border: "border-base",
-                borderWidth: 0.5,
-                clip: true,
-              },
-              [
-                image(
-                  {
-                    src: a.imgSrc,
-                    cwd: a.cwd ?? links.cwd,
-                    maxW: imageAttachments.length > 1 ? 168 : 260,
-                    maxH: imageAttachments.length > 1 ? 132 : 180,
-                    cover: imageAttachments.length > 1,
-                    radius: radius.lg,
-                    zoomable: true,
-                    alt: a.name ?? "Attachment",
-                  },
-                  [
-                    row({ px: 10, py: 8, gap: 6, align: "center" }, [
-                      icon("image", "icon-weak", 13),
-                      label(a.name ?? "Image", "reference", {
-                        color: "text-strong",
-                        truncate: true,
-                        maxW: 160,
-                      }),
-                    ]),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        )
+        };
+      if (!isVideo(a)) return [];
+      const at = elsewhere(links)
+        ? links.detail.shownFiles.file(threadId, path)
+        : sizeBytes == null
+          ? null
+          : { path, revision: modifiedAt };
+      return { ...file, kind: "video", at };
+    });
+    const imageGrid = sentMedia.length
+      ? media.group({
+          id: "user-att-" + msgKey,
+          files: sentMedia,
+          width: 360,
+          height: 240,
+          end: !fromBot,
+          captions: false,
+          open: openShown(sentMedia, links),
+        })
       : null;
     const fileChips = fileAttachments.length
       ? row(
@@ -2956,21 +3054,7 @@ function drawRow(entry, first, last, threadId, links) {
                   : null,
               ],
             );
-            if (!opens || elsewhere(links) || mediaKind(a.name) !== "video") return chip;
-            return videoStill(
-              {
-                key: key + "-play",
-                id: msgKey + "-" + idx,
-                path: stored.path,
-                name: a.name,
-                width: 320,
-                minWidth: 100,
-                height: 180,
-                end: !fromBot,
-                onPress: () => links.previewFile(stored, key + "-play"),
-              },
-              chip,
-            );
+            return chip;
           }),
         )
       : null;

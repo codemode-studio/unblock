@@ -12,6 +12,7 @@ import { checkBrowser, forgetBrowsers, withFirefox } from "./verify-browser.mjs"
 import { checkCitations } from "./verify-citations.mjs";
 import { checkReferences } from "./verify-references.mjs";
 import { checkPageComments } from "./verify-page-comments.mjs";
+import { checkMedia } from "./verify-media.mjs";
 import { checkPages } from "./verify-pages.mjs";
 import { checkPairing } from "./verify-pairing.mjs";
 import { checkSecrets } from "./verify-secrets.mjs";
@@ -25,8 +26,9 @@ const JOURNEYS = [
   "threads",
   "terminal",
   "browser",
-  "pages",
   "page-comments",
+  "pages",
+  "media",
   "extensions",
   "machines",
   "pairing",
@@ -1301,12 +1303,13 @@ const check = async (socket) => {
       terminal: () => checkTerminal({ ...page, repo }),
       browser: () => checkBrowser({ ...page, un, home, repo, socket, display: display.env }),
       "page-comments": () => checkPageComments({ ...page, repo, gone, type }),
+      pages: () => checkPages({ ...page, call, repo, gone, type }),
+      media: () => checkMedia({ ...page, call, repo, gone, type }),
       extensions,
       machines,
       pairing,
       citations: () => checkCitations({ ...page, repo, gone, type }),
       references: () => checkReferences({ ...page, repo, env, gone }),
-      pages: () => checkPages({ ...page, call, repo, gone, type }),
       secrets: () => checkSecrets({ ...page, repo, gone, type }),
       "side-chats": () => checkSideChats({ ...page, repo, gone, type }),
       subagents: () => checkSubagents({ ...page, repo, gone }),
@@ -1334,7 +1337,10 @@ const check = async (socket) => {
     ? withFirefox(display.env, join(home, "../person"))
     : display.env;
   try {
-    await withApp(["--kernel-socket", socket], out, drive, surroundings);
+    await withApp(["--kernel-socket", socket], out, drive, {
+      ...surroundings,
+      UNBLOCK_HOME: home,
+    });
   } finally {
     forgetBrowsers(home, socket);
   }

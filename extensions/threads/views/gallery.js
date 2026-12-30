@@ -180,11 +180,37 @@ function openButton(key, input, entry) {
 const opensOver = (entry) =>
   isText(entry) || ["html", "model"].includes(entry.kind) || !!mediaOf(entry);
 
-function modal({ entry, linked, room, readText, focusReturn, close }) {
+/** The keys that go to the entries beside `entry`, and the buttons that do. */
+function steps(entries, entry, go, name) {
+  const index = entries.indexOf(entry);
+  const step = (by, title, key) => {
+    const next = entries[index + by];
+    return iconButton({
+      key,
+      title,
+      symbol: "left",
+      rotate: by > 0 ? 180 : undefined,
+      color: next ? "icon-base" : "icon-weaker",
+      onPress: next ? () => go(next) : undefined,
+    });
+  };
+  return {
+    turn(by) {
+      if (entries[index + by]) go(entries[index + by]);
+    },
+    buttons:
+      entries.length > 1
+        ? [step(-1, "Previous", name + "-previous"), step(1, "Next", name + "-next")]
+        : [],
+  };
+}
+
+function modal({ entry, among, go, linked, room, readText, focusReturn, close }) {
   const audio = entry.kind === "audio";
   const width = audio ? 560 : Math.min(1120, room.width - 80);
   const height = audio ? 180 : Math.min(800, room.height - 80);
-  return ui.dialog(
+  const { turn, buttons } = steps(among, entry, go, "file-preview");
+  const shown = ui.dialog(
     {
       key: "file-preview",
       title: entry.name,
@@ -192,24 +218,33 @@ function modal({ entry, linked, room, readText, focusReturn, close }) {
       height,
       headerDivider: true,
       flush: true,
-      trailingHeader: openButton("file-preview-open", { linked }, entry),
+      trailingHeader: [openButton("file-preview-open", { linked }, entry), ...buttons],
       focusReturn,
       onDismiss: close,
     },
     [
-      ui.audioKeys({}, [
-        col({ w: "full", grow: 1, minH: 0 }, [
+      ui.audioKeys({ id: "preview" }, [
+        col({ key: "file-" + entry.path, w: "full", grow: 1, minH: 0 }, [
           content({ threadId: "preview", linked, readText }, entry, width, height - 53),
         ]),
       ]),
     ],
+  );
+  return ui.shortcuts(
+    {
+      key: "file-preview-keys",
+      keys: ["left", "right"],
+      within: "file-preview",
+      onPress: ({ index }) => turn(index ? 1 : -1),
+    },
+    [shown],
   );
 }
 
 function content(input, entry, width, height) {
   if (entry.sizeBytes == null)
     return ui.emptyState({ symbol: symbolOf(entry), title: entry.name, detail: "Unavailable" });
-  if (input.linked && !isText(entry)) {
+  if (input.linked && !isText(entry) && !entry.drawn) {
     const { file, node } = input.linked.bring(entry, symbolOf(entry));
     if (!file) return node;
     entry = file;
@@ -220,8 +255,8 @@ function content(input, entry, width, height) {
       row({ radius: radius.lg, border: "border-base", borderWidth: 0.5, clip: true }, [
         ui.image(
           {
-            src: source(entry),
-            cwd,
+            src: entry.drawn?.src ?? source(entry),
+            cwd: entry.drawn?.cwd ?? cwd,
             maxW: width - 2 * inset,
             maxH: height - 2 * inset,
             radius: radius.lg,
@@ -270,37 +305,28 @@ function content(input, entry, width, height) {
 }
 
 function preview(input, state, entries, entry) {
-  const index = entries.indexOf(entry);
   const width = Math.max(240, Math.round(input.width ?? 520));
   const panelHeight = Math.max(240, Math.round(input.height ?? 520));
   const height = panelHeight - toolbarHeight - footerHeight - 1;
   const go = (next) => {
-    if (next) state.path = next.path;
+    state.path = next.path;
   };
   const back = () => {
     state.left = entry.path;
     state.path = null;
   };
-  const step = (by, title, key) =>
-    iconButton({
-      key,
-      title,
-      symbol: "left",
-      rotate: by > 0 ? 180 : undefined,
-      color: entries[index + by] ? "icon-base" : "icon-weaker",
-      onPress: entries[index + by] ? () => go(entries[index + by]) : undefined,
-    });
+  const { turn, buttons } = steps(entries, entry, go, "gallery");
   return ui.shortcuts(
     {
       key: "gallery-keys",
       keys: ["left", "right", "escape"],
       within: "gallery-preview",
-      onPress: ({ index: key }) => (key === 2 ? back() : go(entries[index + (key ? 1 : -1)])),
+      onPress: ({ index }) => (index === 2 ? back() : turn(index ? 1 : -1)),
     },
     [
       focusOnOpen(
         "gallery-preview",
-        ui.audioKeys({}, [
+        ui.audioKeys({ id: input.threadId }, [
           col({ key: "gallery-preview", focusable: true, w: "full", h: panelHeight }, [
             ui.toolbar([
               iconButton({
@@ -312,8 +338,7 @@ function preview(input, state, entries, entry) {
               box({ grow: 1 }),
               ui.toolbarActions([
                 entry.sizeBytes == null ? null : openButton("gallery-open", input, entry),
-                step(-1, "Previous", "gallery-previous"),
-                step(1, "Next", "gallery-next"),
+                ...buttons,
               ]),
             ]),
             col({ key: "gallery-content", w: "full", grow: 1, minH: 0 }, [

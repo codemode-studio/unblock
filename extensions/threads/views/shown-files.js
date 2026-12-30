@@ -31,16 +31,22 @@ module.exports = function createShownFiles({ call, machineOf, changed }) {
   }
 
   /** The file at `path` as Markdown writes it, asked for the first time it is wanted. */
-  function shownAt(threadId, path, page) {
+  function shownAt(threadId, path, page, glance) {
     if (!threads.has(threadId)) threads.set(threadId, new Map());
     const files = threads.get(threadId);
     let shown = files.get(path);
     if (!shown) {
       shown = {
         command: "threads.file",
+        glance,
         input() {
           const machine = machineOf(threadId);
-          return { threadId, path, ...(page && { page }), ...(machine && { machine }) };
+          return {
+            threadId,
+            path,
+            ...(page && { page }),
+            ...(machine && { machine, ...(shown.glance && { glance: true }) }),
+          };
         },
       };
       files.set(path, shown);
@@ -64,8 +70,10 @@ module.exports = function createShownFiles({ call, machineOf, changed }) {
   /** `entry` with its place on this machine as `file`, or the `node` to show until then or if it `failed`. */
   function bring(threadId, entry, symbol = "file") {
     const shown = shownAt(threadId, written(entry.path));
+    if (shown.glance && (shown.key || shown.file?.held)) ask(shown);
+    shown.glance = false;
     const { file } = shown;
-    if (!file)
+    if (!file || file.held)
       return { node: waiting(shown, entry, machineOf(threadId), symbol), failed: !shown.key };
     if (entry.modifiedAt && ![file.modifiedAt, shown.wanted].includes(entry.modifiedAt)) {
       shown.wanted = entry.modifiedAt;
@@ -107,6 +115,18 @@ module.exports = function createShownFiles({ call, machineOf, changed }) {
       shown.image = !byId;
       return shown.file;
     },
+    /**
+     * The file at `path` as the thread shows it: undefined until it is here, null when it can't
+     * be. A large one on another machine is `held` there until it is opened.
+     */
+    file(threadId, path) {
+      const shown = shownAt(threadId, written(path), undefined, true);
+      shown.image = true;
+      const { file } = shown;
+      if (!file) return file;
+      const { held, head, modifiedAt } = file;
+      return { path: file.path, held, head, revision: modifiedAt, ...sourceOf(file) };
+    },
     image: (threadId, path) => drawn(shownAt(threadId, written(path))),
     /** How to show the files of a thread on another machine, or null for one that runs here. */
     linked: (threadId) =>
@@ -122,10 +142,12 @@ module.exports = function createShownFiles({ call, machineOf, changed }) {
             },
           }
         : null,
-    /** Asks for the file at `path` again if it was asked for, since it can have come or changed. */
+    /** Asks for the file at `path` again if it was asked for, now whole, since it can have come or changed. */
     renew(threadId, path) {
       const shown = threads.get(threadId)?.get(written(path));
-      if (shown) ask(shown);
+      if (!shown) return;
+      shown.glance = false;
+      ask(shown);
     },
     /** How many times it has called the kernel. */
     get asked() {

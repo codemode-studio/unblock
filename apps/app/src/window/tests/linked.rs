@@ -440,7 +440,7 @@ fn an_image_in_a_reply_from_elsewhere_is_never_read_from_the_same_path_here() {
         .expect("this machine brings the image over");
     assert_eq!(
         asked["params"]["input"],
-        json!({"threadId":"far","path":here,"machine":"studio"})
+        json!({"threadId":"far","path":here,"machine":"studio","glance":true})
     );
     assert!(shows(&rt, "Chart"));
 
@@ -461,7 +461,11 @@ fn an_image_in_a_reply_from_elsewhere_is_never_read_from_the_same_path_here() {
     }
     rt.frame(0.1);
     rt.frame(0.1);
-    assert!(!shows(&rt, "Chart"));
+    assert_eq!(
+        element(&rt, "media-a-0").label.as_deref(),
+        Some("Open Chart"),
+        "the copy is what it shows"
+    );
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
@@ -472,13 +476,22 @@ fn files_asked(rx: &Receiver<Value>) -> Vec<Value> {
 }
 
 #[test]
-fn a_video_on_another_machine_plays_from_its_copy_and_says_why_when_none_came() {
+fn a_large_video_on_another_machine_comes_over_once_it_is_opened_and_says_why_when_none_came() {
     let (mut rt, rx, _) = linked();
     open_far(&mut rt, &rx);
-    assert!(
-        files_asked(&rx).is_empty(),
-        "only opening it brings it over"
+    rt.frame(0.3);
+    let asked = files_asked(&rx);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(
+        asked[0]["params"]["input"],
+        json!({"threadId":"far","path":"/files/demo.mp4","machine":"studio","glance":true})
     );
+    reply(
+        &mut rt,
+        &asked[0],
+        json!({"path":"/files/demo.mp4","sizeBytes":99_000_000,"modifiedAt":1,"held":true}),
+    );
+    rt.frame(0.3);
     rt.click("media-a-0");
     rt.frame(0.3);
     let asked = files_asked(&rx);
@@ -515,6 +528,7 @@ fn a_video_on_another_machine_plays_from_its_copy_and_says_why_when_none_came() 
 fn a_link_to_a_file_on_another_machine_never_opens_the_same_path_here() {
     let (mut rt, rx, _) = linked();
     let stream = open_far(&mut rt, &rx);
+    let _ = rx.try_iter().count();
     let here = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/fixtures/project-icons/monodrive.png"
@@ -523,7 +537,7 @@ fn a_link_to_a_file_on_another_machine_never_opens_the_same_path_here() {
         &mut rt,
         &stream,
         json!({"item":{"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[{"item":{
-            "id":"a","type":"assistant_message","text":format!("[The icon]({here})"),"messageId":"m"
+            "id":"a","type":"assistant_message","text":format!("See [The icon]({here})"),"messageId":"m"
         }}]}}}),
     );
     rt.frame(0.3);
@@ -543,11 +557,12 @@ fn a_link_to_a_file_on_another_machine_never_opens_the_same_path_here() {
 fn a_text_file_outside_the_folder_of_a_thread_elsewhere_reads_from_its_copy() {
     let (mut rt, rx, _) = linked();
     let stream = open_far(&mut rt, &rx);
+    let _ = rx.try_iter().count();
     deliver(
         &mut rt,
         &stream,
         json!({"item":{"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[{"item":{
-            "id":"a","type":"assistant_message","text":"[The notes](/elsewhere/notes.txt)","messageId":"m"
+            "id":"a","type":"assistant_message","text":"See [The notes](/elsewhere/notes.txt)","messageId":"m"
         }}]}}}),
     );
     rt.frame(0.3);

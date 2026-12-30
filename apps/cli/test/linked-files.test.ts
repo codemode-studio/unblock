@@ -18,6 +18,8 @@ import { computer, link, SLOW } from "./sync-kernels.ts";
 interface Place {
   readonly path: string;
   readonly sizeBytes: number;
+  readonly head?: string;
+  readonly held?: true;
 }
 
 it(
@@ -59,6 +61,16 @@ it(
     const video = await here.run(file(clip));
     expect(NodePath.dirname(video.path)).not.toBe(NodePath.dirname(changed.path));
     expect(NodeFS.readFileSync(video.path, "utf8")).toBe("clip");
+
+    const times = NodePath.join(studio.home, "scratchpad", "times.csv");
+    NodeFS.writeFileSync(times, "é".repeat(2000));
+    expect((await here.run(file(times))).head).toBe("é".repeat(1024));
+    NodeFS.truncateSync(clip, 65 * 1024 * 1024);
+    const glance = { threadId, path: clip, machine: "studio", glance: true };
+    expect(await here.run(invoke<Place>("threads.file", glance))).toMatchObject({
+      path: clip,
+      held: true,
+    });
 
     const missing = NodePath.join(studio.home, "scratchpad", "none.png");
     expect(await here.run(why(file(missing)))).toContain("There is no file to show at");

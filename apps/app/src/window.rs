@@ -655,6 +655,7 @@ fn thread_sources(entry: Source) -> ViewSources {
         .with("preview.js", extension_view!("threads/views/preview.js"))
         .with("header.js", extension_view!("threads/views/header.js"))
         .with("gallery.js", extension_view!("threads/views/gallery.js"))
+        .with("media.js", extension_view!("threads/views/media.js"))
         .with(
             "shown-files.js",
             extension_view!("threads/views/shown-files.js"),
@@ -2923,6 +2924,7 @@ mod tests {
     mod drafts;
     mod events;
     mod linked;
+    mod media;
     mod motion_audit;
     mod native;
     mod pages;

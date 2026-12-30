@@ -23,10 +23,13 @@ import * as WebImages from "./web-image.ts";
 const MIB = 1024 * 1024;
 /** The most of a file one answer takes, so that it fits what a link carries. */
 const PART_MOST = 2_900_000;
-/** An image comes over as soon as it is on screen, any other file when the person opens it. */
+/** What comes over as soon as it is on screen. A larger image never does, any other file when the person opens it. */
 const IMAGE_MOST = 64 * MIB;
 const FILE_MOST = 512 * MIB;
 const COPIES_MOST = 2048 * MIB;
+/** What the thread draws small from its first lines. */
+const READABLE = /\.(md|markdown|txt|csv|tsv)$/i;
+const HEAD_BYTES = 2048;
 const WEB_IMAGE = { waitMs: 20_000, mostBytes: IMAGE_MOST };
 
 const Place = {
@@ -51,11 +54,23 @@ const File = Command.make("threads.file", {
     machine: Schema.optional(Schema.String.check(Schema.isMaxLength(64))).annotate({
       description: "The linked machine it runs on.",
     }),
+    glance: Schema.optional(Schema.Literal(true)).annotate({
+      description: "It is only on screen, so a large file stays where it is, as held says.",
+    }),
     from: Schema.optional(NonNegativeInt).annotate({
       description: "Also answer with its bytes from this one on, in base64.",
     }),
   }),
-  output: Schema.Struct({ ...Place, data: Schema.optional(Schema.String) }),
+  output: Schema.Struct({
+    ...Place,
+    held: Schema.optional(Schema.Literal(true)).annotate({
+      description: "It is too large to copy at a glance. path is where it is on its machine.",
+    }),
+    head: Schema.optional(Schema.String).annotate({
+      description: "How a text or a table starts.",
+    }),
+    data: Schema.optional(Schema.String),
+  }),
 });
 type Input = typeof File.input.Type;
 
@@ -77,14 +92,23 @@ const found = async (path: string, reached: "any" | ReadonlyArray<string>) => {
     : null;
 };
 
-const partOf = async (path: string, from: number) => {
+const bytesOf = async (path: string, from: number, most: number) => {
   const file = await NodeFS.promises.open(path);
   try {
-    const { buffer, bytesRead } = await file.read(Buffer.alloc(PART_MOST), 0, PART_MOST, from);
-    return buffer.toString("base64", 0, bytesRead);
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(most), 0, most, from);
+    return buffer.subarray(0, bytesRead);
   } finally {
     await file.close();
   }
+};
+
+const partOf = async (path: string, from: number) =>
+  (await bytesOf(path, from, PART_MOST)).toString("base64");
+
+/** The start of the text at `path`, without the character it is cut in. */
+const headOf = async (path: string) => {
+  const bytes = await bytesOf(path, 0, HEAD_BYTES);
+  return bytes.includes(0) ? undefined : new TextDecoder().decode(bytes, { stream: true });
 };
 
 const hashOf = (bytes: string | Uint8Array) =>
@@ -179,7 +203,11 @@ export const register = Effect.fnUntraced(function* (
           ? null
           : yield* Effect.promise(() => found(named, reached).catch(() => null));
       if (file === null) return yield* refuse(`There is no file to show at ${path}.`);
-      if (from === undefined) return file;
+      if (from === undefined) {
+        if (!READABLE.test(file.path)) return file;
+        const head = yield* Effect.tryPromise({ try: () => headOf(file.path), catch: failure });
+        return head === undefined ? file : { ...file, head };
+      }
       const data = yield* Effect.tryPromise({
         try: () => partOf(file.path, from),
         catch: failure,
@@ -187,7 +215,7 @@ export const register = Effect.fnUntraced(function* (
       return { ...file, data };
     });
 
-  const copied = (machine: string, { threadId, path, page }: Input, caller: Caller) =>
+  const copied = (machine: string, { threadId, path, page, glance }: Input, caller: Caller) =>
     Effect.gen(function* () {
       const ask = (part: Pick<Input, "from"> = {}) =>
         links
@@ -204,6 +232,7 @@ export const register = Effect.fnUntraced(function* (
       if (file.sizeBytes > (kind === "image" ? IMAGE_MOST : FILE_MOST)) {
         return yield* refuse(`${path} on ${machine} is too large to show here.`);
       }
+      if (glance && file.sizeBytes > IMAGE_MOST) return { ...file, held: true as const };
       const key = [machine, file.path, file.sizeBytes, file.modifiedAt];
       const copy = yield* copies.keep(key, name, (append) =>
         Effect.gen(function* () {

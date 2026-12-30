@@ -4999,6 +4999,7 @@ impl View {
             .node(crate::files::open_url())
             .node(crate::player::audio())
             .node(crate::player::video())
+            .node(crate::player::block())
             .node(crate::player::still())
             .node(crate::player::keys())
             .node(crate::pdf::pages())
