@@ -156,6 +156,7 @@ function markdown(key, text, width, open) {
     selectable: true,
     webOnly: true,
     onLink: open ? ({ href }) => open(linkTarget(href)) : undefined,
+    onOpenHere: open ? ({ href }) => open({ kind: "browser", url: href }) : undefined,
     maxWidth: width == null ? undefined : Math.max(1, width),
   });
 }

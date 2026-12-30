@@ -1,5 +1,5 @@
 use crate::{icons, images, reference, theme, view::Motion, window::Window};
-use rune::{Color, Cursor, El, Image, TextStyle, col, el, row, text};
+use rune::{Color, Cursor, El, Image, PopupItem, PopupMenu, TextStyle, col, el, row, text};
 use rune_kit::{
     InputEdit, InputTransform, Markdown, MarkdownStyle,
     markdown::{Case, Highlight, MissingImage, StreamSourceKey, TableShrink},
@@ -569,6 +569,28 @@ fn is_web(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("http://")
 }
 
+/// What a right-click on the link to `url` offers, and what its copy item copies.
+fn link_menu(url: &str, here: bool) -> Option<(PopupMenu, String)> {
+    let menu = PopupMenu::new();
+    let copy = |title: &str| PopupItem::new("copy", title);
+    if is_web(url) {
+        let menu = match here {
+            true => menu.item(PopupItem::new("here", "Open in Unblock")),
+            false => menu,
+        };
+        let menu = menu.item(PopupItem::new("browser", "Open in default browser"));
+        return Some((menu.item(copy("Copy link")), url.to_owned()));
+    }
+    if let Some(address) = url.strip_prefix("mailto:") {
+        return Some((menu.item(copy("Copy address")), address.to_owned()));
+    }
+    if reference::is_thread(url) {
+        return Some((menu.item(copy("Copy link")), url.to_owned()));
+    }
+    let path = reference::path(strip_line_suffix(url))?;
+    Some((menu.item(copy("Copy path")), path))
+}
+
 fn is_pill(url: &str) -> bool {
     let url = url.trim();
     url.starts_with("t3-context://") || url.starts_with(LOAD_IMAGE)
@@ -698,6 +720,7 @@ pub fn node(
             .unwrap_or(true);
         let max_width = args.number("maxWidth").map(|n| n as f32);
         let on_link = args.press_later("onLink");
+        let on_open_here = args.press_later("onOpenHere");
         let on_media = args.press_later("onMedia");
         let on_load_image = args.press_later("onLoadImage");
         let elsewhere = args.flag("elsewhere");
@@ -824,6 +847,30 @@ pub fn node(
                 .link_pill(move |url| reference::drawn(url, color, dark))
                 .link_pill_key((dark, [color.r, color.g, color.b, color.a].map(f32::to_bits)));
         }
+
+        md = md.on_link_secondary(move |_: &mut Window, url, point: rune::PointerPress, tx| {
+            let open_here = on_open_here.clone();
+            let Some((menu, copied)) = link_menu(url.trim(), open_here.is_some()) else {
+                return;
+            };
+            let href = url.trim().to_owned();
+            tx.popup_menu(
+                menu,
+                point,
+                move |window: &mut Window, picked, tx| match picked {
+                    Some("here") => {
+                        if let Some(open) = open_here {
+                            open.run(window, tx, vec![("href", Data::String(href))]);
+                        }
+                    }
+                    Some("browser") => {
+                        let _ = tx.open_url(&href);
+                    }
+                    Some("copy") => tx.copy(copied),
+                    _ => {}
+                },
+            );
+        });
 
         let link_cwd = cwd.clone();
         md = md.on_link_tx::<Window>(move |window, url, tx| {
@@ -1231,6 +1278,7 @@ pub fn node(
                 | "elsewhere"
                 | "images"
                 | "onLink"
+                | "onOpenHere"
                 | "onLoadImage"
                 | "onMedia"
                 | "onPreviewHtml"

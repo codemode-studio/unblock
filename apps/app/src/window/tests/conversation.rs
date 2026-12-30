@@ -374,7 +374,7 @@ fn attachment_chips_stay_visible_while_busy() {
         rt.find("attachment-0").is_some(),
         "existing attachment chip vanished while uploading another file"
     );
-    assert!(!element(&rt, "remove-attachment-0").focusable);
+    assert!(element(&rt, "remove-attachment-0").focusable);
     reply(
         &mut rt,
         &begin2,
@@ -5384,7 +5384,14 @@ fn finish_upload(
     };
     let begin = next_upload(rt, rx, ready);
     assert_eq!(begin["params"]["id"], "threads.attachmentBegin");
-    assert_eq!(begin["params"]["input"]["name"], expected_name);
+    let name = begin["params"]["input"]["name"].as_str().unwrap();
+    match expected_name.strip_suffix("-….png") {
+        Some(stem) => assert!(
+            name.starts_with(stem) && name.len() == stem.len() + 24,
+            "{name}"
+        ),
+        None => assert_eq!(name, expected_name),
+    }
     assert_eq!(begin["params"]["input"]["mimeType"], expected_mime);
     assert_eq!(
         begin["params"]["input"]["size"].as_u64(),
@@ -5404,6 +5411,73 @@ fn finish_upload(
         rt,
         &finish,
         json!({"attachment":{"name":expected_name,"id":id,"type":kind,"mimeType":expected_mime},"path":UPLOADED}),
+    );
+}
+
+#[test]
+fn a_file_that_fails_to_upload_is_tried_again_alone_and_the_next_one_still_goes_up() {
+    let (mut rt, rx) = live_runtime();
+    let (wake, ready) = channel();
+    rt.update(|s, _| {
+        s.rows.script.set_waker(Arc::new(move || {
+            let _ = wake.send(());
+        }))
+    });
+    let stream = connect(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+    );
+    let brand = |name: &str| {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/brands")
+            .join(name)
+    };
+    let uploads = |rt: &mut Runtime<Window>, name: &str, id: &str| {
+        let bytes = std::fs::read(brand(name)).unwrap();
+        finish_upload(
+            rt,
+            &rx,
+            &ready,
+            id,
+            name,
+            "application/octet-stream",
+            &bytes,
+        );
+        rt.frame(0.1);
+    };
+    rt.click("attach");
+    rt.frame(0.1);
+    rt.resolve_file_dialog_files(Some(vec![brand("github.svg"), brand("linear.svg")]))
+        .unwrap();
+    rt.frame(0.1);
+    let begin = next_upload(&mut rt, &rx, &ready);
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":begin["id"],"error":{"message":"The disk is full."}})),
+    );
+    uploads(&mut rt, "linear.svg", "att-linear");
+    assert!(rt.find("attachment-1").is_some() && rt.find("retry-attachment-1").is_none());
+    assert_local_feedback(&rt, "attachment-error", "github.svg wasn’t attached");
+    rt.click("composer-t");
+    rt.paste("Both of these");
+    rt.frame(0.1);
+    assert!(
+        rt.find("send").is_none(),
+        "it left without the file that failed"
+    );
+
+    rt.click("retry-attachment-0");
+    rt.frame(0.1);
+    uploads(&mut rt, "github.svg", "att-github");
+    assert!(rt.find("attachment-error").is_none() && rt.find("retry-attachment-0").is_none());
+    rt.click("send");
+    rt.frame(0.1);
+    let send = rx.try_iter().find(|f| f["params"]["id"] == "threads.send");
+    assert_eq!(
+        send.unwrap()["params"]["input"]["attachments"],
+        json!(["att-github", "att-linear"])
     );
 }
 
@@ -5703,7 +5777,7 @@ fn live_pasted_files_and_images_upload_from_focused_and_unfocused_composer() {
         &rx,
         &ready,
         "att-img",
-        "pasted-image.png",
+        "pasted-image-….png",
         "image/png",
         png.png(),
     );
@@ -5714,7 +5788,7 @@ fn live_pasted_files_and_images_upload_from_focused_and_unfocused_composer() {
     let preview = rt
         .elements()
         .into_iter()
-        .find(|e| e.label.as_deref() == Some("Preview pasted-image.png"))
+        .find(|e| e.label.as_deref() == Some("Preview pasted-image-….png"))
         .expect("an image shows itself");
     assert!(preview.focusable && preview.rect[2] == 64. && preview.rect[3] == 64.);
     rt.click("attachment-preview-1");

@@ -289,7 +289,10 @@ fn a_project_on_two_machines_shows_its_own_icon_or_the_one_it_has_here() {
         "id":"p","title":"Project","workspaceRoot":FIXTURES,"faviconPath":ICON,
         "repositoryIdentity":repository
     }));
-    assert!(far_says(&rt, "P"), "nothing says yet which repository it is");
+    assert!(
+        far_says(&rt, "P"),
+        "nothing says yet which repository it is"
+    );
 
     let list = there(&rx, "projects.list");
     assert_eq!(list["params"]["input"]["machine"], "studio");
@@ -472,7 +475,10 @@ fn files_asked(rx: &Receiver<Value>) -> Vec<Value> {
 fn a_video_on_another_machine_plays_from_its_copy_and_says_why_when_none_came() {
     let (mut rt, rx, _) = linked();
     open_far(&mut rt, &rx);
-    assert!(files_asked(&rx).is_empty(), "only opening it brings it over");
+    assert!(
+        files_asked(&rx).is_empty(),
+        "only opening it brings it over"
+    );
     rt.click("media-a-0");
     rt.frame(0.3);
     let asked = files_asked(&rx);
@@ -597,7 +603,11 @@ fn the_gallery_of_a_thread_elsewhere_draws_copies_of_its_images() {
     );
     rt.frame(0.3);
     let asked = files_asked(&rx);
-    assert_eq!(asked.len(), 1, "a video waits until it is opened: {asked:?}");
+    assert_eq!(
+        asked.len(),
+        1,
+        "a video waits until it is opened: {asked:?}"
+    );
     assert_eq!(
         asked[0]["params"]["input"],
         json!({"threadId":"far","path":here,"machine":"studio"})
@@ -752,5 +762,49 @@ fn text_typed_before_a_thread_elsewhere_loads_stays_and_goes_on() {
     rt.click("send");
     rt.frame(0.3);
     let send = there(&rx, "threads.send");
-    assert_eq!(send["params"]["input"]["input"]["text"], "Where is the time going?");
+    assert_eq!(
+        send["params"]["input"]["input"]["text"],
+        "Where is the time going?"
+    );
+}
+
+#[test]
+fn a_thread_elsewhere_alerts_here_and_opens_from_its_alert() {
+    let sink = Rc::new(crate::notifications::RecordingSink::default());
+    let (mut rt, rx, _) = linked();
+    rt.state.notifications = sink.clone();
+    let alerts = there(&rx, "threads.notifications");
+    assert_eq!(alerts["params"]["id"], "machines.watch");
+    let alerts = alerts["id"].as_str().unwrap();
+    let approval = json!({"item":{"kind":"notify","id":"approval:far","category":"approval",
+        "threadId":"far","title":"Far away","body":"Waiting for your approval",
+        "urgency":"time-sensitive","sound":true,"onlyWhenUnfocused":false}});
+
+    rt.window_focus(true);
+    rt.frame(0.1);
+    deliver(&mut rt, alerts, approval.clone());
+    rt.frame(0.1);
+    assert!(
+        sink.posted.borrow().is_empty(),
+        "that machine's settings decided for this one"
+    );
+
+    rt.window_focus(false);
+    rt.frame(0.1);
+    deliver(&mut rt, alerts, approval);
+    rt.frame(0.1);
+    let posted = sink.posted.borrow()[0].clone();
+    assert_eq!(posted.body, "Waiting for your approval · Studio");
+
+    sink.push_click(posted.thread_id);
+    rt.frame(0.1);
+    let opened = there(&rx, "threads.thread");
+    assert_eq!(opened["params"]["input"]["machine"], "studio");
+    deliver(
+        &mut rt,
+        alerts,
+        json!({"item":{"kind":"dismiss","id":"approval:far","threadId":"far"}}),
+    );
+    rt.frame(0.1);
+    assert_eq!(sink.dismissed.borrow().as_slice(), &["approval:far"]);
 }

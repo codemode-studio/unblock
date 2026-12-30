@@ -202,3 +202,62 @@ fn an_issue_or_a_pull_request_goes_in_by_its_number() {
         "Fix [#160 Keep edits](https://github.com/donnes/monodrive/pull/160) "
     );
 }
+
+#[test]
+fn a_right_click_on_a_link_offers_where_to_open_it_and_what_to_copy() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let item = |id: &str, text: &str| json!({"item":{"id":id,"messageId":id,"type":"assistant_message","runId":"r1","text":text}});
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},
+            "runs":[{"id":"r1","ordinal":1,"status":"completed"}],"visibleTurnItems":[
+            item("web", "[The docs](https://unblock.dev/docs)"),
+            item("file", "[The queue](src/my%20queue.ts:12)")]}}),
+    );
+    rt.frame(0.3);
+    let asked = |rt: &mut Runtime<Window>, text: &str| -> Vec<String> {
+        let at = rt
+            .elements()
+            .iter()
+            .find(|e| e.text.as_deref() == Some(text))
+            .unwrap_or_else(|| panic!("no {text}"))
+            .rect;
+        rt.secondary_down(at[0] + 10., at[1] + 8.);
+        rt.secondary_up(at[0] + 10., at[1] + 8.);
+        rt.frame(0.016);
+        let menu = format!("{:?}", rt.popup_menu().expect("a menu"));
+        [
+            "Open in Unblock",
+            "Open in default browser",
+            "Copy link",
+            "Copy path",
+        ]
+        .into_iter()
+        .filter(|title| menu.contains(title))
+        .map(str::to_owned)
+        .collect()
+    };
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+
+    assert_eq!(asked(&mut rt, "The queue"), ["Copy path"]);
+    rt.resolve_popup(Some("copy")).unwrap();
+    rt.frame(0.1);
+    let copied = clipboard.content().map(|content| content.text().to_owned());
+    assert_eq!(copied.as_deref(), Some("src/my queue.ts"));
+
+    assert_eq!(
+        asked(&mut rt, "The docs"),
+        ["Open in Unblock", "Open in default browser", "Copy link"]
+    );
+    rt.resolve_popup(Some("here")).unwrap();
+    until(&mut rt, "the page beside the thread", |rt| {
+        rt.elements().iter().any(|e| {
+            e.key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("panel-tab-browser"))
+        })
+    });
+}

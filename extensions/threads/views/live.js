@@ -2880,6 +2880,9 @@ function content(view, input, drawing) {
       unavailable,
     ),
     previewFile,
+    openHere: input.browser
+      ? ({ href }) => timeline.patch(threadId, { openPanel: { kind: "browser", url: href } })
+      : undefined,
     show: jumpTo,
     running,
     older: older?.cursor && !holdingSnapshot ? older : null,

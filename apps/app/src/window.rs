@@ -313,6 +313,7 @@ pub struct Window {
     patched: std::cell::Cell<(u64, f64)>,
     side: SideView,
     lightbox: Option<LightboxImage>,
+    pub(crate) popup: Option<rune::PopupMenuRequest>,
     expanded_surface: Option<SurfaceSpec>,
     lightbox_palette: Palette,
     image_revision: u64,
@@ -1103,6 +1104,7 @@ impl Window {
             patched: Default::default(),
             side: SideView::default(),
             lightbox: None,
+            popup: None,
             expanded_surface: None,
             lightbox_palette: Theme::fixture().palette(),
             image_revision: crate::images::revision(),
@@ -2555,6 +2557,9 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
             },
         ));
     }
+    if let Some(popup) = &state.popup {
+        root = root.children(crate::popup::render(popup, &state.shell));
+    }
     if let Some(lightbox) = &state.lightbox {
         root = root.child(markdown::render_lightbox(
             lightbox,
@@ -2648,6 +2653,7 @@ pub fn app(launch: Launch, checkout: Option<PathBuf>) -> rune::App<Window> {
             .prewarm_effects(true)
             .blur_policy(rune::BlurPolicy::Auto)
             .on_modifiers(modifiers)
+            .on_popup_menu(crate::popup::opened)
             .on_quit(|window: &mut Window, _| {
                 web_surface::shutdown();
                 window.browser.quit();

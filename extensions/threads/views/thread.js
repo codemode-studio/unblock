@@ -1871,6 +1871,7 @@ function renderMarkdown(
           if (path) links.previewFile?.(entryAt(path), null);
         }
       : undefined,
+    onOpenHere: links?.openHere,
     onMedia:
       links?.previewFile && links.here
         ? ({ path }) => links.previewFile(entryAt(path), null)
@@ -4212,14 +4213,27 @@ function attachedEntry({ name, path, type, mimeType, sizeBytes }) {
 
 const entryAt = (path) => attachedEntry({ name: path.split("/").pop(), path });
 
-function attachmentTile(file, index, { remove, links, previewFile }) {
-  const { name, path } = file;
+function attachmentTile(file, index, { remove, retry, links, previewFile }) {
+  const { name, path, failed, sent } = file;
   const entry = attachedEntry(file);
   const { kind } = entry;
   const opens = path && opensOver(entry);
   const named = col({ w: "full", h: "full", center: true, gap: 4, px: 6 }, [
-    icon(kind === "image" ? "image" : symbolOf(name), "icon-weak", 16),
+    failed
+      ? iconButton({
+          key: "retry-attachment-" + index,
+          title: "Retry",
+          symbol: "reload",
+          size: 20,
+          iconSize: 14,
+          color: "status-danger",
+          onPress: retry && (() => retry(index)),
+        })
+      : icon(kind === "image" ? "image" : symbolOf(name), "icon-weak", 16),
     label(name, "meta", { w: "full", truncate: true, textAlign: "center" }),
+    sent === undefined || failed
+      ? null
+      : label(Math.floor(sent * 100) + "%", "meta", { tabular: true, color: "text-weaker" }),
   ]);
   const key = "attachment-preview-" + index;
   const plain = row(
@@ -4277,7 +4291,7 @@ function attachmentTile(file, index, { remove, links, previewFile }) {
         )
       : plain;
   return box({ key: "attachment-" + index, w: thumbnail, h: thumbnail, shrink: false }, [
-    tooltip({ text: name }, [face]),
+    tooltip({ text: failed ? name + ". " + failed : name }, [face]),
     box({ pin: { top: 4, right: 4 } }, [
       iconButton({
         key: "remove-attachment-" + index,
@@ -4981,6 +4995,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       commentChips(threadId),
       attachmentTiles(actions?.attachments, {
         remove: actions?.removeAttachment,
+        retry: actions?.retryAttachment,
         links: { threadId, here: !thread.machine, detail: transcripts[threadId] },
         previewFile: actions?.previewFile,
       }),
@@ -5418,6 +5433,7 @@ module.exports = {
                   unavailable: actions?.unavailable,
                   rewind: actions?.rewind,
                   previewFile: actions?.previewFile,
+                  openHere: actions?.openHere,
                   here: !thread.machine,
                   drawChange: actions?.drawChange,
                   detail: transcripts[threadId],

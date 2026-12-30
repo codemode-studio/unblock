@@ -1,18 +1,34 @@
 const read = require("@unblock/readPicked");
 const chunk = require("@unblock/pickedChunk");
+const release = require("@unblock/releasePicked");
 const { reason, interrupted } = require("./rpc");
+
 const chunkSize = 160 * 1024;
+const MOST = 100;
+/** An upload shorter than this never shows as one, so its tile doesn't change as it appears. */
+const SLOW_MS = 400;
+
+/**
+ * The files of each message being written. One with a `pick` is still the window's to read: it
+ * waits, uploads or has failed. One that is `pending` was uploaded before a restart, and is checked.
+ */
 const files = new Map();
-let batch;
-let connection = 0;
+/** The files each message lost with their bytes, by name. */
+const missingFiles = new Map();
 const errors = new Map();
 const checks = new Map();
-const missingFiles = new Map();
+/** How to reach the machine each message goes to, while it can be reached. */
+const calls = new Map();
+/** The upload on its way. The window reads one file at a time. */
+let current = null;
+
+const listOf = (threadId) => files.get(threadId) ?? [];
+const waits = (file) => file.pick && !file.failed;
 
 function pendingFiles(list) {
   return list
     .filter((file) => typeof file?.id === "string" && file.id && typeof file.name === "string")
-    .slice(0, 100)
+    .slice(0, MOST)
     .map(({ id, name }) => ({ id, name, pending: true }));
 }
 
@@ -22,107 +38,153 @@ function markMissing(threadId, name) {
   missingFiles.set(threadId, names);
 }
 
-function clear() {
-  batch = null;
-  chunk();
+function drop(threadId, file) {
+  const list = listOf(threadId);
+  const index = list.indexOf(file);
+  if (index >= 0) list.splice(index, 1);
+  if (file.pick) release(file.pick);
+  if (current?.file !== file) return;
+  current = null;
+  next();
 }
 
-function fail(threadId, message) {
-  errors.set(threadId, message);
-  clear();
+const two = (value) => String(value).padStart(2, "0");
+
+function stamped({ name, pasted }) {
+  if (!pasted) return name;
+  const now = new Date();
+  const parts = [now.getMonth() + 1, now.getDate(), now.getHours(), now.getMinutes()];
+  const at = [now.getFullYear(), ...parts.map(two), two(now.getSeconds())].join("-");
+  return name.replace(/(\.\w+)$/, "-" + at + "$1");
 }
 
-function advance(next) {
-  if (++next.index === next.count) return clear();
-  next.key = null;
-  start(next);
-}
-
-async function start(next) {
-  try {
-    const info = await read(next.index);
-    if (next !== batch) return;
-    next.key = next.call("command.invoke", "threads.attachmentBegin", info);
-  } catch (e) {
-    if (next !== batch) return;
-    errors.set(next.threadId, e.message ?? "Choose the file again.");
-    advance(next);
+function next() {
+  if (current) return;
+  for (const [threadId, list] of files) {
+    const call = calls.get(threadId);
+    const file = call && list.find(waits);
+    if (file) return start({ threadId, file, call });
   }
+}
+
+function fail(upload, message) {
+  if (upload !== current) return;
+  upload.file.failed = message;
+  current = null;
+  next();
+}
+
+const notAttached = ({ name }, why) => `${name} wasn’t attached. ${why}`;
+
+/** Sends one file. One that can't be read is let go of, since trying again would end the same. */
+async function start(upload) {
+  current = upload;
+  const { file } = upload;
+  setTimeout(() => {
+    if (current === upload) file.slow = true;
+  }, SLOW_MS);
+  try {
+    const info = await read(file.pick);
+    if (upload !== current) return;
+    upload.key = upload.call("command.invoke", "threads.attachmentBegin", {
+      ...info,
+      name: file.name,
+    });
+  } catch (e) {
+    if (upload !== current) return;
+    errors.set(upload.threadId, notAttached(file, e.message ?? "Choose it again."));
+    drop(upload.threadId, file);
+  }
+}
+
+function checked(frame, { threadId, file }) {
+  const failure = frame.error?.data?.[0]?.error?._tag ?? frame.error?._tag;
+  if (interrupted(frame.error) || failure === "KernelStopping") return;
+  if (failure === "ConnectionBusy" && !file.retried) {
+    file.key = null;
+    file.retried = true;
+    return;
+  }
+  const list = files.get(threadId);
+  const index = list?.indexOf(file) ?? -1;
+  if (index < 0) return;
+  const saved = frame.result?.attachment;
+  if (!frame.error && saved?.id === file.id && saved.name === file.name) {
+    list[index] = { ...saved, path: frame.result.path };
+  } else {
+    list.splice(index, 1);
+    markMissing(threadId, file.name);
+  }
+}
+
+function uploaded({ threadId, file }, { attachment, path }) {
+  const lost = missingFiles.get(threadId);
+  const found = lost?.indexOf(attachment.name) ?? -1;
+  if (found >= 0) lost.splice(found, 1);
+  if (lost && !lost.length) missingFiles.delete(threadId);
+  const list = listOf(threadId);
+  list[list.indexOf(file)] = { ...attachment, path };
+  release(file.pick);
+  current = null;
+  next();
 }
 
 function receive(frame) {
   const check = checks.get(frame.id);
   if (check) {
     checks.delete(frame.id);
-    const { threadId, file } = check;
-    const failure = frame.error?.data?.[0]?.error?._tag ?? frame.error?._tag;
-    if (interrupted(frame.error) || failure === "KernelStopping") return true;
-    if (failure === "ConnectionBusy" && !file.retried) {
-      file.key = null;
-      file.retried = true;
-      return true;
-    }
-    const list = files.get(threadId);
-    const index = list?.indexOf(file) ?? -1;
-    if (index < 0) return true;
-    const saved = frame.result?.attachment;
-    if (!frame.error && saved?.id === file.id && saved.name === file.name) {
-      list[index] = { ...saved, path: frame.result.path };
-    } else {
-      list.splice(index, 1);
-      markMissing(threadId, file.name);
-    }
+    checked(frame, check);
     return true;
   }
-  if (!batch?.key || frame.id !== batch.key) return false;
+  const upload = current;
+  if (!upload?.key || frame.id !== upload.key) return false;
   if (frame.error) {
-    fail(batch.threadId, reason(frame.error, "Unable to attach the file. Choose it again."));
+    if (interrupted(frame.error)) current = null;
+    else fail(upload, reason(frame.error, "The upload failed."));
     return true;
   }
-  const { attachment, attachmentId, missing, path } = frame.result;
+  const { attachment, attachmentId, missing } = frame.result;
   if (attachment) {
-    const list = files.get(batch.threadId) ?? [];
-    const lost = missingFiles.get(batch.threadId);
-    if (lost) {
-      const index = lost.indexOf(attachment.name);
-      if (index >= 0) lost.splice(index, 1);
-      else if (lost.includes("")) lost.splice(lost.indexOf(""), 1);
-      if (!lost.length) missingFiles.delete(batch.threadId);
-    }
-    list.push({ ...attachment, path });
-    files.set(batch.threadId, list);
-    advance(batch);
-  } else {
-    if (attachmentId) {
-      batch.attachmentId = attachmentId;
-      batch.missing = missing;
-    }
-    const index = batch.missing.shift();
-    const input = { attachmentId: batch.attachmentId };
-    batch.key =
-      index === undefined
-        ? batch.call("command.invoke", "threads.attachmentFinish", input)
-        : batch.call("command.invoke", "threads.attachmentChunk", {
-            ...input,
-            index,
-            data: chunk(index * chunkSize, chunkSize),
-          });
+    uploaded(upload, frame.result);
+    return true;
   }
+  if (attachmentId) {
+    upload.attachmentId = attachmentId;
+    upload.missing = missing;
+    upload.total = missing.length;
+  }
+  upload.file.sent = 1 - upload.missing.length / Math.max(1, upload.total);
+  const index = upload.missing.shift();
+  const input = { attachmentId: upload.attachmentId };
+  upload.key =
+    index === undefined
+      ? upload.call("command.invoke", "threads.attachmentFinish", input)
+      : upload.call("command.invoke", "threads.attachmentChunk", {
+          ...input,
+          index,
+          data: chunk(index * chunkSize, chunkSize),
+        });
   return true;
+}
+
+function failedOf(list) {
+  const failed = list.filter((file) => file.failed);
+  if (failed.length > 1) return failed.length + " files weren’t attached.";
+  return failed.length ? notAttached(failed[0], failed[0].failed) : null;
 }
 
 module.exports = {
   receive,
   snapshot() {
     const result = [];
-    const ids = new Set([...files.keys(), ...missingFiles.keys()]);
-    if (batch) ids.add(batch.threadId);
-    for (const threadId of ids) {
-      const list = files.get(threadId) ?? [];
-      const missing = [...(missingFiles.get(threadId) ?? [])];
-      if (batch?.threadId === threadId) missing.push("");
-      if (list.length || missing.length)
-        result.push({ threadId, list: list.map(({ id, name }) => ({ id, name })), missing });
+    for (const threadId of new Set([...files.keys(), ...missingFiles.keys()])) {
+      const all = listOf(threadId);
+      const list = all.filter((file) => !file.pick).map(({ id, name }) => ({ id, name }));
+      const missing = [
+        ...(missingFiles.get(threadId) ?? []),
+        ...all.filter((file) => file.pick).map(({ name }) => name),
+      ];
+      if (list.length || missing.length) result.push({ threadId, list, missing });
     }
     return result;
   },
@@ -142,50 +204,63 @@ module.exports = {
   dismissMissing: (threadId) => missingFiles.delete(threadId),
   dismiss: (threadId) => errors.delete(threadId),
   controls(threadId, call, busy, unavailable = busy) {
-    const source = connection;
-    const list = files.get(threadId) ?? [];
-    const uploading = batch?.threadId === threadId;
-    const pending = list.filter((file) => file.pending);
+    const list = listOf(threadId);
+    if (unavailable) calls.delete(threadId);
+    else {
+      calls.set(threadId, call);
+      next();
+    }
     if (!busy) {
-      for (const file of pending) {
-        if (file.key) continue;
+      for (const file of list) {
+        if (!file.pending || file.key) continue;
         file.key = call("command.invoke", "threads.attachmentFinish", { attachmentId: file.id });
         checks.set(file.key, { threadId, file });
       }
     }
-    const locked = busy || uploading || pending.length > 0;
+    const uploading = list.some(waits);
+    const checking = list.some((file) => file.pending);
     const lost = missingFiles.get(threadId);
+    const shown = list.filter((file) => !waits(file) || file.slow);
     return {
-      busy: locked || !!lost,
+      busy: busy || uploading || checking || !!lost || list.some((file) => file.failed),
       uploading,
-      attachments: list,
-      removeAttachment: locked ? undefined : (index) => list.splice(index, 1),
+      attachments: shown,
+      removeAttachment: busy ? undefined : (index) => drop(threadId, shown[index]),
+      retryAttachment: unavailable
+        ? undefined
+        : (index) => {
+            shown[index].failed = null;
+            next();
+          },
       attachmentError:
         errors.get(threadId) ??
+        failedOf(list) ??
         (lost ? "Attach " + (lost.filter(Boolean).join(", ") || "the files") + " again." : null),
       dismissAttachmentError: () => {
         errors.delete(threadId);
         missingFiles.delete(threadId);
+        for (const file of list.filter((each) => each.failed)) drop(threadId, file);
       },
       pick:
-        unavailable || batch
+        unavailable || uploading
           ? undefined
-          : (result) => {
-              if (source !== connection || batch) return;
-              if (result.error) return fail(threadId, result.error);
-              if (!result.count) return;
-              if (result.count + list.length > 100)
-                return fail(threadId, "Attach up to 100 files per message.");
+          : ({ error, files: picked = [] }) => {
+              if (error) return errors.set(threadId, error);
+              if (picked.length + list.length > MOST) {
+                for (const { pick } of picked) release(pick);
+                return errors.set(threadId, "Attach up to 100 files per message.");
+              }
               errors.delete(threadId);
-              batch = { threadId, call, count: result.count, index: 0 };
-              start(batch);
+              for (const file of picked) list.push({ pick: file.pick, name: stamped(file) });
+              files.set(threadId, list);
+              next();
             },
     };
   },
   /** Lets go of what the draft held, in the shape `load` takes back. */
   discard(threadId) {
     const kept = module.exports.snapshot().filter((entry) => entry.threadId === threadId);
-    if (batch?.threadId === threadId) clear();
+    for (const file of listOf(threadId).filter((each) => each.pick)) drop(threadId, file);
     files.delete(threadId);
     missingFiles.delete(threadId);
     errors.delete(threadId);
@@ -198,13 +273,17 @@ module.exports = {
     return list;
   },
   restore({ threadId, attachments }) {
-    if (attachments?.length) files.set(threadId, [...attachments, ...(files.get(threadId) ?? [])]);
+    if (attachments?.length) files.set(threadId, [...attachments, ...listOf(threadId)]);
   },
+  /** Files the window still holds go up again once the machine answers. */
   offline() {
-    connection++;
     checks.clear();
-    if (batch) markMissing(batch.threadId, "");
-    for (const [id, list] of files) files.set(id, pendingFiles(list));
-    clear();
+    calls.clear();
+    current = null;
+    for (const [id, list] of files)
+      files.set(
+        id,
+        list.flatMap((file) => (file.pick ? [file] : pendingFiles([file]))),
+      );
   },
 };

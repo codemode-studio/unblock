@@ -4817,6 +4817,7 @@ impl View {
             .node(menu_row())
             .node(anchored())
             .node(caret_menu())
+            .node(crate::popup::node())
             .node(modal(modals.clone()))
             .node(window_overlay())
             .node(window_drag())

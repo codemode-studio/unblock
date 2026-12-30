@@ -46,6 +46,7 @@ export const NotificationsStream = UnblockStream.make("threads.notifications", {
   description:
     "Live notification and dismissal events when a thread needs approval or input, completes a run, or fails.",
   access: "read",
+  acceptsLinks: true,
   input: Schema.Struct({}),
   item: Item,
 });

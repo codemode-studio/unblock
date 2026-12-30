@@ -73,6 +73,7 @@ module.exports = {
   adjacentRow(id, direction) {
     return sidebarView.adjacentRow(snapshot, id, direction);
   },
+  popupMenu: (view, entries) => require("./view").popupMenu(entries),
   overlay(view, id) {
     return sidebarView.overlay(snapshot, id);
   },

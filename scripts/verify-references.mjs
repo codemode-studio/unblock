@@ -20,8 +20,20 @@ const LIGHT = { light: "themes.unblock", dark: "themes.unblock", scheme: "light"
 
 /** Points at a folder, a file, a thread and a skill from the composer, as a person does. */
 export async function checkReferences(tools) {
-  const { run, nextTurn, passed, modelSelection, repo, env, wait, gone, tap, input, capture } =
-    tools;
+  const {
+    run,
+    nextTurn,
+    finish,
+    passed,
+    modelSelection,
+    repo,
+    env,
+    wait,
+    gone,
+    tap,
+    input,
+    capture,
+  } = tools;
   for (const [path, text] of Object.entries(FILES)) {
     mkdirSync(dirname(join(repo, path)), { recursive: true });
     writeFileSync(join(repo, path), text);
@@ -114,8 +126,28 @@ export async function checkReferences(tools) {
   await open(other.threadId);
   await type("/ship the fix");
   await key("Enter");
-  assert.equal((await nextTurn(other.threadId)).text, "/ship the fix");
+  const shipping = await nextTurn(other.threadId);
+  assert.equal(shipping.text, "/ship the fix");
   await capture("references-sent-command");
+
+  await finish(shipping, "answer", "It is in [the guide](https://unblock.dev/guide).");
+  await wait({ text: "It is in the guide" });
+  const answer = (await capture("references-answer")).find((e) => e.text?.startsWith("It is in"));
+  const rightClick = async ([x, y], right, label) => {
+    await input({ type: "secondary-click", x: x + right, y: y + 11 });
+    await wait({ key: "popup-menu" });
+    await capture(label);
+  };
+  await rightClick(answer.rect, 65, "references-link-menu");
+  await tap("popup-copy");
+  await gone("popup-menu");
+  const composer = "composer-" + other.threadId;
+  await tap(composer);
+  const { rect } = (await capture("references-answered")).find((e) => e.key === composer);
+  await rightClick(rect, 4, "references-field-menu");
+  await tap("popup-paste");
+  await wait({ key: composer, text: "https://unblock.dev/guide" });
+  passed("A right-click copies a link and pastes it into a message");
 
   const claude = await thread("Release the queue", {
     instanceId: "claudeAgent",

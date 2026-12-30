@@ -4,6 +4,7 @@ use rune::{DragOperations, DropFeedback, El, FileDialogOptions};
 use rune_psychoscript::{Data, Host, HostNode, JsResult, Val, spawn_blocking};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeMap,
     fs::File,
     io::Read,
     path::{Path, PathBuf},
@@ -251,15 +252,31 @@ enum PickedItem {
     Image { name: String, png: Vec<u8> },
 }
 
+impl PickedItem {
+    fn name(&self) -> String {
+        match self {
+            Self::Path(path) => path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            Self::Image { name, .. } => name.clone(),
+        }
+    }
+}
+
+/// What a view may read, each until it lets go of it, and the bytes of the one it last read.
 #[derive(Default)]
-struct Batch {
-    items: Vec<PickedItem>,
+struct Held {
+    items: BTreeMap<u64, PickedItem>,
+    picked: u64,
     bytes: Vec<u8>,
-    generation: u64,
+    reading: u64,
 }
 
 #[derive(Clone, Default)]
-pub struct Picker(Arc<Mutex<Batch>>);
+pub struct Picker(Arc<Mutex<Held>>);
+
+type Picked = (&'static str, Data);
 
 pub fn clipboard_has_attachment(content: &rune::ClipboardContent) -> bool {
     !content.files().is_empty() || clipboard_image_attachment(content).is_some()
@@ -276,13 +293,22 @@ fn clipboard_image_attachment(content: &rune::ClipboardContent) -> Option<&rune:
 }
 
 impl Picker {
-    pub fn stage_paths(&self, paths: Vec<PathBuf>) -> (&'static str, Data) {
+    fn hold(&self, items: impl IntoIterator<Item = PickedItem>) -> Picked {
+        let mut held = self.0.lock().unwrap();
+        let files = items.into_iter().map(|item| {
+            held.picked += 1;
+            let id = held.picked;
+            let pasted = matches!(item, PickedItem::Image { .. });
+            let file = serde_json::json!({"pick": id, "name": item.name(), "pasted": pasted});
+            held.items.insert(id, item);
+            Data::from_json(&file)
+        });
+        ("files", Data::List(files.collect()))
+    }
+
+    pub fn stage_paths(&self, paths: Vec<PathBuf>) -> Picked {
         if paths.len() <= 100 {
-            let mut batch = self.0.lock().unwrap();
-            batch.generation += 1;
-            batch.items = paths.into_iter().map(PickedItem::Path).collect();
-            batch.bytes = vec![];
-            ("count", Data::Integer(batch.items.len() as i64))
+            self.hold(paths.into_iter().map(PickedItem::Path))
         } else {
             (
                 "error",
@@ -291,22 +317,15 @@ impl Picker {
         }
     }
 
-    pub fn stage_clipboard(
-        &self,
-        content: &rune::ClipboardContent,
-    ) -> Option<(&'static str, Data)> {
+    pub fn stage_clipboard(&self, content: &rune::ClipboardContent) -> Option<Picked> {
         if !content.files().is_empty() {
             return Some(self.stage_paths(content.files().to_vec()));
         }
         let image = clipboard_image_attachment(content)?;
-        let mut batch = self.0.lock().unwrap();
-        batch.generation += 1;
-        batch.items = vec![PickedItem::Image {
+        Some(self.hold([PickedItem::Image {
             name: "pasted-image.png".into(),
             png: image.png().to_vec(),
-        }];
-        batch.bytes = vec![];
-        Some(("count", Data::Integer(1)))
+        }]))
     }
 
     pub fn node(self) -> HostNode {
@@ -388,15 +407,13 @@ impl Picker {
     pub fn register(&self, host: &mut Host<'_>) -> JsResult<()> {
         let picker = self.clone();
         let read = host.async_function("readPicked", move |_, args, done| {
-            let index = args
-                .first()
-                .and_then(|v| v.as_f64())
-                .unwrap_or(f64::INFINITY) as usize;
+            let pick = args.first().and_then(|v| v.as_f64()).unwrap_or_default() as u64;
             let picker = picker.clone();
-            let (item, generation) = {
-                let mut batch = picker.0.lock().unwrap();
-                batch.bytes = vec![];
-                (batch.items.get(index).cloned(), batch.generation)
+            let (item, reading) = {
+                let mut held = picker.0.lock().unwrap();
+                held.bytes = vec![];
+                held.reading += 1;
+                (held.items.get(&pick).cloned(), held.reading)
             };
             spawn_blocking(move || {
                 let result = item
@@ -409,10 +426,10 @@ impl Picker {
                     });
                 match result {
                     Ok((info, bytes)) => {
-                        let mut batch = picker.0.lock().unwrap();
-                        if generation == batch.generation {
-                            batch.bytes = bytes;
-                            drop(batch);
+                        let mut held = picker.0.lock().unwrap();
+                        if reading == held.reading {
+                            held.bytes = bytes;
+                            drop(held);
                             done.complete(info);
                         } else {
                             done.reject("Choose the file again.");
@@ -426,21 +443,26 @@ impl Picker {
         host.register_module("@unblock/readPicked", read);
         let picker = self.clone();
         let chunk = host.ctx().new_local_fn("pickedChunk", move |ctx, args| {
-            let mut batch = picker.0.lock().unwrap();
-            let Some(offset) = args.get(0).as_f64() else {
-                batch.generation += 1;
-                batch.bytes = vec![];
-                batch.items.clear();
-                return Ok(Val::UNDEFINED);
-            };
-            let start = offset as usize;
+            let held = picker.0.lock().unwrap();
+            let start = args.get(0).as_f64().unwrap_or_default() as usize;
             let len = (args.get(1).as_f64().unwrap_or_default() as usize).min(256 * 1024);
-            let Some(bytes) = batch.bytes.get(start..) else {
+            let Some(bytes) = held.bytes.get(start..) else {
                 return Ok(Val::UNDEFINED);
             };
             Ok(Data::String(STANDARD.encode(&bytes[..bytes.len().min(len)])).to_val(ctx))
         });
         host.register_module("@unblock/pickedChunk", chunk);
+        let picker = self.clone();
+        let release = host.ctx().new_local_fn("releasePicked", move |_, args| {
+            let pick = args.get(0).as_f64().unwrap_or_default() as u64;
+            let mut held = picker.0.lock().unwrap();
+            held.items.remove(&pick);
+            if held.items.is_empty() {
+                held.bytes = vec![];
+            }
+            Ok(Val::UNDEFINED)
+        });
+        host.register_module("@unblock/releasePicked", release);
         Ok(())
     }
 }
@@ -592,10 +614,11 @@ mod tests {
             .with_files([PathBuf::from("/tmp/a.txt"), PathBuf::from("/tmp/b.txt")])
             .with_image(image.clone());
         assert!(clipboard_has_attachment(&with_files));
-        assert_eq!(
-            picker.stage_clipboard(&with_files),
-            Some(("count", Data::Integer(2)))
-        );
+        let count = |content| match picker.stage_clipboard(content) {
+            Some(("files", Data::List(files))) => files.len(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(count(&with_files), 2);
 
         let too_many =
             rune::ClipboardContent::new("").with_files(vec![PathBuf::from("/tmp/x"); 101]);
@@ -610,19 +633,13 @@ mod tests {
 
         let screenshot = rune::ClipboardContent::new("").with_image(image.clone());
         assert!(clipboard_has_attachment(&screenshot));
-        assert_eq!(
-            picker.stage_clipboard(&screenshot),
-            Some(("count", Data::Integer(1)))
-        );
+        assert_eq!(count(&screenshot), 1);
 
         let url_image = rune::ClipboardContent::new("https://example.com/shot.png")
             .with_url("https://example.com/shot.png")
             .with_image(image.clone());
         assert!(clipboard_has_attachment(&url_image));
-        assert_eq!(
-            picker.stage_clipboard(&url_image),
-            Some(("count", Data::Integer(1)))
-        );
+        assert_eq!(count(&url_image), 1);
 
         let spreadsheet = rune::ClipboardContent::new("a\tb\n1\t2")
             .with_html("<table><tr><td>a</td></tr></table>")

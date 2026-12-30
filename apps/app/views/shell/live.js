@@ -140,6 +140,11 @@ const placed = new Map();
 const worktrees = new Map();
 let windowFocused = true;
 const notificationQueue = [];
+const ALERTS = {
+  approval: "threads.notifyApprovals",
+  completed: "threads.notifyCompleted",
+  failed: "threads.notifyFailed",
+};
 let addingFrom = null;
 const projectEdits = new Map();
 const groupEdits = new Map();
@@ -353,6 +358,31 @@ function watchNotifications() {
   });
 }
 
+const wants = (id) => preferences[id] !== false;
+
+/** An alert of the linked machine `name`, as this computer's own settings want it, or null. */
+function alertFrom(name, item) {
+  if (!wants("threads.notifyEnabled") || !wants(ALERTS[item.category])) return null;
+  if (!snapshot.threads.has(item.threadId)) placed.set(item.threadId, name);
+  return {
+    ...item,
+    body: item.body + " · " + machines.get(name).label,
+    sound: wants("threads.notifySound"),
+    onlyWhenUnfocused: wants("threads.notifyOnlyWhenUnfocused"),
+  };
+}
+
+function notified(frame, name) {
+  for (const { item } of frame.result) {
+    if (item.kind === "dismiss") notificationQueue.push({ kind: "dismiss", id: item.id });
+    const alert = item.kind === "notify" && (name ? alertFrom(name, item) : item);
+    if (!alert) continue;
+    const { id, threadId, title, body, urgency, sound, onlyWhenUnfocused } = alert;
+    if (windowFocused && (onlyWhenUnfocused || selection === threadId)) continue;
+    notificationQueue.push({ kind: "post", id, threadId, title, body, urgency, sound });
+  }
+}
+
 function watchLinked() {
   if (!connected || linkedWatch || !pages.running("machines")) return;
   linkedWatch = "shell:" + ++serial;
@@ -387,22 +417,24 @@ function closeSideChat(threadId, chat) {
 }
 
 function follow(name) {
-  const key = "shell:" + ++serial;
-  machines.set(name, { rows: [], projects: [], images: new Map(), ...machines.get(name), key });
-  outgoing.push(
-    remote.to(name, {
-      id: key,
-      method: "stream.subscribe",
-      params: { id: "threads.sidebar", input: {} },
-    }),
-  );
+  const watch = (each) => {
+    const id = "shell:" + ++serial;
+    const params = { id: each, input: {} };
+    outgoing.push(remote.to(name, { id, method: "stream.subscribe", params }));
+    return id;
+  };
+  const machine = { rows: [], projects: [], images: new Map(), ...machines.get(name) };
+  machine.key = watch("threads.sidebar");
+  machine.alerts ??= watch("threads.notifications");
+  machines.set(name, machine);
 }
 
 function unfollow(name) {
-  const { key } = machines.get(name);
+  const { key, alerts } = machines.get(name);
   machines.delete(name);
   icons.forget(name);
-  if (key) outgoing.push({ method: "@effect/rpc/Interrupt", params: { requestId: key } });
+  for (const requestId of [key, alerts])
+    if (requestId) outgoing.push({ method: "@effect/rpc/Interrupt", params: { requestId } });
 }
 
 function linksChanged(frame) {
@@ -547,7 +579,11 @@ function receive(answer) {
   if (linkedWatch && frame.id === linkedWatch) return linksChanged(frame);
   for (const [name, machine] of machines)
     if (machine.key === frame.id) return linkedSidebar(name, machine, frame);
-    else if (machine.listing === frame.id) return linkedProjectsListed(name, machine, frame);
+    else if (machine.alerts === frame.id) {
+      if (frame.chunk) notified(frame, name);
+      else machine.alerts = null;
+      return true;
+    } else if (machine.listing === frame.id) return linkedProjectsListed(name, machine, frame);
     else if (icons.receive(machine.images, frame)) {
       reindex();
       return true;
@@ -559,26 +595,7 @@ function receive(answer) {
       notificationsWatch = null;
       return true;
     }
-    for (const { item } of frame.result) {
-      if (item.kind === "notify") {
-        const suppressed = item.onlyWhenUnfocused
-          ? windowFocused
-          : windowFocused && selection === item.threadId;
-        if (!suppressed) {
-          notificationQueue.push({
-            kind: "post",
-            id: item.id,
-            threadId: item.threadId,
-            title: item.title,
-            body: item.body,
-            urgency: item.urgency,
-            sound: item.sound,
-          });
-        }
-      } else if (item.kind === "dismiss") {
-        notificationQueue.push({ kind: "dismiss", id: item.id });
-      }
-    }
+    notified(frame);
     return true;
   }
   for (const [name, watch] of browserWatches) {
@@ -911,7 +928,7 @@ function disconnect() {
   deviceWatches.clear();
   notificationsWatch = null;
   linkedWatch = null;
-  for (const machine of machines.values()) machine.key = null;
+  for (const machine of machines.values()) machine.key = machine.alerts = null;
   remote.clear();
   linkedSurfaces.clear();
   for (const edits of [projectEdits, groupEdits, threadEdits]) {
@@ -1386,6 +1403,7 @@ module.exports = {
   adjacentRow(id, direction) {
     return sidebar.adjacentRow(snapshot, id, direction);
   },
+  popupMenu: (view, entries) => require("./view").popupMenu(entries),
   overlay(view, id) {
     return connected ? sidebar.overlay(snapshot, id) : null;
   },
@@ -1458,6 +1476,7 @@ module.exports = {
       modelOrder: preferences["threads.modelOrder"],
       defaultModel: project?.defaultModelSelection ?? preferences["threads.defaultModel"],
       fallbackModel: preferences["threads.fallbackModel"],
+      browser: pages.enabled("browser"),
     };
     snapshot.drafts = drafts.list().map(({ id, projectId, title }) => ({
       key: "draft:" + id,

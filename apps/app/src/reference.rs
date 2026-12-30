@@ -237,6 +237,16 @@ pub fn is(href: &str) -> bool {
     kind_of(href).is_some()
 }
 
+pub fn is_thread(href: &str) -> bool {
+    matches!(kind_of(href), Some(Kind::Thread))
+}
+
+/// The file or folder `href` names.
+pub fn path(href: &str) -> Option<String> {
+    let href = href.strip_prefix("file://").unwrap_or(href);
+    matches!(kind_of(href)?, Kind::File | Kind::Folder).then(|| path_of(href))
+}
+
 /// What the name of the link to `href` leaves out: a path, or an address.
 pub fn help(href: &str) -> Option<String> {
     match kind_of(href)? {

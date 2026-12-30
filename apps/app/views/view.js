@@ -347,6 +347,20 @@ function menu({ key, width, height, maxH, label: name, header, footer }, childre
   );
 }
 
+/** The menu of a right-click that the system draws itself where it can. */
+function popupMenu(entries) {
+  return menu(
+    { key: "popup-menu", width: 232, label: "Actions" },
+    entries.map(({ id, title, enabled }) =>
+      id === undefined
+        ? menuDivider()
+        : ui.popupChoice({ id }, [
+            menuItem({ key: "popup-" + id, title, disabled: !enabled, onPress: () => {} }),
+          ]),
+    ),
+  );
+}
+
 function menuItem({
   key,
   symbol,
@@ -2761,6 +2775,7 @@ module.exports = {
   menuLayout,
   menuRow: ui.menuRow,
   menuItem,
+  popupMenu,
   menuItems,
   menuDivider,
   meterBar,
