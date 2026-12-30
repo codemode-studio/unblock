@@ -173,6 +173,41 @@ fn every_composer_state_changes_with_the_same_transition() {
 }
 
 #[test]
+fn a_pill_with_nothing_left_to_say_leaves_with_its_words() {
+    for reduced in [false, true] {
+        let (mut rt, stream) = working_thread(reduced);
+        assert!(shows(&rt, "Working"));
+        event(
+            &mut rt,
+            &stream,
+            "run.updated",
+            json!({"id":"run","ordinal":1,"status":"interrupted","startedAt":START}),
+        );
+        let mut leaving = Vec::new();
+        for _ in 0..40 {
+            rt.frame(1. / 60.);
+            let elements = rt.elements();
+            let pill = elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some("island") && e.opacity > 0.01);
+            leaving.extend(pill.map(|pill| {
+                let inside = format!("{}/", pill.path);
+                let words = elements
+                    .iter()
+                    .any(|e| e.path.starts_with(&inside) && e.text.as_deref() == Some("Working"));
+                (pill.opacity, words)
+            }));
+        }
+        assert!(
+            leaving.iter().all(|(_, words)| *words),
+            "an empty pill stayed behind: {leaving:?}"
+        );
+        assert!(leaving.len() < 30, "the pill never left: {leaving:?}");
+        assert_eq!(leaving.len() < 2, reduced, "{leaving:?}");
+    }
+}
+
+#[test]
 fn changing_questions_never_blanks_the_card_or_the_composer() {
     let (mut rt, stream) = working_thread(false);
     event(&mut rt, &stream, "turn-item.updated", question("waiting"));

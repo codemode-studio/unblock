@@ -2107,9 +2107,11 @@ fn island(motion: Rc<Motion>) -> HostNode {
             island.height.snap(line);
             island.room.snap(line + gap);
         }
+        if entering {
+            island.shown.snap(ISLAND_FADE);
+        }
         if !showing {
             island.room.set(0.);
-            island.shown.set(0.);
         }
         let limit = (motion.height.get() - args.number("room").unwrap_or_default() as f32)
             .max(SWAP_MIN_HEIGHT);
@@ -2175,7 +2177,7 @@ fn island(motion: Rc<Motion>) -> HostNode {
             .instant_changes()
             .clip_rounded(radius)
             .children(content);
-        let clipped = if !showing || now < island.until {
+        let clipped = if now < island.until {
             clipped.live_height(island.height.smooth(SWAP_SPRING))
         } else {
             clipped
@@ -2215,8 +2217,14 @@ fn island(motion: Rc<Motion>) -> HostNode {
                 rune::row()
                     .pin(Some(0.), None, Some(0.), Some(gap))
                     .justify_center()
-                    .instant_changes()
-                    .children((showing || island.width.get() > 0.).then_some(surface)),
+                    .animated_changes()
+                    .child_exit(Transition::opacity())
+                    .child_exit_motion(if reduced {
+                        Anim::INSTANT
+                    } else {
+                        SWAP_SPRING.into()
+                    })
+                    .children(showing.then_some(surface)),
             );
         islands.insert(id, island);
         Ok(frame)
