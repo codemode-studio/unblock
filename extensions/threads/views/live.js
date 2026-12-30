@@ -4,6 +4,7 @@ const { box, button, col, feedback, keymap, motion, noProject, emptyState } = re
 const timeline = require("./thread");
 const checkpoints = require("./checkpoints");
 const queue = require("./queue");
+const { createWaiting, linkOf, ownId } = require("./bot-waiting");
 const queuedEdit = require("./queued-edit");
 const requestCard = require("./request");
 const header = require("./header");
@@ -104,7 +105,7 @@ const QUEUE_COMMANDS = new Set([
   "threads.steerQueued",
 ]);
 const STARTS = new Set(["threads.create", "threads.place"]);
-const SENDS = new Set(["threads.send", "bots.send"]);
+const SENDS = new Set(["threads.send", "bots.send", "bots.enqueue"]);
 const pendings = new Map();
 /** The side chats this view is starting, by the request of each. */
 const sideStarts = new Map();
@@ -209,11 +210,11 @@ function rereadLinkedAgents(threadId) {
     known.key = call("command.invoke", "threads.providers", {}, undefined, target);
 }
 
-function command(id, input, text, rollback, threadId = input.threadId ?? "new") {
+function command(id, input, text, rollback, threadId = input.threadId ?? "new", target) {
   if (pendings.has(threadId)) return;
   commandErrors.delete(threadId);
   pendings.set(threadId, {
-    key: call("command.invoke", id, input),
+    key: call("command.invoke", id, input, undefined, target),
     id,
     input,
     text,
@@ -410,6 +411,9 @@ const shownFiles = require("./shown-files")({
   isDraft: (threadId) => threadId === draftId,
   changed: () => loaded && refresh(),
 });
+
+const waitingForBots = createWaiting({ call });
+const cloudStart = require("./cloud-start")({ call });
 
 const backgroundWork = require("./background")({
   call,
@@ -814,7 +818,7 @@ function recover(submission, reason, interrupted) {
     threadId: threadId === "new" ? key : threadId,
     bot: submission.bot,
     clientId: interrupted ? clientId : null,
-    checkOnReconnect: !!preview && placed.has(threadId),
+    checkOnReconnect: !!preview && (placed.has(threadId) || isKept(submission)),
     preview,
     reattach: interrupted ? files?.map((file) => file.name) : undefined,
     reply,
@@ -894,6 +898,7 @@ function settleOvertaken(send, frame) {
   send.key = null;
   if (frame.error && rpc.interrupted(frame.error)) return;
   if (foundThread(send, frame.result)) return;
+  if (frame.result?.state === "waiting") return dropOvertaken(send);
   if (!frame.error && (frame.result?.recorded || frame.result?.delivery)) {
     if (frame.result.delivery) {
       botReached(send, frame.result);
@@ -1065,7 +1070,8 @@ function sendNow(submission, queued) {
   const mentions = bot ? references.mentionsIn(reply?.text ?? text) : [];
   submission.clientId = crypto.randomUUID();
   submission.input = {
-    ...(bot ? { bot } : { threadId }),
+    ...(isKept(submission) ? { machine: linkOf(bot) } : {}),
+    ...(bot ? { bot: ownId(bot) } : { threadId }),
     messageId: submission.clientId,
     text,
     ...(queued ? { mode: "queue" } : {}),
@@ -1073,10 +1079,18 @@ function sendNow(submission, queued) {
     ...(files?.length ? { attachments: files.map((file) => file.id) } : {}),
     ...(mentions.length ? { mentions } : {}),
   };
-  command(sender(submission), submission.input, text, undefined, threadId);
+  const { id, target } = sender(submission);
+  command(id, submission.input, text, undefined, threadId, target);
 }
 
-const sender = ({ bot }) => (bot ? "bots.send" : "threads.send");
+/** Whether this machine keeps the message until the one its bot is on takes it. */
+const isKept = ({ bot, filesAtHome }) => !!bot && !!linkOf(bot) && !filesAtHome;
+
+function sender(submission) {
+  const { bot } = submission;
+  if (isKept(submission)) return { id: "bots.enqueue" };
+  return bot ? { id: "bots.send", target: linkOf(bot) } : { id: "threads.send" };
+}
 
 /** Moves what was sent to `bot` in `from`, itself while it had no thread, to the thread it has. */
 function botThreadStarted(bot, threadId, from = bot) {
@@ -1102,7 +1116,7 @@ function checkSent(send) {
   send.checkOnReconnect = false;
   send.key =
     threadId === bot
-      ? call("command.invoke", "bots.get", { bot })
+      ? call("command.invoke", "bots.get", { bot: ownId(bot) }, undefined, linkOf(bot))
       : call("command.invoke", "threads.checkSend", { threadId, messageId });
 }
 
@@ -1118,13 +1132,26 @@ function resend(send) {
   const { preview } = send;
   if (!preview?.input || (preview.resends ?? 0) >= RESENDS_MOST) return false;
   preview.resends = (preview.resends ?? 0) + 1;
-  send.key = call("command.invoke", sender(send), preview.input);
+  const { id, target } = sender(preview);
+  send.key = call("command.invoke", id, preview.input, undefined, target);
+  return true;
+}
+
+/** Whether `send`, whose reply was lost, waits here for its bot's machine and needs nothing more. */
+function waitsHere(send) {
+  if (!isKept(send) || !waitingForBots.has(send.clientId)) return false;
+  if (overtaken.includes(send)) dropOvertaken(send);
+  else recoveries.delete(send.bot);
+  refresh();
   return true;
 }
 
 function reconnected() {
-  for (const send of [...recoveries.values(), ...overtaken])
-    if (send.checkOnReconnect && !away.has(send.threadId)) checkSent(send);
+  for (const send of [...recoveries.values(), ...overtaken]) {
+    if (!send.checkOnReconnect || away.has(send.threadId)) continue;
+    if (isKept(send) && !waitingForBots.isKnown()) waitingForBots.follow();
+    else if (!waitsHere(send)) checkSent(send);
+  }
   const creating = pendings.get("new");
   if (creating?.lost) {
     creating.lost = false;
@@ -1162,12 +1189,12 @@ function submit({ threadId, bot }, text, primary, reply, waits, filesKey) {
   find = null;
   const nextModel = nextModels.get(threadId);
   const queued = (!!primary || !!nextModel) && !!activeRun();
-  const submission = begin(threadId, text, queued || waits);
+  const submission = begin(threadId, text, queued || waits || !!bot?.isAway);
   submission.nextModel = nextModel;
   submission.reply = reply;
   if (bot) {
     const { id, modelSelection } = bot;
-    Object.assign(submission, { bot: id, draftId: id, modelSelection });
+    Object.assign(submission, { bot: id, draftId: id, modelSelection, filesAtHome: !!filesKey });
   }
   submission.attachments = attachments.take(filesKey ?? key, text);
   if (threadId === "new") {
@@ -1378,26 +1405,28 @@ function split(path) {
   return [path.slice(0, slash) || "/", path.slice(slash + 1)];
 }
 
-/** Shows `entry` over the thread, with those `among` it a step away. */
-function previewFile(entry, focusReturn, among = [entry]) {
-  const threadId = active ?? draftId;
-  shownFiles.renew(threadId, entry.path);
-  previewed = { entry, among, focusReturn, threadId, reader: null };
+/** Shows `entry` of `owner` over the thread, with those `among` it a step away. */
+function previewFile(entry, focusReturn, among = [entry], owner = active ?? draftId) {
+  shownFiles.renew(owner, entry.path);
+  previewed = { entry, among, focusReturn, owner, threadId: active ?? draftId, reader: null };
 }
+
+/** Shows a file kept on this machine until its message goes to a bot on another, as a draft's. */
+const previewStaged = (entry, focusReturn) => previewFile(entry, focusReturn, undefined, draftId);
 
 function filePreview() {
   if (!previewed) return null;
-  const { entry, among, focusReturn, threadId } = previewed;
+  const { entry, among, focusReturn, owner } = previewed;
   return galleryView.modal({
     entry,
     among,
-    go: (next) => previewFile(next, focusReturn, among),
-    linked: shownFiles.linked(threadId),
-    modelAt: (model) => shownFiles.bringModel(threadId, model),
+    go: (next) => previewFile(next, focusReturn, among, owner),
+    linked: shownFiles.linked(owner),
+    modelAt: (model) => shownFiles.bringModel(owner, model),
     room,
     focusReturn,
     readText(_, size) {
-      previewed.reader = fileText(previewed.reader, threadId, entry);
+      previewed.reader = fileText(previewed.reader, owner, entry);
       return previewed.reader.render(size);
     },
     close() {
@@ -2006,11 +2035,12 @@ function receive(answer) {
     if (!frame.result.length) return;
   }
   if (changeCards.receive(frame) || backgroundWork.receive(frame)) return;
+  if (waitingForBots.receive(frame) || cloudStart.receive(frame)) return;
   if (shownFiles.receive(frame, rpc.reason)) return loaded ? refresh() : undefined;
   for (const known of catalogs.values()) {
     if (!known.key || known.key !== frame.id) continue;
     known.key = null;
-    if (!frame.error) known.providers = namedAgents(frame.result.providers);
+    if (!frame.error) known.providers = namedAgents(frame.result);
     return { providersUpdated: true };
   }
   if (placing?.key && placing.key === frame.id) {
@@ -2027,6 +2057,10 @@ function receive(answer) {
       send.key = null;
       if (frame.error && rpc.interrupted(frame.error)) return;
       if (foundThread(send, frame.result)) return;
+      if (frame.result?.state === "waiting") {
+        recoveries.delete(key);
+        return refresh();
+      }
       if (frame.error) send.reason = rpc.reason(frame.error, send.reason);
       else if (nonblank(frame.result?.messageId)) {
         const { delivery, runId } = frame.result;
@@ -2381,6 +2415,10 @@ function receive(answer) {
         timeline.patch(owner, { openThread: forkedId });
       }
     } else if (SENDS.has(id)) {
+      if (frame.result.state === "waiting") {
+        submissions.delete(owner);
+        return refresh();
+      }
       const { delivery, runId, messageId } = frame.result;
       botReached(submission, frame.result);
       if (delivery === "started" || delivery === "steered" || delivery === "queued")
@@ -2443,6 +2481,8 @@ function offline() {
   issueView.offline();
   pullRequestSession.offline();
   backgroundWork.offline();
+  waitingForBots.offline();
+  cloudStart.offline();
   commits.offline();
   attachments.offline();
   references.offline();
@@ -2844,7 +2884,9 @@ function content(view, input, drawing) {
   const pending = pendings.get(threadId);
   const submission = submissions.get(threadId);
   const unavailable = !connected || (!loaded && !!thread);
-  const running = unavailable ? null : activeRun();
+  /** A message to a bot elsewhere is kept here until its machine takes it. */
+  const cannotSend = bot?.machine ? !connected : unavailable;
+  const running = unavailable || bot?.isAway ? null : activeRun();
   const current =
     created?.threadId === threadId ? { ...created, ...thread } : (thread ?? { threadId });
   const savingModel = pending?.id === "threads.setModel" && !!modelChoice;
@@ -2888,9 +2930,14 @@ function content(view, input, drawing) {
     threadId,
     state: queueState,
     sent: timeline.waiting(threadId),
+    kept: bot?.machine && {
+      rows: waitingForBots.of(bot.home, bot.botId, (submission ?? recovery?.preview)?.clientId),
+      remove: waitingForBots.remove,
+      again: waitingForBots.again,
+    },
     running,
     busy: !!pending,
-    unavailable,
+    unavailable: unavailable || !!bot?.isAway,
     actions: {
       edit(entry) {
         if (!waits(entry.runId)) return;
@@ -3013,9 +3060,11 @@ function content(view, input, drawing) {
           },
         },
     activities: input.activities,
-    commandError: commandErrorFor(threadId),
+    commandError: commandErrorFor(threadId) ?? waitingError(),
     threadError:
-      threadError(threadId, connected, input.thread?.machineIcon) ??
+      (bot?.isAway
+        ? botAway(bot, connected)
+        : threadError(threadId, connected, input.thread?.machineIcon)) ??
       (bot || input.sideChatOf ? (editError(threadId) ?? historyError(threadId)) : null),
     fallbackNotice: bot
       ? null
@@ -3061,14 +3110,15 @@ function content(view, input, drawing) {
     draftId: draft ? draftId : undefined,
     ...attachments.controls(
       edit?.files ?? composer,
-      callFor(threadId),
-      !!pending || !!awaitingRun || unavailable,
-      unavailable,
+      bot && !edit ? call : callFor(threadId),
+      !!pending || !!awaitingRun || cannotSend,
+      cannotSend,
     ),
-    ...pastesKeys(threadId, !unavailable, edit?.field ?? "composer-" + composer),
+    ...pastesKeys(threadId, !unavailable && !bot?.isAway, edit?.field ?? "composer-" + composer),
     ...(edit && secrets.loose(edit.field).length ? { busy: true } : {}),
     secretRequest: secretCard(threadId, unavailable),
     previewFile,
+    previewStaged: bot && !edit ? previewStaged : undefined,
     openHere: input.browser
       ? ({ href }) => timeline.patch(threadId, { openPanel: { kind: "browser", url: href } })
       : undefined,
@@ -3079,7 +3129,7 @@ function content(view, input, drawing) {
     queue: queueRows,
     hasQueue: queueRows.count > 0 || queueRows.errors.length > 0,
     elsewhere: !!current.machine,
-    canCenterEmpty: !thread || canCenterEmpty,
+    canCenterEmpty: !bot?.isCard && (!thread || canCenterEmpty),
     send: (text, primary, reply) => sendNew(text, primary, reply),
     stop: pending ? undefined : () => command("threads.interrupt", { threadId, runId: running.id }),
     drawChange: changeCards.draw,
@@ -3201,6 +3251,30 @@ function threadError(threadId, connected, symbol = "machines") {
       reason: placed.get(threadId) + " isn’t answering. This thread continues when it does.",
     };
   return null;
+}
+
+function waitingError() {
+  const reason = waitingForBots.error();
+  return reason && { key: "waiting-error", reason, dismiss: waitingForBots.dismiss };
+}
+
+/** Says that the machine `bot` is on doesn't answer, and starts it when that can be done from here. */
+function botAway(bot, connected) {
+  const { machine: link, machineName, machineIcon, name } = bot;
+  const reason = connected ? cloudStart.error(link) : null;
+  if (reason) return { key: "start-error", reason, dismiss: () => cloudStart.dismiss(link) };
+  const offer = connected ? cloudStart.offer(link) : null;
+  return {
+    key: "machine-away",
+    symbol: machineIcon,
+    reason: machineName + " isn’t answering. " + name + " continues when it does.",
+    action: offer && {
+      key: "machine-start",
+      title: offer.isStarting ? "Starting…" : "Start",
+      disabled: offer.isStarting,
+      onPress: offer.start,
+    },
+  };
 }
 
 /** What failed at the top of the thread, where the island above the composer would not be seen. */
@@ -3817,6 +3891,11 @@ module.exports = {
     const left = activeBot ?? active ?? draftId;
     const botChanged = activeBot !== input.bot?.id;
     activeBot = input.bot?.id;
+    if (input.bot?.machine) {
+      placed.set(activeBot, input.bot.machine);
+      if (connected) waitingForBots.follow();
+    }
+    if (!input.bot?.isAway) cloudStart.leave();
     if (activeBot && thread) botThreadStarted(activeBot, thread.threadId);
     if (active !== thread?.threadId || (connected && thread && !stream)) {
       if (active !== thread?.threadId) attachments.dismiss(left);

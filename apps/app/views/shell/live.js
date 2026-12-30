@@ -163,7 +163,7 @@ function invoke(id, input, machine = machineOf(input.threadId)) {
 }
 
 function machineOf(threadId) {
-  return snapshot.threads.get(threadId)?.machine ?? placed.get(threadId);
+  return snapshot.threads.get(threadId)?.machine ?? placed.get(threadId) ?? pages.botHome(threadId);
 }
 
 /** `size` in steps, so resizing the window only redraws the conversation now and then. */
@@ -449,14 +449,14 @@ function terminalEnding(key, ending, { error: failed, result }) {
 }
 
 function follow(name) {
-  const watch = (each) => {
+  const watch = (each, input = {}) => {
     const id = "shell:" + ++serial;
-    const params = { id: each, input: {} };
+    const params = { id: each, input };
     outgoing.push(remote.to(name, { id, method: "stream.subscribe", params }));
     return id;
   };
   const machine = { rows: [], projects: [], images: new Map(), ...machines.get(name) };
-  machine.key = watch("threads.sidebar");
+  machine.key = watch("threads.sidebar", { activityFor: "bots" });
   machine.alerts ??= watch("threads.notifications");
   machines.set(name, machine);
 }
@@ -474,12 +474,9 @@ function linksChanged(frame) {
     linkedWatch = null;
     return true;
   }
+  const { links } = frame.result.at(-1).item;
   const labels = new Map(
-    frame.result
-      .at(-1)
-      .item.links.flatMap(({ ended, name, label: called }) =>
-        ended ? [] : [[name, called || name]],
-      ),
+    links.flatMap(({ ended, name, label: called }) => (ended ? [] : [[name, called || name]])),
   );
   for (const name of machines.keys()) if (!labels.has(name)) unfollow(name);
   for (const [name, machineLabel] of labels) {
@@ -489,6 +486,7 @@ function linksChanged(frame) {
     machine.label = machineLabel;
     mark(machine, { machineLabel });
   }
+  pages.linksChanged(links);
   pages.machineIcons.readLinks();
   watchBrowser();
   reindex();
@@ -593,6 +591,10 @@ function linkedSidebar(name, machine, frame) {
         for (const each of machine.rows) placed.delete(each.threadId);
         rereadProjectsOf(name, machine);
         pages.machineIcons.answers(name);
+        pages.botActivity(name, item.activity);
+        break;
+      case "activity":
+        pages.botActivity(name, item.activity);
         break;
       case "row.updated":
         placed.delete(item.row.threadId);
@@ -1273,9 +1275,10 @@ module.exports = {
       if (patch.botThread) pages.botThread(id, patch.botThread);
       if (patch.botSent) pages.refreshBotActivity(id);
       if (patch.placed) placed.set(id, patch.placed);
-      if (patch.openThread) select(patch.openThread, undefined, undefined, machineOf(id));
+      const machine = machineOf(id);
+      if (patch.openThread) select(patch.openThread, undefined, undefined, machine);
       if (patch.openChange) pages.open("extensions", { change: patch.openChange });
-      if (patch.openBot) pages.chooseBot(patch.openBot);
+      if (patch.openBot) pages.chooseBot(machine ? machine + "/" + patch.openBot : patch.openBot);
       if (patch.openPairChat) pages.openPairChat(patch.openPairChat);
       if (patch.openMachineSetup) pages.open("machines", { setup: true });
       if (patch.openSettings) pages.openSettings(patch.openSettings);
@@ -1374,7 +1377,7 @@ module.exports = {
         case "snapshot": {
           visibleChange = true;
           data = item;
-          pages.botActivity(item.activity);
+          pages.botActivity(undefined, item.activity);
           checkSelection = true;
           error = null;
           const present = new Set(data.rows.map((t) => t.threadId));
@@ -1394,7 +1397,7 @@ module.exports = {
           break;
         }
         case "activity":
-          pages.botActivity(item.activity);
+          pages.botActivity(undefined, item.activity);
           visibleChange = true;
           break;
         case "row.updated": {
@@ -1454,7 +1457,9 @@ module.exports = {
     reindex();
     if (restoring && connected) {
       const saved =
-        selection || pages.inline() ? { canStartSpaces: restoring.canStartSpaces } : restoring;
+        selection || pages.inline()
+          ? { canStartSpaces: restoring.canStartSpaces, linkedBots: restoring.linkedBots }
+          : restoring;
       restoring = null;
       if (typeof saved.selection === "string" && saved.selection) {
         if (typeof saved.machine === "string") placed.set(saved.selection, saved.machine);

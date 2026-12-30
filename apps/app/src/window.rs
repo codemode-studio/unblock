@@ -683,6 +683,14 @@ fn thread_sources(entry: Source) -> ViewSources {
             "bot-message.js",
             extension_view!("threads/views/bot-message.js"),
         )
+        .with(
+            "bot-waiting.js",
+            extension_view!("threads/views/bot-waiting.js"),
+        )
+        .with(
+            "cloud-start.js",
+            extension_view!("ssh/views/cloud-start.js"),
+        )
         .with("dock.js", extension_view!("threads/views/dock.js"))
         .with("queue.js", extension_view!("threads/views/queue.js"))
         .with(
@@ -1375,6 +1383,8 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
             extension_view!("bots/views/avatar-picker.js"),
         )
         .with("new-bot.js", extension_view!("bots/views/new-bot.js"))
+        .with("bot-homes.js", extension_view!("bots/views/homes.js"))
+        .with("bot-routines.js", extension_view!("bots/views/routines.js"))
         .with(
             "bot-inspector.js",
             extension_view!("bots/views/inspector.js"),
@@ -2976,6 +2986,7 @@ mod tests {
     mod drafts;
     mod events;
     mod linked;
+    mod linked_bots;
     mod media;
     mod motion_audit;
     mod native;

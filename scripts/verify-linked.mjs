@@ -647,21 +647,6 @@ await there.verify(async () => {
           const kept = (await there.run("projects.list")).projects.map(({ title }) => title);
           assert.ok(kept.includes("Vorea app"), "forgetting took the project away there");
 
-          const { bot } = await there.run("bots.create", {
-            name: "Radar",
-            avatar: { color: "purple", face: { style: "dither", character: "wisp" } },
-            instructions: "Watch the repository.",
-            modelSelection: model,
-            accessMode: "auto-accept-edits",
-          });
-          await timed("a bot made there shows here", () => wait({ key: bot.id }));
-          await shot("8i-synced-bot");
-          await there.run("bots.update", { bot: bot.id, name: "Lookout" });
-          await timed("a bot renamed there is renamed here", () => wait({ text: "Lookout" }));
-          await there.run("bots.remove", { bot: bot.id });
-          await timed("a bot deleted there leaves here", () => gone(bot.id));
-          here.passed("Bots made, renamed and deleted there show in the sidebar here at once");
-
           const { automation } = await there.run("automations.create", {
             name: "Morning review",
             projectId: original.id,

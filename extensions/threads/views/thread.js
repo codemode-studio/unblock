@@ -1926,7 +1926,7 @@ function openReference(threadId, href, place, previewFile) {
   if (href.startsWith("unblock://")) {
     const skill = href.match(/^unblock:\/\/skill\/(.+)/)?.[1];
     const file = skill && references.skillFile(place, skill);
-    const isOutside = place.machine && !file?.startsWith(place.folder + "/");
+    const isOutside = place?.machine && !file?.startsWith(place.folder + "/");
     if (file && (place.isBot || isOutside)) previewFile?.(entryAt(file), null);
     else if (file) patch(threadId, { openPanel: skillTab(file, place.folder) });
     const target = href.match(/^unblock:\/\/thread\/([^#]+)/)?.[1];
@@ -4730,7 +4730,13 @@ function doneState(state, detail, working, waits) {
 function threadError(error) {
   if (!error) return null;
   return error.key === "machine-away"
-    ? { key: error.key, tone: "warning", symbol: error.symbol, ...dock.sentence(error.reason) }
+    ? {
+        key: error.key,
+        tone: "warning",
+        symbol: error.symbol,
+        ...dock.sentence(error.reason),
+        actions: [error.action ? dock.action(error.action) : null],
+      }
     : errorRow(error);
 }
 
@@ -5142,8 +5148,12 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       attachmentTiles(actions?.attachments, {
         remove: actions?.removeAttachment,
         retry: actions?.retryAttachment,
-        links: { threadId, here: !thread.machine, detail: transcripts[threadId] },
-        previewFile: actions?.previewFile,
+        links: {
+          threadId,
+          here: !thread.machine || !!actions?.previewStaged,
+          detail: transcripts[threadId],
+        },
+        previewFile: actions?.previewStaged ?? actions?.previewFile,
       }),
       box({
         key: "prompt-" + nextLaunch(threadId),
@@ -5182,7 +5192,9 @@ function composer(thread, request, providers, actions, draftControls, failure, i
           actions.bot,
           launch,
           isCentered,
-          isCentered || actions.answered ? null : transcripts[threadId]?.working,
+          isCentered || actions.answered || actions.bot.isAway
+            ? null
+            : transcripts[threadId]?.working,
         )
       : null,
   );

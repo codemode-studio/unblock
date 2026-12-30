@@ -1,13 +1,7 @@
 const rpc = require("./rpc");
 const { settingsModelPicker } = require("./pickers");
-const {
-  createTriggerKinds,
-  projectNames,
-  startsWhen,
-  triggerSymbol,
-  waitingTitle,
-} = require("./automation-triggers");
-const { isRunning, schedulesHere } = require("./automation-runs");
+const { triggerSymbol, waitingTitle } = require("./automation-triggers");
+const { isRunning } = require("./automation-runs");
 const {
   accessLevels,
   anchored,
@@ -37,32 +31,16 @@ const { picker } = require("./avatar-picker");
 
 const ACCESS_ORDER = ["approval-required", "auto-accept-edits", "auto", "full-access"];
 
-function machineDisplay(bot, machine) {
-  if (
-    machine?.name &&
-    (!bot?.machine || bot.machine === "local" || machine.machine === bot.machine)
-  ) {
-    return machine.name;
-  }
-  if (!bot?.machine || bot.machine === "local") return "This machine";
-  if (bot.machine.startsWith("ed25519:")) return "Linked machine";
-  return bot.machine;
-}
-
 module.exports = function createBotInspector({
-  invoke,
-  subscribe,
-  unsubscribe,
-  ctx,
   onBotUpdated,
   onIdentitySaved,
   onRefreshBot,
-  onRoutineChanged,
   onAddRoutine,
   onEditRoutine,
   onOpenMemory,
 }) {
-  let activeBotId = null;
+  let active = null;
+  let home = null;
 
   let identityOpen = false;
   let identityName = "";
@@ -82,24 +60,18 @@ module.exports = function createBotInspector({
   /** The model picked for the bot until it is saved: a newer pick waits for the one on its way. */
   let model = null;
 
-  let routines = new Map();
-  let routinesStream = null;
-  const kinds = createTriggerKinds(invoke);
-  const nameProject = projectNames(ctx);
   let routineMenuId = null;
   let routineActionKey = null;
   let confirmDeleteRoutine = null;
 
   let error = null;
 
-  function syncBot(bot) {
-    if (!bot) {
-      activeBotId = null;
-      return;
-    }
-    if (bot.id !== activeBotId) {
+  function syncBot(bot, at) {
+    const isAnother = bot.id !== active?.id;
+    active = bot;
+    home = at;
+    if (isAnother) {
       fold();
-      activeBotId = bot.id;
       identityKey = null;
       instructionsBase = bot.instructions ?? "";
       instructionsDraft = instructionsBase;
@@ -120,31 +92,10 @@ module.exports = function createBotInspector({
 
   function saveModel() {
     model.sent = model.chosen;
-    model.key = invoke("bots.update", { bot: activeBotId, modelSelection: model.sent });
+    model.key = update({ modelSelection: model.sent });
   }
 
-  const summarize = (automation) => startsWhen(automation, kinds, { name: nameProject });
-
-  function followRoutines() {
-    if (routinesStream) return;
-    routinesStream = subscribe("automations.all", {});
-    kinds.load();
-  }
-
-  function hide() {
-    if (routinesStream) unsubscribe(routinesStream);
-    routinesStream = null;
-  }
-
-  function routineChange(item) {
-    if (item._tag === "Snapshot") {
-      routines = new Map(item.documents.map((each) => [each.id, each]));
-      for (const each of item.documents) onRoutineChanged(each);
-    } else if (item._tag === "Put") {
-      routines.set(item.document.id, item.document);
-      onRoutineChanged(item.document);
-    } else if (item._tag === "Deleted") routines.delete(item.key);
-  }
+  const update = (change) => home.invoke("bots.update", { bot: active.botId, ...change });
 
   /** Closes the menus and dialogs opened from the panel. */
   function fold() {
@@ -157,7 +108,7 @@ module.exports = function createBotInspector({
 
   function clear() {
     fold();
-    activeBotId = null;
+    active = null;
     error = null;
   }
 
@@ -169,8 +120,8 @@ module.exports = function createBotInspector({
     });
 
   /** What the page of `bot` shows in place of a panel that is hidden: a change that failed. */
-  function hidden(bot) {
-    syncBot(bot);
+  function hidden(bot, at) {
+    syncBot(bot, at);
     fold();
     return problem("bot-hidden-panel-error");
   }
@@ -183,7 +134,7 @@ module.exports = function createBotInspector({
       } else {
         identityOpen = false;
         error = null;
-        if (frame.result?.bot) onIdentitySaved(frame.result.bot);
+        if (frame.result?.bot) onIdentitySaved(home, frame.result.bot);
       }
       return true;
     }
@@ -196,7 +147,7 @@ module.exports = function createBotInspector({
         instructionsDraft = instructionsBase;
         instructionsVersion++;
         error = null;
-        onBotUpdated?.(frame.result.bot);
+        onBotUpdated(home, frame.result.bot);
       }
       return true;
     }
@@ -207,7 +158,7 @@ module.exports = function createBotInspector({
       } else {
         permissionsOpen = false;
         error = null;
-        if (frame.result?.bot) onBotUpdated?.(frame.result.bot);
+        if (frame.result?.bot) onBotUpdated(home, frame.result.bot);
       }
       return true;
     }
@@ -218,36 +169,30 @@ module.exports = function createBotInspector({
         error = rpc.reason(frame.error, "Could not change the model.");
       } else {
         error = null;
-        if (frame.result?.bot) onBotUpdated?.(frame.result.bot);
+        if (frame.result?.bot) onBotUpdated(home, frame.result.bot);
         if (chosen === sent) model = null;
         else saveModel();
       }
       return true;
     }
-    if (routinesStream && key === routinesStream) {
-      if (frame.chunk) for (const { item } of frame.result) routineChange(item);
-      else routinesStream = null;
-      return true;
-    }
-    if (kinds.receive(frame)) return true;
     if (key === routineActionKey) {
       routineActionKey = null;
       if (frame.error) {
         error = rpc.reason(frame.error, "Could not update routine.");
       } else {
         confirmDeleteRoutine = null;
-        if (frame.result?.removed) onRefreshBot?.(activeBotId);
+        if (frame.result?.removed) onRefreshBot?.(active?.id);
       }
       return true;
     }
     return false;
   }
 
-  function render({ bot, detail, machine, machineIcon, models, connected, chrome, state }) {
-    syncBot(bot);
-    const machineLabel = machineDisplay(bot, machine);
-    const machineConnected = connected && !!machine?.machine && machine.machine === bot.machine;
-    const botRoutines = (bot.routines ?? []).flatMap((id) => routines.get(id) ?? []);
+  function render({ bot, at, detail, models, connected: isOnline, chrome, state }) {
+    syncBot(bot, at);
+    const machine = home.machine();
+    const connected = isOnline && !bot.isAway && !bot.isCard;
+    const botRoutines = home.routines.of(bot);
     const instructionsDirty = instructionsDraft !== instructionsBase;
     const accessInfo = accessLevels[bot.accessMode] ?? {
       title: bot.accessMode,
@@ -259,7 +204,7 @@ module.exports = function createBotInspector({
       const name = identityName.trim();
       if (!name || !connected || identityKey) return;
       error = null;
-      identityKey = invoke("bots.update", { bot: bot.id, name, avatar: identityAvatar });
+      identityKey = update({ name, avatar: identityAvatar });
     }
     const identity = row(
       {
@@ -271,8 +216,9 @@ module.exports = function createBotInspector({
         justify: "center",
         py: 8,
         radius: radius.lg,
-        hover: "surface-hover",
+        hover: connected ? "surface-hover" : undefined,
         onPress: () => {
+          if (!connected) return;
           error = null;
           identityName = bot.name;
           identityAvatar = {
@@ -288,7 +234,9 @@ module.exports = function createBotInspector({
       },
       [
         col({ w: "full", align: "center", gap: 10 }, [
-          botPortrait(bot.name, bot.avatar, 60, { state }),
+          box({ opacity: bot.isAway ? 0.5 : 1 }, [
+            botPortrait(bot.name, bot.avatar, 60, { state }),
+          ]),
           label(bot.name, "title", {
             color: "text-strong",
             weight: 600,
@@ -336,10 +284,7 @@ module.exports = function createBotInspector({
               onPress: () => {
                 if (!connected || instructionsKey) return;
                 error = null;
-                instructionsKey = invoke("bots.update", {
-                  bot: bot.id,
-                  instructions: instructionsDraft,
-                });
+                instructionsKey = update({ instructions: instructionsDraft });
               },
             }),
           ])
@@ -357,7 +302,9 @@ module.exports = function createBotInspector({
           ? "Needs you"
           : isRunning(item)
             ? "Running"
-            : (waitingTitle(item) ?? summarize(item));
+            : bot.isAway && item.enabled
+              ? "Waits for " + machine.name
+              : (waitingTitle(item) ?? home.routines.summarize(item));
       routineRows.push(
         row(
           {
@@ -380,7 +327,7 @@ module.exports = function createBotInspector({
           },
           [
             icon(
-              triggerSymbol(item.triggers[0], kinds.of(item.triggers[0]?.kind)),
+              triggerSymbol(item.triggers[0], home.routines.kinds.of(item.triggers[0]?.kind)),
               lastFailed ? "status-danger" : item.enabled === false ? "icon-weaker" : "icon-base",
               14,
             ),
@@ -403,7 +350,7 @@ module.exports = function createBotInspector({
               onPress: () => {
                 if (!connected || routineActionKey) return;
                 error = null;
-                routineActionKey = invoke("automations.setEnabled", {
+                routineActionKey = home.invoke("automations.setEnabled", {
                   automationId: item.id,
                   enabled: item.enabled === false,
                 });
@@ -491,93 +438,108 @@ module.exports = function createBotInspector({
     });
     const { shown: picked } = modelPicker;
 
-    const computerSection = col({ w: "full", gap: 8, shrink: false }, [
-      label("Computer", "meta", { color: "text-weaker", weight: 500 }),
-      box(
+    const computerRow = row({ w: "full", px: 12, py: 10, gap: 8, align: "center" }, [
+      icon(home.icon(), "icon-base", 15),
+      label(machine?.name ?? "This machine", "control", {
+        grow: 1,
+        color: "text-strong",
+        truncate: true,
+      }),
+      bot.isAway
+        ? label("Away", "meta", { shrink: false })
+        : connected && machine
+          ? row({ align: "center", gap: 6, shrink: false }, [
+              box({ w: 6, h: 6, radius: 3, fill: "status-success" }),
+              label("Connected", "meta", { color: "text-weak" }),
+            ])
+          : null,
+    ]);
+
+    const computer = (rows) =>
+      col({ w: "full", gap: 8, shrink: false }, [
+        label("Computer", "meta", { color: "text-weaker", weight: 500 }),
+        box(
+          { w: "full", radius: radius.panel, fill: "surface-1", shadow: "raised", shrink: false },
+          [col({ w: "full", radius: radius.panel, clip: true }, rows)],
+        ),
+      ]);
+    const panel = (children) =>
+      col(
         {
+          key: "bot-inspector",
           w: "full",
-          radius: radius.panel,
-          fill: "surface-1",
-          shadow: "raised",
-          shrink: false,
+          h: "full",
+          px: 18,
+          pt: 20,
+          pb: 18,
+          gap: 18,
+          scrollY: true,
+        },
+        [row({ w: "full", px: 32, shrink: false }, [identity]), ...children],
+      );
+    if (bot.isCard) return panel([computer([computerRow])]);
+
+    const computerSection = computer([
+      computerRow,
+      divider(),
+      shortcuts({ commands: connected ? ["modelPicker.toggle"] : [], onPress: picked.onPress }, [
+        row(
+          {
+            key: "bot-inspector-model",
+            role: "button",
+            label: picked.label,
+            focusable: connected,
+            disabled: !connected,
+            w: "full",
+            px: 12,
+            py: 9,
+            gap: 8,
+            align: "center",
+            hover: "surface-hover",
+            onPress: picked.onPress,
+          },
+          [
+            icon("agent", "icon-base", 15),
+            label("Model", "control", { grow: 1, color: "text-weak" }),
+            label(picked.detail ? picked.name + " " + picked.detail : picked.name, "meta", {
+              color: "text-strong",
+              weight: 500,
+              truncate: true,
+            }),
+            icon("down", "icon-weak", 11),
+          ],
+        ),
+      ]),
+      divider(),
+      row(
+        {
+          key: "bot-inspector-permissions",
+          role: "button",
+          label: "Permissions: " + accessInfo.title,
+          focusable: connected && !permissionsKey,
+          disabled: !connected || !!permissionsKey,
+          w: "full",
+          px: 12,
+          py: 9,
+          gap: 8,
+          align: "center",
+          hover: "surface-hover",
+          onPress: () => {
+            permissionsOpen = !permissionsOpen;
+            modelOpen = false;
+            identityOpen = false;
+            routineMenuId = null;
+          },
         },
         [
-          col({ w: "full", radius: radius.panel, clip: true }, [
-            row({ w: "full", px: 12, py: 10, gap: 8, align: "center" }, [
-              icon(machineIcon, "icon-base", 15),
-              label(machineLabel, "control", { grow: 1, color: "text-strong", truncate: true }),
-              machineConnected
-                ? row({ align: "center", gap: 6, shrink: false }, [
-                    box({ w: 6, h: 6, radius: 3, fill: "status-success" }),
-                    label("Connected", "meta", { color: "text-weak" }),
-                  ])
-                : null,
-            ]),
-            divider(),
-            shortcuts(
-              { commands: connected ? ["modelPicker.toggle"] : [], onPress: picked.onPress },
-              [
-                row(
-                  {
-                    key: "bot-inspector-model",
-                    role: "button",
-                    label: picked.label,
-                    focusable: connected,
-                    disabled: !connected,
-                    w: "full",
-                    px: 12,
-                    py: 9,
-                    gap: 8,
-                    align: "center",
-                    hover: "surface-hover",
-                    onPress: picked.onPress,
-                  },
-                  [
-                    icon("agent", "icon-base", 15),
-                    label("Model", "control", { grow: 1, color: "text-weak" }),
-                    label(picked.detail ? picked.name + " " + picked.detail : picked.name, "meta", {
-                      color: "text-strong",
-                      weight: 500,
-                      truncate: true,
-                    }),
-                    icon("down", "icon-weak", 11),
-                  ],
-                ),
-              ],
-            ),
-            divider(),
-            row(
-              {
-                key: "bot-inspector-permissions",
-                role: "button",
-                label: "Permissions: " + accessInfo.title,
-                focusable: connected && !permissionsKey,
-                disabled: !connected || !!permissionsKey,
-                w: "full",
-                px: 12,
-                py: 9,
-                gap: 8,
-                align: "center",
-                hover: "surface-hover",
-                onPress: () => {
-                  permissionsOpen = !permissionsOpen;
-                  modelOpen = false;
-                  identityOpen = false;
-                  routineMenuId = null;
-                },
-              },
-              [
-                icon(accessInfo.symbol, accessInfo.warning ? "status-warning" : "icon-base", 15),
-                label("Permissions", "control", { grow: 1, color: "text-weak" }),
-                label(accessInfo.title, "meta", {
-                  color: accessInfo.warning ? "status-warning" : "text-strong",
-                  weight: 500,
-                  truncate: true,
-                }),
-                icon("down", "icon-weak", 11),
-              ],
-            ),
-          ]),
+          icon(accessInfo.symbol, accessInfo.warning ? "status-warning" : "icon-base", 15),
+          label("Permissions", "control", { grow: 1, color: "text-weak" }),
+          label(accessInfo.title, "meta", {
+            color: accessInfo.warning ? "status-warning" : "text-strong",
+            weight: 500,
+            truncate: true,
+          }),
+          icon("down", "icon-weak", 11),
         ],
       ),
     ]);
@@ -595,10 +557,11 @@ module.exports = function createBotInspector({
         align: "center",
         radius: radius.panel,
         fill: "surface-1",
-        hover: "surface-2",
+        hover: connected ? "surface-2" : undefined,
         shadow: "raised",
         shrink: false,
         onPress: () => {
+          if (!connected) return;
           identityOpen = false;
           permissionsOpen = false;
           routineMenuId = null;
@@ -683,10 +646,7 @@ module.exports = function createBotInspector({
                       permissionsOpen = false;
                       if (!connected || permissionsKey || bot.accessMode === mode) return;
                       error = null;
-                      permissionsKey = invoke("bots.update", {
-                        bot: bot.id,
-                        accessMode: mode,
-                      });
+                      permissionsKey = update({ accessMode: mode });
                     },
                   });
                 }),
@@ -720,15 +680,12 @@ module.exports = function createBotInspector({
                     key: "bot-routine-run",
                     symbol: "play",
                     title: "Run now",
-                    disabled:
-                      !connected ||
-                      !schedulesHere(activeRoutineItem, machine) ||
-                      !!routineActionKey,
+                    disabled: !connected || !!routineActionKey,
                     onPress: () => {
                       const id = activeRoutineItem.id;
                       routineMenuId = null;
                       error = null;
-                      routineActionKey = invoke("automations.run", { automationId: id });
+                      routineActionKey = home.invoke("automations.run", { automationId: id });
                     },
                   }),
                   menuItem({
@@ -748,54 +705,41 @@ module.exports = function createBotInspector({
             )
           : null;
 
-    return col(
-      {
-        key: "bot-inspector",
-        w: "full",
-        h: "full",
-        px: 18,
-        pt: 20,
-        pb: 18,
-        gap: 18,
-        scrollY: true,
-      },
-      [
-        row({ w: "full", px: 32, shrink: false }, [identity]),
-        identityOpen || confirmDeleteRoutine ? null : problem("bot-inspector-error"),
-        instructionsSection,
-        routinesSection,
-        computerSection,
-        memorySection,
-        overlay,
-        modelPicker.overlay,
-        modelPicker.options ?? null,
-        confirmDeleteRoutine
-          ? confirmDialog({
-              key: "bot-inspector-routine-delete-dialog",
-              title: "Delete “" + (confirmDeleteRoutine.name || "routine") + "”?",
-              message: error ?? "This also deletes its run history.",
-              cancelKey: "bot-inspector-routine-delete-cancel",
-              confirmKey: "bot-inspector-routine-delete-confirm",
-              confirmTitle: "Delete",
-              confirmSymbol: "delete",
-              disabled: !!routineActionKey,
-              confirmDisabled: !connected,
-              onCancel: () => {
-                confirmDeleteRoutine = null;
-                error = null;
-              },
-              onConfirm: () => {
-                const id = confirmDeleteRoutine.id;
-                error = null;
-                routineActionKey = invoke("bots.removeRoutine", {
-                  bot: bot.id,
-                  automationId: id,
-                });
-              },
-            })
-          : null,
-      ],
-    );
+    return panel([
+      identityOpen || confirmDeleteRoutine ? null : problem("bot-inspector-error"),
+      instructionsSection,
+      routinesSection,
+      computerSection,
+      memorySection,
+      overlay,
+      modelPicker.overlay,
+      modelPicker.options ?? null,
+      confirmDeleteRoutine
+        ? confirmDialog({
+            key: "bot-inspector-routine-delete-dialog",
+            title: "Delete “" + (confirmDeleteRoutine.name || "routine") + "”?",
+            message: error ?? "This also deletes its run history.",
+            cancelKey: "bot-inspector-routine-delete-cancel",
+            confirmKey: "bot-inspector-routine-delete-confirm",
+            confirmTitle: "Delete",
+            confirmSymbol: "delete",
+            disabled: !!routineActionKey,
+            confirmDisabled: !connected,
+            onCancel: () => {
+              confirmDeleteRoutine = null;
+              error = null;
+            },
+            onConfirm: () => {
+              const id = confirmDeleteRoutine.id;
+              error = null;
+              routineActionKey = home.invoke("bots.removeRoutine", {
+                bot: bot.botId,
+                automationId: id,
+              });
+            },
+          })
+        : null,
+    ]);
   }
 
   function disconnect() {
@@ -803,27 +747,10 @@ module.exports = function createBotInspector({
     instructionsKey = null;
     permissionsKey = null;
     model = null;
-    routinesStream = null;
-    kinds.disconnect();
     routineActionKey = null;
   }
 
   return {
-    followRoutines,
-    hide,
-    routinesOf: (bot) =>
-      (bot.routines ?? []).flatMap((id) => {
-        const found = routines.get(id);
-        return found
-          ? {
-              automationId: id,
-              name: found.name,
-              detail: summarize(found),
-              triggerKind: found.triggers[0]?.kind ?? "schedule",
-            }
-          : [];
-      }),
-    findRoutine: (automationId) => routines.get(automationId) ?? null,
     clear,
     receive: (frame) => handle(frame?.id, frame),
     disconnect,

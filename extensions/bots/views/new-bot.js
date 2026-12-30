@@ -33,55 +33,61 @@ const NAV_ITEMS = [
 
 const TIME_RE = /^([01]?\d|2[0-3]):([0-5]\d)$/;
 
+const isReady = ({ available, installed, auth }) =>
+  available !== false && installed !== false && auth?.status !== "unauthenticated";
+
 function firstReadyModel(providers) {
-  if (!Array.isArray(providers)) return null;
-  for (const provider of providers) {
-    if (
-      provider.available === false ||
-      provider.installed === false ||
-      provider.auth?.status === "unauthenticated"
-    ) {
-      continue;
-    }
-    const model = provider.models?.[0];
-    if (model?.slug) return { instanceId: provider.id, model: model.slug };
-  }
-  return null;
+  const ready = providers?.find((each) => isReady(each) && each.models?.[0]?.slug);
+  return ready ? { instanceId: ready.id, model: ready.models[0].slug } : null;
 }
 
-module.exports = function createNewBotModal({ invoke, onCreated }) {
+const offers = (providers, { instanceId, model }) =>
+  providers?.some(
+    (each) =>
+      each.id === instanceId && isReady(each) && each.models?.some(({ slug }) => slug === model),
+  );
+
+module.exports = function createNewBotModal({ homes, modelsAt, onCreated }) {
   let open = false;
   let tab = "general";
   let name = "";
   let avatar;
   let colorPicked = false;
   let instructions = "";
-  let modelSelection = null;
+  let picked = null;
+  let link;
   let accessMode = "auto-accept-edits";
   let dailyMemory = false;
   let dailyMemoryTime = "03:00";
   let openMenu = null;
-  let providers = null;
-  let providersKey = null;
-  let providersError = null;
   let createKey = null;
   let error = null;
   let fieldVersion = 0;
 
-  function fetchProviders() {
-    if (providersKey) return;
-    providersError = null;
-    providersKey = invoke("threads.providers", {});
+  /** The machine the bot is to live on: this one again once the one chosen isn't linked anymore. */
+  const home = () => homes.at(link) ?? homes.here;
+
+  /** The model picked, or else one that machine has. */
+  function modelSelection() {
+    const { providers } = modelsAt(home());
+    if (picked && (!home().link || offers(providers, picked))) return picked;
+    return firstReadyModel(providers);
   }
 
-  function show(initialModel, cachedProviders, style) {
+  function readModels() {
+    const { providers, error: problem, refresh } = modelsAt(home());
+    if (!providers?.length || problem) refresh();
+  }
+
+  function show(initialModel, style) {
     open = true;
     tab = "general";
     name = "";
     avatar = { color: "blue", face: { style, character: "rover" } };
     colorPicked = false;
     instructions = "";
-    modelSelection = initialModel ?? firstReadyModel(cachedProviders ?? providers);
+    picked = initialModel;
+    link = undefined;
     accessMode = "auto-accept-edits";
     dailyMemory = false;
     dailyMemoryTime = "03:00";
@@ -89,10 +95,7 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
     error = null;
     createKey = null;
     fieldVersion++;
-    if (Array.isArray(cachedProviders) && cachedProviders.length) {
-      providers = cachedProviders;
-    }
-    if (!providers) fetchProviders();
+    readModels();
   }
 
   function close() {
@@ -104,17 +107,6 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
 
   function receive(frame) {
     if (!frame.id) return false;
-    if (frame.id === providersKey) {
-      providersKey = null;
-      if (frame.error) {
-        providersError = rpc.reason(frame.error, "Unable to read models.");
-      } else {
-        providersError = null;
-        providers = Array.isArray(frame.result) ? frame.result : [];
-        if (!modelSelection) modelSelection = firstReadyModel(providers);
-      }
-      return true;
-    }
     if (frame.id === createKey) {
       createKey = null;
       if (frame.error) {
@@ -124,7 +116,7 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
       } else if (frame.result?.bot) {
         const bot = frame.result.bot;
         close();
-        onCreated?.(bot);
+        onCreated(home(), bot);
       }
       return true;
     }
@@ -132,7 +124,6 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
   }
 
   function disconnect() {
-    providersKey = null;
     if (createKey) {
       createKey = null;
       error = "Connection lost while creating the bot. Check your bots before trying again.";
@@ -148,7 +139,8 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
       error = "Enter a name for this bot.";
       return;
     }
-    if (!modelSelection?.instanceId || !modelSelection?.model) {
+    const model = modelSelection();
+    if (!model) {
       tab = "general";
       error = "Choose a model for this bot.";
       return;
@@ -167,7 +159,7 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
       name: trimmedName,
       avatar,
       ...(trimmedInstructions ? { instructions: trimmedInstructions } : {}),
-      modelSelection,
+      modelSelection: model,
       accessMode,
       ...(dailyMemory && canDaily
         ? {
@@ -176,19 +168,20 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
           }
         : {}),
     };
-    createKey = invoke("bots.create", input);
+    createKey = home().invoke("bots.create", input);
   }
 
   function renderGeneral(connected, presets, hiddenModels, modelOrder) {
+    const { providers, error: modelsError } = modelsAt(home());
     const model = settingsModelPicker({
       key: "bot-create-model",
       providers,
       hiddenModels,
       modelOrder,
-      value: modelSelection,
+      value: modelSelection(),
       presets,
       open: openMenu === "model",
-      error: providersError,
+      error: modelsError,
       disabled: !connected || !!createKey,
       onOpen: () => {
         openMenu = "model";
@@ -196,11 +189,9 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
       onDismiss: () => {
         if (openMenu === "model") openMenu = null;
       },
-      refresh: () => {
-        if (!providers || providersError) fetchProviders();
-      },
+      refresh: readModels,
       onChange: (next) => {
-        modelSelection = next;
+        picked = next;
         error = null;
       },
     });
@@ -278,9 +269,49 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
               },
             }),
           ]),
+          ...livesOn(connected),
         ]),
       ]),
     ]);
+  }
+
+  function livesOn(connected) {
+    const shown = homes.shown();
+    if (shown.length === 1) return [];
+    return [
+      divider(),
+      row({ w: "full", px: 14, py: 12, gap: 12, align: "center", shrink: false }, [
+        col({ grow: 1, minW: 0, gap: 2 }, [label("Lives on", "card")]),
+        select({
+          key: "bot-create-home",
+          title: "Lives on",
+          symbol: home().icon(),
+          open: openMenu === "home",
+          disabled: !connected || !!createKey,
+          width: 204,
+          value: home().link,
+          options: shown.map((each) => ({
+            value: each.link,
+            key: "bot-create-home-" + (each.link ?? "here"),
+            title: each.machine()?.name ?? "This machine",
+            symbol: each.icon(),
+            detail: each.away ? "Away" : undefined,
+            disabled: each.away,
+          })),
+          onOpen: () => {
+            openMenu = "home";
+          },
+          onDismiss: () => {
+            if (openMenu === "home") openMenu = null;
+          },
+          onSelect: (next) => {
+            link = next;
+            error = null;
+            readModels();
+          },
+        }),
+      ]),
+    ];
   }
 
   function renderInstructions() {
@@ -384,9 +415,10 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
   function render(chrome, connected, presets, hiddenModels, modelOrder) {
     if (!open) return null;
     const width = Math.min(800, chrome.width - 32);
-    const height = Math.min(540, chrome.height - 48);
+    const height = Math.min(568, chrome.height - 48);
     const compact = width < 640;
-    const canSubmit = connected && !createKey && !!name.trim() && !!modelSelection?.model;
+    const canSubmit =
+      connected && !home().away && !createKey && !!name.trim() && !!modelSelection();
 
     const rail = col(
       {

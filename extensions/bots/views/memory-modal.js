@@ -38,7 +38,7 @@ function normalizePath(raw) {
   return trimmed.endsWith(".md") ? trimmed : trimmed + ".md";
 }
 
-module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
+module.exports = function createMemoryModal({ callBot, onRefreshBot }) {
   let open = false;
   let bot = null;
   let notes = [];
@@ -82,7 +82,7 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
     confirmingDelete = false;
     copiedPath = null;
     error = null;
-    readKey = invoke("bots.memoryRead", { bot: bot.id, path });
+    readKey = callBot(bot, "bots.memoryRead", { path });
   }
 
   function startNewNote() {
@@ -205,8 +205,7 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
       return;
     }
     error = null;
-    saveKey = invoke("bots.memoryWrite", {
-      bot: bot.id,
+    saveKey = callBot(bot, "bots.memoryWrite", {
       path: targetPath,
       content: editorDraft,
     });
@@ -215,8 +214,7 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
   function deleteCurrent() {
     if (!bot || !selectedPath || selectedPath === "index.md" || saveKey || deleteKey) return;
     error = null;
-    deleteKey = invoke("bots.memoryWrite", {
-      bot: bot.id,
+    deleteKey = callBot(bot, "bots.memoryWrite", {
       path: selectedPath,
       delete: true,
     });
@@ -326,7 +324,7 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
             onPress: () => {
               if (!connected || consolidateKey) return;
               notice = null;
-              consolidateKey = invoke("bots.consolidate", { bot: bot.id, force: true });
+              consolidateKey = callBot(bot, "bots.consolidate", { force: true });
             },
           }),
         ]),

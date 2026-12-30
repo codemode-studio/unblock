@@ -432,9 +432,7 @@ include!("inbox.rs");
 #[test]
 fn a_bot_that_syncs_in_shows_changes_and_leaves_the_open_section_by_itself() {
     let (mut rt, _rx) = live_header();
-    let bot = |name: &str| {
-        json!({"id":"radar", "name":name, "accessMode":"auto", "avatar":{"color":"blue"}, "createdAt":1})
-    };
+    let bot = |name: &str| json!({"id":"radar", "name":name, "accessMode":"auto", "avatar":{"color":"blue"}, "createdAt":1});
     deliver(
         &mut rt,
         BOTS_STREAM,
@@ -450,7 +448,11 @@ fn a_bot_that_syncs_in_shows_changes_and_leaves_the_open_section_by_itself() {
     );
     rt.frame(0.4);
     assert!(shows(&rt, "Lookout") && !shows(&rt, "Radar"));
-    deliver(&mut rt, BOTS_STREAM, json!({"_tag":"Deleted","key":"radar"}));
+    deliver(
+        &mut rt,
+        BOTS_STREAM,
+        json!({"_tag":"Deleted","key":"radar"}),
+    );
     rt.frame(0.4);
     assert!(!shows(&rt, "Lookout"));
 }
@@ -525,8 +527,8 @@ fn live_bots_lists_inspects_memory_sends_and_manages_bots() {
     let mut second = bot.clone();
     second["id"] = json!("bot-checks");
     second["name"] = json!("Checks");
-    second["machine"] = json!("ed25519:another-machine-key");
     list_bots(&mut rt, BOTS_STREAM, json!([bot, second]));
+    let routines: Vec<_> = rx.try_iter().collect();
     rt.click("bot-radar");
     rt.frame(0.2);
     assert!(rt.find("page-bots").is_some());
@@ -540,6 +542,7 @@ fn live_bots_lists_inspects_memory_sends_and_manages_bots() {
         subscription["id"].as_str().unwrap(),
         json!({"kind":"snapshot","projection":{"thread":{"id":"t-radar"},"runs":[],"visibleTurnItems":[{"item":{"id":"u","type":"user_message","runId":"r","text":"<bot-instructions>\nWatch CI failures.\n</bot-instructions>\n\nWhat changed?"}}]}}),
     );
+    let machine = next_page_rpc(&rx, "machines.status");
     let get = next_page_rpc(&rx, "bots.get");
     assert_eq!(get["params"]["input"], json!({"bot": "bot-radar"}));
     reply(
@@ -576,7 +579,7 @@ fn live_bots_lists_inspects_memory_sends_and_manages_bots() {
         &activity,
         json!({"botId": "bot-radar", "activities": []}),
     );
-    let machine = next_page_rpc(&rx, "machines.status");
+    let _ = rx.try_iter().count();
     reply(
         &mut rt,
         &machine,
@@ -584,7 +587,7 @@ fn live_bots_lists_inspects_memory_sends_and_manages_bots() {
     );
     answer_routines(
         &mut rt,
-        rx.try_iter(),
+        routines,
         json!([{"id":"auto-1","name":"Nightly check","enabled":true,"triggers":[]}]),
     );
     assert!(shows(&rt, "Studio"));
@@ -670,11 +673,6 @@ fn live_bots_lists_inspects_memory_sends_and_manages_bots() {
         draft,
         "another bot inherited the draft"
     );
-    assert!(
-        !claims_connected(&rt),
-        "a bot on another machine shown as connected"
-    );
-
     reply(
         &mut rt,
         &send,
@@ -1231,6 +1229,7 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
         "updatedAt": 1
     });
     list_bots(&mut rt, BOTS_STREAM, json!([bot]));
+    let asked: Vec<_> = rx.try_iter().collect();
     rt.click("bot-chief");
     rt.frame(0.2);
 
@@ -1277,7 +1276,7 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
         "action": {"kind": "command", "command": "bots.send", "input": {"bot": "bot-chief", "text": "Sweep deps"}},
         "triggers": [{"id": "tr-1", "kind": "schedule", "timeOfDay": "08:00", "weekdays": [1]}]
     });
-    let routines = answer_routines(&mut rt, rx.try_iter(), json!([sweep]));
+    let routines = answer_routines(&mut rt, asked, json!([sweep]));
     for _ in rx.try_iter() {}
 
     // Chat bubbles + artifacts check
@@ -1413,20 +1412,9 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
     rt.frame(0.2);
     let triggers_2 = next_page_rpc(&rx, "automations.triggers");
     reply(&mut rt, &triggers_2, json!({"kinds": []}));
-    let scheduling = next_page_rpc(&rx, "automations.scheduling");
-    let enabled = element(&rt, "routine-enabled").path;
-    reply(
-        &mut rt,
-        &scheduling,
-        json!({"machine":"studio","name":"Studio","local":false,"synced":true,"targets":[]}),
-    );
     rt.frame(0.2);
     assert!(rt.find("modal-bot-routine").is_some());
     assert!(rt.find("routine-delete").is_some());
-    assert!(shows(&rt, "Scheduled by Studio"));
-    assert_eq!(element(&rt, "routine-enabled").path, enabled);
-    assert!(!element(&rt, "routine-run-now").focusable);
-    assert!(rt.find("routine-move").is_some());
     let runs_req = next_page_rpc(&rx, "automations.runs");
     rt.click("routine-tab-runs");
     rt.frame(0.2);

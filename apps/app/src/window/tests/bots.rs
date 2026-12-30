@@ -59,15 +59,18 @@ fn refuse(rt: &mut Runtime<Window>, call: &Value, message: &str) {
     rt.frame(0.3);
 }
 
-/// Attaches the picture at `path` from "+", uploaded as `id`.
-fn attach(rt: &mut Runtime<Window>, rx: &Receiver<Value>, id: &str) {
-    let file =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/brands/github.svg");
+/// Attaches the repository's file at `path` from "+", uploaded as `id`.
+pub(super) fn attach(rt: &mut Runtime<Window>, rx: &Receiver<Value>, id: &str, path: &str) {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(path);
+    let name = path.rsplit('/').next().unwrap();
     rt.click("composer-add");
     rt.frame(0.2);
     rt.click("attach");
     rt.frame(0.1);
-    rt.resolve_file_dialog_files(Some(vec![file])).unwrap();
+    rt.resolve_file_dialog_files(Some(vec![file.clone()]))
+        .unwrap();
     let mut begin = None;
     terminal::until(rt, "the upload", |_| {
         begin = rx
@@ -84,7 +87,7 @@ fn attach(rt: &mut Runtime<Window>, rx: &Receiver<Value>, id: &str) {
     reply(
         rt,
         &finish,
-        json!({"attachment": {"id": id, "name": "github.svg", "type": "file"}}),
+        json!({"attachment": {"id": id, "name": name, "type": "file"}, "path": file}),
     );
     rt.frame(0.2);
 }
@@ -127,7 +130,7 @@ fn a_bots_composer_is_one_line_that_grows_and_keeps_its_buttons_at_the_bottom() 
 #[test]
 fn a_file_goes_to_a_bot_and_comes_back_when_the_message_is_refused() {
     let (mut rt, rx, _) = open(thread("completed"));
-    attach(&mut rt, &rx, "att-1");
+    attach(&mut rt, &rx, "att-1", "assets/brands/github.svg");
     let tile = rect(&rt, "attachment-0");
     assert!(tile[1] + tile[3] <= rect(&rt, "composer-bot-radar")[1]);
     write(&mut rt, "Read this");
@@ -274,7 +277,7 @@ fn a_skill_named_to_a_bot_opens_over_its_page() {
         &mut rt,
         &next_call(&rx, "threads.skills"),
         json!({"commands": [], "skills": [
-            {"name": "release", "path": "/home/donnes/.claude/skills/release/SKILL.md"}]}),
+            {"name": "release", "path": "/home/ada/.claude/skills/release/SKILL.md"}]}),
     );
     rt.frame(0.3);
     click_words(&mut rt, "\u{2068}release\u{2069} it");
@@ -282,7 +285,7 @@ fn a_skill_named_to_a_bot_opens_over_its_page() {
     let read = next_call(&rx, "projects.readFile");
     assert_eq!(
         read["params"]["input"]["cwd"],
-        "/home/donnes/.claude/skills/release"
+        "/home/ada/.claude/skills/release"
     );
     assert!(rt.find("file-preview").is_some());
 }

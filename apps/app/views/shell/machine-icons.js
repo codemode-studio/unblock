@@ -36,6 +36,7 @@ module.exports = function createMachineIcons({ invoke, chosen }) {
     detectedOf: (id) => detected.get(id),
     here: () => of(hereId),
     linked: (name) => of(links.get(name)?.machine),
+    idOf: (name) => links.get(name)?.machine,
     setHere(machine) {
       hereId = machine.machine;
       detected.set(hereId, machine.detected);

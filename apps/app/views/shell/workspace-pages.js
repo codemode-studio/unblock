@@ -88,7 +88,7 @@ const ctx = {
   machineKey: null,
   localMachine: null,
   get bots() {
-    return bots.items;
+    return homes.here.items;
   },
   space: null,
   spaceKey: null,
@@ -160,11 +160,7 @@ const inbox = {
 };
 
 const bots = {
-  activity: {},
-  items: [],
   selectedId: null,
-  loaded: false,
-  stream: null,
   generation: undefined,
   getKey: null,
   getBotId: null,
@@ -597,8 +593,7 @@ function hidePage(page) {
       inbox.allStream = null;
       inbox.allStreamSynced = false;
     }
-  } else if (page === "bots") followBotRoutines();
-  else pages.get(page)?.hide?.();
+  } else pages.get(page)?.hide?.();
 }
 
 function showThread() {
@@ -1251,73 +1246,56 @@ function runInboxAction(command, input, meta = null) {
 /** Runs from the first connection on, before the shell hears which extensions are loaded. */
 function followBots() {
   const generation = ctx.generations.get("bots");
-  const reloaded = bots.generation !== undefined && bots.generation !== generation;
+  const again = bots.generation !== undefined && bots.generation !== generation;
   bots.generation = generation;
-  if (bots.stream && (reloaded || !enabled("bots"))) {
-    unsubscribe(bots.stream);
-    bots.stream = null;
-  }
-  if (bots.stream || !enabled("bots")) return;
-  bots.error = null;
-  bots.stream = subscribe("bots.all", {});
+  homes.follow({ again });
 }
 
-function botChange(item) {
-  if (item._tag === "Deleted") return removeBotLocal(item.key);
-  if (item._tag === "Put") return putBotLocal(item.document);
-  bots.error = null;
-  bots.loaded = true;
-  bots.items = item.documents.toSorted(byAge);
-  followBotRoutines();
-  selectListedBot(true);
-}
-
-const byAge = (a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1);
-
-function selectListedBot(reread = false) {
-  const listed = bots.items.some((entry) => entry.id === bots.selectedId);
-  if (!listed) bots.selectedId = bots.items[0]?.id ?? null;
-  if ((reread || !listed) && currentPage === "bots" && bots.selectedId)
+function selectListedBot(home, reread = false) {
+  const before = homes.find(bots.selectedId);
+  if (!before) bots.selectedId = homes.list()[0]?.id ?? null;
+  if (currentPage === "bots" && (!before || (reread && before.link === home.link)))
     fetchBotDetail(bots.selectedId);
 }
 
-function fetchBotActivity(botId) {
-  if (!ctx.connected || !botId) return;
-  bots.activityBotId = botId;
-  bots.activityKey = invoke("bots.activity", { bot: botId, limit: 30 });
+const homeOf = (bot) => homes.at(bot.link);
+/** Whether `bot`'s home can be asked about it now. */
+const reaches = (bot) => ctx.connected && !bot.isAway && !bot.isCard;
+const callBot = (bot, command, input) => homeOf(bot).invoke(command, { bot: bot.botId, ...input });
+
+function fetchBotActivity(id) {
+  const bot = homes.find(id);
+  if (!bot || !reaches(bot)) return;
+  bots.activityBotId = id;
+  bots.activityKey = callBot(bot, "bots.activity", { limit: 30 });
 }
 
-function fetchBotDetail(botId) {
-  if (!ctx.connected || !botId) return;
+function fetchBotDetail(id) {
   bots.menu = false;
-  bots.getBotId = botId;
-  bots.getKey = invoke("bots.get", { bot: botId });
-  fetchBotActivity(botId);
   fetchMachine();
-  ensureProviders();
+  const bot = homes.find(id);
+  if (!bot || !reaches(bot)) return;
+  bots.getBotId = id;
+  bots.getKey = callBot(bot, "bots.get");
+  fetchBotActivity(id);
+  const { models } = homeOf(bot);
+  if (!bot.link) ensureProviders();
+  else if (!models.providers) homes.readModels(homeOf(bot));
 }
 
-function openPairChat(botAId, botBId) {
-  if (!botAId || !botBId) return;
-  const botA = bots.items.find((b) => b.id === botAId) ?? {
-    id: botAId,
-    name: botAId,
-    avatar: { color: "green" },
-  };
-  const botB = bots.items.find((b) => b.id === botBId) ?? {
-    id: botBId,
-    name: botBId,
-    avatar: { color: "blue" },
-  };
+function openPairChat(bot, peerId) {
+  const peer = homes.find(homes.windowId(bot.link, peerId));
   bots.pairChat = {
-    botA: { id: botA.id, name: botA.name, avatar: botA.avatar ?? { color: "green" } },
-    botB: { id: botB.id, name: botB.name, avatar: botB.avatar ?? { color: "blue" } },
+    link: bot.link,
+    botA: { name: bot.name, avatar: bot.avatar ?? { color: "green" } },
+    botB: { name: peer?.name ?? peerId, avatar: peer?.avatar ?? { color: "blue" } },
     messages: [],
     loading: true,
     error: null,
   };
   if (ctx.connected) {
-    bots.pairKey = invoke("bots.pairMessages", { botA: botAId, botB: botBId, limit: 100 });
+    const input = { botA: bot.botId, botB: peerId, limit: 100 };
+    bots.pairKey = homeOf(bot).invoke("bots.pairMessages", input);
   }
 }
 
@@ -1329,11 +1307,11 @@ function closePairChat() {
 function openRoutineById(automationId) {
   const selected = selectedBot();
   if (!selected || !automationId) return;
-  const found = botInspectorView.findRoutine(automationId);
+  const found = homeOf(selected).routines.find(automationId);
   if (found) {
     bots.menu = false;
     bots.confirmDelete = null;
-    botRoutineModal.showEdit(selected, found, "settings");
+    routineModalOf(selected).showEdit(selected, found, "settings");
   }
 }
 
@@ -2302,15 +2280,7 @@ function receive(frame) {
     return true;
   }
 
-  if (bots.stream && frame.id === bots.stream) {
-    if (frame.chunk) for (const { item } of frame.result) botChange(item);
-    else {
-      bots.stream = null;
-      if (frame.error && !rpc.interrupted(frame.error))
-        bots.error = rpc.reason(frame.error, "Unable to load bots.");
-    }
-    return true;
-  }
+  if (homes.receive(frame)) return true;
 
   if (frame.id === ctx.spaceKey) {
     ctx.spaceKey = null;
@@ -2343,17 +2313,11 @@ function receive(frame) {
       bots.error = rpc.reason(frame.error, "Unable to load bot details.");
     } else if (frame.result?.bot) {
       bots.error = null;
-      const bot = frame.result.bot;
-      bots.details.set(bot.id, {
-        bot,
-        index: frame.result.index ?? "",
-        notes: frame.result.notes ?? [],
-      });
-      bots.items = bots.items.map((entry) => (entry.id === bot.id ? bot : entry));
-      botMemoryModal.syncBot(bot, frame.result.notes ?? []);
-      if (bot.routines?.length && enabled("automations")) {
-        botInspectorView.followRoutines();
-      }
+      const { bot, index = "", notes = [] } = frame.result;
+      bots.details.set(targetBotId, { index, notes });
+      const known = homes.find(targetBotId);
+      if (known) homes.put(homeOf(known), bot);
+      botMemoryModal.syncBot(homes.find(targetBotId), notes);
     } else if (targetBotId) {
       bots.details.delete(targetBotId);
     }
@@ -2381,6 +2345,7 @@ function receive(frame) {
         };
       } else {
         bots.pairChat = {
+          link: bots.pairChat.link,
           botA: frame.result?.botA ?? bots.pairChat.botA,
           botB: frame.result?.botB ?? bots.pairChat.botB,
           messages: frame.result?.messages ?? [],
@@ -2403,7 +2368,8 @@ function receive(frame) {
     } else {
       bots.error = null;
       bots.confirmDelete = null;
-      removeBotLocal(botId);
+      const removed = homes.find(botId);
+      if (removed) homes.remove(homeOf(removed), removed.botId);
     }
     return true;
   }
@@ -2514,7 +2480,7 @@ function receive(frame) {
   if (settingsView.receive(frame)) return true;
   if (newBotModal.receive(frame)) return true;
   if (botInspectorView.receive(frame)) return true;
-  if (botRoutineModal.receive(frame)) return true;
+  for (const modal of routineModals.values()) if (modal.receive(frame)) return true;
   if (botMemoryModal.receive(frame)) return true;
 
   if (frame.id === settings.writeKey) {
@@ -2689,7 +2655,7 @@ function disconnect() {
   ctx.machineIcons.disconnect();
   ctx.spaceKey = null;
   ctx.space = null;
-  bots.stream = null;
+  homes.disconnect();
   bots.getKey = null;
   bots.getBotId = null;
   bots.activityKey = null;
@@ -2697,7 +2663,7 @@ function disconnect() {
   bots.pairKey = null;
   newBotModal.disconnect();
   botInspectorView.disconnect();
-  botRoutineModal.disconnect();
+  for (const modal of routineModals.values()) modal.disconnect();
   botMemoryModal.disconnect();
   if (bots.deleteKey) {
     bots.deleteKey = null;
@@ -2783,84 +2749,92 @@ const inboxController = inboxView({
   close,
 });
 
-function followBotRoutines() {
-  if (enabled("automations") && bots.items.some((bot) => bot.avatar?.face && bot.routines?.length))
-    botInspectorView.followRoutines();
-  else botInspectorView.hide();
-}
-
-function removeBotLocal(botId) {
-  bots.items = bots.items.filter((entry) => entry.id !== botId);
-  bots.details.delete(botId);
-  followBotRoutines();
-  selectListedBot();
-}
-
-function putBotLocal(bot) {
-  if (bots.items.some((entry) => entry.id === bot.id)) updateBotLocal(bot);
-  else bots.items = [...bots.items, bot].toSorted(byAge);
-  followBotRoutines();
-  selectListedBot();
-}
-
-function updateBotLocal(bot) {
-  bots.items = bots.items.map((entry) => (entry.id === bot.id ? bot : entry));
-  const detail = bots.details.get(bot.id);
-  if (detail) bots.details.set(bot.id, { ...detail, bot });
-}
-
-let lastBotStyle = "dither";
-const newBotModal = require("./new-bot")({
-  invoke,
-  onCreated(bot) {
-    lastBotStyle = bot.avatar?.face?.style ?? lastBotStyle;
-    bots.error = null;
-    chooseBot(bot.id);
-    putBotLocal(bot);
-  },
-});
-
-const botRoutineModal = require("./bot-routine-modal")({
-  invoke,
-  ctx,
-  onSaved(botId) {
-    if (botId) fetchBotDetail(botId);
-  },
-  onDeleted(botId) {
-    if (botId) fetchBotDetail(botId);
-  },
-  onOpenThread(threadId) {
-    if (threadId) activateThread(threadId);
-  },
-  onConnect: openSettings,
-});
-
-const botMemoryModal = require("./bot-memory-modal")({
-  invoke,
-  onRefreshBot: fetchBotDetail,
-});
-
-const botInspectorView = require("./bot-inspector")({
+const homes = require("./bot-homes")({
   invoke,
   subscribe,
   unsubscribe,
   ctx,
-  onRoutineChanged: (automation) => botRoutineModal.sync(automation),
-  onBotUpdated: updateBotLocal,
-  onIdentitySaved(bot) {
+  enabled,
+  onListed(home, isSnapshot) {
+    if (isSnapshot && !home.link) {
+      bots.loaded = true;
+      bots.error = null;
+    }
+    for (const id of bots.details.keys()) if (!homes.find(id)) bots.details.delete(id);
+    selectListedBot(home, isSnapshot);
+  },
+  onFailed(error) {
+    if (!rpc.interrupted(error)) bots.error = rpc.reason(error, "Unable to load bots.");
+  },
+  onRoutineChanged: (link, automation) => routineModals.get(link)?.sync(automation),
+});
+
+let lastBotStyle = "dither";
+const newBotModal = require("./new-bot")({
+  homes,
+  modelsAt: (home) => modelsAt(home),
+  onCreated(home, bot) {
     lastBotStyle = bot.avatar?.face?.style ?? lastBotStyle;
-    updateBotLocal(bot);
+    bots.error = null;
+    homes.put(home, bot);
+    chooseBot(homes.windowId(home.link, bot.id));
+  },
+});
+
+const createRoutineModal = require("./bot-routine-modal");
+/** What edits the routines of each home, by its link. */
+const routineModals = new Map();
+
+function routineModalOf(bot) {
+  const { link, invoke: call, ctx: context, machine } = homeOf(bot);
+  if (!routineModals.has(link)) {
+    const modal = createRoutineModal({
+      invoke: call,
+      ctx: context,
+      onSaved: fetchBotDetail,
+      onDeleted: fetchBotDetail,
+      onOpenThread: (threadId) => activateThread(threadId, link),
+      onConnect: (page) => openSettings(page, link && { ...machine(), remote: true }),
+    });
+    routineModals.set(link, modal);
+  }
+  return routineModals.get(link);
+}
+
+const reachesSelected = () => {
+  const bot = selectedBot();
+  return bot ? reaches(bot) : ctx.connected;
+};
+
+function renderRoutineModal(chrome) {
+  for (const modal of routineModals.values()) {
+    const drawn = modal.render(reachesSelected(), chrome);
+    if (drawn) return drawn;
+  }
+  return null;
+}
+
+const botMemoryModal = require("./bot-memory-modal")({
+  callBot,
+  onRefreshBot: fetchBotDetail,
+});
+
+const botInspectorView = require("./bot-inspector")({
+  onBotUpdated: homes.put,
+  onIdentitySaved(home, bot) {
+    lastBotStyle = bot.avatar?.face?.style ?? lastBotStyle;
+    homes.put(home, bot);
   },
   onRefreshBot: fetchBotDetail,
   onAddRoutine(bot) {
     bots.menu = false;
     bots.confirmDelete = null;
-    botRoutineModal.showCreate(bot);
+    routineModalOf(bot).showCreate(bot);
   },
   onEditRoutine(bot, automation, initialTab) {
     bots.menu = false;
     bots.confirmDelete = null;
-    botRoutineModal.showEdit(bot, automation, initialTab);
+    routineModalOf(bot).showEdit(bot, automation, initialTab);
   },
   onOpenMemory(bot) {
     bots.menu = false;
@@ -2883,20 +2857,18 @@ function chooseBot(id) {
 function newBot() {
   bots.confirmDelete = null;
   bots.menu = false;
-  newBotModal.show(
-    ctx.preferences["bots.defaultModel"] ?? pickModel(null),
-    providers,
-    lastBotStyle,
-  );
+  newBotModal.show(ctx.preferences["bots.defaultModel"] ?? pickModel(null), lastBotStyle);
 }
 
 function selectedBot() {
-  return currentPage === "bots" ? bots.items.find((b) => b.id === bots.selectedId) : null;
+  return currentPage === "bots" ? homes.find(bots.selectedId) : null;
 }
 
 function botState(bot) {
-  const status = bots.activity[bot.id];
-  const routines = (bot.routines ?? []).map(botInspectorView.findRoutine).filter((r) => r?.enabled);
+  if (bot.isAway) return "idle";
+  const home = homeOf(bot);
+  const status = home.activity[bot.botId];
+  const routines = home.routines.of(bot).filter((routine) => routine.enabled);
   if (status === "needsYou" || routines.some((r) => r.lastRun?.status === "waiting"))
     return "needsYou";
   if (status === "working" || routines.some(isRunning)) return "working";
@@ -2908,25 +2880,29 @@ function botInspector(chrome) {
   const selected = selectedBot();
   return botInspectorView.render({
     bot: selected,
+    at: homeOf(selected),
     detail: bots.details.get(selected.id),
-    machine: ctx.localMachine,
-    machineIcon: ["local", undefined].includes(selected.machine)
-      ? ctx.machineIcons.here()
-      : ctx.machineIcons.of(selected.machine),
     models: {
-      providers,
-      error: providersError,
-      refresh: readProviders,
+      ...modelsAt(homeOf(selected)),
       hiddenModels: ctx.preferences["threads.hiddenModels"],
       modelOrder: ctx.preferences["threads.modelOrder"],
       presets: ctx.preferences["threads.modelPresets"],
     },
     state: botState(selected),
     connected: ctx.connected,
-    automationsEnabled: enabled("automations"),
     chrome,
   });
 }
+
+/** The agents and models of `home`, as its bots can use them. */
+const modelsAt = (home) =>
+  home.link
+    ? {
+        providers: home.models.providers,
+        error: home.models.error,
+        refresh: () => homes.readModels(home),
+      }
+    : { providers, error: providersError, refresh: readProviders };
 
 function formatPairTime(ms) {
   if (!ms) return "";
@@ -2972,16 +2948,10 @@ function formatPairTime(ms) {
 /** What a message to `selected` can name besides threads, as the menu at the caret lists it. */
 function mentionTargets(selected) {
   return {
-    bot: bots.items
-      .filter(({ id }) => id !== selected.id)
+    bot: homeOf(selected)
+      .items.filter(({ id }) => id !== selected.botId)
       .map(({ id, name, avatar }) => ({ kind: "bot", id, name, avatar })),
-    routine: botInspectorView.routinesOf(selected).map((each) => ({
-      kind: "routine",
-      id: each.automationId,
-      name: each.name,
-      detail: each.detail,
-      symbol: each.triggerKind === "events.topic" ? "automations" : "clock",
-    })),
+    routine: homeOf(selected).routines.mentions(selected),
   };
 }
 
@@ -3040,7 +3010,7 @@ function renderPairChat(chrome, pair) {
                           hover: "surface-hover",
                           onPress: () => {
                             closePairChat();
-                            activateThread(m.threadId);
+                            activateThread(m.threadId, pair.link);
                           },
                         },
                         [
@@ -3144,9 +3114,11 @@ function renderBots(chrome) {
         },
         [
           selected
-            ? botPortrait(selected.name, selected.avatar, 20, { state: botState(selected) })
+            ? box({ opacity: selected.isAway ? 0.5 : 1, shrink: false }, [
+                botPortrait(selected.name, selected.avatar, 20, { state: botState(selected) }),
+              ])
             : null,
-          label(selected?.name ?? "Bots", "card", { truncate: true, minW: 0 }),
+          label(selected?.title ?? "Bots", "card", { truncate: true, minW: 0 }),
           current?.working
             ? label("1 thread running", "meta", { color: "text-interactive" })
             : null,
@@ -3183,7 +3155,7 @@ function renderBots(chrome) {
                           symbol: "open-file",
                           onPress: () => {
                             dismissMenu();
-                            activateThread(selected.threadId);
+                            activateThread(selected.threadId, selected.link);
                           },
                         })
                       : null,
@@ -3192,7 +3164,7 @@ function renderBots(chrome) {
                       title: "Delete bot",
                       symbol: "delete",
                       danger: true,
-                      disabled: !ctx.connected || !!bots.deleteKey,
+                      disabled: !reaches(selected) || !!bots.deleteKey,
                       onPress: () => {
                         bots.menu = false;
                         bots.error = null;
@@ -3206,7 +3178,7 @@ function renderBots(chrome) {
           selected && bots.confirmDelete === selected.id
             ? confirmDialog({
                 key: "bot-delete-dialog",
-                title: "Delete “" + selected.name + "”?",
+                title: "Delete “" + selected.title + "”?",
                 message:
                   bots.error ??
                   "This permanently deletes the bot, its chat history, routines, and memory notes.",
@@ -3215,13 +3187,13 @@ function renderBots(chrome) {
                 confirmTitle: "Delete",
                 confirmSymbol: "delete",
                 disabled: !!bots.deleteKey,
-                confirmDisabled: !ctx.connected,
+                confirmDisabled: !reaches(selected),
                 focusReturn: "bot-options",
                 onCancel: dismissMenu,
                 onConfirm: () => {
                   bots.deleteBotId = selected.id;
                   bots.error = null;
-                  bots.deleteKey = invoke("bots.remove", { bot: selected.id });
+                  bots.deleteKey = callBot(selected, "bots.remove");
                 },
               })
             : null,
@@ -3236,7 +3208,7 @@ function renderBots(chrome) {
           },
         })
       : null,
-    selected && !chrome.panelShown ? botInspectorView.hidden(selected) : null,
+    selected && !chrome.panelShown ? botInspectorView.hidden(selected, homeOf(selected)) : null,
     selected
       ? slot({
           name: "thread.content",
@@ -3249,9 +3221,20 @@ function renderBots(chrome) {
               instructions: selected.instructions,
               modelSelection: selected.modelSelection,
               index: bots.details.get(selected.id)?.index,
+              botId: selected.botId,
+              home: homeOf(selected).machine()?.machine,
+              machine: selected.link,
+              machineName: homeOf(selected).machine()?.name,
+              machineIcon: homeOf(selected).icon(),
+              isAway: selected.isAway,
+              isCard: selected.isCard,
             },
             thread: selected.threadId
-              ? { threadId: selected.threadId, modelSelection: selected.modelSelection }
+              ? {
+                  threadId: selected.threadId,
+                  modelSelection: selected.modelSelection,
+                  machine: selected.link,
+                }
               : null,
             room: chrome.room,
             mentionTargets: mentionTargets(selected),
@@ -3566,8 +3549,8 @@ module.exports = {
   render,
   overlay: (chrome) =>
     externalLink() ??
-    botRoutineModal.render(ctx.connected, chrome) ??
-    botMemoryModal.render(ctx.connected, chrome) ??
+    renderRoutineModal(chrome) ??
+    botMemoryModal.render(reachesSelected(), chrome) ??
     newBotModal.render(
       chrome,
       ctx.connected,
@@ -3604,11 +3587,13 @@ module.exports = {
     lastBotStyle,
     page: currentPage,
     bot: currentPage === "bots" ? bots.selectedId : null,
+    linkedBots: homes.session(),
     inbox: { source: inbox.source, views: inbox.views, listWidth: inbox.listWidth },
   }),
   restore(saved) {
     ctx.canStartSpaces = saved?.canStartSpaces === true;
     lastBotStyle = saved?.lastBotStyle === "soft-matte" ? "soft-matte" : "dither";
+    homes.restore(saved?.linkedBots);
     const kept = saved?.inbox;
     if (typeof kept?.source === "string") inbox.source = kept.source;
     if (kept?.views && typeof kept.views === "object") inbox.views = kept.views;
@@ -3638,19 +3623,18 @@ module.exports = {
   localSetting,
   fetchMachine,
   machineIcons: ctx.machineIcons,
-  botRoster: () => bots.items,
+  botRoster: homes.list,
+  /** The link of the machine a bot, or its chat, is on. */
+  botHome: (id) =>
+    id ? homes.list().find((bot) => bot.id === id || bot.threadId === id)?.link : undefined,
+  linksChanged: homes.linksChanged,
   botState,
   selectedBot,
-  botActivity(activity) {
-    bots.activity = activity ?? {};
-  },
-  botThread(id, threadId) {
-    const bot = bots.items.find((entry) => entry.id === id);
-    if (bot) bot.threadId = threadId;
-  },
-  openPairChat(peerBotId) {
+  botActivity: homes.setActivity,
+  botThread: homes.setThread,
+  openPairChat(peerId) {
     const selected = selectedBot();
-    if (selected && peerBotId) openPairChat(selected.id, peerBotId);
+    if (selected) openPairChat(selected, peerId);
   },
   openRoutine: openRoutineById,
   refreshBotActivity: fetchBotActivity,

@@ -385,7 +385,7 @@ function isSent({ messageId, text }, sent) {
 }
 
 /** What the island says about the queue, and `list`, which draws its messages. */
-function render({ threadId, state, sent, running, busy, unavailable, actions }) {
+function render({ threadId, state, sent, kept, running, busy, unavailable, actions }) {
   const { paused, settled, departed } = state;
   const entries = departed ? [] : state.entries;
   const edit = queuedEdit.of(threadId);
@@ -413,6 +413,17 @@ function render({ threadId, state, sent, running, busy, unavailable, actions }) 
         }),
       ]);
     });
+    for (const each of kept?.rows ?? [])
+      drawn.push(
+        waitingRow(
+          {
+            runId: each.messageId,
+            message: { attachments: each.files },
+            title: titleOf(each.text, each.files),
+          },
+          { enabled: true, pictureOf, actions: { cancel: () => kept.remove(each) } },
+        ),
+      );
     if (pending)
       drawn.push(
         waitingRow({ message: sent, title: titleOf(sent.text, sent.attachments) }, { pictureOf }),
@@ -433,7 +444,7 @@ function render({ threadId, state, sent, running, busy, unavailable, actions }) 
     ]);
   };
   const rows = {
-    count: entries.length + (pending ? 1 : 0),
+    count: entries.length + (kept?.rows.length ?? 0) + (pending ? 1 : 0),
     list,
     sendNext: next && enabled && !edit ? () => actions[next.send](next.runId) : null,
     paused: null,
@@ -457,6 +468,22 @@ function render({ threadId, state, sent, running, busy, unavailable, actions }) 
       ],
     };
   }
+  const held = kept?.rows.find((each) => each.held);
+  if (held)
+    rows.errors.push({
+      key: "queue-held",
+      tone: "danger",
+      symbol: "failed",
+      ...dock.sentence(held.held),
+      actions: [
+        dock.action({
+          key: "queue-send-again",
+          title: "Send again",
+          onPress: () => kept.again(held),
+        }),
+        dock.action({ key: "queue-remove", title: "Remove", onPress: () => kept.remove(held) }),
+      ],
+    });
   if (error) {
     const forget = () => errors.delete(threadId);
     rows.errors.push({

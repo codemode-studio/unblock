@@ -180,7 +180,13 @@ const botStep = 22;
 function botAvatar(bot, index, selected, onPress) {
   const stacked = index !== undefined;
   const node = motion(
-    { matched: "bot-avatar-" + bot.id, foldPace: true, pad: 2, m: stacked ? 0 : -2 },
+    {
+      matched: "bot-avatar-" + bot.id,
+      foldPace: true,
+      pad: 2,
+      m: stacked ? 0 : -2,
+      opacity: bot.isAway ? 0.5 : 1,
+    },
     [
       botPortrait(bot.name, bot.avatar, botSize, {
         state: bot.state.kind,
@@ -199,12 +205,13 @@ function botAvatar(bot, index, selected, onPress) {
     ],
   );
   if (!stacked) return node;
-  return tooltip({ text: bot.name }, [
+  const name = bot.title ?? bot.name;
+  return tooltip({ text: name }, [
     row(
       {
         key: bot.id,
         role: "button",
-        label: bot.name,
+        label: name,
         focusable: true,
         selected,
         onPress,
@@ -218,20 +225,23 @@ function botAvatar(bot, index, selected, onPress) {
 }
 
 function botRow(bot, selected, onPress, options) {
+  const title = bot.title ?? bot.name;
   return item(
     bot.id,
-    bot.name,
+    title,
     selected,
     onPress,
     [
       lead(botAvatar(bot)),
-      label(bot.name, "body", {
+      label(title, "body", {
         grow: 1,
         truncate: true,
         color: selected ? "text-strong" : "text-weak",
         hoverGroupColor: "text-strong",
       }),
       botStatus(bot.state),
+      bot.isAway ? label("Away", "meta", { shrink: false }) : null,
+      bot.machineIcon ? icon(bot.machineIcon, "icon-weak", 13, "grid", "text-strong") : null,
     ],
     options,
   );
@@ -1095,7 +1105,14 @@ function heightOf(entry) {
 }
 
 function botVersion(bot) {
-  return JSON.stringify([bot.id, bot.name, bot.avatar, bot.state]);
+  return JSON.stringify([
+    bot.id,
+    bot.title ?? bot.name,
+    bot.avatar,
+    bot.state,
+    bot.isAway,
+    bot.machineIcon,
+  ]);
 }
 
 function versionOf(entry, unsent) {
@@ -1475,6 +1492,7 @@ function render(
     Object.assign({}, bot, {
       avatar: bot.avatar ?? { color: "blue" },
       state: { kind: live.pages.botState(bot) },
+      machineIcon: bot.link && live.pages.machineIcons.linked(bot.link),
     }),
   );
   const liveBotsKey = liveBotsEnabled ? "1:" + botRows.map(botVersion).join(",") : "0";

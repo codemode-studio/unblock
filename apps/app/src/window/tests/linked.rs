@@ -6,6 +6,14 @@ fn linked() -> (Runtime<Window>, Receiver<Value>, String) {
 }
 
 fn linked_beside(project: Value) -> (Runtime<Window>, Receiver<Value>, String) {
+    let (rt, rx, sidebar, _) = linked_with_bots(project);
+    (rt, rx, sidebar)
+}
+
+/// The same, with the stream of the bots on `studio` and the read of the links beside its sidebar's.
+pub(super) fn linked_with_bots(
+    project: Value,
+) -> (Runtime<Window>, Receiver<Value>, String, [Value; 2]) {
     let (mut rt, rx) = live_runtime();
     let stream = connect_thread(&mut rt, &rx);
     deliver(
@@ -53,13 +61,16 @@ fn linked_beside(project: Value) -> (Runtime<Window>, Receiver<Value>, String) {
             );
         }
     }
-    let follow = rx
-        .try_iter()
-        .find(|f| f["params"]["id"] == "machines.watch")
-        .expect("follow the linked machine's threads");
+    let watch = |id: &str| {
+        rx.try_iter()
+            .find(|f| f["params"]["input"]["stream"] == id || f["params"]["id"] == id)
+            .unwrap_or_else(|| panic!("no {id} once studio is linked"))
+    };
+    let bots = ["bots.all", "machines.links"].map(watch);
+    let follow = watch("threads.sidebar");
     assert_eq!(
         follow["params"]["input"],
-        json!({"machine":"studio","stream":"threads.sidebar","input":{}})
+        json!({"machine":"studio","stream":"threads.sidebar","input":{"activityFor":"bots"}})
     );
     let id = follow["id"].as_str().unwrap().to_owned();
     deliver(
@@ -74,10 +85,10 @@ fn linked_beside(project: Value) -> (Runtime<Window>, Receiver<Value>, String) {
         ],"olderSettled":[]}}),
     );
     rt.frame(0.5);
-    (rt, rx, id)
+    (rt, rx, id, bots)
 }
 
-fn there(rx: &Receiver<Value>, command: &str) -> Value {
+pub(super) fn there(rx: &Receiver<Value>, command: &str) -> Value {
     let calls: Vec<Value> = rx.try_iter().collect();
     calls
         .iter()
@@ -796,7 +807,10 @@ fn files_attached_to_a_draft_go_along_to_the_machine_it_starts_on() {
     let place = rx.try_recv().expect("place the thread");
     assert_eq!(place["params"]["id"], "threads.place");
     assert_eq!(place["params"]["input"]["machine"], "auto");
-    assert_eq!(place["params"]["input"]["attachments"], json!(["kept-here"]));
+    assert_eq!(
+        place["params"]["input"]["attachments"],
+        json!(["kept-here"])
+    );
     reply(
         &mut rt,
         &place,
