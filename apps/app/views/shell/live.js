@@ -145,6 +145,7 @@ const ALERTS = {
   completed: "threads.notifyCompleted",
   failed: "threads.notifyFailed",
 };
+pages.setSoundPlayer((sound) => notificationQueue.push({ kind: "sound", sound }));
 let addingFrom = null;
 const projectEdits = new Map();
 /** What the kernel is asked before a terminal's tab closes, by request. */
@@ -367,10 +368,12 @@ const wants = (id) => preferences[id] !== false;
 function alertFrom(name, item) {
   if (!wants("threads.notifyEnabled") || !wants(ALERTS[item.category])) return null;
   if (!snapshot.threads.has(item.threadId)) placed.set(item.threadId, name);
+  const tone = preferences[ALERTS[item.category] + "Sound"];
   return {
     ...item,
+    tone,
     body: item.body + " · " + machines.get(name).label,
-    sound: wants("threads.notifySound"),
+    sound: wants("threads.notifySound") && tone !== "none",
     onlyWhenUnfocused: wants("threads.notifyOnlyWhenUnfocused"),
   };
 }
@@ -380,7 +383,8 @@ function notified(frame, name) {
     if (item.kind === "dismiss") notificationQueue.push({ kind: "dismiss", id: item.id });
     const alert = item.kind === "notify" && (name ? alertFrom(name, item) : item);
     if (!alert) continue;
-    const { id, threadId, title, body, urgency, sound, onlyWhenUnfocused } = alert;
+    const { id, threadId, title, body, urgency, onlyWhenUnfocused } = alert;
+    const sound = alert.sound ? (alert.tone ?? "felt") : null;
     if (windowFocused && (onlyWhenUnfocused || selection === threadId)) continue;
     notificationQueue.push({ kind: "post", id, threadId, title, body, urgency, sound });
   }

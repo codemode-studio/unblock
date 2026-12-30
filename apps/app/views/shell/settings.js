@@ -76,6 +76,7 @@ function settingMeta(setting) {
     countOne: declared.countOne,
     countOther: declared.countOther,
     control: declared.control ?? "auto",
+    beside: declared.beside,
     mono: !!declared.mono,
     options: declared.options,
     allowCustom: declared.allowCustom,
@@ -463,6 +464,12 @@ function buildPages(items, uiSnapshot, registeredViews, remote = false) {
 
   const pages = [];
   for (const page of declaredPages.values()) {
+    for (const entry of page.entries.filter(({ meta }) => meta.beside)) {
+      const host = page.entries.find(({ setting }) => setting.id === entry.meta.beside);
+      if (!host) continue;
+      host.beside = entry;
+      page.entries.splice(page.entries.indexOf(entry), 1);
+    }
     if (
       page.id !== "general" &&
       !page.view &&
@@ -746,6 +753,7 @@ module.exports = function createView({
     hint,
     issue,
     disabled,
+    leadingControls = [],
     rightControl,
     extra = [],
   }) {
@@ -782,7 +790,7 @@ module.exports = function createView({
             gap: settingsControlGap,
             shrink: false,
           },
-          [diff.button, renderResetControl(setting, disabled), rightControl],
+          [...leadingControls, diff.button, renderResetControl(setting, disabled), rightControl],
         ),
         ...(diff.popover ? [diff.popover] : []),
         ...extra,
@@ -1074,7 +1082,100 @@ module.exports = function createView({
     ]);
   }
 
-  function renderSettingRow({ setting, meta }) {
+  /** Picks one of `selectOpts`: the button in the row, and its menu while that is open. */
+  function renderSelect({ setting, meta }, selectOpts, disabled) {
+    const triggerKey = "setting-select-" + setting.id;
+    const isOpen = openSelect === setting.id;
+    const matched = setting.mixed ? null : selectOpts.find((opt) => opt.value === setting.value);
+    const isAccessSelect = selectOpts.every(
+      (opt) => typeof opt.value === "string" && Object.hasOwn(accessLevels, opt.value),
+    );
+    const optionMeta = (opt) => {
+      const known = isAccessSelect && opt ? accessLevels[opt.value] : null;
+      return {
+        symbol: opt?.icon ?? known?.symbol,
+        warning: opt?.warning ?? known?.warning,
+      };
+    };
+    const matchedMeta = optionMeta(matched);
+    const valueText = setting.mixed
+      ? "Mixed"
+      : matched
+        ? matched.label
+        : summarizeValue(setting, meta) || String(setting.value ?? "");
+    const trigger = settingsSelectTrigger({
+      key: triggerKey,
+      symbol: matchedMeta.symbol,
+      symbolColor: matchedMeta.warning ? "status-warning" : "icon-base",
+      valueColor: matchedMeta.warning ? "status-warning" : undefined,
+      title: meta.title,
+      valueText,
+      open: isOpen,
+      disabled,
+      onPress: () => {
+        openSelect = isOpen ? null : setting.id;
+      },
+    });
+    if (!isOpen) return [trigger, null];
+    const isSound = meta.control === "sound";
+    const items = selectOpts.map((opt) => {
+      const optMeta = optionMeta(opt);
+      return menuItem({
+        key: triggerKey + "-option-" + String(opt.value),
+        symbol: optMeta.symbol,
+        title: opt.label,
+        warning: optMeta.warning,
+        marked: !setting.mixed && opt.value === setting.value,
+        onPress: () => {
+          if (!isSound) return writeSetting(setting, opt.value);
+          if (settings.writeKey) return;
+          if (setting.mixed || opt.value !== setting.value) writeSetting(setting, opt.value, true);
+          if (opt.value !== "none") ctx.playSound(opt.value);
+        },
+      });
+    });
+    if (isSound && selectOpts[0].value === "none") items.splice(1, 0, menuDivider());
+    if (meta.allowCustom) {
+      items.push(menuDivider());
+      items.push(
+        menuItem({
+          key: triggerKey + "-option-custom",
+          title: "Custom",
+          onPress: () => beginEdit(setting, meta),
+        }),
+      );
+    }
+    const dropdown = anchored(
+      {
+        anchor: triggerKey,
+        side: "bottom",
+        align: "end",
+        gap: 4,
+        onDismiss: () => {
+          openSelect = null;
+        },
+        focusReturn: triggerKey,
+      },
+      [menu({ key: triggerKey + "-menu", width: 220, label: meta.title }, items)],
+    );
+    return [trigger, dropdown];
+  }
+
+  /** A setting that sits in another's row: its controls, and what they have open. */
+  function renderBeside({ setting, meta }, disabled) {
+    const diff = renderMachineDiffControl(setting, meta, disabled);
+    const [trigger, dropdown] = renderSelect(
+      { setting, meta },
+      meta.options ?? schemaEnumOptions(setting) ?? [],
+      disabled,
+    );
+    return {
+      controls: [diff.button, renderResetControl(setting, disabled), trigger],
+      open: [diff.popover, dropdown].filter(Boolean),
+    };
+  }
+
+  function renderSettingRow({ setting, meta, beside }) {
     const switchingRemote = scopeUnavailable();
     const disabled = !ctx.connected || switchingRemote;
     const editing = settings.editingId === setting.id;
@@ -1173,74 +1274,7 @@ module.exports = function createView({
           ])
         : tabsControl;
     } else if (selectOpts) {
-      const triggerKey = "setting-select-" + setting.id;
-      const isOpen = openSelect === setting.id;
-      const matched = setting.mixed ? null : selectOpts.find((opt) => opt.value === setting.value);
-      const isAccessSelect = selectOpts.every(
-        (opt) => typeof opt.value === "string" && Object.hasOwn(accessLevels, opt.value),
-      );
-      const optionMeta = (opt) => {
-        const known = isAccessSelect && opt ? accessLevels[opt.value] : null;
-        return {
-          symbol: opt?.icon ?? known?.symbol,
-          warning: opt?.warning ?? known?.warning,
-        };
-      };
-      const matchedMeta = optionMeta(matched);
-      const valueText = setting.mixed
-        ? "Mixed"
-        : matched
-          ? matched.label
-          : summarizeValue(setting, meta) || String(setting.value ?? "");
-      rightControl = settingsSelectTrigger({
-        key: triggerKey,
-        symbol: matchedMeta.symbol,
-        symbolColor: matchedMeta.warning ? "status-warning" : "icon-base",
-        valueColor: matchedMeta.warning ? "status-warning" : undefined,
-        title: meta.title,
-        valueText,
-        open: isOpen,
-        disabled,
-        onPress: () => {
-          openSelect = isOpen ? null : setting.id;
-        },
-      });
-      if (isOpen) {
-        const items = selectOpts.map((opt) => {
-          const optMeta = optionMeta(opt);
-          return menuItem({
-            key: triggerKey + "-option-" + String(opt.value),
-            symbol: optMeta.symbol,
-            title: opt.label,
-            warning: optMeta.warning,
-            marked: !setting.mixed && opt.value === setting.value,
-            onPress: () => writeSetting(setting, opt.value),
-          });
-        });
-        if (meta.allowCustom) {
-          items.push(menuDivider());
-          items.push(
-            menuItem({
-              key: triggerKey + "-option-custom",
-              title: "Custom",
-              onPress: () => beginEdit(setting, meta),
-            }),
-          );
-        }
-        dropdown = anchored(
-          {
-            anchor: triggerKey,
-            side: "bottom",
-            align: "end",
-            gap: 4,
-            onDismiss: () => {
-              openSelect = null;
-            },
-            focusReturn: triggerKey,
-          },
-          [menu({ key: triggerKey + "-menu", width: 220, label: meta.title }, items)],
-        );
-      }
+      [rightControl, dropdown] = renderSelect({ setting, meta }, selectOpts, disabled);
     } else {
       const input = inputs.get(setting.id);
       if (sensitive && (!input || input.text === input.saved)) {
@@ -1265,6 +1299,9 @@ module.exports = function createView({
       }
     }
 
+    const besideParts =
+      beside && (setting.mixed || setting.value) ? renderBeside(beside, disabled) : null;
+
     const displayIssue =
       setting.issue && sensitive && !revealed ? "Saved value was ignored." : setting.issue;
 
@@ -1275,8 +1312,9 @@ module.exports = function createView({
       hint: meta.hint,
       issue: displayIssue,
       disabled,
+      leadingControls: besideParts?.controls,
       rightControl,
-      extra: dropdown ? [dropdown] : [],
+      extra: [...(dropdown ? [dropdown] : []), ...(besideParts?.open ?? [])],
     });
 
     if (!isStructuredEdit) return mainRow;
@@ -1399,7 +1437,9 @@ module.exports = function createView({
       ) {
         matches.push({ key: "page-" + page.id, title: page.title, page });
       }
-      for (const item of page.entries) {
+      for (const item of page.entries.flatMap((entry) =>
+        entry.beside ? [entry, entry.beside] : [entry],
+      )) {
         const hay = [
           item.meta.searchTitle ?? "",
           item.meta.title,

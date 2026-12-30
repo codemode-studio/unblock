@@ -1759,7 +1759,7 @@ fn native_notifications_gate_on_focus_post_dismiss_and_select_thread_on_click() 
         json!({
             "kind":"notify","id":"approval:t2","category":"approval","threadId":"t2",
             "title":"Second thread","body":"Waiting for your approval",
-            "urgency":"time-sensitive","sound":true,"onlyWhenUnfocused":true
+            "urgency":"time-sensitive","sound":true,"tone":"rise","onlyWhenUnfocused":true
         }),
     );
     rt.frame(0.1);
@@ -1767,6 +1767,7 @@ fn native_notifications_gate_on_focus_post_dismiss_and_select_thread_on_click() 
     assert_eq!(sink.posted.borrow()[0].id, "approval:t2");
     assert_eq!(sink.posted.borrow()[0].thread_id, "t2");
     assert!(sink.posted.borrow()[0].time_sensitive);
+    assert_eq!(sink.posted.borrow()[0].sound.as_deref(), Some("rise"));
 
     // Dismiss removes the notification from the OS sink.
     deliver(

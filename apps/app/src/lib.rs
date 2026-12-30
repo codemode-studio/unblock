@@ -1,5 +1,6 @@
 mod browser_surface;
 mod canvas;
+mod chime;
 mod citation;
 mod reference;
 mod extension_views;

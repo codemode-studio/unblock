@@ -21,6 +21,7 @@ export const SettingControl = Schema.Literals([
   "switch",
   "segmented",
   "select",
+  "sound",
   "text",
   "integer",
   "number",
@@ -86,6 +87,8 @@ export const SettingUi = Schema.Struct({
   countOne: Schema.optional(Schema.String),
   countOther: Schema.optional(Schema.String),
   control: Schema.optional(SettingControl),
+  /** The switch whose row holds this control, shown while that switch is on. */
+  beside: Schema.optional(SettingId),
   mono: Schema.optional(Schema.Boolean),
   options: Schema.optional(Schema.Array(SettingOption)),
   allowCustom: Schema.optional(Schema.Literals(["integer", "number", "string"])),

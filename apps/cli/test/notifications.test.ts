@@ -24,6 +24,7 @@ const NotificationItem = Schema.Union([
     body: Schema.String,
     urgency: Schema.Literals(["normal", "time-sensitive"]),
     sound: Schema.Boolean,
+    tone: Schema.optional(Schema.String),
     onlyWhenUnfocused: Schema.Boolean,
   }),
   Schema.Struct({
@@ -154,6 +155,7 @@ describe("threads.notifications", () => {
           yield* invoke("scripted.complete", { turn: turn2.turn });
           yield* invoke("threads.wait", { threadId, runId: second.runId, timeoutSeconds: 30 });
 
+          yield* invoke("settings.set", { id: "threads.notifyApprovalsSound", value: "none" });
           // Trigger a subsequent approval to act as a barrier proving the quiet completion emitted nothing.
           const third = yield* invoke<{ runId: string }>("threads.send", {
             threadId,
@@ -197,6 +199,7 @@ describe("threads.notifications", () => {
         body: "Waiting for your approval",
         urgency: "time-sensitive",
         sound: true,
+        tone: "rise",
         onlyWhenUnfocused: true,
       });
       expect(events.dismissed).toEqual({
@@ -212,6 +215,7 @@ describe("threads.notifications", () => {
         body: "Finished working",
         urgency: "normal",
         sound: true,
+        tone: "felt",
         onlyWhenUnfocused: true,
       });
       expect(events.afterWaiting).toMatchObject({
@@ -222,6 +226,7 @@ describe("threads.notifications", () => {
         kind: "notify",
         category: "approval",
         threadId: events.threadId,
+        sound: false,
       });
     },
   );

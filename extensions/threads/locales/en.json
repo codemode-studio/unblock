@@ -87,6 +87,18 @@
   "setting.notifyCompleted.label": "Completed runs",
   "setting.notifyFailed.label": "Failed runs",
   "setting.notifySound.label": "Play notification sound",
+  "setting.notifyApprovalsSound.label": "Sound for approvals and questions",
+  "setting.notifyCompletedSound.label": "Sound for completed runs",
+  "setting.notifyFailedSound.label": "Sound for failed runs",
+  "setting.notificationSound.option.none": "None",
+  "setting.notificationSound.option.felt": "Felt",
+  "setting.notificationSound.option.rise": "Rise",
+  "setting.notificationSound.option.climb": "Climb",
+  "setting.notificationSound.option.repeat": "Repeat",
+  "setting.notificationSound.option.denied": "Denied",
+  "setting.notificationSound.option.uh-oh": "Uh-oh",
+  "setting.notificationSound.option.wilt": "Wilt",
+  "setting.notificationSound.option.sour": "Sour",
   "setting.notifyOnlyWhenUnfocused.label": "Only when window is unfocused",
   "setting.notifyOnlyWhenUnfocused.hint": "Skip desktop alerts while you are actively viewing Unblock."
 }

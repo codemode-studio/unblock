@@ -881,7 +881,7 @@ fn a_thread_elsewhere_alerts_here_and_opens_from_its_alert() {
     let alerts = alerts["id"].as_str().unwrap();
     let approval = json!({"item":{"kind":"notify","id":"approval:far","category":"approval",
         "threadId":"far","title":"Far away","body":"Waiting for your approval",
-        "urgency":"time-sensitive","sound":true,"onlyWhenUnfocused":false}});
+        "urgency":"time-sensitive","sound":true,"tone":"wilt","onlyWhenUnfocused":false}});
 
     rt.window_focus(true);
     rt.frame(0.1);
@@ -898,6 +898,11 @@ fn a_thread_elsewhere_alerts_here_and_opens_from_its_alert() {
     rt.frame(0.1);
     let posted = sink.posted.borrow()[0].clone();
     assert_eq!(posted.body, "Waiting for your approval · Studio");
+    assert_eq!(
+        posted.sound.as_deref(),
+        Some("felt"),
+        "that machine's settings chose the sound here"
+    );
 
     sink.push_click(posted.thread_id);
     rt.frame(0.1);

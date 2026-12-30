@@ -20,6 +20,20 @@ export type Category = typeof Category.Type;
 export const Urgency = Schema.Literals(["normal", "time-sensitive"]);
 export type Urgency = typeof Urgency.Type;
 
+/** The desktop app plays these by name, from `apps/app/sounds/`. */
+export const Sound = Schema.Literals([
+  "none",
+  "felt",
+  "rise",
+  "climb",
+  "repeat",
+  "denied",
+  "uh-oh",
+  "wilt",
+  "sour",
+]);
+export type Sound = typeof Sound.Type;
+
 export const Item = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("ready") }),
   Schema.Struct({
@@ -31,6 +45,7 @@ export const Item = Schema.Union([
     body: Schema.String,
     urgency: Urgency,
     sound: Schema.Boolean,
+    tone: Schema.optional(Sound),
     onlyWhenUnfocused: Schema.Boolean,
   }),
   Schema.Struct({
@@ -120,9 +135,66 @@ export const NotifyFailed = Setting.make("threads.notifyFailed", {
   },
 });
 
+const soundSetting = (options: {
+  readonly id: string;
+  readonly title: string;
+  readonly labelKey: string;
+  readonly beside: Setting.Setting<boolean>;
+  readonly order: number;
+  readonly sound: Sound;
+}) =>
+  Setting.make(options.id, {
+    title: options.title,
+    description: "The sound that plays with this notification.",
+    sync: true,
+    schema: Sound,
+    default: options.sound,
+    ui: {
+      page: "notifications",
+      sectionKey: "section.notifications",
+      sectionOrder: 10,
+      order: options.order,
+      scopes: ["user"],
+      labelKey: options.labelKey,
+      control: "sound",
+      beside: options.beside.id,
+      options: Sound.literals.map((value) => ({
+        value,
+        labelKey: `setting.notificationSound.option.${value}`,
+      })),
+    },
+  });
+
+export const ApprovalsSound = soundSetting({
+  id: "threads.notifyApprovalsSound",
+  title: "Sound for approvals and questions",
+  labelKey: "setting.notifyApprovalsSound.label",
+  beside: NotifyApprovals,
+  order: 21,
+  sound: "rise",
+});
+
+export const CompletedSound = soundSetting({
+  id: "threads.notifyCompletedSound",
+  title: "Sound for completed runs",
+  labelKey: "setting.notifyCompletedSound.label",
+  beside: NotifyCompleted,
+  order: 31,
+  sound: "felt",
+});
+
+export const FailedSound = soundSetting({
+  id: "threads.notifyFailedSound",
+  title: "Sound for failed runs",
+  labelKey: "setting.notifyFailedSound.label",
+  beside: NotifyFailed,
+  order: 41,
+  sound: "denied",
+});
+
 export const NotifySound = Setting.make("threads.notifySound", {
   title: "Play notification sound",
-  description: "Play the system notification sound for alerts.",
+  description: "Play a sound with notifications.",
   sync: true,
   schema: Schema.Boolean,
   default: true,
@@ -168,6 +240,9 @@ export const declareSettings = Effect.gen(function* () {
   yield* Setting.declare(NotifyApprovals);
   yield* Setting.declare(NotifyCompleted);
   yield* Setting.declare(NotifyFailed);
+  yield* Setting.declare(ApprovalsSound);
+  yield* Setting.declare(CompletedSound);
+  yield* Setting.declare(FailedSound);
   yield* Setting.declare(NotifySound);
   yield* Setting.declare(NotifyOnlyWhenUnfocused);
 });
@@ -204,6 +279,9 @@ export const subscribe = (environmentId: EnvironmentId, settings: Setting.Settin
     completed: Setting.get(NotifyCompleted),
     failed: Setting.get(NotifyFailed),
     sound: Setting.get(NotifySound),
+    approvalsSound: Setting.get(ApprovalsSound),
+    completedSound: Setting.get(CompletedSound),
+    failedSound: Setting.get(FailedSound),
     onlyWhenUnfocused: Setting.get(NotifyOnlyWhenUnfocused),
   }).pipe(
     Effect.provideService(Setting.Settings, settings),
@@ -213,6 +291,9 @@ export const subscribe = (environmentId: EnvironmentId, settings: Setting.Settin
       completed: true,
       failed: true,
       sound: true,
+      approvalsSound: ApprovalsSound.default,
+      completedSound: CompletedSound.default,
+      failedSound: FailedSound.default,
       onlyWhenUnfocused: true,
     })),
   );
@@ -257,7 +338,8 @@ export const subscribe = (environmentId: EnvironmentId, settings: Setting.Settin
                 title,
                 body: next.approval ? "Waiting for your approval" : "Waiting for your input",
                 urgency: "time-sensitive",
-                sound: prefs.sound,
+                sound: prefs.sound && prefs.approvalsSound !== "none",
+                tone: prefs.approvalsSound,
                 onlyWhenUnfocused: prefs.onlyWhenUnfocused,
               }),
             );
@@ -281,7 +363,8 @@ export const subscribe = (environmentId: EnvironmentId, settings: Setting.Settin
                   title,
                   body: "Run failed",
                   urgency: "time-sensitive",
-                  sound: prefs.sound,
+                  sound: prefs.sound && prefs.failedSound !== "none",
+                  tone: prefs.failedSound,
                   onlyWhenUnfocused: prefs.onlyWhenUnfocused,
                 }),
               );
@@ -300,7 +383,8 @@ export const subscribe = (environmentId: EnvironmentId, settings: Setting.Settin
                   title,
                   body: "Finished working",
                   urgency: "normal",
-                  sound: prefs.sound,
+                  sound: prefs.sound && prefs.completedSound !== "none",
+                  tone: prefs.completedSound,
                   onlyWhenUnfocused: prefs.onlyWhenUnfocused,
                 }),
               );

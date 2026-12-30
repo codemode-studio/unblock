@@ -80,6 +80,8 @@ export interface SettingUiInput {
   readonly countOne?: string | undefined;
   readonly countOther?: string | undefined;
   readonly control?: SettingControl | undefined;
+  /** The switch whose row holds this control, shown while that switch is on. */
+  readonly beside?: string | undefined;
   readonly mono?: boolean | undefined;
   readonly options?: ReadonlyArray<SettingOptionInput> | undefined;
   readonly allowCustom?: "integer" | "number" | "string" | undefined;
@@ -402,6 +404,7 @@ const resolveUi = (
     ...(countOne === undefined ? {} : { countOne }),
     ...(countOther === undefined ? {} : { countOther }),
     ...(input.control === undefined ? {} : { control: input.control }),
+    ...(input.beside === undefined ? {} : { beside: SettingId.make(input.beside) }),
     ...(input.mono === undefined ? {} : { mono: input.mono }),
     ...(options === undefined ? {} : { options }),
     ...(input.allowCustom === undefined ? {} : { allowCustom: input.allowCustom }),

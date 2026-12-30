@@ -10,13 +10,15 @@ pub struct PostedNotification {
     pub title: String,
     pub body: String,
     pub time_sensitive: bool,
-    pub sound: bool,
+    /// The name of the sound that plays with it.
+    pub sound: Option<String>,
 }
 
 pub trait NotificationSink {
     fn post(&self, notification: &PostedNotification);
     fn dismiss(&self, id: &str);
     fn dismiss_group(&self, thread_id: &str);
+    fn preview(&self, sound: &str);
     fn poll_clicks(&self) -> Vec<String>;
 }
 
@@ -71,12 +73,15 @@ fn build_notification(item: &PostedNotification) -> Notification {
         .body(&item.body)
         .info("threadId", &item.thread_id)
         .group(&item.thread_id)
-        .sound(item.sound)
         .urgency(urgency)
 }
 
 fn post_now(item: &PostedNotification) -> bool {
-    rune_notify::post(&build_notification(item))
+    let posted = rune_notify::post(&build_notification(item));
+    if posted && let Some(sound) = &item.sound {
+        crate::chime::alert(sound);
+    }
+    posted
 }
 
 fn upsert_pending(queue: &mut Vec<PostedNotification>, item: PostedNotification) {
@@ -162,6 +167,10 @@ impl NotificationSink for OsNotificationSink {
         rune_notify::remove_group(thread_id);
     }
 
+    fn preview(&self, sound: &str) {
+        crate::chime::preview(sound);
+    }
+
     fn poll_clicks(&self) -> Vec<String> {
         clicks()
             .lock()
@@ -192,7 +201,7 @@ pub fn apply(sink: &dyn NotificationSink, actions: Data) {
                     .get("urgency")
                     .as_str()
                     .is_some_and(|u| u == "time-sensitive");
-                let sound = entry.get("sound").as_bool().unwrap_or(true);
+                let sound = entry.get("sound").as_str().map(str::to_owned);
                 sink.post(&PostedNotification {
                     id: id.to_owned(),
                     thread_id: thread_id.to_owned(),
@@ -201,6 +210,11 @@ pub fn apply(sink: &dyn NotificationSink, actions: Data) {
                     time_sensitive,
                     sound,
                 });
+            }
+            "sound" => {
+                if let Some(sound) = entry.get("sound").as_str() {
+                    sink.preview(sound);
+                }
             }
             "dismiss" => {
                 if let Some(id) = entry.get("id").as_str() {
@@ -221,6 +235,7 @@ pub fn apply(sink: &dyn NotificationSink, actions: Data) {
 #[derive(Default)]
 pub struct RecordingSink {
     pub posted: std::cell::RefCell<Vec<PostedNotification>>,
+    pub previewed: std::cell::RefCell<Vec<String>>,
     pub dismissed: std::cell::RefCell<Vec<String>>,
     pub dismissed_groups: std::cell::RefCell<Vec<String>>,
     clicks: std::cell::RefCell<Vec<String>>,
@@ -247,6 +262,10 @@ impl NotificationSink for RecordingSink {
         self.dismissed_groups
             .borrow_mut()
             .push(thread_id.to_owned());
+    }
+
+    fn preview(&self, sound: &str) {
+        self.previewed.borrow_mut().push(sound.to_owned());
     }
 
     fn poll_clicks(&self) -> Vec<String> {
@@ -285,7 +304,7 @@ mod tests {
             title: "T".to_owned(),
             body: body.to_owned(),
             time_sensitive: false,
-            sound: true,
+            sound: Some("felt".to_owned()),
         };
         upsert_pending(&mut queue, sample("a", "one"));
         upsert_pending(&mut queue, sample("b", "two"));

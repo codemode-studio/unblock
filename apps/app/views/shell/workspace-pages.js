@@ -91,6 +91,7 @@ const ctx = {
   spaceKey: null,
   localSetting,
   describeSetting,
+  playSound: null,
   machineIcons: require("./machine-icons")({
     invoke,
     chosen: () => localSetting("machines.icons")?.value,
@@ -3544,6 +3545,9 @@ module.exports = {
   enabled,
   running,
   openExternal,
+  setSoundPlayer(play) {
+    ctx.playSound = play;
+  },
   initialWorkspace,
   spaceManager,
   setupNotice: () => setupNotice?.(),

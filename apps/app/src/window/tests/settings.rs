@@ -2906,6 +2906,77 @@ fn notifications_page_sits_below_shortcuts_and_terminal_shell_uses_select() {
 }
 
 #[test]
+fn picking_a_sound_beside_its_switch_plays_it_and_keeps_the_menu_open() {
+    let sink = Rc::new(crate::notifications::RecordingSink::default());
+    let (mut rt, rx) = live_header();
+    rt.state.notifications = sink.clone();
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "settings.list");
+    let ui = next_page_rpc(&rx, "settings.ui");
+    reply(&mut rt, &next_page_rpc(&rx, "machines.status"), json!({"machine":"local","name":"Studio"}));
+    reply(&mut rt, &next_page_rpc(&rx, "spaces.current"), json!({"space":{"id":"personal","name":"Personal"}}));
+    reply(&mut rt, &next_page_rpc(&rx, "machines.links"), json!({"links":[]}));
+    reply(
+        &mut rt,
+        &ui,
+        json!({"pages":[{"id":"notifications","extensionId":"threads","title":"Notifications","icon":"bell","order":40}],"sections":[]}),
+    );
+    let failed = json!({
+        "id":"threads.notifyFailed","extensionId":"threads","title":"Notify when runs fail",
+        "schema":{"type":"boolean"},"default":true,"value":true,"layer":"default",
+        "ui":{"page":"notifications","section":"Notifications","label":"Failed runs","control":"switch"}
+    });
+    let sound = json!({
+        "id":"threads.notifyFailedSound","extensionId":"threads","title":"Sound for failed runs",
+        "schema":{"type":"string"},"default":"denied","value":"denied","layer":"default",
+        "ui":{"page":"notifications","section":"Notifications","label":"Sound for failed runs",
+            "control":"sound","beside":"threads.notifyFailed","options":[
+                {"value":"none","label":"None"},{"value":"denied","label":"Denied"},{"value":"wilt","label":"Wilt"}
+            ]}
+    });
+    reply(&mut rt, &list, json!([failed.clone(), sound.clone()]));
+    setup_click(&mut rt, "settings-nav-notifications");
+
+    let select = "setting-select-threads.notifyFailedSound";
+    assert!(rt.find("setting-row-threads.notifyFailedSound").is_none());
+    let (picker, switch) = (rect(&rt, select), rect(&rt, "setting-toggle-threads.notifyFailed"));
+    assert!(picker[0] + picker[2] < switch[0], "the sound sits before its switch");
+    assert_eq!(picker[1] + picker[3] / 2., switch[1] + switch[3] / 2.);
+
+    setup_click(&mut rt, select);
+    setup_click(&mut rt, &format!("{select}-option-denied"));
+    assert!(rx.try_recv().is_err(), "hearing the current sound again wrote it");
+    setup_click(&mut rt, &format!("{select}-option-wilt"));
+    let save = next_page_rpc(&rx, "settings.set");
+    assert_eq!(
+        save["params"]["input"],
+        json!({"id":"threads.notifyFailedSound","value":"wilt","layer":"user"})
+    );
+    let mut wilt = sound.clone();
+    wilt["value"] = json!("wilt");
+    wilt["layer"] = json!("user");
+    reply(&mut rt, &save, wilt);
+    assert!(rt.find(&format!("{select}-menu")).is_some(), "the menu closed on a pick");
+    setup_click(&mut rt, &format!("{select}-option-none"));
+    assert_eq!(sink.previewed.borrow().as_slice(), &["denied", "wilt"]);
+    let mut none = sound;
+    none["value"] = json!("none");
+    none["layer"] = json!("user");
+    reply(&mut rt, &next_page_rpc(&rx, "settings.set"), none);
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.2);
+
+    setup_click(&mut rt, "setting-toggle-threads.notifyFailed");
+    let mut off = failed;
+    off["value"] = json!(false);
+    off["layer"] = json!("user");
+    reply(&mut rt, &next_page_rpc(&rx, "settings.set"), off);
+    rt.frame(0.2);
+    assert!(rt.find(select).is_none(), "a switch that is off still offered its sound");
+}
+
+#[test]
 fn settings_space_scope_all_machines_isolation_remote_error_and_failed_other_space() {
     let (mut rt, rx) = live_header();
     let personal = json!({"current":true,"id":"personal","name":"Personal","running":true});
