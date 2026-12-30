@@ -1846,6 +1846,52 @@ function refreshDetails() {
   });
 }
 
+function askBranches(query) {
+  details.branches = {
+    query,
+    refs: details.branches?.refs ?? [],
+    key: callFor(details.threadId)("command.invoke", "git.refs", {
+      folder: details.folder,
+      limit: 50,
+      ...(query.trim() && { query: query.trim() }),
+    }),
+  };
+}
+
+/** The branches of the open thread's checkout, for its details menu to switch between. */
+function branchesOf(threadId) {
+  const change = (id, input) => {
+    if (!details || edits.get(threadId)?.key) return;
+    const { folder } = details;
+    edits.set(threadId, {
+      key: callFor(threadId)("command.invoke", id, { folder, ...input }),
+      done: () => {
+        if (details?.threadId !== threadId) return;
+        details.repo = details.gitKey = null;
+        refreshDetails();
+      },
+    });
+  };
+  return {
+    look() {
+      if (!details.branches) askBranches("");
+      const { refs, query, key, error } = details.branches;
+      return {
+        refs,
+        query,
+        error,
+        loading: !!key,
+        search: (text) => details && askBranches(text),
+        choose: ({ name, current }) => current || change("git.switch", { name }),
+        create: (name) => change("git.createBranch", { name, switch: true }),
+      };
+    },
+    forget() {
+      if (details) details.branches = null;
+    },
+  };
+}
+
 function finishEdit(threadId, edit, error, interrupted = false) {
   edits.delete(threadId);
   if (edit.deletion) {
@@ -1874,7 +1920,9 @@ function finishEdit(threadId, edit, error, interrupted = false) {
       });
     }
   }
-  if (error && (!edit.deletion || interrupted)) edits.set(threadId, { error });
+  if (!error || (edit.deletion && !interrupted)) return;
+  if (edit.elsewhere) timeline.patch(threadId, { editError: error });
+  else edits.set(threadId, { error });
 }
 
 function nonblank(value) {
@@ -2086,6 +2134,13 @@ function receive(answer) {
     }
     return;
   }
+  if (details?.branches?.key && frame.id === details.branches.key) {
+    details.branches.key = null;
+    if (frame.error)
+      details.branches.error = rpc.reason(frame.error, "Could not read the branches.");
+    else details.branches.refs = frame.result.refs;
+    return;
+  }
   if (details?.gitKey && frame.id === details.gitKey) {
     details.gitKey = null;
     details.repo = null;
@@ -2142,6 +2197,7 @@ function receive(answer) {
               edit.deletion ? "Could not delete the thread." : "Could not update the thread.",
             );
       finishEdit(threadId, edit, error, interrupted);
+      if (!error) edit.done?.(frame.result);
       if (edit.deletion?.deleted) return { deletedThread: threadId };
       return;
     }
@@ -2386,6 +2442,7 @@ function offline() {
   pullRequestSession.offline();
   backgroundWork.offline();
   attachments.offline();
+  references.offline();
   keeping.clear();
   answering.clear();
   for (const [id, edit] of edits) {
@@ -3408,6 +3465,7 @@ module.exports = {
       providers: agentsOf(threadId),
       compactContext: idle ? () => compactContext(threadId) : undefined,
       folderApps: details?.folder && !input.thread.machine ? folderApps : null,
+      branches: details?.folder && !details.noProject ? branchesOf(threadId) : undefined,
       openIn(app) {
         if (!details || details.openKey) return;
         details.openError = null;
@@ -3445,7 +3503,7 @@ module.exports = {
           );
       },
       busy: !connected || !!edits.get(threadId)?.key,
-      invoke(id, fields) {
+      invoke(id, fields, done) {
         if (!connected || active !== threadId || edits.get(threadId)?.key) return;
         if (stream !== subscription) return;
         if (id === "threads.checkDelete") {
@@ -3467,7 +3525,10 @@ module.exports = {
           });
         } else {
           if (id === "threads.setAutoSettle" && (!current || !loaded)) return;
-          edits.set(threadId, { key: call("command.invoke", id, { threadId, ...fields }) });
+          edits.set(threadId, {
+            key: call("command.invoke", id, { threadId, ...fields }),
+            done,
+          });
         }
       },
     });
@@ -3539,7 +3600,7 @@ module.exports = {
             }
           : undefined,
         busy: !connected || !!edits.get(threadId)?.key,
-        invoke(id, fields) {
+        invoke(id, fields, done) {
           if (!connected || edits.get(threadId)?.key) return;
           if (id === "threads.checkDelete") {
             if (!idle) return;
@@ -3571,7 +3632,11 @@ module.exports = {
           } else {
             if (id === "threads.setAutoSettle" && ctxMeta?.threadId === threadId)
               ctxMeta.autoSettle = fields?.enabled ?? ctxMeta.autoSettle;
-            edits.set(threadId, { key: call("command.invoke", id, { threadId, ...fields }) });
+            edits.set(threadId, {
+              key: call("command.invoke", id, { threadId, ...fields }),
+              done,
+              elsewhere: !isActive,
+            });
           }
         },
       },

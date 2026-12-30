@@ -2861,17 +2861,36 @@ describe("a thread's title", IN_ORDER, () => {
               item.thread?.id === threadId &&
               item.thread.lastTitleRegeneration?.status === "failed",
           );
+          const failure = Effect.gen(function* () {
+            const { rows } = (yield* (yield* follow("threads.sidebar", {})).next).item as {
+              readonly rows: ReadonlyArray<{
+                readonly threadId: string;
+                readonly titleFailure?: { readonly reason: string };
+              }>;
+            };
+            return rows.find((row) => row.threadId === threadId)?.titleFailure?.reason;
+          });
+          const failed = yield* failure;
           yield* invoke("threads.rename", { threadId, regenerate: true });
           yield* answerTitle({ title: "Config loader rename" });
           yield* shell.waitFor(titled(threadId, "Config loader rename"));
+          const written = yield* failure;
           const neither = yield* refusalOf(invoke("threads.rename", { threadId }));
           yield* endTurn(threadId);
-          return { seed: seed.thread?.title, kept: kept.thread?.title, neither };
+          return {
+            seed: seed.thread?.title,
+            kept: kept.thread?.title,
+            failed,
+            written,
+            neither,
+          };
         }).pipe(Effect.ensuring(Effect.ignore(holdTitles(false)))),
       );
       expect(result).toEqual({
         seed: "Count the TODOs",
         kept: "My loader pass",
+        failed: expect.stringContaining("usage limit reached"),
+        written: undefined,
         neither: "Give threads.rename a title, or regenerate true to have an agent write one.",
       });
     },

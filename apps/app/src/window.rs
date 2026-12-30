@@ -9190,7 +9190,6 @@ diff --git a/unresolved "b/\377"
         for key in ["details-script", "details-commit", "pull-request"] {
             assert!(rt.find(key).is_none(), "unsupported action {key}");
         }
-        assert!(!element(&rt, "details-branch").focusable);
         assert!(rx.try_recv().is_err());
         rt.click("details-changes");
         rt.frame(0.5);
@@ -9471,7 +9470,7 @@ diff --git a/unresolved "b/\377"
         menu_check(&rx, "t");
         let [x, y, _, h] = rect(&rt, "thread-options");
         let menu = rect(&rt, "thread-options-menu");
-        assert_eq!(menu, [x - 15., y + h + 6., 280., 355.]);
+        assert_eq!(menu, [x - 15., y + h + 6., 280., 419.]);
         for (index, key) in ["find", "pin", "settle", "snooze", "unread"]
             .iter()
             .enumerate()
@@ -9873,7 +9872,7 @@ diff --git a/unresolved "b/\377"
         let (mut rt, rx) = live_header();
         rt.click("thread-options");
         rt.frame(0.3);
-        for _ in 0..10 {
+        for _ in 0..12 {
             if focused(&rt).as_deref() == Some("options-delete") {
                 break;
             }

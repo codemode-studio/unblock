@@ -75,10 +75,13 @@ function listsUnderProject(section, layout) {
   return layout === "by-project" && (section === "active" || section === "working");
 }
 
-function revealThread({ section, group, projectId }, layout) {
-  const underProject = listsUnderProject(section, layout);
-  if (underProject) expanded.set(projectId, true);
-  if (group) expanded.set((underProject ? projectId : section) + "-group-" + group.id, true);
+function groupKey({ section, group, projectId }, layout) {
+  return (listsUnderProject(section, layout) ? projectId : section) + "-group-" + group.id;
+}
+
+function revealThread(thread, layout) {
+  if (listsUnderProject(thread.section, layout)) expanded.set(thread.projectId, true);
+  if (thread.group) expanded.set(groupKey(thread, layout), true);
   generation++;
 }
 
@@ -257,6 +260,8 @@ let groupSub = null;
 let settlingHeader = null;
 let renamingGroup = null;
 let renamingThread = null;
+/** A group a thread just started, which is named once its row says it is there. */
+let startedGroup = null;
 let rowSnoozeMenu = null;
 let hoveredThread = null;
 let threadMenu = null;
@@ -283,6 +288,29 @@ function startRenameThread(threadId) {
   closeMenu();
   renamingGroup = null;
   renamingThread = threadId;
+}
+
+function startRenameGroup(threadId, groupId) {
+  closeGroup();
+  startedGroup = { threadId, groupId };
+}
+
+function nameStartedGroup(snapshot, layout) {
+  if (!startedGroup) return;
+  const thread = snapshot.threads.get(startedGroup.threadId);
+  if (thread?.group?.id !== startedGroup.groupId) return;
+  startedGroup = null;
+  if (!listsUnderProject(thread.section, layout)) expanded.set(thread.section, true);
+  revealThread(thread, layout);
+  renamingGroup = { key: groupKey(thread, layout), members: [thread] };
+}
+
+/** The groups a thread can move to: those with threads on its own machine. */
+function groupsFor(snapshot, thread) {
+  const groups = new Map();
+  for (const { group, machine } of snapshot.threads.values())
+    if (group && machine === thread.machine) groups.set(group.id, group);
+  return [...groups.values()];
 }
 
 function waitsOnYou(thread) {
@@ -1421,6 +1449,7 @@ function render(
     hoveredThread = null;
     return null;
   }
+  nameStartedGroup(snapshot, layout);
   const live = snapshot.live;
   const liveBotsEnabled = !!live?.pages?.enabled("bots");
   const pageNames = live
@@ -2033,6 +2062,7 @@ function render(
               thread: snapshot.threads.get(threadMenu.threadId),
               project: projects.get(snapshot.threads.get(threadMenu.threadId).projectId) ?? null,
               projects: snapshot.projects,
+              groups: groupsFor(snapshot, snapshot.threads.get(threadMenu.threadId)),
               selected: selection === threadMenu.threadId,
               connected: live ? live.connected : true,
               token: threadMenu.token,
@@ -2053,6 +2083,8 @@ module.exports = {
   closeGroup,
   closeThreadMenu,
   startRenameThread,
+  startRenameGroup,
+  groupsFor,
   adjacentRow,
   navigation,
   expandAll,

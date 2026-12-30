@@ -43,7 +43,7 @@ const Group = Command.make("threads.group", {
   description:
     "Puts a thread in a group, or takes it out with group null. Join a group by its id from threads.list; start one with a name alone. A grouped thread lists with its group. Omit threadId for your own thread.",
   access: "write",
-  expose: ["palette", "cli", "agent"],
+  expose: ["palette", "cli", "agent", "link"],
   acceptsLinks: true,
   input: Schema.Struct({
     threadId: Schema.optional(ThreadId),

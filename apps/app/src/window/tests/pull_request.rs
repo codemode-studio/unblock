@@ -658,3 +658,88 @@ fn live_pull_request_inline_review_checks_edit_merge_method_and_ci_artifacts() {
     let merged = invoked(&rx, "source-control.merge");
     assert_eq!(merged["params"]["input"]["method"], "merge");
 }
+
+#[test]
+fn a_thread_watches_its_pull_request_until_checks_finish_or_it_merges() {
+    let (mut rt, rx) = live_runtime();
+    let thread = connect(&mut rt, &rx);
+    let url = "https://github.com/donnes/monodrive/pull/7";
+    let linked = |watch: Value| {
+        json!({"id":"t","issues":[],"pullRequests":[{
+            "host":"github.com","repository":"donnes/monodrive","number":7,"url":url,
+            "source":"manual","watch":watch
+        }]})
+    };
+    deliver(
+        &mut rt,
+        &thread,
+        json!({"kind":"snapshot","projection":{"thread":linked(Value::Null),"runs":[],"visibleTurnItems":[]}}),
+    );
+    let watched = |rt: &mut Runtime<Window>, watch: Value| {
+        deliver(
+            rt,
+            &thread,
+            json!({"kind":"event","event":{"type":"thread.pull-request-synced","payload":linked(watch)}}),
+        );
+    };
+    linked_row(&mut rt, 7);
+    open_pull_request(&mut rt);
+    let stream = rx
+        .try_iter()
+        .find(|call| call["params"]["id"] == "source-control.pullRequest")
+        .expect("follow the thread's pull request");
+    deliver(
+        &mut rt,
+        stream["id"].as_str().unwrap(),
+        detail(7, json!({})),
+    );
+    let choose = |rt: &mut Runtime<Window>, key: &str, input: Value| {
+        rt.click("pr-actions");
+        rt.frame(0.3);
+        rt.click(key);
+        rt.frame(0.3);
+        let call = invoked(&rx, "threads.watchPullRequest");
+        assert_eq!(call["params"]["input"], input);
+        call
+    };
+    let start = choose(
+        &mut rt,
+        "pr-watch-checks",
+        json!({"threadId":"t","pullRequest":url,"until":"checks"}),
+    );
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":start["id"],"error":{"message":"No account to read it"}})),
+    );
+    assert!(shows(&rt, "No account to read it"));
+    watched(&mut rt, json!({"startedAt":"2026-12-15T10:00:00Z"}));
+    let longer = choose(
+        &mut rt,
+        "pr-watch-merged",
+        json!({"threadId":"t","pullRequest":url,"until":"merged"}),
+    );
+    reply(&mut rt, &longer, json!({"watching":true}));
+    watched(
+        &mut rt,
+        json!({"startedAt":"2026-12-15T10:00:00Z","until":"merged"}),
+    );
+    rt.click("pr-actions");
+    rt.frame(0.3);
+    let watching = |rt: &Runtime<Window>| {
+        ["pr-watch-checks", "pr-watch-merged"].map(|key| super::shell::icons_in(rt, key) == 2)
+    };
+    assert_eq!(watching(&rt), [false, true]);
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.3);
+    let stop = choose(
+        &mut rt,
+        "pr-unwatch",
+        json!({"threadId":"t","pullRequest":url,"watching":false}),
+    );
+    reply(&mut rt, &stop, json!({"watching":false}));
+    watched(&mut rt, Value::Null);
+    rt.click("pr-actions");
+    rt.frame(0.3);
+    assert!(rt.find("pr-unwatch").is_none());
+    assert_eq!(watching(&rt), [false, false]);
+}

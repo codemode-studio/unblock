@@ -1,23 +1,27 @@
-//! What a message points at: a file, a folder, a thread, an issue, a pull request, a skill, a
-//! command or a secret kept out of it. In a message each is what the agent reads, a Markdown link, `$skill` or `/command`, and
-//! in a text field one pill whose id is that.
+//! What a message points at: a file, a folder, a thread, an issue, a pull request, a skill or a
+//! secret kept out of it. In a message each is what the agent reads, a Markdown link or `$skill`,
+//! and in a text field one pill whose id is that. A `/command` opens nothing, so it stays text.
 
-use std::{borrow::Cow, cell::RefCell, collections::HashSet, ops::Range};
+use std::{
+    borrow::Cow,
+    cell::RefCell,
+    collections::{BTreeSet, HashSet},
+    ops::Range,
+};
 
 use rune::{Color, PillStyle, Pixels, TextEdit, TextHighlight};
 
 const LABEL: usize = 38;
 const THREAD: &str = "unblock://thread/";
-/// Only in what a view draws: a message says `$name`, or starts with `/name`.
+/// Only in what a view draws: a message says `$name`.
 const SKILL: &str = "unblock://skill/";
-const COMMAND: &str = "unblock://command/";
 /// The file a pasted secret is in instead of the message.
 const SECRET: &str = "un-secret://v1/";
 /// A longer word than this names nothing.
 const QUERY: usize = 200;
 
 thread_local! {
-    /// The skills and commands on offer, as a message writes them: `$verify`, `/compact`.
+    /// The skills on offer, as a message writes them: `$verify`.
     static KNOWN: RefCell<HashSet<String>> = RefCell::default();
 }
 
@@ -39,7 +43,6 @@ enum Kind {
     Issue,
     Pull,
     Skill,
-    Command,
     Secret,
 }
 
@@ -52,7 +55,7 @@ struct Link<'a> {
 pub fn all(text: &str) -> Vec<Range<usize>> {
     let mut found = Vec::new();
     let mut at = 0;
-    while let Some(next) = text[at..].find(['[', '$', '/']) {
+    while let Some(next) = text[at..].find(['[', '$']) {
         let start = at + next;
         let end = match text.as_bytes()[start] {
             b'[' => link_end(&text[start..]),
@@ -93,12 +96,7 @@ fn label_end(text: &str) -> Option<usize> {
 }
 
 fn name_end(text: &str, start: usize) -> Option<usize> {
-    let before = &text[..start];
-    let opens = match text.as_bytes()[start] {
-        b'/' => before.trim().is_empty(),
-        _ => before.is_empty() || before.ends_with(char::is_whitespace),
-    };
-    if !opens {
+    if !opens(&text[..start]) {
         return None;
     }
     let word = text[start..].split(char::is_whitespace).next()?;
@@ -108,18 +106,16 @@ fn name_end(text: &str, start: usize) -> Option<usize> {
         .then_some(name.len())
 }
 
+/// Whether a name can start after `before`.
+fn opens(before: &str) -> bool {
+    before.is_empty() || before.ends_with(char::is_whitespace)
+}
+
 fn parse(source: &str) -> Option<Link<'_>> {
     if let Some(name) = source.strip_prefix('$') {
         let label = Cow::Borrowed(name);
         return Some(Link {
             kind: Kind::Skill,
-            label,
-        });
-    }
-    if source.starts_with('/') {
-        let label = Cow::Borrowed(source);
-        return Some(Link {
-            kind: Kind::Command,
             label,
         });
     }
@@ -157,9 +153,6 @@ fn kind_of(href: &str) -> Option<Kind> {
     }
     if let Some(skill) = href.strip_prefix(SKILL) {
         return (!skill.is_empty()).then_some(Kind::Skill);
-    }
-    if let Some(command) = href.strip_prefix(COMMAND) {
-        return (!command.is_empty()).then_some(Kind::Command);
     }
     if let Some(file) = href.strip_prefix(SECRET) {
         return (!file.is_empty()).then_some(Kind::Secret);
@@ -235,7 +228,6 @@ fn symbol(kind: Kind) -> &'static str {
         Kind::Issue => "issue",
         Kind::Pull => "pull-request",
         Kind::Skill => "book",
-        Kind::Command => "terminal",
         Kind::Secret => "key",
     }
 }
@@ -264,24 +256,21 @@ pub fn help(href: &str) -> Option<String> {
     match kind_of(href)? {
         Kind::File | Kind::Folder => Some(path_of(href)),
         Kind::Issue | Kind::Pull => Some(href.to_owned()),
-        Kind::Thread | Kind::Skill | Kind::Command | Kind::Secret => None,
+        Kind::Thread | Kind::Skill | Kind::Secret => None,
     }
 }
 
-/// The `/name` that `text` starts with and each `$name` in `text[range]`, with the link a sent
-/// message draws in its place.
-pub fn named(text: &str, range: Range<usize>) -> Vec<(Range<usize>, String)> {
+/// Each `$name` of `skills` in `text[range]`, with the link a sent message draws in its place.
+pub fn named(
+    text: &str,
+    range: Range<usize>,
+    skills: &BTreeSet<String>,
+) -> Vec<(Range<usize>, String)> {
     text[range.clone()]
-        .match_indices(['$', '/'])
-        .filter_map(|(at, sign)| {
+        .match_indices('$')
+        .filter_map(|(at, _)| {
             let start = range.start + at;
-            let before = &text[..start];
-            let command = sign == "/";
-            let opens = match command {
-                true => before.trim().is_empty(),
-                false => before.is_empty() || before.ends_with(char::is_whitespace),
-            };
-            if !opens {
+            if !opens(&text[..start]) {
                 return None;
             }
             let name = text[start + 1..range.end]
@@ -292,16 +281,9 @@ pub fn named(text: &str, range: Range<usize>) -> Vec<(Range<usize>, String)> {
                 .trim_end_matches([':', '_', '-']);
             let stop = start + 1 + name.len();
             let next = text[stop..].chars().next();
-            let ends = next.is_none_or(|c| match command {
-                true => c.is_whitespace(),
-                false => !c.is_alphanumeric() && !"/(=".contains(c),
-            });
-            let link = match command {
-                true => format!("[/{name}]({COMMAND}{name})"),
-                false => format!("[{name}]({SKILL}{name})"),
-            };
-            (ends && name.starts_with(|c: char| c.is_ascii_lowercase()))
-                .then_some((start..stop, link))
+            let ends = next.is_none_or(|c| !c.is_alphanumeric() && !"/(=".contains(c));
+            (ends && skills.contains(name))
+                .then(|| (start..stop, format!("[{name}]({SKILL}{name})")))
         })
         .collect()
 }
@@ -396,9 +378,13 @@ pub fn complete(edit: &mut TextEdit, source: &str) {
     let range = trigger(edit).map_or(edit.focus..edit.focus, |trigger| trigger.range);
     let Some(label) = label(source) else {
         edit.set_selection(range.start, range.end);
-        return edit.insert("");
+        edit.insert(source);
+        if !source.is_empty() {
+            crate::citation::space_after(edit);
+        }
+        return;
     };
-    if source.starts_with(['$', '/']) {
+    if source.starts_with('$') {
         know([source]);
     }
     edit.replace_with_pill(range, source, &label);
@@ -417,7 +403,7 @@ mod tests {
 
     #[test]
     fn a_message_keeps_what_it_points_at_through_a_field() {
-        know(["$verify", "/compact"]);
+        know(["$verify"]);
         let text = format!("Is {FILE} in {FOLDER}, {THREAD} or {ISSUE}? Use $verify.");
         let edit = edit_of(&text);
         assert_eq!(
@@ -425,18 +411,17 @@ mod tests {
             "Is offline-queue.ts in (app), Fix [one] bug or #154? Use verify."
         );
         assert_eq!(message(&edit), text);
-        assert_eq!(edit_of("/compact").pills().count(), 1);
     }
 
     #[test]
     fn what_only_looks_like_a_reference_stays_text() {
-        know(["$verify", "/compact"]);
+        know(["$verify"]);
         for text in [
             "[a link](https://example.com)",
             "[docs](packages/sync/README.md)",
             "[#12 Notes](https://example.com/notes/12)",
             "costs $5, $HOME or a$verify",
-            "run /compact now",
+            "/compact",
             "[open",
             "[x](",
         ] {
@@ -492,29 +477,34 @@ mod tests {
         edit.set_caret(4);
         complete(&mut edit, "");
         assert_eq!(message(&edit), "");
+
+        let mut edit = TextEdit::new("/com");
+        edit.set_caret(4);
+        complete(&mut edit, "/compact");
+        assert_eq!(edit.text, "/compact ");
+        assert_eq!((edit.pills().count(), edit.focus), (0, edit.text.len()));
     }
 
     #[test]
-    fn a_sent_message_draws_what_it_names_and_leaves_what_only_starts_like_it() {
+    fn a_sent_message_links_the_skills_that_open_and_leaves_the_rest() {
+        let skills = ["verify", "release-notes", "path"].map(String::from).into();
         let found = |text: &str| -> Vec<String> {
-            named(text, 0..text.len())
+            named(text, 0..text.len(), &skills)
                 .into_iter()
                 .map(|(range, _)| text[range].to_owned())
                 .collect()
         };
         assert_eq!(
-            found("Run $verify, then $release-notes."),
+            found("Run $verify, then $release-notes and $unread."),
             ["$verify", "$release-notes"]
         );
         assert!(found("It costs $5 or a$b, $HOME and $path/to too").is_empty());
-        assert_eq!(found("/goal ship and/or /wait"), ["/goal"]);
-        assert!(found("/etc/hosts is wrong").is_empty());
+        assert!(found("/verify now").is_empty());
         assert_eq!(
-            named("$verify", 0..7)[0].1,
+            named("$verify", 0..7, &skills)[0].1,
             "[verify](unblock://skill/verify)"
         );
-        assert_eq!(named("/goal", 0..5)[0].1, "[/goal](unblock://command/goal)");
-        assert!(is("unblock://skill/verify") && is("unblock://command/goal"));
+        assert!(is("unblock://skill/verify"));
         assert_eq!(help("apps/%28app%29/"), Some("apps/(app)/".into()));
         assert!(!is("https://example.com/docs") && !is("mailto:a@b.c") && !is("#part"));
     }

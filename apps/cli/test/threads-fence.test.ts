@@ -624,9 +624,6 @@ describe("work from a link", () => {
     },
   );
 
-  const regenerateRefused =
-    "Work from a link can't have a title regenerated; the owner of the machine this ran on can regenerate it.";
-
   it(
     "stamps the threads a link starts at any level and the threads their agents start, which no input sets or clears, and a full-access link still removes no worktree by its path, and no one watches a pull request for such a thread before a person adopts it",
     SLOW,
@@ -696,9 +693,7 @@ describe("work from a link", () => {
             byPath: yield* why(
               link.call("threads.removeWorktree", { path: NodePath.join(home, "anything") }),
             ),
-            regenerate: yield* why(
-              link.call("threads.rename", { threadId: full, regenerate: true }),
-            ),
+            regenerate: yield* link.call("threads.rename", { threadId: full, regenerate: true }),
             watchUnadopted: yield* why(
               invoke("threads.watchPullRequest", { threadId: full, pullRequest: "1" }),
             ),
@@ -725,8 +720,9 @@ describe("work from a link", () => {
         seesOwn: true,
         byPath:
           "Work that came through a link can't remove a worktree by its path; deleting a thread it started removes that thread's worktree.",
-        regenerate: regenerateRefused,
-        regenerateBelow: regenerateRefused,
+        regenerate: { sequence: expect.any(Number) },
+        regenerateBelow:
+          "Work from a link can't have a title regenerated; the owner of the machine this ran on can regenerate it.",
         watchUnadopted: expect.stringContaining(
           "reads code hosts as no account until a person here adopts it with threads.adopt",
         ),

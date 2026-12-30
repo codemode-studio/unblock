@@ -527,7 +527,11 @@ describe("receiving a moved thread", () => {
         };
       }),
     );
-    expect(seen.claude).toContainEqual({ name: "verify-sync", description: "Drive the sync" });
+    expect(seen.claude).toContainEqual({
+      name: "verify-sync",
+      description: "Drive the sync",
+      path: NodeFS.realpathSync(NodePath.join(folder, "SKILL.md")),
+    });
     expect(seen.commands).toEqual(["goal"]);
     expect(seen.offersNone).toEqual({ skills: [], commands: [] });
     expect(seen.fenced).toBe(`This caller may not read ${project}.`);

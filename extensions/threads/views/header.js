@@ -22,6 +22,7 @@ const {
   radius,
   row,
   shortcuts,
+  searchField,
   textField,
   tile,
   toolbarActions,
@@ -86,14 +87,76 @@ function headerCtrl(threadId) {
   };
 }
 
-function waitsOnYou(thread) {
-  return ["approval", "input", "request"].includes(thread.needsYou);
+/** The branches of the thread's checkout, and the one the search names when there is none yet. */
+function branchMenu({ refs, loading, error, query, search, choose, create }) {
+  const typed = query.trim();
+  const shown = refs.filter(({ name }) => name.toLowerCase().includes(typed.toLowerCase()));
+  const makes = typed && !loading && !refs.some(({ name }) => name === typed);
+  const first = shown.length ? "branch-" + shown[0].name : makes ? "branch-create" : undefined;
+  return menu(
+    {
+      key: "details-branch-menu",
+      width: 260,
+      maxH: 340,
+      label: "Branches",
+      header: row(
+        {
+          w: "full",
+          h: 38,
+          px: menuLayout.pad + menuLayout.rowPad,
+          align: "center",
+          shrink: false,
+        },
+        [
+          searchField(
+            {
+              id: "branch-search",
+              name: "Find or create a branch",
+              placeholder: "Find or create a branch",
+              autoFocus: true,
+              downTo: first,
+              onChange: ({ text }) => search(text),
+              onSubmit: () => {
+                if (shown.length) act(() => choose(shown[0]))();
+                else if (makes) act(() => create(typed))();
+              },
+            },
+            null,
+            true,
+          ),
+        ],
+      ),
+      footer: makes
+        ? menuItem({
+            key: "branch-create",
+            symbol: "plus",
+            title: "Create “" + typed + "”",
+            onPress: act(() => create(typed)),
+          })
+        : null,
+    },
+    error
+      ? [label(error, "control", { color: "status-danger", wrap: true, pad: 6 })]
+      : shown.length
+        ? shown.map((ref) =>
+            menuItem({
+              key: "branch-" + ref.name,
+              title: ref.name,
+              titleStyle: "reference",
+              marked: ref.current,
+              onPress: act(() => choose(ref)),
+            }),
+          )
+        : [
+            row({ h: 32, px: menuLayout.rowPad, align: "center" }, [
+              label(loading ? "Loading branches…" : "No branch matches", "meta"),
+            ]),
+          ],
+  );
 }
 
-function chevron(direction = "right") {
-  return row({ w: 12, h: 12, center: true }, [
-    icon(direction === "down" ? "down" : "right", "text-weaker", 12),
-  ]);
+function waitsOnYou(thread) {
+  return ["approval", "input", "request"].includes(thread.needsYou);
 }
 
 function pullRequest(pr, threadId) {
@@ -339,6 +402,7 @@ function detailsMenu({
   context,
   folderApps,
   compactContext,
+  switches,
 }) {
   const { threadId } = thread;
   const repo = live ? live.repo : git(threadId);
@@ -394,14 +458,13 @@ function detailsMenu({
         })
       : null,
     repo?.branch
-      ? menuItem({
+      ? option({
           key: "details-branch",
           symbol: "branch",
           title: repo.branch,
-          readOnly: true,
           titleStyle: "reference",
           height: 34,
-          trailing: live ? null : [chevron("down")],
+          ...(switches ? { submenu: "branch" } : { readOnly: true }),
         })
       : null,
     repo?.pullRequest ? pullRequest(repo.pullRequest, threadId) : null,
@@ -474,7 +537,7 @@ function act(run) {
   return actWith(close, run);
 }
 
-function options(thread, invoke, find, panelSearch, autoSettle, canDelete, deletion, ctrl) {
+function options(thread, groups, invoke, find, panelSearch, autoSettle, canDelete, deletion, ctrl) {
   const run = (fn) => actWith(ctrl.close, fn);
   const action = (command, fixture) => run(invoke ? () => invoke(command) : fixture);
   const settled = thread.section === "settled";
@@ -540,8 +603,19 @@ function options(thread, invoke, find, panelSearch, autoSettle, canDelete, delet
     ),
     menuDivider(),
     item("rename", "rename", "Rename thread", departed ? undefined : run(() => ctrl.onRename())),
-    invoke ? null : item("regenerate", "regenerate", "Regenerate title"),
+    item(
+      "regenerate",
+      "regenerate",
+      "Regenerate title",
+      departed || !invoke
+        ? undefined
+        : run(() => {
+            patch(threadId, { titleAsked: true });
+            invoke("threads.rename", { regenerate: true });
+          }),
+    ),
     invoke ? null : more("move", "move", "Move to project", thread.working || departed),
+    groups ? more("group", "group", "Move to group", departed) : null,
     item(
       "handoff",
       "handoff",
@@ -573,7 +647,53 @@ function options(thread, invoke, find, panelSearch, autoSettle, canDelete, delet
   ]);
 }
 
-function submenu(thread, projects, now, invoke, autoSettle, ctrl) {
+function groupMenu(key, thread, groups, invoke, run) {
+  const { threadId } = thread;
+  const current = thread.group?.id;
+  const move = (group) =>
+    run(() => {
+      if (group?.id === current) return;
+      if (invoke) invoke("threads.group", { group: group && { id: group.id } });
+      else patch(threadId, { group });
+    });
+  return menu({ key, width: 220, maxH: 340, label: "Move to group" }, [
+    ...groups.map((group) =>
+      menuItem({
+        key: "group-" + group.id,
+        symbol: "group",
+        title: group.name,
+        marked: group.id === current,
+        onPress: move(group),
+      }),
+    ),
+    menuItem({
+      key: "group-none",
+      leading: box({}),
+      title: "No group",
+      marked: !current,
+      onPress: move(null),
+    }),
+    menuDivider(),
+    menuItem({
+      key: "group-new",
+      symbol: "plus",
+      title: "New group",
+      onPress: run(() => {
+        const name = "New group";
+        if (invoke)
+          invoke("threads.group", { group: { name } }, ({ group }) =>
+            patch(threadId, { renameGroup: group.id }),
+          );
+        else {
+          const id = "group-of-" + threadId;
+          patch(threadId, { group: { id, name }, renameGroup: id });
+        }
+      }),
+    }),
+  ]);
+}
+
+function submenu(thread, projects, groups, now, invoke, autoSettle, ctrl) {
   const run = (fn) => actWith(ctrl.close, fn);
   const threadId = thread.threadId;
   const key = "options-" + ctrl.sub + "-menu";
@@ -617,6 +737,7 @@ function submenu(thread, projects, now, invoke, autoSettle, ctrl) {
       }),
     ]);
   }
+  if (ctrl.sub === "group" && groups) return groupMenu(key, thread, groups, invoke, run);
   if (ctrl.sub === "move")
     return menu(
       { key, width: 220, label: "Move to project" },
@@ -924,7 +1045,7 @@ function contextMeter(context) {
 
 module.exports = function header(
   view,
-  { thread, project, projects, compact, panel, connected, browser },
+  { thread, project, projects, groups, compact, panel, connected, browser },
   machine,
   {
     now,
@@ -939,6 +1060,7 @@ module.exports = function header(
     addScript,
     providers,
     folderApps,
+    branches,
     openIn = close,
     compactContext,
     find,
@@ -954,6 +1076,8 @@ module.exports = function header(
   if (!invoke) autoSettle = !neverSettles.has(thread.threadId);
   if (sub === "auto-settle" && autoSettle == null) sub = null;
   if (open === "delete" && (!canDelete || (invoke && !deletion))) close();
+  const branching = open === "details" && sub === "branch" && !!branches && !!details?.repo;
+  if (!branching) branches?.forget();
   function dismissDelete() {
     if (deletion?.warning && !busy) patch(thread.threadId, { deleteError: null });
     close();
@@ -1011,7 +1135,7 @@ module.exports = function header(
     ]),
     open === "options"
       ? optionsPopover(
-          options(thread, invoke, find, panelSearch, autoSettle, canDelete, deletion, ctrl),
+          options(thread, groups, invoke, find, panelSearch, autoSettle, canDelete, deletion, ctrl),
         )
       : null,
     open === "options" && sub
@@ -1023,7 +1147,7 @@ module.exports = function header(
             align: "start",
             gap: 4,
           },
-          [submenu(thread, projects, now, invoke, autoSettle, ctrl)],
+          [submenu(thread, projects, groups, now, invoke, autoSettle, ctrl)],
         )
       : null,
     open === "delete" ? confirmDelete(thread, invoke, deletion, busy, dismissDelete, ctrl) : null,
@@ -1052,6 +1176,7 @@ module.exports = function header(
               context: contextUsage,
               folderApps,
               compactContext,
+              switches: !!branches,
             }),
           ],
         )
@@ -1067,6 +1192,19 @@ module.exports = function header(
             gap: 4,
           },
           [openInMenu(folderApps, openIn)],
+        )
+      : null,
+    branching
+      ? anchored(
+          {
+            key: "popover-branches",
+            anchor: "details-branch",
+            onClose: () => (sub = null),
+            side: "right",
+            align: "start",
+            gap: 4,
+          },
+          [branchMenu(branches.look())],
         )
       : null,
     open === "details" && sub === "script" && scripts?.length
@@ -1106,7 +1244,7 @@ module.exports.closeContext = function closeContext() {
 
 module.exports.contextMenu = function contextMenu(
   view,
-  { thread, project, projects, token, panel },
+  { thread, project, projects, groups, token, panel },
   { now, machines, invoke, busy, find, autoSettle, canDelete = !thread.working, deletion },
 ) {
   const threadId = thread.threadId;
@@ -1170,7 +1308,9 @@ module.exports.contextMenu = function contextMenu(
     );
   return box({ key: "sidebar-thread-menu-" + threadId }, [
     ctx.open === "options"
-      ? popover(options(thread, invoke, find, panelSearch, autoSettle, canDelete, deletion, ctrl))
+      ? popover(
+          options(thread, groups, invoke, find, panelSearch, autoSettle, canDelete, deletion, ctrl),
+        )
       : null,
     ctx.open === "options" && ctx.sub
       ? anchored(
@@ -1183,7 +1323,7 @@ module.exports.contextMenu = function contextMenu(
             align: "start",
             gap: 4,
           },
-          [submenu(thread, projects ?? [], now, invoke, autoSettle, ctrl)],
+          [submenu(thread, projects ?? [], groups, now, invoke, autoSettle, ctrl)],
         )
       : null,
     ctx.open === "delete"

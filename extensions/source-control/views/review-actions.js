@@ -104,6 +104,26 @@ module.exports = (input, state, issue) => {
       : !(input.review.linked ?? primary) && input.review.link
         ? action("relink", "link", "Link to this thread", input.review.link)
         : null;
+  const watch = issue ? null : input.review.watch;
+  const watchAction = (until, name) =>
+    menuItem({
+      key: "pr-watch-" + until,
+      symbol: "eye",
+      title: name,
+      marked: watch.until === until,
+      onPress: () => {
+        dismiss();
+        if (watch.until !== until) watch.start(until);
+      },
+    });
+  const watchActions = watch
+    ? [
+        menuDivider(),
+        watchAction("checks", "Watch until checks finish"),
+        watchAction("merged", "Watch until merged"),
+        watch.until ? action("unwatch", "eye-off", "Stop watching", watch.stop) : null,
+      ]
+    : [];
   const checkoutAction =
     !issue && input.review.checkout && !state.wide
       ? action("checkout", "branch", "Check out branch", () => {
@@ -187,6 +207,7 @@ module.exports = (input, state, issue) => {
         ),
         draftAction,
         checkoutAction,
+        ...watchActions,
         canAttach ? menuDivider() : null,
         canAttach
           ? action(

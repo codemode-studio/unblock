@@ -38,11 +38,23 @@ module.exports = {
     let changed = false;
     for (const [
       threadId,
-      { openPanel, panelTitle, selectThread, closeThreadMenu, renameThread, ...fields },
+      {
+        openPanel,
+        panelTitle,
+        selectThread,
+        closeThreadMenu,
+        renameThread,
+        renameGroup,
+        ...fields
+      },
     ] of Object.entries(patches)) {
       if (selectThread) select(threadId);
       if (closeThreadMenu !== undefined) sidebarView.closeThreadMenu(closeThreadMenu);
       if (renameThread) sidebarView.startRenameThread(threadId);
+      if (renameGroup) {
+        panels.setSidebar(true);
+        sidebarView.startRenameGroup(threadId, renameGroup);
+      }
       if (openPanel) panels.open(threadId, openPanel);
       if (panelTitle) panels.title(threadId, panelTitle);
       if (!Object.keys(fields).length) continue;
@@ -181,6 +193,7 @@ module.exports = {
                 project: draftProject ?? project,
                 group: draftGroup,
                 projects: snapshot.projects,
+                groups: current ? sidebarView.groupsFor(snapshot, current) : null,
                 compact: panel.compact,
                 panel: panel.active,
               },

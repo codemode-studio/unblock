@@ -167,8 +167,11 @@ export async function checkReferences(tools) {
   await type("Check it with $ver");
   await tap(await row("verify"));
   await wait({ key: "composer-" + claude.threadId, text: "Check it with verify" });
-  await capture("references-skill");
-  passed("Skills and commands come from the thread's own agent");
+  const picked = await capture("references-skill");
+  await press(picked.find((e) => e.key === "composer-" + claude.threadId).rect, 115);
+  await wait({ text: "Run it." });
+  await capture("references-skill-open");
+  passed("Skills and commands come from the thread's own agent, and a skill opens its file");
 
   await run("settings.set", { id: "themes.selected", value: LIGHT });
   await tap(threadId);

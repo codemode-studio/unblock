@@ -184,7 +184,15 @@ const About = {
 
 /** What a person can name in a message to an agent: a skill as `$name`, a command as `/name`. */
 export const Offered = Schema.Struct({
-  skills: Schema.Array(Schema.Struct({ ...About, title: Schema.optional(Schema.String) })),
+  skills: Schema.Array(
+    Schema.Struct({
+      ...About,
+      title: Schema.optional(Schema.String),
+      path: Schema.optional(
+        Schema.String.annotate({ description: "Its file, when the caller may read it." }),
+      ),
+    }),
+  ),
   commands: Schema.Array(Schema.Struct(About)),
 });
 export type Offered = typeof Offered.Type;
@@ -204,8 +212,9 @@ export const offeredFrom = ({
   return {
     skills: skills
       .filter(({ enabled, userInvocable }) => enabled && userInvocable !== false)
-      .map(({ name, displayName, shortDescription, description }) => ({
+      .map(({ name, path, displayName, shortDescription, description }) => ({
         name,
+        path,
         ...(displayName ? { title: displayName } : {}),
         ...about(shortDescription ?? description),
       })),

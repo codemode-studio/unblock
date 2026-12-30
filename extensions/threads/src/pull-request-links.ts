@@ -21,7 +21,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { type Drive, newId, notMoved, refuse, threadOf } from "./commands.ts";
+import { type Drive, linkedPerson, newId, notMoved, refuse, threadOf } from "./commands.ts";
 import * as PullRequests from "./pull-requests.ts";
 
 export const MAX_PULL_REQUESTS = 20;
@@ -91,7 +91,7 @@ const Watch = Command.make("threads.watchPullRequest", {
   description:
     "Wakes the thread when its pull request's checks finish, a review or comment arrives, or it merges or closes; links it first. End your turn after. watching false stops.",
   access: "write",
-  expose: ["palette", "cli", "agent"],
+  expose: ["palette", "cli", "agent", "link"],
   input: Schema.Struct({
     ...Target.fields,
     watching: Schema.optional(Schema.Boolean.annotate({ description: "Default true." })),
@@ -148,7 +148,7 @@ const signedOut = (thread: Pick<OrchestrationV2AppThread, "linkOrigin">) =>
   thread.linkOrigin !== undefined && thread.linkOrigin.adopted !== true;
 
 const sourceOf = (caller: Caller): ThreadPullRequestLinkSource =>
-  caller.who === "agent" ? "agent" : "manual";
+  caller.who === "agent" && !linkedPerson(caller) ? "agent" : "manual";
 
 export const register = Effect.fnUntraced(function* ({ threadRecord, mayDrive, dispatch }: Drive) {
   const registry = yield* Registry;

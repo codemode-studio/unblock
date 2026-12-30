@@ -261,3 +261,54 @@ fn a_right_click_on_a_link_offers_where_to_open_it_and_what_to_copy() {
         })
     });
 }
+
+#[test]
+fn a_skill_with_a_file_opens_it_and_a_command_stays_text() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let item = |id: &str, text: &str| json!({"item":{"id":id,"messageId":id,"type":"user_message","runId":"r1","text":text}});
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},
+            "runs":[{"id":"r1","ordinal":1,"status":"completed"}],"visibleTurnItems":[
+            item("one", "/goal with $verify, $release: and $unread"),
+            item("two", "$release it")]}}),
+    );
+    rt.frame(0.3);
+    let asked = next_call(&rx, "threads.skills");
+    let drawn = |rt: &Runtime<Window>| {
+        rt.elements()
+            .into_iter()
+            .filter_map(|e| e.text.map(|text| text.to_string()))
+            .find(|text| text.contains("with"))
+            .unwrap()
+    };
+    assert!(drawn(&rt).contains("$verify"));
+    reply(
+        &mut rt,
+        &asked,
+        json!({"commands":[{"name":"goal"}],"skills":[
+            {"name":"verify","path":"/repo/.claude/skills/verify/SKILL.md"},
+            {"name":"release","path":"/home/donnes/.claude/skills/release/SKILL.md"},
+            {"name":"unread"}]}),
+    );
+    rt.frame(0.3);
+    let text = drawn(&rt);
+    assert!(
+        text.starts_with("/goal with") && text.contains("$unread"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("$verify") && !text.contains("$release"),
+        "{text}"
+    );
+    click_words(&mut rt, "\u{2068}release\u{2069} it");
+    rt.frame(0.5);
+    let read = next_call(&rx, "projects.readFile");
+    assert_eq!(
+        read["params"]["input"]["cwd"],
+        "/home/donnes/.claude/skills/release"
+    );
+    assert_eq!(read["params"]["input"]["relativePath"], "SKILL.md");
+}

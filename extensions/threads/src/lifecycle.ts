@@ -116,7 +116,7 @@ const SetLimitRecovery = lifecycleCommand("threads.setLimitRecovery", {
 const Rename = lifecycleCommand("threads.rename", {
   title: "Rename a thread",
   description:
-    "Gives a thread a new title, which a generated title never replaces. With regenerate true and no title, an agent writes a new title from the conversation instead; work from a link can't regenerate.",
+    "Gives a thread a new title, which a generated title never replaces. With regenerate true and no title, an agent writes a new title from the conversation instead, which work from a link asks for only as the person at a machine linked at full access.",
   input: Schema.Struct({
     threadId: ThreadId,
     title: Schema.optional(TrimmedNonEmptyString),
@@ -271,7 +271,7 @@ export const register = Effect.fnUntraced(function* ({ mayDrive, dispatch, moves
       title !== undefined && regenerate === undefined
         ? Effect.succeed({ type: "thread.metadata.update", commandId, threadId, title })
         : title === undefined && regenerate === true
-          ? caller.origin === undefined
+          ? caller.origin === undefined || linkedPerson(caller)
             ? Effect.succeed({
                 type: "thread.metadata.update",
                 commandId,

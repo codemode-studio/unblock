@@ -740,6 +740,56 @@ const check = async (socket) => {
         "Thread details showed the real machine and branch and opened their comparison and files",
       );
 
+      const branchMenu = async () => {
+        await tap("thread-details");
+        await tap("details-branch");
+        await wait({ key: "branch-" + refName });
+      };
+      await branchMenu();
+      await capture("branch-menu");
+      await input({ type: "type", text: "offline-notes", every: 0 });
+      await wait({ key: "branch-create" });
+      await capture("branch-create");
+      await tap("branch-create");
+      await gone("thread-details-menu");
+      await branchMenu();
+      await wait({ key: "branch-offline-notes" });
+      const onNew = await capture("branch-created");
+      assert.equal(onNew.find((e) => e.key === "details-branch")?.label, "offline-notes");
+      await tap("branch-" + refName);
+      await gone("thread-details-menu");
+      await branchMenu();
+      const back = await capture("branch-switched-back");
+      assert.equal(back.find((e) => e.key === "details-branch")?.label, refName);
+      await escape();
+      await escape();
+      await gone("thread-details-menu");
+      passed("Thread details created a branch and switched the checkout back");
+
+      await tap("thread-options");
+      await tap("options-group");
+      await wait({ key: "group-new" });
+      await capture("group-menu");
+      await tap("group-new");
+      await wait({ key: "group-editor" });
+      await input(
+        { type: "type", text: "Offline", every: 0 },
+        { type: "key", name: "Enter" },
+        { type: "key-up", name: "Enter" },
+      );
+      await wait({ text: "Offline" });
+      const { thread: grouped } = (await run("threads.get", { threadId: created.threadId }))
+        .projection;
+      assert.equal(grouped.group?.name, "Offline");
+      await capture("group-named");
+      await tap("thread-options");
+      await tap("options-group");
+      await wait({ key: "group-none" });
+      await capture("group-chosen");
+      await tap("group-none");
+      await gone("thread-options-menu");
+      passed("A thread went into a new group named in the sidebar and out of it again");
+
       await run("settings.set", { id: "terminal.shell", value: "/bin/sh" });
       const target = { threadId: created.threadId };
       await tap("panel-new");

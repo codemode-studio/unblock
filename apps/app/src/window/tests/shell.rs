@@ -2072,3 +2072,193 @@ fn sidebar_hover_brightens_text_and_icons_and_shows_navigation_shortcuts_only() 
     rt.frame(0.2);
     assert!(rt.find("selection-Inbox").is_some());
 }
+
+fn list_threads(rt: &mut Runtime<Window>, rx: &Receiver<Value>, rows: Value) {
+    sidebar_change(
+        rt,
+        json!({
+            "kind": "snapshot", "rows": rows, "olderSettled": [],
+            "projects": [{"id": "p", "workspaceRoot": "/repo", "title": "Project"}]
+        }),
+    );
+    rt.frame(0.4);
+    let _ = rx.try_iter().count();
+}
+
+/// The icons a row shows, one more when it is the one marked.
+pub(super) fn icons_in(rt: &Runtime<Window>, key: &str) -> usize {
+    let within = format!("{}/", element(rt, key).path);
+    rt.elements()
+        .iter()
+        .filter(|e| !e.exiting && e.role == "icon" && e.path.starts_with(&within))
+        .count()
+}
+
+fn thread_row(id: &str, fields: Value) -> Value {
+    let mut row = json!({
+        "threadId": id, "projectId": "p", "title": format!("Thread {id}"),
+        "section": "active", "orderKey": id, "updatedAt": "2026-12-15T10:10:00Z"
+    });
+    for (key, value) in fields.as_object().unwrap() {
+        row[key] = value.clone();
+    }
+    row
+}
+
+fn choose(rt: &mut Runtime<Window>, submenu: &str, key: &str) {
+    rt.click(submenu);
+    rt.frame(0.3);
+    rt.click(key);
+    rt.frame(0.3);
+}
+
+#[test]
+fn thread_details_switch_the_checkout_to_another_branch_or_a_new_one() {
+    let (mut rt, rx) = live_header();
+    let refs = json!({"isRepo":true,"hasPrimaryRemote":true,"nextCursor":null,"totalCount":2,"refs":[
+        {"name":"main","current":true,"isDefault":true,"worktreePath":"/repo"},
+        {"name":"offline-queue","current":false,"isDefault":false,"worktreePath":null}
+    ]});
+    let branches = |rt: &mut Runtime<Window>| {
+        open_details(rt);
+        let git = checkout_read(&rx, "/repo");
+        reply(rt, &git, json!({"isRepo":true,"refName":"main"}));
+        rt.click("details-branch");
+        rt.frame(0.3);
+        let asked = super::panel::next_call(&rx, "git.refs");
+        assert_eq!(
+            asked["params"]["input"],
+            json!({"folder":"/repo","limit":50})
+        );
+        reply(rt, &asked, refs.clone());
+    };
+
+    branches(&mut rt);
+    rt.click("branch-offline-queue");
+    rt.frame(0.3);
+    let switch = super::panel::next_call(&rx, "git.switch");
+    assert_eq!(
+        switch["params"]["input"],
+        json!({"folder":"/repo","name":"offline-queue"})
+    );
+    let busy = "Another thread is running in this checkout.";
+    refuse_shell_command(&mut rt, &switch, busy);
+    assert_local_feedback(&rt, "header-t", busy);
+
+    branches(&mut rt);
+    super::terminal::types(&mut rt, "retry");
+    rt.frame(0.1);
+    let late: Vec<_> = rx.try_iter().collect();
+    assert_eq!(
+        late.last().unwrap()["params"]["input"],
+        json!({"folder":"/repo","limit":50,"query":"retry"})
+    );
+    for found in &late {
+        assert!(rt.find("branch-create").is_none(), "it may exist already");
+        reply(&mut rt, found, json!({"isRepo":true,"refs":[]}));
+    }
+    rt.click("branch-create");
+    rt.frame(0.3);
+    let create = super::panel::next_call(&rx, "git.createBranch");
+    assert_eq!(
+        create["params"]["input"],
+        json!({"folder":"/repo","name":"retry","switch":true})
+    );
+    reply(&mut rt, &create, json!({"refName":"retry"}));
+    let again = checkout_read(&rx, "/repo");
+    reply(&mut rt, &again, json!({"isRepo":true,"refName":"retry"}));
+    open_details(&mut rt);
+    assert!(shows(&rt, "retry"));
+}
+
+#[test]
+fn a_thread_moves_between_groups_of_its_machine_and_names_the_one_it_starts() {
+    let (mut rt, rx) = live_header();
+    let sync = json!({"id":"g","name":"Sync"});
+    list_threads(
+        &mut rt,
+        &rx,
+        json!([
+            thread_row("t", json!({})),
+            thread_row("other", json!({"group": sync})),
+        ]),
+    );
+    header_action(&mut rt, "options-group");
+    assert_eq!(
+        (icons_in(&rt, "group-none"), icons_in(&rt, "group-g")),
+        (1, 1)
+    );
+    rt.click("group-g");
+    rt.frame(0.3);
+    let joined = super::panel::next_call(&rx, "threads.group");
+    assert_eq!(
+        joined["params"]["input"],
+        json!({"threadId":"t","group":{"id":"g"}})
+    );
+    reply(&mut rt, &joined, json!({"group": sync}));
+
+    right_click(&mut rt, "t");
+    choose(&mut rt, "options-group", "group-new");
+    let started = super::panel::next_call(&rx, "threads.group");
+    assert_eq!(
+        started["params"]["input"],
+        json!({"threadId":"t","group":{"name":"New group"}})
+    );
+    let group = json!({"id":"n","name":"New group"});
+    reply(&mut rt, &started, json!({"group": group}));
+    assert!(rt.find("group-editor").is_none());
+    sidebar_change(
+        &mut rt,
+        json!({"kind":"row.updated","row":thread_row("t", json!({"group": group}))}),
+    );
+    assert!(rt.find("group-editor").is_some(), "the name is not asked");
+    super::terminal::types(&mut rt, "Queue");
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.3);
+    let named = super::panel::next_call(&rx, "threads.editGroup");
+    assert_eq!(
+        named["params"]["input"],
+        json!({"groupId":"n","name":"Queue"})
+    );
+
+    click_words(&mut rt, "Sync");
+    rt.frame(0.5);
+    right_click(&mut rt, "other");
+    choose(&mut rt, "options-group", "group-none");
+    let left = super::panel::next_call(&rx, "threads.group");
+    assert_eq!(
+        left["params"]["input"],
+        json!({"threadId":"other","group":null})
+    );
+    refuse_shell_command(&mut rt, &left, "This thread moved to studio.");
+    assert!(shows(&rt, "This thread moved to studio."));
+    assert!(shows(&rt, "“Thread other”"));
+}
+
+#[test]
+fn a_title_that_could_not_be_written_again_says_why() {
+    let (mut rt, rx) = live_header();
+    let failure =
+        |request: &str, reason: &str| json!({"titleFailure":{"requestId":request,"reason":reason}});
+    list_threads(
+        &mut rt,
+        &rx,
+        json!([
+            thread_row("t", json!({})),
+            thread_row("other", failure("command:1", "An old failure")),
+        ]),
+    );
+    right_click(&mut rt, "other");
+    rt.click("options-regenerate");
+    rt.frame(0.3);
+    let asked = super::panel::next_call(&rx, "threads.rename");
+    assert_eq!(
+        asked["params"]["input"],
+        json!({"threadId":"other","regenerate":true})
+    );
+    reply(&mut rt, &asked, json!({"sequence":4}));
+    assert!(!shows(&rt, "An old failure"));
+    let row = thread_row("other", failure("command:2", "Usage limit reached"));
+    sidebar_change(&mut rt, json!({"kind":"row.updated","row":row}));
+    assert!(shows(&rt, "Usage limit reached") && shows(&rt, "“Thread other”"));
+}

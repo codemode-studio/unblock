@@ -1,3 +1,5 @@
+import * as NodeFS from "node:fs/promises";
+
 import { ProviderInstanceId, TrimmedNonEmptyString } from "@unblock/orchestration-contracts";
 import * as Folders from "@unblock/extension-git/folders";
 import { Command } from "@unblock/sdk";
@@ -27,6 +29,24 @@ const Skills = Command.make("threads.skills", {
   output: Provider.Offered,
 });
 
+type Skill = Provider.Offered["skills"][number];
+
+/** `skill` with where its file really is, or without a path when `reached` leaves that out. */
+const located = (
+  { path, ...skill }: Skill,
+  reached: Effect.Success<ReturnType<typeof reachedBy>>,
+) =>
+  path === undefined
+    ? Effect.succeed(skill)
+    : Effect.promise(() => NodeFS.realpath(path).catch(() => undefined)).pipe(
+        Effect.map((real) =>
+          real !== undefined &&
+          (reached === "any" || reached.some((each) => Folders.isWithin(real, each)))
+            ? { ...skill, path: real }
+            : skill,
+        ),
+      );
+
 /** What an agent offers a person writing to it, read where the thread works. */
 export const register = Effect.fnUntraced(function* (
   folders: Folders.Implementation,
@@ -37,15 +57,17 @@ export const register = Effect.fnUntraced(function* (
   yield* Command.handle(Skills, ({ instanceId, folder }, caller) =>
     Effect.gen(function* () {
       const real = folder === undefined ? undefined : yield* realFolder(folder);
-      if (real !== undefined) {
-        const reached = yield* reachedBy(caller, folders);
-        if (reached !== "any" && !reached.some((each) => Folders.isWithin(real, each))) {
-          return yield* refuse(`This caller may not read ${folder}.`);
-        }
+      const reached = yield* reachedBy(caller, folders);
+      if (
+        real !== undefined &&
+        reached !== "any" &&
+        !reached.some((each) => Folders.isWithin(real, each))
+      ) {
+        return yield* refuse(`This caller may not read ${folder}.`);
       }
       const read = yield* offeredBy(instanceId);
       if (read === undefined) return { skills: [], commands: [] };
-      return yield* read(real).pipe(
+      const offered = yield* read(real).pipe(
         Effect.timeout(WAITS),
         Effect.catchCause((cause) =>
           Effect.logWarning(`${instanceId} could not list its skills.`, Cause.squash(cause)).pipe(
@@ -53,6 +75,10 @@ export const register = Effect.fnUntraced(function* (
           ),
         ),
       );
+      return {
+        ...offered,
+        skills: yield* Effect.forEach(offered.skills, (skill) => located(skill, reached)),
+      };
     }),
   );
 });

@@ -61,6 +61,9 @@ let open = null;
 let closed = null;
 const waiting = new Map();
 const kept = new Map();
+/** The skill lists asked for a message that names one, by the key they are kept under. */
+const askedLists = new Set();
+let listsRead = 0;
 
 const basename = (path) => path.slice(path.lastIndexOf("/") + 1);
 const folderOf = (path) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
@@ -90,9 +93,12 @@ function sourceOf(item) {
   }
 }
 
+const keyOf = (place, command, input) =>
+  [place.machine ?? "", command, JSON.stringify(input)].join("\n");
+
 /** Asks once for as long as the answer stays fresh, and shows the last one meanwhile. */
 function look(place, command, input, then, once) {
-  const key = once && [place.machine ?? "", command, JSON.stringify(input)].join("\n");
+  const key = once && keyOf(place, command, input);
   const known = key && kept.get(key);
   if (known) {
     then(known.result);
@@ -188,10 +194,54 @@ function searchIssues(place, query) {
   }, REST_MS);
 }
 
+const skillsInput = ({ instanceId, folder }) => ({ instanceId, ...(folder && { folder }) });
+
+/** What the agent at `place` offers, asked for once, or nothing until it answers. */
+function skillsAt(place) {
+  if (!place?.instanceId) return null;
+  const input = skillsInput(place);
+  const key = keyOf(place, "threads.skills", input);
+  const known = kept.get(key);
+  if (known || askedLists.has(key)) return known;
+  askedLists.add(key);
+  const id = place.ask("threads.skills", input);
+  if (id)
+    waiting.set(id, (result) => {
+      if (!result) return;
+      kept.set(key, { at: Date.now(), result });
+      listsRead++;
+    });
+  return null;
+}
+
+/** Changes when a message drawn before its agent's skills were known can link them. */
+const skillsVersion = () => ":" + listsRead;
+
+const names = /(?<!\S)\$([a-z](?:[a-z\d:_-]*[a-z\d])?)/g;
+
+/** The skills `text` names whose file can be opened. */
+function skillsIn(place, text) {
+  const named = new Set(Array.from(text?.matchAll(names) ?? [], ([, name]) => name));
+  if (!named.size) return [];
+  return (skillsAt(place)?.result.skills ?? [])
+    .filter(({ name, path }) => path && named.has(name))
+    .map(({ name }) => name);
+}
+
+/** Where the file of the skill `name` is, when it can be opened. */
+function skillFile(place, name) {
+  return skillsAt(place)?.result.skills.find((skill) => skill.name === name)?.path;
+}
+
+function offline() {
+  waiting.clear();
+  askedLists.clear();
+}
+
 function searchSkills(place) {
   open.found.command = place.commands.map((name) => own[name]);
   if (!place.instanceId) return;
-  const input = { instanceId: place.instanceId, ...(place.folder && { folder: place.folder }) };
+  const input = skillsInput(place);
   look(
     place,
     "threads.skills",
@@ -419,7 +469,21 @@ function plain(content) {
   return content.replace(link, (_, name) => name.replace(/\\(.)/g, "$1"));
 }
 
-/** Where the link `source` leads, nothing for a skill or a command. */
-const hrefOf = (source) => source.startsWith("[") && source.slice(source.lastIndexOf("](") + 2, -1);
+/** Where the reference `source` leads. */
+const hrefOf = (source) =>
+  source.startsWith("$")
+    ? "unblock://skill/" + source.slice(1)
+    : source.slice(source.lastIndexOf("](") + 2, -1);
 
-module.exports = { follow, hrefOf, leave, menu, plain, receive };
+module.exports = {
+  follow,
+  hrefOf,
+  leave,
+  menu,
+  offline,
+  plain,
+  receive,
+  skillFile,
+  skillsIn,
+  skillsVersion,
+};

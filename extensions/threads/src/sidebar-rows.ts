@@ -7,6 +7,7 @@
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-client-runtime/LICENSE-T3CODE.
 
 import {
+  CommandId,
   type EnvironmentId,
   IsoDateTime,
   isListedThreadLineage,
@@ -114,6 +115,11 @@ export const Row = Schema.Struct({
     }),
   ),
   issues: Schema.optional(Schema.Array(RowIssue)),
+  titleFailure: Schema.optional(
+    Schema.Struct({ requestId: CommandId, reason: Schema.String }).annotate({
+      description: "Why no new title was written when one was last asked for.",
+    }),
+  ),
   arrived: Schema.optional(
     Schema.Struct({
       from: Schema.String.annotate({ description: "The link the thread moved here over." }),
@@ -412,6 +418,7 @@ const rowOf = (
   const fork = forkOf(thread);
   const pullRequest = pullRequestOf(thread);
   const issues = issuesOf(thread)?.map(({ url: _url, ...issue }) => issue);
+  const title = thread.source.lastTitleRegeneration;
   return {
     threadId: thread.id,
     projectId: thread.projectId,
@@ -440,6 +447,14 @@ const rowOf = (
     ...(fork === undefined ? {} : { forkOf: fork }),
     ...(sideChats === undefined ? {} : { sideChats }),
     ...(issues === undefined ? {} : { issues }),
+    ...(title?.status === "failed"
+      ? {
+          titleFailure: {
+            requestId: title.requestId,
+            reason: title.message ?? "Title generation failed.",
+          },
+        }
+      : {}),
     ...(thread.linkOrigin != null && isMovedThreadId(thread.id)
       ? {
           arrived: {

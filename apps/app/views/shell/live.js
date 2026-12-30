@@ -152,6 +152,8 @@ const projectEdits = new Map();
 const endings = new Map();
 const groupEdits = new Map();
 const threadEdits = new Map();
+/** The failure each thread already had when a new title was asked for, by thread. */
+const titlesAsked = new Map();
 
 function invoke(id, input, machine = machineOf(input.threadId)) {
   const key = "shell:" + ++serial;
@@ -805,6 +807,7 @@ function reindex() {
     new Date().toISOString(),
   );
   for (const item of leaving) snapshot.threads.set(item.threadId, item);
+  tellTitleFailures();
   if (layout !== "by-project" || !projects) return;
   const rows = new Map();
   for (const project of projects.values()) {
@@ -957,12 +960,24 @@ function editGroup(group, name) {
   });
 }
 
+function threadName(threadId) {
+  const thread = snapshot.threads.get(threadId);
+  return thread?.title ? "“" + thread.title + "”" : "Thread";
+}
+
+function tellTitleFailures() {
+  for (const [threadId, before] of titlesAsked) {
+    const failure = snapshot.threads.get(threadId)?.titleFailure;
+    if (!failure || failure.requestId === before) continue;
+    titlesAsked.delete(threadId);
+    threadEdits.set(threadId, { title: threadName(threadId), error: failure.reason });
+  }
+}
+
 function invokeThread(threadId, command, fields) {
   if (!connected || threadEdits.get(threadId)?.key) return;
-  const thread = snapshot.threads.get(threadId);
-  const title = thread?.title ? "“" + thread.title + "”" : "Thread";
   threadEdits.set(threadId, {
-    title,
+    title: threadName(threadId),
     key: invoke(command, { threadId, ...fields }),
   });
 }
@@ -1269,6 +1284,13 @@ module.exports = {
       if (patch.selectThread) select(id);
       if (patch.closeThreadMenu !== undefined) sidebar.closeThreadMenu(patch.closeThreadMenu);
       if (patch.renameThread) sidebar.startRenameThread(id);
+      if (patch.renameGroup) {
+        panels.setSidebar(true);
+        sidebar.startRenameGroup(id, patch.renameGroup);
+      }
+      if (patch.titleAsked)
+        titlesAsked.set(id, snapshot.threads.get(id)?.titleFailure?.requestId ?? null);
+      if (patch.editError) threadEdits.set(id, { title: threadName(id), error: patch.editError });
       if (patch.linkedSurfaces) linkedSurfaces.set(id, patch.linkedSurfaces);
       if (patch.deleting !== undefined) {
         if (patch.deleting) deleting.add(id);
@@ -1732,6 +1754,7 @@ module.exports = {
           worktreePath: known.worktreePath,
           move: known.move,
           sideChats: known.sideChats,
+          group: known.group,
           modelSelection: known.modelSelection,
           unlisted: !snapshot.threads.has(known.threadId),
           parent: parentOf(known),
@@ -1758,6 +1781,10 @@ module.exports = {
                         id: "header-" + selection,
                         input: {
                           thread: headerThread,
+                          groups:
+                            headerThread && !headerThread.unlisted
+                              ? sidebar.groupsFor(snapshot, headerThread)
+                              : null,
                           selected: selection,
                           panel: panel.active,
                           project,

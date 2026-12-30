@@ -8,7 +8,7 @@ use rune_kit::{
 use rune_psychoscript::{Data, HostNode};
 use std::{
     cell::{Cell, RefCell},
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     path::Path,
     rc::Rc,
 };
@@ -636,12 +636,12 @@ fn offer_of(url: &str, state: Option<WebImage>) -> String {
 }
 
 /// Puts a link that loads it in the place of each image from the web that isn't loaded, since
-/// only asking for it already tells its site, and with `names` a link in the place of `$name`.
+/// only asking for it already tells its site, and one in the place of each `$name` of `skills`.
 fn link_up(
     images: Option<std::collections::BTreeMap<String, WebImage>>,
-    names: bool,
+    skills: BTreeSet<String>,
 ) -> InputTransform {
-    let key = (images.clone(), names);
+    let key = (images.clone(), skills.clone());
     InputTransform::new(move |text| {
         use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd, TextMergeWithOffset};
         let mut edits = Vec::new();
@@ -653,9 +653,9 @@ fn link_up(
             match event {
                 Event::Start(Tag::CodeBlock(_)) => in_code = true,
                 Event::End(TagEnd::CodeBlock) => in_code = false,
-                Event::Text(_) if names && !in_code && link.is_none() => {
+                Event::Text(_) if !skills.is_empty() && !in_code && link.is_none() => {
                     edits.extend(
-                        reference::named(text, range)
+                        reference::named(text, range, &skills)
                             .into_iter()
                             .map(|(range, link)| InputEdit::new(range, link)),
                     );
@@ -724,7 +724,13 @@ pub fn node(
         let on_media = args.press_later("onMedia");
         let on_load_image = args.press_later("onLoadImage");
         let elsewhere = args.flag("elsewhere");
-        let names = references && (src.contains('$') || src.trim_start().starts_with('/'));
+        let skills: BTreeSet<String> = match args.data("skills") {
+            Some(Data::List(names)) => names
+                .iter()
+                .filter_map(|name| name.as_str().map(str::to_owned))
+                .collect(),
+            _ => Default::default(),
+        };
         let web_images = (on_load_image.is_some() && src.contains("![") && src.contains("http"))
             .then(|| {
                 sources
@@ -798,8 +804,8 @@ pub fn node(
         if !highlights.is_empty() {
             md = md.highlights(highlights);
         }
-        if names || web_images.is_some() {
-            md = md.input_transform(link_up(web_images, names));
+        if !skills.is_empty() || web_images.is_some() {
+            md = md.input_transform(link_up(web_images, skills));
         }
         md = md.block_keys(block_starts.iter().enumerate().map(
             |(idx, &start)| match &active_block {
@@ -1269,6 +1275,7 @@ pub fn node(
                 | "cwd"
                 | "webOnly"
                 | "references"
+                | "skills"
                 | "streaming"
                 | "selectable"
                 | "maxWidth"

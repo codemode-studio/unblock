@@ -299,6 +299,11 @@ function session({ threadId, cwd, tab }, call, interrupt) {
           (item) => item.source !== "stack-dismissed" && sameUrl(item.url, named),
         ) ||
           sameUrl(currentThread?.linkedPullRequest?.url, named)));
+    const watch = currentThread?.pullRequests?.find((item) =>
+      sameUrl(item.url, request?.url),
+    )?.watch;
+    const watchWith = (input) =>
+      act("watch", "threads.watchPullRequest", { threadId, pullRequest: request.url, ...input });
     const retry = () => {
       const again = number;
       number = null;
@@ -446,6 +451,14 @@ function session({ threadId, cwd, tab }, call, interrupt) {
               },
             )
         : null,
+      watch:
+        threadId && open
+          ? {
+              until: watch ? (watch.until ?? "checks") : null,
+              start: (until) => watchWith({ until }),
+              stop: () => watchWith({ watching: false }),
+            }
+          : null,
       checkout:
         !primary && open && request.headBranch
           ? () => act("checkout", "source-control.checkout", {})
