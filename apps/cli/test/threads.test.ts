@@ -1260,6 +1260,56 @@ describe("the threads extension", IN_ORDER, () => {
   );
 
   it(
+    "lets an agent send the first message to a thread it started, and no later one",
+    SLOW,
+    async () => {
+      const starter = await turnOf("auto-accept-edits", "Starting thread");
+      const bystander = await turnOf("auto-accept-edits", "Other thread");
+      if (starter.mcp === undefined || bystander.mcp === undefined)
+        throw new Error("No MCP session.");
+      const agent = await connect(starter.mcp.url, starter.mcp.authorization);
+      const other = await connect(bystander.mcp.url, bystander.mcp.authorization);
+      const created = await agent.call("threads_create", {
+        folder: folder(),
+        modelSelection: { instanceId: "scripted", model: "scripted-model" },
+        accessMode: "auto-accept-edits",
+      });
+      const { threadId } = JSON.parse(created.text) as { threadId: string };
+      const first = { threadId, text: "Fix the upload", messageId: "first" };
+
+      const byOther = await other.call("threads_send", first);
+      const sent = JSON.parse((await agent.call("threads_send", first)).text) as Sent;
+      const turn = await run(nextTurn(threadId));
+      const again = JSON.parse((await agent.call("threads_send", first)).text) as Sent;
+      const checked = JSON.parse(
+        (await agent.call("threads_checkSend", { threadId, messageId: "first" })).text,
+      ) as { recorded: boolean };
+      const later = await agent.call("threads_send", { threadId, text: "And the download" });
+      await run(
+        Effect.forEach([turn.turn, starter.turn, bystander.turn], complete, { discard: true }),
+      );
+
+      const refused = (thread: string) => ({
+        text: `threads.send failed: The agent of thread ${thread} can act only on its own thread and the tasks it delegated, not on ${threadId}.`,
+        isError: true,
+      });
+      expect({
+        byOther,
+        runs: [sent.runId, again.runId],
+        started: turn.text.endsWith("Fix the upload"),
+        checked: checked.recorded,
+        later,
+      }).toEqual({
+        byOther: refused(bystander.threadId),
+        runs: [turn.runId, turn.runId],
+        started: true,
+        checked: true,
+        later: refused(starter.threadId),
+      });
+    },
+  );
+
+  it(
     "refuses a caller that would start or drive an agent with more access than it has",
     SLOW,
     async () => {

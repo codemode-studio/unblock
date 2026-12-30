@@ -993,8 +993,12 @@ export const register = Effect.fnUntraced(function* (
    * sending and answering do.
    */
   const mayDrive = (caller: Caller, threadId: ThreadId, doing: string, tasks = false) =>
-    (tasks ? ownThreadOrTask(caller, threadId) : ownThread(caller, threadId)).pipe(
-      Effect.andThen(changeable(caller, threadId)),
+    Effect.andThen(
+      tasks ? ownThreadOrTask(caller, threadId) : ownThread(caller, threadId),
+      withItsAccess(caller, threadId, doing),
+    );
+  const withItsAccess = (caller: Caller, threadId: ThreadId, doing: string) =>
+    changeable(caller, threadId).pipe(
       Effect.tap((thread) =>
         Effect.flatMap(answersTo(caller, thread), (all) =>
           Effect.forEach(
@@ -1315,10 +1319,26 @@ export const register = Effect.fnUntraced(function* (
       Effect.mapError(failure),
     );
 
+  const startedBy = (caller: Caller, threadId: ThreadId) =>
+    caller.thread === undefined
+      ? Effect.succeed(false)
+      : Effect.map(starts.by(threadId), (by) => by === caller.thread);
+
+  /** The agent that started a thread sends its first message, and may retry that one. */
+  const opens = (caller: Caller, threadId: ThreadId, messageId: string | undefined) =>
+    Effect.gen(function* () {
+      if (!(yield* startedBy(caller, threadId))) return false;
+      const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(failure));
+      if (shell?.latestRunId === null) return true;
+      return (
+        messageId !== undefined && (yield* recorded(threadId, storedMessageId(threadId, messageId)))
+      );
+    });
+
   yield* Command.handle(CheckSend, (input, caller) =>
     Effect.gen(function* () {
       const { threadId } = input;
-      yield* ownThreadOrTask(caller, threadId);
+      if (!(yield* startedBy(caller, threadId))) yield* ownThreadOrTask(caller, threadId);
       const thread = yield* changeable(caller, threadId);
       if (thread.deletedAt !== null) return yield* refuse("This thread no longer exists.");
       const messageId = storedMessageId(threadId, input.messageId);
@@ -1405,7 +1425,9 @@ export const register = Effect.fnUntraced(function* (
   yield* Command.handle(Send, (input, caller) =>
     Effect.gen(function* () {
       const threadId = yield* threadOf(caller, input.threadId);
-      const thread = yield* mayDrive(caller, threadId, "sending to it", true);
+      const thread = yield* (yield* opens(caller, threadId, input.messageId))
+        ? withItsAccess(caller, threadId, "sending to it")
+        : mayDrive(caller, threadId, "sending to it", true);
       yield* staysHere(thread, "sending to it");
       if (
         input.instructions !== undefined &&
