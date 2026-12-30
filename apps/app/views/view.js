@@ -2325,13 +2325,8 @@ const noProject = { id: null, title: "No project", noProject: true };
 
 function tile(project, size = 20) {
   if (project.noProject) return icon("folder", "icon-weak", size);
-  return identityTile(
-    project.title,
-    size,
-    project.projectIcon,
-    project.faviconPath,
-    project.workspaceRoot,
-  );
+  const { title, projectIcon, faviconPath, workspaceRoot } = project.look ?? project;
+  return identityTile(title, size, projectIcon, faviconPath, workspaceRoot);
 }
 
 function tileRadius(size) {

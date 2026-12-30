@@ -2,6 +2,10 @@ use super::*;
 
 /// The draft window with the linked machine `studio` running, and the stream of its sidebar.
 fn linked() -> (Runtime<Window>, Receiver<Value>, String) {
+    linked_beside(json!({"id":"p","title":"Project","workspaceRoot":"/repo"}))
+}
+
+fn linked_beside(project: Value) -> (Runtime<Window>, Receiver<Value>, String) {
     let (mut rt, rx) = live_runtime();
     let stream = connect_thread(&mut rt, &rx);
     deliver(
@@ -37,11 +41,7 @@ fn linked() -> (Runtime<Window>, Receiver<Value>, String) {
     calls.extend(rx.try_iter());
     for call in calls {
         if call["params"]["id"] == "projects.list" {
-            reply(
-                &mut rt,
-                &call,
-                json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}]}),
-            );
+            reply(&mut rt, &call, json!({"projects":[project]}));
         } else if call["params"]["id"] == "machines.linked" {
             deliver(
                 &mut rt,
@@ -167,6 +167,42 @@ fn threads_of_a_linked_machine_are_listed_and_everything_they_ask_goes_there() {
     );
     rt.frame(0.5);
     assert!(rt.find("far").is_none() && rt.find("t").is_some());
+}
+
+#[test]
+fn a_project_on_two_machines_shows_the_icon_it_has_here() {
+    let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures");
+    let icon = "project-icons/monodrive.png";
+    let repository = json!({"canonicalKey":"github.com/example/monodrive"});
+    let (mut rt, rx, _) = linked_beside(json!({
+        "id":"p","title":"Project","workspaceRoot":fixtures,"faviconPath":icon,
+        "repositoryIdentity":repository
+    }));
+    let has_letter = |rt: &Runtime<Window>| {
+        let [_, top, _, height] = rect(rt, "far");
+        rt.elements().iter().any(|e| {
+            e.text.as_deref() == Some("P") && (top..top + height).contains(&e.rect[1])
+        })
+    };
+    assert!(has_letter(&rt), "nothing says yet which repository it is");
+
+    let list = there(&rx, "projects.list");
+    assert_eq!(list["params"]["input"]["machine"], "studio");
+    reply(
+        &mut rt,
+        &list,
+        json!({"machine":"key","output":{"projects":[
+            {"id":"p","title":"Project","workspaceRoot":"/there/repo","repositoryIdentity":repository}
+        ]}}),
+    );
+    rt.frame(0.1);
+    let image = crate::images::resolve_image(icon, Some(fixtures)).expect("an image source");
+    while !image.is_ready() {
+        std::thread::yield_now();
+    }
+    rt.frame(0.1);
+    rt.frame(0.1);
+    assert!(!has_letter(&rt));
 }
 
 #[test]

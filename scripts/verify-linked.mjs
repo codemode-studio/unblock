@@ -102,7 +102,12 @@ await there.verify(async () => {
     async (socket) => {
       await here.run("settings.set", { id: "machines.name", value: "macbook" });
       origin(here.repo, here.env);
-      await here.run("projects.add", { folder: here.repo, title: "Monodrive" });
+      copyFileSync("apps/app/fixtures/project-icons/monodrive.png", join(here.repo, "icon.png"));
+      const { project: monodriveHere } = await here.run("projects.add", {
+        folder: here.repo,
+        title: "Monodrive",
+      });
+      await here.run("projects.update", { projectId: monodriveHere.id, faviconPath: "icon.png" });
       const nearby = await here.run("threads.create", {
         folder: here.repo,
         title: "Speed up thread reads",
@@ -265,6 +270,12 @@ await there.verify(async () => {
           const { link } = await there.run("machines.pair", { kind: "link", level: "full-access" });
           await here.run("machines.link", { link, name: "studio" });
           await timed("listed after linking", () => wait({ text: "Benchmark startup on Linux" }));
+          const lettered = async () => {
+            const seen = await elements();
+            const [, top, , height] = seen.find((e) => e.key === old.threadId).rect;
+            return seen.some((e) => e.text === "M" && e.rect[1] >= top && e.rect[1] < top + height);
+          };
+          await settles(lettered, false, "the project there lacks the icon it has here");
           await shot("1-sidebar");
 
           await tap(old.threadId);

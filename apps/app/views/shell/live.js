@@ -109,6 +109,8 @@ function discardDraft(id) {
 const deleteErrors = new Map();
 const deleting = new Set();
 const linkedSurfaces = new Map();
+/** This machine's projects, by the repository each is the only one of here. */
+let projectsByRepository = new Map();
 let stream = "1";
 let settledLimit = 0;
 let paging;
@@ -153,6 +155,16 @@ function machineOf(threadId) {
 /** `size` in steps, so resizing the window only redraws the conversation now and then. */
 const stepped = (size) => Math.floor(size / 80) * 80;
 
+/** `list` by repository, leaving out one that several share, as Settings groups them. */
+function byRepository(list) {
+  const known = new Map();
+  for (const project of list) {
+    const repository = project.repositoryIdentity?.canonicalKey;
+    if (repository) known.set(repository, known.has(repository) ? null : project);
+  }
+  return new Map([...known].filter(([, project]) => project));
+}
+
 function listedProjects(frame) {
   if (frame.error) {
     revealProject = null;
@@ -175,6 +187,7 @@ function listedProjects(frame) {
       repositoryIdentity: project.repositoryIdentity,
     });
   }
+  projectsByRepository = byRepository(projects.values());
   if (restoringProject) {
     draftTarget = projects.get(restoringProject) ?? noProject;
     restoringProject = null;
@@ -418,6 +431,33 @@ function projectFrom(name, project) {
   };
 }
 
+function listProjectsOf(name, machine) {
+  machine.listing = invoke("projects.list", {}, name);
+}
+
+function linkedProjectsListed(name, machine, frame) {
+  machine.listing = null;
+  if (frame.error) return false;
+  machine.repositories = new Map(
+    byRepository(frame.result.projects)
+      .entries()
+      .map(([repository, { id }]) => [name + "/" + id, repository]),
+  );
+  reindex();
+  return true;
+}
+
+const hasIcon = ({ projectIcon, faviconPath }) => !!(projectIcon || faviconPath);
+
+/** A project of `machine`, looking as the one of the same repository does here. */
+function asHere(machine, project) {
+  const here = projectsByRepository.get(machine.repositories?.get(project.id));
+  if (!here) return project;
+  const look =
+    hasIcon(here) || !hasIcon(project) ? here : { ...project, workspaceRoot: here.workspaceRoot };
+  return { ...project, look };
+}
+
 function linkedSidebar(name, machine, frame) {
   if (!frame.chunk) {
     machine.key = null;
@@ -433,6 +473,7 @@ function linkedSidebar(name, machine, frame) {
         machine.rows = item.rows.map((each) => fromMachine(name, each));
         machine.projects = item.projects.map((each) => projectFrom(name, each));
         for (const each of machine.rows) placed.delete(each.threadId);
+        listProjectsOf(name, machine);
         break;
       case "row.updated":
         placed.delete(item.row.threadId);
@@ -450,6 +491,7 @@ function linkedSidebar(name, machine, frame) {
           name + "/" + item.project.id,
           projectFrom(name, item.project),
         );
+        listProjectsOf(name, machine);
         break;
       case "project.removed":
         update(machine.projects, "id", name + "/" + item.projectId);
@@ -472,6 +514,7 @@ function receive(answer) {
   if (linkedWatch && frame.id === linkedWatch) return linksChanged(frame);
   for (const [name, machine] of machines)
     if (machine.key === frame.id) return linkedSidebar(name, machine, frame);
+    else if (machine.listing === frame.id) return linkedProjectsListed(name, machine, frame);
   if (frame.id.startsWith("devtools:")) return developer?.receive?.(frame) ?? false;
   if (frame.id.startsWith("project-picker:")) return picker.receive(frame);
   if (notificationsWatch && frame.id === notificationsWatch) {
@@ -642,7 +685,11 @@ function reindex() {
     {
       ...data,
       rows: staying,
-      projects: data.projects.concat(...machines.values().map((machine) => machine.projects)),
+      projects: data.projects.concat(
+        ...machines
+          .values()
+          .map((machine) => machine.projects.map((project) => asHere(machine, project))),
+      ),
     },
     [],
     null,
