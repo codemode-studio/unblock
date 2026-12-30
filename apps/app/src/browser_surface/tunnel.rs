@@ -1,6 +1,7 @@
-//! What a page of a linked machine's thread connects through: a proxy on this machine that only
-//! its own engine can use. `localhost` and private addresses are the linked machine's, so those
-//! connections open there. Everything else opens from here.
+//! What some pages connect through: a proxy on this machine that only their own engine can use.
+//! Public addresses open from here. For a linked machine's thread, `localhost` and private
+//! addresses are that machine's, so those connections open there. For a page an agent wrote they
+//! lead nowhere.
 
 use crate::{
     kernel::{Event, HANDSHAKE_TIMEOUT, session_with_timeout},
@@ -32,7 +33,7 @@ const REACH: Duration = Duration::from_secs(10);
 const WRITTEN: Duration = Duration::from_secs(30);
 
 /// Letters nobody can guess.
-pub(super) fn secret() -> io::Result<String> {
+pub(crate) fn secret() -> io::Result<String> {
     let mut bytes = [0; 24];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
@@ -48,49 +49,72 @@ struct Carrier {
     closed: AtomicBool,
 }
 
-pub(super) struct Proxy {
-    carrier: Arc<Carrier>,
+/// The whole answer to a request for `http://host/path`, when the app itself is that host.
+type Answers = dyn Fn(&str, &str) -> Option<Vec<u8>> + Send + Sync;
+
+/// What `localhost` and private addresses are.
+#[derive(Clone)]
+enum Private {
+    Machine(Arc<Carrier>),
+    Refused(Arc<Answers>),
+}
+
+pub(crate) struct Proxy {
+    private: Private,
+    closed: Arc<AtomicBool>,
     address: SocketAddr,
     password: String,
 }
 
 impl Proxy {
     pub(super) fn start(source: Source, open: Call, write: Call) -> io::Result<Self> {
-        let listener = TcpListener::bind(("127.0.0.1", 0))?;
-        let address = listener.local_addr()?;
-        let password = secret()?;
-        let carrier = Arc::new(Carrier {
+        Self::listen(Private::Machine(Arc::new(Carrier {
             source,
             open,
             write,
             writer: Mutex::default(),
             routes: Mutex::default(),
             closed: AtomicBool::new(false),
-        });
-        let accepting = carrier.clone();
+        })))
+    }
+
+    /// Reaches public addresses only, and what `answers` serves itself.
+    pub(crate) fn public_only(
+        answers: impl Fn(&str, &str) -> Option<Vec<u8>> + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        Self::listen(Private::Refused(Arc::new(answers)))
+    }
+
+    fn listen(private: Private) -> io::Result<Self> {
+        let listener = TcpListener::bind(("127.0.0.1", 0))?;
+        let address = listener.local_addr()?;
+        let password = secret()?;
+        let closed = Arc::new(AtomicBool::new(false));
+        let (accepting, ended) = (private.clone(), closed.clone());
         let expected = format!("Basic {}", STANDARD.encode(format!("{USER}:{password}")));
         std::thread::Builder::new()
             .name("unblock-tunnel".into())
             .spawn(move || {
                 for near in listener.incoming() {
-                    if accepting.closed.load(Ordering::Acquire) {
+                    if ended.load(Ordering::Acquire) {
                         return;
                     }
                     let Ok(near) = near else { continue };
-                    let (carrier, expected) = (accepting.clone(), expected.clone());
+                    let (private, expected) = (accepting.clone(), expected.clone());
                     let _ = std::thread::Builder::new()
                         .name("unblock-tunnel-page".into())
-                        .spawn(move || serve(&carrier, near, &expected));
+                        .spawn(move || serve(&private, near, &expected));
                 }
             })?;
         Ok(Self {
-            carrier,
+            private,
+            closed,
             address,
             password,
         })
     }
 
-    pub(super) fn config(&self) -> RemoteProxyConfig {
+    pub(crate) fn config(&self) -> RemoteProxyConfig {
         RemoteProxyConfig {
             host: self.address.ip().to_string(),
             port: self.address.port(),
@@ -103,9 +127,12 @@ impl Proxy {
 
 impl Drop for Proxy {
     fn drop(&mut self) {
-        self.carrier.closed.store(true, Ordering::Release);
-        lock(&self.carrier.routes).clear();
-        lock(&self.carrier.writer).take();
+        self.closed.store(true, Ordering::Release);
+        if let Private::Machine(carrier) = &self.private {
+            carrier.closed.store(true, Ordering::Release);
+            lock(&carrier.routes).clear();
+            lock(&carrier.writer).take();
+        }
         // Wakes the listener, which then ends.
         let _ = TcpStream::connect(self.address);
     }
@@ -334,7 +361,7 @@ impl Far {
     }
 }
 
-/// The public address of `host`, or none when it is the linked machine's to find.
+/// The public address of `host`, or none when it has another.
 fn public_address(host: &str, port: u16) -> Option<SocketAddr> {
     let name = host.trim_end_matches('.').to_ascii_lowercase();
     if name == "localhost" || name.ends_with(".localhost") {
@@ -371,12 +398,20 @@ impl Back {
     }
 }
 
-fn reach(carrier: &Arc<Carrier>, host: &str, port: u16) -> io::Result<(Far, Back)> {
+fn reach(private: &Private, host: &str, port: u16) -> io::Result<(Far, Back)> {
+    let refused = || io::Error::from(io::ErrorKind::PermissionDenied);
     if let Some(address) = public_address(host, port) {
         let far = TcpStream::connect_timeout(&address, REACH)?;
+        // This machine can have a public address of its own.
+        if matches!(private, Private::Refused(_)) && far.local_addr()?.ip() == address.ip() {
+            return Err(refused());
+        }
         far.set_nodelay(true)?;
         return Ok((Far::Direct(far.try_clone()?), Back::Direct(far)));
     }
+    let Private::Machine(carrier) = private else {
+        return Err(refused());
+    };
     let (far, back) = carrier.connect(host, port)?;
     Ok((Far::Carried(far), Back::Carried(back)))
 }
@@ -508,13 +543,13 @@ fn pass_body(head: &Head, near: &mut impl BufRead, far: &mut Far) -> io::Result<
 
 /// Serves one connection of the engine's. Dropping it is how a page hears that a server can't be
 /// reached, as it would without a proxy.
-fn serve(carrier: &Arc<Carrier>, near: TcpStream, expected: &str) {
+fn serve(private: &Private, near: TcpStream, expected: &str) {
     let _ = near.set_nodelay(true);
-    let _ = exchange(carrier, &near, expected);
+    let _ = exchange(private, &near, expected);
     let _ = near.shutdown(Shutdown::Both);
 }
 
-fn exchange(carrier: &Arc<Carrier>, near: &TcpStream, expected: &str) -> io::Result<()> {
+fn exchange(private: &Private, near: &TcpStream, expected: &str) -> io::Result<()> {
     let mut reader = BufReader::new(near.try_clone()?);
     let mut writer = near.try_clone()?;
     let mut held: Option<(String, u16, Far)> = None;
@@ -530,7 +565,7 @@ fn exchange(carrier: &Arc<Carrier>, near: &TcpStream, expected: &str) -> io::Res
             .destination()
             .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
         if head.method == "CONNECT" {
-            let (mut far, back) = reach(carrier, &host, port)?;
+            let (mut far, back) = reach(private, &host, port)?;
             writer.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")?;
             back.pass_to(near)?;
             let mut chunk = vec![0; CHUNK];
@@ -543,11 +578,16 @@ fn exchange(carrier: &Arc<Carrier>, near: &TcpStream, expected: &str) -> io::Res
                 far.send(&chunk[..read])?;
             }
         }
+        if let Private::Refused(answers) = private
+            && let Some(answer) = answers(&host, &path)
+        {
+            return writer.write_all(&answer);
+        }
         if held
             .as_ref()
             .is_none_or(|(at, on, _)| (at, *on) != (&host, port))
         {
-            let (far, back) = reach(carrier, &host, port)?;
+            let (far, back) = reach(private, &host, port)?;
             back.pass_to(near)?;
             held = Some((host, port, far));
         }
@@ -624,5 +664,32 @@ mod tests {
         near.read_to_string(&mut said).unwrap();
         assert!(said.starts_with("HTTP/1.1 407 "), "{said}");
         assert!(!said.contains("200"), "{said}");
+    }
+
+    #[test]
+    fn a_page_an_agent_wrote_reaches_nothing_on_this_machine_or_its_network() {
+        let kept = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        kept.set_nonblocking(true).unwrap();
+        let port = kept.local_addr().unwrap().port();
+        let proxy = Proxy::public_only(|host, path| {
+            (host == "page.localhost").then(|| format!("the page at {path}").into_bytes())
+        })
+        .unwrap();
+        let sign_in = STANDARD.encode(format!("{USER}:{}", proxy.password));
+        let ask = |request: &str| {
+            let mut near = TcpStream::connect(proxy.address).unwrap();
+            let head =
+                format!("{request} HTTP/1.1\r\nProxy-Authorization: Basic {sign_in}\r\n\r\n");
+            near.write_all(head.as_bytes()).unwrap();
+            let mut said = String::new();
+            let _ = near.read_to_string(&mut said);
+            said
+        };
+        assert_eq!(ask("GET http://page.localhost/"), "the page at /");
+        for private in ["127.0.0.1", "localhost", "[::1]", "other.localhost"] {
+            assert_eq!(ask(&format!("GET http://{private}:{port}/")), "");
+            assert_eq!(ask(&format!("CONNECT {private}:{port}")), "");
+        }
+        assert_eq!(kept.accept().unwrap_err().kind(), io::ErrorKind::WouldBlock);
     }
 }

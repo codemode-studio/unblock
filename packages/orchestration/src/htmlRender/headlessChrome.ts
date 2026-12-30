@@ -18,6 +18,8 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { publicProxy } from "./publicProxy.ts";
+
 export class HtmlRenderBrowserError extends Schema.TaggedError<HtmlRenderBrowserError>()(
   "HtmlRenderBrowserError",
   {
@@ -52,6 +54,7 @@ const VIEWPORT_HEIGHT = 800;
 const MAX_CAPTURE_HEIGHT = 4_000;
 const CAPTURE_TIMEOUT = "20 seconds";
 // Chrome blocks file access; images arrive inlined. Browser-only .localhost permits secure contexts and HTTP resources.
+// publicProxy blocks local networks; pinning the main frame and forbidding popups keeps captures on the page.
 const PAGE_ORIGIN = "http://un-page.localhost";
 const PAGE_URL = `${PAGE_ORIGIN}/page.html`;
 const PAGE_NAME = "page.html";
@@ -96,6 +99,8 @@ const decodeRequestPaused = Schema.decodeUnknownOption(
   Schema.Struct({
     requestId: Schema.String,
     request: Schema.Struct({ url: Schema.String }),
+    frameId: Schema.optional(Schema.String),
+    resourceType: Schema.optional(Schema.String),
   }),
 );
 const decodeLogEntryAdded = Schema.decodeUnknownOption(
@@ -200,6 +205,7 @@ const Measured = Schema.Struct({ result: Schema.Struct({ value: Schema.Finite })
 const EXIT_SIGNAL = /signal: '(SIG[A-Z0-9]+)'/;
 
 interface PageEvents {
+  readonly mainFrameId: string;
   body: Uint8Array | undefined;
   loaded: Deferred.Deferred<void, BrowserFailure> | undefined;
   readonly consoleMessages: Array<ConsoleMessage>;
@@ -214,6 +220,11 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
 }) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const platform = yield* HostProcess.Platform;
+  const proxy = yield* publicProxy.pipe(
+    Effect.mapError(
+      (cause) => new HtmlRenderBrowserError({ reason: "the preview proxy could not start", cause }),
+    ),
+  );
   const outgoing = yield* Queue.unbounded<Uint8Array>();
   const child = yield* spawner
     .spawn(
@@ -225,10 +236,11 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
           "--no-first-run",
           "--no-default-browser-check",
           "--disable-gpu",
+          "--enable-unsafe-swiftshader",
           "--hide-scrollbars",
           "--mute-audio",
           "--block-new-web-contents",
-          "--proxy-server=127.0.0.1:9",
+          `--proxy-server=socks5://127.0.0.1:${proxy.port}`,
           // Loopback would otherwise skip the proxy.
           "--proxy-bypass-list=<-loopback>",
           // WebRTC would otherwise send UDP, which no proxy carries.
@@ -334,11 +346,18 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       if (url === PAGE_URL && body !== undefined) {
         return yield* fulfillPage(sessionId, paused.requestId, body);
       }
-      return yield* post(
-        "Fetch.failRequest",
-        { requestId: paused.requestId, errorReason: "AccessDenied" },
-        sessionId,
-      );
+      // Subframes may show other sites covered by Local Network Access; the main frame stays on Unblock's page.
+      const otherSiteFrame =
+        paused.resourceType === "Document" &&
+        paused.frameId !== page.mainFrameId &&
+        !url.startsWith(`${PAGE_ORIGIN}/`);
+      return yield* otherSiteFrame
+        ? post("Fetch.continueRequest", { requestId: paused.requestId }, sessionId)
+        : post(
+            "Fetch.failRequest",
+            { requestId: paused.requestId, errorReason: "AccessDenied" },
+            sessionId,
+          );
     }
     const consoleMessage = consoleMessageFromEvent(message.method, message.params);
     if (!consoleMessage) return yield* Effect.void;
@@ -459,6 +478,8 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       Schema.Struct({ sessionId: Schema.String }),
     );
     const events: PageEvents = {
+      // A page target's id is its main frame's id.
+      mainFrameId: targetId,
       body: undefined,
       loaded: undefined,
       consoleMessages: [],
@@ -586,7 +607,16 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
     return { load, readText, screenshot, consoleMessages, close };
   });
 
-  return { openPage };
+  // Each capture opens one page per browser, so this note belongs to that page alone.
+  const fakeIpNote = (): ReadonlyArray<ConsoleMessage> =>
+    [...proxy.fakeIpHosts].map(([host, address]) => ({
+      level: "warning",
+      text: clipConsoleText(
+        `DNS returned blocked 198.18.0.0/15 addresses, which may come from Clash or Mihomo fake-IP DNS. Inline the resource, add its host to fake-ip-filter, or switch DNS to redir-host. Affected host: ${host} (${address})`,
+      ),
+    }));
+
+  return { openPage, fakeIpNote };
 });
 
 const scratchDirectory = Effect.gen(function* () {
@@ -626,7 +656,7 @@ export const captureHtmlScreenshot = Effect.fn("headlessChrome.captureHtmlScreen
       png,
       contentHeight,
       capturedHeight,
-      consoleMessages: page.consoleMessages(),
+      consoleMessages: [...page.consoleMessages(), ...browser.fakeIpNote()],
     };
   },
   Effect.scoped,

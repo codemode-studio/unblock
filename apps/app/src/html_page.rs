@@ -1,15 +1,17 @@
-//! The HTML pages a thread shows in place. The browser engine draws each one, offline and apart
-//! from the pages of the Browser, only while its row is on or near the screen.
+//! The HTML pages a thread shows in place. An engine of their own draws them, each only while its
+//! row is on or near the screen. They load what is public on the web, and nothing on this machine
+//! or its network.
 
 use crate::{
+    browser_surface::tunnel::{self, Proxy},
     images,
     markdown::LightboxImage,
+    surface_link::lock,
     theme::{Colors, Palette},
     web_surface,
     window::Window,
 };
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use browser_pane::{BrowserHost, EngineStatus, PreviewFetchRequest, PreviewResponder, PreviewSpec};
+use browser_pane::{BrowserHost, ContextKind, EngineStatus};
 use rune::{
     Color, El, Key, KeyEvent, MagnifyEvent, RegionToken, RetainedRegion, TextStyle, Tx, WheelEvent,
     col, el, text, time::Instant,
@@ -22,7 +24,7 @@ use std::{
     fmt::Write as _,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::atomic::AtomicBool,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -42,16 +44,25 @@ const ASKS_AGAIN: f64 = 0.3;
 /// A scroll of the thread goes on over a page that has something to scroll too.
 const SCROLL_GOES_ON: Duration = Duration::from_millis(200);
 
+/// A page runs scripts. It opens no windows, saves no files and gets none of this machine's devices.
+const HEADERS: &str = "Content-Type: text/html; charset=utf-8\r\n\
+    Content-Security-Policy: sandbox allow-scripts allow-same-origin\r\n\
+    Permissions-Policy: camera=(), microphone=(), geolocation=(), display-capture=(), \
+    clipboard-read=(), usb=(), serial=(), hid=(), midi=(), local-fonts=(), idle-detection=()\r\n\
+    Referrer-Policy: no-referrer\r\n\
+    Cache-Control: no-store\r\n\
+    X-Content-Type-Options: nosniff\r\n\
+    Connection: close\r\n";
+
 const LEAST_HEIGHT: f32 = 80.;
 /// The engine draws no larger side than this, in the display's own pixels.
 const LARGEST_SIDE: f32 = 8192.;
 const HEIGHTS_KEPT: usize = 400;
-const CHUNK: usize = 48 * 1024;
 const LARGEST_FILE: u64 = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Source {
-    Html(Rc<str>),
+    Html(Arc<str>),
     File { path: PathBuf, revision: u64 },
 }
 
@@ -61,18 +72,42 @@ enum Wish {
     Image { src: String, alt: String },
 }
 
+/// What the engine gets when it asks for a page.
+struct Document {
+    source: Source,
+    theme: Arc<Value>,
+    /// The theme it was last sent with.
+    sent: Arc<Value>,
+    sends: u64,
+}
+
+type Documents = Arc<Mutex<HashMap<String, Document>>>;
+
+/// The engine of the pages a thread shows. The Browser's isn't used: it copies a person's sign-ins
+/// into every place its pages can go online from.
+#[derive(Default)]
+pub(crate) struct Pages {
+    host: BrowserHost,
+    folder: Option<PathBuf>,
+    proxy: Option<Proxy>,
+    documents: Documents,
+}
+
 struct Page {
     title: String,
     source: Source,
     reload: bool,
     size: (f32, f32),
     zoom: f64,
-    theme: Rc<Value>,
+    theme: Arc<Value>,
     region: RetainedRegion,
     first_seen: Option<f64>,
     left_at: Option<f64>,
     tab: Option<u64>,
-    told_theme: Rc<Value>,
+    /// The name its document has in the engine, which no other page can guess.
+    name: String,
+    sends: u64,
+    told_theme: Arc<Value>,
     told_zoom: f64,
     listening: Option<u64>,
     again_at: Option<f64>,
@@ -104,7 +139,7 @@ pub(crate) fn any() -> bool {
     PAGES.with_borrow(|pages| !pages.is_empty())
 }
 
-pub(crate) fn any_on_screen() -> bool {
+fn any_on_screen() -> bool {
     PAGES.with_borrow(|pages| pages.values().any(|page| page.borrow().region.is_mounted()))
 }
 
@@ -118,7 +153,59 @@ fn key(id: &str) -> String {
     format!("html-page-{id}")
 }
 
+impl Pages {
+    pub(crate) fn host(&mut self) -> &mut BrowserHost {
+        &mut self.host
+    }
+
+    pub(crate) fn keep_in(&mut self, folder: PathBuf) {
+        self.host.keep_in(folder.clone());
+        lock(&self.documents).clear();
+        self.folder = Some(folder);
+        self.host.set_waker(Arc::new(web_surface::wake));
+        self.host
+            .set_message_waker(Arc::new(crate::browser_surface::wake));
+        self.host.set_shell_shortcut(|_| false);
+    }
+
+    pub(crate) fn quit(&mut self) {
+        self.proxy = None;
+        self.host.shutdown_sidecar();
+    }
+
+    /// Starts the engine, which is fetched the first time. In tests something stands in for it.
+    fn start(&mut self) {
+        let stands_in = || self.host.engine_socket().is_ok_and(|at| at.exists());
+        if self.folder.is_some() && (!cfg!(test) || stands_in()) {
+            self.host.start_install();
+        }
+    }
+
+    /// Everything a page loads goes through here, its own document too.
+    fn proxy(&mut self) -> std::io::Result<&Proxy> {
+        if self.proxy.is_none() {
+            let documents = self.documents.clone();
+            let answers = move |host: &str, path: &str| answer(&documents, host, path);
+            self.proxy = Some(Proxy::public_only(answers)?);
+        }
+        self.proxy
+            .as_ref()
+            .ok_or_else(|| std::io::ErrorKind::NotConnected.into())
+    }
+
+    fn context(name: &str, proxy: Option<&Proxy>) -> ContextKind {
+        ContextKind::RemoteServer {
+            server_id: name.to_owned(),
+            proxy: proxy.map(Proxy::config),
+        }
+    }
+}
+
 impl Page {
+    fn address(&self) -> String {
+        format!("http://{}/", self.name)
+    }
+
     fn begin(&mut self) {
         self.listening = None;
         self.again_at = None;
@@ -127,18 +214,43 @@ impl Page {
         self.told_zoom = 1.;
     }
 
-    fn open(&mut self, host: &mut BrowserHost) {
+    fn open(&mut self, pages: &mut Pages) -> std::io::Result<()> {
+        // A name under localhost makes it a page Chromium trusts, as one served with https is.
+        self.name = format!("{}.localhost", tunnel::secret()?);
+        self.sends = 0;
+        let context = Pages::context(&self.name, Some(pages.proxy()?));
+        let document = Document {
+            source: self.source.clone(),
+            theme: self.theme.clone(),
+            sent: self.theme.clone(),
+            sends: 0,
+        };
+        lock(&pages.documents).insert(self.name.clone(), document);
+        let host = &mut pages.host;
         let before = host.focused_tab_id();
         host.recover_transient_fault();
-        let artifact_id = "art_page".to_owned();
-        let path = "page.html".to_owned();
-        let spec = PreviewSpec::Artifact { artifact_id, path };
-        let tab = host.open_preview_tab("artifact://art_page/page.html", spec, false);
+        let tab = host.open_tab_with_context(&self.address(), Vec::new(), context, false, false);
         if let Some(before) = before {
             host.focus_tab(before);
         }
         self.begin();
         self.tab = Some(tab);
+        Ok(())
+    }
+
+    /// Gives the engine what the page is now, and takes note when it loaded again.
+    fn sync(&mut self, documents: &Documents) {
+        let mut documents = lock(documents);
+        let Some(document) = documents.get_mut(&self.name) else {
+            return;
+        };
+        document.source = self.source.clone();
+        document.theme = self.theme.clone();
+        if document.sends != self.sends {
+            self.sends = document.sends;
+            self.told_theme = document.sent.clone();
+            self.begin();
+        }
     }
 
     /// As it was before it was first on the screen. Its row can come back without being drawn again.
@@ -150,12 +262,14 @@ impl Page {
         self.note = None;
     }
 
-    fn close(&mut self, host: &mut BrowserHost) {
+    fn close(&mut self, pages: &mut Pages) {
         if let Some(call) = self.listening.take() {
-            host.cancel_cdp(call);
+            pages.host.cancel_cdp(call);
         }
         if let Some(tab) = self.tab {
-            host.close_tab(tab);
+            pages.host.close_tab(tab);
+            pages.host.drop_context(Pages::context(&self.name, None));
+            lock(&pages.documents).remove(&self.name);
         }
         self.forget();
     }
@@ -256,8 +370,6 @@ struct News {
 
 #[derive(Default)]
 pub(crate) struct Polled {
-    /// The tabs a person can see.
-    pub(crate) seen: Vec<u64>,
     pub(crate) due: Option<f64>,
     /// A page has another height, so the rows need laying out again.
     pub(crate) resized: bool,
@@ -266,14 +378,21 @@ pub(crate) struct Polled {
 /// Opens the pages on the screen, closes those that left it and passes on what they say.
 pub(crate) fn poll(window: &mut Window, tx: &mut Tx) -> Polled {
     let now = tx.clock();
-    let host = &mut window.browser.host;
+    let engine = &mut window.browser.shown_pages;
+    if any_on_screen() && engine.host.status() == EngineStatus::Unchecked {
+        engine.start();
+    }
+    engine.host.poll_slice();
+    // The engine holds its answers back until the events before them are taken.
+    engine.host.clear_cdp_events();
     let mut polled = Polled::default();
     let mut news = News::default();
+    let mut seen = Vec::new();
     let opens = matches!(
-        host.status(),
+        engine.host.status(),
         EngineStatus::Installed | EngineStatus::Connecting | EngineStatus::Ready
     );
-    let engine = engine_note(&host.status());
+    let progress = engine_note(&engine.host.status());
     let mut due = |at: f64| polled.due = Some(polled.due.map_or(at, |due| due.min(at)));
     let all = pages();
     for (id, page) in &all {
@@ -282,7 +401,7 @@ pub(crate) fn poll(window: &mut Window, tx: &mut Tx) -> Polled {
             if page.first_seen.is_none() {
                 continue;
             }
-            let last = host.tabs().len() == 1;
+            let last = engine.host.tabs().len() == 1;
             let left_at = *page.left_at.get_or_insert(now);
             let closes_at = left_at
                 + if last {
@@ -291,7 +410,7 @@ pub(crate) fn poll(window: &mut Window, tx: &mut Tx) -> Polled {
                     CLOSES_AFTER
                 };
             if page.tab.is_none() || now >= closes_at {
-                page.close(host);
+                page.close(engine);
                 PAGES.with_borrow_mut(|pages| pages.remove(id));
             } else {
                 due(closes_at);
@@ -302,12 +421,18 @@ pub(crate) fn poll(window: &mut Window, tx: &mut Tx) -> Polled {
         let first_seen = *page.first_seen.get_or_insert(now);
         if page.tab.is_none() && opens {
             match now >= first_seen + OPENS_AFTER {
-                true => page.open(host),
+                true => {
+                    if let Err(error) = page.open(engine) {
+                        eprintln!("page: {error}");
+                    }
+                }
                 false => due(first_seen + OPENS_AFTER),
             }
         }
+        page.sync(&engine.documents);
+        let host = &mut engine.host;
         if let Some(tab) = page.tab {
-            polled.seen.push(tab);
+            seen.push(tab);
             if std::mem::take(&mut page.reload) {
                 host.reload(tab);
             }
@@ -322,12 +447,20 @@ pub(crate) fn poll(window: &mut Window, tx: &mut Tx) -> Polled {
             due(at);
         }
         let broken = page.tab.and_then(|tab| host.tab(tab));
+        let went_away =
+            |url: &str| url.starts_with("http") && !url.starts_with(page.address().as_str());
         let failed = matches!(
             host.status(),
             EngineStatus::Failed(_) | EngineStatus::Unsupported
-        ) || broken
-            .is_some_and(|tab| tab.load_error.is_some() || tab.refusal.is_some());
-        let note = engine.clone().filter(|_| !page.drawn);
+        ) || broken.is_some_and(|tab| {
+            tab.load_error.is_some() || tab.refusal.is_some() || went_away(&tab.url)
+        });
+        // A server that wants a password gets none.
+        let asks = broken.and_then(|tab| Some((tab.id, tab.prompts.auth.active()?.challenge.id)));
+        if let Some((tab, ask)) = asks {
+            host.answer_auth(tab, ask, None);
+        }
+        let note = progress.clone().filter(|_| !page.drawn);
         if page.failed != failed || page.note != note {
             page.failed = failed;
             page.note = note;
@@ -335,7 +468,16 @@ pub(crate) fn poll(window: &mut Window, tx: &mut Tx) -> Polled {
             news.redraw.push(page.region.token());
         }
     }
-    serve(host, &all);
+    let host = &mut engine.host;
+    host.set_visible_tabs(&seen);
+    host.sync_hovered_cursor(tx, false, |id| seen.contains(&id));
+    for text in host.drain_copied_texts() {
+        tx.copy(text);
+    }
+    let menus: Vec<_> = host.drain_context_menus().collect();
+    for (tab, menu) in menus {
+        host.run_context_menu_action(tab, menu.id, None);
+    }
     for region in news.redraw {
         tx.invalidate_region(region);
     }
@@ -378,77 +520,29 @@ fn engine_note(status: &EngineStatus) -> Option<String> {
     }
 }
 
-/// Answers what the engine asks for, which is each page's document and nothing else.
-fn serve(host: &mut BrowserHost, pages: &[(String, Rc<RefCell<Page>>)]) {
-    if !host.has_preview_fetches() {
-        return;
-    }
-    for asked in host.drain_preview_fetches() {
-        let responder = host.preview_responder().for_generation(asked.engine_gen);
-        let page = pages
-            .iter()
-            .find(|(_, page)| page.borrow().tab == Some(asked.tab_id))
-            .filter(|_| asked.path.rsplit('/').next() == Some("page.html"));
-        let Some((_, page)) = page else {
-            responder.send_head(
-                asked.req_id,
-                false,
-                404,
-                "text/plain".to_owned(),
-                None,
-                None,
-            );
-            continue;
-        };
-        let mut page = page.borrow_mut();
-        page.begin();
-        page.told_theme = page.theme.clone();
-        let head = head(&page.theme);
-        let read = match &page.source {
-            Source::Html(html) => Read::Html(html.to_string()),
-            Source::File { path, .. } => Read::File(path.clone()),
-        };
-        let _ = std::thread::Builder::new()
-            .name("unblock-html-page".into())
-            .spawn(move || send(&responder, &asked, read, &head));
-    }
-}
-
-enum Read {
-    Html(String),
-    File(PathBuf),
-}
-
-fn send(responder: &PreviewResponder, asked: &PreviewFetchRequest, read: Read, head: &str) {
-    let html = match read {
-        Read::Html(html) => Some(html),
-        Read::File(path) => read_file(&path),
+/// The page called `host`, as the engine gets it. Nothing else is at its address.
+fn answer(documents: &Documents, host: &str, path: &str) -> Option<Vec<u8>> {
+    let (source, theme) = {
+        let mut documents = lock(documents);
+        let document = documents.get_mut(host)?;
+        if path.split('?').next() != Some("/") {
+            return Some(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec());
+        }
+        document.sends += 1;
+        document.sent = document.theme.clone();
+        (document.source.clone(), document.theme.clone())
+    };
+    let html = match source {
+        Source::Html(html) => Some(html.to_string()),
+        Source::File { path, .. } => read_file(&path),
     };
     let Some(html) = html else {
-        responder.send_head(
-            asked.req_id,
-            false,
-            404,
-            "text/plain".to_owned(),
-            None,
-            None,
-        );
-        return;
+        return Some(Vec::new());
     };
-    let document = document(&html, head);
-    let bytes = document.as_bytes();
-    let mime = "text/html; charset=utf-8".to_owned();
-    let length = Some(bytes.len() as u64);
-    if !responder.send_head(asked.req_id, true, 200, mime, length, None) {
-        return;
-    }
-    let alive = AtomicBool::new(true);
-    let sent = bytes.chunks(CHUNK).all(|chunk| {
-        responder.send_chunk(asked.req_id, chunk.len(), STANDARD.encode(chunk), &alive)
-    });
-    if sent {
-        responder.send_end(asked.req_id, true);
-    }
+    let body = document(&html, &head(&theme));
+    let length = body.len();
+    let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n{HEADERS}\r\n");
+    Some([head.as_bytes(), body.as_bytes()].concat())
 }
 
 fn read_file(path: &Path) -> Option<String> {
@@ -468,7 +562,7 @@ fn head(theme: &Value) -> String {
     }
     let scheme = theme["theme"].as_str().unwrap_or("dark");
     format!(
-        "{THEME_TAG}:root{{color-scheme:{scheme};{rules}}}{SCROLLBARS}</style>{}<script>{BRIDGE}</script>",
+        "{THEME_TAG}:root{{color-scheme:{scheme};{rules}}}</style><style>{SCROLLBARS}</style>{}<script>{BRIDGE}</script>",
         web_surface::font_style()
     )
 }
@@ -597,7 +691,7 @@ fn mount(args: &NodeArgs, colors: &Colors) -> Result<(String, Rc<RefCell<Page>>)
         .min(side("maxHeight").unwrap_or(largest))
         .clamp(1., largest)
         .ceil();
-    let theme = Rc::new(theme(
+    let theme = Arc::new(theme(
         &colors.borrow(),
         named("sans").unwrap_or("Geist"),
         named("mono").unwrap_or("Geist Mono"),
@@ -617,6 +711,8 @@ fn mount(args: &NodeArgs, colors: &Colors) -> Result<(String, Rc<RefCell<Page>>)
                     first_seen: None,
                     left_at: None,
                     tab: None,
+                    name: String::new(),
+                    sends: 0,
                     told_theme: theme.clone(),
                     told_zoom: 1.,
                     listening: None,
@@ -664,7 +760,7 @@ fn wheel(window: &mut Window, page: &RefCell<Page>, event: WheelEvent, tx: &mut 
         THREAD_SCROLLED.set(Some(now));
         return false;
     }
-    let host = &mut window.browser.host;
+    let host = &mut window.browser.shown_pages.host;
     host.embed_wheel(tab, event.x, event.y, event.dx, event.dy, event.mods);
     tx.live_only();
     true
@@ -725,7 +821,7 @@ pub(crate) fn node(colors: Colors) -> HostNode {
                 let Some(tab) = page.tab else {
                     return el().w_full().h(h);
                 };
-                let host = &window.browser.host;
+                let host = &window.browser.shown_pages.host;
                 host.set_color_scheme(
                     palette["bg-base"].luminance() < palette["text-strong"].luminance(),
                 );
@@ -736,10 +832,10 @@ pub(crate) fn node(colors: Colors) -> HostNode {
                     tab,
                     cx.env().scale,
                     1.,
-                    |window: &Window| &window.browser.host,
-                    |window: &mut Window| &mut window.browser.host,
+                    |window: &Window| &window.browser.shown_pages.host,
+                    |window: &mut Window| &mut window.browser.shown_pages.host,
                     |window: &mut Window, tab| {
-                        window.browser.host.focus_tab(tab);
+                        window.browser.shown_pages.host.focus_tab(tab);
                     },
                     keeps,
                 )

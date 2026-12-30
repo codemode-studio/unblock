@@ -5,7 +5,7 @@
 mod link;
 mod page;
 mod sign_ins;
-mod tunnel;
+pub(crate) mod tunnel;
 
 use crate::{
     files::Picker,
@@ -70,6 +70,7 @@ pub(crate) fn refresh_rate(hz: Option<f64>) {
 /// The browser of one space.
 pub(crate) struct Browser {
     pub(crate) host: BrowserHost,
+    pub(crate) shown_pages: crate::html_page::Pages,
     /// Where cookies and sign-ins stay, once the space is known.
     folder: Option<PathBuf>,
     /// What names this window to a kernel.
@@ -99,6 +100,7 @@ impl Default for Browser {
         let (tell, news) = mpsc::channel();
         Self {
             host: BrowserHost::new(),
+            shown_pages: crate::html_page::Pages::default(),
             folder: None,
             window: tunnel::secret().unwrap_or_default(),
             installed: false,
@@ -192,6 +194,7 @@ impl Browser {
         self.host.set_message_waker(Arc::new(wake));
         self.host.set_shell_shortcut(|_| false);
         self.host.set_share_sign_ins(true);
+        self.shown_pages.keep_in(folder.with_extension("pages"));
     }
 
     /// Also serves the space at `other`, for Settings, or no other one.
@@ -239,6 +242,7 @@ impl Browser {
         self.links.clear();
         self.proxies.clear();
         self.host.shutdown_sidecar();
+        self.shown_pages.quit();
         installer::quit();
     }
 
@@ -1124,13 +1128,15 @@ pub(crate) fn leave_space() {
 
 /// Gives committed and composing text to the page that has the keyboard.
 pub(crate) fn on_ime(window: &mut Window, ime: &Ime, tx: &mut Tx) -> bool {
-    let Some(id) = tx
-        .focused()
-        .and_then(|key| window.browser.host.focused_surface_tab_id(key))
-    else {
+    let Some(key) = tx.focused() else {
         return false;
     };
-    window.browser.host.send_tab_ime(id, ime)
+    let browser = &mut window.browser;
+    let mut hosts = [&mut browser.host, browser.shown_pages.host()].into_iter();
+    hosts.any(|host| {
+        host.focused_surface_tab_id(key)
+            .is_some_and(|id| host.send_tab_ime(id, ime))
+    })
 }
 
 /// Passes everything between the pages, the kernels and the views on. Returns whether a view was
@@ -1217,12 +1223,12 @@ pub(crate) fn poll(window: &mut Window, focused: bool, tx: &mut Tx) -> bool {
             }
         }
     }
-    let wanted = !shown.is_empty() || crate::html_page::any_on_screen();
-    if wanted && browser.host.status() == EngineStatus::Unchecked {
+    if !shown.is_empty() && browser.host.status() == EngineStatus::Unchecked {
         browser.start();
     }
     if let Some(hz) = REFRESH.get() {
         browser.host.set_display_hz(hz);
+        browser.shown_pages.host().set_display_hz(hz);
     }
     for (id, action, value) in acts {
         let surface = SURFACES.with_borrow(|surfaces| surfaces.get(&id).cloned());
@@ -1232,10 +1238,13 @@ pub(crate) fn poll(window: &mut Window, focused: bool, tx: &mut Tx) -> bool {
     }
     browser.present(&shown);
     browser.host.poll_slice();
-    let has_engine = matches!(
-        browser.host.status(),
-        EngineStatus::Installed | EngineStatus::Ready
-    );
+    let has_engine = |host: &BrowserHost| {
+        matches!(
+            host.status(),
+            EngineStatus::Installed | EngineStatus::Ready
+        )
+    };
+    let has_engine = has_engine(&browser.host) || has_engine(browser.shown_pages.host());
     if !browser.installed && has_engine {
         browser.installed = true;
         browser.follow_machines();
@@ -1263,7 +1272,7 @@ pub(crate) fn poll(window: &mut Window, focused: bool, tx: &mut Tx) -> bool {
         }
     }
     let browser = &mut window.browser;
-    let mut seen = html.seen;
+    let mut seen = Vec::new();
     for surface in &shown {
         let surface = surface.borrow();
         if let Some(page) = browser.pages.get(&surface.name) {

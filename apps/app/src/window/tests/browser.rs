@@ -3,8 +3,9 @@ use super::{
     terminal::{Shell, app, input, stroke, types, until},
     *,
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::{
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     os::unix::net::{UnixListener, UnixStream},
     sync::{Arc, Mutex},
 };
@@ -34,7 +35,10 @@ fn shown(tab: u64, url: &str) -> Value {
 
 impl Engine {
     fn listen(rt: &Runtime<Window>) -> Self {
-        let socket = rt.state.browser.host.engine_socket().unwrap();
+        Self::listen_at(rt.state.browser.host.engine_socket().unwrap())
+    }
+
+    fn listen_at(socket: PathBuf) -> Self {
         let _ = std::fs::remove_file(&socket);
         let listener = UnixListener::bind(&socket).unwrap();
         let (seen, told) = channel();
@@ -571,7 +575,10 @@ fn a_threads_pages_open_by_themselves_near_the_screen_and_close_when_it_leaves()
     let (mut rt, rx) = kernel.runtime();
     let thread = connect_thread(&mut rt, &rx);
     rt.frame(0.016);
-    let engine = Engine::listen(&rt);
+    let browser = Engine::listen(&rt);
+    let pages = rt.state.browser.shown_pages.host();
+    let engine = Engine::listen_at(pages.engine_socket().unwrap());
+    let open_pages = |rt: &mut Runtime<Window>| rt.state.browser.shown_pages.host().tabs().len();
     let pages: Vec<_> = (0..12)
         .map(|at| {
             json!({"item": {"id": format!("page-{at}"), "type": "dynamic_tool", "runId": "r",
@@ -587,7 +594,23 @@ fn a_threads_pages_open_by_themselves_near_the_screen_and_close_when_it_leaves()
             "runs":[{"id":"r","status":"completed"}],"visibleTurnItems":pages}}),
     );
     let open = engine.hears(&mut rt, "open_tab");
-    assert_eq!(open["preview"]["kind"], "artifact");
+    let proxy = &open["context"]["proxy"];
+    let address = open["url"].as_str().unwrap();
+    let sign_in = STANDARD.encode(format!(
+        "{}:{}",
+        proxy["username"].as_str().unwrap(),
+        proxy["password"].as_str().unwrap()
+    ));
+    let port = proxy["port"].as_u64().unwrap() as u16;
+    let mut near = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(
+        near,
+        "GET {address} HTTP/1.1\r\nProxy-Authorization: Basic {sign_in}\r\n\r\n"
+    )
+    .unwrap();
+    let mut page = String::new();
+    near.read_to_string(&mut page).unwrap();
+    assert!(page.contains("<p>98 ms</p>") && page.contains("--background:"));
     engine.points(&mut rt, json!({"height": 300, "drawn": true}));
     until(&mut rt, "a page as tall as it says it is", |rt| {
         (0..12).any(|at| {
@@ -596,17 +619,20 @@ fn a_threads_pages_open_by_themselves_near_the_screen_and_close_when_it_leaves()
         })
     });
     assert!(!shows(&rt, "Latency"), "a page has no header");
-    let open = rt.state.browser.host.tabs().len();
+    let open = open_pages(&mut rt);
     assert!((1..12).contains(&open), "{open} pages are open");
+    let shared = browser
+        .told
+        .try_iter()
+        .any(|told| told["type"] == "open_tab");
+    assert!(!shared, "a page opened where the Browser's sign-ins are");
 
     rt.click("new-thread");
     for _ in 0..70 {
         rt.frame(1.);
     }
-    assert!(rt.state.browser.host.tabs().is_empty());
+    assert_eq!(open_pages(&mut rt), 0);
 
     rt.click("t");
-    until(&mut rt, "the pages open again", |rt| {
-        !rt.state.browser.host.tabs().is_empty()
-    });
+    until(&mut rt, "the pages open again", |rt| open_pages(rt) > 0);
 }

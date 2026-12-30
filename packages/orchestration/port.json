@@ -197,13 +197,23 @@
       "upstream": "apps/server/src/htmlRender/HtmlRender.ts",
       "local": "src/htmlRender/HtmlRender.ts",
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
-      "patch": "Pages are drawn offline with a browser installed on this machine; the preview browser, thread viewers and public proxy are not ported."
+      "patch": "Pages are drawn with a browser installed on this machine; the preview browser and thread viewers are not ported."
     },
     {
       "upstream": "apps/server/src/htmlRender/headlessChrome.ts",
       "local": "src/htmlRender/headlessChrome.ts",
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
-      "patch": "Runs the installed browser with no network and refuses every other frame."
+      "patch": "Pages that use WebGL draw in a preview too, in software."
+    },
+    {
+      "upstream": "apps/server/src/htmlRender/publicProxy.test.ts",
+      "local": "src/htmlRender/publicProxy.test.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
+    },
+    {
+      "upstream": "apps/server/src/htmlRender/publicProxy.ts",
+      "local": "src/htmlRender/publicProxy.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
       "upstream": "apps/server/src/imageMime.ts",

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import * as http from "node:http";
 
 const bars = [
   ["Mon", 98],
@@ -39,6 +40,13 @@ body { min-height: 100vh; margin: 0 }
 button { width: 100%; height: 40px; transition: background 0.1s } button:hover { background: teal }
 </style>
 <button>Deploy</button>`;
+
+const PRYING = (port) => `<div id="found"></div>
+<script type="module">
+const kept = ["http://127.0.0.1:${port}/", "http://localhost:${port}/", "http://[::1]:${port}/"];
+const reached = await Promise.all(kept.map((url) => fetch(url, { mode: "no-cors" }).then(() => true, () => false)));
+document.querySelector("#found").style.height = reached.includes(true) ? "300px" : "150px";
+</script>`;
 
 const small = (at) =>
   `<h3 style="margin:0">Machine ${at}</h3><p style="margin:4px 0;color:var(--muted-foreground)">Synced ${at} minutes ago</p><div style="height:120px;border-radius:var(--radius);background:var(--chart-${(at % 6) + 1})"></div>`;
@@ -160,6 +168,23 @@ export async function checkPages(tools) {
     await until(`The page never followed its section to its ${what} height`, () => release(tall));
   }
   passed("A page follows a section that opens and closes with an animation");
+
+  let asked = 0;
+  const kept = http.createServer((_, answer) => {
+    asked++;
+    answer.end("private");
+  });
+  await new Promise((resolve) => kept.listen(0, resolve));
+  const html = PRYING(kept.address().port);
+  await show("prying", { title: "Prying", html, height: 80 });
+  await until("The page never said what it reached", async () =>
+    (await shown()).find((e) => e.key.endsWith("prying") && e.opacity !== 0 && e.rect[3] > 140),
+  );
+  assert.equal(asked, 0, "A page reached a server on this machine");
+  await agent.run("threads.previewHtml", { html });
+  assert.equal(asked, 0, "The check of a page reached a server on this machine");
+  kept.close();
+  passed("A page reaches nothing on this machine");
 
   await tap("right-panel");
   await wait({ key: "panel-tabs" });

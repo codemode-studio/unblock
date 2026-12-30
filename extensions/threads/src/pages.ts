@@ -23,8 +23,8 @@ import { type Drive, refuse } from "./commands.ts";
 const PICTURES_KEPT = 40;
 
 const PAGE_RULES = [
-  "Self-contained and offline: inline <style> and <script>; remote scripts, fonts, images and requests are blocked.",
-  "Images by absolute path are inlined if this thread may read any file; embed anything else as data: URIs.",
+  "Inline <style> and <script>. Public https URLs load, so scripts, fonts and images may come from a CDN; localhost and private networks don't.",
+  "Images by absolute path are inlined if this thread may read any file; embed other local files as data: URIs.",
 ].join(" ");
 
 const Source = {
