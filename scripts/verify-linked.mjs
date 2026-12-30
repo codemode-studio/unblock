@@ -100,15 +100,11 @@ await there.verify(async () => {
   });
   const onlyThere = join(there.home, "..", "unblock");
   mkdirSync(join(onlyThere, "public"), { recursive: true });
-  copyFileSync("apps/app/fixtures/project-icons/unblock.png", join(onlyThere, "public/icon.png"));
-  const { project: unblockThere } = await there.run("projects.add", {
-    folder: onlyThere,
-    title: "Unblock",
-  });
-  await there.run("projects.update", {
-    projectId: unblockThere.id,
-    faviconPath: "public/icon.png",
-  });
+  copyFileSync(
+    "apps/app/fixtures/project-icons/unblock.png",
+    join(onlyThere, "public/favicon.png"),
+  );
+  await there.run("projects.add", { folder: onlyThere, title: "Unblock" });
   const onlyThereThread = await there.run("threads.create", {
     folder: onlyThere,
     title: "Fix the update dialog",

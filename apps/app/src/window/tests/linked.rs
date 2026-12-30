@@ -181,11 +181,16 @@ fn far_says(rt: &Runtime<Window>, text: &str) -> bool {
 }
 
 fn draw_icon(rt: &mut Runtime<Window>) {
+    draw_image(rt, ICON, FIXTURES);
+}
+
+fn draw_image(rt: &mut Runtime<Window>, src: &str, folder: &str) {
     rt.frame(0.1);
-    let image = crate::images::resolve_image(ICON, Some(FIXTURES)).expect("an image source");
+    let image = crate::images::resolve_image(src, Some(folder)).expect("an image source");
     while !image.is_ready() {
         std::thread::yield_now();
     }
+    assert!(image.error().is_none(), "{:?}", image.error());
     rt.frame(0.1);
     rt.frame(0.1);
 }
@@ -272,6 +277,67 @@ fn an_image_only_another_machine_has_is_fetched_and_kept_for_when_it_is_away() {
     project_there(&mut rt, &sidebar, json!({"faviconPath":"public/new.png"}));
     rt.frame(0.1);
     assert!(far_says(&rt, "P"), "the old image is not the new one");
+}
+
+#[test]
+fn a_project_without_a_chosen_icon_shows_the_one_found_in_its_folder() {
+    let folder = std::env::temp_dir().join(format!("unblock-found-icon-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let png = std::fs::read(format!("{FIXTURES}/{ICON}")).unwrap();
+    let mut ico = vec![0, 0, 1, 0, 1, 0, png[19], png[23], 0, 0, 1, 0, 32, 0];
+    ico.extend((png.len() as u32).to_le_bytes());
+    ico.extend(22u32.to_le_bytes());
+    ico.extend(png);
+    std::fs::write(folder.join("favicon.ico"), ico).unwrap();
+    let here = folder.to_str().unwrap();
+    let repository = json!({"canonicalKey":"github.com/example/monodrive"});
+    let (mut rt, rx, _) = linked_beside(json!({
+        "id":"p","title":"Project","workspaceRoot":here,"automaticIconPath":"favicon.ico",
+        "repositoryIdentity":repository
+    }));
+    reply(
+        &mut rt,
+        &there(&rx, "projects.list"),
+        json!({"machine":"key","output":{"projects":[
+            {"id":"p","title":"Project","workspaceRoot":"/there/repo","automaticIconPath":null,
+             "repositoryIdentity":repository}
+        ]}}),
+    );
+    draw_image(&mut rt, "favicon.ico", here);
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert!(!far_says(&rt, "P"), "the one found here stands for both");
+}
+
+#[test]
+fn an_icon_found_on_another_machine_is_fetched_until_somebody_chooses_one() {
+    let (mut rt, rx, sidebar) = linked();
+    reply(
+        &mut rt,
+        &there(&rx, "projects.list"),
+        json!({"machine":"key","output":{"projects":[
+            {"id":"p","title":"Project","workspaceRoot":"/there/repo","automaticIconPath":"app/icon.svg"}
+        ]}}),
+    );
+    let asked = files_asked(&rx);
+    assert_eq!(
+        asked[0]["params"]["input"]["path"],
+        "/there/repo/app/icon.svg"
+    );
+    reply(
+        &mut rt,
+        &asked[0],
+        json!({"path":format!("{FIXTURES}/{ICON}"),"sizeBytes":9,"modifiedAt":1}),
+    );
+    draw_icon(&mut rt);
+    assert!(!far_says(&rt, "P"));
+
+    project_there(
+        &mut rt,
+        &sidebar,
+        json!({"projectIcon":{"kind":"emoji","emoji":"🌿"}}),
+    );
+    rt.frame(0.1);
+    assert!(far_says(&rt, "🌿"));
 }
 
 #[test]

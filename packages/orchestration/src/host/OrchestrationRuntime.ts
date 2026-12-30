@@ -87,6 +87,7 @@ import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProviderProcesses from "../process/providerProcesses.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
@@ -118,6 +119,7 @@ import * as ThreadWorktreeRestore from "../workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 
 export type AdapterHost =
   | ChildProcessSpawner.ChildProcessSpawner
@@ -863,6 +865,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
       Layer.provide(Layer.merge(layerEventSink, layerThreadManagement)),
     ),
     RepositoryIdentityResolver.layer,
+    ProjectFaviconResolver.layer.pipe(Layer.provide(WorkspacePaths.layer)),
   );
   const layerPullRequestService = PullRequestService.layer.pipe(
     Layer.provide(layerPullRequestHost),

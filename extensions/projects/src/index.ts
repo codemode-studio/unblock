@@ -42,6 +42,14 @@ const AgentPoint = ExtensionPoint.make<{ readonly id: string }, never>("threads/
 
 const Folder = TrimmedNonEmptyString.annotate({ description: "An absolute path." });
 
+const ListedProject = Schema.Struct({
+  ...Store.Project.fields,
+  automaticIconPath: Schema.optionalKey(Schema.NullOr(Schema.String)).annotate({
+    description:
+      "The icon image found in the project's folder, relative to it, for a project without a chosen one.",
+  }),
+});
+
 const List = Command.make("projects.list", {
   title: "List projects",
   description:
@@ -50,7 +58,7 @@ const List = Command.make("projects.list", {
   expose: ["palette", "cli", "link"],
   acceptsAutomations: true,
   input: Schema.Struct({}),
-  output: Schema.Struct({ projects: Schema.Array(Store.Project) }),
+  output: Schema.Struct({ projects: Schema.Array(ListedProject) }),
 });
 
 const Get = Command.make("projects.get", {
@@ -452,11 +460,16 @@ export default Extension.make({
         const projects = yield* Effect.forEach(
           shown,
           (project) =>
-            project.repositoryIdentity != null
-              ? Effect.succeed(project)
-              : keeper
-                  .identity(project.workspaceRoot)
-                  .pipe(Effect.map((repositoryIdentity) => ({ ...project, repositoryIdentity }))),
+            Effect.all(
+              {
+                repositoryIdentity:
+                  project.repositoryIdentity != null
+                    ? Effect.succeed(project.repositoryIdentity)
+                    : keeper.identity(project.workspaceRoot),
+                automaticIconPath: keeper.icon(project.workspaceRoot),
+              },
+              { concurrency: "unbounded" },
+            ).pipe(Effect.map((found) => ({ ...project, ...found }))),
           { concurrency: "unbounded" },
         );
         return { projects };

@@ -314,6 +314,41 @@ describe("projects", () => {
     },
   );
 
+  it("lists the icon found in a project's folder beside the one chosen for it", SLOW, async () => {
+    const declared = repository(at("declared-icon"));
+    NodeFS.mkdirSync(NodePath.join(declared, "public", "brand"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(declared, "index.html"),
+      '<link rel="icon" href="/brand/mark.svg" />',
+    );
+    NodeFS.writeFileSync(NodePath.join(declared, "public", "brand", "mark.svg"), "<svg/>");
+    NodeFS.writeFileSync(NodePath.join(declared, "chosen.png"), "png");
+    const plain = repository(at("no-icon"));
+
+    const listed = await kernel.run(
+      Effect.gen(function* () {
+        const { project } = yield* invoke<{ project: Project }>("projects.add", {
+          folder: declared,
+        });
+        yield* invoke("projects.add", { folder: plain });
+        yield* invoke("projects.update", { projectId: project.id, faviconPath: "chosen.png" });
+        return yield* invoke<{ projects: ReadonlyArray<Project> }>("projects.list", {});
+      }),
+    );
+
+    const icons = (folder: string) => {
+      const { faviconPath, automaticIconPath } = listed.projects.find(
+        ({ workspaceRoot }) => workspaceRoot === folder,
+      ) as Project & { faviconPath?: string | null; automaticIconPath?: string | null };
+      return { faviconPath, automaticIconPath };
+    };
+    expect(icons(declared)).toEqual({
+      faviconPath: "chosen.png",
+      automaticIconPath: "public/brand/mark.svg",
+    });
+    expect(icons(plain).automaticIconPath).toBeNull();
+  });
+
   it(
     "updates a project's faviconPath from an image file inside the project and refuses outside files",
     SLOW,

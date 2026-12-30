@@ -1,0 +1,74 @@
+--- a/src/project/ProjectFaviconResolver.ts
++++ b/src/project/ProjectFaviconResolver.ts
+@@ -4,8 +4,6 @@
+ 
+ import { safeDecodeURIComponent } from "@unblock/orchestration-shared/markdownLinks";
+ import { routineSpan } from "@unblock/orchestration-shared/observability";
+-import { characterEntities } from "character-entities";
+-import { characterEntitiesLegacy } from "character-entities-legacy";
+ import * as Cache from "effect/Cache";
+ import * as Cause from "effect/Cause";
+ import * as Context from "effect/Context";
+@@ -21,7 +19,15 @@ import * as PlatformError from "effect/PlatformError";
+ import * as Schema from "effect/Schema";
+ 
+ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+-import * as UnblockProjectFileLoader from "./UnblockProjectFileLoader.ts";
++
++const characterEntities: Readonly<Record<string, string>> = {
++  amp: "&",
++  apos: "'",
++  gt: ">",
++  lt: "<",
++  quot: '"',
++};
++const characterEntitiesLegacy = ["amp", "gt", "lt", "quot"];
+ 
+ const FAVICON_CACHE_CAPACITY = 512;
+ const ICON_SOURCE_SCAN_BYTES = 128 * 1024;
+@@ -70,8 +76,6 @@ const FAVICON_CANDIDATES = [
+   "assets/logo.svg",
+   "assets/logo.png",
+   ".idea/icon.svg",
+-  "Resources/AppIcon.icns",
+-  "AppIcon.icns",
+ ] as const;
+ 
+ // Flutter's default favicon ranks below icons a project declares in its source. SvelteKit's
+@@ -436,7 +440,6 @@ const make = Effect.gen(function* () {
+   const fileSystem = yield* FileSystem.FileSystem;
+   const path = yield* Path.Path;
+   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
+-  const projectFileLoader = yield* UnblockProjectFileLoader.UnblockProjectFileLoader;
+ 
+   const resolveIconHref = (href: string, sourceFile: string): ReadonlyArray<string> => {
+     // `data:`, `https:` and `//host` icons name no project file, and a long data URL fails `stat`.
+@@ -605,28 +608,6 @@ const make = Effect.gen(function* () {
+       }
+     }
+ 
+-    const projectFile = yield* projectFileLoader.load(projectCwd).pipe(
+-      Effect.mapError(
+-        (cause) =>
+-          new ProjectFaviconResolutionError({
+-            operation: "read-source",
+-            workspaceRoot: projectCwd,
+-            absolutePath: cause.filePath,
+-            cause,
+-          }),
+-      ),
+-    );
+-    if (Option.isSome(projectFile) && projectFile.value.iconPath !== undefined) {
+-      const existing = yield* findExistingFile(
+-        projectCwd,
+-        [projectFile.value.iconPath],
+-        "workspace",
+-      );
+-      if (existing) {
+-        return existing;
+-      }
+-    }
+-
+     const wellKnown = yield* firstInOrder(FAVICON_CANDIDATES, (candidate) =>
+       findExistingFile(projectCwd, [candidate], "workspace"),
+     );

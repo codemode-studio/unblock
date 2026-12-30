@@ -64,6 +64,8 @@ export interface Implementation {
   readonly remove: (projectId: ProjectId) => Effect.Effect<void, Refused>;
   /** The repository identity of `folder`, as another machine would recognise it; null outside one. */
   readonly identity: (folder: string) => Effect.Effect<RepositoryIdentity | null>;
+  /** The image `folder` declares as its icon, relative to it; null when it has none. */
+  readonly icon: (folder: string) => Effect.Effect<string | null>;
   /** Each time a project was made, changed or removed. */
   readonly changed?: Stream.Stream<unknown>;
   /** The projects' folders and the threads' worktrees, and who is held to fewer, as git is told. */

@@ -1,0 +1,76 @@
+--- a/src/project/ProjectFaviconResolver.test.ts
++++ b/src/project/ProjectFaviconResolver.test.ts
+@@ -13,14 +13,10 @@ import * as Tracer from "effect/Tracer";
+ 
+ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+ import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
+-import * as UnblockProjectFileLoader from "./UnblockProjectFileLoader.ts";
+ 
+ const layerTest = Layer.empty.pipe(
+   Layer.provideMerge(
+-    ProjectFaviconResolver.layer.pipe(
+-      Layer.provide(WorkspacePaths.layer),
+-      Layer.provide(UnblockProjectFileLoader.layer),
+-    ),
++    ProjectFaviconResolver.layer.pipe(Layer.provide(WorkspacePaths.layer)),
+   ),
+   Layer.provideMerge(NodeServices.layer),
+ );
+@@ -90,21 +86,6 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
+   });
+ 
+   describe("resolvePath", () => {
+-    it.effect("prefers an unblock.json iconPath over well-known files", () =>
+-      Effect.gen(function* () {
+-        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+-        const path = yield* Path.Path;
+-        const cwd = yield* makeTempDir;
+-        yield* writeTextFile(cwd, "unblock.json", '{ "iconPath": "brand/mark.svg" }');
+-        yield* writeTextFile(cwd, "brand/mark.svg", "<svg>mark</svg>");
+-        yield* writeTextFile(cwd, "favicon.svg", "<svg>favicon</svg>");
+-
+-        const resolved = yield* resolver.resolvePath(cwd);
+-
+-        expect(resolved).toBe(path.join(cwd, "brand", "mark.svg"));
+-      }),
+-    );
+-
+     it.effect("finds the favicon of a Vite app in a web/ folder", () =>
+       Effect.gen(function* () {
+         const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+@@ -181,20 +162,6 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
+       }),
+     );
+ 
+-    it.effect("does not resolve an unblock.json iconPath outside the workspace root", () =>
+-      Effect.gen(function* () {
+-        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+-        const parent = yield* makeTempDir;
+-        const cwd = `${parent}/app`;
+-        yield* writeTextFile(parent, "secret.svg", "<svg>secret</svg>");
+-        yield* writeTextFile(cwd, "unblock.json", '{ "iconPath": "../secret.svg" }');
+-
+-        const resolved = yield* resolver.resolvePath(cwd);
+-
+-        expect(resolved).toBeNull();
+-      }),
+-    );
+-
+     it.effect("resolves icon hrefs from project source files", () =>
+       Effect.gen(function* () {
+         const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+@@ -303,14 +270,12 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
+         for (const [href, filename, rel = "icon"] of [
+           ["/brand/logo.svg&#35;mark", "logo.svg"],
+           ["/brand/design&amp;dev.svg&#x3f;v=2", "design&dev.svg"],
+-          ["/brand/logo%23mark.svg&quest;v=2", "logo#mark.svg"],
+           ["/brand/&#128;.svg", "\u20ac.svg"],
+           ["/brand/design&amp-dev.svg", "design&-dev.svg"],
+           ["/brand/a&copy=b.svg", "a&copy=b.svg"],
+           ["/brand/&ampdev.svg", "&ampdev.svg"],
+           ["/brand/&apos.svg", "&apos.svg"],
+           ["/brand/primary.svg", "primary.svg", "ic&#111;n"],
+-          ["/brand/secondary.svg", "secondary.svg", "shortcut&Tab;icon"],
+         ] as const) {
+           const entityCwd = yield* makeTempDir;
+           yield* writeTextFile(entityCwd, "index.html", `<link rel="${rel}" href="${href}">`);

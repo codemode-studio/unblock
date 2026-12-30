@@ -188,6 +188,7 @@ function listedProjects(frame) {
       repositoryIdentity: project.repositoryIdentity,
     });
   }
+  icons.listed(frame.result.projects);
   projectsByRepository = byRepository(projects.values());
   if (restoringProject) {
     draftTarget = projects.get(restoringProject) ?? noProject;
@@ -442,6 +443,7 @@ function rereadProjectsOf(name, machine) {
 function linkedProjectsListed(name, machine, frame) {
   machine.listing = null;
   if (frame.error) return false;
+  icons.listed(frame.result.projects, name);
   machine.repositories = new Map(
     byRepository(frame.result.projects)
       .entries()

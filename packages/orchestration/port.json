@@ -1888,6 +1888,18 @@
       "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
+      "upstream": "apps/server/src/project/ProjectFaviconResolver.test.ts",
+      "local": "src/project/ProjectFaviconResolver.test.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
+      "patch": "Leaves out the cases for the project-file icon and for HTML entities that are not decoded."
+    },
+    {
+      "upstream": "apps/server/src/project/ProjectFaviconResolver.ts",
+      "local": "src/project/ProjectFaviconResolver.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
+      "patch": "Drops the project-file icon and .icns files, which Unblock does not read or draw, and decodes only the basic HTML entities so no dictionary is loaded."
+    },
+    {
       "upstream": "apps/server/src/project/RepositoryIdentityResolver.ts",
       "local": "src/project/RepositoryIdentityResolver.ts",
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
@@ -2308,6 +2320,16 @@
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
+      "upstream": "apps/server/src/workspace/WorkspacePaths.test.ts",
+      "local": "src/workspace/WorkspacePaths.test.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
+    },
+    {
+      "upstream": "apps/server/src/workspace/WorkspacePaths.ts",
+      "local": "src/workspace/WorkspacePaths.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
+    },
+    {
       "upstream": "apps/server/src/workspace/hostDrivePath.ts",
       "local": "src/workspace/hostDrivePath.ts",
       "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
@@ -2588,11 +2610,6 @@
     {
       "upstream": "apps/server/src/workspace/WorkspaceFolders.ts",
       "local": "src/workspace/WorkspaceFolders.ts",
-      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
-    },
-    {
-      "upstream": "apps/server/src/workspace/WorkspacePaths.ts",
-      "local": "src/workspace/WorkspacePaths.ts",
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     }
   ],

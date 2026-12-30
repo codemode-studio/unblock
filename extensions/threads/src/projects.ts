@@ -13,6 +13,7 @@ import {
   scratchProjectId,
 } from "@unblock/orchestration/project/ManagedProjectFolders";
 import type { ProjectId } from "@unblock/orchestration-contracts";
+import * as ProjectFaviconResolver from "@unblock/orchestration/project/ProjectFaviconResolver";
 import * as RepositoryIdentityResolver from "@unblock/orchestration/project/RepositoryIdentityResolver";
 import { ExtensionPoint } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
@@ -20,6 +21,9 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+
+/** How long a folder that does not answer, such as one on a lost network drive, holds up a list. */
+const ICON_LIMIT = "2 seconds";
 
 const refused = (error: { readonly message: string }) =>
   new Store.Refused({ message: error.message });
@@ -46,6 +50,7 @@ export const register = Effect.fnUntraced(function* (
     | ProjectStore.ProjectStoreV2
     | ThreadWorkspaces.ThreadWorkspaces
     | RepositoryIdentityResolver.RepositoryIdentityResolver
+    | ProjectFaviconResolver.ProjectFaviconResolver
     | EventSink.EventSinkV2
     | OrchestrationEventStore.OrchestrationEventStore
     | SqlClient.SqlClient
@@ -53,6 +58,7 @@ export const register = Effect.fnUntraced(function* (
   const projects = yield* ProjectStore.ProjectStoreV2;
   const workspaces = yield* ThreadWorkspaces.ThreadWorkspaces;
   const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+  const icons = yield* ProjectFaviconResolver.ProjectFaviconResolver;
   const events = yield* OrchestrationEventStore.OrchestrationEventStore;
   yield* ExtensionPoint.contribute(Store.point, {
     descriptor: { title: "Threads" },
@@ -93,6 +99,14 @@ export const register = Effect.fnUntraced(function* (
           Effect.provideContext(context),
         ),
       identity: (folder) => identities.resolve(folder).pipe(Effect.orElseSucceed(() => null)),
+      icon: (folder) =>
+        icons.resolvePath(folder).pipe(
+          Effect.timeout(ICON_LIMIT),
+          Effect.map(
+            (file) => file && NodePath.relative(folder, file).replaceAll(NodePath.sep, "/"),
+          ),
+          Effect.orElseSucceed(() => null),
+        ),
       changed: Stream.unwrap(
         Effect.map(events.latestApplicationSequence, (afterSequence) =>
           events.streamProjectedApplicationEvents({
