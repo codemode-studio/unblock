@@ -326,7 +326,7 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     assert!(rt.find("inbox-hide-menu").is_none());
     rt.click("inbox-hide-gh:donnes/unblock:issue:12");
     rt.frame(0.2);
-    rt.click("inbox-hide-until-tomorrow");
+    rt.click("inbox-hide-until-tomorrow-09:00");
     rt.frame(0.2);
     let hidden = next_page_rpc(&rx, "inbox.snooze");
     assert_eq!(

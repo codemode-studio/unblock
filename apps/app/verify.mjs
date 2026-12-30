@@ -111,9 +111,9 @@ await withApp(
     await input({ type: "move", key: "options-find" });
     await call("clock", { mode: "wall" });
     await call("input", { events: [{ type: "move", key: "options-snooze" }] });
-    await call("wait", { key: "snooze-tomorrow" });
+    await call("wait", { key: "snooze-tomorrow-09:00" });
     await call("clock", { mode: "virtual", advance: 0.5 });
-    await tap("snooze-tomorrow");
+    await tap("snooze-tomorrow-09:00");
     await tap("thread-options");
     const snoozed = await capture("snoozed");
     assert(find(snoozed, "options-wake"));

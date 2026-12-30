@@ -117,6 +117,7 @@ function makePickerView(host, settingId, { writer = false, fallback } = {}) {
 module.exports = function createThreadsSettingsViews(host) {
   return {
     "threads.settings.providers": require("./providers").settings(host),
+    "threads.settings.snoozePresets": require("./snooze-options")(host),
     "threads.settings.writer": makePickerView(host, "threads.writer", { writer: true }),
   };
 };

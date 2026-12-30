@@ -19,6 +19,7 @@ const {
   menuItem,
   privateText,
   radius,
+  reveal,
   row,
   settingsControlGap,
   selection,
@@ -828,6 +829,7 @@ module.exports = function createView({
     subscribe: (id, input, machine) => subscribe?.(id, input, machine),
     unsubscribe: (requestId) => unsubscribe?.(requestId),
     writeSetting,
+    writing: () => !!settings.writeKey,
     resetSetting,
     settingLayer,
     spaceChoices: () => {
@@ -867,6 +869,7 @@ module.exports = function createView({
 
   function notifyHide() {
     shownView = null;
+    settings.revealed = null;
     for (const view of registeredViews.values()) {
       view.onHide?.();
     }
@@ -1641,7 +1644,14 @@ module.exports = function createView({
         }
         const customView = registeredViews.get(entry.section.view);
         if (customView) {
-          const node = customView.render({ ...viewStateBase, section: entry.section });
+          const content = customView.render({ ...viewStateBase, section: entry.section });
+          const target = "settings-section-" + entry.section.id;
+          const node =
+            settings.revealed === entry.section.id && content
+              ? reveal({ target }, [
+                  col({ key: target, w: "full", shrink: false }, [content].flat()),
+                ])
+              : content;
           if (Array.isArray(node)) children.push(...node);
           else if (node) children.push(node);
         } else {

@@ -3394,3 +3394,82 @@ fn a_settings_page_waiting_for_another_machine_lets_go_when_it_fails() {
     assert!(shows(&rt, "Offline"));
     assert!(rt.find(row).is_none(), "another machine's shortcuts never stay as this one's");
 }
+
+#[test]
+fn snooze_options_save_one_change_at_a_time_and_go_back_when_refused() {
+    let (mut rt, rx) = live_header();
+    rt.set_system_hour_cycle(rune::HourCycle::H12);
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "settings.list");
+    let ui = next_page_rpc(&rx, "settings.ui");
+    let status = next_page_rpc(&rx, "machines.status");
+    let space = next_page_rpc(&rx, "spaces.current");
+    let links = next_page_rpc(&rx, "machines.links");
+    let mut pages = standard_settings_ui();
+    pages["sections"].as_array_mut().unwrap().push(json!({
+        "id":"threads.snoozePresets","extensionId":"threads","page":"threads","title":"Lifecycle",
+        "sectionOrder":30,"order":30,"scopes":["user","space"],
+        "view":"threads.settings.snoozePresets","settings":["threads.snoozePresets"]
+    }));
+    let saved = |value: Value| {
+        json!({
+            "id":"threads.snoozePresets","title":"Snooze options","extensionId":"threads",
+            "layer":"user","default":[],"value":value,
+            "ui":{"page":"threads","scopes":["user","space"],"hidden":true,"label":"Snooze options"}
+        })
+    };
+    let hour = json!({"kind":"after","minutes":60});
+    let tomorrow = json!({"kind":"at","day":"tomorrow","time":"09:00"});
+    reply(&mut rt, &ui, pages);
+    reply(&mut rt, &status, json!({"machine":"local","name":"Studio"}));
+    reply(&mut rt, &space, json!({"space":{"id":"personal","name":"Personal"}}));
+    reply(&mut rt, &links, json!({"links":[]}));
+    reply(&mut rt, &list, json!([saved(json!([hour, tomorrow]))]));
+    setup_click(&mut rt, "settings-nav-threads");
+    assert!(shows(&rt, "In 1 hour") && shows(&rt, "Tomorrow"));
+    let written = |rx: &Receiver<Value>| {
+        rx.try_iter()
+            .find(|call| call["params"]["id"] == "settings.set")
+            .map(|call| (call["params"]["input"]["value"].clone(), call))
+    };
+
+    rt.click("snooze-option-1-amount-plus");
+    rt.frame(0.1);
+    let (value, first) = written(&rx).expect("a step saves at once");
+    assert_eq!(value, json!([{"kind":"after","minutes":120}, tomorrow]));
+    rt.click("snooze-option-1-amount-plus");
+    rt.frame(0.1);
+    rt.click("snooze-option-1-amount-plus");
+    rt.frame(0.1);
+    assert!(written(&rx).is_none(), "one save at a time");
+    let two_hours = json!({"kind":"after","minutes":120});
+    reply(&mut rt, &first, saved(json!([two_hours, tomorrow])));
+    rt.frame(0.1);
+    let (value, second) = written(&rx).expect("then what changed since");
+    let four_hours = json!({"kind":"after","minutes":240});
+    assert_eq!(value, json!([four_hours, tomorrow]));
+    reply(&mut rt, &second, saved(value));
+
+    rt.click("snooze-option-2-time");
+    chord(&mut rt, 'a', rune::Mods::default());
+    rt.paste("7:30 pm");
+    rt.click("snooze-option-2-when");
+    rt.frame(0.3);
+    rt.click("snooze-option-2-when-friday");
+    rt.frame(0.3);
+    let (value, third) = written(&rx).expect("a day saves with the time typed before it");
+    assert_eq!(
+        value,
+        json!([four_hours, {"kind":"at","day":"friday","time":"19:30"}])
+    );
+    fail_page_rpc(&mut rt, &third, "The disk is full.");
+    rt.frame(0.1);
+    assert!(shows(&rt, "The disk is full."));
+    assert!(shows(&rt, "Tomorrow"), "a refused change goes back");
+
+    rt.click("snooze-options-add");
+    rt.frame(0.1);
+    let (value, _) = written(&rx).unwrap();
+    assert_eq!(value, json!([four_hours, tomorrow, hour]));
+}

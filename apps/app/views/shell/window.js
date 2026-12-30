@@ -3,6 +3,7 @@ const { label, icon } = ui;
 const panels = require("./panel");
 const developer = require("./developer");
 const sidebarView = require("./sidebar");
+const snooze = require("./snooze");
 let snapshot = sidebarView.indexSidebar({ rows: [], projects: [], olderSettled: [] }, []);
 let source;
 const applied = new Map();
@@ -45,12 +46,20 @@ module.exports = {
         closeThreadMenu,
         renameThread,
         renameGroup,
+        customSnooze,
         ...fields
       },
     ] of Object.entries(patches)) {
       if (selectThread) select(threadId);
       if (closeThreadMenu !== undefined) sidebarView.closeThreadMenu(closeThreadMenu);
       if (renameThread) sidebarView.startRenameThread(threadId);
+      if (customSnooze)
+        snooze.ask({
+          ...customSnooze,
+          now: () => source.now,
+          snooze: (wakesAt) =>
+            module.exports.patch({ [threadId]: { section: "snoozed", wakesAt } }),
+        });
       if (renameGroup) {
         panels.setSidebar(true);
         sidebarView.startRenameGroup(threadId, renameGroup);
@@ -233,6 +242,7 @@ module.exports = {
             : null,
       ],
       sidebarView.navigation(snapshot, selection, select),
+      snooze.dialog({}),
     );
   },
   perfHud(_view, devtools) {

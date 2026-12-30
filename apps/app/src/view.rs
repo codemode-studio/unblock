@@ -109,6 +109,14 @@ struct Entrance {
     opacity: rune::Live<f32>,
 }
 
+/// How the person's system writes the time of day and which weekday starts their week.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) struct Region {
+    pub hour24: bool,
+    /// Days from Sunday.
+    pub week_start: u8,
+}
+
 #[derive(Default)]
 pub(crate) struct Motion {
     lists: RefCell<HashMap<String, ListState>>,
@@ -131,6 +139,7 @@ pub(crate) struct Motion {
     tick: Rc<Cell<u64>>,
     reduced: Cell<bool>,
     opaque: Cell<bool>,
+    region: Cell<Region>,
     revision: Cell<u64>,
     media_revision: Cell<u64>,
     slide_heights: RefCell<HashMap<String, f32>>,
@@ -2479,31 +2488,47 @@ fn local_keys(child: El, target: String, keys: &Data, press: Option<Press>) -> R
         return Err("Missing keys".into());
     };
     let press = press.ok_or("Missing shortcut handler")?;
-    let letters = keys
+    let keys = keys
         .iter()
         .map(|key| {
-            let mut chars = key.as_str().unwrap_or_default().chars();
+            let key = key.as_str().unwrap_or_default();
+            let mut chars = key.chars();
             match (chars.next(), chars.next()) {
-                (Some(letter), None) => Ok(letter),
-                _ => Err("Invalid shortcut".to_owned()),
+                (Some(letter), None) => Ok(LocalKey::Letter(letter)),
+                _ => rune::Chord::parse(key)
+                    .map(LocalKey::Named)
+                    .map_err(|_| "Invalid shortcut".to_owned()),
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(child
         .on_mount(move |_: &mut Window, tx| tx.focus(target.clone(), false))
         .chain_on_key(move |window: &mut Window, event, tx| {
-            let rune::Key::Text(text) = &event.key else {
-                return false;
-            };
-            if !plain(event) || tx.key_repeat() {
-                return false;
-            }
-            let Some(index) = letters.iter().position(|letter| text.chars().eq([*letter])) else {
+            let Some(index) = keys.iter().position(|key| key.matches(event, tx)) else {
                 return false;
             };
             press.run(window, tx, vec![("index", Data::Number(index as f64))]);
             true
         }))
+}
+
+/// A key a focused child takes before the focus can move. Holding a named one repeats it.
+enum LocalKey {
+    Letter(char),
+    Named(rune::Chord),
+}
+
+impl LocalKey {
+    fn matches(&self, event: &rune::KeyEvent, tx: &rune::Tx) -> bool {
+        match self {
+            Self::Letter(letter) => {
+                matches!(&event.key, rune::Key::Text(text) if text.chars().eq([*letter]))
+                    && plain(event)
+                    && !tx.key_repeat()
+            }
+            Self::Named(chord) => chord.matches_tx(event, tx),
+        }
+    }
 }
 
 fn on_leave() -> HostNode {
@@ -4826,6 +4851,7 @@ impl View {
                 state.scroll_returning.borrow_mut().clear();
                 state.widths.borrow_mut().clear();
                 state.islands.borrow_mut().clear();
+                let located = state.clone();
                 let state = state.clone();
                 let prepare = host.ctx().new_local_fn("prepareRows", move |ctx, args| {
                     state.prepare(ctx, args.get(0), args.get(1).as_bool().unwrap_or_default())
@@ -4837,6 +4863,15 @@ impl View {
                     Ok(Val::UNDEFINED)
                 });
                 host.register_module("@unblock/onlyPage", only_page);
+                let region = host.ctx().new_local_fn("region", move |ctx, _| {
+                    let Region { hour24, week_start } = located.region.get();
+                    Ok(Data::from_json(&serde_json::json!({
+                        "hour24": hour24,
+                        "weekStart": week_start,
+                    }))
+                    .to_val(ctx))
+                });
+                host.register_module("@unblock/region", region);
                 let listed = listed.clone();
                 let previews = host.ctx().new_local_fn("drafts", move |ctx, _| {
                     let previews = listed
@@ -5029,6 +5064,7 @@ impl View {
             .with("view.js", app_view!("view.js"))
             .with("bot-avatar.js", app_view!("bot-avatar.js"))
             .with("time.js", app_view!("time.js"))
+            .with("snooze.js", app_view!("snooze.js"))
             .load(name);
         let sources = sources
             .with(
@@ -5386,6 +5422,12 @@ impl View {
 
     pub fn set_reduced_transparency(&self, opaque: bool) {
         if self.motion.opaque.replace(opaque) != opaque {
+            self.motion.invalidate();
+        }
+    }
+
+    pub(crate) fn set_region(&self, region: Region) {
+        if self.motion.region.replace(region) != region {
             self.motion.invalidate();
         }
     }

@@ -5,6 +5,8 @@ const onlyPage = require("@unblock/onlyPage");
 const inboxView = require("./inbox");
 const createSettingsView = require("./settings");
 const { displayName, entryOf } = require("./pickers");
+const { ask: askSnooze } = require("./snooze");
+const { snoozeTimes, snoozeUntil } = require("./time");
 
 function inboxItemStatus(entry) {
   return entry.doneAt ? "done" : entry.snoozedUntil ? "snoozed" : "active";
@@ -478,9 +480,10 @@ const updates = require("./updates")({
   },
 });
 
-function openSettings(group, machine) {
+function openSettings(group, machine, section = null) {
   open("settings");
   settings.group = group;
+  settings.revealed = section;
   if (machine !== undefined) {
     settings.pageScopes.set(group, { space: null, machine });
     applyPageScope(group);
@@ -740,22 +743,25 @@ function pageActions() {
 }
 
 function snoozeChoices(threadId, runCommand) {
-  const hour = 60 * 60 * 1000;
-  const tomorrow = new Date(ctx.now + 24 * hour);
-  tomorrow.setHours(9, 0, 0, 0);
-  const nextWeek = new Date(ctx.now + 7 * 24 * hour);
-  nextWeek.setHours(9, 0, 0, 0);
+  const snooze = (until) => runCommand("threads.snooze", { threadId, until });
   return [
-    { key: "snooze-1h", title: "For 1 hour", until: new Date(ctx.now + hour).toISOString() },
-    { key: "snooze-3h", title: "For 3 hours", until: new Date(ctx.now + 3 * hour).toISOString() },
-    { key: "snooze-tomorrow", title: "Until tomorrow morning", until: tomorrow.toISOString() },
-    { key: "snooze-week", title: "Until next week", until: nextWeek.toISOString() },
-  ].map(({ key, title, until }) => ({
-    key: "palette-" + key,
-    title,
-    symbol: "snooze",
-    run: () => runCommand("threads.snooze", { threadId, until }),
-  }));
+    ...snoozeTimes(Date.now(), ctx.preferences["threads.snoozePresets"]).map((entry) => ({
+      key: "palette-snooze-" + entry.id,
+      title: entry.title,
+      detail: entry.when,
+      symbol: "snooze",
+      run: () => snooze(snoozeUntil(entry, Date.now()).toISOString()),
+    })),
+    {
+      key: "palette-snooze-custom",
+      title: "Custom",
+      symbol: "snooze",
+      run() {
+        close();
+        askSnooze({ snooze: (until) => ctx.invokeThread(threadId, "threads.snooze", { until }) });
+      },
+    },
+  ];
 }
 
 function contextActions(runCommand, openSubmenu, confirm) {
@@ -830,7 +836,9 @@ function contextActions(runCommand, openSubmenu, confirm) {
               openSubmenu({
                 title: "Snooze thread",
                 placeholder: "Choose when to wake this thread",
-                items: snoozeChoices(threadId, runCommand),
+                get items() {
+                  return snoozeChoices(threadId, runCommand);
+                },
               }),
           },
     );
@@ -3499,6 +3507,7 @@ function sync(snapshot, usageOpen) {
   ctx.currentProject = snapshot?.live?.currentProject;
   ctx.pinProject = snapshot?.live?.pinProject;
   ctx.rereadProjects = snapshot?.live?.rereadProjects;
+  ctx.invokeThread = snapshot?.live?.invokeThread;
   ctx.connected = !!snapshot?.live?.connected;
   if (reconnecting) {
     if (usageOpen) readUsage();

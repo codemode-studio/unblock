@@ -38,7 +38,8 @@ const {
   emptyState,
 } = require("./view");
 const onlyPage = require("@unblock/onlyPage");
-const { snoozeTimes } = require("./time");
+const { ask: askSnooze, snoozeItems } = require("./snooze");
+const { clock } = require("./time");
 const avatars = require("./avatars");
 const issueView = require("./issue");
 const pullRequestSession = require("./pull-request-live");
@@ -184,7 +185,7 @@ function formatWake(iso) {
   if (!Number.isFinite(ms)) return "";
   const date = new Date(ms);
   const now = new Date();
-  const time = date.getHours() + ":" + String(date.getMinutes()).padStart(2, "0");
+  const time = clock(date);
   if (
     date.getFullYear() === now.getFullYear() &&
     date.getMonth() === now.getMonth() &&
@@ -1055,6 +1056,7 @@ function createView({
       openMenu = null;
       act(command, { ids: [item.id], ...input }, { undoLabel: "Hid " + item.ref });
     };
+    const hideUntil = (until) => hideItem("inbox.snooze", { until });
     return anchored(
       {
         anchor,
@@ -1077,16 +1079,17 @@ function createView({
             onPress: () => hideItem("inbox.markDone"),
           }),
           menuDivider(),
-          ...snoozeTimes(Date.now()).map((option) =>
-            menuItem({
-              key: "inbox-hide-until-" + option.id,
-              title: option.title,
-              trailing: [label(option.when, "meta")],
-              height: 30,
-              disabled: !ctx.connected || busy,
-              onPress: () => hideItem("inbox.snooze", { until: option.until.toISOString() }),
-            }),
-          ),
+          ...snoozeItems("inbox-hide-until-", {
+            now: Date.now,
+            options: ctx.preferences["threads.snoozePresets"],
+            height: 30,
+            disabled: !ctx.connected || busy,
+            snooze: hideUntil,
+            custom() {
+              openMenu = null;
+              askSnooze({ focusReturn: anchor, snooze: hideUntil });
+            },
+          }),
         ]),
       ],
     );

@@ -43,7 +43,7 @@ const {
   titlebar: titlebarRow,
 } = require("./view");
 const developer = require("./developer");
-const { snoozeTimes } = require("./time");
+const { ask: askSnooze, snoozeItems } = require("./snooze");
 
 const { rowPad } = sidebarLayout;
 const cardPad = sidebarLayout.card.pad;
@@ -327,46 +327,53 @@ function closeGroup() {
   renamingThread = null;
 }
 
+function groupSnoozeOption(members, live, edit, option, act) {
+  const editing = members.some(({ threadId }) => live?.threadEdits.get(threadId)?.key);
+  if (!members.every((thread) => thread.section === "snoozed"))
+    return option({
+      key: "group-snooze",
+      symbol: "snoozed",
+      title: "Snooze group",
+      submenu: "snooze",
+      disabled: editing || members.some(waitsOnYou),
+    });
+  return option({
+    key: "group-wake",
+    symbol: "snoozed",
+    title: "Wake group",
+    disabled: editing,
+    onPress: act(() => {
+      if (live) {
+        for (const { threadId } of members) live.invokeThread(threadId, "threads.unsnooze");
+        return;
+      }
+      edit(
+        each(members, (thread) => ({
+          section: snoozedFrom.get(thread.threadId) ?? "active",
+          wakesAt: null,
+        })),
+      );
+    }),
+  });
+}
+
 function demoGroupActions(members, edit, option, act) {
   const pinned = members.every((thread) => thread.section === "pinned");
   const busy = members.some((thread) => thread.working || thread.needsYou);
-  const snoozed = members.every((thread) => thread.section === "snoozed");
-  return [
-    option({
+  return {
+    pin: option({
       key: "group-pin",
       symbol: "pin",
       title: pinned ? "Unpin group" : "Pin group",
       onPress: act(() => edit(each(members, () => ({ section: pinned ? "active" : "pinned" })))),
     }),
-    snoozed
-      ? option({
-          key: "group-wake",
-          symbol: "snoozed",
-          title: "Wake group",
-          onPress: act(() =>
-            edit(
-              each(members, (thread) => ({
-                section: snoozedFrom.get(thread.threadId) ?? "active",
-                wakesAt: null,
-              })),
-            ),
-          ),
-        })
-      : option({
-          key: "group-snooze",
-          symbol: "snoozed",
-          title: "Snooze group",
-          submenu: "snooze",
-          disabled: members.some(waitsOnYou),
-        }),
-    option({
+    settle: option({
       key: "group-settle",
       symbol: "settled",
       title: "Settle group",
       onPress: busy ? undefined : act(() => edit(each(members, () => ({ section: "settled" })))),
     }),
-    menuDivider(),
-  ];
+  };
 }
 
 function changeGroup(members, name, live, edit) {
@@ -383,6 +390,7 @@ function groupOptions({ key, members }, select, edit, live) {
     run();
   };
   const option = menuItems(groupSub, (next) => (groupSub = next));
+  const demo = live ? null : demoGroupActions(members, edit, option, act);
   return anchored(
     { anchor: "options-" + key, side: "bottom", align: "end", gap: 4, onDismiss: closeMenu },
     [
@@ -399,7 +407,10 @@ function groupOptions({ key, members }, select, edit, live) {
             }),
           }),
         menuDivider(),
-        ...(live ? [] : demoGroupActions(members, edit, option, act)),
+        demo?.pin,
+        groupSnoozeOption(members, live, edit, option, act),
+        demo?.settle,
+        menuDivider(),
         option({
           key: "group-rename",
           disabled,
@@ -421,7 +432,33 @@ function groupOptions({ key, members }, select, edit, live) {
   );
 }
 
-function groupSnooze({ members }, edit, now) {
+function snoozeThreads(members, until, live, edit) {
+  if (live) {
+    for (const { threadId } of members) live.invokeThread(threadId, "threads.snooze", { until });
+    return;
+  }
+  for (const thread of members) snoozedFrom.set(thread.threadId, thread.section);
+  edit(each(members, () => ({ section: "snoozed", wakesAt: until })));
+}
+
+function snoozeChoices(key, focusReturn, members, snapshot, live, edit) {
+  const now = live ? Date.now : () => snapshot.now;
+  const snooze = (until) => snoozeThreads(members, until, live, edit);
+  return snoozeItems(key, {
+    now,
+    options: snapshot.snoozePresets,
+    snooze(until) {
+      closeMenu();
+      snooze(until);
+    },
+    custom() {
+      closeMenu();
+      askSnooze({ now, focusReturn, snooze });
+    },
+  });
+}
+
+function groupSnooze({ key, members }, snapshot, live, edit) {
   return anchored(
     {
       anchor: "group-snooze",
@@ -433,20 +470,7 @@ function groupSnooze({ members }, edit, now) {
     [
       menu(
         { key: "group-snooze-menu", width: 220, label: "Snooze group" },
-        snoozeTimes(now).map((time) =>
-          menuItem({
-            key: "group-snooze-" + time.id,
-            title: time.title,
-            trailing: [label(time.when, "meta")],
-            onPress: () => {
-              closeMenu();
-              for (const thread of members) snoozedFrom.set(thread.threadId, thread.section);
-              edit(
-                each(members, () => ({ section: "snoozed", wakesAt: time.until.toISOString() })),
-              );
-            },
-          }),
-        ),
+        snoozeChoices("group-snooze-", "options-" + key, members, snapshot, live, edit),
       ),
     ],
   );
@@ -544,11 +568,12 @@ function threadQuickActions(thread, live, edit, held) {
   );
 }
 
-function rowSnoozePopover(thread, now, live, edit) {
+function rowSnoozePopover(thread, snapshot, live, edit) {
+  const { threadId } = thread;
   return anchored(
     {
-      anchor: "thread-snooze-" + thread.threadId,
-      focusReturn: thread.threadId,
+      anchor: "thread-snooze-" + threadId,
+      focusReturn: threadId,
       side: "bottom",
       align: "end",
       gap: 4,
@@ -557,22 +582,7 @@ function rowSnoozePopover(thread, now, live, edit) {
     [
       menu(
         { key: "thread-snooze-menu", width: 220, label: "Snooze" },
-        snoozeTimes(live ? Date.now() : now).map((time) =>
-          menuItem({
-            key: "thread-snooze-time-" + time.id,
-            title: time.title,
-            trailing: [label(time.when, "meta")],
-            onPress: () => {
-              closeMenu();
-              const until = time.until.toISOString();
-              if (live) live.invokeThread(thread.threadId, "threads.snooze", { until });
-              else {
-                snoozedFrom.set(thread.threadId, thread.section);
-                edit({ [thread.threadId]: { section: "snoozed", wakesAt: until } });
-              }
-            },
-          }),
-        ),
+        snoozeChoices("thread-snooze-time-", threadId, [thread], snapshot, live, edit),
       ),
     ],
   );
@@ -2050,9 +2060,9 @@ function render(
         ? projectOptions(snapshot.projectById.get(projectMenu), select, live)
         : null,
       groupMenu ? groupOptions(groupMenu, select, edit, live) : null,
-      groupMenu && groupSub === "snooze" ? groupSnooze(groupMenu, edit, snapshot.now) : null,
+      groupMenu && groupSub === "snooze" ? groupSnooze(groupMenu, snapshot, live, edit) : null,
       rowSnoozeMenu && snapshot.threads.has(rowSnoozeMenu)
-        ? rowSnoozePopover(snapshot.threads.get(rowSnoozeMenu), snapshot.now, live, edit)
+        ? rowSnoozePopover(snapshot.threads.get(rowSnoozeMenu), snapshot, live, edit)
         : null,
       threadMenu && snapshot.threads.has(threadMenu.threadId)
         ? slot({
@@ -2067,6 +2077,7 @@ function render(
               connected: live ? live.connected : true,
               token: threadMenu.token,
               panel: snapshot.activePanel ?? null,
+              snoozePresets: snapshot.snoozePresets,
             },
           })
         : null,

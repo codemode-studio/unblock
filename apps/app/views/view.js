@@ -2,6 +2,7 @@ const ui = require("./ui");
 const prepareRows = require("@unblock/prepareRows");
 const radius = require("./radius");
 const platform = require("./platform");
+const { dateNumber, dayNames, monthNames, movedDate, region, weekdayOf } = require("./time");
 
 const type = {
   title: { size: 19, lineHeight: 25, weight: 600, color: "text-strong" },
@@ -1298,6 +1299,33 @@ function input({
   return boxNode;
 }
 
+/** A number to type or step. `onStep` gets 1 or -1, from the buttons or the Up and Down keys. */
+function stepper({ key, name, less, more, onStep, disabled = false, ...field }) {
+  const step = (by, title, symbol, allowed) =>
+    iconButton({
+      key: key + "-" + symbol,
+      title,
+      symbol,
+      size: 22,
+      color: allowed ? "icon-base" : "icon-weaker",
+      hover: allowed ? "surface-hover" : undefined,
+      onPress: allowed ? () => onStep(by) : undefined,
+    });
+  return input({
+    id: key,
+    name,
+    transient: true,
+    onHistory: ({ step: down }) => onStep(-down),
+    ...field,
+    trailing: [
+      ui.row({ align: "center", gap: 2, shrink: false }, [
+        step(-1, "Decrease", "minus", less && !disabled),
+        step(1, "Increase", "plus", more && !disabled),
+      ]),
+    ],
+  });
+}
+
 function textarea({
   key,
   minH = 96,
@@ -1434,6 +1462,7 @@ function select({
   valueColor,
   open = false,
   compact = false,
+  fill = false,
   disabled = false,
   width = 220,
   height,
@@ -1459,6 +1488,7 @@ function select({
     valueColor,
     open,
     compact,
+    fill,
     disabled,
     onPress: disabled ? undefined : () => (open ? onDismiss?.() : onOpen?.()),
   });
@@ -1487,11 +1517,148 @@ function select({
         });
       })
     : [label(emptyText, "meta", { px: 8, py: 6 })];
-  return ui.row({ shrink: false }, [
+  return ui.row({ shrink: false, ...(fill ? { w: "full" } : {}) }, [
     trigger,
     ui.anchored({ anchor: key, side, align, gap, focusReturn: key, onDismiss: dismiss }, [
       menu({ key: menuKey ?? key + "-menu", label: title, width, height, header }, rows),
     ]),
+  ]);
+}
+
+const calendarCell = 32;
+
+/**
+ * A month of days to pick from. `cursor` is the day the keyboard is on, and its month is the one
+ * shown; `focused` puts the focus there. Days before `min` stay off.
+ */
+function calendar({ key, selected, cursor, min, today, focused, onCursor, onSelect }) {
+  const first = dateNumber(min);
+  const move = (days, months) => {
+    const next = movedDate(cursor, days, months);
+    onCursor(dateNumber(next) < first ? min : next, true);
+  };
+  const { weekStart } = region();
+  const start = { ...cursor, day: 1 };
+  const offset = (weekdayOf(start) - weekStart + 7) % 7;
+  const days = new Date(Date.UTC(cursor.year, cursor.month + 1, 0)).getUTCDate();
+  const same = (a, b) => !!a && !!b && dateNumber(a) === dateNumber(b);
+  const turn = (months, title, symbol, allowed) =>
+    iconButton({
+      key: key + "-" + symbol,
+      title,
+      symbol,
+      color: allowed ? "icon-base" : "icon-weaker",
+      hover: allowed ? "surface-hover" : undefined,
+      onPress: allowed
+        ? () => {
+            const next = movedDate(cursor, 0, months);
+            onCursor(dateNumber(next) < first ? min : next, false);
+          }
+        : undefined,
+    });
+  const dayKey = (date) => key + "-" + [date.year, date.month + 1, date.day].join("-");
+  const day = (index) => {
+    const number = index - offset + 1;
+    if (number < 1 || number > days) return ui.box({ w: calendarCell, h: calendarCell });
+    const date = { ...start, day: number };
+    const off = dateNumber(date) < first;
+    const chosen = same(date, selected);
+    const id = dayKey(date);
+    const reached = focused && same(date, cursor);
+    return ui.row(
+      {
+        key: id,
+        role: "button",
+        label:
+          dayNames[weekdayOf(date)] +
+          ", " +
+          monthNames[date.month] +
+          " " +
+          number +
+          ", " +
+          date.year,
+        selected: chosen,
+        ...(off
+          ? { disabled: true }
+          : {
+              onPress: () => onSelect(date),
+              focusable: same(date, cursor),
+              hover: chosen ? "surface-inverse-hover" : "surface-hover",
+              press: chosen ? "surface-inverse-hover" : "surface-press",
+              hoverTransition: 0.075,
+            }),
+        w: calendarCell,
+        h: calendarCell,
+        center: true,
+        radius: radius.lg,
+        fill: chosen ? "surface-inverse" : reached ? "surface-hover" : undefined,
+        enter: "none",
+        exit: "none",
+      },
+      [
+        label(String(number), "control", {
+          tabular: true,
+          weight: chosen || same(date, today) ? 500 : 400,
+          color: chosen
+            ? "text-on-inverse"
+            : off
+              ? "text-weaker"
+              : same(date, today)
+                ? "text-interactive"
+                : "text-strong",
+        }),
+        reached
+          ? ui.shortcuts({ keys: [], focus: id, onPress() {} }, [
+              ui.box({
+                key: id + "-reached",
+                pin: { left: 0, top: 0 },
+                enter: "none",
+                exit: "none",
+              }),
+            ])
+          : null,
+      ],
+    );
+  };
+  const intoWeek = (weekdayOf(cursor) - weekStart + 7) % 7;
+  const steps = [[-1], [1], [-7], [7], [0, -1], [0, 1], [-intoWeek], [6 - intoWeek]];
+  return ui.col({ key, gap: 8, shrink: false }, [
+    ui.row({ h: 28, align: "center", shrink: false, pl: 8 }, [
+      label(monthNames[cursor.month] + " " + cursor.year, "control", {
+        weight: 500,
+        color: "text-strong",
+        grow: 1,
+      }),
+      toolbarActions([
+        turn(-1, "Previous month", "left", dateNumber(start) > first),
+        turn(1, "Next month", "right", true),
+      ]),
+    ]),
+    ui.shortcuts(
+      {
+        keys: ["left", "right", "up", "down", "pageup", "pagedown", "home", "end"],
+        focus: dayKey(cursor),
+        onPress: ({ index }) => move(...steps[index]),
+      },
+      [
+        ui.col({ shrink: false }, [
+          ui.row(
+            { shrink: false, h: 24, align: "center" },
+            Array.from({ length: 7 }, (_, index) =>
+              ui.row({ w: calendarCell, center: true }, [
+                label(dayNames[(weekStart + index) % 7].slice(0, 2), "meta"),
+              ]),
+            ),
+          ),
+          ...Array.from({ length: 6 }, (_row, week) =>
+            ui.row(
+              { shrink: false },
+              Array.from({ length: 7 }, (_cell, index) => day(week * 7 + index)),
+            ),
+          ),
+        ]),
+      ],
+    ),
   ]);
 }
 
@@ -2376,8 +2543,9 @@ function selectTrigger({
   valueNode,
   open,
   compact = false,
+  fill = false,
   disabled,
-  tooltip: tip,
+  tooltip: tip = fill ? false : undefined,
   tooltipSide,
   onPress,
 }) {
@@ -2393,6 +2561,7 @@ function selectTrigger({
       gap: 6,
       align: "center",
       shrink: false,
+      ...(fill ? { w: "full" } : {}),
       radius: radius.lg,
       shadow: "button",
       fill: open ? "surface-press" : "surface-hover",
@@ -2406,7 +2575,7 @@ function selectTrigger({
       valueNode ??
         label(valueText, "control", {
           color: disabled ? "text-weaker" : (valueColor ?? "text-strong"),
-          maxW: 240,
+          ...(fill ? { grow: 1, minW: 0 } : { maxW: 240 }),
           truncate: true,
         }),
       icon("down", disabled ? "icon-weaker" : "icon-base", 12),
@@ -2904,9 +3073,11 @@ module.exports = {
   fieldError,
   input,
   textarea,
+  stepper,
   popover,
   popoverFacts,
   select,
+  calendar,
   formRow,
   settingRow,
   settingsControlGap,

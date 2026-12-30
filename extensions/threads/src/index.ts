@@ -82,6 +82,7 @@ import * as ShellStream from "./shell-stream.ts";
 import * as ShownFiles from "./shown-files.ts";
 import * as Sidebar from "./sidebar.ts";
 import * as SignIns from "./sign-ins.ts";
+import * as Snooze from "./snooze.ts";
 import * as Storage from "./storage.ts";
 import * as Offered from "./offered.ts";
 import * as Subagents from "./subagents.ts";
@@ -691,6 +692,8 @@ export default Extension.make({
         },
       ],
     });
+    yield* Setting.declareSection(Snooze.SnoozeSection);
+    yield* Setting.declare(Snooze.SnoozePresets);
     yield* Setting.declare(SidebarGrouping);
     yield* Setting.declare(ProjectOrder);
     yield* Setting.declare(SeparateWorking);

@@ -29,7 +29,7 @@ const {
   toolbarLayout,
   tooltip,
 } = require("./view");
-const { snoozeTimes } = require("./time");
+const { snoozeItems } = require("./snooze");
 const { turnChanges } = require("./checkpoints");
 const {
   formatResetTime,
@@ -694,26 +694,26 @@ function groupMenu(key, thread, groups, invoke, run) {
   ]);
 }
 
-function submenu(thread, projects, groups, now, invoke, autoSettle, ctrl) {
+function submenu(thread, projects, groups, now, invoke, autoSettle, snoozePresets, ctrl) {
   const run = (fn) => actWith(ctrl.close, fn);
   const threadId = thread.threadId;
   const key = "options-" + ctrl.sub + "-menu";
   if (ctrl.sub === "snooze")
     return menu(
       { key, width: 220, label: "Snooze" },
-      snoozeTimes(invoke ? Date.now() : Date.parse(now)).map((time) =>
-        menuItem({
-          key: "snooze-" + time.id,
-          title: time.title,
-          trailing: [label(time.when, "meta")],
-          onPress: run(() => {
-            const until = time.until.toISOString();
-            if (invoke) return invoke("threads.snooze", { until });
-            snoozedFrom.set(threadId, thread.section);
-            patch(threadId, { section: "snoozed", wakesAt: until });
-          }),
-        }),
-      ),
+      snoozeItems("snooze-", {
+        now: () => (invoke ? Date.now() : Date.parse(now)),
+        options: snoozePresets,
+        snooze(until) {
+          ctrl.close();
+          if (invoke) return invoke("threads.snooze", { until });
+          snoozedFrom.set(threadId, thread.section);
+          patch(threadId, { section: "snoozed", wakesAt: until });
+        },
+        custom: run(() =>
+          patch(threadId, { customSnooze: { focusReturn: ctrl.focusReturn ?? "thread-options" } }),
+        ),
+      }),
     );
   if (ctrl.sub === "auto-settle") {
     const choose = (enabled) =>
@@ -1046,7 +1046,7 @@ function contextMeter(context) {
 
 module.exports = function header(
   view,
-  { thread, project, projects, groups, compact, panel, connected, browser },
+  { thread, project, projects, groups, compact, panel, connected, browser, snoozePresets },
   machine,
   {
     now,
@@ -1148,7 +1148,7 @@ module.exports = function header(
             align: "start",
             gap: 4,
           },
-          [submenu(thread, projects, groups, now, invoke, autoSettle, ctrl)],
+          [submenu(thread, projects, groups, now, invoke, autoSettle, snoozePresets, ctrl)],
         )
       : null,
     open === "delete" ? confirmDelete(thread, invoke, deletion, busy, dismissDelete, ctrl) : null,
@@ -1245,7 +1245,7 @@ module.exports.closeContext = function closeContext() {
 
 module.exports.contextMenu = function contextMenu(
   view,
-  { thread, project, projects, groups, token, panel },
+  { thread, project, projects, groups, token, panel, snoozePresets },
   { now, machines, invoke, busy, find, autoSettle, canDelete = !thread.working, deletion },
 ) {
   const threadId = thread.threadId;
@@ -1324,7 +1324,7 @@ module.exports.contextMenu = function contextMenu(
             align: "start",
             gap: 4,
           },
-          [submenu(thread, projects ?? [], groups, now, invoke, autoSettle, ctrl)],
+          [submenu(thread, projects ?? [], groups, now, invoke, autoSettle, snoozePresets, ctrl)],
         )
       : null,
     ctx.open === "delete"

@@ -1383,6 +1383,10 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
             extension_view!("threads/views/settings.js"),
         )
         .with(
+            "snooze-options.js",
+            extension_view!("threads/views/snooze-options.js"),
+        )
+        .with(
             "github-settings.js",
             extension_view!("github/views/settings.js"),
         )
@@ -2440,8 +2444,14 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
     let (width, height) = cx.window_size();
     let scale = cx.env().scale;
     let renderer = frame_start.map(|_| cx.renderer_kind());
+    let region = crate::view::Region {
+        hour24: cx.uses_24_hour_time(),
+        week_start: rune::Weekday::first_day_from_locale(cx.locale().unwrap_or_default())
+            .num_days_from_sunday(),
+    };
     for view in state.views() {
         view.set_reduced_transparency(opaque);
+        view.set_region(region);
         view.script.set_reduced_motion(reduced);
         view.begin_frame();
         view.motion.set_viewport(height, reduced);
@@ -2969,6 +2979,7 @@ mod tests {
     mod references;
     mod secrets;
     mod side_chats;
+    mod snooze;
     mod subagents;
     mod workflows;
 
@@ -6393,7 +6404,7 @@ mod tests {
             assert!(rt.find(&key).is_some(), "missing {key}");
             rt.click(&key);
             rt.frame(0.2);
-            assert_eq!(rect(rt, "group-options-menu")[3], 113.);
+            assert_eq!(rect(rt, "group-options-menu")[3], 154.);
             assert!(rt.find("group-pin").is_none() && rt.find("group-new-thread").is_some());
         };
         menu(&mut rt, "active");
@@ -7156,7 +7167,7 @@ mod tests {
         let edge = rt
             .elements()
             .into_iter()
-            .find(|e| e.key.as_deref() == Some("group-snooze-tomorrow"))
+            .find(|e| e.key.as_deref() == Some("group-snooze-tomorrow-09:00"))
             .map(|e| [e.rect[0] + e.rect[2] - 4., e.rect[1] + e.rect[3] / 2.])
             .unwrap();
         let hit = rt
@@ -7164,10 +7175,10 @@ mod tests {
             .and_then(|e| e.key().map(str::to_owned));
         assert_eq!(
             hit.as_deref(),
-            Some("group-snooze-tomorrow"),
+            Some("group-snooze-tomorrow-09:00"),
             "past the sidebar's edge"
         );
-        rt.click("group-snooze-tomorrow");
+        rt.click("group-snooze-tomorrow-09:00");
         rt.frame(0.5);
         assert!(!shows(&rt, "group-options-menu") && !shows(&rt, "group-snooze-menu"));
         assert!(
@@ -10395,7 +10406,7 @@ diff --git a/unresolved "b/\377"
             showing(&rt, "options-snooze-menu"),
             "clicking after hover must leave the snooze times available"
         );
-        let (to_x, to_y) = rt.find("snooze-next-week").unwrap();
+        let (to_x, to_y) = rt.find("snooze-monday-09:00").unwrap();
         for step in 1..=24 {
             let t = step as f32 / 24.;
             rt.pointer_move(x + (to_x - x) * t, y + (to_y - y) * t);
@@ -10428,7 +10439,7 @@ diff --git a/unresolved "b/\377"
         rt.click("options-snooze");
         rt.frame(0.3);
         assert!(
-            rt.find("snooze-tomorrow").is_some(),
+            rt.find("snooze-tomorrow-09:00").is_some(),
             "one press moves to another submenu"
         );
         rt.click("options-copy");
@@ -10459,7 +10470,7 @@ diff --git a/unresolved "b/\377"
         assert!(rt.find("composer-body").is_none());
 
         open(&mut rt, "options-snooze");
-        rt.click("snooze-tomorrow");
+        rt.click("snooze-tomorrow-09:00");
         rt.frame(0.5);
         assert!(
             rt.find("thread-003").unwrap().1 > rt.find("snoozed").unwrap().1,

@@ -19,6 +19,7 @@ import { checkPages } from "./verify-pages.mjs";
 import { checkPairing } from "./verify-pairing.mjs";
 import { checkSecrets } from "./verify-secrets.mjs";
 import { checkSideChats } from "./verify-side-chats.mjs";
+import { checkSnooze } from "./verify-snooze.mjs";
 import { checkSubagents } from "./verify-subagents.mjs";
 import { checkTerminal, shellSays } from "./verify-terminal.mjs";
 import { checkWorkflows } from "./verify-workflows.mjs";
@@ -511,6 +512,7 @@ const check = async (socket) => {
       await wait({ key: threadId, text: renamed });
       await threadOption("auto-settle");
       await tap("auto-settle-never");
+      await checkSnooze({ run, passed, wait, gone, tap, input, capture, threadId });
       await threadOption("snooze");
       await tap("snooze-1h");
       await wait({ key: "snoozed" });

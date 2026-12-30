@@ -23,6 +23,7 @@ const picker = require("./add-project");
 const developer = require("./developer");
 const pages = require("./workspace-pages");
 const sidebar = require("./sidebar");
+const snooze = require("./snooze");
 const panels = require("./panel");
 const drafts = require("./drafts");
 const icons = require("./project-icons");
@@ -1284,6 +1285,11 @@ module.exports = {
       if (patch.selectThread) select(id);
       if (patch.closeThreadMenu !== undefined) sidebar.closeThreadMenu(patch.closeThreadMenu);
       if (patch.renameThread) sidebar.startRenameThread(id);
+      if (patch.customSnooze)
+        snooze.ask({
+          ...patch.customSnooze,
+          snooze: (until) => invokeThread(id, "threads.snooze", { until }),
+        });
       if (patch.renameGroup) {
         panels.setSidebar(true);
         sidebar.startRenameGroup(id, patch.renameGroup);
@@ -1608,6 +1614,7 @@ module.exports = {
     if (target) revealProject = null;
     snapshot.activePanel = panel.active;
     snapshot.machineIcon = pages.machineIcons.here();
+    snapshot.snoozePresets = preferences["threads.snoozePresets"];
     snapshot.spaces = pages.spaceManager.switcher();
     snapshot.live = {
       discardDraft,
@@ -1791,6 +1798,7 @@ module.exports = {
                           terminal: pages.enabled("terminal"),
                           browser: pages.enabled("browser"),
                           device: pages.enabled("device"),
+                          snoozePresets: snapshot.snoozePresets,
                           ...draftInput,
                           compact: panel.compact || chrome.width - panel.sidebarSize - 16 < 520,
                           connected,
@@ -1828,6 +1836,10 @@ module.exports = {
       pages.dialog({ ...chrome, memo: view.Memo }),
       sidebar.navigation(snapshot, selectedRow, select),
       picker.render(chrome, (answer) => addProject(answer, source), pages.syncOffers()),
+      snooze.dialog({
+        connected,
+        editOptions: () => pages.openSettings("threads", undefined, "threads.snoozePresets"),
+      }),
       toasts(draft, chrome, panel),
     );
     pages.settleViews();

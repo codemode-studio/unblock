@@ -219,6 +219,11 @@ function tabs() {
 let submitted = "";
 let filter = "";
 let invalidRef = "999";
+let steps = 2;
+let stepsVersion = 0;
+const chosenDay = { year: 2026, month: 11, day: 17 };
+let picked = chosenDay;
+let calendar = { cursor: chosenDay, focused: false };
 function fields({ projects }) {
   return [
     intro(
@@ -273,6 +278,38 @@ function fields({ projects }) {
           error: invalidRef.trim() ? "GitHub could not find the requested issue." : null,
           onChange: ({ text }) => (invalidRef = text),
         }),
+      ]),
+    ]),
+    section("Number and date", [
+      panel([
+        strip([
+          ui.stepper({
+            key: "example-stepper",
+            name: "Hours",
+            w: 120,
+            initial: String(steps),
+            value: String(steps),
+            valueVersion: stepsVersion,
+            less: steps > 1,
+            more: true,
+            onChange: ({ text }) => (steps = Number(text) || steps),
+            onStep(by) {
+              steps = Math.max(1, steps + by);
+              stepsVersion++;
+            },
+          }),
+        ]),
+        strip([
+          ui.calendar({
+            key: "example-calendar",
+            selected: picked,
+            today: { year: 2026, month: 11, day: 15 },
+            min: { year: 2026, month: 11, day: 15 },
+            ...calendar,
+            onCursor: (cursor, focused) => (calendar = { cursor, focused }),
+            onSelect: (day) => (picked = day),
+          }),
+        ]),
       ]),
     ]),
     code(

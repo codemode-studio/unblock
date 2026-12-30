@@ -158,6 +158,7 @@ const SYNCED = [
   "threads.settleOnMerge",
   "threads.sidebarGrouping",
   "threads.snoozeLimitedThreads",
+  "threads.snoozePresets",
   "threads.worktreeSubmodules",
   "threads.writer",
 ];
