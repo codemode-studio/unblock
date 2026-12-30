@@ -3470,6 +3470,23 @@ fn snooze_options_save_one_change_at_a_time_and_go_back_when_refused() {
 
     rt.click("snooze-options-add");
     rt.frame(0.1);
-    let (value, _) = written(&rx).unwrap();
+    let (value, fourth) = written(&rx).unwrap();
     assert_eq!(value, json!([four_hours, tomorrow, hour]));
+    reply(&mut rt, &fourth, saved(value));
+
+    let amount = "snooze-option-3-amount";
+    rt.click(amount);
+    chord(&mut rt, 'a', rune::Mods::default());
+    rt.paste("5");
+    press(&mut rt, rune::Key::Enter);
+    assert_eq!(rt.state.text_fields[amount].text, "5");
+    rt.click("snooze-option-5-remove");
+    rt.frame(0.1);
+    let (value, fifth) = written(&rx).expect("the number typed before Enter");
+    assert_eq!(value, json!([{"kind":"after","minutes":300}, tomorrow]));
+    reply(&mut rt, &fifth, saved(value));
+    rt.click(amount);
+    press(&mut rt, rune::Key::Up);
+    let (value, _) = written(&rx).expect("Up steps");
+    assert_eq!(value[0], json!({"kind":"after","minutes":360}));
 }

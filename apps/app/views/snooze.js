@@ -121,7 +121,7 @@ function dateField(now) {
   ]);
 }
 
-function amountField() {
+function amountField(enter) {
   const { amount, amountVersion, unit } = asked;
   const count = amountOf(asked);
   const most = Math.floor(longest / unit.minutes);
@@ -134,6 +134,7 @@ function amountField() {
     invalid: !!asked.error,
     less: !(count <= 1),
     more: !(count >= most),
+    ...enter,
     onChange: ({ text }) => edit({ amount: text }),
     onStep(by) {
       const from = Number.isFinite(count) ? count : 0;
@@ -155,6 +156,15 @@ function dialog({ connected = true, editOptions }) {
   const now = asked.now();
   followMidnight(now);
   const { mode, error, unit } = asked;
+  const submit = () => {
+    if (!asked || !connected) return;
+    const { until, error: problem } = chosen(asked.now());
+    if (problem) return edit({ error: problem });
+    const { snooze } = asked;
+    close();
+    snooze(new Date(until).toISOString());
+  };
+  const enter = { keepText: true, onSubmit: submit, onSubmitBlank: submit };
   return ui.dialog(
     {
       key: "custom-snooze",
@@ -177,17 +187,7 @@ function dialog({ connected = true, editOptions }) {
             editOptions();
           },
         }),
-      submit: {
-        title: "Snooze",
-        disabled: !connected,
-        onPress() {
-          const { until, error: problem } = chosen(asked.now());
-          if (problem) return edit({ error: problem });
-          const { snooze } = asked;
-          close();
-          snooze(new Date(until).toISOString());
-        },
-      },
+      submit: { title: "Snooze", disabled: !connected, onPress: submit },
     },
     [
       ui.row({ w: "full", shrink: false }, [
@@ -215,12 +215,13 @@ function dialog({ connected = true, editOptions }) {
                   transient: true,
                   initial: asked.clock,
                   invalid: !!error,
+                  ...enter,
                   onChange: ({ text }) => edit({ clock: text }),
                 }),
               ),
             ]
           : [
-              column("Snooze for", amountField()),
+              column("Snooze for", amountField(enter)),
               column(
                 "Unit",
                 ui.select({

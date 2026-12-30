@@ -1297,7 +1297,10 @@ function input({
   return boxNode;
 }
 
-/** A number to type or step. `onStep` gets 1 or -1, from the buttons or the Up and Down keys. */
+/**
+ * A number to type or step. `onStep` gets 1 or -1, from the buttons or the Up and Down keys. Enter
+ * keeps the number, and calls `onSubmit` if there is one.
+ */
 function stepper({ key, name, less, more, onStep, disabled = false, ...field }) {
   const step = (by, title, symbol, allowed) =>
     iconButton({
@@ -1313,7 +1316,9 @@ function stepper({ key, name, less, more, onStep, disabled = false, ...field }) 
     id: key,
     name,
     transient: true,
+    keepText: true,
     onHistory: ({ step: down }) => onStep(-down),
+    onSubmit() {},
     ...field,
     trailing: [
       ui.row({ align: "center", gap: 2, shrink: false }, [

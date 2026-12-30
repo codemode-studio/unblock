@@ -201,6 +201,43 @@ fn a_custom_snooze_refuses_what_has_passed_and_counts_a_duration_from_the_press(
 }
 
 #[test]
+fn enter_in_a_custom_snooze_snoozes_for_what_was_typed() {
+    let (mut rt, rx, _) = on_a_12_hour_clock();
+    custom(&mut rt);
+    rt.click("snooze-mode-after");
+    rt.frame(0.3);
+    retype(&mut rt, "snooze-amount", "5");
+    press(&mut rt, rune::Key::Up);
+    assert_eq!(rt.state.text_fields["snooze-amount"].text, "6");
+    press(&mut rt, rune::Key::Down);
+    assert_eq!(rt.state.text_fields["snooze-amount"].text, "5");
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.3);
+    let call = asked(&rx, "threads.snooze").remove(0);
+    let away = hours_away(&call);
+    assert!((4.9..5.1).contains(&away), "{away} hours away");
+    reply(&mut rt, &call, json!({}));
+    assert!(rt.find("custom-snooze").is_none());
+
+    custom(&mut rt);
+    retype(&mut rt, "snooze-time", "soon");
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.1);
+    assert!(shows(&rt, "Enter a time such as 6:30 PM."));
+    assert_eq!(rt.state.text_fields["snooze-time"].text, "soon");
+    rt.click("snooze-date");
+    rt.frame(0.3);
+    press(&mut rt, rune::Key::PageDown);
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.3);
+    retype(&mut rt, "snooze-time", "9:05 am");
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.3);
+    assert_eq!(asked(&rx, "threads.snooze").len(), 1);
+    assert!(rt.find("custom-snooze").is_none());
+}
+
+#[test]
 fn every_snooze_menu_follows_the_options_while_it_is_open() {
     let (mut rt, rx, settings) = on_a_12_hour_clock();
     let set = |rt: &mut Runtime<Window>, minutes: u32| {
