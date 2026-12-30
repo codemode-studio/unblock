@@ -266,7 +266,9 @@ function renameBar(state, input) {
 function tools(state, input) {
   const { project, branch, cwd, width } = input;
   const finding = state.find;
-  const canEnd = state.told.role === "controller" || state.told.status === "exited";
+  const { role = "unknown", status = "connecting" } = state.told;
+  const mine = status === "connecting" && role === "unknown" && input.typing;
+  const canEnd = role === "controller" || status === "exited" || mine;
   return [
     ui.tooltip({ text: "Terminal sessions", side: "bottom" }, [
       row(
@@ -357,7 +359,8 @@ function view(input) {
   const state = around(input.id);
   const { told } = state;
   const height = Math.max(1, input.height - TOOLBAR);
-  return col({ key: "terminal-view", w: "full", minH: 0, grow: 1, fill: "bg-base" }, [
+  const frame = { w: "full", minH: 0, grow: 1, fill: "bg-base", enter: "none", exit: "none" };
+  return col({ key: "terminal-view", ...frame }, [
     ui.toolbar(
       state.renaming ? renameBar(state, input) : tools(state, input),
       state.renaming ? "rename-toolbar" : "surface-toolbar",

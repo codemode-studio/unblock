@@ -1,6 +1,6 @@
 //! The mouse in a terminal: selecting, scrolling, following links, and the program's own mouse.
 
-use super::{PAD_X, PAD_Y, SCROLLBAR, Surface, cell, edge, input, links};
+use super::{PAD_X, PAD_TOP, SCROLLBAR, Surface, cell, edge, input, links};
 use crate::{theme::Palette, window::Window};
 use rune::{
     Anim, Cursor, Drag, El, Phase, PointerButton, PointerEvent, PointerPress, Tx, WheelEvent, el,
@@ -92,7 +92,7 @@ impl Surface {
         Some(cell::cell_at(
             x,
             y,
-            (PAD_X, PAD_Y),
+            (PAD_X, PAD_TOP),
             (cells.w, cells.h),
             most,
         ))
@@ -181,7 +181,7 @@ impl Surface {
                     .cells
                     .get()
                     .map_or(0., |cells| f32::from(snapshot.rows) * cells.h);
-                let direction = edge::edge_dir(drag.y - PAD_Y, height);
+                let direction = edge::edge_dir(drag.y - PAD_TOP, height);
                 let held = self.drags.at_edge.get();
                 self.drags.at_edge.set(match held {
                     _ if direction == 0 => None,
@@ -271,7 +271,7 @@ impl Surface {
                 true => MouseBtn::WheelUp,
                 false => MouseBtn::WheelDown,
             };
-            let at = ((event.x - PAD_X).max(0.), (event.y - PAD_Y).max(0.));
+            let at = ((event.x - PAD_X).max(0.), (event.y - PAD_TOP).max(0.));
             for _ in 0..times {
                 self.mouse(MouseKind::Press, button, at, event.mods);
             }

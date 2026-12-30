@@ -136,7 +136,7 @@ function activate(panel, target) {
           : kind);
   let tab = panel.tabs.find((item) => item.id === id);
   if (!tab) {
-    const name = path ? path.split("/").pop() : session > 1 ? "Terminal " + session : info.title;
+    const name = path ? path.split("/").pop() : info.title;
     const title = request.url ? request.url.split("/")[2] : name;
     tab = { id, kind, title, symbol: info.symbol };
     panel.tabs.push(tab);

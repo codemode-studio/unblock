@@ -2643,6 +2643,7 @@ pub enum Launch {
 pub fn app(launch: Launch, checkout: Option<PathBuf>) -> rune::App<Window> {
     let app = crate::frame_log::attach(
         rune::App::new(spec())
+            .lazy_pua_fonts(crate::theme::ICON_FONTS)
             .chrome(CHROME)
             .prewarm_effects(true)
             .blur_policy(rune::BlurPolicy::Auto)

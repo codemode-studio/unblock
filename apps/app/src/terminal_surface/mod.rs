@@ -28,28 +28,35 @@ use pointer::{Drags, Hover};
 use remote::{Remote, Report, Role, Spec};
 use rows::{Cells, Rows};
 use rune::{
-    Color, Cursor, Cx, El, Ime, Key, KeyEvent, LineCap, RetainedRegion, Shape, Span, Tx, canvas,
-    el, rich, row,
+    Color, Cursor, Cx, El, Ime, Key, KeyEvent, LineCap, RetainedRegion, Shape, Span, Transition,
+    Tx, canvas, el, rich, row,
 };
 use rune_psychoscript::{Data, Host, HostNode, Press, Val};
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     rc::Rc,
     sync::{Arc, mpsc},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use terminal::{
     CursorShape, GhosttyKey, KeyInput, Rgb, ScrollOp, SelectionOp, StreamHandle, TerminalConfig,
-    TerminalSession, TerminalSnapshot, TerminalTheme,
+    TerminalRow, TerminalSession, TerminalSnapshot, TerminalTheme,
 };
 
 const PAD_X: f32 = 14.;
-const PAD_Y: f32 = 10.;
+const PAD_TOP: f32 = 4.;
+const PAD_BOTTOM: f32 = 10.;
 const SCROLLBAR: f32 = 10.;
 const BLINK: f64 = 0.53;
 /// The input method's window follows the cursor once it has rested this long.
 const CURSOR_RESTS: f64 = 0.15;
+/// How long the terminal a new shell takes the place of stays, while the shell starts.
+const SWAPS: Duration = Duration::from_millis(150);
+/// How long a new shell has to print something before its bare cursor shows.
+const FRESH: Duration = Duration::from_millis(500);
+/// Terminals whose last screen is kept for when they are shown again.
+const KEPT: usize = 16;
 /// Lines of a paste the question shows, and characters of each.
 const PASTE_SHOWN: (usize, usize) = (8, 120);
 
@@ -111,6 +118,17 @@ struct Surface {
     keeps: Vec<String>,
     backend: Backend,
     session: TerminalSession,
+    /// The terminal this shows, whichever surface does.
+    shows: String,
+    /// What that terminal last looked like, until its output arrives.
+    before: Option<Arc<TerminalSnapshot>>,
+    /// The terminal that was in its place, when this one is new.
+    replaces: Option<Arc<TerminalSnapshot>>,
+    swapping: Cell<bool>,
+    born: Instant,
+    fresh: Cell<bool>,
+    /// The keyboard is on its way here.
+    awaits_focus: Cell<bool>,
     presses: RefCell<Presses>,
     screen: RetainedRegion,
     scrollbar: RetainedRegion,
@@ -141,6 +159,22 @@ struct Surface {
 
 thread_local! {
     static SURFACES: RefCell<HashMap<String, Rc<Surface>>> = RefCell::default();
+    static LAST: RefCell<VecDeque<(String, Arc<TerminalSnapshot>)>> = RefCell::default();
+}
+
+fn on_screen() -> Option<Arc<TerminalSnapshot>> {
+    let surfaces = all();
+    let live = |surface: &&Rc<Surface>| {
+        matches!(surface.backend, Backend::Remote(_)) && surface.screen.is_mounted()
+    };
+    surfaces.iter().find(live).map(|each| each.session.peek())
+}
+
+fn last_screen(shows: &str) -> Option<Arc<TerminalSnapshot>> {
+    LAST.with_borrow(|last| {
+        let (_, screen) = last.iter().find(|(id, _)| id == shows)?;
+        Some(screen.clone())
+    })
 }
 
 const TICK: rune::WakeKey = rune::WakeKey::new(0x7465_726D);
@@ -175,11 +209,42 @@ impl Surface {
     fn close(&self) {
         if let Backend::Remote(remote) = &self.backend {
             remote.close();
+            if !self.waits() {
+                LAST.with_borrow_mut(|last| {
+                    last.retain(|(id, _)| *id != self.shows);
+                    last.push_front((self.shows.clone(), self.session.peek()));
+                    last.truncate(KEPT);
+                });
+            }
         }
+    }
+
+    /// Whether the terminal's screen has yet to arrive.
+    fn waits(&self) -> bool {
+        matches!(self.backend, Backend::Remote(_)) && self.session.peek().written == 0
+    }
+
+    /// What to draw in place of a screen that isn't there yet.
+    fn held(&self, snapshot: &TerminalSnapshot) -> Option<Arc<TerminalSnapshot>> {
+        if self.waits() && self.before.is_some() {
+            return self.before.clone();
+        }
+        let swaps = self.born.elapsed() < SWAPS && self.starts(snapshot);
+        self.replaces.clone().filter(|_| swaps)
+    }
+
+    /// Whether a new shell has printed nothing yet, so its cursor would only jump.
+    fn starts(&self, snapshot: &TerminalSnapshot) -> bool {
+        let blank = |row: &Arc<TerminalRow>| {
+            let mut cells = row.cells.iter();
+            cells.all(|cell| matches!(cell.grapheme.single_char(), None | Some(' ')))
+        };
+        self.fresh.get() && snapshot.screen_rows.iter().all(blank)
     }
 
     fn new(
         id: &str,
+        shows: String,
         cwd: String,
         keeps: Vec<String>,
         spec: Option<Spec>,
@@ -189,6 +254,8 @@ impl Surface {
             theme: theme.clone(),
             ..TerminalConfig::default()
         };
+        let before = last_screen(&shows);
+        let replaces = if before.is_none() { on_screen() } else { None };
         let waker: rune::Waker = Arc::new(crate::web_surface::wake);
         let (session, backend) = match spec {
             Some(spec) => {
@@ -231,8 +298,15 @@ impl Surface {
             cwd,
             browses: Cell::default(),
             keeps,
+            fresh: Cell::new(matches!(backend, Backend::Remote(_))),
             backend,
             session,
+            before,
+            replaces,
+            shows,
+            swapping: Cell::default(),
+            born: Instant::now(),
+            awaits_focus: Cell::default(),
             presses: RefCell::default(),
             screen: RetainedRegion::default(),
             scrollbar: RetainedRegion::default(),
@@ -316,7 +390,7 @@ impl Surface {
     }
 
     fn cursor_shown(&self, snapshot: &TerminalSnapshot) -> bool {
-        snapshot.cursor.visible && snapshot.cursor.in_viewport
+        snapshot.cursor.visible && snapshot.cursor.in_viewport && !self.starts(snapshot)
     }
 
     fn blinks(&self, snapshot: &TerminalSnapshot) -> bool {
@@ -346,6 +420,9 @@ impl Surface {
         let accent = palette["accent"];
         self.drawn.set(self.session.generation());
         let snapshot = self.session.snapshot();
+        let held = self.held(&snapshot);
+        self.swapping.set(held.is_some());
+        let snapshot = held.unwrap_or(snapshot);
         let rows = self
             .rows
             .borrow_mut()
@@ -404,7 +481,8 @@ impl Surface {
         let solid = |x0: f32, y0: f32, x1: f32, y1: f32| {
             Shape::new().fill(vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]], color)
         };
-        let away = !self.focused.get() || !self.window_focused.get() || !self.can_type();
+        let focused = self.focused.get() || self.awaits_focus.get();
+        let away = !focused || !self.window_focused.get() || !self.can_type();
         let shape = if away || cursor.shape == CursorShape::HollowBlock {
             let corners = vec![
                 [0.5, 0.5],
@@ -755,6 +833,13 @@ impl Surface {
         }
         let snapshot = self.session.peek();
         let mut stale = self.session.generation() != self.drawn.get();
+        if self.fresh.get() {
+            let age = self.born.elapsed();
+            let next = if age < SWAPS { SWAPS } else { FRESH };
+            self.fresh.set(age < FRESH);
+            stale |= age >= FRESH || (age >= SWAPS && self.swapping.get());
+            soon(now + next.saturating_sub(age).as_secs_f64());
+        }
         if self.blinks(&snapshot) {
             let phases = ((now - self.lit_since.get()) / BLINK).max(0.).floor();
             let lit = phases % 2. == 0.;
@@ -831,6 +916,7 @@ pub fn leave_space() {
     for (_, surface) in SURFACES.take() {
         surface.close();
     }
+    LAST.take();
 }
 
 /// Gives committed and composing text to the terminal that has the keyboard.
@@ -916,6 +1002,7 @@ pub fn register(host: &mut Host<'_>) {
 
 fn mount(
     id: &str,
+    shows: &str,
     cwd: String,
     keeps: Vec<String>,
     spec: Option<Spec>,
@@ -932,7 +1019,8 @@ fn mount(
             return Ok(known);
         }
     }
-    let surface = Surface::new(id, cwd, keeps, spec, terminal_theme(&colors.borrow()))?;
+    let theme = terminal_theme(&colors.borrow());
+    let surface = Surface::new(id, shows.to_owned(), cwd, keeps, spec, theme)?;
     let replaced =
         SURFACES.with_borrow_mut(|surfaces| surfaces.insert(id.to_owned(), surface.clone()));
     if let Some(replaced) = replaced {
@@ -977,8 +1065,10 @@ pub fn node(colors: Colors, sizes: Rc<Cell<(f32, f32)>>) -> HostNode {
         };
         let cwd = args.string("cwd").unwrap_or_default().to_owned();
         let known = SURFACES.with_borrow(|surfaces| surfaces.contains_key(&id));
-        let surface = mount(&id, cwd, keeps, spec, &colors)?;
+        let shows = args.string("shows").unwrap_or(&id);
+        let surface = mount(&id, shows, cwd, keeps, spec, &colors)?;
         if !known && args.flag("autoFocus") {
+            surface.awaits_focus.set(true);
             surface.asked.borrow_mut().push(Action::Focus);
             crate::web_surface::wake();
         }
@@ -994,7 +1084,7 @@ pub fn node(colors: Colors, sizes: Rc<Cell<(f32, f32)>>) -> HostNode {
             find: args.press_later("onFind"),
         });
         let label = args.string("label").unwrap_or("Terminal").to_owned();
-        let (inner_w, inner_h) = ((w - 2. * PAD_X).max(1.), (h - 2. * PAD_Y).max(1.));
+        let (inner_w, inner_h) = ((w - 2. * PAD_X).max(1.), (h - PAD_TOP - PAD_BOTTOM).max(1.));
         let [focus, typed] = [(); 2].map(|()| surface.clone());
         // The surface owns these regions, so what they draw must not own it back.
         let [drawn, caret, bar] = [(); 3].map(|()| Rc::downgrade(&surface));
@@ -1003,7 +1093,7 @@ pub fn node(colors: Colors, sizes: Rc<Cell<(f32, f32)>>) -> HostNode {
         let bar_colors = colors.clone();
         let screen = el()
             .key("terminal-region")
-            .absolute(PAD_X, PAD_Y)
+            .absolute(PAD_X, PAD_TOP)
             .size(inner_w, inner_h)
             .retained(&surface.screen, move |_: &Window, cx| {
                 drawn.upgrade().map_or_else(el, |surface| {
@@ -1012,7 +1102,7 @@ pub fn node(colors: Colors, sizes: Rc<Cell<(f32, f32)>>) -> HostNode {
             });
         let caret_layer = el()
             .key("terminal-caret-region")
-            .absolute(PAD_X, PAD_Y)
+            .absolute(PAD_X, PAD_TOP)
             .size(inner_w, inner_h)
             .clip_soft(0.)
             .inert()
@@ -1028,6 +1118,7 @@ pub fn node(colors: Colors, sizes: Rc<Cell<(f32, f32)>>) -> HostNode {
             .cursor(Cursor::Text)
             .on_focus_change(move |_: &mut Window, focused: bool, tx: &mut Tx| {
                 focus.focused.set(focused);
+                focus.awaits_focus.set(false);
                 focus.light_cursor(tx.clock());
                 if !focused {
                     focus.preedit.take();
@@ -1050,7 +1141,7 @@ pub fn node(colors: Colors, sizes: Rc<Cell<(f32, f32)>>) -> HostNode {
         let body = pointer::attach(body, &surface);
         let bar_layer = el()
             .key("terminal-scrollbar-region")
-            .absolute(w - SCROLLBAR, PAD_Y)
+            .absolute(w - SCROLLBAR, PAD_TOP)
             .size(SCROLLBAR, inner_h)
             .retained(&surface.scrollbar, move |_: &Window, _| {
                 bar.upgrade().map_or_else(el, |surface| {
@@ -1059,6 +1150,7 @@ pub fn node(colors: Colors, sizes: Rc<Cell<(f32, f32)>>) -> HostNode {
             });
         Ok(row()
             .key(format!("terminal-{id}"))
+            .transition(Transition::none())
             .size(w, h)
             .fill(colors.borrow()["bg-base"])
             .child(body)
@@ -1067,7 +1159,8 @@ pub fn node(colors: Colors, sizes: Rc<Cell<(f32, f32)>>) -> HostNode {
     .props(|name| {
         matches!(
             name,
-            "id" | "cwd"
+            "id" | "shows"
+                | "cwd"
                 | "browser"
                 | "autoFocus"
                 | "keeps"

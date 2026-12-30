@@ -459,6 +459,11 @@ const build = async (commit: string, version: string, out: string) => {
           texts: [read(path.join(source, "apps/app/fonts/Geist-LICENSE.txt"))],
         },
         {
+          name: "OpenMono and Nerd Fonts icons",
+          licence: "OFL-1.1 AND MIT AND Apache-2.0 AND CC-BY-4.0 AND Unlicense",
+          texts: [read(path.join(source, "apps/app/fonts/OpenMono-LICENSE.txt"))],
+        },
+        {
           name: "Code from T3 Code, OpenCode and Effect in Unblock",
           licence: "MIT",
           texts: ["apps", "packages", "extensions"].flatMap((each) =>

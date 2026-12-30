@@ -538,6 +538,58 @@ fn each_tab_keeps_its_shell_and_the_name_a_person_gave_it() {
     shell.hears(&mut rt, "ls");
 }
 
+/// How far the cursor is into its line, on the only terminal in the window with all its buttons.
+fn cursor_at(rt: &Runtime<Window>) -> Option<f32> {
+    let elements = rt.elements();
+    let found = |key: &str| -> Vec<f32> {
+        elements
+            .iter()
+            .filter(|e| e.key.as_deref() == Some(key))
+            .map(|e| e.rect[0])
+            .collect()
+    };
+    let one = |key: &str| {
+        let all = found(key);
+        assert_eq!(all.len(), 1, "{key}");
+        all[0]
+    };
+    one("terminal-view");
+    one("terminal-end");
+    let left = one("terminal-grid");
+    found("terminal-cursor").first().map(|x| x - left)
+}
+
+#[test]
+fn a_tab_opens_and_comes_back_without_an_empty_frame() {
+    let (mut rt, rx, shell) = started();
+    let typed = |rt: &mut Runtime<Window>| cursor_at(rt).is_some_and(|x| x > 10.);
+    until(&mut rt, "the first prompt", typed);
+    rt.click("terminal-new");
+    let open = rx.try_recv().unwrap();
+    let mut new = session(23);
+    new["title"] = json!("bash");
+    reply(&mut rt, &open, new.clone());
+    for _ in 0..6 {
+        rt.frame(0.016);
+        assert!(
+            typed(&mut rt),
+            "the old screen left before the new shell started"
+        );
+        let label = element(&rt, "panel-tab-terminal-2").label;
+        assert_eq!(label.as_deref(), Some("Terminal"));
+    }
+    shell.next(&mut rt, "closed");
+    shell.next(&mut rt, "terminal.output");
+    shell.says(snapshot(&new, Some("controller"), "second "));
+    until(&mut rt, "the second prompt", |rt| {
+        cursor_at(rt).is_some_and(|x| x > 40.)
+    });
+
+    rt.click("panel-tab-terminal-1");
+    rt.frame(0.016);
+    assert!(typed(&mut rt), "it came back empty");
+}
+
 #[test]
 fn a_recorded_terminal_answers_what_is_typed() {
     let mut rt = desktop_runtime();

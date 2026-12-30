@@ -8,6 +8,9 @@ pub(crate) const FONTS: &[&[u8]; 2] = &[
     include_bytes!("../fonts/GeistMono-Variable.ttf"),
 ];
 
+/// The icons a shell's prompt draws with, loaded when the first one is.
+pub(crate) const ICON_FONTS: &[&[u8]] = &[include_bytes!("../fonts/OpenMono-Icons.ttf")];
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 pub(crate) struct Radius {
     pub(crate) xs: f32,

@@ -4,6 +4,8 @@ const terminal = require("./terminal");
 const { motion, col, label, button } = require("./view");
 
 let serial = 0;
+/** The terminals this window has heard of, so a tab shows its own before it is listed again. */
+const known = new Map();
 
 /** The file a path under the checkout names, or null for one elsewhere. */
 function inside(path, cwd) {
@@ -18,8 +20,11 @@ function inside(path, cwd) {
 
 const last = (path) => path.split("/").findLast(Boolean) || path;
 
+const SHELL = /^-?(?:\S*\/)?(?:(?:ba|z|fi|da|k|tc|c)?sh|nu|pwsh)$/;
+
 /** A shell names itself `user@host:folder`. The folder tells tabs apart, unless it is the checkout. */
 function shortTitle(title, cwd) {
+  if (SHELL.test(title)) return "Terminal";
   const folder = /^[^\s@]+@[^\s:]+:\s*(.+)$/.exec(title)?.[1];
   if (!folder) return title;
   return last(folder) === last(cwd) ? "Terminal" : last(folder);
@@ -71,6 +76,7 @@ module.exports = function session(
       info,
       typing: claim,
       source: {
+        shows: `${threadId}-${terminalId}`,
         stream: at("machines.watch", "stream", "output", {
           ...input,
           ...(claim ? { claimIfFree: true } : {}),
@@ -108,6 +114,7 @@ module.exports = function session(
 
   function listed(terminals) {
     sessions = terminals;
+    for (const each of terminals) known.set(each.terminalId, each);
     if (current) {
       const latest = sessions.find((each) => each.terminalId === current.info.terminalId);
       if (!latest) {
@@ -127,6 +134,7 @@ module.exports = function session(
 
   function started(info) {
     sessions.push(info);
+    known.set(info.terminalId, info);
     if (pendingScript) {
       const [scriptId, url] = [pendingScript, pendingPreview];
       pendingScript = pendingPreview = null;
@@ -175,6 +183,9 @@ module.exports = function session(
     } else return false;
     return true;
   }
+
+  const remembered = known.get(tab.terminalId);
+  if (remembered?.threadId === threadId && !pendingScript) watch(remembered);
 
   return {
     threadId,

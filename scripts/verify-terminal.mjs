@@ -22,6 +22,8 @@ for c in 1 2 3 4 5 6 7; do printf "\\033[9\${c}mlight\${c}\\033[0m "; done; echo
 printf "\\033[1mbold\\033[0m \\033[3mitalic\\033[0m \\033[4munder\\033[0m \\033[9mstruck\\033[0m \\033[7mreversed\\033[0m \\033[2mfaint\\033[0m\n"
 printf "┌──────┬──────┐\n│ café │ 日本 │\n├──────┼──────┤\n│ 🚀   │ ▁▃▅▇ │\n└──────┴──────┘\n"
 for i in 16 52 88 124 160 196 202 208 214 220 226; do printf "\\033[48;5;\${i}m  "; done; printf "\\033[0m\n"
+printf "main \uEA71 \uF00C \uE0B0
+"
 echo README.md:3
 `;
 
