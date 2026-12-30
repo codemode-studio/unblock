@@ -22,7 +22,7 @@ fn composing() -> (Runtime<Window>, Receiver<Value>) {
     (rt, rx)
 }
 
-fn answer_files(rt: &mut Runtime<Window>, rx: &Receiver<Value>, paths: &[&str]) {
+pub(super) fn answer_files(rt: &mut Runtime<Window>, rx: &Receiver<Value>, paths: &[&str]) {
     let entries: Vec<_> = paths
         .iter()
         .map(|path| json!({"path": path, "kind": "file"}))
