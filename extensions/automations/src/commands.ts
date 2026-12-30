@@ -4,6 +4,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as EffectStream from "effect/Stream";
+import * as Struct from "effect/Struct";
 
 import * as CommandAction from "./command.ts";
 import * as Engine from "./engine.ts";
@@ -29,10 +30,12 @@ import * as Webhook from "./webhook.ts";
 const Id = Schema.Struct({ automationId: AutomationId });
 const One = Schema.Struct({ automation: Automation });
 
+const MOST_NAME = 200;
+const COPY = " copy";
 const Name = Schema.String.check(
   Schema.isTrimmed(),
   Schema.isMinLength(1),
-  Schema.isMaxLength(200),
+  Schema.isMaxLength(MOST_NAME),
 );
 const Grace = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 10_080 })).annotate({
   description: `How late a missed run may still start. Default ${DEFAULT_GRACE_MINUTES}.`,
@@ -114,6 +117,16 @@ const Update = Command.make("automations.update", {
     eventRunsPerHour: Schema.optionalKey(EventRuns),
     enabled: Schema.optionalKey(Schema.Boolean),
   }),
+  output: One,
+});
+
+const Duplicate = Command.make("automations.duplicate", {
+  title: "Duplicate an automation",
+  description:
+    "Copies its prompt, triggers and settings to a new automation that is off and scheduled here, with no runs or webhook secrets.",
+  access: "write",
+  expose: ["palette", "cli", "agent"],
+  input: Id,
   output: One,
 });
 
@@ -482,6 +495,43 @@ export const register = Effect.fnUntraced(function* (options: {
       });
       const automation = yield* (yield* engine)
         .update(automationId, { ...change, runsOn }, byOf(caller), caller.level)
+        .pipe(Effect.mapError(explain));
+      return { automation };
+    }),
+  );
+
+  yield* Command.handle(Duplicate, ({ automationId }, caller) =>
+    Effect.gen(function* () {
+      const original = yield* existing(caller, automationId, "Copying");
+      yield* checkAction(options, {
+        ...original,
+        byAgent: isAgent(caller) || CommandAction.byAgent(original),
+      });
+      yield* mayStartRuns(caller, original.eventRunsPerHour);
+      const runsOn = yield* placeOf(caller, undefined, original);
+      const automation = yield* (yield* engine)
+        .create(
+          {
+            ...Struct.pick(original, [
+              "triggers",
+              "prompt",
+              "projectId",
+              "modelSelection",
+              "accessMode",
+              "action",
+              "workspace",
+              "threadMode",
+              "missedGraceMinutes",
+              "eventRunsPerHour",
+            ]),
+            name: `${original.name.slice(0, MOST_NAME - COPY.length).trimEnd()}${COPY}`,
+            enabled: false,
+            machine: options.machine,
+            ...(runsOn === undefined ? {} : { runsOn }),
+          },
+          byOf(caller),
+          original,
+        )
         .pipe(Effect.mapError(explain));
       return { automation };
     }),

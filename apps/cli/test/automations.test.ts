@@ -769,6 +769,10 @@ describe("automations", IN_ORDER, () => {
             automationId: taken.id,
             action: writes("swapped.md").action,
           });
+          const { automation: copied } = yield* invoke<{ automation: Automation }>(
+            "automations.duplicate",
+            { automationId: agents.id },
+          );
           yield* invoke("automations.update", { automationId: taken.id, name: "Renamed" });
           yield* invoke("automations.update", {
             automationId: taken.id,
@@ -783,6 +787,7 @@ describe("automations", IN_ORDER, () => {
               invokeAs(agent, "bots.memoryWrite", writes("direct.md").action.input),
             ),
             byAgent: yield* ranToEnd(agents.id),
+            copiedByPerson: yield* ranToEnd(copied.id),
             byPerson: yield* ranToEnd(persons.id),
             renamedByPerson: yield* ranToEnd(taken.id),
             notes: (yield* invoke<{ notes: ReadonlyArray<string> }>("bots.memoryRead", {
@@ -796,6 +801,10 @@ describe("automations", IN_ORDER, () => {
       expect(result).toEqual({
         direct: `bots.memoryWrite failed: ${refused}`,
         byAgent: {
+          status: "failed",
+          error: `bots.memoryWrite: bots.memoryWrite failed: ${refused}`,
+        },
+        copiedByPerson: {
           status: "failed",
           error: `bots.memoryWrite: bots.memoryWrite failed: ${refused}`,
         },
@@ -950,6 +959,55 @@ describe("automations", IN_ORDER, () => {
         statuses: ["succeeded", "waiting", "succeeded"],
         whileThird: "running",
       });
+    },
+  );
+
+  it(
+    "duplicates an automation as one that is off, without its runs or next run, and refuses a caller below it",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const { automation: created } = yield* automation({
+            name: "n".repeat(200),
+            triggers: [{ id: "often", kind: "schedule", everyMinutes: 600 }],
+            action: echoAction(),
+            missedGraceMinutes: 3,
+            eventRunsPerHour: 4,
+          });
+          const ran = yield* ranToEnd(created.id);
+          const automationId = created.id;
+          const { automation: original } = yield* invoke<{ automation: Automation }>(
+            "automations.get",
+            { automationId },
+          );
+          const { automation: copy } = yield* invoke<{ automation: Automation }>(
+            "automations.duplicate",
+            { automationId },
+          );
+          const below = yield* why(
+            invokeAs({ level: "approval-required" }, "automations.duplicate", { automationId }),
+          );
+          return { ran, original, copy, copyRuns: yield* runsOf(copy.id), below };
+        }),
+      );
+
+      expect(result.ran.status).toBe("succeeded");
+      expect(result.original).toHaveProperty("nextRunAt", expect.any(Number));
+      expect(result.copy.id).not.toBe(result.original.id);
+      expect(result.copy).toEqual({
+        ...result.original,
+        id: result.copy.id,
+        createdAt: expect.any(Number),
+        updatedAt: expect.any(Number),
+        name: `${"n".repeat(195)} copy`,
+        enabled: false,
+        nextRuns: {},
+        nextRunAt: null,
+        lastRun: null,
+      });
+      expect(result.copyRuns).toEqual([]);
+      expect(result.below).toContain("automations.duplicate needs the auto-accept-edits level");
     },
   );
 
@@ -1224,6 +1282,18 @@ describe("automations", IN_ORDER, () => {
           expect(endpoint.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/webhooks\//);
           expect(JSON.stringify(listed)).not.toContain(endpoint.token);
           expect(JSON.stringify(listed)).not.toContain("kernel-webhook-hmac");
+
+          const { automation: copy } = yield* invoke<{ automation: Automation }>(
+            "automations.duplicate",
+            { automationId: created.id },
+          );
+          const copied = yield* invoke<WebhookInfo>("automations.webhook", {
+            automationId: copy.id,
+            triggerId: "gh",
+          });
+          expect(copied.hasSigningSecret).toBe(false);
+          expect(copied.token).not.toBe(endpoint.token);
+          yield* invoke("automations.remove", { automationId: copy.id });
 
           const body = JSON.stringify({
             action: "opened",

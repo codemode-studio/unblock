@@ -471,6 +471,41 @@ fn a_full_access_automation_picks_where_it_runs_as_a_new_thread_does() {
 }
 
 #[test]
+fn a_duplicate_opens_unless_another_automation_was_picked_meanwhile() {
+    let (mut rt, rx) = live_header();
+    let duplicate = |rt: &mut Runtime<Window>| {
+        click(rt, "automation-options");
+        click(rt, "automation-duplicate");
+        let asked = call(&rx, "automations.duplicate");
+        assert_eq!(asked["params"]["input"], json!({"automationId": "automation-a"}));
+        asked
+    };
+    let copy = |id: &str| json!({"automation": automation(id, "Watch copy", json!({"enabled": false}))});
+    open(
+        &mut rt,
+        &rx,
+        json!([
+            automation("automation-a", "Watch", json!({})),
+            automation("automation-b", "Other", json!({"createdAt": 2}))
+        ]),
+    );
+    let title = |rt: &Runtime<Window>| element(rt, "automation-title").text.clone();
+    click(&mut rt, "automation-a");
+    let asked = duplicate(&mut rt);
+    reply(&mut rt, &asked, copy("automation-c"));
+    settle(&mut rt);
+    assert_eq!(title(&rt).as_deref(), Some("Watch copy"));
+
+    click(&mut rt, "automation-a");
+    let asked = duplicate(&mut rt);
+    click(&mut rt, "automation-b");
+    reply(&mut rt, &asked, copy("automation-d"));
+    settle(&mut rt);
+    assert_eq!(title(&rt).as_deref(), Some("Other"));
+    assert!(rt.find("automation-d").is_some());
+}
+
+#[test]
 fn a_failed_run_says_why_and_runs_again_as_itself() {
     let (mut rt, rx) = live_header();
     let failed = run(

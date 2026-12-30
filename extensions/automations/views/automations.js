@@ -209,6 +209,7 @@ module.exports = function createPage({
   let created = null;
   const toggles = new Map();
   let starting = null;
+  let duplicating = null;
   let request = "";
   let requestVersion = 0;
   const agent = createAgentRequest({ invoke, openThread: showThread });
@@ -328,9 +329,10 @@ module.exports = function createPage({
     stream = providersKey = machineKey = linksKey = places = null;
     kinds.disconnect();
     history.disconnect();
-    if (toggles.size || starting || removing?.key) error = lost;
+    if (toggles.size || starting || duplicating || removing?.key) error = lost;
     toggles.clear();
     starting = null;
+    duplicating = null;
     removing = null;
     agent.disconnect();
     workflows?.disconnect();
@@ -662,6 +664,15 @@ module.exports = function createPage({
     };
   }
 
+  function duplicate(automation) {
+    if (duplicating || !ctx.connected) return;
+    error = null;
+    duplicating = {
+      id: automation.id,
+      key: invoke("automations.duplicate", { automationId: automation.id }),
+    };
+  }
+
   function remove() {
     const { automation } = removing;
     const bot = botOf(automation);
@@ -766,6 +777,16 @@ module.exports = function createPage({
       starting = null;
       if (frame.error) error = rpc.reason(frame.error, "Couldn’t run the automation.");
       else if (id === selectedId) history.follow(id);
+      return true;
+    }
+    if (duplicating && frame.id === duplicating.key) {
+      const { id } = duplicating;
+      duplicating = null;
+      if (frame.error) error = rpc.reason(frame.error, "Couldn’t duplicate the automation.");
+      else {
+        answered(frame.result.automation);
+        if (id === selectedId) choose(frame.result.automation.id);
+      }
       return true;
     }
     if (removing?.key && frame.id === removing.key) {
@@ -1312,6 +1333,16 @@ module.exports = function createPage({
             onPress: () => {
               openMenu = null;
               renaming = true;
+            },
+          }),
+          menuItem({
+            key: "automation-duplicate",
+            symbol: "copy",
+            title: "Duplicate",
+            disabled: !ctx.connected || !!duplicating,
+            onPress: () => {
+              openMenu = null;
+              duplicate(automation);
             },
           }),
           menuDivider(),

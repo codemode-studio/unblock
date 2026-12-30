@@ -1507,8 +1507,13 @@ export const make = Effect.fnUntraced(function* (options: {
           .toSorted((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id))
           .slice(0, limit),
       ),
-    create: Effect.fnUntraced(function* (settings: Settings, createdBy: typeof CreatedBy.Type) {
-      const triggers = yield* checkTriggers(settings.triggers, []);
+    /** A copy of `original` keeps its triggers unchecked, and who set what it does unless an agent copies it. */
+    create: Effect.fnUntraced(function* (
+      settings: Settings,
+      createdBy: typeof CreatedBy.Type,
+      original?: Automation,
+    ) {
+      const triggers = yield* checkTriggers(settings.triggers, original?.triggers ?? []);
       return yield* changed(
         Effect.gen(function* () {
           if (cache.size >= MAX_AUTOMATIONS) {
@@ -1524,7 +1529,8 @@ export const make = Effect.fnUntraced(function* (options: {
             threadId: null,
             createdBy,
             updatedBy: createdBy,
-            actionBy: createdBy,
+            actionBy:
+              original === undefined || createdBy.who === "agent" ? createdBy : actionBy(original),
             createdAt: now,
             updatedAt: now,
             nextRuns: {},

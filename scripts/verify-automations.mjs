@@ -143,6 +143,20 @@ export async function checkAutomations({
   await tap("Automations");
   await tap(triage.id);
   await tap("automation-options");
+  await wait({ key: "automation-duplicate" });
+  await capture("automation-menu");
+  await tap("automation-duplicate");
+  await wait({ key: "automation-title", text: "Triage CI failures copy" });
+  await capture("automation-duplicated");
+  const copy = await named("Triage CI failures copy");
+  assert.equal(copy.enabled, false);
+  assert.equal(copy.lastRun, null);
+  assert.equal(copy.prompt, (await named("Triage CI failures")).prompt);
+  await run("automations.remove", { automationId: copy.id });
+  passed("Duplicating an automation opened a copy that is off and has no runs");
+
+  await tap(triage.id);
+  await tap("automation-options");
   await tap("automation-delete");
   await wait({ key: "automation-delete-confirm" });
   await capture("automation-delete");
