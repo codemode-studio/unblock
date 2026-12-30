@@ -2172,6 +2172,68 @@ fn thread_details_switch_the_checkout_to_another_branch_or_a_new_one() {
 }
 
 #[test]
+fn another_branch_rereads_the_open_file_and_the_open_changes() {
+    let (mut rt, rx) = live_header();
+    let calls_after_switch = |rt: &mut Runtime<Window>, name: &str| {
+        rx.try_iter().count();
+        open_details(rt);
+        reply(
+            rt,
+            &checkout_read(&rx, "/repo"),
+            json!({"isRepo":true,"refName":"main"}),
+        );
+        rt.click("details-branch");
+        rt.frame(0.3);
+        reply(
+            rt,
+            &super::panel::next_call(&rx, "git.refs"),
+            json!({"isRepo":true,"nextCursor":null,"totalCount":1,"refs":[
+                {"name":name,"current":false,"isDefault":false,"worktreePath":null}]}),
+        );
+        rt.click(&format!("branch-{name}"));
+        rt.frame(0.3);
+        let switched = super::panel::next_call(&rx, "git.switch");
+        reply(rt, &switched, json!({"refName":name}));
+        rt.frame(0.3);
+        let calls: Vec<_> = rx.try_iter().collect();
+        for call in calls
+            .iter()
+            .filter(|call| call["params"]["id"] == "git.refresh")
+        {
+            reply(rt, call, json!({"isRepo":true,"refName":name}));
+        }
+        calls
+    };
+    let open_panel = |rt: &mut Runtime<Window>, panel: Value| {
+        rt.update(|state, _| {
+            let opened = Data::from_json(&json!({"t":{"openPanel":panel}}));
+            state.shell.script.call("patch", [opened]).unwrap();
+        });
+        rt.frame(0.5);
+    };
+    let asks = |calls: &[Value], id: &str| calls.iter().any(|call| call["params"]["id"] == id);
+
+    open_panel(&mut rt, json!({"kind":"code","path":"src/queue.ts"}));
+    let read = super::panel::next_call(&rx, "projects.readFile");
+    reply(
+        &mut rt,
+        &read,
+        json!({"relativePath":"src/queue.ts","byteLength":3,"binary":false,"truncated":false,"contents":"old"}),
+    );
+    let calls = calls_after_switch(&mut rt, "offline-queue");
+    assert!(
+        asks(&calls, "projects.readFile"),
+        "the file is the old branch's"
+    );
+
+    open_panel(&mut rt, json!("diff"));
+    let read = super::panel::next_call(&rx, "git.diff");
+    reply(&mut rt, &read, json!({"sources":[],"truncated":false}));
+    let calls = calls_after_switch(&mut rt, "retry");
+    assert!(asks(&calls, "git.diff"), "the changes are the old branch's");
+}
+
+#[test]
 fn a_thread_moves_between_groups_of_its_machine_and_names_the_one_it_starts() {
     let (mut rt, rx) = live_header();
     let sync = json!({"id":"g","name":"Sync"});

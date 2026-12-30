@@ -625,7 +625,7 @@ describe("work from a link", () => {
   );
 
   it(
-    "stamps the threads a link starts at any level and the threads their agents start, which no input sets or clears, and a full-access link still removes no worktree by its path but may have a title rewritten, and no one watches a pull request for such a thread before a person adopts it",
+    "stamps the threads a link starts at any level and the threads their agents start, which no input sets or clears, and a full-access link still removes no worktree by its path but may have a title rewritten, and no one watches a pull request for one a link below full access started before a person adopts it",
     SLOW,
     async () => {
       const repo = repository("stamped");
@@ -694,8 +694,11 @@ describe("work from a link", () => {
               link.call("threads.removeWorktree", { path: NodePath.join(home, "anything") }),
             ),
             regenerate: yield* link.call("threads.rename", { threadId: full, regenerate: true }),
-            watchUnadopted: yield* why(
-              invoke("threads.watchPullRequest", { threadId: full, pullRequest: "1" }),
+            watchFull: yield* why(
+              link.call("threads.watchPullRequest", { threadId: full, pullRequest: "1" }),
+            ),
+            watchBelow: yield* why(
+              invoke("threads.watchPullRequest", { threadId: below, pullRequest: "1" }),
             ),
             regenerateBelow: yield* why(
               link.call(
@@ -723,7 +726,8 @@ describe("work from a link", () => {
         regenerate: { sequence: expect.any(Number) },
         regenerateBelow:
           "Work from a link can't have a title regenerated; the owner of the machine this ran on can regenerate it.",
-        watchUnadopted: expect.stringContaining(
+        watchFull: expect.stringContaining("knows 1 for"),
+        watchBelow: expect.stringContaining(
           "reads code hosts as no account until a person here adopts it with threads.adopt",
         ),
       });

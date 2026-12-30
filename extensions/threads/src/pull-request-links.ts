@@ -1,5 +1,6 @@
 import {
   CommandId,
+  linkOriginIsFenced,
   type OrchestrationV2AppThread,
   PullRequestState,
   PullRequestWatchUntil,
@@ -143,9 +144,9 @@ const namedOf = (link: Pick<ThreadPullRequestLink, "host" | "repository" | "numb
   url: link.url,
 });
 
-/** A thread a link started reads code hosts as no account until a person here adopts it. */
-const signedOut = (thread: Pick<OrchestrationV2AppThread, "linkOrigin">) =>
-  thread.linkOrigin !== undefined && thread.linkOrigin.adopted !== true;
+/** A thread from a link below full access reads as no account until a person here adopts it. */
+const signedOut = ({ linkOrigin }: Pick<OrchestrationV2AppThread, "linkOrigin">) =>
+  linkOrigin !== undefined && linkOriginIsFenced(linkOrigin);
 
 const sourceOf = (caller: Caller): ThreadPullRequestLinkSource =>
   caller.who === "agent" && !linkedPerson(caller) ? "agent" : "manual";

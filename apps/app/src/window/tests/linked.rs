@@ -926,3 +926,32 @@ fn a_thread_elsewhere_alerts_here_and_opens_from_its_alert() {
     rt.frame(0.1);
     assert_eq!(sink.dismissed.borrow().as_slice(), &["approval:far"]);
 }
+
+#[test]
+fn a_skill_outside_the_project_of_a_linked_thread_is_brought_over_to_read() {
+    let (mut rt, rx, _) = linked();
+    let stream = open_far(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"item":{"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[{"item":{
+            "id":"a","type":"user_message","text":"$release it","messageId":"m"
+        }}]}}}),
+    );
+    rt.frame(0.3);
+    let path = "/home/donnes/.claude/skills/release/SKILL.md";
+    reply(
+        &mut rt,
+        &there(&rx, "threads.skills"),
+        json!({"machine":"key","output":{"commands":[],"skills":[{"name":"release","path":path}]}}),
+    );
+    rt.frame(0.3);
+    click_words(&mut rt, "\u{2068}release\u{2069} it");
+    rt.frame(0.5);
+    let asked = files_asked(&rx);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(
+        asked[0]["params"]["input"],
+        json!({"threadId":"far","path":path,"machine":"studio"})
+    );
+}

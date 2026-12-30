@@ -1928,11 +1928,13 @@ function skillTab(path, cwd) {
 }
 
 /** Shows the thread, folder or skill that `href` names, and says whether it named one. */
-function openReference(threadId, href, place) {
+function openReference(threadId, href, place, previewFile) {
   if (href.startsWith("unblock://")) {
     const skill = href.match(/^unblock:\/\/skill\/(.+)/)?.[1];
     const file = skill && references.skillFile(place, skill);
-    if (file) patch(threadId, { openPanel: skillTab(file, place.folder) });
+    if (file && place.machine && !file.startsWith(place.folder + "/"))
+      previewFile?.(entryAt(file), null);
+    else if (file) patch(threadId, { openPanel: skillTab(file, place.folder) });
     const target = href.match(/^unblock:\/\/thread\/([^#]+)/)?.[1];
     if (target) patch(threadId, { openThread: target });
     return true;
@@ -1943,9 +1945,9 @@ function openReference(threadId, href, place) {
 }
 
 /** Shows what the reference `source` in a composer names, when that is in this window. */
-function openNamed(threadId, source, place) {
+function openNamed(threadId, source, place, previewFile) {
   const href = references.hrefOf(source);
-  if (openReference(threadId, href, place)) return;
+  if (openReference(threadId, href, place, previewFile)) return;
   const openPanel = fileTarget(decoded(href), "/");
   if (openPanel) patch(threadId, { openPanel });
 }
@@ -2110,7 +2112,8 @@ function renderProse(
       ? ({ href }) => {
           if (!href) return;
           const trimmed = href.trim();
-          if (openReference(links.threadId, trimmed, links.refer) || !links.cwd) return;
+          if (openReference(links.threadId, trimmed, links.refer, links.previewFile) || !links.cwd)
+            return;
           let candidate = trimmed;
           if (trimmed.startsWith("t3-context://")) {
             const rest = trimmed.slice("t3-context://".length);
@@ -5265,7 +5268,10 @@ function composer(thread, request, providers, actions, draftControls, failure, i
             return;
           }
           const citation = citations.of(link);
-          if (!citation) return actions?.draftId ? undefined : openNamed(threadId, link, refer);
+          if (!citation)
+            return actions?.draftId
+              ? undefined
+              : openNamed(threadId, link, refer, actions?.previewFile);
           state.passage = null;
           state.citing = { ...citation, comment: citation.comment ?? "", at, anchor };
         },

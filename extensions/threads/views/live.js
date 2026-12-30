@@ -1922,6 +1922,8 @@ function branchesOf(threadId) {
     edits.set(threadId, {
       key: callFor(threadId)("command.invoke", id, { folder, ...input }),
       done: () => {
+        if (reader?.threadId === threadId && reader.cwd === folder) reader = null;
+        if (comparison?.threadId === threadId && comparison.folder === folder) loadDiff(comparison);
         if (details?.threadId !== threadId) return;
         details.repo = details.gitKey = null;
         refreshDetails();
