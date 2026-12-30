@@ -199,6 +199,7 @@ const LOCAL = [
   "threads.cloneFolder",
   "threads.continueAfterRestart",
   "threads.defaultPermissions",
+  "threads.deleteOldToolCalls",
   "threads.linkFolders",
   "threads.modelListUrl",
   "threads.placement",

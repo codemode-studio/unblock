@@ -1,20 +1,22 @@
 // What threads' storage holds and the cleanup that removes what nothing can reach. The purge of a
 // deleted thread's content and the event history prune are upstream's
 // apps/server/src/orchestration-v2/ProjectionMaintenance.ts; giving free pages back follows the
-// reclaim in upstream's apps/server/src/persistence/DatabaseStorage.ts at commit fc9d1b57c, in
-// batches of four pages a couple of milliseconds apart.
+// reclaim in upstream's apps/server/src/persistence/DatabaseStorage.ts at commit 84a68cf2d.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import { ThreadId } from "@unblock/orchestration-contracts";
+import { DATABASE_COMPACTION_RECOMMENDED_BYTES } from "@unblock/orchestration-contracts/settings";
 import * as NodeSqliteClient from "@unblock/orchestration-shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import {
@@ -41,14 +43,24 @@ export const PASS_LIMITS: Limits = {
 
 /** A file no thread can reach is removed only once it is this old, so a thread being made or arriving keeps its files. */
 export const ORPHAN_AGE = Duration.days(1);
-const RECLAIM_BATCH_PAGES = 4;
-const RECLAIM_REST = Duration.millis(2);
+/** A batch doubles while it holds the writer for under half the target and halves above it. */
+const RECLAIM_MIN_BATCH_PAGES = 4;
+const RECLAIM_MAX_BATCH_PAGES = 64;
+const RECLAIM_BATCH_TARGET_MS = 4;
+/** Resting three times as long as a batch took holds the writer a quarter of the time. */
+const RECLAIM_REST_FACTOR = 3;
+const RECLAIM_MIN_REST_MS = 2;
+/** Giving back a page can walk the whole free list. This holds the list of about 16 GiB. */
+const BACKLOG_CACHE_KIB = 16 * 1024;
+/** Below this, old tool calls cost too little to delete. */
+export const STEPS_KEPT_BELOW_BYTES = 1024 ** 3;
 /** What `nodeSqliteClient` gives every connection of the store. */
 const BUSY_TIMEOUT_MS = 5000;
 /** A thread whose purge failed or that something still reads waits this long, doubling each time. */
 export const RETRY_AFTER = Duration.hours(2);
 export const RETRY_AT_MOST = Duration.days(1);
 const FILE_BATCH = 64;
+export const NO_STEPS_PRUNED = { deletedSteps: 0, trimmedSteps: 0 };
 
 export interface Folders {
   /** The folder everything below lives in; nothing outside it is ever removed. */
@@ -82,7 +94,6 @@ export interface Report {
 export interface Cleaned {
   readonly purgedThreads: number;
   readonly purgedRows: number;
-  readonly prunedEvents: number;
   readonly removedFiles: number;
   readonly removedBytes: number;
   readonly reclaimedBytes: number;
@@ -473,25 +484,8 @@ export const make = Effect.fn("StorageMaintenance.make")(function* (folders: Fol
       return {
         purgedThreads,
         purgedRows,
-        prunedEvents: 0,
         finished: !cut && threads.length === purgeable.length,
       };
-    });
-
-  const prune = (pass: Pass) =>
-    Effect.gen(function* () {
-      const pruned = yield* maintenance
-        .pruneEventStore(yield* dutyCycle)
-        .pipe(Effect.timeoutOption(yield* timeLeft(pass)));
-      return Option.match(pruned, {
-        onNone: () => ({ purgedThreads: 0, purgedRows: 0, prunedEvents: 0, finished: false }),
-        onSome: (done) => ({
-          purgedThreads: 0,
-          purgedRows: done.purgedRowCount,
-          prunedEvents: done.deletedEventCount,
-          finished: true,
-        }),
-      });
     });
 
   const removeOrphans = (pass: Pass) =>
@@ -553,33 +547,95 @@ export const make = Effect.fn("StorageMaintenance.make")(function* (folders: Fol
     }),
   ).pipe(Effect.uninterruptible);
 
-  const reclaim = (pass: Pass) =>
+  /** Holds `BACKLOG_CACHE_KIB` for the writer until the scope closes, unless it already has more. */
+  const growWriterCache = (pageSize: number) =>
+    Effect.gen(function* () {
+      const scope = yield* Effect.scope;
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const writer = yield* sql.reserve;
+          const [row] = yield* writer.execute("PRAGMA cache_size", [], undefined);
+          const previous = Number(row?.cache_size);
+          if (!Number.isSafeInteger(previous)) return;
+          const bytes = previous < 0 ? -previous * 1024 : previous * pageSize;
+          if (bytes >= BACKLOG_CACHE_KIB * 1024) return;
+          yield* Scope.addFinalizer(
+            scope,
+            sql
+              .unsafe(`PRAGMA cache_size = ${previous}`)
+              .pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("Could not restore the threads database's cache size", cause),
+                ),
+              ),
+          );
+          yield* writer.execute(`PRAGMA cache_size = -${BACKLOG_CACHE_KIB}`, [], undefined);
+        }),
+      );
+    });
+
+  const reclaimBatch = (batch: number) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const writer = yield* sql.reserve;
+        const started = yield* Clock.monotonicTimeNanos;
+        const rows = yield* writer
+          .execute(`PRAGMA incremental_vacuum(${batch})`, [], undefined)
+          .pipe(Effect.uninterruptible);
+        const heldMs = Number((yield* Clock.monotonicTimeNanos) - started) / 1_000_000;
+        return { freed: rows.length, heldMs };
+      }),
+    );
+
+  const oneReclaimAtATime = yield* Semaphore.make(1);
+  const walPath = `${folders.databasePath}-wal`;
+
+  /**
+   * Gives free pages back, `pages` of them at most and until `deadline`. Without a deadline it
+   * goes on until none are left, a reader keeps the write-ahead log growing or it is interrupted,
+   * in small batches: draining faster leaves one checkpoint so much that other writes wait for it.
+   */
+  const reclaim = (options: { readonly pages: number; readonly deadline?: number }) =>
     Effect.gen(function* () {
       if ((yield* pragma("auto_vacuum")) !== 2) return { reclaimedBytes: 0, finished: true };
       const pageSize = yield* pragma("page_size");
       const free = yield* pragma("freelist_count");
-      const limit = Math.min(free, pass.limits.pages);
+      if (free * pageSize >= DATABASE_COMPACTION_RECOMMENDED_BYTES)
+        yield* growWriterCache(pageSize);
+      const limit = Math.min(free, options.pages);
+      const logLimit = yield* pragma("journal_size_limit");
+      let batchPages = RECLAIM_MIN_BATCH_PAGES;
       let reclaimed = 0;
       let emptied = limit === free;
       while (reclaimed < limit) {
-        if (Duration.isZero(yield* timeLeft(pass))) {
-          emptied = false;
-          break;
+        if (options.deadline !== undefined) {
+          if ((yield* Clock.currentTimeMillis) >= options.deadline) {
+            emptied = false;
+            break;
+          }
         }
-        if (reclaimed > 0) yield* Effect.sleep(RECLAIM_REST);
-        const batch = Math.min(RECLAIM_BATCH_PAGES, limit - reclaimed);
-        const rows = yield* Effect.scoped(
-          Effect.flatMap(sql.reserve, (writer) =>
-            writer.execute(`PRAGMA incremental_vacuum(${batch})`, [], undefined),
-          ).pipe(Effect.uninterruptible),
-        );
-        reclaimed += rows.length;
-        if (rows.length < batch) {
+        const batch = Math.min(batchPages, limit - reclaimed);
+        const { freed, heldMs } = yield* reclaimBatch(batch);
+        reclaimed += freed;
+        if (freed < batch) {
           emptied = true;
           break;
         }
+        if (reclaimed >= limit) break;
+        if (options.deadline === undefined && (yield* sizeOf(walPath)) > logLimit) {
+          emptied = false;
+          break;
+        }
+        if (options.deadline !== undefined && heldMs < RECLAIM_BATCH_TARGET_MS / 2) {
+          batchPages = Math.min(RECLAIM_MAX_BATCH_PAGES, batchPages * 2);
+        } else if (heldMs > RECLAIM_BATCH_TARGET_MS) {
+          batchPages = Math.max(RECLAIM_MIN_BATCH_PAGES, Math.floor(batchPages / 2));
+        }
+        yield* Effect.sleep(
+          Duration.millis(Math.max(RECLAIM_MIN_REST_MS, heldMs * RECLAIM_REST_FACTOR)),
+        );
       }
-      if ((yield* sizeOf(`${folders.databasePath}-wal`)) > 0) {
+      if ((yield* sizeOf(walPath)) > 0) {
         yield* truncateLog.pipe(
           Effect.catchCause((cause) =>
             Effect.logDebug("Could not empty the threads database's write-ahead log", cause),
@@ -587,7 +643,11 @@ export const make = Effect.fn("StorageMaintenance.make")(function* (folders: Fol
         );
       }
       return { reclaimedBytes: reclaimed * pageSize, finished: emptied };
-    });
+    }).pipe(
+      Effect.scoped,
+      oneReclaimAtATime.withPermitsIfAvailable(1),
+      Effect.map(Option.getOrElse(() => ({ reclaimedBytes: 0, finished: false }))),
+    );
 
   /** Runs one step of a pass; a failure is noted and leaves the other steps to run. */
   const step = <A extends { readonly finished: boolean }, E>(
@@ -609,11 +669,12 @@ export const make = Effect.fn("StorageMaintenance.make")(function* (folders: Fol
    * leaves a thread whose purge failed or that something still reads for a while; a person's
    * tries every deleted thread.
    */
-  const clean = (options: {
-    readonly limits?: Limits;
-    readonly pruneEventHistory: boolean;
-    readonly backOff?: boolean;
-  }) =>
+  const clean = (
+    options: {
+      readonly limits?: Limits;
+      readonly backOff?: boolean;
+    } = {},
+  ) =>
     Effect.gen(function* () {
       const limits = options.limits ?? PASS_LIMITS;
       const started = yield* Clock.currentTimeMillis;
@@ -623,26 +684,28 @@ export const make = Effect.fn("StorageMaintenance.make")(function* (folders: Fol
         backOff: options.backOff ?? true,
         failures: [],
       };
-      const unpurged = { purgedThreads: 0, purgedRows: 0, prunedEvents: 0, finished: false };
-      const purged = options.pruneEventHistory
-        ? yield* step(pass, "event history", prune(pass), unpurged)
-        : yield* step(pass, "deleted threads", purge(pass), unpurged);
+      const purged = yield* step(pass, "deleted threads", purge(pass), {
+        purgedThreads: 0,
+        purgedRows: 0,
+        finished: false,
+      });
       const removed = yield* step(pass, "attachment files", removeOrphans(pass), {
         removedFiles: 0,
         removedBytes: 0,
         finished: false,
       });
-      const reclaimed = yield* step(pass, "free pages", reclaim(pass), {
-        reclaimedBytes: 0,
-        finished: false,
-      });
+      const reclaimed = yield* step(
+        pass,
+        "free pages",
+        reclaim({ pages: limits.pages, deadline: pass.deadline }),
+        { reclaimedBytes: 0, finished: false },
+      );
       if (pass.failures.length > 0) {
         yield* Effect.logWarning(`Storage cleanup could not finish: ${pass.failures.join("; ")}`);
       }
       return {
         purgedThreads: purged.purgedThreads,
         purgedRows: purged.purgedRows,
-        prunedEvents: purged.prunedEvents,
         removedFiles: removed.removedFiles,
         removedBytes: removed.removedBytes,
         reclaimedBytes: reclaimed.reclaimedBytes,
@@ -653,7 +716,31 @@ export const make = Effect.fn("StorageMaintenance.make")(function* (folders: Fol
       } satisfies Cleaned;
     });
 
-  return { report, clean };
+  /**
+   * Deletes stored events over a day old, except the few later reads still need. It has no time
+   * limit: a large history takes longer than any pass, and starting over would never reach its end.
+   */
+  const pruneEvents = Effect.gen(function* () {
+    const pruned = yield* maintenance.pruneEventStore(yield* dutyCycle);
+    return { prunedEvents: pruned.deletedEventCount, purgedRows: pruned.purgedRowCount };
+  });
+
+  /** Deletes old tool calls and their output, once the database holds enough for it to matter. */
+  const pruneSteps = Effect.gen(function* () {
+    const used = (yield* pragma("page_count")) - (yield* pragma("freelist_count"));
+    if (used * (yield* pragma("page_size")) < STEPS_KEPT_BELOW_BYTES) return NO_STEPS_PRUNED;
+    const pruned = yield* maintenance.pruneSteps({ betweenPages: yield* dutyCycle });
+    return { deletedSteps: pruned.deletedStepCount, trimmedSteps: pruned.expiredOutputCount };
+  });
+
+  /** Gives back everything free once it is a backlog; less than that is left to `clean`. */
+  const reclaimBacklog = Effect.gen(function* () {
+    const free = (yield* pragma("freelist_count")) * (yield* pragma("page_size"));
+    if (free < DATABASE_COMPACTION_RECOMMENDED_BYTES) return 0;
+    return (yield* reclaim({ pages: Number.POSITIVE_INFINITY })).reclaimedBytes;
+  });
+
+  return { report, clean, pruneEvents, pruneSteps, reclaimBacklog };
 });
 
 export type StorageMaintenance = Effect.Success<ReturnType<typeof make>>;

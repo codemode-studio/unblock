@@ -63,6 +63,8 @@
   "setting.settleOnMerge.label": "Settle when pull request merges",
   "setting.pruneEventHistory.label": "Clear old thread events",
   "setting.pruneEventHistory.hint": "Deletes events older than a day. Your conversations stay intact.",
+  "setting.deleteOldToolCalls.label": "Delete old tool calls",
+  "setting.deleteOldToolCalls.hint": "Permanently deletes tool calls from threads idle for 30 days, and subagents’ after 2. Messages and answers stay. Only runs above 1 GB of thread data.",
   "setting.linkFolders.label": "Folders for new threads",
   "setting.placement.label": "Where Auto starts new threads",
   "setting.linkFolders.hint": "With limited access, devices can only start threads in Git repositories under these paths.",

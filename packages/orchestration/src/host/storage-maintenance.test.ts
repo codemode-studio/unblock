@@ -21,6 +21,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -258,7 +259,7 @@ it.live(
 
       assert.equal((yield* storage.report).cleanup.threadsToPurge, 1);
       const before = yield* pages;
-      const cleaned = yield* storage.clean({ limits: NO_LIMIT, pruneEventHistory: false });
+      const cleaned = yield* storage.clean({ limits: NO_LIMIT });
 
       assert.equal(cleaned.purgedThreads, 1);
       assert.equal(yield* contentRows(deleted.id), 0);
@@ -315,7 +316,7 @@ it.live(
 
       const report = yield* storage.report;
       assert.equal(report.cleanup.orphanedFiles, 2);
-      const cleaned = yield* storage.clean({ limits: NO_LIMIT, pruneEventHistory: false });
+      const cleaned = yield* storage.clean({ limits: NO_LIMIT });
 
       assert.equal(cleaned.removedFiles, 2);
       for (const path of [liveFile, settledFile, keptFile, pending, young, link, target]) {
@@ -327,16 +328,10 @@ it.live(
       const escaping = { ...folders, attachmentsDir: outside.attachmentsDir };
       writeFile(outside.attachmentsDir, attachmentOf("thread:gone"), old, nowMs);
       const elsewhere = yield* StorageMaintenance.make(escaping);
-      assert.equal(
-        (yield* elsewhere.clean({ limits: NO_LIMIT, pruneEventHistory: false })).removedFiles,
-        0,
-      );
+      assert.equal((yield* elsewhere.clean({ limits: NO_LIMIT })).removedFiles, 0);
       NodeFS.rmSync(dir, { recursive: true });
       NodeFS.symlinkSync(outside.attachmentsDir, dir);
-      assert.equal(
-        (yield* storage.clean({ limits: NO_LIMIT, pruneEventHistory: false })).removedFiles,
-        0,
-      );
+      assert.equal((yield* storage.clean({ limits: NO_LIMIT })).removedFiles, 0);
       assert.isTrue(
         NodeFS.existsSync(NodePath.join(outside.attachmentsDir, attachmentOf("thread:gone"))),
       );
@@ -363,14 +358,14 @@ it.live("a pass stops at its limits and the next takes up the rest", () => {
     const storage = yield* StorageMaintenance.make(folders);
     const limits = { threads: 2, files: 2, pages: 3, time: Duration.hours(1) };
 
-    const first = yield* storage.clean({ limits, pruneEventHistory: false });
+    const first = yield* storage.clean({ limits });
     assert.deepEqual([first.purgedThreads, first.removedFiles, first.finished], [2, 2, false]);
     assert.equal(first.reclaimedBytes, 3 * 4096);
 
-    const second = yield* storage.clean({ limits, pruneEventHistory: false });
+    const second = yield* storage.clean({ limits });
     assert.deepEqual([second.purgedThreads, second.removedFiles], [1, 1]);
     let pass = second;
-    while (!pass.finished) pass = yield* storage.clean({ limits, pruneEventHistory: false });
+    while (!pass.finished) pass = yield* storage.clean({ limits });
     assert.equal((yield* pages).free, 0);
     const report = yield* storage.report;
     assert.deepEqual([report.cleanup.threadsToPurge, report.cleanup.orphanedFiles], [0, 0]);
@@ -399,7 +394,7 @@ it.live(
           : Effect.succeed(statement);
       const logged: Array<unknown> = [];
       const running = yield* storage
-        .clean({ limits: NO_LIMIT, pruneEventHistory: false })
+        .clean({ limits: NO_LIMIT })
         .pipe(
           Effect.provideService(Statement.CurrentTransformer, stopAfterTwoDeletes),
           Effect.provide(Logger.layer([Logger.make(({ message }) => logged.push(message))])),
@@ -412,7 +407,7 @@ it.live(
       assert.deepEqual(logged, []);
       assert.isAbove(yield* contentRows(deleted.id), 0);
 
-      const resumed = yield* storage.clean({ limits: NO_LIMIT, pruneEventHistory: false });
+      const resumed = yield* storage.clean({ limits: NO_LIMIT });
       assert.equal(resumed.purgedThreads, 1);
       assert.equal(yield* contentRows(deleted.id), 0);
       assert.deepEqual(yield* everythingOf(live.id), liveBefore);
@@ -465,13 +460,12 @@ it.live("a deleted task whose parent is alive keeps its content until the parent
 
     const report = yield* storage.report;
     assert.deepEqual([report.cleanup.threadsToPurge, report.cleanup.threadsKept], [0, 1]);
-    yield* storage.clean({ limits: NO_LIMIT, pruneEventHistory: false, backOff: false });
+    yield* storage.clean({ limits: NO_LIMIT, backOff: false });
     assert.isAbove(yield* contentRows(child.id), 0);
 
     yield* deleteThread(parent, now);
     const cleaned = yield* storage.clean({
       limits: NO_LIMIT,
-      pruneEventHistory: false,
       backOff: false,
     });
     assert.equal(cleaned.purgedThreads, 2);
@@ -519,7 +513,7 @@ it.live("a deleted fork whose merge-back is pending keeps its content until it i
 
     const report = yield* storage.report;
     assert.deepEqual([report.cleanup.threadsToPurge, report.cleanup.threadsKept], [0, 1]);
-    yield* storage.clean({ limits: NO_LIMIT, pruneEventHistory: false, backOff: false });
+    yield* storage.clean({ limits: NO_LIMIT, backOff: false });
     assert.isAbove(yield* contentRows(fork.id), 0);
 
     yield* writeEvents([
@@ -533,7 +527,6 @@ it.live("a deleted fork whose merge-back is pending keeps its content until it i
     ]);
     const cleaned = yield* storage.clean({
       limits: NO_LIMIT,
-      pruneEventHistory: false,
       backOff: false,
     });
     assert.equal(cleaned.purgedThreads, 1);
@@ -578,52 +571,56 @@ it.live("a thread deleted while a pass runs is purged by the next pass", () => {
     };
 
     const during = yield* storage
-      .clean({ limits: NO_LIMIT, pruneEventHistory: false })
+      .clean({ limits: NO_LIMIT })
       .pipe(Effect.provideService(Statement.CurrentTransformer, deleteLaterOnFirstPurge));
     assert.deepEqual([during.purgedThreads, during.failures], [1, []]);
     assert.isAbove(yield* contentRows(later.id), 0);
 
-    const next = yield* storage.clean({ limits: NO_LIMIT, pruneEventHistory: false });
+    const next = yield* storage.clean({ limits: NO_LIMIT });
     assert.equal(next.purgedThreads, 1);
     assert.equal(yield* contentRows(later.id), 0);
   }).pipe(Effect.provide(storeAt(folders.databasePath)));
 });
 
-it.effect("with event history pruning on, events a day old go and every conversation stays", () => {
-  const folders = folderFor("events");
-  return Effect.gen(function* () {
-    const now = yield* DateTime.now;
-    const live = makeThread("thread:events-live", now);
-    const settled = makeThread("thread:events-settled", now, true);
-    yield* writeThread(live, now);
-    yield* writeThread(settled, now);
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const conversations = Effect.all([
-      projections.getThreadProjection(live.id),
-      projections.getThreadProjection(settled.id),
-    ]);
-    const before = yield* conversations;
-    const events = Effect.flatMap(
-      SqlClient.SqlClient,
-      (sql) => sql<{ readonly count: number }>`SELECT COUNT(*) AS count FROM orchestration_events`,
-    ).pipe(Effect.map((rows) => rows[0]?.count ?? 0));
-    const storage = yield* StorageMaintenance.make(folders);
-    const limits = { ...NO_LIMIT, pages: 4 };
+it.effect(
+  "clearing the event history removes events a day old and keeps every conversation",
+  () => {
+    const folders = folderFor("events");
+    return Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const live = makeThread("thread:events-live", now);
+      const settled = makeThread("thread:events-settled", now, true);
+      yield* writeThread(live, now);
+      yield* writeThread(settled, now);
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const conversations = Effect.all([
+        projections.getThreadProjection(live.id),
+        projections.getThreadProjection(settled.id),
+      ]);
+      const before = yield* conversations;
+      const events = Effect.flatMap(
+        SqlClient.SqlClient,
+        (sql) =>
+          sql<{ readonly count: number }>`SELECT COUNT(*) AS count FROM orchestration_events`,
+      ).pipe(Effect.map((rows) => rows[0]?.count ?? 0));
+      const storage = yield* StorageMaintenance.make(folders);
+      const limits = { ...NO_LIMIT, pages: 4 };
 
-    const kept = yield* events;
-    yield* storage.clean({ limits, pruneEventHistory: false });
-    yield* TestClock.adjust("2 days");
-    yield* storage.clean({ limits, pruneEventHistory: false });
-    assert.equal(yield* events, kept);
+      const kept = yield* events;
+      yield* storage.clean({ limits });
+      yield* TestClock.adjust("2 days");
+      yield* storage.clean({ limits });
+      assert.equal(yield* events, kept);
 
-    yield* storage.clean({ limits, pruneEventHistory: true });
-    yield* TestClock.adjust("1 day");
-    const pruned = yield* storage.clean({ limits, pruneEventHistory: true });
-    assert.isAbove(pruned.prunedEvents, 0);
-    assert.equal(yield* events, kept - pruned.prunedEvents);
-    assert.deepEqual(yield* conversations, before);
-  }).pipe(Effect.provide(storeAt(folders.databasePath)));
-});
+      yield* storage.pruneEvents;
+      yield* TestClock.adjust("1 day");
+      const pruned = yield* storage.pruneEvents;
+      assert.isAbove(pruned.prunedEvents, 0);
+      assert.equal(yield* events, kept - pruned.prunedEvents);
+      assert.deepEqual(yield* conversations, before);
+    }).pipe(Effect.provide(storeAt(folders.databasePath)));
+  },
+);
 
 /** Each DELETE takes `wait` of the clock before it runs. */
 const slowDeletes =
@@ -669,7 +666,7 @@ it.effect(
       const storage = yield* StorageMaintenance.make(folders);
       const attempts = { count: 0 };
       const pass = storage
-        .clean({ limits: ONE_BATCH, pruneEventHistory: false })
+        .clean({ limits: ONE_BATCH })
         .pipe(
           Effect.provideService(Statement.CurrentTransformer, failingPurgeOf(broken.id, attempts)),
         );
@@ -716,7 +713,7 @@ it.effect("a thread renamed to the placeholder title and then deleted is still p
     yield* deleteThread(thread, now);
     const storage = yield* StorageMaintenance.make(folders);
 
-    const cleaned = yield* storage.clean({ limits: ONE_BATCH, pruneEventHistory: false });
+    const cleaned = yield* storage.clean({ limits: ONE_BATCH });
     assert.equal(cleaned.purgedThreads, 1);
     assert.equal(yield* contentRows(thread.id), 0);
   }).pipe(Effect.provide(storeAt(folders.databasePath)));
@@ -739,7 +736,7 @@ it.live(
       const storage = yield* StorageMaintenance.make(folders);
 
       const report = yield* storage.report;
-      const cleaned = yield* storage.clean({ limits: NO_LIMIT, pruneEventHistory: false });
+      const cleaned = yield* storage.clean({ limits: NO_LIMIT });
       assert.deepEqual([report.cleanup.threadsToPurge, report.cleanup.threadsKept], [0, 1]);
       assert.equal(cleaned.purgedThreads, 0);
       assert.isAbove(yield* contentRows(source.id), 0);
@@ -759,12 +756,11 @@ it.effect(
       const storage = yield* StorageMaintenance.make(folders);
       const none = yield* storage.clean({
         limits: { ...NO_LIMIT, time: Duration.zero },
-        pruneEventHistory: false,
       });
       assert.deepEqual([none.purgedThreads, none.reclaimedBytes, none.finished], [0, 0, false]);
       const deleting = yield* Deferred.make<void>();
       const running = yield* storage
-        .clean({ limits: { ...NO_LIMIT, time: Duration.seconds(30) }, pruneEventHistory: false })
+        .clean({ limits: { ...NO_LIMIT, time: Duration.seconds(30) } })
         .pipe(
           Effect.provideService(
             Statement.CurrentTransformer,
@@ -778,36 +774,49 @@ it.effect(
       assert.isFalse(cut.finished);
       assert.isAbove(yield* contentRows(thread.id), 0);
 
-      const rest = yield* storage.clean({ limits: ONE_BATCH, pruneEventHistory: false });
+      const rest = yield* storage.clean({ limits: ONE_BATCH });
       assert.equal(rest.purgedThreads, 1);
       assert.equal(yield* contentRows(thread.id), 0);
     }).pipe(Effect.provide(storeAt(folders.databasePath)));
   },
 );
 
-it.effect("with event history pruning on, a pass still ends when its time is up", () => {
-  const folders = folderFor("prune-time");
+it.effect("clearing a history that takes longer than a pass still reaches its end", () => {
+  const folders = folderFor("prune-long");
   return Effect.gen(function* () {
     const now = yield* DateTime.now;
-    for (const name of ["a", "b"]) yield* writeThread(makeThread(`thread:prune-${name}`, now), now);
+    for (const name of ["a", "b", "c", "d"]) {
+      yield* writeThread(makeThread(`thread:prune-${name}`, now), now);
+    }
     const storage = yield* StorageMaintenance.make(folders);
-    const limits = { ...ONE_BATCH, time: Duration.seconds(30) };
-    yield* storage.clean({ limits, pruneEventHistory: true });
+    yield* storage.pruneEvents;
     yield* TestClock.adjust("2 days");
-    const deleting = yield* Deferred.make<void>();
-    const running = yield* storage
-      .clean({ limits, pruneEventHistory: true })
-      .pipe(
-        Effect.provideService(
-          Statement.CurrentTransformer,
-          slowDeletes(Duration.seconds(20), deleting),
-        ),
-        Effect.forkChild,
-      );
-    yield* Deferred.await(deleting);
-    yield* TestClock.adjust("30 seconds");
-    const cut = yield* Fiber.join(running);
-    assert.isFalse(cut.finished);
+    const started = yield* Clock.currentTimeMillis;
+    const running = yield* storage.pruneEvents.pipe(
+      Effect.provideService(Statement.CurrentTransformer, (statement) =>
+        statement.compile()[0].trimStart().startsWith("DELETE FROM orchestration_events")
+          ? Effect.as(Effect.sleep(StorageMaintenance.PASS_LIMITS.time), statement)
+          : Effect.succeed(statement),
+      ),
+      Effect.forkChild,
+    );
+    yield* TestClock.adjust("1 minute").pipe(
+      Effect.andThen(Effect.promise(() => new Promise((resolve) => setImmediate(resolve)))),
+      Effect.forever,
+      Effect.forkChild,
+    );
+    const pruned = yield* Fiber.join(running);
+    const sql = yield* SqlClient.SqlClient;
+    const [left] = yield* sql<{
+      readonly count: number;
+    }>`SELECT COUNT(*) AS count FROM orchestration_events`;
+    assert.isAbove(
+      (yield* Clock.currentTimeMillis) - started,
+      2 * Duration.toMillis(StorageMaintenance.PASS_LIMITS.time),
+    );
+    assert.isAbove(pruned.prunedEvents, 0);
+    assert.equal(left?.count, 4 * 32 - pruned.prunedEvents);
+    assert.equal((yield* storage.pruneEvents).prunedEvents, 0);
   }).pipe(Effect.provide(storeAt(folders.databasePath)));
 });
 
@@ -830,7 +839,7 @@ it.effect("a deleted thread a live fork still shows is not checked again each ho
       return Effect.succeed(statement);
     };
     const pass = storage
-      .clean({ limits: ONE_BATCH, pruneEventHistory: false })
+      .clean({ limits: ONE_BATCH })
       .pipe(Effect.provideService(Statement.CurrentTransformer, countChecks));
 
     const passesThatChecked: Array<number> = [];
