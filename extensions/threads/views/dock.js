@@ -9,7 +9,6 @@ const {
   row,
   swap,
   toolbarActions,
-  toolbarLayout,
   tooltip,
 } = require("./view");
 
@@ -149,61 +148,6 @@ function item({
   );
 }
 
-function queued({ key, text, muted = false, tag = null, actions = [] }) {
-  return row(
-    {
-      key,
-      w: "full",
-      h: 28,
-      pl: 8,
-      pr: 3,
-      gap: 8,
-      align: "center",
-      shrink: false,
-      radius: radius.lg,
-      hover: "surface-hover",
-      hoverGroup: true,
-    },
-    [
-      label(text, "control", {
-        grow: 1,
-        minW: 0,
-        truncate: true,
-        color: muted ? "text-weaker" : "text-strong",
-      }),
-      tag ? label(tag, "meta", { color: "text-weaker", shrink: false }) : null,
-      row(
-        {
-          gap: toolbarLayout.gap,
-          align: "center",
-          shrink: false,
-          revealOnHover: true,
-          hoverTransition: 0.1,
-        },
-        actions.filter(Boolean),
-      ),
-    ],
-  );
-}
-
-function more({ key, title, onPress }) {
-  return row(
-    {
-      key,
-      role: "button",
-      label: title,
-      focusable: true,
-      onPress,
-      h: 22,
-      pl: 8,
-      align: "center",
-      shrink: false,
-      radius: radius.lg,
-    },
-    [label(title, "meta", { color: "text-weaker" })],
-  );
-}
-
 function dock(threadId, rows, maxW) {
   const shown = rows.filter(Boolean);
   return col({ key: "composer-dock-frame", w: "full", maxW, px: inset, shrink: false }, [
@@ -243,4 +187,4 @@ function dock(threadId, rows, maxW) {
   ]);
 }
 
-module.exports = { action, dock, item, maxH, more, queued, sentence };
+module.exports = { action, dock, item, maxH, sentence };

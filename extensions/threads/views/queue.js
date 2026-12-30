@@ -1,9 +1,23 @@
-const { col, iconButton, label, submitField, textField } = require("./view");
+const {
+  button,
+  col,
+  dashedOutline,
+  fieldAction,
+  icon,
+  iconButton,
+  keycap,
+  keymap,
+  label,
+  radius,
+  row,
+  submitField,
+  textField,
+} = require("./view");
 const citations = require("./citations");
 const references = require("./references");
 const dock = require("./dock");
 
-const VISIBLE_ROWS = 2;
+const MOST_ROWS = 3;
 const LANES = ["completion", "notification", "message"];
 const edits = new Map();
 const staleNotices = new Map();
@@ -115,15 +129,17 @@ function derive({
       reorderIndex >= 0 && reorderIndex < reorderable.length - 1
         ? (reorderable[reorderIndex + 2]?.run.id ?? null)
         : undefined;
+    const canSteer = canSteerAny && !automatic && !startsOwnTurn;
+    const canStart = canStartAny && !automatic;
     return {
       runId: run.id,
-      run,
+      messageId: run.userMessageId ?? run.id,
+      message,
       text,
       title: firstLine(references.plain(citations.preview(text))) || files || "Queued message",
       automatic,
       editable: !automatic && !guest,
-      canSteer: canSteerAny && !automatic && !startsOwnTurn,
-      canStart: canStartAny && !automatic,
+      send: canSteer ? "steer" : canStart ? "start" : null,
       canMove: !automatic && reorderable.length > 1,
       moveUpBeforeRunId,
       moveDownBeforeRunId,
@@ -138,7 +154,7 @@ function reconcile(threadId, entries) {
   const current = entries.find((entry) => entry.runId === edit.runId);
   if (!current) {
     edits.delete(threadId);
-    if (edit.dirty && edit.text.trim() && !edit.saving) {
+    if (edit.dirty && edit.text.trim() && !edit.sent) {
       staleNotices.set(threadId, {
         reason: "This queued message is no longer waiting.",
         text: edit.text,
@@ -146,28 +162,21 @@ function reconcile(threadId, entries) {
     }
     return;
   }
-  if (current.text !== edit.baseText) {
-    if (!edit.dirty) {
-      edit.baseText = current.text;
-      edit.text = current.text;
-    } else {
-      edit.staleChanged = true;
-    }
-  }
+  if (current.text === edit.baseText) return;
+  if (edit.saved || current.text === edit.sent) edits.delete(threadId);
+  else if (edit.dirty) edit.staleChanged = true;
+  else edit.baseText = edit.text = current.text;
 }
 
 function recordResult(threadId, id, error, text) {
-  const edit = edits.get(threadId);
-  if (!error) {
-    errors.delete(threadId);
-    if (id === "threads.editQueued") edits.delete(threadId);
+  const edit = id === "threads.editQueued" ? edits.get(threadId) : null;
+  if (error) {
+    if (edit) edit.sent = null;
+    errors.set(threadId, { reason: error, text });
     return;
   }
-  if (edit && id === "threads.editQueued") {
-    edit.saving = false;
-    edit.attempt = (edit.attempt ?? 0) + 1;
-  }
-  errors.set(threadId, { reason: error, text });
+  errors.delete(threadId);
+  if (edit?.sent) edit.saved = true;
 }
 
 function clearThread(threadId) {
@@ -177,180 +186,248 @@ function clearThread(threadId) {
   expanded.delete(threadId);
 }
 
-function render({ threadId, state, running, busy, unavailable, actions }) {
-  const { entries, paused, settled, departed } = state;
+/** The dashed edge of a message that has not been sent. */
+function edge(tint = "icon-weaker") {
+  return dashedOutline({
+    pin: { left: 0, top: 0, right: 0, bottom: 0 },
+    tint,
+    corner: radius.panel,
+  });
+}
+
+function sendNow(entry, first, onPress) {
+  return row(
+    {
+      key: "queue-send-" + entry.runId,
+      role: "button",
+      label: "Send now",
+      ...(onPress ? { focusable: true, onPress } : { disabled: true }),
+      h: 24,
+      px: 6,
+      gap: 4,
+      align: "center",
+      shrink: false,
+      radius: radius.lg,
+      hover: "surface-hover",
+      press: "surface-press",
+    },
+    [
+      icon("send", "icon-weak", 13),
+      label("Send now", "meta", { color: "text-weak" }),
+      ...(first
+        ? keymap.keycaps({ modKey: true, key: "enter" }).map((text) => keycap(text, 18))
+        : []),
+    ],
+  );
+}
+
+function footer(entry, { first, time, enabled, actions, onEdit }) {
+  const control = (key, title, symbol, onPress) =>
+    iconButton({
+      key: key + "-" + entry.runId,
+      title,
+      symbol,
+      size: 24,
+      iconSize: 13,
+      color: "icon-weak",
+      onPress: enabled ? onPress : undefined,
+    });
+  const move = (before) =>
+    before === undefined ? undefined : () => actions.move(entry.runId, before);
+  return row(
+    {
+      key: "queue-actions-" + entry.runId,
+      w: "full",
+      h: 24,
+      gap: 4,
+      justify: "end",
+      align: "center",
+      shrink: false,
+    },
+    [
+      row({ gap: 4, align: "center", revealOnHover: true, hoverTransition: 0.1 }, [
+        time ? label(time, "meta", { color: "text-weaker", tabular: true, pr: 2 }) : null,
+        entry.canMove
+          ? control("queue-move-up", "Move up", "up", move(entry.moveUpBeforeRunId))
+          : null,
+        entry.canMove
+          ? control("queue-move-down", "Move down", "down", move(entry.moveDownBeforeRunId))
+          : null,
+      ]),
+      entry.send
+        ? sendNow(entry, first, enabled ? () => actions[entry.send](entry.runId) : undefined)
+        : null,
+      entry.editable ? control("queue-edit", "Edit queued message", "rename", onEdit) : null,
+      control("queue-cancel", "Remove from queue", "close", () => actions.cancel(entry.runId)),
+    ],
+  );
+}
+
+function editor(threadId, entry, edit, enabled, actions) {
+  const field = "queue-edit-input-" + entry.runId;
+  const cancel = () => {
+    edits.delete(threadId);
+  };
+  const save = ({ text }) => {
+    const next = text.trim();
+    edit.text = text;
+    if (next === edit.baseText.trim()) cancel();
+    else if (actions.edit(entry.runId, next)) edit.sent = next;
+  };
+  const saveButton = (disabled) =>
+    button({
+      key: disabled ? "queue-edit-blank" : "queue-edit-save",
+      title: "Save",
+      compact: true,
+      primary: true,
+      disabled,
+    });
+  const submit = () => (enabled ? submitField({ field }, [saveButton(false)]) : saveButton(true));
+  return [
+    col({ key: "queue-editor-" + entry.runId, w: "full", maxW: 460, py: 10, px: 14, gap: 6 }, [
+      edge("border-focus"),
+      edit.staleChanged
+        ? label("This queued message changed while you were editing.", "meta", {
+            key: "queue-edit-stale",
+            color: "status-warning",
+            wrap: true,
+          })
+        : null,
+      textField({
+        id: field,
+        markdown: true,
+        transient: true,
+        quiet: true,
+        keepText: true,
+        initial: edit.text,
+        autoFocus: true,
+        maxLines: 12,
+        placeholder: "Edit queued message",
+        onChange: ({ text }) => {
+          edit.text = text;
+          edit.dirty = text !== edit.baseText;
+        },
+        onSubmit: enabled ? save : undefined,
+        onEscape: cancel,
+      }),
+    ]),
+    row({ w: "full", gap: 4, justify: "end", align: "center", shrink: false }, [
+      button({
+        key: "queue-edit-cancel",
+        title: "Cancel",
+        compact: true,
+        quiet: true,
+        onPress: cancel,
+      }),
+      fieldAction({ key: "queue-edit-action", field }, [saveButton(true), submit(), submit()]),
+    ]),
+  ];
+}
+
+function transcriptRow(threadId, entry, { edit, first, enabled, actions }) {
+  const { runId, automatic, message } = entry;
+  const editing = edit?.runId === runId;
+  return {
+    key: "queued-" + entry.messageId,
+    user: {
+      ...message,
+      id: undefined,
+      runId: undefined,
+      messageId: entry.messageId,
+      text: automatic ? entry.title : entry.text,
+    },
+    queued: {
+      automatic,
+      version: JSON.stringify([
+        runId,
+        entry.title,
+        entry.send,
+        entry.editable,
+        entry.canMove,
+        entry.moveUpBeforeRunId,
+        entry.moveDownBeforeRunId,
+        first,
+        enabled,
+        editing && [edit.opened, edit.staleChanged],
+      ]),
+      editor: editing ? () => editor(threadId, entry, edit, enabled, actions) : null,
+      footer: (time) =>
+        footer(entry, {
+          first,
+          time,
+          enabled,
+          actions,
+          onEdit: () => {
+            staleNotices.delete(threadId);
+            edits.set(threadId, {
+              runId,
+              baseText: entry.text,
+              text: entry.text,
+              opened: (edit?.opened ?? 0) + 1,
+              dirty: false,
+              staleChanged: false,
+              sent: null,
+              saved: false,
+            });
+          },
+        }),
+    },
+  };
+}
+
+/** Whether `entry` is `sent`, which learns the id the kernel gave it only with the reply. */
+function isSent({ messageId, text }, sent) {
+  if (sent.messageId) return messageId === sent.messageId;
+  return !sent.known?.has(messageId) && text.trim() === sent.text.trim();
+}
+
+/** What waits at the end of the conversation, and what the island says about the queue. */
+function render({ threadId, state, sent, running, busy, unavailable, actions }) {
+  const { paused, settled, departed } = state;
+  const entries = departed ? [] : state.entries;
   reconcile(threadId, entries);
   const edit = edits.get(threadId);
   const staleNotice = staleNotices.get(threadId);
   const error = errors.get(threadId);
-  const rows = { count: entries.length, queue: null, editing: null, paused: null, errors: [] };
-  const canMutate = !busy && !unavailable && !settled && !departed;
-  const editedIndex = edit ? entries.findIndex((entry) => entry.runId === edit.runId) : -1;
-  const listed = entries.filter((_, index) => index !== editedIndex);
-  if (entries.length) {
-    const isExpanded = expanded.has(threadId);
-    const visible = isExpanded ? listed : listed.slice(0, VISIBLE_ROWS);
-    const hiddenCount = listed.length - VISIBLE_ROWS;
-    rows.queue = {
-      key: "queue-tray",
-      symbol: "queue",
-      message: entries.length + " queued",
-      children: [
-        ...visible.map((entry) =>
-          dock.queued({
-            key: "queue-item-" + entry.runId,
-            text: entry.title,
-            muted: entry.automatic,
-            tag: entry.automatic ? "Auto" : null,
-            actions: [
-              entry.canSteer
-                ? iconButton({
-                    key: "queue-steer-" + entry.runId,
-                    title: "Steer now",
-                    symbol: "steer",
-                    size: 22,
-                    onPress: canMutate ? () => actions.steer(entry.runId) : undefined,
-                  })
-                : null,
-              entry.canStart
-                ? iconButton({
-                    key: "queue-start-" + entry.runId,
-                    title: "Send now",
-                    symbol: "play",
-                    size: 22,
-                    onPress: canMutate ? () => actions.start(entry.runId) : undefined,
-                  })
-                : null,
-              entry.editable
-                ? iconButton({
-                    key: "queue-edit-" + entry.runId,
-                    title: "Edit queued message",
-                    symbol: "rename",
-                    size: 22,
-                    onPress: canMutate
-                      ? () => {
-                          staleNotices.delete(threadId);
-                          edits.set(threadId, {
-                            runId: entry.runId,
-                            baseText: entry.text,
-                            text: entry.text,
-                            dirty: false,
-                            staleChanged: false,
-                            saving: false,
-                          });
-                        }
-                      : undefined,
-                  })
-                : null,
-              entry.canMove
-                ? iconButton({
-                    key: "queue-move-up-" + entry.runId,
-                    title: "Move up",
-                    symbol: "up",
-                    size: 22,
-                    onPress:
-                      canMutate && entry.moveUpBeforeRunId !== undefined
-                        ? () => actions.move(entry.runId, entry.moveUpBeforeRunId)
-                        : undefined,
-                  })
-                : null,
-              entry.canMove
-                ? iconButton({
-                    key: "queue-move-down-" + entry.runId,
-                    title: "Move down",
-                    symbol: "down",
-                    size: 22,
-                    onPress:
-                      canMutate && entry.moveDownBeforeRunId !== undefined
-                        ? () => actions.move(entry.runId, entry.moveDownBeforeRunId)
-                        : undefined,
-                  })
-                : null,
-              iconButton({
-                key: "queue-cancel-" + entry.runId,
-                title: "Remove from queue",
-                symbol: "close",
-                size: 22,
-                onPress: canMutate ? () => actions.cancel(entry.runId) : undefined,
-              }),
-            ],
-          }),
-        ),
-        hiddenCount > 0
-          ? dock.more({
-              key: "queue-expand",
-              title: isExpanded ? "Show fewer" : "Show " + hiddenCount + " more",
-              onPress: () => {
-                if (isExpanded) expanded.delete(threadId);
-                else expanded.add(threadId);
-              },
-            })
-          : null,
-      ],
-    };
-  }
-  if (edit && editedIndex >= 0) {
-    const entry = entries[editedIndex];
-    const fieldId = edit.attempt
-      ? "queue-edit-input-" + entry.runId + "-" + edit.attempt
-      : "queue-edit-input-" + entry.runId;
-    const canSave = canMutate && edit.text.trim().length > 0;
-    const cancelEdit = () => {
-      edits.delete(threadId);
-    };
-    const commit = (text) => {
-      const next = (text ?? edit.text).trim();
-      if (!next || !canMutate) return;
-      edit.text = text ?? edit.text;
-      edit.saving = true;
-      actions.edit(entry.runId, next);
-    };
-    const saveButton = dock.action({
-      key: "queue-edit-save",
-      title: "Save",
-      raised: true,
-      disabled: !canSave,
-      onPress: canSave ? () => commit(edit.text) : undefined,
+  const enabled = !unavailable && !settled;
+  const next = entries.find(({ send }) => send);
+  const waiting = entries.map((entry) => ({
+    editing: entry.runId === edit?.runId,
+    row: transcriptRow(threadId, entry, { edit, first: entry === next, enabled, actions }),
+  }));
+  if (sent && !entries.some((entry) => isSent(entry, sent)))
+    waiting.push({
+      editing: false,
+      row: {
+        key: "queued-sent",
+        user: sent,
+        queued: { automatic: false, version: "sent", editor: null, footer: () => null },
+      },
     });
-    rows.editing = {
-      key: "queue-editor-" + entry.runId,
-      open: true,
-      symbol: "rename",
-      message: "Editing queued message " + (editedIndex + 1) + " of " + entries.length,
-      actions: [
-        dock.action({ key: "queue-edit-cancel", title: "Cancel", onPress: cancelEdit }),
-        canSave ? submitField({ field: fieldId }, [saveButton]) : saveButton,
-      ],
-      children: [
-        col({ w: "full", gap: 6, px: 8, pb: 4 }, [
-          edit.staleChanged
-            ? label("This queued message changed while you were editing.", "meta", {
-                key: "queue-edit-stale",
-                color: "status-warning",
-                wrap: true,
-              })
-            : null,
-          textField({
-            id: fieldId,
-            markdown: true,
-            transient: true,
-            initial: edit.text,
-            autoFocus: true,
-            maxLines: 4,
-            placeholder: "Edit queued message",
-            onChange: ({ text }) => {
-              edit.text = text;
-              edit.dirty = text !== edit.baseText;
-            },
-            onSubmit: canSave ? ({ text }) => commit(text) : undefined,
-            onEscape: cancelEdit,
-          }),
-        ]),
-      ],
-    };
-  }
+  const folds = waiting.length > MOST_ROWS;
+  const open = expanded.has(threadId);
+  const rows = {
+    transcript: waiting
+      .filter(({ editing }, index) => !folds || open || editing || index < MOST_ROWS - 1)
+      .map((each) => each.row),
+    sendNext:
+      next && enabled && edit?.runId !== next.runId ? () => actions[next.send](next.runId) : null,
+    paused: null,
+    errors: [],
+  };
+  if (folds)
+    rows.transcript.push({
+      key: "queue-expand",
+      expand: {
+        title: open ? "Show fewer" : "Show all " + waiting.length + " queued",
+        onPress: () => {
+          if (open) expanded.delete(threadId);
+          else expanded.add(threadId);
+        },
+      },
+    });
   if (paused) {
-    const canResume = canMutate && !running;
+    const canResume = enabled && !busy && !running;
     rows.paused = {
       key: "queue-paused",
       tone: "warning",
@@ -393,4 +470,4 @@ function render({ threadId, state, running, busy, unavailable, actions }) {
   return rows;
 }
 
-module.exports = { derive, reconcile, recordResult, clearThread, render };
+module.exports = { derive, edge, recordResult, clearThread, render };

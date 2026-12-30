@@ -236,6 +236,41 @@ fn connector() -> HostNode {
     .props(|p| matches!(p, "tint" | "rising" | "dashed" | "arrow"))
 }
 
+/// A dashed rounded edge around the box it is pinned over.
+fn dashed_outline() -> HostNode {
+    HostNode::new("dashedOutline", |args| {
+        let ink = args
+            .string("tint")
+            .and_then(|name| args.palette(name))
+            .ok_or("Missing outline color")?;
+        let corner = args.number("corner").unwrap_or_default() as f32;
+        Ok(rune::canvas_with(move |[w, h], _| {
+            let (left, top, right, bottom) = (0.5, 0.5, w - 0.5, h - 0.5);
+            let r = corner.min((right - left) / 2.).min((bottom - top) / 2.);
+            if r < 0. {
+                return rune::Shape::new();
+            }
+            let k = r * 0.448;
+            let edge = rune::Path::new()
+                .move_to([left + r, top])
+                .line_to([right - r, top])
+                .cubic_to([right - k, top], [right, top + k], [right, top + r])
+                .line_to([right, bottom - r])
+                .cubic_to([right, bottom - k], [right - k, bottom], [right - r, bottom])
+                .line_to([left + r, bottom])
+                .cubic_to([left + k, bottom], [left, bottom - k], [left, bottom - r])
+                .line_to([left, top + r])
+                .cubic_to([left, top + k], [left + k, top], [left + r, top])
+                .close();
+            let dashes = rune::StrokeStyle::new()
+                .with_cap(rune::LineCap::Butt)
+                .with_dash_array([4., 3.]);
+            rune::Shape::new().stroke_path_styled(&edge, 1., &dashes, ink)
+        }))
+    })
+    .props(|p| matches!(p, "tint" | "corner"))
+}
+
 fn progress_ring() -> HostNode {
     HostNode::new("progressRing", move |args| {
         let fraction = args
@@ -4762,6 +4797,7 @@ impl View {
             .node(progress_ring())
             .node(dot_grid())
             .node(connector())
+            .node(dashed_outline())
             .node(elapsed(animations.clone()))
             .node(sweep(animations.clone()))
             .node(oscillate(animations.clone()))

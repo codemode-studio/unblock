@@ -46,10 +46,8 @@ fn the_most_urgent_state_is_the_pill_and_the_rest_open_above_it() {
     rt.resolve_file_dialog_files(Some(vec!["unused".into(); 101]))
         .unwrap();
     rt.frame(0.3);
-    assert!(shows(&rt, "1 queued") && shows(&rt, "1 more"));
+    assert!(shows(&rt, "1 more"));
     assert!(rt.find("queue-paused").is_none(), "the pill shows one state");
-    rt.click("island-toggle");
-    rt.frame(0.3);
     rt.click("queue-cancel-r2");
     rt.frame(0.1);
     let cancel = rx
@@ -66,7 +64,6 @@ fn the_most_urgent_state_is_the_pill_and_the_rest_open_above_it() {
     rt.frame(0.5);
 
     let order = [
-        "queue-tray",
         "queue-paused",
         "attachment-error",
         "queue-error",
@@ -78,7 +75,7 @@ fn the_most_urgent_state_is_the_pill_and_the_rest_open_above_it() {
         tops.windows(2).all(|pair| pair[0] < pair[1]),
         "the most urgent sits nearest the composer: {order:?} at {tops:?}"
     );
-    for key in &order[..4] {
+    for key in &order[..3] {
         assert!(inside(&rt, "island", key), "{key} must be in the island");
     }
     assert!(inside(&rt, "composer-dock", "composer-reply-bar"));
@@ -87,7 +84,7 @@ fn the_most_urgent_state_is_the_pill_and_the_rest_open_above_it() {
     rt.click("attachment-error-dismiss");
     rt.frame(0.3);
     assert!(rt.find("composer-reply-bar").is_none() && rt.find("attachment-error").is_none());
-    for key in ["queue-tray", "queue-paused", "queue-error"] {
+    for key in ["queue-paused", "queue-error"] {
         assert!(inside(&rt, "island", key), "{key} must stay");
     }
 }
@@ -157,10 +154,10 @@ fn a_long_error_is_cut_to_a_narrow_composer_and_read_in_full_when_opened() {
 }
 
 #[test]
-fn work_opens_to_its_step_and_every_queued_message() {
+fn work_opens_to_its_step() {
     let (mut rt, rx) = live_runtime();
     let stream = connect(&mut rt, &rx);
-    let mut thread = queued_thread(false, 4);
+    let mut thread = queued_thread(false, 0);
     thread["projection"]["runs"][0]["status"] = json!("running");
     thread["projection"]["visibleTurnItems"] = json!([
         {"item":{"id":"plan","type":"todo_list","runId":"r1","steps":[
@@ -169,82 +166,10 @@ fn work_opens_to_its_step_and_every_queued_message() {
     ]);
     deliver(&mut rt, &stream, thread);
     rt.frame(0.3);
-    let _ = rx.try_iter().collect::<Vec<_>>();
-    assert!(shows(&rt, "Working") && shows(&rt, "4 queued"));
-    assert!(rt.find("queue-item-r2").is_none());
-
+    assert!(shows(&rt, "Working"));
     rt.click("island-toggle");
     rt.frame(0.3);
     assert!(shows(&rt, "2 of 2 · Restore the filters") && rt.find("working-step").is_some());
-    let listed = |rt: &Runtime<Window>| {
-        ["r2", "r3", "r4", "r5"].map(|run| rt.find(&format!("queue-item-{run}")).is_some())
-    };
-    assert_eq!(listed(&rt), [true, true, false, false]);
-    assert_eq!(rect(&rt, "queue-item-r2")[3], 28.);
-    assert_eq!(
-        element(&rt, "queue-expand").label.as_deref(),
-        Some("Show 2 more")
-    );
-    rt.click("queue-expand");
-    rt.frame(0.3);
-    assert_eq!(listed(&rt), [true; 4]);
-    rt.click("queue-expand");
-    rt.frame(0.3);
-    assert_eq!(listed(&rt), [true, true, false, false]);
-}
-
-#[test]
-fn a_queued_message_with_only_files_is_listed_by_their_names() {
-    let (mut rt, rx) = live_runtime();
-    let stream = connect(&mut rt, &rx);
-    let mut thread = queued_thread(false, 1);
-    thread["projection"]["runs"][0]["status"] = json!("running");
-    let messages = thread["projection"]["messages"].as_array_mut().unwrap();
-    let queued = messages.last_mut().unwrap();
-    queued["text"] = json!("");
-    queued["attachments"] = json!([
-        {"type":"image","id":"t-1-png","name":"screen.png","mimeType":"image/png","sizeBytes":9},
-        {"type":"file","id":"t-2-mp4","name":"recording.mp4","mimeType":"video/mp4","sizeBytes":9}
-    ]);
-    deliver(&mut rt, &stream, thread);
-    rt.frame(0.3);
-    rt.click("island-toggle");
-    rt.frame(0.3);
-    assert!(rt.find("queue-item-r2").is_some());
-    assert!(shows(&rt, "screen.png, recording.mp4"));
-}
-
-#[test]
-fn a_queued_row_over_the_conversation_shows_its_actions_wherever_the_pointer_is() {
-    let (mut rt, rx) = live_runtime();
-    let stream = connect(&mut rt, &rx);
-    let mut thread = queued_thread(false, 2);
-    thread["projection"]["runs"][0]["status"] = json!("running");
-    thread["projection"]["visibleTurnItems"][1]["item"]["text"] =
-        json!("Cache the session token in memory.\n\n".repeat(60));
-    deliver(&mut rt, &stream, thread);
-    rt.frame(0.3);
-    rt.click("island-toggle");
-    rt.frame(0.5);
-
-    let [x, y, w, h] = rect(&rt, "queue-item-r2");
-    for at in [0.05, 0.3, 0.6] {
-        rt.pointer_move(1., 1.);
-        rt.frame(0.3);
-        assert_eq!(element(&rt, "queue-cancel-r2").opacity, 0.);
-        rt.pointer_move(x + w * at, y + h / 2.);
-        rt.frame(0.3);
-        assert_eq!(
-            ["queue-cancel-r2", "queue-cancel-r3"].map(|key| element(&rt, key).opacity),
-            [1., 0.],
-            "pointer at {at} of the row"
-        );
-    }
-
-    rt.pointer_down(x + w * 0.1, y + h / 2.);
-    rt.pointer_move(x + w * 0.6, y + h / 2.);
-    rt.pointer_up(x + w * 0.6, y + h / 2.);
-    assert_eq!(rt.selected_text().unwrap_or_default(), "");
 }
 
 #[test]

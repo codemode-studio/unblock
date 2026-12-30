@@ -57,6 +57,7 @@ const { opensOver, sourceOf } = require("./gallery");
 const citations = require("./citations");
 const references = require("./references");
 const dock = require("./dock");
+const queue = require("./queue");
 const { island, spinner } = require("./island");
 const events = require("./events");
 const subagents = require("./subagents");
@@ -2093,7 +2094,8 @@ function timeline(detail, messages, request, bot, changes, settled) {
     if (asks) {
       const held =
         item.inputIntent === "queued_turn" &&
-        (item.status === "pending" || item.status === "cancelled");
+        (item.status === "cancelled" ||
+          (item.status === "pending" && (!status || status === "cancelled")));
       if (held || status === "queued" || isCompactCommand(item)) continue;
     }
     current = { runId, items: [item] };
@@ -2219,7 +2221,7 @@ function timeline(detail, messages, request, bot, changes, settled) {
       kept.set(id, { items: run.items, summary, last, rows: rows.slice(from) });
     addChanges(run.runId, last);
   }
-  if (detail.submitted && !isCompactCommand(detail.submitted))
+  if (detail.submitted && !detail.submitted.queued && !isCompactCommand(detail.submitted))
     rows.push({ key: "user-pending", user: detail.submitted });
   if (working) rows.push({ key: "working-" + working.id, working });
   for (const [index, entry] of rows.entries()) {
@@ -2561,7 +2563,12 @@ function renderBotArtifacts(artifacts, threadId) {
 }
 
 function changesHeight(entry) {
-  return !!entry.working || !!entry.message?.streaming || entry.message?.status === "running";
+  return (
+    !!entry.queued ||
+    !!entry.working ||
+    !!entry.message?.streaming ||
+    entry.message?.status === "running"
+  );
 }
 
 function heightsOf(rows) {
@@ -2699,6 +2706,36 @@ function drawRow(entry, first, last, threadId, links) {
   }
   if (entry.activity) {
     return fold(frame, [renderActivityRow(entry.activity, threadId, entry.showTime !== false)]);
+  }
+  if (entry.expand) {
+    const { title, onPress } = entry.expand;
+    return fold(frame, [
+      place(
+        row({ w: "full", justify: "end" }, [
+          row(
+            {
+              key: entry.key,
+              role: "button",
+              label: title,
+              focusable: true,
+              onPress,
+              h: 24,
+              px: 6,
+              align: "center",
+              radius: radius.lg,
+              hover: "surface-hover",
+              press: "surface-press",
+            },
+            [label(title, "meta", { color: "text-weak" })],
+          ),
+        ]),
+      ),
+    ]);
+  }
+  if (entry.queued?.editor) {
+    return fold(frame, [
+      place(col({ key: entry.key, w: "full", align: "end", gap: 2 }, entry.queued.editor())),
+    ]);
   }
   if (entry.user) {
     const parsed = botMessage(entry.user.text, links.bot);
@@ -2838,12 +2875,15 @@ function drawRow(entry, first, last, threadId, links) {
           }),
         )
       : null;
+    const waiting = entry.queued;
     const hasBubble = !!(fromBot || mentions?.length || (message && message.trim()));
     const launch = launchOf(threadId, entry.user);
     const userHit = links.hit?.item.id && links.hit.item.id === entry.user.id ? links.hit : null;
-    const folds = !isBotChat && isAgentPrompt(entry.user);
+    const folds = !isBotChat && !waiting?.automatic && isAgentPrompt(entry.user);
     const promptKey = "prompt-" + msgKey;
     const unfolded = !folds || !!userHit || openedTools.has(promptKey);
+    const parts = () =>
+      userParts(entry.user.id ?? entry.key, message ?? "", links, userHit, bumpRow);
     const bubble = hasBubble
       ? col(
           {
@@ -2854,20 +2894,35 @@ function drawRow(entry, first, last, threadId, links) {
             py: 10,
             px: 14,
             gap: 8,
-            fill: fromBot ? "surface-hover" : isBotChat ? "surface-3" : "surface-1",
+            fill: waiting
+              ? undefined
+              : fromBot
+                ? "surface-hover"
+                : isBotChat
+                  ? "surface-3"
+                  : "surface-1",
             border: fromBot ? "border-weak" : undefined,
             borderWidth: fromBot ? 1 : 0,
             radius: radius.panel,
           },
           [
+            waiting ? queue.edge() : null,
             fromBot
               ? label("From " + fromBot, "meta", { color: "text-weaker", weight: 500 })
               : null,
             renderInlineMentions(mentions, threadId),
             folds ? promptToggle(promptKey, message, unfolded, bumpRow) : null,
-            ...(unfolded
-              ? userParts(entry.user.id ?? entry.key, message ?? "", links, userHit, bumpRow)
-              : []),
+            waiting?.automatic
+              ? row({ gap: 8, align: "center" }, [
+                  label(message, "control", { color: "text-weak", minW: 0, truncate: true }),
+                  label("Auto", "meta", { color: "text-weaker", shrink: false }),
+                ])
+              : null,
+            ...(waiting && !waiting.automatic && unfolded
+              ? [col({ minW: 0, gap: 8, opacity: 0.7 }, parts())]
+              : unfolded && !waiting
+                ? parts()
+                : []),
           ],
         )
       : null;
@@ -2977,7 +3032,7 @@ function drawRow(entry, first, last, threadId, links) {
             fileChips,
             bubble ? row({ w: "full", justify: fromBot ? "start" : "end" }, [carried]) : null,
             instructionsFold(entry.user, msgKey, bumpRow),
-            userFooter,
+            waiting ? (waiting.footer(userTime) ?? box({ h: 24, shrink: false })) : userFooter,
           ],
         ),
       ),
@@ -4601,7 +4656,6 @@ function aboveComposer(threadId, actions, failure, { list = null, request = null
   const state = stateOf(threadId);
   const bot = actions?.bot;
   const maxW = bot ? botColumn : column;
-  const queue = actions?.queue ?? { count: 0, errors: [] };
   const rewind = actions?.rewind;
   const notice = rewind?.notice;
   const recovery = actions?.recovery;
@@ -4638,7 +4692,7 @@ function aboveComposer(threadId, actions, failure, { list = null, request = null
         }
       : null,
     threadError(actions?.threadError),
-    ...queue.errors,
+    ...(actions?.queue?.errors ?? []),
     commandError
       ? errorRow({
           key: commandError.key,
@@ -4658,7 +4712,7 @@ function aboveComposer(threadId, actions, failure, { list = null, request = null
           dismiss: actions.dismissAttachmentError,
         })
       : null,
-    queue.paused,
+    actions?.queue?.paused,
     limitRow(failure, actions),
     background?.tone === "warning" ? background : null,
     notice
@@ -4680,8 +4734,6 @@ function aboveComposer(threadId, actions, failure, { list = null, request = null
         }
       : null,
     working ? workingState(threadId, detail, working) : null,
-    queue.editing,
-    queue.queue,
     background?.tone === "warning" ? null : background,
     bot || !list ? null : doneState(state, detail, working),
   ];
@@ -4706,7 +4758,6 @@ function aboveComposer(threadId, actions, failure, { list = null, request = null
       request,
       opened: state.islandOpened,
       reopens: state.reopens,
-      queued: queue.count,
       list,
       maxW,
       room: aroundComposer,
@@ -5031,7 +5082,11 @@ function composer(thread, request, providers, actions, draftControls, failure, i
         onSubmitBlank:
           canSubmit && (hasFiles || state.comments.length > 0)
             ? ({ primary }) => submit({ text: "", primary })
-            : undefined,
+            : actions?.queue?.sendNext
+              ? ({ primary }) => {
+                  if (primary) actions.queue.sendNext();
+                }
+              : undefined,
       }),
       row({ key: "composer-controls", w: "full", align: "center", gap: toolbarLayout.gap }, [
         bot
@@ -5090,6 +5145,11 @@ module.exports = {
     const launch = nextLaunch(threadId);
     launches++;
     return launch;
+  },
+  /** The message on its way to the queue. */
+  waiting: (threadId) => {
+    const sent = transcripts[threadId]?.submitted;
+    return sent?.queued ? sent : null;
   },
   replyTarget: (threadId) => local.get(threadId)?.replyTo,
   restoreReply(threadId, target) {
@@ -5227,6 +5287,19 @@ module.exports = {
       if (at) rowVersions[at - 1] += ":handoff";
       rows.splice(at, 0, { key: "event-" + upcoming.id, event: upcoming });
       rowVersions.splice(at, 0, "handoff:" + events.names(upcoming, agents) + ":" + (sent < 0));
+    }
+    const waiting = derived.history ? [] : (actions?.queue?.transcript ?? []);
+    if (waiting.length && rows.length) rowVersions[rows.length - 1] += ":queue";
+    const detail = transcripts[threadId];
+    for (const [index, entry] of waiting.entries()) {
+      const drawn = entry.expand
+        ? [entry.expand.title]
+        : [
+            entry.queued.version,
+            ...rowDrawn(entry, rows.length, rows.length + waiting.length - index, detail).slice(2),
+          ];
+      rows.push(entry);
+      rowVersions.push(entry.key + "\0" + drawn.join("\0"));
     }
     const activities = actions?.bot && Array.isArray(actions.activities) ? actions.activities : [];
     if (activities.length > 0) {

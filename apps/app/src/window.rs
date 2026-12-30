@@ -669,6 +669,7 @@ fn thread_sources(entry: Source) -> ViewSources {
             extension_view!("threads/views/references.js"),
         )
         .with("dock.js", extension_view!("threads/views/dock.js"))
+        .with("queue.js", extension_view!("threads/views/queue.js"))
         .with("island.js", extension_view!("threads/views/island.js"))
         .with("events.js", extension_view!("threads/views/events.js"))
         .with(
@@ -1209,7 +1210,6 @@ pub fn live(path: PathBuf) -> Window {
 /// The files of the view that follows a kernel's threads.
 fn live_thread_sources() -> ViewSources {
     thread_sources(extension_view!("threads/views/live.js"))
-        .with("queue.js", extension_view!("threads/views/queue.js"))
         .with("background.js", extension_view!("threads/views/background.js"))
         .with("context.js", extension_view!("threads/views/context.js"))
         .with(
@@ -2905,6 +2905,7 @@ mod tests {
     mod panel;
     mod projects;
     mod pull_request;
+    mod queue;
     mod reload;
     mod shell;
     mod terminal;

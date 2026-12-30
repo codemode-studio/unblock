@@ -37,7 +37,7 @@ function leading({ lead, symbol, tone }) {
   return lead ? lead() : icon(symbol, tones[tone], 15);
 }
 
-function cap(state, { asks, open, toggle, queued, alerts }) {
+function cap(state, { asks, open, toggle, alerts }) {
   const { key, tone, message, detail, time, dismiss } = state;
   const actions = (state.actions ?? []).filter(Boolean);
   const trailing = actions.length > 0 || !!dismiss;
@@ -91,9 +91,6 @@ function cap(state, { asks, open, toggle, queued, alerts }) {
                 shrink: true,
                 truncate: true,
               })
-            : null,
-          queued
-            ? label(queued + " queued", "control", { color: "text-weaker", shrink: false })
             : null,
           alerts
             ? label(alerts + " more", "control", { color: "status-warning", shrink: false })
@@ -163,7 +160,7 @@ function wayBack(top) {
  * The most urgent of `states`, which come most urgent first, as one pill over the composer. It opens
  * into its own details with the other states above them. A `request` is always on top and opens itself.
  */
-function island({ threadId, states, request, opened, reopens = 0, queued = 0, list, maxW, room }) {
+function island({ threadId, states, request, opened, reopens = 0, list, maxW, room }) {
   const [top, ...rest] = [request, ...states]
     .filter(Boolean)
     .map((state) => ({ tone: "neutral", ...state }));
@@ -189,7 +186,6 @@ function island({ threadId, states, request, opened, reopens = 0, queued = 0, li
                 else opened.add(group);
               }
             : undefined,
-          queued: (open && !asks) || top.key === "queue-tray" ? 0 : queued,
           alerts: others.filter((state) => state.tone !== "neutral").length,
         }),
       ]

@@ -1023,6 +1023,8 @@ function begin(threadId, text, queued) {
     threadId,
     text,
     before,
+    queued,
+    known: new Set(messages.keys()),
     launch: queued ? null : timeline.launch(threadId),
     sentAt: new Date().toISOString(),
   };
@@ -1063,7 +1065,7 @@ function sentToBot(bot, result) {
   refresh();
 }
 
-function submit(threadId, text, primary, reply) {
+function submit(threadId, text, primary, reply, waits) {
   if (pendings.has(threadId)) return;
   const key = threadId === "new" ? draftId : threadId;
   if (!recoveries.get(key)?.edited) overtake(key);
@@ -1071,7 +1073,7 @@ function submit(threadId, text, primary, reply) {
   find = null;
   const nextModel = nextModels.get(threadId);
   const queued = (!!primary || !!nextModel) && !!activeRun();
-  const submission = begin(threadId, text, queued);
+  const submission = begin(threadId, text, queued || waits);
   submission.nextModel = nextModel;
   submission.reply = reply;
   submission.attachments = attachments.take(key);
@@ -2252,10 +2254,10 @@ function receive(answer) {
       if (delivery === "started" || delivery === "steered" || delivery === "queued")
         markOccupied(submission.threadId);
       if (delivery === "started" && active === submission.threadId) awaitingRun = runId;
-      if (delivery === "queued") submission.launch = null;
-      if (messageId && delivery !== "queued") {
-        submission.messageId = messageId;
-      } else submissions.delete(owner);
+      submission.queued = delivery === "queued";
+      if (submission.queued) submission.launch = null;
+      if (messageId) submission.messageId = messageId;
+      else submissions.delete(owner);
       refresh();
     }
   }
@@ -2729,36 +2731,35 @@ function content(view, input, drawing) {
     departed: current?.move?.state === "departed",
     hasPendingRequest,
   });
+  const queueBusy = () => pendings.has(threadId) || (!!bot && pendings.has(bot.id));
+  const waits = (runId) => !queueBusy() && runs.get(runId)?.status === "queued";
   const queueRows = queue.render({
     threadId,
     state: queueState,
+    sent: timeline.waiting(threadId),
     running,
     busy: !!pending,
     unavailable,
     actions: {
       edit(runId, text) {
-        if (unavailable || pending || runs.get(runId)?.status !== "queued") return;
-        const next = text.trim();
-        if (!next) return;
-        command("threads.editQueued", { threadId, runId, text: next }, next);
+        if (!waits(runId)) return false;
+        command("threads.editQueued", { threadId, runId, text }, text);
+        return true;
       },
       move(runId, beforeRunId) {
-        if (unavailable || pending || runs.get(runId)?.status !== "queued") return;
-        if (beforeRunId !== null && runs.get(beforeRunId)?.status !== "queued") return;
+        if (!waits(runId) || (beforeRunId !== null && !waits(beforeRunId))) return;
         command("threads.moveQueued", { threadId, runId, beforeRunId });
       },
       cancel(runId) {
-        if (unavailable || pending || runs.get(runId)?.status !== "queued") return;
-        command("threads.cancelQueued", { threadId, runId });
+        if (waits(runId)) command("threads.cancelQueued", { threadId, runId });
       },
       steer(runId) {
-        if (unavailable || pending || !running || steering === false) return;
-        if (runs.get(runId)?.status !== "queued") return;
-        command("threads.steerQueued", { threadId, runId, targetRunId: running.id });
+        const targetRunId = activeRun()?.id;
+        if (targetRunId && waits(runId))
+          command("threads.steerQueued", { threadId, runId, targetRunId });
       },
       start(runId) {
-        if (unavailable || pending || running || runs.get(runId)?.status !== "queued") return;
-        command("threads.startQueued", { threadId, runId });
+        if (!activeRun() && waits(runId)) command("threads.startQueued", { threadId, runId });
       },
       resume() {
         if (unavailable || pending || running || !queueState.paused) return;
@@ -2887,7 +2888,8 @@ function content(view, input, drawing) {
     send: bot
       ? (text, _primary, mentions) =>
           submitToBot(bot, threadId, text, mentions, waitsForRun, !!running && steering === false)
-      : (text, primary, _mentions, reply) => submit(threadId, text, primary, reply),
+      : (text, primary, _mentions, reply) =>
+          submit(threadId, text, primary, reply, !!running && steering === false),
     stop: pending ? undefined : () => command("threads.interrupt", { threadId, runId: running.id }),
     drawChange: changeCards.draw,
     sideChat:

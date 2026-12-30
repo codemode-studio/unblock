@@ -2219,28 +2219,25 @@ fn live_queue_visibility_actions_and_paused_stale_safety() {
     deliver(&mut rt, &stream, snapshot);
     let _ = rx.try_iter().collect::<Vec<_>>();
 
-    assert!(shows(&rt, "4 queued"), "queued runs must be visible");
-    rt.click("island-toggle");
-    rt.frame(0.3);
     assert!(
         rt.find("user-u2").is_none(),
         "pending queued_turn message must not duplicate in transcript"
     );
-    assert!(rt.find("queue-item-r-auto").is_some());
+    assert!(rt.find("queue-cancel-r-auto").is_some());
     assert!(
         rt.find("queue-edit-r-auto").is_none()
             && rt.find("queue-move-up-r-auto").is_none()
-            && rt.find("queue-steer-r-auto").is_none(),
+            && rt.find("queue-send-r-auto").is_none(),
         "automatic completion runs must not expose edit/reorder/steer"
     );
     assert!(
-        rt.find("queue-start-r2").is_none(),
-        "Start now must not appear while a run is active"
+        rt.find("queue-send-r2").is_none(),
+        "Send now must stay hidden when the provider can't steer the active run"
     );
 
     rt.click("queue-expand");
     rt.frame(0.1);
-    assert!(rt.find("queue-item-r4").is_some());
+    assert!(rt.find("queue-cancel-r4").is_some());
 
     rt.click("queue-edit-r2");
     rt.frame(0.1);
@@ -2261,7 +2258,7 @@ fn live_queue_visibility_actions_and_paused_stale_safety() {
     assert_eq!(
         rt.state
             .text_fields
-            .get("queue-edit-input-r2-1")
+            .get("queue-edit-input-r2")
             .map(|e| e.text.as_str()),
         Some("Second queued updated"),
         "failed editQueued must preserve edited text in the inline editor"
@@ -2270,6 +2267,11 @@ fn live_queue_visibility_actions_and_paused_stale_safety() {
     rt.frame(0.1);
     let edit_retry = rx.try_recv().expect("retry threads.editQueued");
     reply(&mut rt, &edit_retry, json!({}));
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind": "event", "event": {"type": "message.updated", "payload": {"id": "m2", "role": "user", "text": "Second queued updated"}}}),
+    );
     assert!(rt.find("queue-error").is_none());
 
     rt.click("queue-move-down-r2");
@@ -2281,10 +2283,6 @@ fn live_queue_visibility_actions_and_paused_stale_safety() {
     );
     reply(&mut rt, &move_down, json!({}));
 
-    assert!(
-        rt.find("queue-steer-r2").is_none(),
-        "Steer must stay hidden when provider does not support active steering"
-    );
     deliver(
         &mut rt,
         &stream,
@@ -2301,7 +2299,7 @@ fn live_queue_visibility_actions_and_paused_stale_safety() {
         }),
     );
 
-    rt.click("queue-steer-r2");
+    rt.click("queue-send-r2");
     rt.frame(0.1);
     let steer = rx.try_recv().expect("threads.steerQueued");
     assert_eq!(
@@ -2350,16 +2348,8 @@ fn live_queue_visibility_actions_and_paused_stale_safety() {
         rt.find("queue-paused").is_some(),
         "paused queue must be flagged"
     );
-    assert!(
-        rt.find("queue-steer-r3").is_none(),
-        "Steer must hide when idle"
-    );
     assert!(element(&rt, "queue-resume").focusable);
-    rt.click("island-toggle");
-    rt.frame(0.3);
-    assert!(element(&rt, "queue-start-r3").focusable);
-
-    rt.click("queue-start-r3");
+    rt.click("queue-send-r3");
     rt.frame(0.1);
     let start_one = rx.try_recv().expect("threads.startQueued runId");
     assert_eq!(
@@ -4416,7 +4406,7 @@ fn reconnect_queued_send(status: &str) {
         rt.find("user-pending").is_none(),
         "still showing a preview for a {status} send"
     );
-    assert_eq!(shows(&rt, "1 queued"), status == "queued");
+    assert_eq!(shows(&rt, "Handle this next"), status == "queued");
 }
 
 #[test]

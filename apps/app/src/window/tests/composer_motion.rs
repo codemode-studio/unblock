@@ -26,10 +26,6 @@ fn question(status: &str) -> Value {
         {"id":"name","header":"Name","question":"What should the queue be called?","options":[]}]})
 }
 
-fn queued(status: &str) -> Value {
-    json!({"id":"next","ordinal":2,"status":status,"queuePosition":1,"userMessageId":"mq","requestedAt":START})
-}
-
 fn working_thread(reduced: bool) -> (Runtime<Window>, String) {
     working_since(|| START.to_owned(), reduced)
 }
@@ -43,7 +39,6 @@ fn working_since(started: impl FnOnce() -> String, reduced: bool) -> (Runtime<Wi
         &stream,
         json!({"kind":"snapshot","projection":{
             "runs":[{"id":"run","ordinal":1,"status":"running","startedAt":started()}],
-            "messages":[{"id":"mq","role":"user","text":"Then write the tests"}],
             "visibleTurnItems":[{"item":{"id":"reply","type":"assistant_message","runId":"run",
                 "text":"Scrolling transcript text. ".repeat(400)}}]
         }}),
@@ -161,13 +156,18 @@ fn every_composer_state_changes_with_the_same_transition() {
             event(rt, &stream, "turn-item.updated", question("completed"))
         });
 
-        event(&mut rt, &stream, "run.updated", queued("queued"));
+        event(
+            &mut rt,
+            &stream,
+            "turn-item.updated",
+            json!({"id":"plan","type":"todo_list","runId":"run","steps":[{"step":"Restore the filters","status":"in_progress"}]}),
+        );
         rt.frame(0.5);
         change(&mut rt, "opened", Some("island-body"), reduced, |rt| {
             rt.click("island-toggle")
         });
-        change(&mut rt, "queue emptied", None, reduced, |rt| {
-            event(rt, &stream, "run.updated", queued("cancelled"))
+        change(&mut rt, "closed", None, reduced, |rt| {
+            rt.click("island-toggle")
         });
     }
 }

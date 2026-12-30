@@ -459,16 +459,13 @@ const check = async (socket) => {
       await type(threadId, queued);
       await wait({ key: "send" });
       await input({ type: "key", name: "Enter", cmd: true }, { type: "key-up", name: "Enter" });
-      await wait({ key: "working-pill", text: "1 queued" });
-      await capture("island-work");
-      await tap("island-toggle");
       const queue = await run("threads.queue", { threadId });
       assert.deepEqual(
         queue.messages.map((m) => m.text),
         [queued],
       );
-      await wait({ key: "queue-item-" + queue.messages[0].runId, text: queued });
-      await capture("island-queue");
+      await wait({ key: "queue-cancel-" + queue.messages[0].runId, text: queued });
+      once(await capture("queued"), queued);
       await tap("interrupt");
       await waitForRun(interrupted, "interrupted");
       const next = await nextTurn(threadId);
