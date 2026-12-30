@@ -123,7 +123,7 @@ export const forgetBrowsers = (home, socket) => {
 /** Uses a page beside a thread as a person and as an agent, who share it. */
 export async function checkBrowser(tools) {
   const { run, un, passed, modelSelection, home, repo, socket } = tools;
-  const { wait, tap, input, capture, display } = tools;
+  const { wait, gone, tap, input, capture, display } = tools;
   const site = await orders();
   const { threadId } = await run("threads.create", {
     folder: repo,
@@ -345,6 +345,7 @@ export async function checkBrowser(tools) {
       passed("A sign-in imported into another space stays in that space");
       await tap("settings-space");
       await tap("settings-machine-defaults");
+      await gone("browser-import-0");
       await wait({ key: "setting-row-browser.agents" });
       const all = await capture("browser-all-spaces");
       assert.ok(!all.some((each) => /^browser-(import|clear)/.test(each.key ?? "")));

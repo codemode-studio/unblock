@@ -1358,7 +1358,7 @@ const check = async (socket) => {
     const journeys = {
       threads,
       terminal: () => checkTerminal({ ...page, repo }),
-      browser: () => checkBrowser({ ...page, un, home, repo, socket, display: display.env }),
+      browser: () => checkBrowser({ ...page, un, home, repo, socket, gone, display: display.env }),
       "page-comments": () => checkPageComments({ ...page, repo, gone, type }),
       pages: () => checkPages({ ...page, call, repo, gone, type }),
       media: () => checkMedia({ ...page, call, repo, gone, type }),
