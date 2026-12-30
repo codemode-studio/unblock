@@ -3,12 +3,13 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
 import * as KernelClient from "@unblock/client";
+import type { Caller } from "@unblock/contracts/caller";
 import type { SettingState } from "@unblock/contracts/setting";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { expect, it } from "vite-plus/test";
 
-import { newHome, startKernel } from "./machines-kernel.ts";
+import { invoke, listenOn, newHome, startKernel } from "./machines-kernel.ts";
 
 const SLOW = { timeout: 60_000 };
 const SOURCE = NodeURL.fileURLToPath(new URL("../../../extensions/machines/", import.meta.url));
@@ -91,10 +92,19 @@ export default Extension.make({
             return (yield* client["command.invoke"]({ id, input })) as A;
           }),
         );
+      /** What it answers `caller`, or why it refuses. */
+      const as = (caller: Caller, id: string, input: object) =>
+        kernel.run(
+          Effect.gen(function* () {
+            const client = yield* KernelClient.KernelClient;
+            return yield* client["command.invoke"]({ id, input, caller });
+          }).pipe(Effect.catch((error) => Effect.succeed(error.message))),
+        );
       const setting = { id: "machines.startup" };
       return {
         ...kernel,
         run,
+        as,
         read: () => run<SettingState>("settings.get", setting),
         turn: (value: boolean) => run<SettingState>("settings.set", { ...setting, value }),
         reset: () => run<SettingState>("settings.reset", setting),
@@ -130,6 +140,11 @@ export default Extension.make({
 const FOLDER = ".config/systemd/user";
 const unit = `${FOLDER}/${UNIT}`;
 const link = `${FOLDER}/default.target.wants/${UNIT}`;
+const radar = {
+  name: "Radar",
+  accessMode: "approval-required",
+  modelSelection: { instanceId: "scripted", model: "scripted-1" },
+};
 
 it(
   "starts with the computer while the setting is on, through updates, and leaves nothing when it is off",
@@ -156,7 +171,6 @@ it(
     ana.update("2");
     const before = ana.read("ran");
     kernel = await ana.start();
-    await kernel.run("machines.needStartup", { needed: false });
     expect((await kernel.read()).value).toBe(true);
 
     ana.write("state", "lingering");
@@ -193,27 +207,110 @@ it(
   },
 );
 
+it("turns on at the first start after an update when a bot already lived here", SLOW, async () => {
+  const ana = computer();
+  const entry = ".un/spaces/default/extensions/machines/src/index.ts";
+  const updated = ana.read(entry);
+  ana.write(
+    entry,
+    `import { Extension } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+export default Extension.make({ activate: Effect.void });
+`,
+  );
+  const before = await ana.start();
+  await before.run("bots.create", radar);
+  await before.stop();
+
+  ana.write(entry, updated);
+  const kernel = await ana.start();
+  await kernel.shown(({ value }) => value === true);
+  await ana.until(() => ana.has(link));
+});
+
+it("is on by itself while a bot lives here, unless the person turned it off", SLOW, async () => {
+  const ana = computer();
+  const kernel = await ana.start();
+  const create = async () => {
+    const needed = kernel.shown((state) => state.default === true);
+    const { bot } = await kernel.run<{ bot: { id: string } }>("bots.create", radar);
+    await needed;
+    return () => kernel.run("bots.remove", { bot: bot.id });
+  };
+  const removeFirst = await create();
+  await ana.until(() => ana.has(link));
+
+  await kernel.turn(false);
+  await ana.until(() => !ana.has(link));
+  const free = kernel.shown((state) => state.default === false);
+  await removeFirst();
+  await free;
+  const removeSecond = await create();
+  expect((await kernel.read()).value).toBe(false);
+
+  await kernel.reset();
+  await ana.until(() => ana.has(link));
+  await removeSecond();
+  await ana.until(() => !ana.has(link));
+});
+
 it(
-  "is on by itself while something here needs it, unless the person turned it off",
+  "is asked for by an extension itself, never for an agent, an automation or a link",
   SLOW,
   async () => {
     const ana = computer();
+    const asker = ".un/spaces/default/extensions/asker";
+    ana.write(
+      `${asker}/src/index.ts`,
+      `import { Calls, Command, Extension } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+const Ask = Command.make("asker.ask", {
+  title: "Ask", access: "write", expose: [], input: Schema.Unknown, output: Schema.Unknown,
+});
+export default Extension.make({
+  activate: Effect.gen(function* () {
+    const calls = yield* Calls.Calls;
+    yield* Command.handle(Ask, (as) =>
+      calls.run("machines.needStartup", { needed: true }, as).pipe(
+        Effect.as("asked"),
+        Effect.catch((error) => Effect.succeed(error.message)),
+      ),
+    );
+  }),
+});
+`,
+    );
+    ana.write(
+      `${asker}/extension.json`,
+      JSON.stringify({ name: "Asker", version: "1.0.0", capabilities: ["commands"] }),
+    );
     const kernel = await ana.start();
-    const on = kernel.shown(({ value }) => value === true);
-    await kernel.run("machines.needStartup", { needed: true });
-    await on;
-    await ana.until(() => ana.has(link));
+    const level = "full-access";
+    const refused = expect.stringContaining("Only an extension itself");
+    const agent = { who: "agent", level, thread: "thread-1" };
 
-    await kernel.turn(false);
-    await ana.until(() => !ana.has(link));
-    await kernel.run("machines.needStartup", { needed: false });
-    await kernel.run("machines.needStartup", { needed: true });
+    expect(await kernel.run("asker.ask", { who: "automation", level })).toEqual(refused);
+    expect(await kernel.run("asker.ask", { who: "bot", level, for: agent })).toEqual(refused);
+    expect(
+      await kernel.as({ who: "agent", level }, "machines.needStartup", { needed: true }),
+    ).toContain("is not available");
     expect((await kernel.read()).value).toBe(false);
 
-    await kernel.reset();
-    await ana.until(() => ana.has(link));
-    await kernel.run("machines.needStartup", { needed: false });
-    await ana.until(() => !ana.has(link));
+    expect(await kernel.run("asker.ask", { who: "bot", level })).toBe("asked");
+    expect((await kernel.read()).value).toBe(true);
+
+    const [studio, laptop] = [await startKernel("studio"), await startKernel("laptop")];
+    await studio.run(listenOn(0));
+    const invitation = (await studio.run(invoke("machines.pair", { level, kind: "link" }))) as {
+      link: string;
+    };
+    await laptop.run(invoke("machines.link", { link: invitation.link, name: "studio" }));
+    const call = { machine: "studio", command: "machines.needStartup", input: { needed: true } };
+    const linked = invoke("machines.call", call).pipe(
+      Effect.catch((error) => Effect.succeed(error.message)),
+    );
+    expect(await laptop.run(linked)).toContain("studio refused");
   },
 );
 

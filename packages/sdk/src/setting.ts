@@ -96,6 +96,8 @@ export interface SettingUiInput {
   readonly sensitiveLabel?: string | undefined;
   readonly sensitiveLabelKey?: string | undefined;
   readonly hidden?: boolean | undefined;
+  /** Its default can change by itself, so choosing the value it has now is saved like any other. */
+  readonly defaultChanges?: boolean | undefined;
 }
 
 export interface SettingsPageInput {
@@ -417,6 +419,7 @@ const resolveUi = (
     ...(input.sensitive === undefined ? {} : { sensitive: input.sensitive }),
     ...(sensitiveLabel === undefined ? {} : { sensitiveLabel }),
     ...(input.hidden === undefined ? {} : { hidden: input.hidden }),
+    ...(input.defaultChanges === undefined ? {} : { defaultChanges: input.defaultChanges }),
   };
 };
 

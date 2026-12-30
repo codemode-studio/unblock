@@ -635,7 +635,9 @@ module.exports = function createView({
     const writeLayer = settingLayer(setting);
     const reset =
       value === undefined ||
-      (writeLayer === "user" && JSON.stringify(value) === JSON.stringify(setting.default));
+      (writeLayer === "user" &&
+        !setting.ui?.defaultChanges &&
+        JSON.stringify(value) === JSON.stringify(setting.default));
     const input = { id: setting.id, layer: writeLayer };
     if (!reset) input.value = value;
     const key = invoke(reset ? "settings.reset" : "settings.set", input, settings.writeTarget);

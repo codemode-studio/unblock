@@ -101,6 +101,8 @@ export const SettingUi = Schema.Struct({
   sensitive: Schema.optional(Schema.Boolean),
   sensitiveLabel: Schema.optional(Schema.String),
   hidden: Schema.optional(Schema.Boolean),
+  /** Its default can change by itself, so choosing the value it has now is saved like any other. */
+  defaultChanges: Schema.optional(Schema.Boolean),
 });
 export type SettingUi = typeof SettingUi.Type;
 

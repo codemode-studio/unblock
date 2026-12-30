@@ -11,6 +11,7 @@ import * as Commands from "./commands.ts";
 import * as Copies from "./copies.ts";
 import * as Engine from "./engine.ts";
 import * as Routines from "./routines.ts";
+import * as Startup from "./startup.ts";
 import * as Waiting from "./waiting.ts";
 import { type AccessMode, ModelSelection } from "./model.ts";
 
@@ -475,6 +476,7 @@ export default Extension.make({
         ),
       );
       yield* Deferred.succeed(engine, ready);
+      yield* Startup.follow(calls);
     }).pipe(Effect.forkScoped);
   }),
 });

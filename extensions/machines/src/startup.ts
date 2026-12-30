@@ -1,5 +1,6 @@
 import * as NodeURL from "node:url";
 
+import type { Caller } from "@unblock/contracts/caller";
 import { Command, DataDirectory, Setting, Store } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -29,6 +30,7 @@ const settingFor = (refusal: string | undefined, isNeeded: boolean) =>
       scopes: ["user", "machine"],
       labelKey: "setting.startup.label",
       control: "switch",
+      defaultChanges: true,
     },
   });
 const { id } = settingFor(undefined, false);
@@ -37,11 +39,19 @@ const Need = Command.make("machines.needStartup", {
   title: "Start with the computer while something here needs it",
   description:
     "Says whether something in this space must be there after a restart, such as a bot that lives here. machines.startup is on by itself while it is, unless the person chose. Extensions call it, as often as they like.",
-  access: "admin",
+  access: "destructive",
   expose: [],
   input: Schema.Struct({ needed: Schema.Boolean }),
   output: Schema.Struct({}),
 });
+
+/** An extension's own call, not one it makes for an agent, an automation, a device or a link. */
+const isItsOwn = (caller: Caller) =>
+  caller.who === "bot" &&
+  caller.extension !== undefined &&
+  caller.thread === undefined &&
+  caller.device === undefined &&
+  caller.origin === undefined;
 
 /** What starts this kernel with the computer, or why nothing can. */
 const wayFor = (computer: Boot.Computer | undefined, tree: string, data: string) => {
@@ -151,9 +161,15 @@ export const make = Effect.fnUntraced(function* (
     Effect.catch((error) => Effect.logWarning(error.message)),
     Effect.forkScoped,
   );
-  yield* Command.handle(Need, ({ needed }) =>
+  yield* Command.handle(Need, ({ needed }, caller) =>
     one.withPermit(
       Effect.gen(function* () {
+        if (!isItsOwn(caller)) {
+          return yield* new Command.Failure({
+            reason:
+              "Only an extension itself says whether it needs Unblock to start with this computer.",
+          });
+        }
         if ((yield* isNeeded) === needed) return {};
         yield* need.set(needed);
         problem = undefined;

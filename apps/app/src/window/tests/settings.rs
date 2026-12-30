@@ -1129,6 +1129,47 @@ fn settings_machine_picker_scopes_reads_and_writes_and_discards_late_replies() {
 }
 
 #[test]
+fn choosing_a_default_that_can_change_saves_it() {
+    let (mut rt, rx) = live_runtime();
+    connect_thread(&mut rt, &rx);
+    let watch = rx
+        .try_iter()
+        .find(|r| r["params"]["id"] == "settings.changes")
+        .unwrap();
+    let switch = |id: &str, ui: Value| {
+        json!({
+            "id":id,"extensionId":"settings","title":id,"schema":{"type":"boolean"},
+            "layer":"user","value":true,"default":false,"ui":ui
+        })
+    };
+    let settings = json!([
+        switch("settings.fixed", json!({"page":"general"})),
+        switch("settings.following", json!({"page":"general","defaultChanges":true})),
+    ]);
+    let mut snapshot = standard_settings_ui();
+    snapshot["_tag"] = json!("Snapshot");
+    snapshot["settings"] = settings.clone();
+    deliver(&mut rt, watch["id"].as_str().unwrap(), snapshot);
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    while rx.try_recv().is_ok() {}
+
+    setup_click(&mut rt, "setting-toggle-settings.fixed");
+    let reset = next_page_rpc(&rx, "settings.reset");
+    let mut fixed = settings[0].clone();
+    fixed["value"] = json!(false);
+    fixed["layer"] = json!("default");
+    reply(&mut rt, &reset, fixed);
+
+    setup_click(&mut rt, "setting-toggle-settings.following");
+    let set = next_page_rpc(&rx, "settings.set");
+    assert_eq!(
+        set["params"]["input"],
+        json!({"id":"settings.following","layer":"user","value":false})
+    );
+}
+
+#[test]
 fn settings_keep_other_switches_lit_while_refreshing_defaults() {
     let (mut rt, rx) = live_runtime();
     connect_thread(&mut rt, &rx);
