@@ -261,6 +261,9 @@ fn a_hidden_page_stays_open_and_follows_its_tab() {
         "tabId": "tab-1", "url": next_url, "revision": 2, "openedBy": "person"}}),
     );
     assert_eq!(engine.hears(&mut rt, "navigate")["url"], next_url);
+    until(&mut rt, "the next page", |rt| {
+        rt.state.browser.host.tabs()[0].url == next_url
+    });
     kernel.says(
         json!({"type": "ask", "id": 10, "ask": {"do": "sync"}, "tab": {"threadId": "t",
         "tabId": "tab-1", "url": next_url, "revision": 3, "openedBy": "person"}}),
