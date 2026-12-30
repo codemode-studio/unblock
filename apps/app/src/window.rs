@@ -8814,10 +8814,17 @@ mod tests {
         );
         assert!(rt.find("panel-tab-code-uploads.ts").is_some());
         rt.frame(0.5);
-        assert_ne!(
-            element(&rt, "line-source-t-uploads.ts-new-9").fill,
-            element(&rt, "line-source-t-uploads.ts-new-8").fill
-        );
+        let line_fill = |line: usize| {
+            let number = element(&rt, &format!("line-number-{line}")).path;
+            let (row, _) = number.rsplit_once('/').unwrap();
+            rt.elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.path == row)
+                .unwrap_or_else(|| panic!("missing the row of line {line}"))
+                .fill
+        };
+        assert_ne!(line_fill(9), line_fill(8));
+        assert_eq!(line_fill(8), line_fill(7));
         find_shortcut(&mut rt);
         assert!(rt.find("find-bar").is_some() && rt.find("thread-find-bar").is_none());
         check_panel_find(&mut rt, "nine");
