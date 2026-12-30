@@ -31,6 +31,8 @@ function draftOf(threadId, folder) {
       writing: false,
       attempt: null,
       unpushed: false,
+      /** The branch the last push was for. */
+      branch: null,
       error: null,
       menu: false,
     });
@@ -53,11 +55,17 @@ function clearMessage(draft) {
   draft.typed++;
 }
 
-/** What became of a commit that failed or whose answer was lost, by the files of the next read. */
-function settle(draft, files) {
+/** The branch checked out when `state` was read, or null for a detached HEAD. */
+function branchOf({ sources }) {
+  const head = sources.find(({ kind }) => kind === "branch-range")?.headRef;
+  return head && head !== "HEAD" ? head : null;
+}
+
+/** What became of a commit that failed or whose answer was lost, by the paths of the next read. */
+function settle(draft, present, complete) {
   const { attempt } = draft;
   draft.attempt = null;
-  const landed = attempt.paths.every((path) => !files.has(path));
+  const landed = complete && attempt.paths.every((path) => !present.has(path));
   if (landed) {
     if (draft.typed === attempt.typed) clearMessage(draft);
     draft.unpushed = attempt.push;
@@ -80,7 +88,9 @@ function show(draft, state) {
     const present = new Set((source.files ?? source.parsed).map(({ path }) => path));
     for (const left of [draft.off, draft.held])
       for (const path of left) if (!present.has(path)) left.delete(path);
-    if (draft.attempt && !draft.busy) settle(draft, files);
+    if (draft.attempt && !draft.busy) settle(draft, present, !source.truncated || !!source.files);
+    if (draft.unpushed && draft.branch && draft.branch !== branchOf(state))
+      Object.assign(draft, { error: null, unpushed: false });
   }
   for (const [path, file] of files) {
     if (draft.seen.has(path)) continue;
@@ -115,15 +125,15 @@ function session(state, call, reload) {
   const failed = (error, fallback) => {
     draft.error = rpc.reason(error, fallback);
   };
+  const chosenFiles = () => ({
+    files: chosen
+      .flatMap(({ path, previousPath }) => (previousPath ? [previousPath, path] : [path]))
+      .map((path) => state.root + "/" + path),
+  });
   /** Names the files, unless they are every change there is, which also finishes a merge. */
   const named = () =>
-    all && !source.truncated && files.size === source.parsed.length
-      ? {}
-      : {
-          files: chosen
-            .flatMap(({ path, previousPath }) => (previousPath ? [previousPath, path] : [path]))
-            .map((path) => state.root + "/" + path),
-        };
+    all && !source.truncated && files.size === source.parsed.length ? {} : chosenFiles();
+  const forBranch = () => (draft.branch ? { expectedBranch: draft.branch } : {});
 
   function commit(push) {
     draft.menu = false;
@@ -137,7 +147,13 @@ function session(state, call, reload) {
       ...(previousPath && { previousPath }),
       ...(blob && { blob }),
     }));
-    const input = { message: draft.message.trim(), shown, ...named() };
+    if (push) draft.branch = branchOf(state);
+    const input = {
+      message: draft.message.trim(),
+      shown,
+      ...named(),
+      ...(push && forBranch()),
+    };
     ask(push ? "git.push" : "git.commit", input, (result, error) => {
       draft.busy = null;
       if (!error && result.commit.status === "created") {
@@ -158,7 +174,7 @@ function session(state, call, reload) {
     draft.error = null;
     draft.busy = "Pushing";
     draft.pushes = true;
-    ask("git.push", {}, (_result, error) => {
+    ask("git.push", forBranch(), (_result, error) => {
       draft.busy = null;
       draft.pushes = false;
       draft.unpushed = !!error;
@@ -172,7 +188,7 @@ function session(state, call, reload) {
     const { typed } = draft;
     draft.error = null;
     draft.writing = true;
-    ask("git.writeCommitMessage", named(), (result, error) => {
+    ask("git.writeCommitMessage", chosenFiles(), (result, error) => {
       draft.writing = false;
       if (draft.typed !== typed) return;
       if (error) failed(error, "The connection was lost before the message was written.");

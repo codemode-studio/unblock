@@ -207,6 +207,7 @@ const Push = Command.make("git.push", {
     message: Schema.optional(TrimmedNonEmptyString),
     files: Schema.optional(Files),
     shown: Schema.optional(ShownFiles).annotate({ description: "As in git.commit." }),
+    expectedBranch: Schema.optional(BranchName),
   }),
   output: CommitAndPush,
 });
@@ -523,6 +524,7 @@ export default Extension.make({
       message: string | undefined,
       files: ReadonlyArray<string> | undefined,
       shown: ReadonlyArray<Shown.File> | undefined,
+      expectedBranch?: string,
     ) =>
       Effect.gen(function* () {
         const { driver, workflow, broadcaster } = yield* git;
@@ -548,6 +550,7 @@ export default Extension.make({
             action,
             ...(message === undefined ? {} : { commitMessage: message }),
             ...(filePaths === undefined ? {} : { filePaths }),
+            ...(expectedBranch === undefined ? {} : { expectedBranch }),
           })
           .pipe(Shown.only(driver, shown, filePaths), Effect.mapError(explain));
         const result = yield* (
@@ -560,7 +563,7 @@ export default Extension.make({
       stacked(folder, caller, "commit", message, files, shown),
     );
 
-    yield* Command.handle(Push, ({ folder, message, files, shown }, caller) =>
+    yield* Command.handle(Push, ({ folder, message, files, shown, expectedBranch }, caller) =>
       stacked(
         folder,
         caller,
@@ -568,6 +571,7 @@ export default Extension.make({
         message,
         files,
         shown,
+        expectedBranch,
       ),
     );
 

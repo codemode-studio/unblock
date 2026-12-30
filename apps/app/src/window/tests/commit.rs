@@ -10,7 +10,7 @@ fn sources(files: &[(&str, &str)]) -> Value {
     let diff: String = files.iter().map(|(path, blob)| patch(path, blob)).collect();
     json!({"cwd":"/repo","sources":[
         {"id":"working-tree","kind":"working-tree","title":"Uncommitted","diff":diff,"truncated":false},
-        {"id":"branch-range","kind":"branch-range","title":"Changes vs main","diff":patch("done.ts","ddddddd"),"truncated":false}
+        {"id":"branch-range","kind":"branch-range","title":"Changes vs main","headRef":"retry","diff":patch("done.ts","ddddddd"),"truncated":false}
     ]})
 }
 
@@ -74,6 +74,12 @@ fn refuse(rt: &mut Runtime<Window>, call: &Value, reason: &str) {
         rt,
         Data::from_json(&json!({"id":call["id"],"error":{"message":reason}})),
     );
+}
+
+fn commit_and_push(rt: &mut Runtime<Window>) {
+    rt.click("commit-options");
+    rt.frame(0.2);
+    rt.click("commit-push");
 }
 
 const THREE: &[(&str, &str)] = &[
@@ -141,9 +147,7 @@ fn a_commit_takes_the_ticked_files_as_shown_and_keeps_its_message_when_it_is_ref
     );
     rt.click("commit-all");
     rt.frame(0.1);
-    rt.click("commit-options");
-    rt.frame(0.2);
-    rt.click("commit-push");
+    commit_and_push(&mut rt);
     let push = next_call(&rx, "git.push");
     assert_eq!(
         push["params"]["input"]["files"],
@@ -160,7 +164,10 @@ fn a_commit_takes_the_ticked_files_as_shown_and_keeps_its_message_when_it_is_ref
     assert!(shows(&rt, "The remote refused main.") && rt.find("commit").is_none());
     rt.click("commit-push-again");
     let again = next_call(&rx, "git.push");
-    assert_eq!(again["params"]["input"], json!({"folder":"/repo"}));
+    assert_eq!(
+        again["params"]["input"],
+        json!({"folder":"/repo","expectedBranch":"retry"})
+    );
     reply(
         &mut rt,
         &again,
@@ -168,6 +175,70 @@ fn a_commit_takes_the_ticked_files_as_shown_and_keeps_its_message_when_it_is_ref
     );
     rt.frame(0.2);
     assert!(rt.find("commit-bar").is_none());
+}
+
+#[test]
+fn a_failed_commit_of_a_file_past_a_cut_diff_keeps_its_message() {
+    for listed in [true, false] {
+        let cut = |files: &[(&str, &str)]| {
+            let mut read = sources(files);
+            let source = &mut read["sources"][0];
+            source["truncated"] = true.into();
+            if listed {
+                source["files"] = THREE
+                    .iter()
+                    .map(|(path, _)| {
+                        json!({"path":path,"changeType":"modified","additions":1,"deletions":1})
+                    })
+                    .collect();
+            }
+            read
+        };
+        let (mut rt, rx) = live_header();
+        open_surface(&mut rt, "surface-diff");
+        let first = if listed { &THREE[..2] } else { THREE };
+        reply(&mut rt, &next_call(&rx, "git.diff"), cut(first));
+        rt.frame(0.3);
+        if listed {
+            let mut rest = sources(&THREE[1..]);
+            rest["sources"].as_array_mut().unwrap().truncate(1);
+            reply(&mut rt, &next_call(&rx, "git.diff"), rest);
+            rt.frame(0.3);
+        }
+        rt.click("commit-file-0");
+        rt.click("commit-file-1");
+        write(&mut rt, "fix: keep the order");
+        commit_and_push(&mut rt);
+        let push = next_call(&rx, "git.push");
+        assert_eq!(push["params"]["input"]["files"], json!(["/repo/c.ts"]));
+        refuse(&mut rt, &push, "c.ts has no title");
+        reply(&mut rt, &next_call(&rx, "git.diff"), cut(&THREE[..2]));
+        rt.frame(0.3);
+        assert_eq!(typed(&rt), "fix: keep the order", "listed: {listed}");
+        assert!(shows(&rt, "c.ts has no title"));
+        assert!(rt.find("commit-push-again").is_none());
+    }
+}
+
+#[test]
+fn a_failed_push_goes_away_once_its_branch_is_no_longer_checked_out() {
+    let (mut rt, rx) = review(THREE);
+    write(&mut rt, "fix: keep the order");
+    commit_and_push(&mut rt);
+    refuse(
+        &mut rt,
+        &next_call(&rx, "git.push"),
+        "The remote refused retry.",
+    );
+    reply(&mut rt, &next_call(&rx, "git.diff"), sources(&[]));
+    rt.frame(0.3);
+    assert!(rt.find("commit-push-again").is_some());
+    rt.click("diff-refresh");
+    let mut switched = sources(&[]);
+    switched["sources"][1]["headRef"] = "main".into();
+    reply(&mut rt, &next_call(&rx, "git.diff"), switched);
+    rt.frame(0.3);
+    assert!(rt.find("commit-push-again").is_none() && !shows(&rt, "The remote refused retry."));
 }
 
 #[test]
@@ -209,6 +280,14 @@ fn a_commit_whose_answer_was_lost_is_settled_by_the_next_read_and_never_sent_aga
 #[test]
 fn a_written_message_never_replaces_what_was_typed_since_or_lands_in_another_thread() {
     let (mut rt, rx) = review(THREE);
+    rt.click("commit-write");
+    let every = next_call(&rx, "git.writeCommitMessage");
+    assert_eq!(
+        every["params"]["input"]["files"],
+        json!(["/repo/a.ts", "/repo/b.ts", "/repo/c.ts"])
+    );
+    refuse(&mut rt, &every, "Try again.");
+    rt.frame(0.1);
     rt.click("commit-file-1");
     rt.click("commit-write");
     let first = next_call(&rx, "git.writeCommitMessage");

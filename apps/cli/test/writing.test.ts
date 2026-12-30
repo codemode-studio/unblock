@@ -338,6 +338,37 @@ describe("writing text with an agent", () => {
     expect(result.after).toBe(result.named);
   });
 
+  it(
+    "names files while a merge waits for its commit, and leaves the merge waiting",
+    SLOW,
+    async () => {
+      const work = repositoryIn("merging");
+      const write = (name: string, text: string) =>
+        NodeFS.writeFileSync(NodePath.join(work, name), text);
+      gitIn(work, "switch", "-q", "-c", "topic");
+      write("README.md", "# topic\n");
+      gitIn(work, "commit", "-q", "-am", "topic");
+      gitIn(work, "switch", "-q", "main");
+      write("README.md", "# main\n");
+      gitIn(work, "commit", "-q", "-am", "main");
+      expect(() => gitIn(work, "merge", "-q", "topic")).toThrow();
+      write("README.md", "# resolvedMarker\n");
+      write("later.ts", "export const laterMarker = 1;\n");
+      replyFromClaude({ subject: "Merge topic", body: "" });
+      const prompt = await kernel.run(
+        Effect.gen(function* () {
+          yield* setWriter({ agent: CLAUDE });
+          yield* writeCommitMessage(work, { files: ["README.md"] });
+          return lastPrompt();
+        }),
+      );
+
+      expect(prompt).toContain("resolvedMarker");
+      expect(prompt).not.toContain("laterMarker");
+      expect(NodeFS.existsSync(NodePath.join(work, ".git", "MERGE_HEAD"))).toBe(true);
+    },
+  );
+
   it("sends a repository's AGENTS.md only when it is a small regular file", SLOW, async () => {
     const work = repositoryIn("instructions");
     NodeFS.writeFileSync(NodePath.join(work, "search.ts"), "export const search = () => [];\n");

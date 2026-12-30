@@ -516,6 +516,26 @@ describe("git", () => {
     expect(status()).toBe("");
   });
 
+  it("pushes nothing once the branch the push is for is no longer checked out", async () => {
+    const { work } = repositories(kernel.home);
+    git(work, "switch", "-c", "other");
+    git(work, "commit", "--allow-empty", "-m", "Not ready");
+    const input = { folder: work, expectedBranch: "main" };
+
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const refused = yield* refusal("git.push", input);
+        const published = git(work, "ls-remote", "--heads", "origin");
+        const pushed = yield* invoke("git.push", { ...input, expectedBranch: "other" });
+        return { refused, published, pushed };
+      }),
+    );
+
+    expect(result.refused).toContain("main is no longer checked out");
+    expect(result.published).not.toContain("other");
+    expect(result.pushed).toMatchObject({ push: { status: "pushed", branch: "other" } });
+  });
+
   it("says what a hook that stopped a commit printed", async () => {
     const { work } = repositories(kernel.home);
     NodeFS.writeFileSync(NodePath.join(work, "README.md"), "fsearch\nfaster\n");
