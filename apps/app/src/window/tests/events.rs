@@ -164,3 +164,55 @@ fn a_question_does_not_also_show_as_a_running_tool() {
     assert!(shows(&rt, "Which engine?"));
     assert!(!shows(&rt, "Running · AskUserQuestion"));
 }
+
+#[test]
+fn only_the_response_that_ends_the_work_has_actions() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let run = |id: &str, ordinal: u32, status: &str| json!({"id":id,"ordinal":ordinal,"status":status,"startedAt":"2026-12-24T14:36:00.000Z"});
+    let says = |id: &str, run: &str| json!({"item":{"id":id,"type":"assistant_message","text":id,"status":"completed","runId":run}});
+    let asks =
+        |id: &str, run: &str| json!({"item":{"id":id,"type":"user_message","text":id,"runId":run}});
+    let mut projection = json!({
+        "runs":[run("r1", 1, "completed"), run("r2", 2, "completed")],
+        "providerThreads":[{"id":"p","pendingBackgroundTasks":[
+            {"taskId":"b","kind":"command","command":"vp test","description":"Run the suite","awaited":true}]}],
+        "visibleTurnItems":[
+            asks("u1", "r1"), says("answered", "r1"), asks("u2", "r2"), says("waiting", "r2")
+        ]
+    });
+    let mut show = |projection: &Value| {
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"snapshot","projection":projection}),
+        );
+        rt.frame(0.3);
+        ["answered", "waiting", "woken"]
+            .into_iter()
+            .filter(|id| rt.find(&format!("assistant-footer-{id}")).is_some())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(show(&projection), ["answered"]);
+
+    projection["providerThreads"][0]["pendingBackgroundTasks"][0]["awaited"] = json!(false);
+    assert_eq!(show(&projection), ["answered", "waiting"]);
+
+    projection["providerThreads"] = json!([]);
+    projection["runs"]
+        .as_array_mut()
+        .unwrap()
+        .push(run("wake", 3, "running"));
+    projection["visibleTurnItems"].as_array_mut().unwrap().push(
+        json!({"item":{"id":"n","type":"notification","status":"completed","runId":"wake","outcome":"completed",
+            "source":{"kind":"background_command"},"summary":"Command \"vp test\" finished"}}),
+    );
+    assert_eq!(show(&projection), ["answered"]);
+
+    projection["runs"][2]["status"] = json!("completed");
+    projection["visibleTurnItems"]
+        .as_array_mut()
+        .unwrap()
+        .push(says("woken", "wake"));
+    assert_eq!(show(&projection), ["answered", "woken"]);
+}

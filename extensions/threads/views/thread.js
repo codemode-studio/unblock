@@ -1993,6 +1993,10 @@ function isCompactCommand({ text, attachments }) {
   return text?.trim().toLowerCase() === "/compact" && !attachments?.length;
 }
 
+function steers({ inputIntent }) {
+  return inputIntent === "steer" || inputIntent === "promoted_queued_to_steer";
+}
+
 function isMessage(item) {
   return item?.type === "assistant_message";
 }
@@ -2193,6 +2197,13 @@ function timeline(detail, messages, request, bot, changes, settled) {
   for (const [index, entry] of rows.entries()) {
     if (entry.working || entry.worked) entry.answered = !!rows[index + 1]?.message;
     if (entry.agent) entry.grouped = !!rows[index + 1]?.agent;
+  }
+  let continues = !bot && (!!detail.working || !!detail.waiting);
+  for (const entry of rows.toReversed()) {
+    if (entry.user && !steers(entry.user)) continues = false;
+    if (!entry.message) continue;
+    entry.footed = !entry.interim && !continues;
+    continues = !bot;
   }
   return { rows, streams, settled: kept };
 }
@@ -2601,7 +2612,7 @@ function workingSince(threadId, { startedAt, requestedAt, userMessageId }) {
 function drawRow(entry, first, last, threadId, links) {
   const width = links.bot ? botColumn : column;
   const place = (child, props) => centered(child, props, width);
-  const footed = entry.user || (entry.message && !entry.interim && !changesHeight(entry));
+  const footed = entry.user || (entry.footed && !changesHeight(entry));
   const chatGap = footed ? footerGap : bubbleGap;
   const itemsGap = entry.grouped ? agentsGap : itemGap;
   const gap = links.bot ? chatGap : entry.answered && !opened.has(entry.key) ? timerGap : itemsGap;
@@ -2972,7 +2983,7 @@ function drawRow(entry, first, last, threadId, links) {
         entry.message.startedAt,
     );
     const assistantFooter =
-      isStreaming || entry.interim
+      isStreaming || !entry.footed
         ? null
         : row(
             {
@@ -3290,7 +3301,7 @@ function rowDrawn(entry, index, count, detail) {
       message.text?.length,
       message.streaming,
       message.status,
-      entry.interim,
+      entry.footed,
       first,
       last,
       run?.status,
@@ -5066,6 +5077,7 @@ module.exports = {
     files,
     shownFiles,
     knownSubagents,
+    waiting,
   ) {
     const state = stateOf(threadId);
     if (submitted?.sentAt) state.launched = submitted;
@@ -5094,6 +5106,7 @@ module.exports = {
         files,
         shownFiles,
         subagents: knownSubagents,
+        waiting,
       },
     };
     state.version++;

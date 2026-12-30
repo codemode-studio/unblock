@@ -877,6 +877,20 @@ function rewindPoints() {
   };
 }
 
+function leftRunning() {
+  return backgroundWork.running({
+    thread: selectedThread,
+    agents: background,
+    items,
+    runs,
+    since: run?.completedAt,
+  });
+}
+
+function resumesThread({ waits, forUser, kind }) {
+  return waits && !forUser && kind !== "watch";
+}
+
 function refresh() {
   if (awaitingRun && runs.has(awaitingRun)) awaitingRun = null;
   const current = shownThread();
@@ -920,6 +934,7 @@ function refresh() {
     media?.files,
     shownFiles,
     subagents,
+    !activeRun() && leftRunning().some(resumesThread),
   );
   if (received) {
     markOccupied(current);
@@ -2779,19 +2794,7 @@ function content(view, input, drawing) {
       ? null
       : liveFallback(threadId, modelSelection, input.defaultModel, input.fallbackModel, pickModel),
     background: (opened) =>
-      backgroundWork.state(
-        threadId,
-        running || unavailable || bot
-          ? []
-          : backgroundWork.running({
-              thread: selectedThread,
-              agents: background,
-              items,
-              runs,
-              since: run?.completedAt,
-            }),
-        opened,
-      ),
+      backgroundWork.state(threadId, running || unavailable || bot ? [] : leftRunning(), opened),
     failedRun: run?.status === "failed" && !submission ? run.id : null,
     limited: !run?.modelSelection || run.modelSelection.instanceId === modelSelection?.instanceId,
     limitRecovery:
