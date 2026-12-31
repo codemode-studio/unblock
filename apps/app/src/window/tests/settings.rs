@@ -2093,9 +2093,19 @@ fn updating_every_machine_counts_down_in_the_footer() {
     });
     deliver(&mut rt, &machines, every.clone());
     assert_eq!(element(&rt, "update").label.as_deref(), Some("Update 2 machines"));
+    for id in ["t", "t2"] {
+        sidebar_change(
+            &mut rt,
+            json!({"kind":"row.updated","row":{"threadId":id,"projectId":"p","title":"Fix","section":"working","orderKey":"a","updatedAt":"2026-12-15T10:10:00Z","working":true}}),
+        );
+    }
     rt.click("update");
     rt.frame(0.3);
     assert!(shows(&rt, "Update 2 machines?"));
+    let warning = "2 running threads will be interrupted and can resume after the restart.";
+    let [x, _, w, h] = rt.elements().into_iter().find(|e| e.text.as_deref() == Some(warning)).unwrap().rect;
+    let [cancel_x, ..] = rect(&rt, "update-cancel");
+    assert!(x + w > cancel_x - 8. && h <= 32., "the warning has the room up to Cancel: {w}x{h}");
     assert!(shows(&rt, "desk-linux") && shows(&rt, "Studio Mac") && shows(&rt, "restarts last"));
     assert!(!shows(&rt, "Set up over SSH."));
     rt.click("update-skipped");

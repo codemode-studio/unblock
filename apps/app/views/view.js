@@ -2013,9 +2013,12 @@ function dialog(
           shrink: false,
         },
         [
-          ...(footerLeft
-            ? [...(Array.isArray(footerLeft) ? footerLeft : [footerLeft]), ui.box({ grow: 1 })]
-            : []),
+          footerLeft
+            ? ui.row(
+                { grow: 1, minW: 0, align: "center", gap: toolbarLayout.gap },
+                Array.isArray(footerLeft) ? footerLeft : [footerLeft],
+              )
+            : null,
           ...footerItems,
         ],
       )
