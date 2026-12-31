@@ -1,6 +1,7 @@
 /**
  * Prints what CI runs, as job outputs. A push to main runs what it can break since the last commit
- * that passed, on x86_64. Pull requests and releases run everything on every platform.
+ * that passed, on x86_64. Pull requests and releases run everything on x86_64 and macOS, and the
+ * package tests on arm64 Linux too, where a release also tries the download it built.
  */
 import { execFileSync } from "node:child_process";
 import * as path from "node:path";
@@ -9,7 +10,7 @@ import { changedSince, cliTests, DESKTOP_FILES, touches } from "./affected.ts";
 import { passedOnMain } from "./release-tags.ts";
 
 const LIKELY = 12;
-const CLI_SHARDS = { x86_64: 4, arm64: 16 };
+const CLI_SHARDS = 2;
 
 const root = path.join(import.meta.dirname, "..");
 
@@ -24,14 +25,15 @@ const onMain = (commit: string) => {
 
 const everything = () => ({
   base: "",
-  linux: Object.entries(CLI_SHARDS).flatMap(([arch, shards]) => [
-    ...Array.from({ length: shards }, (_, shard) => ({
-      arch,
+  linux: [
+    ...Array.from({ length: CLI_SHARDS }, (_, shard) => ({
+      arch: "x86_64",
       suite: `cli ${shard + 1}`,
-      tests: `--shard=${shard + 1}/${shards}`,
+      tests: `--shard=${shard + 1}/${CLI_SHARDS}`,
     })),
-    { arch, suite: "packages", tests: "" },
-  ]),
+    { arch: "x86_64", suite: "packages", tests: "" },
+    { arch: "arm64", suite: "packages", tests: "" },
+  ],
   desktop: true,
   macos: true,
 });

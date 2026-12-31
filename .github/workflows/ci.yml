@@ -156,7 +156,6 @@ jobs:
       - name: Tests
         run: cargo test --locked --all-targets --config profile.dev.package.unblock-app.codegen-units=256
 
-  # Four of these are all that Namespace's plan runs at once, so a fifth job would wait for one to end.
   macos:
     name: macOS tests (${{ matrix.shard }})
     needs: plan
@@ -164,7 +163,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2]
     runs-on: namespace-profile-mac
     steps:
       - uses: actions/checkout@v4
@@ -174,7 +173,7 @@ jobs:
         with:
           task-cache: macos ${{ matrix.shard }}
       - name: Tests
-        run: vp run test --shard=${{ matrix.shard }}/4
+        run: vp run test --shard=${{ matrix.shard }}/2
       # An older Node, and one whose libraries lie outside macOS, start in the sandbox differently.
       - name: Sandbox on other Nodes
         if: matrix.shard == 1
@@ -192,10 +191,11 @@ jobs:
           node scripts/port-tests.ts
 
   # The ruleset for main requires these two names, so a new job is covered as soon as it is in `needs`.
-  # A skipped job passes a required check, so this one always runs.
+  # A skipped job passes a required check, so this one always runs, but for a release, which waits for
+  # every job above by itself.
   required:
     name: ${{ matrix.name }}
-    if: always()
+    if: ${{ always() && inputs.tag == '' }}
     needs: [plan, source, linux, desktop, macos]
     strategy:
       matrix:

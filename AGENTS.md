@@ -92,7 +92,7 @@ Use Node 22.20 or newer, Bun for Tear and Vite+ (`vp`) for all tasks. Install wi
 ## CI
 
 - Never keep a thread open for CI. Once the affected checks pass here and the push lands, report and end. Don't watch the run, wait for it or schedule a look at it.
-- A push runs only what it can break since the last commit that passed, on x86_64. The whole suite runs on every platform once a release, before it publishes. Never add a job that runs it more often.
+- A push runs only what it can break since the last commit that passed, on x86_64. The whole suite runs on x86_64 and macOS once a release, before it publishes. Never add a job that runs it more often.
 - Before a push, look once at the last finished run on `main` with `gh run list --workflow ci.yml --branch main --limit 5`. If an earlier change of yours broke it, put the fix in this push.
 - Batch finished work into one push. Each push cancels the run before it, and runner time costs money.
 

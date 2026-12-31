@@ -193,7 +193,7 @@ flowchart TD
 
 ### Automated checks
 
-Run `vp run check` before handing back a change. It runs what the change [can break](scripts/affected.ts), and so does [CI](.github/workflows/ci.yml) after a push. A release runs everything on every platform first. `vp run check:all` runs it all here.
+Run `vp run check` before handing back a change. It runs what the change [can break](scripts/affected.ts), and so does [CI](.github/workflows/ci.yml) after a push. A release runs everything on x86_64 Linux and macOS first, and the package tests on arm64 Linux. `vp run check:all` runs it all here.
 
 | Check                                                                                                             | What it protects                                                                                     |
 | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |

@@ -242,7 +242,8 @@ The [Release workflow](.github/workflows/release.yml) makes the tags:
 without pushing it.
 
 A push to `main` runs only the tests it can break, on x86_64 Linux. The whole suite runs
-on every platform for the tag, and nothing is published until it passes.
+on x86_64 Linux and macOS for the tag, with the package tests on arm64 Linux too, and nothing
+is published until it passes.
 
 A tag publishes nothing until the repository variable `PUBLISH_DOWNLOADS` is
 `true` (Settings → Secrets and variables → Actions → Variables). From then on each
