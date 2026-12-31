@@ -147,6 +147,7 @@ export const CreateInput = Schema.Struct({
     }),
   ),
   startedBy: Origin.StartedBy,
+  taskDepth: Schema.optional(NonNegativeInt),
 });
 
 export const CreateOutput = Schema.Struct({
@@ -1270,7 +1271,7 @@ export const register = Effect.fnUntraced(function* (
   /** Starts a thread here as `caller`; the same requestId and input give the same thread. */
   const startThread = (input: typeof CreateInput.Type, caller: Caller) =>
     Effect.tap(startOnce(input, caller), ({ threadId }) =>
-      starts.remember(threadId, caller, input.startedBy),
+      starts.remember(threadId, caller, input),
     );
 
   const startOnce = (input: typeof CreateInput.Type, caller: Caller) => {
@@ -2200,6 +2201,7 @@ export const register = Effect.fnUntraced(function* (
   return {
     agents,
     startThread,
+    taskDepth: starts.taskDepth,
     runningCount,
     tasksBelow,
     sideChatsOf: listSideChats,

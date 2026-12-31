@@ -1,11 +1,13 @@
 import { type Caller, fenced, rank } from "@unblock/contracts/caller";
 import {
+  EnvironmentId,
   NodeId,
   type ModelSelection,
   type OrchestrationV2AppThread,
   OrchestratorMcpDelegateTaskInput,
   OrchestratorMcpRuntimeMode,
   OrchestratorMcpTaskCancelInput,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderOptionSelection,
   type RuntimeMode,
@@ -20,15 +22,20 @@ import {
   resolveInteractionMode,
   resolveRuntimeMode,
   taskPrompt,
+  withoutAgentModePicks,
 } from "@unblock/orchestration/mcp/delegatedTaskModes";
 import * as ProjectionStore from "@unblock/orchestration/orchestration/ProjectionStore";
 import * as ProjectStore from "@unblock/orchestration/orchestration/ProjectStore";
-import { Command } from "@unblock/sdk";
+import { scratchProjectId } from "@unblock/orchestration/project/ManagedProjectFolders";
+import { subagentThreadTitle } from "@unblock/provider-core/server/subagentProjection";
+import { Command, Machine } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { atLeast, type Drive, newId, refuse } from "./commands.ts";
+import { atLeast, digest, type Drive, newId, refuse } from "./commands.ts";
+import { grantedAt, HERE, type Placement } from "./placement.ts";
+import type { RemoteTasks } from "./remote-tasks.ts";
 
 /** How deep a task may delegate: a thread's tasks may delegate once more, theirs no further. */
 const MAX_TASK_DEPTH = 2;
@@ -61,6 +68,12 @@ const Delegate = Command.make("threads.delegate", {
     accessMode: Schema.optional(
       OrchestratorMcpRuntimeMode.annotate({
         description: "Default inherit. Above this thread's is refused.",
+      }),
+    ),
+    machine: Schema.optional(
+      Schema.String.check(Schema.isMaxLength(64)).annotate({
+        description:
+          "A link name runs it in that machine's checkout, or a worktree of its current branch.",
       }),
     ),
     isolation: Schema.optional(
@@ -129,8 +142,11 @@ const parentOf = (caller: Caller, doing: string) =>
 
 /** How many subagent links lie between the thread and the thread it descends from. */
 const depthOf = (
-  thread: Pick<OrchestrationV2AppThread, "lineage">,
-  parentOfThread: (threadId: ThreadId) => Effect.Effect<Pick<OrchestrationV2AppThread, "lineage">>,
+  thread: Pick<OrchestrationV2AppThread, "id" | "lineage">,
+  parentOfThread: (
+    threadId: ThreadId,
+  ) => Effect.Effect<Pick<OrchestrationV2AppThread, "id" | "lineage">>,
+  taskDepth: Drive["taskDepth"],
 ) =>
   Effect.gen(function* () {
     let depth = 0;
@@ -143,10 +159,15 @@ const depthOf = (
       depth += 1;
       current = yield* parentOfThread(current.lineage.parentThreadId);
     }
-    return depth;
+    return depth + (yield* taskDepth(current.id));
   });
 
-export const register = Effect.fnUntraced(function* (drive: Drive) {
+export const register = Effect.fnUntraced(function* (
+  drive: Drive,
+  placement: Placement,
+  remoteTasks: RemoteTasks,
+) {
+  const links = yield* Machine.Links;
   const tasks = yield* DelegatedTasks.make;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectStore.ProjectStoreV2;
@@ -174,23 +195,26 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
     Effect.gen(function* () {
       const parentThreadId = yield* parentOf(caller, "delegates a task");
       const requestKey = input.requestId ?? newId("request");
+      const mode = input.mode ?? "async";
+      const timeoutMs =
+        input.timeoutSeconds === undefined ? undefined : input.timeoutSeconds * 1000;
       if (input.requestId !== undefined && (yield* tasks.requested(parentThreadId, requestKey))) {
-        return yield* tasks
-          .replay({
-            parentThreadId,
-            requestKey,
-            mode: input.mode ?? "async",
-            timeoutMs: input.timeoutSeconds === undefined ? undefined : input.timeoutSeconds * 1000,
-          })
-          .pipe(Effect.mapError(explain));
+        return yield* tasks.replay({ parentThreadId, requestKey, mode, timeoutMs }).pipe(
+          Effect.mapError(explain),
+          Effect.flatMap((task) => remoteTasks.withQuestion(parentThreadId, task)),
+        );
       }
       const parent = yield* threadRecord(parentThreadId);
-      const depth = yield* depthOf(parent, (threadId) =>
-        threadRecord(threadId).pipe(
-          Effect.orElseSucceed(() => ({
-            lineage: { ...parent.lineage, relationshipToParent: null, parentThreadId: null },
-          })),
-        ),
+      const depth = yield* depthOf(
+        parent,
+        (threadId) =>
+          threadRecord(threadId).pipe(
+            Effect.orElseSucceed(() => ({
+              id: threadId,
+              lineage: { ...parent.lineage, relationshipToParent: null, parentThreadId: null },
+            })),
+          ),
+        drive.taskDepth,
       );
       if (depth >= MAX_TASK_DEPTH) {
         return yield* refuse(
@@ -235,8 +259,121 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
         model: TrimmedNonEmptyString.make(model),
         ...(options === undefined ? {} : { options }),
       };
-      const checked = yield* drive.checkModel(modelSelection);
       const ceiling = lower(parent.runtimeMode, caller.level);
+      const task = taskPrompt({
+        task: input.task,
+        ...(input.role === undefined ? {} : { role: input.role }),
+      });
+      if (input.machine !== undefined && input.machine !== HERE) {
+        const { machine } = input;
+        const refusal = yield* Machine.refusalOf({ ...caller, level: ceiling });
+        if (refusal !== undefined) return yield* refuse(refusal.message);
+        if (parent.interactionMode !== "default") {
+          return yield* refuse(
+            "This thread is in plan mode, which a task on another machine can't be held to. Delegate it here.",
+          );
+        }
+        const link = (yield* links.list.pipe(Effect.mapError(explain))).find(
+          (each) => each.name === machine,
+        );
+        if (link === undefined) {
+          return yield* refuse(
+            `No machine named ${machine} is linked here, so nothing was started.`,
+          );
+        }
+        const most = lower(ceiling, grantedAt(link.level));
+        const accessMode = yield* resolveRuntimeMode(
+          input.accessMode === undefined || input.accessMode === "inherit" ? most : ceiling,
+          input.accessMode,
+        ).pipe(Effect.mapError(explain));
+        const descriptors = providerOptionDescriptors(
+          agent === undefined ? undefined : { models: agent.models ?? [] },
+        );
+        yield* refuseAgentModePick({
+          callerRuntimeMode: most,
+          picked,
+          descriptors,
+          held: undefined,
+        }).pipe(Effect.mapError(explain));
+        const optionsThere =
+          most === "full-access" ? options : withoutAgentModePicks(options, descriptors);
+        const selectionThere = {
+          instanceId: modelSelection.instanceId,
+          model: modelSelection.model,
+          ...(optionsThere === undefined ? {} : { options: optionsThere }),
+        };
+        const folder =
+          parent.projectId === scratchProjectId
+            ? null
+            : TrimmedNonEmptyString.make(
+                yield* workspaces.agentFolder(parent).pipe(Effect.mapError(explain)),
+              );
+        const title = subagentThreadTitle({
+          parentTitle: parent.title,
+          prompt: input.task,
+          ...(input.title === undefined ? {} : { title: input.title }),
+          ordinal: 1,
+        });
+        const place = placement
+          .place(
+            {
+              machine,
+              requestId: `task:${digest(parentThreadId, requestKey)}`,
+              folder,
+              modelSelection: selectionThere,
+              accessMode,
+              title: TrimmedNonEmptyString.make(title),
+              taskDepth: depth + 1,
+              ...(folder === null
+                ? {}
+                : {
+                    workspace: {
+                      type:
+                        input.isolation === "worktree" || link.level !== "full-access"
+                          ? "worktree"
+                          : "folder",
+                    },
+                  }),
+            },
+            caller,
+          )
+          .pipe(
+            Effect.retry({ times: 2, while: (error) => error.mayHaveRun === true }),
+            Effect.map(({ threadId }) => ({
+              environmentId: EnvironmentId.make(link.machine),
+              threadId,
+              label: link.label,
+              title,
+            })),
+            Effect.mapError(
+              (error) =>
+                new DelegatedTasks.DelegatedTaskError({
+                  message:
+                    error.mayHaveRun === true && input.requestId === undefined
+                      ? `${error.reason} That requestId is ${requestKey}.`
+                      : error.reason,
+                }),
+            ),
+          );
+        return yield* tasks
+          .delegateRemote({
+            parentThreadId,
+            requestKey,
+            task,
+            title: input.title,
+            driver: agent?.driver ?? ProviderDriverKind.make("remote"),
+            modelSelection: selectionThere,
+            mode,
+            timeoutMs,
+            place,
+            follow: (taskId) => remoteTasks.start(parentThreadId, taskId),
+          })
+          .pipe(
+            Effect.mapError(explain),
+            Effect.flatMap((started) => remoteTasks.withQuestion(parentThreadId, started)),
+          );
+      }
+      const checked = yield* drive.checkModel(modelSelection);
       const runtimeMode = yield* resolveRuntimeMode(ceiling, input.accessMode, {
         modelSelection,
         supportedRuntimeModes: checked.supportedRuntimeModes,
@@ -296,17 +433,14 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
         .delegate({
           parentThreadId,
           requestKey,
-          task: taskPrompt({
-            task: input.task,
-            ...(input.role === undefined ? {} : { role: input.role }),
-          }),
+          task,
           title: input.title,
           modelSelection,
           runtimeMode,
           interactionMode,
           workspace,
-          mode: input.mode ?? "async",
-          timeoutMs: input.timeoutSeconds === undefined ? undefined : input.timeoutSeconds * 1000,
+          mode,
+          timeoutMs,
         })
         .pipe(Effect.mapError(explain));
     }),
@@ -315,9 +449,10 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
   yield* Command.handle(TaskStatus, ({ taskId }, caller) =>
     Effect.gen(function* () {
       const parentThreadId = yield* parentOf(caller, "reads its delegated tasks");
-      return yield* tasks
-        .read(parentThreadId, taskId, { acknowledge: true })
-        .pipe(Effect.mapError(explain));
+      return yield* tasks.read(parentThreadId, taskId, { acknowledge: true }).pipe(
+        Effect.mapError(explain),
+        Effect.flatMap((task) => remoteTasks.withQuestion(parentThreadId, task)),
+      );
     }),
   );
 

@@ -1,7 +1,8 @@
 // Follows the order of T3 Code's apps/server/src/mcp/OrchestratorMcpService.ts (delegateTask, readTask,
 // awaitTask, waitForTask and cancelTask, with the helpers they read) at commit
-// ecc3ba72778f1835c1d6df110f4080e387b8f282, https://github.com/pingdotgg/t3code. Tasks run on this
-// machine only; the caller's checks, the target agent and the child's worktree are the host's.
+// ecc3ba72778f1835c1d6df110f4080e387b8f282, https://github.com/pingdotgg/t3code. The caller's
+// checks, the target agent, the child's worktree and following a task on another machine are the
+// host's.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import * as NodeCrypto from "node:crypto";
@@ -15,8 +16,10 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type OrchestrationV2ThreadProjection,
+  OrchestrationV2RemoteTaskChild,
   OrchestratorMcpDelegateTaskResult,
   OrchestratorMcpTaskCancelResult,
+  type ProviderDriverKind,
   type ProviderInteractionMode,
   ProviderRequestKind,
   type RunId,
@@ -40,8 +43,10 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import * as Struct from "effect/Struct";
 
 import { DispatchModeLimit, type DispatchModeRefusal } from "../orchestration/DispatchModeLimit.ts";
+import { REMOTE_DELEGATED_TASK_CONDITION } from "../orchestration/remoteDelegatedTask.ts";
 import {
   delegatedTaskAwaitsWork,
   delegatedTaskResultRun,
@@ -56,6 +61,10 @@ export const DelegatedTask = Schema.Struct({
   taskId: OrchestratorMcpDelegateTaskResult.fields.taskId,
   childThreadId: OrchestratorMcpDelegateTaskResult.fields.childThreadId,
   childRunId: OrchestratorMcpDelegateTaskResult.fields.childRunId,
+  /** Its thread on the linked machine it runs on, which `machines.call` also takes by this id. */
+  remoteChild: Schema.optional(
+    OrchestrationV2RemoteTaskChild.mapFields(Struct.pick(["environmentId", "threadId", "label"])),
+  ),
   title: Schema.NullOr(Schema.String),
   status: OrchestratorMcpDelegateTaskResult.fields.status,
   workState: OrchestratorMcpDelegateTaskResult.fields.workState,
@@ -228,6 +237,16 @@ export interface TaskRequest {
   readonly timeoutMs?: number | undefined;
 }
 
+/** A new task whose child is a thread on a linked machine, which `place` makes and `follow` runs. */
+export interface RemoteTaskRequest extends Pick<
+  TaskRequest,
+  "parentThreadId" | "requestKey" | "task" | "title" | "modelSelection" | "mode" | "timeoutMs"
+> {
+  readonly driver: ProviderDriverKind;
+  readonly place: Effect.Effect<OrchestrationV2RemoteTaskChild, DelegatedTaskError>;
+  readonly follow: (taskId: NodeId) => Effect.Effect<void>;
+}
+
 /** A command id of the same length at any depth: a task's own thread id is derived from it. */
 const commandIdFor = (parentThreadId: ThreadId, requestKey: string, operation: string) =>
   CommandId.make(
@@ -264,16 +283,50 @@ export const make = Effect.gen(function* () {
         }),
     );
 
+  /** The tasks of each thread that another machine is still being asked to take. */
+  const placing = new Map<ThreadId, number>();
+  const countPlacing = (parentThreadId: ThreadId, change: 1 | -1) =>
+    Effect.sync(() => {
+      const count = (placing.get(parentThreadId) ?? 0) + change;
+      if (count === 0) placing.delete(parentThreadId);
+      else placing.set(parentThreadId, count);
+    });
+
   const runningTasks = (parentThreadId: ThreadId) =>
     sql<{ readonly running: number }>`
       SELECT COUNT(*) AS running FROM orchestration_v2_projection_subagents
       WHERE thread_id = ${parentThreadId}
         AND status IN ('pending', 'starting', 'running', 'waiting')
-        AND origin = 'app_owned' AND child_thread_id IS NOT NULL
+        AND origin = 'app_owned'
+        AND (child_thread_id IS NOT NULL OR (${sql.literal(REMOTE_DELEGATED_TASK_CONDITION)}))
     `.pipe(
-      Effect.map((rows) => rows[0]?.running ?? 0),
+      Effect.map((rows) => (rows[0]?.running ?? 0) + (placing.get(parentThreadId) ?? 0)),
       Effect.mapError(unreadable(parentThreadId)),
     );
+
+  const underCap = Effect.fnUntraced(function* (parentThreadId: ThreadId) {
+    const running = yield* runningTasks(parentThreadId);
+    if (running >= MAX_RUNNING_TASKS) {
+      return yield* fail(
+        `This thread already has ${running} tasks running, the most it may. Wait for one to end, or cancel one with threads.taskCancel.`,
+      );
+    }
+  });
+
+  const activeRun = Effect.fnUntraced(function* (parentThreadId: ThreadId) {
+    const { runs } = yield* threads
+      .getThreadRecords(parentThreadId, ["runs"], {
+        runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
+      })
+      .pipe(Effect.mapError(unreadable(parentThreadId)));
+    const run = ThreadManagementService.latestActiveRun({ runs });
+    if (run === undefined || run.rootNodeId === null) {
+      return yield* fail(
+        "A task is delegated from a run in progress: this thread has none. Delegate while working on a turn.",
+      );
+    }
+    return { id: run.id, rootNodeId: run.rootNodeId };
+  });
 
   const loadTasks = (threadId: ThreadId, taskIds: ReadonlyArray<NodeId>) =>
     threads.getThreadRecords(threadId, ["subagents"], { subagentIds: taskIds }).pipe(
@@ -297,7 +350,9 @@ export const make = Effect.gen(function* () {
       .getThreadRecords(parentThreadId, ["subagents"], { omitSettledSubagents: true })
       .pipe(Effect.mapError(unreadable(parentThreadId)));
     const open = subagents.filter(
-      (task) => task.origin === "app_owned" && task.childThreadId !== null,
+      (task) =>
+        task.origin === "app_owned" &&
+        (task.childThreadId !== null || task.remoteChild !== undefined),
     );
     const listed = open
       .slice(0, MAX_LISTED_TASKS)
@@ -313,6 +368,73 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const acknowledge = Effect.fnUntraced(function* (task: OrchestrationV2Subagent) {
+    const { id: taskId, threadId: parentThreadId, completionDelivery } = task;
+    if (
+      completionDelivery?.state === "acknowledged" ||
+      (completionDelivery?.state === "disposed" && !completionDelivery.sharedRemoteResult)
+    ) {
+      return;
+    }
+    const { runs } = yield* threads
+      .getThreadRecords(parentThreadId, ["runs"], {
+        runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
+      })
+      .pipe(Effect.mapError(unreadable(parentThreadId)));
+    const observingRun = ThreadManagementService.latestActiveRun({ runs });
+    yield* threads
+      .dispatch({
+        type: "delegated_task.completion-delivery.acknowledge",
+        commandId: commandIdFor(
+          parentThreadId,
+          `${taskId}:${observingRun?.id ?? "idle"}`,
+          "acknowledge",
+        ),
+        parentThreadId,
+        taskId,
+        observedByRunId: observingRun?.id ?? null,
+      })
+      .pipe(
+        Effect.mapError(
+          (error) =>
+            new DelegatedTaskError({
+              message: `Unable to acknowledge delegated task ${taskId}: ${errorMessage(error)}`,
+            }),
+        ),
+      );
+  });
+
+  /** A task on another machine, as its row here says: its follower records how it ended. */
+  const readRemote = Effect.fnUntraced(function* (
+    task: OrchestrationV2Subagent,
+    { environmentId, threadId, label }: OrchestrationV2RemoteTaskChild,
+    options: { readonly waitTimedOut?: boolean; readonly acknowledge?: boolean },
+  ) {
+    const ended = task.result !== null;
+    const status = !ended
+      ? "running"
+      : task.status === "failed" || task.status === "cancelled" || task.status === "interrupted"
+        ? task.status
+        : "completed";
+    if (options.acknowledge === true && ended) yield* acknowledge(task);
+    return {
+      taskId: task.id,
+      childThreadId: null,
+      childRunId: null,
+      remoteChild: { environmentId, threadId, label },
+      title: task.title,
+      status,
+      workState: ended ? "result_available" : "working",
+      providerInstanceId: task.providerInstanceId,
+      model: task.model,
+      summary: task.result,
+      hasPendingQuestion: false,
+      pendingApproval: null,
+      waitTimedOut: options.waitTimedOut === true,
+      ...(ended ? {} : { next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT }),
+    } satisfies DelegatedTask;
+  });
+
   const read = Effect.fn("DelegatedTasks.read")(function* (
     parentThreadId: ThreadId,
     taskId: NodeId,
@@ -324,8 +446,11 @@ export const make = Effect.gen(function* () {
         candidate.origin === "app_owned" &&
         candidate.threadId === parentThreadId,
     );
-    if (task === undefined || task.childThreadId === null) {
-      return yield* taskNotFound(parentThreadId, taskId);
+    if (task === undefined) return yield* taskNotFound(parentThreadId, taskId);
+    if (task.childThreadId === null) {
+      return task.remoteChild === undefined
+        ? yield* taskNotFound(parentThreadId, taskId)
+        : yield* readRemote(task, task.remoteChild, options);
     }
     const childThreadId = task.childThreadId;
     const child = yield* threads
@@ -453,39 +578,7 @@ export const make = Effect.gen(function* () {
       endsTaskWait(result) || task.completionDelivery?.state === "disposed"
         ? result
         : { ...result, next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT };
-    if (
-      options.acknowledge === true &&
-      isTerminalTaskStatus(status) &&
-      task.completionDelivery?.state !== "acknowledged" &&
-      task.completionDelivery?.state !== "disposed"
-    ) {
-      const { runs } = yield* threads
-        .getThreadRecords(parentThreadId, ["runs"], {
-          runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
-        })
-        .pipe(Effect.mapError(unreadable(parentThreadId)));
-      const observingRun = ThreadManagementService.latestActiveRun({ runs });
-      yield* threads
-        .dispatch({
-          type: "delegated_task.completion-delivery.acknowledge",
-          commandId: commandIdFor(
-            parentThreadId,
-            `${taskId}:${observingRun?.id ?? "idle"}`,
-            "acknowledge",
-          ),
-          parentThreadId,
-          taskId,
-          observedByRunId: observingRun?.id ?? null,
-        })
-        .pipe(
-          Effect.mapError(
-            (error) =>
-              new DelegatedTaskError({
-                message: `Unable to acknowledge delegated task ${taskId}: ${errorMessage(error)}`,
-              }),
-          ),
-        );
-    }
+    if (options.acknowledge === true && isTerminalTaskStatus(status)) yield* acknowledge(task);
     return response;
   });
 
@@ -496,25 +589,23 @@ export const make = Effect.gen(function* () {
         .pipe(Effect.mapError(unreadable(parentThreadId)));
       const initial = yield* read(parentThreadId, taskId, { acknowledge: true });
       if (endsTaskWait(initial)) return Option.some(initial);
-      const childThreadId = initial.childThreadId;
-      if (childThreadId === null) return Option.none();
+      const { childThreadId } = initial;
       return yield* Stream.mergeAll(
-        TASK_WAKE_EVENTS.map(({ thread, eventType }) =>
-          threads
-            .streamStoredEventsFrom({
-              threadId: thread === "parent" ? parentThreadId : childThreadId,
-              afterSequence,
-              eventType,
-            })
-            .pipe(
-              Stream.filter(
-                ({ event }) =>
-                  thread === "child" ||
-                  event.type !== "subagent.updated" ||
-                  event.payload.id === taskId,
-              ),
-            ),
-        ),
+        TASK_WAKE_EVENTS.flatMap(({ thread, eventType }) => {
+          const threadId = thread === "parent" ? parentThreadId : childThreadId;
+          return threadId === null
+            ? []
+            : threads
+                .streamStoredEventsFrom({ threadId, afterSequence, eventType })
+                .pipe(
+                  Stream.filter(
+                    ({ event }) =>
+                      thread === "child" ||
+                      event.type !== "subagent.updated" ||
+                      event.payload.id === taskId,
+                  ),
+                );
+        }),
         { concurrency: "unbounded" },
       ).pipe(
         Stream.mapError(unreadable(parentThreadId)),
@@ -566,18 +657,7 @@ export const make = Effect.gen(function* () {
     });
 
   const delegate = Effect.fn("DelegatedTasks.delegate")(function* (request: TaskRequest) {
-    const { runs } = yield* threads
-      .getThreadRecords(request.parentThreadId, ["runs"], {
-        runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
-      })
-      .pipe(Effect.mapError(unreadable(request.parentThreadId)));
-    const parentRun = ThreadManagementService.latestActiveRun({ runs });
-    if (parentRun === undefined || parentRun.rootNodeId === null) {
-      return yield* fail(
-        "A task is delegated from a run in progress: this thread has none. Delegate while working on a turn.",
-      );
-    }
-    const parentNodeId = parentRun.rootNodeId;
+    const parentRun = yield* activeRun(request.parentThreadId);
     const commandId = commandIdFor(request.parentThreadId, request.requestKey, "delegate");
     const dispatchTask = threads
       .dispatch({
@@ -587,7 +667,7 @@ export const make = Effect.gen(function* () {
         commandId,
         parentThreadId: request.parentThreadId,
         parentRunId: parentRun.id,
-        parentNodeId,
+        parentNodeId: parentRun.rootNodeId,
         task: request.task,
         ...(request.title === undefined ? {} : { title: request.title }),
         modelSelection: request.modelSelection,
@@ -607,14 +687,7 @@ export const make = Effect.gen(function* () {
         ),
       );
     const checkAndDispatch = Effect.gen(function* () {
-      const running = (yield* threads.hasReceipt(commandId))
-        ? 0
-        : yield* runningTasks(request.parentThreadId);
-      if (running >= MAX_RUNNING_TASKS) {
-        return yield* fail(
-          `This thread already has ${running} tasks running, the most it may. Wait for one to end, or cancel one with threads.taskCancel.`,
-        );
-      }
+      if (!(yield* threads.hasReceipt(commandId))) yield* underCap(request.parentThreadId);
       return yield* dispatchTask;
     });
     /** The child's run a fresh request created and left for its worktree to be made. */
@@ -687,6 +760,58 @@ export const make = Effect.gen(function* () {
           : restore(read(request.parentThreadId, found));
       }),
     );
+  });
+
+  /**
+   * The child's thread is made before the task is recorded, and gets the task only from `follow`
+   * after it, so nothing runs there that the parent doesn't know of.
+   */
+  const delegateRemote = Effect.fn("DelegatedTasks.delegateRemote")(function* (
+    request: RemoteTaskRequest,
+  ) {
+    const { parentThreadId, requestKey } = request;
+    yield* activeRun(parentThreadId);
+    const commandId = commandIdFor(parentThreadId, requestKey, "delegate");
+    const taskId = derive.delegatedTaskNode({ commandId });
+    yield* Effect.acquireUseRelease(
+      alone(
+        parentThreadId,
+        Effect.andThen(underCap(parentThreadId), countPlacing(parentThreadId, 1)),
+      ),
+      () =>
+        Effect.gen(function* () {
+          const remoteChild = yield* request.place;
+          const parentRun = yield* activeRun(parentThreadId);
+          yield* threads
+            .dispatch({
+              type: "delegated_task.remote.request",
+              commandId,
+              parentThreadId,
+              parentRunId: parentRun.id,
+              parentNodeId: parentRun.rootNodeId,
+              task: request.task,
+              ...(request.title === undefined ? {} : { title: request.title }),
+              driver: request.driver,
+              modelSelection: request.modelSelection,
+              remoteChild,
+              completionWake: request.mode === "wait" ? "settled_only" : "always",
+            })
+            .pipe(
+              Effect.mapError(
+                (error) =>
+                  new DelegatedTaskError({
+                    message: `Unable to delegate the task: ${errorMessage(error)}`,
+                  }),
+              ),
+              Effect.andThen(request.follow(taskId)),
+              Effect.uninterruptible,
+            );
+        }),
+      () => countPlacing(parentThreadId, -1),
+    );
+    return yield* request.mode === "wait"
+      ? awaitTask(parentThreadId, taskId, requestKey, request.timeoutMs)
+      : read(parentThreadId, taskId);
   });
 
   /** Whether a task was already requested with this key, so a retry needs no checks again. */
@@ -791,7 +916,6 @@ export const make = Effect.gen(function* () {
     const { parentThreadId, taskId, reason } = input;
     const current = yield* read(parentThreadId, taskId);
     const childThreadId = current.childThreadId;
-    if (childThreadId === null) return yield* taskNotFound(parentThreadId, taskId);
     const key = `${taskId}:${DateTime.toEpochMillis(yield* DateTime.now)}`;
     const parentTask = (yield* loadTasks(parentThreadId, [taskId])).find(
       (task) => task.id === taskId && task.origin === "app_owned",
@@ -815,6 +939,28 @@ export const make = Effect.gen(function* () {
                   }),
               ),
             );
+    if (childThreadId === null) {
+      yield* disposeCompletionDelivery;
+      if (isTerminalTaskStatus(current.status)) return { taskId, status: current.status };
+      yield* threads
+        .dispatch({
+          type: "delegated_task.remote.complete",
+          commandId: commandIdFor(parentThreadId, key, "cancel"),
+          parentThreadId,
+          taskId,
+          status: "cancelled",
+          result: reason ?? "Stopped by the user.",
+        })
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new DelegatedTaskError({
+                message: `Unable to stop delegated task ${taskId}: ${errorMessage(error)}`,
+              }),
+          ),
+        );
+      return { taskId, status: "cancel_requested" } satisfies CancelResult;
+    }
     const stopChild = Effect.gen(function* () {
       const commandId = commandIdFor(parentThreadId, key, "cancel");
       yield* threads
@@ -911,7 +1057,7 @@ export const make = Effect.gen(function* () {
     return { taskId, status: "cancel_requested" } satisfies CancelResult;
   });
 
-  return { delegate, requested, replay, read, cancel };
+  return { delegate, delegateRemote, requested, replay, read, cancel };
 });
 
 export type DelegatedTasks = Effect.Success<typeof make>;

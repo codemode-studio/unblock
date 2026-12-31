@@ -58,6 +58,7 @@ const listedFields = [
   "runId",
   "parentNodeId",
   "childThreadId",
+  "remoteChild",
   "origin",
   "driver",
   "providerInstanceId",
@@ -93,11 +94,11 @@ export type ListedSubagent = typeof ListedSubagent.Type;
 export const endsAlone = (
   subagent: Pick<
     OrchestrationV2Subagent,
-    "origin" | "childThreadId" | "driver" | "runId" | "nativeTaskRef"
+    "origin" | "childThreadId" | "remoteChild" | "driver" | "runId" | "nativeTaskRef"
   >,
 ) =>
   subagent.origin === "app_owned"
-    ? subagent.childThreadId !== null
+    ? subagent.childThreadId !== null || subagent.remoteChild !== undefined
     : canStopNativeSubagent(subagent);
 
 export const listed = (

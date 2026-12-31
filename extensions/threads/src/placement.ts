@@ -22,7 +22,11 @@ import { TargetsOutput } from "./handoff.ts";
 const Weight = Schema.Literals(["prefer", "normal", "chosen"]);
 type Weight = typeof Weight.Type;
 
-const HERE = "here";
+export const HERE = "here";
+
+/** The most work from here may do on a machine linked at `level`. */
+export const grantedAt = (level: AccessLevel): AccessLevel =>
+  level === "full-access" || rank(level) < rank(LINK_FENCED_MOST) ? level : LINK_FENCED_MOST;
 
 export const Weights = Setting.make("threads.placement", {
   title: "Where Auto starts new threads",
@@ -238,9 +242,7 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
         folder: null,
         key: link.machine,
       });
-      const { level } = link;
-      const granted =
-        level === "full-access" || rank(level) < rank(LINK_FENCED_MOST) ? level : LINK_FENCED_MOST;
+      const granted = grantedAt(link.level);
       if (wanted.accessMode !== undefined && rank(granted) < rank(wanted.accessMode)) {
         return no(`work from here runs at most at ${granted} there`);
       }
@@ -378,7 +380,7 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
     };
   };
 
-  yield* Command.handle(Place, ({ machine, requestId, ...rest }, caller) =>
+  const placeThread = ({ machine, requestId, ...rest }: typeof Place.input.Type, caller: Caller) =>
     Effect.gen(function* () {
       if (caller.origin !== undefined) {
         return yield* refuse(
@@ -397,8 +399,8 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
       }
       const id = digest(Attachments.ownerOf(caller), requestId);
       return yield* placing.withLock(id, place(id, named, rest, caller));
-    }),
-  );
+    });
+  yield* Command.handle(Place, placeThread);
 
   const place = (
     id: string,
@@ -537,4 +539,12 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
         ].join("; ")}.`,
       );
     });
+
+  const settings = yield* Setting.Settings;
+  return {
+    place: (input: typeof Place.input.Type, caller: Caller) =>
+      placeThread(input, caller).pipe(Effect.provideService(Setting.Settings, settings)),
+  };
 });
+
+export type Placement = Effect.Success<ReturnType<typeof register>>;

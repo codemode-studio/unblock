@@ -81,6 +81,7 @@ import * as ProviderAuth from "./provider-auth.ts";
 import * as Providers from "./providers.ts";
 import * as PullRequests from "./pull-requests.ts";
 import * as Queue from "./queue.ts";
+import * as RemoteTasks from "./remote-tasks.ts";
 import * as Secrets from "./secrets.ts";
 import * as Search from "./search.ts";
 import * as ShellStream from "./shell-stream.ts";
@@ -843,7 +844,11 @@ export default Extension.make({
     yield* Presets.register;
     yield* Queue.register(drive).pipe(Effect.provideContext(services));
     yield* Search.register(drive).pipe(Effect.provideContext(services));
-    const tasks = yield* Delegation.register(drive).pipe(Effect.provideContext(services));
+    const placement = yield* Placement.register(drive).pipe(Effect.provideContext(services));
+    const remoteTasks = yield* RemoteTasks.register.pipe(Effect.provideContext(services));
+    const tasks = yield* Delegation.register(drive, placement, remoteTasks).pipe(
+      Effect.provideContext(services),
+    );
     yield* Subagents.register(drive).pipe(Effect.provideContext(services));
     yield* Background.register(drive, tasks).pipe(Effect.provideContext(services));
     yield* Fork.register(drive).pipe(Effect.provideContext(services));
@@ -873,7 +878,6 @@ export default Extension.make({
       environmentId: machine,
     }).pipe(Effect.provideContext(services));
     yield* Carrying.register(moveEnds);
-    yield* Placement.register(drive).pipe(Effect.provideContext(services));
     yield* Clone.register({
       cloneFolder: Setting.get(CloneFolder).pipe(
         Effect.provideService(Setting.Settings, settings),

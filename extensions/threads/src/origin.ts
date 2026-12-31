@@ -50,18 +50,35 @@ const Origin = Command.make("threads.origin", {
 type Asked = typeof Origin.input.Type;
 
 /** Which thread's agent, or bot, started a thread that is no fork or subagent of it. */
-const Start = Schema.Struct({ threadId: Schema.String, by: Schema.String, at: Schema.Number });
+const Start = Schema.Struct({
+  threadId: Schema.String,
+  by: Schema.String,
+  at: Schema.Number,
+  taskDepth: Schema.optional(Schema.Int),
+});
 const Starts = Collection.make("starts", { schema: Start, key: "threadId" });
 
 /** Remembers who started a thread, so what it does can be traced back. */
 export const starts = Effect.gen(function* () {
   const kept = yield* Store.collection(Starts);
   return {
-    remember: (threadId: string, caller: Caller, startedBy: string | undefined) => {
+    remember: (
+      threadId: string,
+      caller: Caller,
+      {
+        startedBy,
+        taskDepth,
+      }: { readonly startedBy?: string | undefined; readonly taskDepth?: number | undefined },
+    ) => {
       const by = caller.thread ?? (caller.who === "bot" ? startedBy : undefined);
       if (by === undefined) return Effect.void;
       return Effect.gen(function* () {
-        yield* kept.put({ threadId, by, at: yield* Clock.currentTimeMillis });
+        yield* kept.put({
+          threadId,
+          by,
+          at: yield* Clock.currentTimeMillis,
+          ...(taskDepth === undefined ? {} : { taskDepth }),
+        });
         const all = yield* kept.query();
         const oldest = all
           .toSorted((a, b) => a.at - b.at)
@@ -73,6 +90,12 @@ export const starts = Effect.gen(function* () {
       kept.get(threadId).pipe(
         Effect.map((found) => (Option.isSome(found) ? found.value.by : null)),
         Effect.orElseSucceed(() => null),
+      ),
+    /** How many delegations lie above a thread that a linked machine started as a task. */
+    taskDepth: (threadId: string) =>
+      kept.get(threadId).pipe(
+        Effect.map((found) => (Option.isSome(found) ? (found.value.taskDepth ?? 0) : 0)),
+        Effect.orElseSucceed(() => 0),
       ),
   };
 });
