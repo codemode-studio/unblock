@@ -144,8 +144,11 @@ describe("reading Tailscale's state", () => {
   it("reads nothing from text that isn't a status, and survives any shape", () => {
     expect(Tailnet.parseStatus("not json")).toBeUndefined();
     expect(Tailnet.parseStatus("[1]")).toBeUndefined();
-    expect(parsed('{"Self":7,"Peer":[1,"x"],"CurrentTailnet":null}')).toEqual({
-      backendState: undefined,
+    expect(Tailnet.parseStatus('{"Self":7}')).toBeUndefined();
+    expect(
+      parsed('{"BackendState":"Running","Self":7,"Peer":[1,"x"],"CurrentTailnet":null}'),
+    ).toEqual({
+      backendState: "Running",
       dnsName: undefined,
       addresses: [],
       userId: undefined,

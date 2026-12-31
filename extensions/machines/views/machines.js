@@ -2848,7 +2848,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       const back = paired.find(({ data }) => data.kind === "link" && data.id === link.machine);
       const answers =
         chrome.linksAnswering.get(link.name) ??
-        (link.status ? link.status === "reachable" : back?.data.connections ? true : undefined);
+        (link.status ? link.status === "reachable" : undefined);
       const reachable = !expired && answers === true;
       const offline = !expired && answers === false;
       const name = link.label || link.name;

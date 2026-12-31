@@ -236,6 +236,8 @@ const make = Effect.gen(function* () {
     : [];
 
   const changed = yield* PubSub.unbounded<void>();
+  /** The machines a check just reached, for streams that wait to dial theirs again. */
+  const justReached = yield* PubSub.sliding<MachineId>(LINKS_LIMIT);
 
   /** Each link's calls and streams, by its key: what tells each one its link was removed. */
   const calls = new Map<MachineId, Set<Deferred.Deferred<void>>>();
@@ -586,6 +588,10 @@ const make = Effect.gen(function* () {
         const failed = (detail: string) =>
           new WatchFailed({ machine: link.name, stream: id, detail });
         const removed = yield* removal(watches, machine);
+        const answers = Stream.fromSubscription(yield* PubSub.subscribe(justReached)).pipe(
+          Stream.filter((each) => each === machine),
+          Stream.runHead,
+        );
 
         return Stream.callback<
           Arr.NonEmptyReadonlyArray<Machine.Watched>,
@@ -629,7 +635,7 @@ const make = Effect.gen(function* () {
                   applied = undefined;
                   yield* Queue.offer(queue, [{ away: error.message }]);
                 }
-                yield* Effect.sleep(retry);
+                yield* Effect.raceFirst(Effect.sleep(retry), answers);
                 retry = Math.min(retry * 2, WATCH_RETRY_MOST);
               }
             }).pipe(
@@ -893,6 +899,7 @@ const make = Effect.gen(function* () {
               Effect.raceFirst(Effect.as(Deferred.await(removed), false)),
             );
             checked.set(current.machine, { linkedAt: current.linkedAt, reachable });
+            if (reachable) yield* PubSub.publish(justReached, current.machine);
           }).pipe(Effect.scoped, Effect.ignore),
         { concurrency: 4, discard: true },
       );

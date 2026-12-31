@@ -532,8 +532,8 @@ fn management_machines_draw_a_machine_linked_both_ways_once_and_unlink_it_both_w
     rt.frame(0.4);
     assert_eq!(
         rt.help_tooltip().unwrap().0,
-        "Reachable",
-        "its own connection here says so"
+        "Linked machine",
+        "its own connection here doesn't say it answers this one"
     );
     assert!(shows(&rt, "Phone"));
     rt.click("machine-link-0-options");

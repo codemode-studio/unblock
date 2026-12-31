@@ -27,6 +27,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type * as Scope from "effect/Scope";
@@ -1087,6 +1088,33 @@ describe("streams of a linked machine", () => {
       fileOf(linkTo(BOT_BOX)),
     );
   };
+
+  it("follows a machine again as soon as a check reaches it", { timeout: 5_000 }, async () => {
+    const dialer = new FakeDialer();
+    dialer.answer = (urls) =>
+      Effect.fail(new RemoteDialer.DialFailed({ reason: "cant-reach", urls, detail: "" }));
+    const back = await run(
+      Effect.gen(function* () {
+        const service = yield* links;
+        const shown = yield* Queue.unbounded<number | "away">();
+        yield* service.watch("bot-box", { stream: id, input: {}, caller: owner }).pipe(
+          Stream.runForEach((each) => Queue.offer(shown, "away" in each ? "away" : each.sequence)),
+          Effect.forkScoped,
+        );
+        expect(yield* Queue.take(shown)).toBe("away");
+        dialer.answer = (urls) =>
+          Effect.succeed({
+            ...dialer.reached(urls[0] ?? "", () => Effect.succeed("ok")),
+            subscribe: () => Stream.concat(item(1), Stream.never),
+          });
+        yield* service.refresh!(owner);
+        return yield* Queue.take(shown);
+      }),
+      dialer,
+      fileOf(linkTo(BOT_BOX)),
+    );
+    expect(back).toBe(1);
+  });
 
   it("waits for a stream that machine dropped while it stops, and not for one it never had", async () => {
     const missing = Stream.fail(new StreamNotFound({ id }));

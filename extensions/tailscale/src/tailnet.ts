@@ -23,7 +23,7 @@ export interface Peer {
 
 /** What `tailscale status --json` says, read without trusting its shape. */
 export interface Tailnet {
-  readonly backendState: string | undefined;
+  readonly backendState: string;
   readonly dnsName: string | undefined;
   readonly addresses: ReadonlyArray<string>;
   readonly userId: number | undefined;
@@ -121,10 +121,11 @@ const lastSeenOf = (value: unknown) => {
   return Number.isNaN(at) ? undefined : at;
 };
 
-/** `status --json`'s fields Unblock uses, or undefined when it isn't JSON. */
+/** `status --json`'s fields Unblock uses, or undefined when it isn't a status. */
 export const parseStatus = (text: string): Tailnet | undefined => {
   const status = objectOf(parseJson(text));
-  if (status === undefined) return undefined;
+  const backendState = stringOf(status?.["BackendState"]);
+  if (status === undefined || backendState === undefined) return undefined;
   const self = objectOf(status["Self"]);
   const userId = numberOf(self?.["UserID"]);
   const seen = new Set<string>();
@@ -158,7 +159,7 @@ export const parseStatus = (text: string): Tailnet | undefined => {
     ];
   });
   return {
-    backendState: stringOf(status["BackendState"]),
+    backendState,
     dnsName: dnsNameOf(stringOf(self?.["DNSName"])),
     addresses: addressesOf(self?.["TailscaleIPs"]),
     userId,
@@ -290,7 +291,7 @@ export const problemOf = (error: TailscaleCommandError): Problem => {
 };
 
 /** Why a tailnet in `backendState` can't take connections, or undefined when it can. */
-export const problemOfState = (backendState: string | undefined): Problem | undefined => {
+export const problemOfState = (backendState: string): Problem | undefined => {
   switch (backendState) {
     case "Stopped":
       return { reason: "stopped", message: texts.stopped };
@@ -304,7 +305,7 @@ export const problemOfState = (backendState: string | undefined): Problem | unde
   }
 };
 
-const unavailable = (problem: Problem): Route.Exposure => ({
+export const unavailable = (problem: Problem): Route.Exposure => ({
   status: { _tag: "Unavailable", ...problem },
   binds: [],
 });
