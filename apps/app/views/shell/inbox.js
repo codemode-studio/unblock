@@ -995,7 +995,7 @@ function createView({
           key: "inbox-show",
           title: "Show in inbox",
           symbol: "eye",
-          run: () => act("inbox.reopen", { ids }, { clearUndo: true }),
+          run: () => act("inbox.reopen", { ids }),
         }),
       ];
     return [
@@ -1748,42 +1748,6 @@ function createView({
                 wrap: true,
               }),
             ),
-          )
-        : null,
-      inbox.undo
-        ? row(
-            {
-              key: "inbox-undo-banner",
-              w: "full",
-              px: 20,
-              py: 6,
-              gap: 8,
-              align: "center",
-              fill: "surface-1",
-              shrink: false,
-            },
-            [
-              label(inbox.undo.label, "meta", { grow: 1, minW: 0, truncate: true }),
-              button({
-                key: "inbox-undo-action",
-                title: "Undo",
-                compact: true,
-                disabled: !ctx.connected || busy,
-                onPress: () => {
-                  const ids = inbox.undo?.ids ?? [];
-                  inbox.undo = null;
-                  if (ids.length) act("inbox.reopen", { ids }, { clearUndo: true });
-                },
-              }),
-              iconButton({
-                key: "inbox-undo-dismiss",
-                symbol: "close",
-                title: "Dismiss",
-                onPress: () => {
-                  inbox.undo = null;
-                },
-              }),
-            ],
           )
         : null,
       empty

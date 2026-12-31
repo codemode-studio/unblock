@@ -46,6 +46,7 @@ const {
   radius,
   row,
   emptyState,
+  undoToast,
 } = require("./view");
 
 const lostThread = "Connection lost. Check the thread before trying again.";
@@ -150,7 +151,8 @@ const inbox = {
   refreshKey: null,
   actionKey: null,
   actionMeta: null,
-  undo: null,
+  /** What was hidden and can still be brought back from its toast. */
+  undos: [],
   startKey: null,
   startItem: null,
   follow: false,
@@ -453,11 +455,10 @@ function completeSetup() {
 function setupFailure() {
   setupNotice = () => ({
     key: "setup-error",
+    tone: "error",
     title: "Setup",
     message: "Couldn’t mark setup as complete.",
-    action: ctx.connected
-      ? button({ key: "setup-retry", title: "Retry", compact: true, onPress: completeSetup })
-      : null,
+    action: ctx.connected ? { key: "setup-retry", title: "Retry", onPress: completeSetup } : null,
     dismiss: () => {
       setupNotice = null;
     },
@@ -1241,6 +1242,27 @@ function loadMoreInbox() {
 
 function listChangedInbox() {
   if (inbox.stale && currentPage === "inbox" && !inbox.listKey && !inbox.actionKey) listInbox();
+}
+
+/** The toast that brings back what was hidden from the inbox. */
+function undoHide(hidden) {
+  const forget = () => {
+    inbox.undos = inbox.undos.filter((each) => each !== hidden);
+  };
+  return undoToast({
+    key: "hidden-" + hidden.key,
+    title: hidden.label,
+    undo: {
+      key: "undo-" + hidden.key,
+      title: "Undo",
+      disabled: !ctx.connected || !!inbox.actionKey,
+      onPress() {
+        forget();
+        runInboxAction("inbox.reopen", { ids: hidden.ids }, { undoing: hidden });
+      },
+    },
+    dismiss: forget,
+  });
 }
 
 function runInboxAction(command, input, meta = null) {
@@ -2191,6 +2213,7 @@ function receive(frame) {
       inbox.error = rpc.interrupted(frame.error)
         ? lostInbox
         : rpc.reason(frame.error, "Unable to update inbox item.");
+      if (meta?.undoing) inbox.undos.push(meta.undoing);
     } else {
       inbox.error = null;
       const updated = new Map((frame.result?.items ?? []).map((entry) => [entry.id, entry]));
@@ -2239,11 +2262,10 @@ function receive(frame) {
       if (inbox.global && !inbox.unreadStream) {
         inbox.unread = Math.max(0, inbox.unread + unreadDelta);
       }
-      if (meta?.undoLabel && updated.size > 0) {
-        inbox.undo = { label: meta.undoLabel, ids: [...updated.keys()] };
-      } else if (meta?.clearUndo) {
-        inbox.undo = null;
-      }
+      if (meta?.undoLabel && updated.size > 0)
+        inbox.undos.push({ key: frame.id, label: meta.undoLabel, ids: [...updated.keys()] });
+      const back = (id) => updated.has(id) && inboxItemStatus(updated.get(id)) === "active";
+      inbox.undos = inbox.undos.filter(({ ids }) => !ids.some(back));
       if (restored || !frame.result?.items) inbox.stale = true;
     }
     listChangedInbox();
@@ -3675,7 +3697,13 @@ module.exports = {
   },
   initialWorkspace,
   spaceManager,
-  setupNotice: () => setupNotice?.(),
+  toasts: () =>
+    [
+      setupNotice?.(),
+      ...updates.toasts(),
+      ...inbox.undos.map(undoHide),
+      botMemoryModal.toast(),
+    ].filter(Boolean),
   render,
   overlay: (chrome) =>
     externalLink() ??

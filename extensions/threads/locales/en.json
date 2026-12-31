@@ -85,6 +85,7 @@
   "setting.writer.searchTitle": "Text generation model",
   "section.worktrees": "Worktrees",
   "section.notifications": "Notifications",
+  "section.inAppNotifications": "In-app notifications",
   "setting.notifyEnabled.label": "Desktop notifications",
   "setting.notifyEnabled.hint": "Alert you when a thread needs approval, finishes, or fails.",
   "setting.notifyApprovals.label": "Approvals and questions",
@@ -103,6 +104,13 @@
   "setting.notificationSound.option.uh-oh": "Uh-oh",
   "setting.notificationSound.option.wilt": "Wilt",
   "setting.notificationSound.option.sour": "Sour",
+  "setting.toastPosition.label": "Position",
+  "setting.toastPosition.option.top-left": "Top left",
+  "setting.toastPosition.option.top-center": "Top center",
+  "setting.toastPosition.option.top-right": "Top right",
+  "setting.toastPosition.option.bottom-left": "Bottom left",
+  "setting.toastPosition.option.bottom-center": "Bottom center",
+  "setting.toastPosition.option.bottom-right": "Bottom right",
   "setting.notifyOnlyWhenUnfocused.label": "Only when window is unfocused",
   "setting.notifyOnlyWhenUnfocused.hint": "Skip desktop alerts while you are actively viewing Unblock."
 }

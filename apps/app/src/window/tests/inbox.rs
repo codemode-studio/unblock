@@ -1301,7 +1301,7 @@ fn inbox_skeleton_cached_revisit_search_pagination_undo_and_unread() {
     );
     assert!(shows(&rt, "Third paged item"));
 
-    // Hiding shows an Undo banner that calls inbox.reopen.
+    // Hiding shows a toast whose Undo calls inbox.reopen.
     rt.click(&format!("inbox-hide-{}", pr_item["id"].as_str().unwrap()));
     rt.frame(0.2);
     rt.click("inbox-hide-until-changed");
@@ -1313,8 +1313,8 @@ fn inbox_skeleton_cached_revisit_search_pagination_undo_and_unread() {
     reply(&mut rt, &done, json!({"items": [done_pr], "missing": []}));
     next_interrupt(&rx, resub["id"].as_str().unwrap());
     next_page_rpc(&rx, "source-control.issue");
-    assert!(rt.find("inbox-undo-banner").is_some());
-    rt.click("inbox-undo-action");
+    let undo_key = format!("undo-{}", done["id"].as_str().unwrap());
+    rt.click(&undo_key);
     rt.frame(0.2);
     let undo = next_page_rpc(&rx, "inbox.reopen");
     assert_eq!(undo["params"]["input"]["ids"], json!([pr_item["id"]]));
@@ -1332,7 +1332,7 @@ fn inbox_skeleton_cached_revisit_search_pagination_undo_and_unread() {
         }),
     );
     assert!(shows(&rt, "Tighten sidebar spacing"));
-    assert!(rt.find("inbox-undo-banner").is_none());
+    assert!(rt.find(&undo_key).is_none());
 }
 
 #[test]

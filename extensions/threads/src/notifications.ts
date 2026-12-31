@@ -35,6 +35,15 @@ export const Sound = Schema.Literals([
 ]);
 export type Sound = typeof Sound.Type;
 
+const Position = Schema.Literals([
+  "top-left",
+  "top-center",
+  "top-right",
+  "bottom-left",
+  "bottom-center",
+  "bottom-right",
+]);
+
 export const Item = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("ready") }),
   Schema.Struct({
@@ -228,6 +237,27 @@ export const NotifyOnlyWhenUnfocused = Setting.make("threads.notifyOnlyWhenUnfoc
   },
 });
 
+export const ToastPosition = Setting.make("threads.toastPosition", {
+  title: "Where notifications show in the window",
+  description: "The edge of the window where notices such as Undo stack up.",
+  sync: true,
+  schema: Position,
+  default: "bottom-right",
+  ui: {
+    page: "notifications",
+    sectionKey: "section.inAppNotifications",
+    sectionOrder: 20,
+    order: 10,
+    scopes: ["user"],
+    labelKey: "setting.toastPosition.label",
+    control: "select",
+    options: Position.literals.map((value) => ({
+      value,
+      labelKey: `setting.toastPosition.option.${value}`,
+    })),
+  },
+});
+
 export const declareSettings = Effect.gen(function* () {
   yield* Setting.declarePage({
     id: "notifications",
@@ -235,7 +265,7 @@ export const declareSettings = Effect.gen(function* () {
     icon: "bell",
     order: 40,
     scopes: ["user"],
-    keywords: ["alerts", "desktop", "sound", "approvals", "runs"],
+    keywords: ["alerts", "desktop", "sound", "approvals", "runs", "toast", "position"],
   });
   yield* Setting.declare(NotifyEnabled);
   yield* Setting.declare(NotifyApprovals);
@@ -246,6 +276,7 @@ export const declareSettings = Effect.gen(function* () {
   yield* Setting.declare(FailedSound);
   yield* Setting.declare(NotifySound);
   yield* Setting.declare(NotifyOnlyWhenUnfocused);
+  yield* Setting.declare(ToastPosition);
 });
 
 interface Tracked {

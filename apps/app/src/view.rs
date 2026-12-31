@@ -144,6 +144,7 @@ pub(crate) struct Motion {
     media_revision: Cell<u64>,
     slide_heights: RefCell<HashMap<String, f32>>,
     dragged: RefCell<Vec<String>>,
+    pub(crate) toaster: RefCell<crate::toaster::Toaster>,
 }
 
 const MOTION_FPS: f64 = 60.;
@@ -610,6 +611,14 @@ impl Motion {
 
     pub fn revision(&self) -> u64 {
         self.revision.get()
+    }
+
+    pub(crate) fn now(&self) -> f64 {
+        self.now.get()
+    }
+
+    pub(crate) fn window_height(&self) -> f32 {
+        self.height.get()
     }
 
     pub(crate) fn invalidate(&self) {
@@ -2789,7 +2798,7 @@ fn discard_draft() -> HostNode {
         Ok(
             child.chain_on_press(move |window: &mut Window, _: &mut rune::Tx| {
                 if undo {
-                    window.undo_discard();
+                    window.undo_discard(&id);
                 } else {
                     window.discard_draft(&id);
                 }
@@ -5008,6 +5017,7 @@ impl View {
                 Some(layers)
             }))
             .node(motion())
+            .node(crate::toaster::node(animations.clone()))
             .node(layer())
             .node(hold())
             .node(progress_ring())

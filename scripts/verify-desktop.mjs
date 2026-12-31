@@ -1054,12 +1054,12 @@ const check = async (socket) => {
       await wait({ key: "discard-" + newest, text: "Discard draft" });
       await capture("drafts-hover");
       await tap("discard-" + newest);
-      await wait({ key: "draft-undo" });
+      await wait({ key: "undo-" + newest.slice("draft:".length) });
       assert.deepEqual(
         draftRows(await capture("draft-discarded")).map((e) => e.key),
         [older],
       );
-      await tap("draft-undo");
+      await tap("undo-" + newest.slice("draft:".length));
       await wait({ key: newest });
       await run("settings.set", { id: "threads.sidebarGrouping", value: "by-project" });
       await wait({ key: "add-project" });

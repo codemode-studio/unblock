@@ -125,9 +125,10 @@ fn a_discarded_draft_comes_back_with_undo() {
         "discarding opened the draft"
     );
     rt.update(|s, _| assert!(!s.text_fields.values().any(|e| e.text == "Worth keeping")));
-    press_key(&mut rt, &rx, "draft-undo");
+    let undo = row.replace("draft:", "undo-");
+    press_key(&mut rt, &rx, &undo);
     assert_eq!(rows(&rt), ["Worth keeping"]);
-    assert!(rt.find("draft-undo").is_none());
+    assert!(rt.find(&undo).is_none());
 
     press_key(&mut rt, &rx, &row);
     press_key(&mut rt, &rx, &format!("discard-{row}"));

@@ -1520,8 +1520,6 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
         json!({"botId": "bot-chief", "consolidated": true, "reason": null, "messageCount": 3, "threadId": "t-chief", "runId": "r2"}),
     );
     assert_local_feedback(&rt, "bot-memory-toast", "Review started for 3 messages.");
-    let [x, y, width, _] = rect(&rt, "bot-memory-toast");
-    assert_eq!([spec().size.0 - x - width, y], [12., 61.]);
     assert_eq!(
         rect(&rt, "bot-memory-consolidate"),
         footer_button,
@@ -1542,8 +1540,7 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
             );
         }
     }
-    rt.click("bot-memory-toast-dismiss");
-    rt.frame(0.2);
+    rt.frame(9.);
     assert!(rt.find("bot-memory-toast").is_none());
     assert!(rt.find("modal-bot-memory").is_some());
     rt.click("bot-memory-note-1");

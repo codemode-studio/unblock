@@ -1,15 +1,13 @@
 const previews = require("@unblock/drafts");
 
-const UNDO_LASTS = 8_000;
-
 const entries = new Map();
 /** What the thread view holds for a composer besides its text: files, and messages on their way. */
 const held = new Map();
 let open = null;
 /** What the open draft's row said when it opened. Typing leaves the row alone until another opens. */
 let arrived = null;
-let discarded = null;
-let undoTimer;
+/** The discarded drafts whose Undo still shows. */
+const discarded = new Map();
 
 function files(id) {
   return held.get(id)?.files ?? 0;
@@ -36,7 +34,7 @@ function fromId(id) {
 
 function adopt() {
   for (const id of new Set([...Object.keys(previews()), ...held.keys()]))
-    if (/^new(@|-|$)/.test(id) && !entries.has(id) && discarded?.id !== id)
+    if (/^new(@|-|$)/.test(id) && !entries.has(id) && !discarded.has(id))
       entries.set(id, { ...fromId(id), detached: false, createdAt: 0 });
 }
 
@@ -47,16 +45,11 @@ function show(id) {
 
 function newId() {
   const texts = previews();
-  const taken = (id) => entries.has(id) || held.has(id) || id in texts || discarded?.id === id;
+  const taken = (id) => entries.has(id) || held.has(id) || id in texts || discarded.has(id);
   if (!taken("new")) return "new";
   let at = Date.now();
   while (taken("new-" + at.toString(36))) at++;
   return "new-" + at.toString(36);
-}
-
-function forget() {
-  clearTimeout(undoTimer);
-  discarded = null;
 }
 
 module.exports = {
@@ -134,16 +127,13 @@ module.exports = {
     );
   },
   discard(id) {
-    forget();
-    discarded = { id, entry: entries.get(id) };
-    undoTimer = setTimeout(forget, UNDO_LASTS);
+    discarded.set(id, entries.get(id));
     entries.delete(id);
   },
-  discarded: () => discarded,
-  undo() {
-    const { id, entry } = discarded;
-    entries.set(id, entry);
-    forget();
+  discarded: () => [...discarded.keys()],
+  undo(id) {
+    entries.set(id, discarded.get(id));
+    discarded.delete(id);
   },
-  forget,
+  forget: (id) => discarded.delete(id),
 };

@@ -124,11 +124,11 @@ Use Geist for interface text and Geist Mono for references, branches, paths, com
 
 - **Space** is a 4px base: 4, 8, 12, 16, 24, 32. Inside a control, a row or a dialog, 2, 6, 10 and 20 fit too.
 - **Radius** starts with the current theme’s tokens. The defaults are `xs` 2, `sm` 4, `md` 6, `lg` 8, `xl` 10 and `panel` 12. Read them as you draw so a theme switch updates the open window. Circles and pills use half their height.
-  - `panel` 12: a panel, a card (tool, plan, code block, page card), the composer, a message bubble, a menu, a popover, a dialog or a toast.
+  - `panel` 12: a panel, a card (tool, plan, code block, page card), the composer, a message bubble, a menu, a popover or a dialog.
   - `xl` 10: a card in the sidebar, and nothing else.
-  - `lg` 8: a button or icon button at any size, a select, an input, a tab track, a standalone row.
+  - `lg` 8: a button or icon button at any size, a select, an input, a tab track, a standalone row, a toast.
   - `md` 6: a table in a reply, a tooltip, a tile above 16.
-  - `sm` 4: a tile at 16 and smaller, a keycap, a badge or chip, inline code in the composer.
+  - `sm` 4: a tile at 16 and smaller, a keycap, a badge or chip, inline code in the composer, the action in a toast.
 - **Concentric corners** have an even inset. Derive the inner radius with `max(0, outer radius − inset)`. In the default theme a menu row uses 12 − 4 = 8 and a tab uses 8 − 3 = 5. A sidebar card’s row uses 10 − 2 = 8. Inside a nested group it uses 8 − 2 = 6. The close button inside a tab uses `sm`, because 5 − 4 = 1 would look square.
 - **Elevation** uses a 0.5px edge at 10% opacity in light mode and 13% in dark mode. Controls (`button`, `primary`, `track`, `input`) draw it inside their box, so a control fills its exact height with or without a ring. Other surfaces draw it outside. Dark surfaces also have a top highlight of 0.5px. Keep clipping on inner content so the outer shadow can paint.
 
@@ -178,7 +178,14 @@ Keep the gap when space runs out. Move actions to a second row before they clip.
 - Use `emptyState` for an empty page, pane or list, except where a browse page fills it. Show a symbol on a fanned tile, a title and the action that fills it, if one exists. Hide search when there is nothing to search. Menus, pickers and one-line sections use a short label.
 - Show what’s missing. In Inbox, offer Browse extensions if there’s no source and Add project if there’s no project. If no source can be read, say why and offer the settings that fix it. If filters hide every result, keep the filters and offer Clear filters. Reserve “All clear” for a caught-up inbox.
 - Keep the workspace and controls in place during reads. Retain the last valid values for the same selection and disable unsafe actions until checks pass. Omit spinners and loading text. A refresh must never flash an empty state or replace the current selection with a late reply for another one.
-- Show the consequence of a destructive action as soon as its dialog opens. Keep a refusal in that dialog. If the thread is already gone, show a dismissible toast over the conversation. Name the worktree and offer Open folder when its location is known.
+- Show the consequence of a destructive action as soon as its dialog opens. Keep a refusal in that dialog. If the thread is already gone, show an error toast. Name the worktree and offer Open folder when its location is known.
+
+### Toasts
+
+- Toasts behave like Sonner's: 356 wide, stacked at the position picked in Settings › Notifications, bottom right by default, with up to three showing. The newest is in front. Hovering or focusing the stack opens it and holds its timers. A swipe toward the nearest edge closes one.
+- At the bottom they rise above the composer and the island instead of covering them.
+- Say what happened in a few words, with one 24px inverse action at the end. Undo is always that action, and its toast closes after 8 seconds. Each thing that can be undone has its own toast.
+- An error stays until it is closed, with a round close button on its top left corner. A toast that closes by itself has no close button.
 
 ### Dialogs
 
@@ -233,7 +240,7 @@ Every screen shows the same sidebar, with the open thread, bot or page marked as
 - **Navigation:** Inbox and Automations, each 30 high and 4 apart, with a count badge when it has one. The pages extensions add follow in the same rows, by title. Hovering any sidebar row brightens its text and monochrome icon to `text-strong`. Hovering a navigation row reveals its shortcut keycaps on the right (replacing any unread count badge); thread rows and the sidebar footer never show shortcut keycaps.
 - **Bots:** rows when expanded (a 22 avatar, the name, a status icon), a stack of avatars when collapsed. Always visible. The bots of every machine linked at full access follow this one's, each with its machine's icon at the end of the row. While a machine is away its bots stay, with the avatar at half strength and “Away”, also after a restart. Two bots with one name have their machine's name after it. Collapsing flies each avatar from its row into the stack while the names fade and the block closes; expanding flies them back.
 - **Sections:** Drafts, Pinned, Active, Working, Snoozed, Settled, in that order, each with a count. Snoozed (moon) and Settled (check in a circle) sit at the bottom, collapsed to one line each. A thread moving into a section never opens it. A collapsed section still lists the open thread.
-- **Drafts** lists new threads that were never sent, newest first, in both groupings: the project tile, the start of the text and the square-and-pen icon in `status-warning`, which becomes a × that discards the draft under the pointer. Discarding offers Undo for 8 seconds. The open draft's row keeps the text it had on arrival, so typing never moves the list, and an empty draft has no row. New thread opens the empty draft or starts another. Changing a draft's project keeps its text. A thread with an unsent follow-up shows the same icon.
+- **Drafts** lists new threads that were never sent, newest first, in both groupings: the project tile, the start of the text and the square-and-pen icon in `status-warning`, which becomes a × that discards the draft under the pointer. Discarding offers Undo in a toast. The open draft's row keeps the text it had on arrival, so typing never moves the list, and an empty draft has no row. New thread opens the empty draft or starts another. Changing a draft's project keeps its text. A thread with an unsent follow-up shows the same icon.
 - **Edges.** Three vertical lines run down each side of the sidebar. Shapes and text start or end on an edge, and icons center on a line, whatever the size of the box around them:
   - The **outer edge**, 10 in from the sidebar's side. Rows' hover shapes, cards, the selected row and the titlebar's last button end on it.
   - The **inner edge**, 8 in from the outer one. Section labels, project tiles, bot avatars and the space tile start on it. Counts, ages and other trailing text end on it, inside a card or out of one.

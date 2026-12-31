@@ -308,7 +308,7 @@ pub struct Window {
     pub(crate) primary: bool,
     pub(crate) text_fields: std::collections::HashMap<String, rune::TextEdit>,
     /// The composer cleared last by Discard draft, for Undo.
-    discarded: Option<(String, rune::TextEdit)>,
+    discarded: HashMap<String, rune::TextEdit>,
     patched: std::cell::Cell<(u64, f64)>,
     side: SideView,
     lightbox: Option<LightboxImage>,
@@ -1118,7 +1118,7 @@ impl Window {
             focused_row: None,
             primary: false,
             text_fields: Default::default(),
-            discarded: None,
+            discarded: HashMap::new(),
             patched: Default::default(),
             side: SideView::default(),
             lightbox: None,
@@ -1553,21 +1553,36 @@ impl Window {
 
     pub(crate) fn discard_draft(&mut self, id: &str) {
         let field = format!("composer-{id}");
-        self.discarded = self.text_fields.remove(&field).map(|edit| (field, edit));
+        let offered = self
+            .shell
+            .script
+            .query("discardedDrafts", [])
+            .unwrap_or_else(|_| Data::List(Vec::new()));
+        if let Data::List(offered) = &offered {
+            self.discarded
+                .retain(|id, _| offered.iter().any(|each| each.as_str() == Some(id)));
+        }
+        if let Some(edit) = self.text_fields.remove(&field) {
+            self.discarded.insert(id.to_owned(), edit);
+        }
         if let Err(error) = self
             .rows
             .script
-            .call("discardDraft", [Data::String(id.to_owned())])
+            .call("discardDraft", [Data::String(id.to_owned()), offered])
         {
             eprintln!("discard draft: {}", error.message);
         }
     }
 
-    pub(crate) fn undo_discard(&mut self) {
-        if let Some((field, edit)) = self.discarded.take() {
-            self.text_fields.insert(field, edit);
+    pub(crate) fn undo_discard(&mut self, id: &str) {
+        if let Some(edit) = self.discarded.remove(id) {
+            self.text_fields.insert(format!("composer-{id}"), edit);
         }
-        if let Err(error) = self.rows.script.call("undoDiscard", []) {
+        if let Err(error) = self
+            .rows
+            .script
+            .call("undoDiscard", [Data::String(id.to_owned())])
+        {
             eprintln!("undo discard: {}", error.message);
         }
     }
@@ -2833,6 +2848,11 @@ pub fn spec() -> AppSpec<Window> {
             moved |= view.motion.revision() != before;
             polled |= view.script.poll(t, tx);
         }
+        let expired = s.shell.motion.toaster.borrow_mut().expire(t, tx);
+        for (close, key) in expired {
+            close.run(s, tx, crate::toaster::told(key));
+            moved = true;
+        }
         let mut hud_changed = false;
         if s.developer_tools_enabled() {
             let now = std::time::Instant::now();
@@ -3001,6 +3021,7 @@ mod tests {
     mod reload;
     mod shell;
     mod terminal;
+    mod toasts;
     mod references;
     mod secrets;
     mod side_chats;
@@ -6506,7 +6527,7 @@ mod tests {
             &mut rt,
             Data::from_json(&json!({"id":first["id"],"error":{"message":"Permission denied"}})),
         );
-        assert_local_feedback(&rt, "recovery-toasts", "Permission denied");
+        assert_local_feedback(&rt, "group-error", "Permission denied");
         assert!(rt.find("active-group-g").is_some());
         let lost = ungroup(&mut rt);
         assert!(rt.find("group-error").is_none());
@@ -10162,7 +10183,8 @@ diff --git a/unresolved "b/\377"
         assert!(shows(&rt, "Couldn’t remove worktree un/616cbc1d."));
         let [x, _, width, _] = rect(&rt, "delete-error");
         let [left, _, button_width, height] = rect(&rt, "delete-open-folder");
-        assert_eq!((width, left - x, height), (356., 12., 28.));
+        let end = x + width - left - button_width;
+        assert_eq!((width, end, height), (356., 16., 24.));
         assert!(
             button_width < width / 2.,
             "Open folder should fit its label"

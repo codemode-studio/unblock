@@ -10,7 +10,6 @@ const { label, openUrl, popover, progressRing, radius, rich, row, spin, toolbarL
 const SIZE = toolbarLayout.size;
 const CARD_CLOSES = 150;
 const SLOW_AFTER = 3 * 60 * 1000;
-const TOAST_LASTS = 8000;
 const RELEASES = "https://github.com/codemode-studio/unblock/releases";
 const ended = ({ status }) => status === "done" || status === "failed";
 
@@ -179,7 +178,6 @@ module.exports = function updates({ subscribe, unsubscribe, invoke, active, open
   let details = false;
   let skippedOpen = false;
   let dismissedFailure = null;
-  let toastTimer = null;
   let clock = null;
   const card = { open: false, over: new Set(), timer: null };
 
@@ -214,7 +212,7 @@ module.exports = function updates({ subscribe, unsubscribe, invoke, active, open
   function takeEverything(next) {
     const counting = !!everything?.run?.restartAt;
     everything = next;
-    const { run: now, outcome } = next ?? {};
+    const { run: now } = next ?? {};
     const every = now?.restartAt
       ? 1000
       : now?.machines.some((machine) => !ended(machine))
@@ -226,8 +224,6 @@ module.exports = function updates({ subscribe, unsubscribe, invoke, active, open
     }
     // An open popover would take the first click on Later.
     if (!now || (now.restartAt && !counting)) details = false;
-    clearTimeout(toastTimer);
-    if (outcome && !outcome.failed.length) toastTimer = setTimeout(dismiss, TOAST_LASTS);
   }
 
   function call(command, input = {}) {
@@ -663,8 +659,11 @@ module.exports = function updates({ subscribe, unsubscribe, invoke, active, open
           outcome.version ? "this app" : null,
           count ? plural(count, "machine") : null,
         ].filter(Boolean);
+        const failures = outcome.failed.length > 0;
         items.push({
           key: "update-outcome",
+          tone: failures ? "error" : "success",
+          ...(failures ? {} : { seconds: 8 }),
           title: updated.length ? "Updated " + updated.join(" and ") : "Update failed",
           message: outcome.failed.map(({ label: name, reason }) => name + ": " + reason).join("\n"),
           dismiss,
@@ -674,6 +673,7 @@ module.exports = function updates({ subscribe, unsubscribe, invoke, active, open
       if (failed && failed.version === available?.version && failed.version !== dismissedFailure) {
         items.push({
           key: "update-failed",
+          tone: "error",
           title: "Update did not apply",
           message: "Unblock is still on " + current?.version + ". " + failed.reason,
           dismiss: () => {

@@ -159,6 +159,7 @@ const SYNCED = [
   "threads.sidebarGrouping",
   "threads.snoozeLimitedThreads",
   "threads.snoozePresets",
+  "threads.toastPosition",
   "threads.worktreeSubmodules",
   "threads.writer",
 ];
@@ -336,6 +337,7 @@ export default Extension.make({
         "threads.notifyFailed",
         "threads.notifySound",
         "threads.notifyOnlyWhenUnfocused",
+        "threads.toastPosition",
       ]) {
         expect(byId.get(id)?.ui?.page).toBe("notifications");
       }

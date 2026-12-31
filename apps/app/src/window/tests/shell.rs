@@ -176,7 +176,7 @@ fn refuse_shell_command(rt: &mut Runtime<Window>, request: &Value, reason: &str)
 }
 
 #[test]
-fn recovery_toasts_stack_without_occluding_composer_or_shifting_transcript_and_stay_accessible() {
+fn toasts_stack_without_covering_the_composer_or_moving_the_transcript() {
     let (mut rt, rx) = live_runtime();
     let stream = connect(&mut rt, &rx);
     deliver(
@@ -244,32 +244,32 @@ fn recovery_toasts_stack_without_occluding_composer_or_shifting_transcript_and_s
     let add_call = rx.try_recv().unwrap();
     refuse_shell_command(&mut rt, &add_call, "Missing folder");
 
-    assert!(
-        rt.find("recovery-toasts").is_some(),
-        "missing shared recovery-toasts stack"
-    );
-    assert!(shows(&rt, "Permission denied"), "group toast hidden");
-    assert!(shows(&rt, "Projects offline"), "projects toast hidden");
-    assert!(shows(&rt, "Missing folder"), "project toast hidden");
+    rt.frame(0.5);
+    let keys = ["group-error", "projects-error", "project-error"];
+    let [_, front, width, height] = rect(&rt, "project-error");
+    assert_eq!(width, 356.);
+    for (behind, key) in ["projects-error", "group-error"].iter().enumerate() {
+        let toast = element(&rt, key);
+        assert_eq!(toast.role, "alert");
+        assert!(toast.label.is_some(), "{key} missing accessible label");
+        let [_, top, narrower, _] = rect(&rt, key);
+        assert!(top < front, "{key} does not peek out behind the newest");
+        let scale = 1. - 0.05 * (behind + 1) as f32;
+        assert!((narrower - width * scale).abs() < 0.5);
+    }
     assert_eq!(
         rect(&rt, "composer"),
         composer_before,
         "toasts shifted composer"
     );
     assert_eq!(transcript(&rt), transcript_before);
+    assert!(front + height <= composer_before[1], "covered the composer");
 
-    for key in ["group-error", "projects-error", "project-error"] {
-        let toast = element(&rt, key);
-        assert_eq!(toast.role, "alert");
-        assert!(toast.label.is_some(), "{key} missing accessible label");
-        assert_eq!(
-            toast.rect[2], 356.,
-            "{key} width should match the other recovery toasts"
-        );
-        assert_eq!(
-            toast.radius, 12.,
-            "{key} radius should match the other recovery toasts"
-        );
+    toasts::hover(&mut rt, "project-error");
+    rt.frame(0.5);
+    let tops = keys.map(|key| rect(&rt, key));
+    for pair in tops.windows(2) {
+        assert!((pair[0][1] + pair[0][3] + 14. - pair[1][1]).abs() < 0.5);
     }
 
     rt.click("projects-error-action");
@@ -292,30 +292,22 @@ fn recovery_toasts_stack_without_occluding_composer_or_shifting_transcript_and_s
 
     rt.set_viewport((820., 480.), 1.);
     rt.frame(0.5);
-    let stack = rect(&rt, "recovery-toasts");
+    let [_, y, _, h] = rect(&rt, "toaster");
     let composer = rect(&rt, "composer");
     assert!(
-        stack[1] + stack[3] <= composer[1],
-        "recovery toasts occluded composer at 820x480: stack={stack:?} composer={composer:?}"
-    );
-    assert!(
-        rt.find("recovery-toasts-overflow").is_some(),
-        "narrow height should queue extra toasts behind an overflow indicator"
+        y + h <= composer[1],
+        "toasts covered the composer at 820x480"
     );
 
-    rt.click("group-error-dismiss");
-    rt.frame(0.3);
-    assert!(rt.find("group-error").is_none());
-    assert!(
-        rt.find("project-error").is_some(),
-        "queued toast should surface after dismiss"
-    );
     rt.click("project-error-dismiss");
-    rt.frame(0.3);
-    assert!(rt.find("recovery-toasts").is_none());
+    rt.frame(0.5);
+    assert!(rt.find("project-error").is_none() && rt.find("group-error").is_some());
+    rt.click("group-error-dismiss");
+    rt.frame(0.5);
+    assert!(rt.find("group-error").is_none());
 
     offline(&mut rt);
-    assert!(rt.find("recovery-toasts").is_none() && rt.find("kernel-error").is_none());
+    assert!(rt.find("kernel-error").is_none());
 }
 
 #[test]

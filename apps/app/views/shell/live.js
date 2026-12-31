@@ -1,13 +1,15 @@
 const nativeBrowser = require("@unblock/browser");
 const remote = require("./remote");
 const rpc = require("./rpc");
+const { windowOverlay } = require("@rune/ui");
 const {
   divider,
   label,
-  button,
   feedback,
   keymap,
-  recoveryToasts,
+  toastAction,
+  toaster,
+  undoToast,
   openFolder,
   discardDraft: withDiscard,
   motion,
@@ -1101,12 +1103,11 @@ function update(entries, key, id, item) {
 
 function toasts(draft, chrome, panel) {
   const items = [];
-  const notice = pages.setupNotice();
-  if (notice) items.push(notice);
-  items.push(...pages.updates.toasts());
+  items.push(...pages.toasts());
   if (error) {
     items.push({
       key: "kernel-error",
+      tone: "error",
       title: "Connection error",
       message: error,
       dismiss: () => {
@@ -1117,6 +1118,7 @@ function toasts(draft, chrome, panel) {
   if (groupingError) {
     items.push({
       key: "grouping-error",
+      tone: "error",
       title: "Sidebar grouping",
       message: groupingError,
       dismiss: () => {
@@ -1124,23 +1126,20 @@ function toasts(draft, chrome, panel) {
       },
     });
   }
-  const dropped = drafts.discarded();
-  if (dropped) {
-    items.push({
-      key: "draft-discarded",
-      title: "Draft discarded",
-      role: "status",
-      action: withDiscard({ id: dropped.id, undo: true }, [
-        button({
-          key: "draft-undo",
-          title: "Undo",
-          compact: true,
-          tooltip: false,
-          onPress: drafts.undo,
-        }),
-      ]),
-      dismiss: drafts.forget,
+  for (const id of drafts.discarded()) {
+    const undo = toastAction({
+      key: "undo-" + id,
+      title: "Undo",
+      onPress: () => drafts.undo(id),
     });
+    items.push(
+      undoToast({
+        key: "discarded-" + id,
+        title: "Draft discarded",
+        undo: withDiscard({ id, undo: true }, [undo]),
+        dismiss: () => drafts.forget(id),
+      }),
+    );
   }
   let deleteIndex = 0;
   for (const [id, failure] of deleteErrors) {
@@ -1152,10 +1151,13 @@ function toasts(draft, chrome, panel) {
     deleteIndex++;
     items.push({
       key,
+      tone: "error",
       title: folder ? "Thread deleted" : "Delete “" + failure.title + "”",
       message: folder ? "Couldn’t remove worktree " + (branch || folder) + "." : failure.error,
       action: folder
-        ? openFolder({ folder }, [button({ key: openKey, title: "Open folder", compact: true })])
+        ? openFolder({ folder }, [
+            toastAction({ key: openKey, title: "Open folder", onPress() {} }),
+          ])
         : null,
       dismiss: () => deleteErrors.delete(id),
     });
@@ -1165,6 +1167,7 @@ function toasts(draft, chrome, panel) {
       if (!failure.error) continue;
       items.push({
         key: firstAvailable ? prefix : prefix + "-" + (id ?? "add"),
+        tone: "error",
         title: failure.title,
         message: failure.error,
         dismiss: () => edits.delete(id),
@@ -1178,6 +1181,7 @@ function toasts(draft, chrome, panel) {
   if (!draft && layout === "by-project" && listError) {
     items.push({
       key: "projects-error",
+      tone: "error",
       title: "Projects",
       message: listError,
       action: {
@@ -1191,11 +1195,16 @@ function toasts(draft, chrome, panel) {
       },
     });
   }
-  const pageWidth = chrome.width - panel.sidebarSize - 8;
-  return recoveryToasts(items, { height: chrome.height, maxWidth: pageWidth - 24 });
+  return windowOverlay({}, [
+    toaster(items, {
+      position: preferences["threads.toastPosition"],
+      page: { x: panel.sidebarSize, width: chrome.width - panel.sidebarSize - 8 },
+    }),
+  ]);
 }
 
 module.exports = {
+  discardedDrafts: drafts.discarded,
   setRadius: require("./view").setRadius,
   setTypography: require("./view").setTypography,
   systemAppearance: pages.systemAppearance,

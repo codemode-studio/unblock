@@ -26,6 +26,7 @@ mod quiet;
 mod surface_link;
 mod terminal_surface;
 mod theme;
+mod toaster;
 mod video_decoder;
 mod video_surface;
 mod view;

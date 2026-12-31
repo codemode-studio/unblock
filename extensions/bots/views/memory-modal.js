@@ -1,4 +1,3 @@
-const { windowOverlay } = require("@rune/ui");
 const rpc = require("./rpc");
 const {
   button,
@@ -13,7 +12,6 @@ const {
   iconTextButton,
   label,
   radius,
-  recoveryToasts,
   row,
   input,
   textarea,
@@ -189,12 +187,19 @@ module.exports = function createMemoryModal({ callBot, onRefreshBot }) {
     if (key === consolidateKey) {
       consolidateKey = null;
       if (frame.error) {
-        notice = rpc.reason(frame.error, "Could not consolidate memory.");
+        notice = {
+          tone: "error",
+          message: rpc.reason(frame.error, "Could not consolidate memory."),
+        };
       } else {
         const { consolidated, messageCount = 0, reason } = frame.result ?? {};
-        notice = consolidated
-          ? `Review started for ${messageCount} message${messageCount === 1 ? "" : "s"}.`
-          : reason || "Nothing new to consolidate.";
+        notice = {
+          tone: consolidated ? "success" : "info",
+          message: consolidated
+            ? `Review started for ${messageCount} message${messageCount === 1 ? "" : "s"}.`
+            : reason || "Nothing new to consolidate.",
+          seconds: 8,
+        };
         onRefreshBot?.(bot?.id);
       }
       return true;
@@ -423,18 +428,6 @@ module.exports = function createMemoryModal({ callBot, onRefreshBot }) {
       }
     }
 
-    const toast = recoveryToasts(
-      [
-        {
-          key: "bot-memory-toast",
-          message: notice,
-          dismiss: () => {
-            notice = null;
-          },
-        },
-      ],
-      { key: "bot-memory-toasts" },
-    );
     return dialog(
       {
         key: "modal-bot-memory",
@@ -459,10 +452,18 @@ module.exports = function createMemoryModal({ callBot, onRefreshBot }) {
           disabled: !canSave,
           onPress: saveCurrent,
         },
-        overlay: [deleteConfirmModal, toast ? windowOverlay({}, [toast]) : null],
+        overlay: [deleteConfirmModal],
       },
       [editorBody],
     );
+  }
+
+  function toast() {
+    if (!notice) return null;
+    const dismiss = () => {
+      notice = null;
+    };
+    return { key: "bot-memory-toast", ...notice, dismiss };
   }
 
   function disconnect() {
@@ -481,5 +482,6 @@ module.exports = function createMemoryModal({ callBot, onRefreshBot }) {
     receive: (frame) => handle(frame?.id, frame),
     disconnect,
     render,
+    toast,
   };
 };

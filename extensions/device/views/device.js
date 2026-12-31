@@ -310,8 +310,9 @@ function problem({ device: session, width }, device) {
   const told = device.state === "on" && (session.status === "away" || session.status === "failed");
   if (!session.error || told) return null;
   return box({ pin: { left: 12, right: 12, bottom: 12 } }, [
-    ui.recoveryToast({
+    ui.toast({
       key: "device-error",
+      tone: "error",
       message: session.error,
       dismiss: session.clearError,
       width: Math.min(356, width - 24),

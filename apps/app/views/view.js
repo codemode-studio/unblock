@@ -816,108 +816,115 @@ function feedback(key, message, { dismiss, action: controlButton, inline, title 
   );
 }
 
-function recoveryToast({
-  key,
-  title,
-  message,
-  action: toastAction,
-  dismiss,
-  dismissKey,
-  dismissTitle = "Dismiss",
-  width = 356,
-  role = "alert",
-}) {
-  if (!title && !message) return null;
-  const controlNode =
-    toastAction && typeof toastAction === "object" && "title" in toastAction
-      ? button({
-          key: toastAction.key ?? key + "-action",
-          title: toastAction.title,
-          compact: true,
-          disabled: toastAction.disabled,
-          onPress: toastAction.onPress,
-        })
-      : toastAction;
-  const accessible = title && message ? title + " — " + message : title || message;
+const toastIcons = { error: "failed", success: "passed", info: "info" };
+
+/** The button of a toast, such as Undo. */
+function toastAction({ key, title, disabled = false, onPress }) {
   return ui.row(
     {
       key,
-      role,
-      label: accessible,
-      align: "start",
-      w: width,
-      pad: 12,
-      gap: 8,
-      radius: radius.panel,
-      shadow: "floating",
-      fill: "surface-floating",
-      enter: "fade spring:0.16",
-      exit: "none",
+      role: "button",
+      label: title,
+      ...action(disabled ? undefined : onPress),
+      center: true,
+      shrink: false,
+      h: 24,
+      px: 8,
+      radius: radius.sm,
+      fill: "surface-inverse",
+      hover: "surface-inverse-hover",
+      press: "surface-inverse-hover",
+      opacity: disabled ? 0.5 : 1,
     },
-    [
-      ui.col({ grow: 1, minW: 0, align: "start", gap: 8 }, [
-        ui.col({ w: "full", gap: 4 }, [
-          title ? label(title, "control", { color: "text-strong", weight: 500, wrap: true }) : null,
-          message ? label(message, "control", { color: "text-weak", wrap: true }) : null,
-        ]),
-        controlNode ?? null,
-      ]),
-      dismiss
-        ? iconButton({
-            key: dismissKey ?? key + "-dismiss",
-            title: dismissTitle,
-            symbol: "close",
-            size: 24,
-            iconSize: 16,
-            color: "icon-weak",
-            onPress: dismiss,
-          })
-        : null,
-    ],
+    [label(title, "section", { color: "text-on-inverse" })],
   );
 }
 
-function recoveryToasts(
-  items,
-  { height, maxWidth, key = "recovery-toasts", pin = { right: 12, top: 61 } } = {},
-) {
-  const active = (items ?? []).filter((entry) => entry && (entry.title || entry.message));
-  if (!active.length) return null;
-  const width = maxWidth ? Math.min(356, Math.max(240, maxWidth)) : 356;
-  const limit = height == null ? 3 : height < 580 ? 1 : height < 720 ? 2 : 3;
-  const visible = active.slice(0, limit);
-  const hidden = active.length - visible.length;
-  return ui.col(
-    {
+/** A toast's surface and what it says. One that closes by itself has no close button. */
+function toastParts({ key, tone, title, message, action: act, seconds, dismiss }) {
+  const heading = title || message;
+  const detail = title ? message : null;
+  return [
+    ui.col({
       key,
-      raise: true,
-      pin,
-      align: "end",
-      gap: 8,
-      enter: "none",
-      exit: "none",
-    },
-    [
-      ...visible.map((entry) => recoveryToast({ ...entry, width })),
-      hidden > 0
-        ? ui.row(
-            {
-              key: key + "-overflow",
-              role: "status",
-              label: hidden + " more " + (hidden === 1 ? "notice" : "notices"),
-              h: 24,
-              px: 10,
-              align: "center",
-              radius: radius.lg,
-              fill: "surface-floating",
-              shadow: "floating",
-              enter: "none",
-              exit: "none",
-            },
-            [label("+" + hidden + " more", "meta", { color: "text-weak" })],
-          )
+      role: tone === "error" ? "alert" : "status",
+      label: detail ? heading + ". " + detail : heading,
+      radius: radius.lg,
+      shadow: "floating",
+      fill: "surface-floating",
+    }),
+    ui.row({ w: "full", shrink: false, pad: 16, gap: 6, align: "center" }, [
+      tone
+        ? ui.row({ shrink: false, ml: -3, mr: 4 }, [
+            icon(toastIcons[tone], "icon-strong", 16, "grid", undefined, true),
+          ])
         : null,
-    ],
+      ui.col({ grow: 1, minW: 0, gap: 2 }, [
+        label(heading, "control", {
+          color: "text-strong",
+          weight: 500,
+          lineHeight: 20,
+          wrap: true,
+        }),
+        detail ? label(detail, "control", { lineHeight: 18, wrap: true }) : null,
+      ]),
+      act && "title" in act ? toastAction(act) : act,
+      dismiss && !seconds
+        ? ui.box({ pin: { top: -7, left: -7 } }, [
+            ui.row({ w: 20, h: 20, radius: 10, fill: "surface-floating", shadow: "floating" }, [
+              iconButton({
+                key: key + "-dismiss",
+                title: "Close",
+                symbol: "close",
+                size: 20,
+                iconSize: 12,
+                corner: 10,
+                onPress: dismiss,
+              }),
+            ]),
+          ])
+        : null,
+    ]),
+  ];
+}
+
+/** A toast that offers to take back what was just done, for as long as it shows. */
+function undoToast({ key, title, undo, dismiss }) {
+  return { key, title, action: undo, seconds: 8, dismiss };
+}
+
+const TOAST_WIDTH = 356;
+
+/** One toast that stays where it is put. */
+function toast(shown) {
+  const [surface, content] = toastParts(shown);
+  return ui.col({ w: shown.width ?? TOAST_WIDTH, enter: "fade spring:0.16", exit: "none" }, [
+    ui.box({ pin: { top: 0, right: 0, bottom: 0, left: 0 } }, [surface]),
+    content,
+  ]);
+}
+
+/**
+ * The window's toasts, the newest in front. `page` is the part of the window they line up with.
+ * One with `seconds` closes by itself. A listed toast that closed stays closed until its key goes.
+ */
+function toaster(toasts, { position = "bottom-right", page }) {
+  const width = Math.min(TOAST_WIDTH, page.width - 48);
+  const x = position.endsWith("left")
+    ? page.x + 24
+    : position.endsWith("right")
+      ? page.x + page.width - 24 - width
+      : page.x + (page.width - width) / 2;
+  return ui.toaster(
+    {
+      position,
+      x,
+      inset: position.startsWith("top") ? 61 : 24,
+      width,
+      toasts: toasts.map(({ key, seconds }) => ({ key, seconds })),
+      onClose: ({ key }) => toasts.find((each) => each.key === key)?.dismiss?.(),
+    },
+    toasts.flatMap(toastParts),
   );
 }
 
@@ -3126,8 +3133,10 @@ module.exports = {
   iconButton,
   stopMark,
   feedback,
-  recoveryToast,
-  recoveryToasts,
+  toast,
+  toastAction,
+  toaster,
+  undoToast,
   virtualList: ui.virtualList,
   motion: ui.motion,
   hold: ui.hold,

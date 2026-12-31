@@ -141,7 +141,7 @@ const submissions = new Map();
 let activeDraft;
 let draftGroup;
 let draftId = "new";
-let discarded = null;
+const discarded = new Map();
 const told = new Map();
 let catalog;
 let catalogPending = false;
@@ -3493,16 +3493,18 @@ module.exports = {
     for (const send of [recovery, ...overtaken]) if (send?.bot === from) send.bot = to;
     refresh();
   },
-  discardDraft(id) {
+  /** Clears the draft `id`. Of those discarded before it, the ones `offered` can still come back. */
+  discardDraft(id, offered) {
+    for (const old of discarded.keys()) if (!offered.includes(old)) discarded.delete(old);
     const prefix = pickKey(id, "");
     const choices = [...draftChoices].filter(([key]) => key.startsWith(prefix));
-    discarded = { id, files: attachments.discard(id), send: recoveries.get(id), choices };
+    discarded.set(id, { files: attachments.discard(id), send: recoveries.get(id), choices });
     recoveries.delete(id);
     for (const [key] of choices) draftChoices.delete(key);
   },
-  undoDiscard() {
-    const { id, files, send, choices } = discarded;
-    discarded = null;
+  undoDiscard(id) {
+    const { files, send, choices } = discarded.get(id);
+    discarded.delete(id);
     attachments.load(files);
     if (send) recoveries.set(id, send);
     for (const [key, choice] of choices) draftChoices.set(key, choice);
