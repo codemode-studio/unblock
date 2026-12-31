@@ -2,7 +2,7 @@ import * as NodeHttp from "node:http";
 import * as NodeHttps from "node:https";
 
 import { parameters, units } from "./h264.ts";
-import type { Input, Session, Size } from "./host.ts";
+import type { Input, Pictures, Session, Size } from "./host.ts";
 import { LEFT_SHIFT, strokesOf, USAGES } from "./keyboard.ts";
 
 const OPEN_MOST = 15_000;
@@ -18,12 +18,16 @@ const EDGES = { none: 0, bottom: 3 };
 /** A drag from this low on the screen is the swipe that goes home. */
 const BOTTOM = 0.985;
 
-/** Where a simulator's screen is served as EvanBacon/serve-sim does. */
-export interface Endpoint {
-  readonly stream: string;
+/** Where a device takes its input. */
+export interface InputEndpoint {
   readonly input: string;
   readonly headers?: Readonly<Record<string, string>>;
   readonly protocols?: ReadonlyArray<string>;
+}
+
+/** Where a simulator's screen is served as EvanBacon/serve-sim does. */
+export interface Endpoint extends InputEndpoint {
+  readonly stream: string | Pictures;
   /** Whether the device has a back button, as Android does. */
   readonly back?: boolean;
   /** Types what a US keyboard has no key for. */
@@ -42,7 +46,10 @@ const Socket = WebSocket as unknown as new (
   },
 ) => WebSocket;
 
-const connect = ({ input, headers = {}, protocols = [] }: Endpoint, signal: AbortSignal) =>
+export const connect = (
+  { input, headers = {}, protocols = [] }: InputEndpoint,
+  signal: AbortSignal,
+) =>
   new Promise<WebSocket>((resolve, reject) => {
     const socket = new Socket(input, { headers, protocols: [...protocols] });
     socket.binaryType = "arraybuffer";
@@ -62,7 +69,8 @@ const connect = ({ input, headers = {}, protocols = [] }: Endpoint, signal: Abor
 
 /** Reads the pictures until `signal`. A still screen sends none, so this never times out. */
 const pictures = (
-  { stream, headers = {} }: Endpoint,
+  stream: string,
+  headers: Readonly<Record<string, string>>,
   signal: AbortSignal,
   on: (kind: number, body: Buffer) => void,
 ) =>
@@ -106,6 +114,7 @@ const pictures = (
   });
 
 export const open = async (endpoint: Endpoint, signal: AbortSignal): Promise<Session> => {
+  const { stream, headers = {} } = endpoint;
   const socket = await connect(endpoint, signal);
   signal.addEventListener("abort", () => socket.close());
   let size: Size | undefined;
@@ -157,7 +166,7 @@ export const open = async (endpoint: Endpoint, signal: AbortSignal): Promise<Ses
       turn = turn.then(() => enter(event)).catch(() => {});
     },
     // Whoever connects gets a whole picture first.
-    refresh: () => again?.abort(),
+    refresh: () => (typeof stream === "string" ? again?.abort() : stream.refresh()),
     run: async ({ size: report, picture }) => {
       sized = report;
       if (size !== undefined) report(size);
@@ -165,10 +174,12 @@ export const open = async (endpoint: Endpoint, signal: AbortSignal): Promise<Ses
       socket.addEventListener("close", () => over.abort());
       const left = AbortSignal.any([signal, over.signal]);
       try {
+        if (typeof stream !== "string") return await stream.run(left, picture);
         while (!left.aborted) {
           const picturing = (again = new AbortController());
           let header: Buffer = Buffer.alloc(0);
-          await pictures(endpoint, AbortSignal.any([left, picturing.signal]), (kind, body) => {
+          const asking = AbortSignal.any([left, picturing.signal]);
+          await pictures(stream, headers, asking, (kind, body) => {
             if (kind === CHUNK.header) header = parameters(body);
             else if (kind === CHUNK.whole) picture(true, Buffer.concat([header, units(body)]));
             else if (kind === CHUNK.next) picture(false, units(body));

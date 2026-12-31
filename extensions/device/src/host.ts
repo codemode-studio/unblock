@@ -45,6 +45,17 @@ export type Key =
   | "back"
   | "recents";
 
+/** Where a screen's pictures come from. */
+export interface Pictures {
+  /** Settles when they end, and rejects with why when they shouldn't have. */
+  readonly run: (
+    signal: AbortSignal,
+    picture: (key: boolean, bytes: Buffer) => void,
+  ) => Promise<void>;
+  /** Asks for a whole picture. */
+  readonly refresh: () => void;
+}
+
 /** A device's screen while someone watches it: its pictures out, their input in. */
 export interface Session {
   /** Settles when the pictures end, and rejects with why when they shouldn't have. */
@@ -81,8 +92,8 @@ export interface Host {
   /** What to install here before it has any devices, or undefined once it is there. */
   readonly needs?: () => string | undefined;
   readonly list: () => Promise<ReadonlyArray<Found>>;
-  /** Starts a device, or waits with whoever already is. */
-  readonly start: (id: string) => Promise<void>;
+  /** Starts a device, or waits with whoever already is. `thread` is where it was asked for. */
+  readonly start: (id: string, thread?: string) => Promise<void>;
   /** Turns a virtual device off. */
   readonly stop: (id: string, serial: string) => Promise<void>;
   readonly screen: (serial: string, signal: AbortSignal) => Promise<Session>;

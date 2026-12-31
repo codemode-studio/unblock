@@ -24,6 +24,8 @@ it("ships only what its licence lets anyone ship, with the text", () => {
   expect(noticesOf([{ name: "part 1", licence: "BSD-3-Clause", texts: [], by: "Ana" }])).toContain(
     "3. Neither the name of the copyright holder",
   );
+  const borrowing = { name: "part 1", licence: "MIT", texts: [], others: texts, by: "Ana" };
+  expect(noticesOf([borrowing])).toMatch(/Copyright \(c\) Ana[^]+The text\./);
   for (const licence of [
     "Apache-2.0 OR GPL-2.0-only",
     "(MIT OR Apache-2.0) AND Unicode-3.0",

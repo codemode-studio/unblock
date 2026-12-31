@@ -115,6 +115,7 @@ beforeAll(async () => {
         "extensions",
         "device",
         "simlock",
+        "expo-simulators",
       ].every((id) => all.get(id)?.state === "active"),
     ),
   );
@@ -195,6 +196,8 @@ const LOCAL = [
   "browser.agentProjects",
   "browser.declinedSignIns",
   ...(process.platform === "linux" ? ["device.openh264"] : []),
+  "expo-simulators.account",
+  "expo-simulators.apiUrl",
   "extensions.autoUpdate",
   "git.fetchInterval",
   "github.apiUrl",

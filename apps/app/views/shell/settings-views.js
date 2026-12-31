@@ -9,6 +9,7 @@ const factories = [
   require("./browser-settings"),
   require("./device-settings"),
   require("./simlock-settings"),
+  require("./expo-simulators-settings"),
   require("./mcp-servers-settings"),
 ];
 

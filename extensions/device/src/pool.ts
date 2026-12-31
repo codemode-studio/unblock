@@ -27,7 +27,7 @@ export interface Options {
   /** How many devices may be held at once. */
   readonly most: () => number;
   /** Takes a device, and leaves none behind when it fails or `signal` ends it. */
-  readonly open: (model: Model, signal: AbortSignal) => Promise<Held>;
+  readonly open: (model: Model, signal: AbortSignal, thread?: string) => Promise<Held>;
 }
 
 interface Slot {
@@ -83,7 +83,7 @@ export const make = ({ title, models, most, open }: Options): Host => {
     return [...inUse, ...free];
   };
 
-  const start = async (id: string) => {
+  const start = async (id: string, thread?: string) => {
     const known = slots.get(id);
     if (known !== undefined) return known.opening;
     const model = (await models()).find((each) => each.id === id.replace(COPY, ""));
@@ -101,7 +101,7 @@ export const make = ({ title, models, most, open }: Options): Host => {
       slots.delete(id);
       changed();
     };
-    const opening = open(model, stop.signal).then(
+    const opening = open(model, stop.signal, thread).then(
       async (held) => {
         if (stop.signal.aborted) {
           await held.end().finally(drop);

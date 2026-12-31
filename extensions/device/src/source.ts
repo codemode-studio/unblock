@@ -9,6 +9,7 @@ import type { Host } from "./host.ts";
 export type { Remote } from "./agent-tool.ts";
 export type * from "./host.ts";
 export * as Pool from "./pool.ts";
+export * as ServeEmu from "./serve-emu.ts";
 export * as ServeSim from "./serve-sim.ts";
 
 export interface Descriptor {

@@ -219,27 +219,29 @@ const key = (phase: "down" | "up", code: number, meta = 0) => {
   return message;
 };
 
-/** Text as messages of at most 300 bytes, which is all the server reads, split between characters. */
-export const text = (value: string) => {
-  const messages: Array<Buffer> = [];
+/** Text in parts of at most 300 bytes, which is all the server reads, split between characters. */
+export const parts = (value: string) => {
+  const all: Array<string> = [];
   let part = "";
-  const push = () => {
-    if (part === "") return;
+  for (const character of value) {
+    if (Buffer.byteLength(part + character) > TEXT_MOST) {
+      all.push(part);
+      part = "";
+    }
+    part += character;
+  }
+  return part === "" ? all : [...all, part];
+};
+
+export const text = (value: string) =>
+  parts(value).map((part) => {
     const bytes = Buffer.from(part, "utf8");
     const message = Buffer.alloc(5 + bytes.length);
     message.writeUInt8(1, 0);
     message.writeUInt32BE(bytes.length, 1);
     bytes.copy(message, 5);
-    messages.push(message);
-    part = "";
-  };
-  for (const character of value) {
-    if (Buffer.byteLength(part + character) > TEXT_MOST) push();
-    part += character;
-  }
-  push();
-  return messages;
-};
+    return message;
+  });
 
 /** Asks for a whole picture. */
 const keyFrame = Buffer.from([17]);
@@ -260,7 +262,8 @@ const scroll = (x: number, y: number, dx: number, dy: number, size: Size) => {
   return message;
 };
 
-const KEYS: Record<Key, number> = {
+/** What Android calls each key. */
+export const KEYS: Record<Key, number> = {
   enter: 66,
   backspace: 67,
   delete: 112,

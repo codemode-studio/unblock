@@ -686,7 +686,7 @@ fn an_agent_opening_a_device_shows_its_tab_and_who_is_in_control() {
     rt.click("device-start");
     rt.frame(0.1);
     let start = next_call(&rx, "device.start");
-    assert_eq!(start["params"]["input"], json!({"deviceId":"Pixel_9"}));
+    assert_eq!(start["params"]["input"], json!({"deviceId":"Pixel_9","threadId":"t"}));
 }
 
 #[test]

@@ -109,6 +109,40 @@ fn device_settings_say_what_each_machine_has_and_lead_to_setting_one_up() {
     assert!(rt.find("page-settings").is_none());
 }
 
+/// The Devices page with one pool, whose connection is `setting`, and the stream of settings.
+fn pool_settings(id: &str, setting: Value) -> (Runtime<Window>, Receiver<Value>, String) {
+    let (mut rt, rx) = live_runtime();
+    connect_thread(&mut rt, &rx);
+    let stream = rx
+        .try_iter()
+        .find(|call| call["params"]["id"] == "settings.changes")
+        .expect("follow settings")["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let section = json!({
+        "id":format!("{id}.pool"),"extensionId":id,"page":"devices","title":"Device pools",
+        "sectionOrder":30,"order":10,"view":format!("{id}.settings"),"settings":[setting["id"]]
+    });
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"_tag":"Snapshot","settings":[setting],"sections":[section],
+            "pages":[{"id":"devices","extensionId":"device","title":"Devices","icon":"phone","order":115}]}),
+    );
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    setup_click(&mut rt, "settings-nav-devices");
+    assert!(shows(&rt, "Device pools"));
+    (rt, rx, stream)
+}
+
+fn asked(rx: &Receiver<Value>, id: &str) -> Value {
+    rx.try_iter()
+        .find(|call| call["params"]["id"] == id)
+        .unwrap_or_else(|| panic!("nobody asked for {id}"))
+}
+
 fn simlock_gateway(value: Value) -> Value {
     json!({
         "id":"simlock.gateway","extensionId":"simlock","title":"Simlock gateway","secrets":["token"],
@@ -119,35 +153,11 @@ fn simlock_gateway(value: Value) -> Value {
 
 #[test]
 fn a_simlock_gateway_is_connected_from_its_dialog_changed_and_disconnected() {
-    let (mut rt, rx) = live_runtime();
-    connect_thread(&mut rt, &rx);
-    let stream = rx
-        .try_iter()
-        .find(|call| call["params"]["id"] == "settings.changes")
-        .expect("follow settings")["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    deliver(
-        &mut rt,
-        &stream,
-        json!({"_tag":"Snapshot",
-            "settings":[simlock_gateway(json!({"url":"","most":2,"minutes":60}))],
-            "pages":[{"id":"devices","extensionId":"device","title":"Devices","icon":"phone","order":115}],
-            "sections":[{"id":"simlock.pool","extensionId":"simlock","page":"devices","title":"Device pools",
-                "sectionOrder":30,"order":10,"view":"simlock.settings","settings":["simlock.gateway"]}]}),
+    let (mut rt, rx, stream) = pool_settings(
+        "simlock",
+        simlock_gateway(json!({"url":"","most":2,"minutes":60})),
     );
-    workspace_action(&mut rt, "open-settings");
-    rt.frame(0.2);
-    setup_click(&mut rt, "settings-nav-devices");
-    assert!(shows(&rt, "Device pools"));
     assert!(rt.find("simlock-disconnect").is_none());
-    let asked = |rx: &Receiver<Value>, id: &str| {
-        rx.try_iter()
-            .find(|call| call["params"]["id"] == id)
-            .unwrap_or_else(|| panic!("nobody asked for {id}"))
-    };
-
     setup_click(&mut rt, "simlock-connect");
     setup_click(&mut rt, "simlock-form-save");
     assert!(shows(&rt, "Enter an address that starts with https://."));
@@ -204,4 +214,71 @@ fn a_simlock_gateway_is_connected_from_its_dialog_changed_and_disconnected() {
     setup_click(&mut rt, "simlock-disconnect");
     let disconnect = asked(&rx, "simlock.disconnect");
     assert_eq!(disconnect["params"]["input"], json!({"layer":"user"}));
+}
+
+fn expo_account(value: Value) -> Value {
+    json!({
+        "id":"expo-simulators.account","extensionId":"expo-simulators","title":"Expo account",
+        "secrets":["token"],"schema":{"type":"object"},
+        "default":{"most":2,"minutes":30,"idle":10},"value":value,
+        "layer":"user","ui":{"page":"devices","hidden":true}
+    })
+}
+
+#[test]
+fn an_expo_account_is_connected_with_a_project_of_the_token_just_typed() {
+    let (mut rt, rx, stream) = pool_settings(
+        "expo-simulators",
+        expo_account(json!({"most":2,"minutes":30,"idle":10})),
+    );
+    setup_click(&mut rt, "expo-simulators-connect");
+    setup_click(&mut rt, "expo-simulators-form-save");
+    assert!(shows(&rt, "Enter an access token."));
+    fill(&mut rt, "expo-simulators-form-token", "expo_hidden");
+    assert!(!mentions(&rt, "expo_hidden"), "a secret is not drawn");
+    setup_click(&mut rt, "expo-simulators-form-project");
+    let projects = asked(&rx, "expo-simulators.projects");
+    assert_eq!(projects["params"]["input"], json!({"token":"expo_hidden"}));
+    assert!(shows(&rt, "Loading projects…"));
+    let project = json!({"id":"p1","name":"donnes/unblock"});
+    reply(&mut rt, &projects, json!({"projects":[project]}));
+    setup_click(&mut rt, "expo-simulators-form-project-p1");
+    assert!(shows(&rt, "donnes/unblock"));
+
+    for _ in 0..5 {
+        setup_click(&mut rt, "expo-simulators-form-minutes-minus");
+    }
+    setup_click(&mut rt, "expo-simulators-form-save");
+    assert!(shows(&rt, "Enter 5 or less."));
+    setup_click(&mut rt, "expo-simulators-form-idle-minus");
+    setup_click(&mut rt, "expo-simulators-form-save");
+    let connect = asked(&rx, "expo-simulators.connect");
+    assert_eq!(
+        connect["params"]["input"],
+        json!({"token":"expo_hidden","project":project,"minutes":5,"idle":5,"layer":"user"})
+    );
+    reply(&mut rt, &connect, json!({}));
+    let saved = json!({"token":"stored","project":project,"most":2,"minutes":5,"idle":5});
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"_tag":"Changed","setting":expo_account(saved)}),
+    );
+    rt.frame(0.3);
+    assert!(rt.find("expo-simulators-form").is_none());
+    assert!(shows(&rt, "donnes/unblock"));
+
+    setup_click(&mut rt, "expo-simulators-connect");
+    setup_click(&mut rt, "expo-simulators-form-project");
+    let projects = asked(&rx, "expo-simulators.projects");
+    assert_eq!(projects["params"]["input"], json!({}), "the saved token");
+    fail_page_rpc(&mut rt, &projects, "Expo can't be reached.");
+    assert!(shows(&rt, "Expo can't be reached."));
+    setup_click(&mut rt, "expo-simulators-form-project-thread");
+    setup_click(&mut rt, "expo-simulators-form-save");
+    let edit = asked(&rx, "expo-simulators.connect");
+    assert_eq!(
+        edit["params"]["input"],
+        json!({"project":null,"minutes":5,"idle":5,"layer":"user"})
+    );
 }

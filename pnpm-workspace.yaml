@@ -52,6 +52,7 @@ catalog:
   unicode-segmenter: 0.17.3
   unified: 11.0.5
   vite-plus: 1.12.0
+  werift: 0.29.5
   ws: 8.23.4
   yaml: 2.9.0
   yauzl: 3.4.0
@@ -65,6 +66,8 @@ overrides:
   micromark-util-types: 2.0.2
   # GHSA-ph72-6qx5-m2gq: cacache still asks for glob 14, which has no fix.
   "cacache>glob": 15.0.20
+  # Only its media players use it, which nothing here loads, and a download can't ship its MPL-2.0.
+  "werift>mediabunny": "-"
   # As in T3 Code: the adapter always passes the user's own Claude executable, so the SDK's bundled native binaries are cut.
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-darwin-arm64": "-"
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-darwin-x64": "-"

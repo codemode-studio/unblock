@@ -91,7 +91,11 @@ const Start = Command.make("device.start", {
     "Starts an emulator or simulator on this machine, or borrows a device from a pool, and answers once it is ready to use.",
   access: "write",
   expose: ["cli", "link"],
-  input: Here,
+  input: Schema.Struct({
+    ...Here.fields,
+    /** Whose project a pool that asks for one uses. */
+    threadId: Schema.optional(Schema.String.check(Schema.isMaxLength(256))),
+  }),
   output: Done,
 });
 
@@ -735,16 +739,16 @@ export default Extension.make({
       }),
     );
 
-    const start = (deviceId: string) =>
+    const start = (deviceId: string, thread?: string) =>
       Effect.gen(function* () {
         const one = yield* device(deviceId);
-        const starting = one.host.start(deviceId);
+        const starting = one.host.start(deviceId, thread);
         changed();
         yield* attempt(() => starting).pipe(Effect.ensuring(Effect.sync(changed)));
         return {};
       });
-    yield* Command.handle(Start, ({ deviceId }, caller) =>
-      Effect.andThen(byPerson(caller), start(deviceId)),
+    yield* Command.handle(Start, ({ deviceId, threadId }, caller) =>
+      Effect.andThen(byPerson(caller), start(deviceId, threadId)),
     );
     yield* Command.handle(Stop, ({ deviceId }, caller) =>
       Effect.gen(function* () {
@@ -781,7 +785,7 @@ export default Extension.make({
           const one = yield* device(deviceId);
           const refused = claims.claim(deviceId, one.name, caller);
           if (refused !== undefined) return yield* fail(refused);
-          yield* start(deviceId).pipe(
+          yield* start(deviceId, caller.origin === undefined ? thread : undefined).pipe(
             Effect.onError(() => Effect.sync(() => claims.release(deviceId, caller))),
           );
         }

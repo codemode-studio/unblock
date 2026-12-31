@@ -178,6 +178,7 @@ static ICONS: &[IconEntry] = &[
     brand_icon!("boat", "../../../assets/brands/boat.svg"),
     brand_icon!("tailscale", "../../../assets/brands/tailscale.svg"),
     brand_icon!("simlock", "../../../assets/brands/simlock.svg"),
+    brand_icon!("expo", "../../../assets/brands/expo.svg"),
     myna_icon!("events"),
     myna_icon!("import"),
     myna_icon!("servers"),

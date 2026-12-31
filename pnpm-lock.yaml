@@ -321,6 +321,9 @@ catalogs:
     vite-plus:
       specifier: 1.12.0
       version: 1.12.0
+    werift:
+      specifier: 0.29.5
+      version: 0.29.5
     ws:
       specifier: 8.23.4
       version: 8.23.4
@@ -335,6 +338,7 @@ overrides:
   vite: npm:@voidzero-dev/vite-plus-core@8.4.5000
   micromark-util-types: 2.0.2
   cacache>glob: 15.0.20
+  werift>mediabunny: '-'
   '@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-darwin-arm64': '-'
   '@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-darwin-x64': '-'
   '@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-linux-arm64': '-'
@@ -829,6 +833,43 @@ importers:
       vite-plus:
         specifier: 'catalog:'
         version: 1.12.0(@types/node@24.12.4)(@vitest/ui@5.1.2)(typescript@7.0.2)(yaml@2.9.0)
+
+  extensions/expo-simulators:
+    dependencies:
+      '@unblock/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@unblock/extension-device':
+        specifier: workspace:*
+        version: link:../device
+      '@unblock/extension-threads':
+        specifier: workspace:*
+        version: link:../threads
+      '@unblock/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.1
+      werift:
+        specifier: 'catalog:'
+        version: 0.29.5
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.12.4
+      '@types/ws':
+        specifier: 'catalog:'
+        version: 8.18.2
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+      vite-plus:
+        specifier: 'catalog:'
+        version: 1.12.0(@types/node@24.12.4)(@vitest/ui@5.1.2)(typescript@7.0.2)(yaml@2.9.0)
+      ws:
+        specifier: 'catalog:'
+        version: 8.23.4
 
   extensions/extensions:
     dependencies:
@@ -3369,6 +3410,9 @@ packages:
     resolution: {integrity: sha512-BLrgEcRTwX2o6gGxGOCNyMvGSp35YofuYzw9h1IMTRmKqttAZZVU67bdb9Pr2vUHA8+j3i2tJfjO6C6+4myGTA==}
     engines: {node: 18 || 20 || >=22}
 
+  base64-js@1.5.1:
+    resolution: {integrity: sha512-AKpaYlHn8t4SVbOHCy+b5+KKgvR4vrsD8vbvrbiQJps7fKDTkjkDry6ji0rUJjC0kzbNePLwzxq8iypo41qeWA==}
+
   body-parser@2.4.0:
     resolution: {integrity: sha512-Ifk1KcLrxaGt1occQagQNFNNOqRt1LFuehEnHHzB8Z6cRgIxRU1TBaiIsUiCdA+gy5PL7Y1IX31DNKkRmxtXjQ==}
     engines: {node: '>=18'}
@@ -3376,6 +3420,9 @@ packages:
   brace-expansion@5.1.6:
     resolution: {integrity: sha512-5lEFQ+l0ycwynRkc7f9Cny32Pe2tmBvE2G7qtlXR+bFo270j9N0v5pUDuJQDzbzFPwVjEEijs70FMeAnv4bsSw==}
     engines: {node: 20 || >=22}
+
+  buffer@6.0.3:
+    resolution: {integrity: sha512-FTiCpNxtwiZZHEZbcbTIcZjERVICn9yq/pDFkTl95/AxzD1naBctN7YO68riM/gLSDY7sdrMby8hofADYuuqOA==}
 
   bytes@3.1.2:
     resolution: {integrity: sha512-/Nf7TyzTx6S3yRJObOAV7956r8cr2+Oj8AC5dt8wSP3BQAoeX58NoHyCU8P8zGkNXStjTSi6fzO6F0pBdcYbEg==}
@@ -3697,6 +3744,9 @@ packages:
   iconv-lite@0.7.3:
     resolution: {integrity: sha512-IKXpvIzjnC9XTAUbVBcMfGS0EPaIXtW6v+zr+RRp+hqULEpo0owZax6wyRwPOJbWbzjYspQwusTsfVr0ifh4uQ==}
     engines: {node: '>=0.10.0'}
+
+  ieee754@1.2.1:
+    resolution: {integrity: sha512-dcyqhDvX1C46lXZcVqCpK+FtMRQVdIMN6/Df5js2zouUsqG7I6sFxitIC+7KYK29KdXOLHdu9zL4sFnoVQnqaA==}
 
   inherits@2.0.4:
     resolution: {integrity: sha512-k/vGaX4/Yla3WzyMCvTQOXYeIHvqOKtnqBduzTHpzpQZzAskKMhZ2K+EnBiSM9zGSoIFeMpXKxa4dYeZIQqewQ==}
@@ -4611,6 +4661,10 @@ packages:
       '@peculiar/asn1-schema': ^3.0.0
       '@peculiar/json-schema': ^3.0.0
       asn1js: ^4.0.0
+
+  werift@0.29.5:
+    resolution: {integrity: sha512-FD/jgRn28lbNkoKrY9+mYZ/M51oq09wUfV98EZ7T75i+cz03s08cTBrtu5STQu5jjfwoLPi54Z/3Of5aWcytUg==}
+    engines: {node: '>=22'}
 
   which@2.0.2:
     resolution: {integrity: sha512-BLI3Tl1TW3Pvl70l3yq3Y64i+awpwXqsGBYWkkqMtnbXgrMD+yj7rhW0kuEDxzJaYXGjEW5ogapKNMEKNMjibA==}
@@ -5578,6 +5632,8 @@ snapshots:
 
   balanced-match@4.0.4: {}
 
+  base64-js@1.5.1: {}
+
   body-parser@2.4.0:
     dependencies:
       bytes: 3.1.2
@@ -5595,6 +5651,11 @@ snapshots:
   brace-expansion@5.1.6:
     dependencies:
       balanced-match: 4.0.4
+
+  buffer@6.0.3:
+    dependencies:
+      base64-js: 1.5.1
+      ieee754: 1.2.1
 
   bytes@3.1.2: {}
 
@@ -5970,6 +6031,8 @@ snapshots:
   iconv-lite@0.7.3:
     dependencies:
       safer-buffer: 2.1.2
+
+  ieee754@1.2.1: {}
 
   inherits@2.0.4: {}
 
@@ -7214,6 +7277,12 @@ snapshots:
       '@peculiar/json-schema': 3.0.0
       '@peculiar/utils': 4.1.2
       asn1js: 4.1.0
+
+  werift@0.29.5:
+    dependencies:
+      '@types/multicast-dns': 7.2.4
+      buffer: 6.0.3
+      multicast-dns: 7.2.5
 
   which@2.0.2:
     dependencies:

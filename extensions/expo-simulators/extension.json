@@ -1,0 +1,7 @@
+{
+  "icon": "expo",
+  "name": "Expo Simulators",
+  "version": "0.1.0",
+  "description": "iPhones and Android phones that run on Expo's servers.",
+  "capabilities": ["secrets"]
+}

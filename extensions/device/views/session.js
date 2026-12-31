@@ -112,7 +112,7 @@ module.exports = function session({ threadId, tab, machine: runsOn }, call, inte
     setTitle(each.name);
     if (each.state !== "off") return;
     started.set(chosen, Date.now());
-    invoke(each, "start");
+    invoke(each, "start", { threadId });
   }
 
   function getDecoder() {

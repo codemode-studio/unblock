@@ -10,6 +10,11 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { FakeAndroid } from "../../../extensions/device/test/fake-android.ts";
 import { FakeXcode } from "../../../extensions/device/test/fake-xcode.ts";
+import {
+  FakeExpo,
+  PROJECT,
+  TOKEN as EXPO_TOKEN,
+} from "../../../extensions/expo-simulators/test/fake-expo.ts";
 import { FakeGateway, TOKEN } from "../../../extensions/simlock/test/fake-gateway.ts";
 import { FakeX86sim } from "../../../extensions/x86sim/test/fake-x86sim.ts";
 import { invoke, listenOn, newHome, startKernel } from "./machines-kernel.ts";
@@ -20,14 +25,16 @@ const fakes: Array<FakeAndroid> = [];
 const xcodes: Array<FakeXcode> = [];
 const x86sims: Array<FakeX86sim> = [];
 const gateways: Array<FakeGateway> = [];
+const expos: Array<FakeExpo> = [];
 const RUNS_X86SIM = process.platform === "linux" && process.arch === "x64";
 const IOS_NEEDS = RUNS_X86SIM ? "x86sim" : process.platform === "darwin" ? "Xcode" : "a Mac";
-afterEach(() => {
+afterEach(async () => {
   process.env = { ...environment };
   for (const fake of fakes.splice(0)) fake.stop();
   for (const xcode of xcodes.splice(0)) xcode.remove();
   for (const x86sim of x86sims.splice(0)) x86sim.remove();
   for (const gateway of gateways.splice(0)) gateway.stop();
+  await Promise.all(expos.splice(0).map((expo) => expo.stop()));
 });
 
 /**
@@ -432,6 +439,49 @@ describe("devices", () => {
       expect(await call(studio, "simlock.disconnect", {})).toEqual({});
       expect(await names(here)).toEqual([]);
       expect(gateway.leases.size).toBe(0);
+    },
+  );
+
+  it(
+    "runs Expo's simulators under the project chosen for them, until the account is disconnected",
+    SLOW,
+    async () => {
+      const expo = await new FakeExpo().start();
+      expos.push(expo);
+      const here = await machine("expo", false);
+      const expoOf = (command: string, input: object, caller?: Caller) =>
+        call(here, `expo-simulators.${command}`, input, caller);
+      const token = EXPO_TOKEN;
+      await call(here, "settings.set", { id: "expo-simulators.apiUrl", value: expo.url });
+
+      expect(await expoOf("connect", { token }, agent("t1"))).toContain("not available to agents");
+      expect(await expoOf("connect", {})).toContain("Enter an access token.");
+      expect(await expoOf("connect", { token: "old" })).toContain("Expo refused this access token");
+      expect(await expoOf("connect", { token, idle: 40 })).toContain("idle for longer");
+      expect(await expoOf("connect", { token, minutes: 20 })).toEqual({});
+      const phone = { deviceId: "expo-simulators:ios" };
+      expect(await ask(here, "start", phone)).toContain("Choose a project for Expo Simulators");
+      expect(expo.sessions).toEqual([]);
+
+      const project = { id: PROJECT, name: "donnes/unblock" };
+      expect(await expoOf("projects", {})).toEqual({ projects: [project] });
+      expect(await expoOf("connect", { project })).toEqual({});
+      expect(await call(here, "settings.get", { id: "expo-simulators.account" })).toMatchObject({
+        value: { token: "stored", project, minutes: 20, idle: 10 },
+      });
+      expect(await ask(here, "open", phone, agent("t1"))).toEqual({});
+      expect(await firstOf(here, "device.screen", phone)).toMatchObject({ key: true });
+      expect(expo.running).toMatchObject([{ appId: PROJECT, maxRunTimeMinutes: 20 }]);
+
+      expect(await expoOf("connect", { project: null })).toEqual({});
+      expect(expo.running).toHaveLength(1);
+      expect(await expoOf("disconnect", { layer: "space" })).toEqual({});
+      expect(expo.running).toEqual([]);
+      expect(await ask(here, "list", {})).toMatchObject({ devices: [] });
+      expect(await expoOf("connect", { layer: "space", token })).toEqual({});
+      expect(await expoOf("disconnect", { layer: "space" })).toEqual({});
+      expect(await expoOf("disconnect", {})).toEqual({});
+      expect(await ask(here, "list", {})).toMatchObject({ devices: [] });
     },
   );
 

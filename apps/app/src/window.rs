@@ -1483,6 +1483,14 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
             extension_view!("simlock/views/settings.js"),
         )
         .with(
+            "expo-simulators-settings.js",
+            extension_view!("expo-simulators/views/settings.js"),
+        )
+        .with(
+            "pool-settings.js",
+            extension_view!("device/views/pool-settings.js"),
+        )
+        .with(
             "mcp-servers-settings.js",
             extension_view!("mcp-servers/views/settings.js"),
         )

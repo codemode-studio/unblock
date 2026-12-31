@@ -19,6 +19,8 @@ const ALLOWED = new Set([
   "Zlib",
 ]);
 const NOTICE = /^(?:licen[cs]e|copying|copyright|notice|ofl|thirdpartynotice)/i;
+/** What a part says of the code in it that is others'. */
+const THIRD_PARTY = /^third[-_]party/i;
 const SKIPPED = new Set(["node_modules", "target", ".git", "test", "tests", "examples"]);
 
 const PERMISSION = `Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
@@ -49,6 +51,8 @@ export interface Part {
   readonly name: string;
   readonly licence: string;
   readonly texts: ReadonlyArray<string>;
+  /** The notices of others' code in it, which don't stand in for its own licence. */
+  readonly others?: ReadonlyArray<string>;
   /** Who wrote it and where it lives, for one published without its licence text. */
   readonly by?: string;
 }
@@ -94,14 +98,14 @@ export const isAllowed = (expression: string): boolean => {
 };
 
 /** The licence and notice files in `folder`, the folders inside it included. */
-export const noticesIn = (folder: string, depth = 4): ReadonlyArray<string> =>
+export const noticesIn = (folder: string, depth = 4, named = NOTICE): ReadonlyArray<string> =>
   fs.readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
     const file = path.join(folder, entry.name);
     if (entry.isDirectory()) {
-      return depth === 0 || SKIPPED.has(entry.name) ? [] : noticesIn(file, depth - 1);
+      return depth === 0 || SKIPPED.has(entry.name) ? [] : noticesIn(file, depth - 1, named);
     }
     return entry.isFile() &&
-      NOTICE.test(entry.name) &&
+      named.test(entry.name) &&
       !/\.(?:[cm]?[jt]sx?|rs|json|map)$/.test(entry.name)
       ? [fs.readFileSync(file, "utf8").trim()]
       : [];
@@ -134,6 +138,7 @@ export const npmParts = (modules: string): ReadonlyArray<Part> => {
       name: `${name} ${version}`,
       licence: typeof license === "string" ? license : (license?.type ?? "none"),
       texts: noticesIn(folder, 1),
+      others: noticesIn(folder, 1, THIRD_PARTY),
       by: credit(
         typeof author === "string" ? author : author?.name,
         typeof repository === "string" ? repository : repository?.url,
@@ -206,18 +211,18 @@ export const noticesOf = (parts: ReadonlyArray<Part>) => {
   const apache = parts
     .flatMap(({ texts }) => texts)
     .find((text) => /^\s*Apache License\s+Version 2\.0/.test(text));
-  const complete = parts.map((part) =>
+  const licensed = parts.map((part) =>
     part.texts.length > 0 ? part : { ...part, texts: standardText(part, apache) },
   );
-  const bare = complete.filter(({ texts }) => texts.length === 0);
+  const bare = licensed.filter(({ texts }) => texts.length === 0);
   if (bare.length > 0) {
     throw new Error(
       `These carry no licence text to include:\n${bare.map(({ name, licence }) => `  ${name}: ${licence}`).join("\n")}`,
     );
   }
   const byText = new Map<string, Array<string>>();
-  for (const { name, licence, texts } of complete) {
-    const text = [...new Set(texts)].join("\n\n");
+  for (const { name, licence, texts, others = [] } of licensed) {
+    const text = [...new Set([...texts, ...others])].join("\n\n");
     byText.set(text, [...(byText.get(text) ?? []), `${name} (${licence})`]);
   }
   return [...byText]
