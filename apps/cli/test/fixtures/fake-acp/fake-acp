@@ -336,7 +336,13 @@ const prompt = async (id, { sessionId, prompt: blocks }) => {
     content: { type: "text", text: `${name} answered.` },
   });
   update(sessionId, { sessionUpdate: "usage_update", used: 1234, size: 200000 });
-  send({ id, result: { stopReason: "end_turn" } });
+  const usage = {
+    inputTokens: 100,
+    cachedReadTokens: 900,
+    outputTokens: 5,
+    totalTokens: 1005,
+  };
+  send({ id, result: { stopReason: "end_turn", ...(name === "agy" ? { usage } : {}) } });
 };
 
 const handle = (message) => {

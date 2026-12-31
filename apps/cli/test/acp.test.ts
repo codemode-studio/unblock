@@ -796,6 +796,35 @@ describe("ACP agents", () => {
     },
   );
 
+  it("tells how much of each Antigravity turn came from the prompt cache", SLOW, async () => {
+    const context = await run(
+      Effect.gen(function* () {
+        yield* invoke("agent-antigravity.refresh", {});
+        const threadId = yield* thread(
+          "antigravity",
+          (yield* listed("antigravity"))?.models?.[0]?.slug,
+        );
+        yield* send(threadId, "hello");
+        yield* wait(threadId);
+        yield* send(threadId, "hello again");
+        yield* wait(threadId);
+        return yield* invoke<object>("threads.context", { threadId });
+      }),
+    );
+
+    const spent = { inputTokens: 1000, cachedTokens: 900 };
+    const ids = { runId: expect.any(String), itemId: expect.any(String) };
+    expect(context).toEqual({
+      usedTokens: 1234,
+      maxTokens: 200_000,
+      turns: [
+        { ...ids, text: "hello", ...spent },
+        { ...ids, text: "hello again", ...spent },
+      ],
+      parts: null,
+    });
+  });
+
   it("leaves no agent behind once the extension is off", SLOW, async () => {
     const override = NodePath.join(extensions(), "agent-acp");
     const result = await run(

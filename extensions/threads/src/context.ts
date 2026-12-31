@@ -27,8 +27,10 @@ const Turn = Schema.Struct({
   runId: RunId,
   itemId: Schema.NullOr(TurnItemId).annotate({ description: "The message that started it." }),
   text: Schema.String,
-  usedTokens: NonNegativeInt.annotate({ description: "How full the context was when it ended." }),
-  addedTokens: NonNegativeInt.annotate({
+  usedTokens: Schema.optional(NonNegativeInt).annotate({
+    description: "How full the context was when it ended; left out when the agent doesn't say.",
+  }),
+  addedTokens: Schema.optional(NonNegativeInt).annotate({
     description: "What it added, since the turn before or its last compaction.",
   }),
   inputTokens: Schema.optional(NonNegativeInt).annotate({
@@ -73,7 +75,8 @@ interface Row {
   readonly providerThreadId: string;
   readonly itemId: TurnItemId | null;
   readonly text: string | null;
-  readonly usage: string;
+  readonly endedAt: string | null;
+  readonly usage: string | null;
   readonly spent: string | null;
 }
 
@@ -109,6 +112,7 @@ const reportedIn = Effect.fnUntraced(function* (threadId: ThreadId) {
         FROM orchestration_v2_projection_messages AS message
         WHERE message.message_id = json_extract(recent.payload_json, '$.userMessageId')
       ) AS text,
+      json_extract(turn.payload_json, '$.completedAt') AS "endedAt",
       json_extract(turn.payload_json, '$.tokenUsage') AS usage,
       json_extract(turn.payload_json, '$.turnTokenUsage') AS spent
     FROM recent
@@ -117,11 +121,12 @@ const reportedIn = Effect.fnUntraced(function* (threadId: ThreadId) {
     JOIN orchestration_v2_projection_provider_turns AS turn
       ON turn.run_attempt_id = attempt.attempt_id AND turn.node_id = attempt.root_node_id
     WHERE json_extract(turn.payload_json, '$.tokenUsage') IS NOT NULL
+      OR json_extract(turn.payload_json, '$.turnTokenUsage.inputTokens') IS NOT NULL
     ORDER BY recent.ordinal, turn.ordinal
   `;
   return yield* Effect.forEach(rows, ({ usage, spent, ...row }) =>
     Effect.all({
-      usage: decodeUsage(usage),
+      usage: usage === null ? Effect.undefined : decodeUsage(usage),
       spent: spent === null ? Effect.undefined : decodeSpent(spent),
     }).pipe(Effect.map((reported) => ({ ...row, ...reported }))),
   );
@@ -177,25 +182,32 @@ const sessionOf = Effect.fnUntraced(function* (threadId: ThreadId) {
 });
 
 const spentBy = ({ usage, spent }: Reported) => {
-  const { inputTokens, cachedInputTokens } = spent?.inputTokens ? spent : usage;
-  return { input: inputTokens ?? 0, cached: cachedInputTokens };
+  const from = spent?.inputTokens ? spent : usage;
+  return { input: from?.inputTokens ?? 0, cached: from?.cachedInputTokens };
 };
+
+const reportedAt = ({ usage, endedAt }: Reported) => Date.parse(usage?.updatedAt ?? endedAt ?? "");
 
 /** One turn for each run, whose agent can have reported several times. */
 const turnsOf = (reported: ReadonlyArray<Reported>, compactions: ReadonlyArray<Compaction>) => {
   const turns: Array<Turn> = [];
-  let before: { readonly used: number; readonly at: number } | undefined;
+  let before: { readonly used: number | undefined; readonly at: number } | undefined;
   for (const rows of Map.groupBy(reported, ({ runId }) => runId).values()) {
     const last = rows.at(-1);
     if (last === undefined) continue;
-    const { usedTokens } = last.usage;
-    const at = Date.parse(last.usage.updatedAt);
+    const usedTokens = last.usage?.usedTokens;
+    const at = reportedAt(last);
     const since = before?.at ?? Number.NEGATIVE_INFINITY;
     const compaction = compactions.findLast(({ at: done }) => {
       const time = Date.parse(done);
       return time > since && time <= at;
     });
-    const from = compaction === undefined ? (before?.used ?? 0) : (compaction.tokens ?? usedTokens);
+    const from =
+      compaction !== undefined
+        ? (compaction.tokens ?? usedTokens)
+        : before === undefined
+          ? 0
+          : before.used;
     const spent = rows.map(spentBy);
     const input = spent.reduce((sum, turn) => sum + turn.input, 0);
     const known = input > 0 && spent.every(({ cached }) => cached !== undefined);
@@ -203,8 +215,10 @@ const turnsOf = (reported: ReadonlyArray<Reported>, compactions: ReadonlyArray<C
       runId: last.runId,
       itemId: last.itemId,
       text: last.text ?? "",
-      usedTokens,
-      addedTokens: Math.max(0, usedTokens - from),
+      ...(usedTokens === undefined ? {} : { usedTokens }),
+      ...(usedTokens === undefined || from === undefined
+        ? {}
+        : { addedTokens: Math.max(0, usedTokens - from) }),
       ...(known
         ? {
             inputTokens: input,
@@ -263,9 +277,9 @@ export const register = Effect.fnUntraced(function* (
       const reset =
         compacted !== undefined &&
         latest !== undefined &&
-        Date.parse(compacted.at) > Date.parse(latest.usage.updatedAt);
+        Date.parse(compacted.at) > reportedAt(latest);
       const usedTokens =
-        (reset ? compacted.tokens : latest?.usage.usedTokens) ?? session?.usedTokens ?? null;
+        (reset ? compacted.tokens : latest?.usage?.usedTokens) ?? session?.usedTokens ?? null;
       const folder = yield* workspaces.agentFolder(shell).pipe(Effect.orElseSucceed(() => null));
       const parts =
         session?.nativeId == null || !usedTokens
@@ -273,11 +287,11 @@ export const register = Effect.fnUntraced(function* (
           : yield* partsOf(session.instanceId, { sessionId: session.nativeId, folder, usedTokens });
       return {
         usedTokens,
-        maxTokens: latest?.usage.maxTokens ?? session?.maxTokens ?? null,
-        ...(latest?.usage.autoCompactThreshold === undefined
+        maxTokens: latest?.usage?.maxTokens ?? session?.maxTokens ?? null,
+        ...(latest?.usage?.autoCompactThreshold === undefined
           ? {}
           : { compactsAt: latest.usage.autoCompactThreshold }),
-        ...(reset || latest?.usage.promptCacheExpiresAt === undefined
+        ...(reset || latest?.usage?.promptCacheExpiresAt === undefined
           ? {}
           : { cacheExpiresAt: latest.usage.promptCacheExpiresAt }),
         ...(reset ? { compacted: true as const } : {}),

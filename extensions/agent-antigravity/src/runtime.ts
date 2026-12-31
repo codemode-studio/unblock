@@ -324,6 +324,7 @@ export const adapterFor = (chosen: Chosen, identity: Identity = DEFAULT_IDENTITY
         enablePostSettleContinuation: true,
         deferFinalizeForBackgroundWork: true,
         followAgentWorkState: true,
+        geminiPromptUsage: true,
         preferResumeSession: true,
         promptFailure: (cause) => classifyAntigravityPromptFailure(cause),
         makeRuntime,

@@ -210,16 +210,18 @@ function expiry(at, now) {
 function head({ use, held, now, compact, width }) {
   const last = held?.compacted ? null : held?.turns.at(-1);
   const hit = last && hitOf(last);
-  const expiresAt = use.promptCacheExpiresAt ?? held?.cacheExpiresAt;
+  const expiresAt = use?.promptCacheExpiresAt ?? held?.cacheExpiresAt;
   return row({ key: "context-head", w: "full", h: 36, gap: 20, align: "center", shrink: false }, [
-    stat(
-      "context-used",
-      use.maxTokens > 0
-        ? Math.round(Math.min(1, use.usedTokens / use.maxTokens) * 100) + "%"
-        : tokens(use.usedTokens),
-      "Context",
-      use.maxTokens > 0 ? tokens(use.usedTokens) + " / " + tokens(use.maxTokens) : "tokens",
-    ),
+    use
+      ? stat(
+          "context-used",
+          use.maxTokens > 0
+            ? Math.round(Math.min(1, use.usedTokens / use.maxTokens) * 100) + "%"
+            : tokens(use.usedTokens),
+          "Context",
+          use.maxTokens > 0 ? tokens(use.usedTokens) + " / " + tokens(use.maxTokens) : "tokens",
+        )
+      : null,
     hit == null
       ? null
       : stat(
@@ -251,9 +253,9 @@ function bars(kind, turn, top) {
   const bar = (fill, h, corner, opacity) =>
     h > 0 ? box({ w: "full", maxW: 24, h, fill, radius: corner, opacity, shrink: false }) : null;
   if (kind === "cache") return [bar("chart-blue", px(hit ?? 0), radius.xs)];
-  const added = px(turn.addedTokens);
+  const added = px(turn.addedTokens ?? 0);
   if (kind === "added") return [bar("chart-blue", added, radius.xs)];
-  const kept = px(turn.usedTokens) - added - gap;
+  const kept = px(turn.usedTokens ?? 0) - added - gap;
   return [
     bar("chart-blue", added, radius.xs),
     kept > 0 ? box({ h: gap, shrink: false }) : null,
@@ -276,7 +278,7 @@ function chart(state, { turns, compacted }, kind, jumpTo) {
   const top =
     kind === "cache"
       ? 100
-      : 1.04 * largest(kind === "added" ? (turn) => turn.addedTokens : (turn) => turn.usedTokens);
+      : 1.04 * largest((turn) => (kind === "added" ? turn.addedTokens : turn.usedTokens) ?? 0);
   return col({ key: "context-chart", w: "full", shrink: false }, [
     row({ w: "full", h: chartHeight, gap, align: "end" }, [
       ...turns.flatMap((turn, index) => {
@@ -293,8 +295,8 @@ function chart(state, { turns, compacted }, kind, jumpTo) {
               role: "button",
               label: [
                 textOf(turn),
-                "added " + tokens(turn.addedTokens),
-                tokens(turn.usedTokens) + " in context",
+                ...(turn.addedTokens == null ? [] : ["added " + tokens(turn.addedTokens)]),
+                ...(turn.usedTokens == null ? [] : [tokens(turn.usedTokens) + " in context"]),
                 ...(hit == null ? [] : ["cache hit " + hit + "%"]),
               ].join(", "),
               ...(jump ? { onPress: jump, focusable: true } : { disabled: true }),
@@ -317,7 +319,13 @@ function chart(state, { turns, compacted }, kind, jumpTo) {
   ]);
 }
 
-function turnBar(state, { turns }, kind, width) {
+const kinds = [
+  { key: "added", title: "Added", of: (turn) => turn.addedTokens },
+  { key: "total", title: "Total", of: (turn) => turn.usedTokens },
+  { key: "cache", title: "Cache hit", of: hitOf },
+];
+
+function turnBar(state, { turns }, offered, kind, width) {
   const lit = turns.find(({ runId }) => state.lit === "turn-" + runId);
   const hit = lit && hitOf(lit);
   const figure = (text) => label(text, "meta", { tabular: true, shrink: false });
@@ -325,25 +333,25 @@ function turnBar(state, { turns }, kind, width) {
     row({ grow: 1, minW: 0, gap: width < narrow ? 6 : 12, align: "center" }, [
       lit
         ? label(textOf(lit), "meta", { color: "text-strong", grow: 1, minW: 0, truncate: true })
-        : label("By turn", "section", { truncate: true }),
-      lit && (width >= narrow || kind !== "cache") ? figure("+" + tokens(lit.addedTokens)) : null,
+        : label(offered.length > 1 ? "By turn" : offered[0].title + " by turn", "section", {
+            truncate: true,
+          }),
+      lit?.addedTokens != null && (width >= narrow || kind !== "cache")
+        ? figure("+" + tokens(lit.addedTokens))
+        : null,
       hit != null && (width >= narrow || kind === "cache") ? figure(hit + "% cached") : null,
     ]),
-    ui.segments(
-      [
-        { key: "added", title: "Added" },
-        { key: "total", title: "Total" },
-        ...(turns.some((turn) => hitOf(turn) != null)
-          ? [{ key: "cache", title: "Cache hit" }]
-          : []),
-      ],
-      kind,
-      (key) => {
-        state.chart = key;
-      },
-      "context-chart-kind",
-      true,
-    ),
+    offered.length > 1
+      ? ui.segments(
+          offered,
+          kind,
+          (key) => {
+            state.chart = key;
+          },
+          "context-chart-kind",
+          true,
+        )
+      : null,
   ]);
 }
 
@@ -441,8 +449,8 @@ function section(state, { id, name, color, parts }, openFile) {
 }
 
 /**
- * What fills the context of a thread: `use` is how full it is now and `held` what the last read
- * found, null until the first one.
+ * What fills the context of a thread: `use` is how full it is now, null when that isn't known, and
+ * `held` what the last read found, null until the first one.
  */
 module.exports = (input) => {
   const { threadId, use, held, error, retry, jumpTo, openFile } = input;
@@ -459,14 +467,14 @@ module.exports = (input) => {
         }),
       ])
     : null;
-  if (!use) {
+  const turns = held?.turns ?? [];
+  if (!use && !turns.length) {
     if (failure) return col({ w: "full", px: inset }, [failure]);
     return held ? ui.emptyState({ symbol: "context", title: "Nothing in context yet" }) : null;
   }
   const state = stateOf(threadId);
-  const turns = held?.turns ?? [];
-  const kind =
-    state.chart === "cache" && !turns.some((turn) => hitOf(turn) != null) ? "added" : state.chart;
+  const offered = kinds.filter(({ of }) => turns.some((turn) => of(turn) != null));
+  const kind = (offered.find(({ key }) => key === state.chart) ?? offered[0])?.key;
   const shown = groups
     .map((group) => ({
       ...group,
@@ -484,9 +492,9 @@ module.exports = (input) => {
             label("Estimated", "count"),
           ])
         : null,
-      turns.length
+      offered.length
         ? col({ w: "full", pt: 12, gap: 10, shrink: false }, [
-            turnBar(state, held, kind, width),
+            turnBar(state, held, offered, kind, width),
             chart(state, held, kind, jumpTo),
           ])
         : null,

@@ -131,3 +131,56 @@ fn the_context_tab_compacts_an_idle_thread_and_says_what_that_does() {
     rt.frame(0.3);
     assert!(!element(&rt, "context-compact").focusable);
 }
+
+fn happened(kind: &str, payload: Value) -> Value {
+    json!({"kind":"event","event":{"type":kind,"payload":payload}})
+}
+
+#[test]
+fn the_context_tab_reads_a_turns_totals_once_it_ends() {
+    let (mut rt, rx, stream, _) = open_context("completed");
+    let call = context_calls(&rx).remove(0);
+    reply(&mut rt, &call, filled(20_000));
+    deliver(
+        &mut rt,
+        &stream,
+        happened(
+            "provider-turn.updated",
+            json!({"id":"turn","providerThreadId":"main","nodeId":"root","runAttemptId":"attempt",
+                "status":"completed","turnTokenUsage":{"inputTokens":100_000,"cachedInputTokens":50_000}}),
+        ),
+    );
+    let call = context_calls(&rx).remove(0);
+    let mut ended = filled(20_000);
+    ended["turns"][0]["cachedTokens"] = json!(50_000);
+    reply(&mut rt, &call, ended);
+    rt.frame(0.3);
+    assert!(shows(&rt, "50%") && !shows(&rt, "93%"));
+}
+
+#[test]
+fn an_agent_that_only_says_what_its_turns_cached_keeps_them_through_a_compaction() {
+    let (mut rt, rx, stream, _) = open_context("completed");
+    let call = context_calls(&rx).remove(0);
+    let turn = json!({"runId":"r","itemId":"asked","text":"Resume the upload",
+        "inputTokens":100_000,"cachedTokens":93_900});
+    let held = json!({"usedTokens":32_000,"maxTokens":200_000,"turns":[turn],"parts":null});
+    reply(&mut rt, &call, held);
+    rt.frame(0.3);
+    assert!(shows(&rt, "16%") && shows(&rt, "93%") && shows(&rt, "Cache hit by turn"));
+    assert!(rt.find("context-chart-kind").is_none());
+
+    let at = "2026-12-15T16:30:00.000Z";
+    deliver(
+        &mut rt,
+        &stream,
+        happened(
+            "turn-item.updated",
+            json!({"id":"c","runId":"r","ordinal":9,"type":"compaction","status":"completed",
+                "providerThreadId":"main","completedAt":at,"updatedAt":at}),
+        ),
+    );
+    rt.frame(0.3);
+    assert!(!shows(&rt, "16%"), "how full it is isn't known any more");
+    assert!(rt.find("context-turn-r").is_some() && rt.find("context-compact").is_some());
+}

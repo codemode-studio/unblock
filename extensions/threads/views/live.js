@@ -1657,7 +1657,7 @@ function contextTab(input) {
   return contextView({
     ...input,
     now: Date.now(),
-    use: meter?.usage ?? null,
+    use: Number.isFinite(meter?.usage?.usedTokens) ? meter.usage : null,
     held: filling.held,
     error: filling.error,
     retry: readContext,
@@ -2516,6 +2516,7 @@ function receive(answer) {
     }
     const caughtUp = Date.now() - reopenedAt < CATCH_UP_MS;
     const used = meter?.usage;
+    let turnEnded = false;
     reopenedAt = 0;
     if (caughtUp) timeline.reopen(active);
     let full = false;
@@ -2531,6 +2532,8 @@ function receive(answer) {
       )
         return { deletedThread: active };
       if (media && showsFile(item)) media.stale = true;
+      if (item.event?.type === "provider-turn.updated" && item.event.payload.turnTokenUsage)
+        turnEnded = true;
       const usage = meter?.usage;
       const thread = selectedThread;
       const checkpointed = checkpointStore.version;
@@ -2558,7 +2561,7 @@ function receive(answer) {
         sameStructure = false;
     }
     if (media?.stale && media.open) listMedia();
-    if (filling?.open && meter?.usage !== used) readContext();
+    if (filling?.open && (turnEnded || meter?.usage !== used)) readContext();
     if (full || deltas) streamRevision++;
     if (rewinding?.threadId === active && rewound(rewinding)) {
       const restore = finishRewind();
