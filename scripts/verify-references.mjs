@@ -30,6 +30,7 @@ export async function checkReferences(tools) {
     env,
     wait,
     gone,
+    until,
     tap,
     input,
     capture,
@@ -59,12 +60,18 @@ export async function checkReferences(tools) {
       (each) => each.key?.startsWith("reference-") && each.label?.startsWith(text),
     ).key;
   };
-  /** The composer moves to its place while a thread loads, so a press waits for it. */
-  const open = async (id) => {
+  /** An empty thread's composer moves up to the middle once it has loaded, so a press waits. */
+  const open = async (id, isEmpty = true) => {
+    const composer = "composer-" + id;
     await tap(id);
-    await wait({ key: "composer-" + id });
-    await capture("references-opened-" + id.replace(/\W+/g, "-"));
-    await tap("composer-" + id);
+    let last;
+    await until((shown) => {
+      const top = shown.find((e) => e.key === composer)?.rect[1];
+      const isResting = top !== undefined && top === last && (!isEmpty || top < 700);
+      last = top;
+      return isResting;
+    }, "The composer still moves");
+    await tap(composer);
   };
 
   await open(threadId);
@@ -73,10 +80,18 @@ export async function checkReferences(tools) {
   await tap(await row("offline-queue.ts, packages/sync/src"));
   await gone("references");
   await wait({ key: field, text: "Is offline-queue.ts" });
+  await run("threads.send", { threadId: other.threadId, text: "Queue the edits" });
+  const working = await nextTurn(other.threadId);
   await type("in @edits");
-  await wait({ key: "references", text: "Offline edits after sleep" });
-  await key("Enter");
+  const listed = await row("Offline edits after sleep, Working");
+  const { rect: spot } = (await capture("references-threads")).find((e) => e.key === listed);
+  const middle = { x: spot[0] + spot[2] / 2, y: spot[1] + spot[3] / 2 };
+  await input({ type: "down", ...middle });
+  await capture("references-pressed");
+  await input({ type: "up", ...middle });
   await gone("references");
+  await finish(working, "queued", "Queued.");
+  passed("The menu shows the thread at work, and a held press picks it");
   await type("or @index");
   await wait({ key: "references", text: "apps/desktop/src" });
   await capture("references-two-files");
@@ -123,7 +138,7 @@ export async function checkReferences(tools) {
   await capture("references-folder-open");
   passed("A press opens the file or the folder a message names");
 
-  await open(other.threadId);
+  await open(other.threadId, false);
   await type("/ship the fix");
   await key("Enter");
   const shipping = await nextTurn(other.threadId);
@@ -177,7 +192,17 @@ export async function checkReferences(tools) {
   await tap(threadId);
   await wait({ key: field, text: "Look in sync" });
   await tap(field);
-  await type("and @reconcile");
+  await run("threads.send", { threadId: other.threadId, text: "Queue the rest" });
+  const again = await nextTurn(other.threadId);
+  await type("and @off");
+  const says = (label) =>
+    until((shown) => shown.some((e) => e.label === label && e.role === "menuitem"), "No " + label);
+  await says("Offline edits after sleep, Working");
+  await capture("references-light-threads");
+  await finish(again, "rest", "Queued.");
+  await says("Offline edits after sleep");
+  for (let left = 3; left; left--) await key("Backspace");
+  await type("reconcile");
   await wait({ key: "references", text: "reconcile" });
   await capture("references-light");
   await key("Enter");

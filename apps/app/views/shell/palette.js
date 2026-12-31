@@ -1,6 +1,6 @@
 const { shortcuts } = require("@rune/ui");
 const rpc = require("./rpc");
-const { ageOf } = require("./sidebar");
+const { threadAge } = require("./time");
 const {
   box,
   button,
@@ -21,8 +21,9 @@ const {
   reveal,
   row,
   searchField,
+  threadStatus,
+  threadStatusIcon,
   tile,
-  tooltip,
 } = require("./view");
 
 const RECENT_THREAD_LIMIT = 12;
@@ -122,15 +123,7 @@ function strong(group) {
 function trailing(item, running) {
   return [
     running ? icon("working", "text-interactive", 11) : null,
-    item.status === "attention"
-      ? tooltip({ text: "Needs attention" }, [icon("attention", "status-warning", 13)])
-      : null,
-    item.status === "working"
-      ? tooltip({ text: "Working" }, [icon("working", "text-interactive", 11)])
-      : null,
-    item.status === "waiting"
-      ? tooltip({ text: "Waiting on background work" }, [icon("waiting", "icon-weaker", 13)])
-      : null,
+    threadStatusIcon(item.status),
     item.pin
       ? box({ shrink: false, ...(item.pin.on ? {} : { revealOnHover: true }) }, [
           iconButton({
@@ -495,14 +488,8 @@ module.exports = function createPalette({
           .join(" · ") ||
           undefined),
       project,
-      status: thread.needsYou
-        ? "attention"
-        : thread.working
-          ? "working"
-          : thread.waitingSince
-            ? "waiting"
-            : null,
-      age: ageOf(at ? { updatedAt: at } : thread, ctx.now),
+      status: threadStatus(thread),
+      age: threadAge(at ? { updatedAt: at } : thread, ctx.now),
       current,
       run: () => selectThread(threadId),
     };

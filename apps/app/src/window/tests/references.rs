@@ -22,6 +22,24 @@ fn composing() -> (Runtime<Window>, Receiver<Value>) {
     (rt, rx)
 }
 
+fn listed(id: &str, title: &str) -> Value {
+    json!({"threadId":id,"projectId":"p","title":title,"section":"active","orderKey":id,
+        "needsYou":null,"working":false,"workingSince":null,"updatedAt":"2026-12-11T14:58:00.000Z"})
+}
+
+fn list_threads(rt: &mut Runtime<Window>, watch: &Value, threads: &[(&str, &str)]) {
+    let rows: Vec<_> = threads
+        .iter()
+        .map(|(id, title)| listed(id, title))
+        .collect();
+    deliver(
+        rt,
+        watch["id"].as_str().unwrap(),
+        json!({"kind":"snapshot","rows":rows,"olderSettled":[],
+            "projects":[{"id":"p","title":"unblock","workspaceRoot":"/repo"}]}),
+    );
+}
+
 pub(super) fn answer_files(rt: &mut Runtime<Window>, rx: &Receiver<Value>, paths: &[&str]) {
     let entries: Vec<_> = paths
         .iter()
@@ -33,12 +51,13 @@ pub(super) fn answer_files(rt: &mut Runtime<Window>, rx: &Receiver<Value>, paths
             Some("projects.searchEntries") => {
                 reply(rt, &call, json!({"entries": entries, "truncated": false}));
             }
-            Some("threads.list") => reply(
-                rt,
-                &call,
-                json!({"threads":[{"threadId":"t","title":"This one"},
-                    {"threadId":"thread:2","title":"Queue [draft]"}],"nextCursor":null,"total":2}),
-            ),
+            Some("threads.sidebar") => {
+                list_threads(
+                    rt,
+                    &call,
+                    &[("t", "This one"), ("thread:2", "Queue [draft]")],
+                );
+            }
             _ => {}
         }
     }
@@ -79,6 +98,62 @@ fn what_is_picked_from_the_menu_at_the_caret_goes_into_the_text() {
     assert_eq!(
         sent["params"]["input"]["text"],
         r"Is [queue.ts](test/queue.ts) in [Queue \[draft\]](unblock://thread/thread:2) "
+    );
+}
+
+#[test]
+fn a_press_that_lasts_picks_from_the_menu_and_leaves_the_keyboard_in_the_text() {
+    let (mut rt, rx) = composing();
+    types(&mut rt, "Is @que");
+    answer_files(&mut rt, &rx, &["src/queue.ts", "test/queue.ts"]);
+    until(&mut rt, "the menu", |rt| rt.find("reference-1").is_some());
+    let [x, y, w, h] = rect(&rt, "reference-1");
+    let (x, y) = (x + w / 2., y + h / 2.);
+    rt.pointer_move(x, y);
+    rt.frame(0.1);
+    rt.pointer_down(x, y);
+    for _ in 0..6 {
+        rt.frame(0.016);
+    }
+    rt.pointer_up(x, y);
+    until(&mut rt, "the file", |rt| {
+        message(rt) == "Is [queue.ts](test/queue.ts) "
+    });
+    assert_eq!(focused(&rt).as_deref(), Some("composer-t"));
+}
+
+#[test]
+fn a_thread_in_the_menu_has_the_title_and_status_the_sidebar_shows() {
+    let (mut rt, rx) = composing();
+    types(&mut rt, "Is @que");
+    let watch = next_call(&rx, "threads.sidebar");
+    list_threads(&mut rt, &watch, &[("thread:2", "Queue one")]);
+    let says = |rt: &Runtime<Window>, label: &str| {
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("reference-0") && e.label.as_deref() == Some(label))
+    };
+    until(&mut rt, "the thread", |rt| says(rt, "Queue one"));
+
+    let mut row = listed("thread:2", "Queue renamed");
+    row["working"] = json!(true);
+    let stream = watch["id"].as_str().unwrap();
+    deliver(&mut rt, stream, json!({"kind":"row.updated","row":row}));
+    until(&mut rt, "the work", |rt| says(rt, "Queue renamed, Working"));
+    row["needsYou"] = json!("input");
+    deliver(&mut rt, stream, json!({"kind":"row.updated","row":row}));
+    until(&mut rt, "the question", |rt| {
+        says(rt, "Queue renamed, Needs attention")
+    });
+
+    press(&mut rt, rune::Key::Enter);
+    until(&mut rt, "the title", |rt| {
+        message(rt) == "Is [Queue renamed](unblock://thread/thread:2) "
+    });
+    assert!(
+        rx.try_iter()
+            .any(|frame| frame["params"]["requestId"] == stream),
+        "the menu closed and went on following the threads"
     );
 }
 
@@ -145,11 +220,10 @@ fn what_comes_late_leaves_the_highlight_where_it_was_put() {
             .find(|call| call["params"]["id"] == id)
             .unwrap()
     };
-    reply(
+    list_threads(
         &mut rt,
-        asked("threads.list"),
-        json!({"threads":[{"threadId":"thread:2","title":"Queue one"},
-            {"threadId":"thread:3","title":"Queue two"}],"nextCursor":null,"total":2}),
+        asked("threads.sidebar"),
+        &[("thread:2", "Queue one"), ("thread:3", "Queue two")],
     );
     until(&mut rt, "the threads", |rt| {
         rt.find("reference-1").is_some()

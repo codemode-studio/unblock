@@ -289,7 +289,7 @@ function inspector(call) {
     assert.deepEqual(await run("scripted.next-response"), { requestId, decision });
     return { id: requestId, state: "resolved", decision };
   };
-  return { wait, gone, tap, type, input, send, capture, decide };
+  return { wait, until, gone, tap, type, input, send, capture, decide };
 }
 
 function draftRows(elements) {
@@ -351,7 +351,7 @@ const check = async (socket) => {
 
   await using display = await headlessDisplay();
   const drive = async (call) => {
-    const { wait, gone, tap, type, input, send, capture, decide } = inspector(call);
+    const { wait, until, gone, tap, type, input, send, capture, decide } = inspector(call);
     const escape = () => input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
     const inspectConnection = async () => {
       await tap("developer");
@@ -1388,7 +1388,7 @@ const check = async (socket) => {
       machines,
       pairing,
       citations: () => checkCitations({ ...page, repo, gone, type }),
-      references: () => checkReferences({ ...page, repo, env, gone }),
+      references: () => checkReferences({ ...page, repo, env, gone, until }),
       secrets: () => checkSecrets({ ...page, repo, gone, type }),
       "mcp-servers": () => checkMcpServers({ ...page, home, gone }),
       "side-chats": () => checkSideChats({ ...page, repo, gone, type }),

@@ -1023,3 +1023,28 @@ fn a_skill_outside_the_project_of_a_linked_thread_is_brought_over_to_read() {
         json!({"threadId":"far","path":path,"machine":"studio"})
     );
 }
+
+#[test]
+fn the_menu_at_the_caret_of_a_thread_elsewhere_lists_the_threads_there() {
+    let (mut rt, rx, _) = linked();
+    open_far(&mut rt, &rx);
+    rt.click("composer-far");
+    super::terminal::types(&mut rt, "Is @oth");
+    let watch = there(&rx, "threads.sidebar");
+    assert_eq!(watch["params"]["input"]["machine"], "studio");
+    deliver(
+        &mut rt,
+        watch["id"].as_str().unwrap(),
+        json!({"item":{"kind":"snapshot","projects":[
+            {"id":"p","title":"Project","workspaceRoot":"/there/repo"}
+        ],"rows":[
+            {"threadId":"other","projectId":"p","title":"Other work","section":"active",
+             "orderKey":"a","waitingSince":"2026-12-15T10:10:00Z","updatedAt":"2026-12-15T10:10:00Z"}
+        ],"olderSettled":[]}}),
+    );
+    super::terminal::until(&mut rt, "the thread there", |rt| {
+        rt.elements()
+            .iter()
+            .any(|e| e.label.as_deref() == Some("Other work, Waiting on background work"))
+    });
+}

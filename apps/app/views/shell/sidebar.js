@@ -35,6 +35,8 @@ const {
   sidebarHeading,
   slot,
   textField,
+  threadStatus,
+  threadStatusIcon,
   radius,
   sidebarLayout,
   toolbarLayout,
@@ -43,6 +45,7 @@ const {
   titlebar: titlebarRow,
 } = require("./view");
 const developer = require("./developer");
+const { threadAge } = require("./time");
 const { ask: askSnooze, snoozeItems } = require("./snooze");
 
 const { rowPad } = sidebarLayout;
@@ -98,21 +101,6 @@ function threadInClosedShelf(snapshot, layout, selection) {
   if (!thread || listsUnderProject(thread.section, layout) || shelfOpen(thread.section))
     return null;
   return selection;
-}
-
-function ageOf(thread, now) {
-  const since =
-    (thread.working && thread.workingSince) ||
-    thread.waitingSince ||
-    (thread.section === "settled" && thread.settledAt) ||
-    thread.updatedAt;
-  const ms = Date.parse(since);
-  if (!Number.isFinite(ms) || !Number.isFinite(now)) return null;
-  const minutes = Math.max(0, Math.floor((now - ms) / 60000));
-  if (minutes >= 1440) return Math.floor(minutes / 1440) + "d";
-  if (minutes >= 60)
-    return Math.floor(minutes / 60) + "h" + (minutes % 60 ? " " + (minutes % 60) + "m" : "");
-  return minutes + "m";
 }
 
 function compare(a, b) {
@@ -1732,7 +1720,7 @@ function render(
         driver: snapshot.drivers.get(thread.providerInstanceId),
         selected,
         live: !!live,
-        age: ageOf(thread, snapshot.now),
+        age: threadAge(thread, snapshot.now),
         unsent: !!snapshot.unsent?.has(key),
         byProject,
         actionsOpen: showActions,
@@ -1775,17 +1763,10 @@ function render(
       );
     }
     const selected = !open && members.some((t) => t.threadId === selection);
-    const urgent = needsYou
-      ? tooltip({ text: "Needs attention", side: "right" }, [
-          icon("attention", "status-warning", 13),
-        ])
-      : working
-        ? tooltip({ text: "Working", side: "right" }, [icon("working", "text-interactive", 11)])
-        : waiting
-          ? tooltip({ text: "Waiting on background work", side: "right" }, [
-              icon("waiting", "icon-weaker", 13),
-            ])
-          : null;
+    const urgent = threadStatusIcon(
+      threadStatus({ needsYou, working, waitingSince: waiting }),
+      "right",
+    );
     const actions = (menuOpen, toggleMenu) => (held) =>
       live && (!live.connected || (project && !project.noProject && !live.listed(project)))
         ? [urgent, label(String(members.length), "meta", { tabular: true })]
@@ -1841,7 +1822,7 @@ function render(
       }
       const menuOpen = groupMenu?.key === key;
       const held = menuOpen || settlingHeader === key;
-      const age = ageOf(first, snapshot.now);
+      const age = threadAge(first, snapshot.now);
       return item(
         key,
         title,
@@ -2106,7 +2087,6 @@ function render(
   return sidebar;
 }
 module.exports = {
-  ageOf,
   indexSidebar,
   render,
   revealThread,

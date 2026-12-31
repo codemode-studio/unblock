@@ -2937,6 +2937,23 @@ function trail(child) {
   return ui.row({ w, center: true, shrink: false }, [child]);
 }
 
+/** What a thread's row says of it, nothing while it is at rest. */
+function threadStatus({ needsYou, working, waitingSince }) {
+  return needsYou ? "attention" : working ? "working" : waitingSince ? "waiting" : null;
+}
+
+const threadStatuses = {
+  attention: { text: "Needs attention", color: "status-warning", size: 13 },
+  working: { text: "Working", color: "text-interactive", size: 11 },
+  waiting: { text: "Waiting on background work", color: "icon-weaker", size: 13 },
+};
+
+function threadStatusIcon(status, side) {
+  if (!status) return null;
+  const { text, color, size } = threadStatuses[status];
+  return withTooltip(icon(status, color, size), text, { side });
+}
+
 /** The handle that reorders its row. `along` is the `pitch` of the rows, or the `rows` and this `row`. */
 function grip({ key, title, onMove, h = 28, color = "text-weaker", ...along }) {
   const disabled = !onMove;
@@ -3054,6 +3071,9 @@ module.exports = {
   disclosureTitle,
   sidebarHeading,
   trail,
+  threadStatus,
+  threadStatuses,
+  threadStatusIcon,
   tile,
   noProject,
   spaceTile,

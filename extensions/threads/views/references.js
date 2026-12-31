@@ -6,11 +6,17 @@ const {
   icon,
   label,
   menuLayout,
+  noProject,
   radius,
   reveal,
   rich,
   row,
+  threadStatus,
+  threadStatuses,
+  threadStatusIcon,
+  tile,
 } = require("./view");
+const { threadAge } = require("./time");
 
 const KINDS = {
   "@": ["bot", "routine", "file", "folder", "thread"],
@@ -67,6 +73,8 @@ const kept = new Map();
 /** The skill lists asked for a message that names one, by the key they are kept under. */
 const askedLists = new Set();
 let listsRead = 0;
+/** The threads and projects the sidebar shows on `machine`, live while `watch` runs. */
+let sidebar = { rows: new Map(), projects: new Map() };
 
 const basename = (path) => path.slice(path.lastIndexOf("/") + 1);
 const folderOf = (path) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
@@ -145,21 +153,61 @@ function searchFiles(place, query) {
   });
 }
 
+function followSidebar(place) {
+  if (sidebar.machine !== place.machine) {
+    unfollowSidebar();
+    sidebar = { machine: place.machine, rows: new Map(), projects: new Map() };
+  }
+  sidebar.watch ??= place.watch("threads.sidebar", {});
+}
+
+function unfollowSidebar() {
+  sidebar.watch?.stop();
+  sidebar.watch = null;
+}
+
+function sidebarChanged(item) {
+  const { rows, projects } = sidebar;
+  if (item.kind === "snapshot") {
+    sidebar.rows = new Map(item.rows.map((thread) => [thread.threadId, thread]));
+    sidebar.projects = new Map(item.projects.map((project) => [project.id, project]));
+  } else if (item.kind === "row.updated") rows.set(item.row.threadId, item.row);
+  else if (item.kind === "row.removed") rows.delete(item.threadId);
+  else if (item.kind === "project.updated") projects.set(item.project.id, item.project);
+  else if (item.kind === "project.removed") projects.delete(item.projectId);
+}
+
+/** The threads the sidebar shows, last changed first, then the older ones a search found. */
+function threadItems() {
+  const { rows, projects } = sidebar;
+  const shown = [...rows.values()]
+    .toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+    .map((thread) => ({
+      kind: "thread",
+      id: thread.threadId,
+      name: thread.title,
+      project: thread.noProject ? noProject : projects.get(thread.projectId),
+      status: threadStatus(thread),
+      age: threadAge(thread, Date.now()),
+    }));
+  const older = (open.matches ?? [])
+    .filter(({ threadId }) => !rows.has(threadId))
+    .map(({ threadId, title, projectId }) => ({
+      kind: "thread",
+      id: threadId,
+      name: title,
+      project: projects.get(projectId),
+    }));
+  return shown.concat(older).filter(({ id }) => id !== open.threadId);
+}
+
 function searchThreads(place, query) {
-  const known = (threads) =>
-    threads
-      .filter(({ threadId }) => threadId !== place.threadId)
-      .map(({ threadId, title, status }) => ({
-        kind: "thread",
-        id: threadId,
-        name: title,
-        detail: status === "running" ? "Working" : "",
-      }));
-  look(place, "threads.list", { limit: 100 }, (r) => add("thread", known(r.threads)), true);
+  followSidebar(place);
   if (query.trim().length > 1)
-    look(place, "threads.search", { query, limit: 20 }, ({ matches }) =>
-      add("thread", known(matches.filter(({ matchedIn }) => matchedIn === "title"))),
-    );
+    look(place, "threads.search", { query, limit: 20 }, ({ matches }) => {
+      if (open.query === query)
+        open.matches = matches.filter(({ matchedIn }) => matchedIn === "title");
+    });
 }
 
 function searchIssues(place, query) {
@@ -244,6 +292,7 @@ function skillFile(place, name) {
 function offline() {
   waiting.clear();
   askedLists.clear();
+  sidebar.watch = null;
 }
 
 function searchSkills(place) {
@@ -285,6 +334,7 @@ function follow(place, { sign, query, start }) {
   const { threadId } = place;
   if (closed?.threadId === threadId && closed.sign === sign && closed.start === start) return;
   closed = null;
+  if (sign !== "@") unfollowSidebar();
   if (open?.threadId !== threadId || open.sign !== sign || open.start !== start)
     open = { session: ++sessions, threadId, sign, start, found: {} };
   open.query = query;
@@ -299,6 +349,7 @@ function follow(place, { sign, query, start }) {
 
 function leave() {
   clearTimeout(open?.rest);
+  unfollowSidebar();
   open = closed = null;
 }
 
@@ -309,6 +360,11 @@ function dismiss() {
 }
 
 function receive(frame) {
+  if (sidebar.watch && frame.id === sidebar.watch.key) {
+    if (frame.chunk) for (const { item } of frame.result) sidebarChanged(item);
+    else sidebar.watch = null;
+    return true;
+  }
   const then = waiting.get(frame.id);
   if (!then || frame.chunk) return false;
   waiting.delete(frame.id);
@@ -335,7 +391,7 @@ function fit(item, query) {
 function groups() {
   const query = open.query.toLowerCase();
   return KINDS[open.sign].flatMap((kind) => {
-    const fits = (open.found[kind] ?? [])
+    const fits = (kind === "thread" ? threadItems() : (open.found[kind] ?? []))
       .map((item) => [fit(item, query), item])
       .filter(([score]) => score)
       .toSorted(([a], [b]) => b - a)
@@ -373,6 +429,7 @@ function markOf({ kind, symbol, state }) {
 function leading(item) {
   if (item.kind === "file") return fileIcon({ path: item.path, size: 16 });
   if (item.kind === "bot") return botPortrait(item.name, item.avatar, 16);
+  if (item.project) return tile(item.project, 16);
   const [symbol, color] = markOf(item);
   return row({ w: 16, justify: "center" }, [icon(symbol, color, 15)]);
 }
@@ -384,7 +441,14 @@ function itemRow(item, index, at, take) {
     {
       key: "reference-" + index,
       role: "menuitem",
-      label: [item.number && "#" + item.number, shown, item.detail].filter(Boolean).join(", "),
+      label: [
+        item.number && "#" + item.number,
+        shown,
+        item.detail,
+        item.status && threadStatuses[item.status].text,
+      ]
+        .filter(Boolean)
+        .join(", "),
       selected: index === at,
       onPress: () => take(item),
       w: "full",
@@ -406,6 +470,12 @@ function itemRow(item, index, at, take) {
       item.detail
         ? row({ grow: 1, minW: 72, justify: "end" }, [
             label(item.detail, "meta", { truncate: true, minW: 0 }),
+          ])
+        : null,
+      item.kind === "thread"
+        ? row({ grow: 1, shrink: false, justify: "end", align: "center", gap: menuLayout.gap }, [
+            threadStatusIcon(item.status),
+            item.age ? label(item.age, "meta", { tabular: true, shrink: false }) : null,
           ])
         : null,
     ],
@@ -459,7 +529,6 @@ function menu(threadId, field, choose) {
         ],
   );
   return {
-    // It takes no focus, so typing goes on in the field.
     node: caretMenu({ anchor: field + "-trigger-" + open.start, gap: 8 }, [
       items.length ? reveal({ target: "reference-" + at }, [surface]) : surface,
     ]),

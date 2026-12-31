@@ -188,6 +188,10 @@ function placeOf(threadId, folder, modelSelection, commands) {
     instanceId: modelSelection?.instanceId,
     commands: commands && [...commands, "model"],
     ask: (id, input) => ask("command.invoke", id, input),
+    watch(id, input) {
+      const key = ask("stream.subscribe", id, input);
+      return { key, stop: () => interrupt(key) };
+    },
   };
 }
 

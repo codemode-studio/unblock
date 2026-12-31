@@ -1697,6 +1697,7 @@ fn caret_menu() -> HostNode {
                 };
                 let menu = child
                     .clone()
+                    .preserve_focus_on_press(true)
                     .anchored_rect_fit(mark, Side::Top, Align::Start, gap);
                 el().absolute(0., 0.).portal(FLOATING, menu)
             }))

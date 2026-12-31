@@ -191,6 +191,22 @@ function ago(time) {
   return Math.floor(minutes / 1440) + "d ago";
 }
 
+/** How long `thread` has worked, waited or been settled, or how long ago it changed. */
+function threadAge(thread, now) {
+  const since =
+    (thread.working && thread.workingSince) ||
+    thread.waitingSince ||
+    (thread.section === "settled" && thread.settledAt) ||
+    thread.updatedAt;
+  const ms = Date.parse(since);
+  if (!Number.isFinite(ms) || !Number.isFinite(now)) return null;
+  const minutes = Math.max(0, Math.floor((now - ms) / 60000));
+  if (minutes >= 1440) return Math.floor(minutes / 1440) + "d";
+  if (minutes >= 60)
+    return Math.floor(minutes / 60) + "h" + (minutes % 60 ? " " + (minutes % 60) + "m" : "");
+  return minutes + "m";
+}
+
 function seconds(from, to) {
   return Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 1000));
 }
@@ -225,5 +241,6 @@ module.exports = {
   snoozeUnit,
   snoozeUnits,
   snoozeUntil,
+  threadAge,
   weekdayOf,
 };
