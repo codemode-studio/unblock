@@ -623,6 +623,55 @@ fn a_threads_pages_open_by_themselves_near_the_screen_and_close_when_it_leaves()
 }
 
 #[test]
+fn a_page_in_the_files_panel_fills_it_and_is_drawn_from_the_whole_file() {
+    let folder = crate::scratch_path("files-page");
+    std::fs::create_dir_all(&folder).unwrap();
+    let start = "<h1>Long</h1>";
+    std::fs::write(folder.join("long.html"), format!("{start}<p>The end</p>")).unwrap();
+    let kernel = Shell::new();
+    let (mut rt, rx) = kernel.runtime();
+    let _thread = connect(&mut rt, &rx);
+    let pages = rt.state.browser.shown_pages.host();
+    let engine = Engine::listen_at(pages.engine_socket().unwrap());
+    sidebar_change(
+        &mut rt,
+        json!({"kind":"row.updated","row":{"threadId":"t","projectId":"p","title":"Live",
+            "section":"active","orderKey":"a","updatedAt":"2026-12-15T10:10:00Z",
+            "worktreePath":folder.to_string_lossy(),"branch":"un/test"}}),
+    );
+    rt.update(|window, _| {
+        let open = json!({"t":{"openPanel":{"kind":"code","path":"long.html"}}});
+        let script = &window.shell.script;
+        script.call("patch", [Data::from_json(&open)]).unwrap();
+    });
+    rt.frame(0.4);
+    let answer = |rt: &mut Runtime<Window>| {
+        let read = next_call(&rx, "projects.readFile");
+        let file = json!({"relativePath":"long.html","binary":false,"contents":start,
+            "byteLength":2_000_000,"truncated":true});
+        reply(rt, &read, file);
+    };
+    answer(&mut rt);
+    let open = engine.hears(&mut rt, "open_tab");
+    assert!(document(&open).contains("<p>The end</p>"));
+
+    let page = "html-page-frame-code-html-source-t-long.html-new";
+    let before = rect(&rt, page);
+    engine.points(&mut rt, json!({"height": 9000, "drawn": true}));
+    until(&mut rt, "the page heard", |_| {
+        engine.waits.lock().unwrap().is_some()
+    });
+    rt.frame(0.1);
+    assert_eq!(rect(&rt, page), before, "a page outgrew its panel");
+
+    rt.click("code-reload");
+    rt.frame(0.1);
+    answer(&mut rt);
+    engine.hears(&mut rt, "reload");
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
 fn a_reply_of_many_models_draws_only_those_on_the_screen() {
     let kernel = Shell::new();
     let (mut rt, rx) = kernel.runtime();

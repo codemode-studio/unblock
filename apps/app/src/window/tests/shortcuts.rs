@@ -859,39 +859,3 @@ fn an_open_image_preview_keeps_keys_from_the_views_behind_it() {
     rt.frame(0.1);
     keys_stay_behind(&mut rt, "file-preview");
 }
-
-pub(super) fn shown_preview() -> (Runtime<Window>, Receiver<Value>) {
-    web_surface::fake::install();
-    let (mut rt, rx, stream) = active_thread();
-    deliver(
-        &mut rt,
-        &stream,
-        json!({
-            "kind": "snapshot",
-            "projection": {
-                "thread": { "id": "t" },
-                "runs": [{ "id": "r1", "status": "completed" }],
-                "visibleTurnItems": [{ "item": {
-                    "id": "chart",
-                    "type": "dynamic_tool",
-                    "runId": "r1",
-                    "status": "completed",
-                    "toolName": "chart",
-                    "output": { "unblockMcpApp": { "tool": "chart", "html": "<h1>98ms p95</h1>" } }
-                } }]
-            }
-        }),
-    );
-    rt.frame(0.3);
-    rt.click("ws-show-tool-surface-chart-false");
-    rt.frame(0.2);
-    (rt, rx)
-}
-
-#[test]
-fn an_expanded_preview_keeps_keys_from_the_views_behind_it() {
-    let (mut rt, _rx) = shown_preview();
-    rt.click("ws-expand-tool-surface-chart");
-    rt.frame(0.3);
-    keys_stay_behind(&mut rt, "ws-close-expanded-tool-surface-chart");
-}

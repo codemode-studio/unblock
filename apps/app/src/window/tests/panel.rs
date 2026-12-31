@@ -236,7 +236,6 @@ fn files_virtual_reveal_and_controls_preserve_identity_and_selection() {
 
 #[test]
 fn live_project_script_runs_in_a_new_terminal_tab_and_claims_control_when_done() {
-    web_surface::fake::install();
     let shell = super::terminal::Shell::new();
     let (mut rt, rx) = shell.runtime();
     let stream = connect_thread(&mut rt, &rx);
@@ -1612,7 +1611,6 @@ fn linked_items_modal_keeps_refusals_in_dialog_and_read_errors_compact() {
 
 #[test]
 fn code_html_and_3d_previews_fill_panel_and_resolve_inside_worktree() {
-    let browser = web_surface::fake::install();
     let base = crate::scratch_path("code-preview");
     let repo = base.join("repo");
     let worktree = base.join("worktree");
@@ -1654,14 +1652,10 @@ fn code_html_and_3d_previews_fill_panel_and_resolve_inside_worktree() {
         json!({"relativePath":"report.html","binary":false,"contents":"<h1>Report</h1>","byteLength":15,"truncated":false}),
     );
     let panel_rect = rect(&rt, "panel");
-    let html_surface = rect(&rt, "ws-surface-code-html-source-t-report.html-new");
+    let html_surface = rect(&rt, "html-page-frame-code-html-source-t-report.html-new");
     assert_eq!(
         html_surface[2], panel_rect[2],
         "HTML file preview must fill the full panel width without a card wrapper"
-    );
-    assert!(
-        rt.find("ws-card-code-html-source-t-report.html-new-false")
-            .is_none()
     );
     rt.click("code-preview");
     rt.frame(0.2);
@@ -1683,8 +1677,6 @@ fn code_html_and_3d_previews_fill_panel_and_resolve_inside_worktree() {
         "HTML preview reload must re-read the file from disk and clear cached source highlights"
     );
 
-    let start = "<h1>Long</h1>";
-    std::fs::write(worktree.join("long.html"), format!("{start}<p>The end</p>")).unwrap();
     rt.update(|s, _| {
         s.shell
             .script
@@ -1701,18 +1693,9 @@ fn code_html_and_3d_previews_fill_panel_and_resolve_inside_worktree() {
     reply(
         &mut rt,
         &read_long,
-        json!({"relativePath":"long.html","binary":false,"contents":start,"byteLength":2_000_000,"truncated":true}),
+        json!({"relativePath":"long.html","binary":false,"contents":"<h1>Long</h1>","byteLength":2_000_000,"truncated":true}),
     );
     rt.frame(0.2);
-    let drawn = |text: &str| {
-        browser.borrow().iter().any(|(method, params)| {
-            method == "Page.setDocumentContent" && params["html"].as_str().unwrap().contains(text)
-        })
-    };
-    assert!(
-        drawn("The end"),
-        "a page too long to read whole must still be drawn to its end"
-    );
     assert!(!shows(&rt, "Showing the first 1 MiB"));
     rt.click("code-preview");
     rt.frame(0.2);

@@ -270,15 +270,10 @@ const cutLabel = ({ nextOffset, contents }) =>
 
 /** What a page is drawn from: the file when its text is read in parts, else that text. */
 function pageOf(input, doc, file) {
-  const folder = input.cwd ?? input.project?.workspaceRoot;
   if (!(file.inParts ?? file.truncated) || input.tab.side === "old")
-    return { html: doc.body ?? doc.lines.join("\n"), cwd: input.linked ? undefined : folder };
+    return { html: doc.body ?? doc.lines.join("\n") };
   const { root, rel, node } = placeOf(input, file);
-  if (node) return { node };
-  return {
-    src: rel.replace(/[%?#]/g, encodeURIComponent),
-    cwd: rel.startsWith("/") ? rel.slice(0, rel.lastIndexOf("/")) || "/" : root,
-  };
+  return node ? { node } : { path: within(root, rel) };
 }
 
 const modelPath = (input, file) =>
@@ -349,15 +344,13 @@ function content(input, doc, file, line, find) {
     const { node: waiting, ...page } = pageOf(input, doc, file);
     if (waiting) return waiting;
     return box({ key: "html-preview", w: "full", grow: 1, minH: 0, clip: true }, [
-      ui.webSurface({
+      ui.htmlPage({
         id: "code-html-" + doc.key,
-        kind: "html",
         title: nameOf(input.tab.path),
         ...page,
         width: panelW,
         height: panelH,
-        open: true,
-        chromeless: true,
+        fills: true,
         revision: doc.revision ?? 0,
       }),
     ]);

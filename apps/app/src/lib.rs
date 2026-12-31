@@ -30,7 +30,7 @@ mod video_decoder;
 mod video_surface;
 mod view;
 pub mod views;
-mod web_surface;
+mod waker;
 pub mod window;
 
 pub use icons::icon_names;

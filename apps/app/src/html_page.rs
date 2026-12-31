@@ -8,9 +8,10 @@ use crate::{
     markdown::{LightboxImage, link_menu, pick_link},
     surface_link::lock,
     theme::{Colors, Palette},
-    web_surface,
+    waker,
     window::Window,
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use browser_pane::{BrowserHost, ContextKind, ContextMenuCommand, EngineStatus, PageContextMenu};
 use rune::{
     Color, El, IntersectionSpec, Key, KeyEvent, Live, MagnifyEvent, PointerButton, PopupItem,
@@ -26,10 +27,22 @@ use std::{
     fmt::Write as _,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::{Arc, Mutex},
+    sync::{Arc, LazyLock, Mutex},
     time::Duration,
 };
 
+static FONTS: LazyLock<String> = LazyLock::new(|| {
+    let mut style = String::new();
+    for (name, bytes) in ["Geist", "Geist Mono"].into_iter().zip(crate::theme::FONTS) {
+        let data = STANDARD.encode(bytes);
+        let _ = write!(
+            style,
+            "<style>@font-face{{font-family:\"{name}\";font-weight:100 900;\
+            src:url(data:font/ttf;base64,{data}) format(\"truetype\")}}</style>"
+        );
+    }
+    style
+});
 const BRIDGE: &str = include_str!("../assets/page-bridge.js");
 const SCROLLBARS: &str =
     ":where(*){scrollbar-width:thin;scrollbar-color:var(--border) transparent}";
@@ -99,8 +112,8 @@ const LARGEST_MODEL: u64 = 256 * 1024 * 1024;
 #[derive(Clone, Debug, PartialEq)]
 enum Source {
     Html(Arc<str>),
-    File { path: PathBuf, revision: u64 },
-    Model { path: PathBuf, revision: u64 },
+    File(PathBuf),
+    Model(PathBuf),
 }
 
 /// What a page asked of the window.
@@ -141,6 +154,7 @@ struct Page {
     /// Where it is drawn in the window.
     place: Live<[f32; 4]>,
     source: Source,
+    revision: u64,
     reload: bool,
     size: (f32, f32),
     zoom: f64,
@@ -163,6 +177,8 @@ struct Page {
     scrolls: [bool; 4],
     /// The wheel takes a model nearer instead of scrolling what is around it.
     wheel_zooms: bool,
+    /// It has a panel to itself: it is as tall as that, and scrolls inside.
+    fills: bool,
     failed: bool,
     note: Option<String>,
 }
@@ -223,7 +239,7 @@ impl Pages {
         self.host.keep_in(folder.clone());
         lock(&self.documents).clear();
         self.folder = Some(folder);
-        self.host.set_waker(Arc::new(web_surface::wake));
+        self.host.set_waker(Arc::new(waker::wake));
         self.host
             .set_message_waker(Arc::new(crate::browser_surface::wake));
         self.host.set_shell_shortcut(|_| false);
@@ -407,7 +423,7 @@ impl Page {
     }
 
     fn is_model(&self) -> bool {
-        matches!(self.source, Source::Model { .. })
+        matches!(self.source, Source::Model(_))
     }
 
     fn tell(&self, host: &mut BrowserHost, script: String) {
@@ -685,7 +701,7 @@ fn answer(documents: &Documents, host: &str, path: &str) -> Option<Vec<u8>> {
     if path != "/" {
         drop(documents);
         return Some(match source {
-            Source::Model { path: model, .. } => model_part(&model, path),
+            Source::Model(model) => model_part(&model, path),
             _ => missing(),
         });
     }
@@ -695,8 +711,8 @@ fn answer(documents: &Documents, host: &str, path: &str) -> Option<Vec<u8>> {
     drop(documents);
     let (html, rules) = match source {
         Source::Html(html) => (Some(html.to_string()), RULES),
-        Source::File { path, .. } => (read_file(&path), RULES),
-        Source::Model { path, .. } => (Some(model_page(&title, &path, view)), MODEL_RULES),
+        Source::File(path) => (read_file(&path), RULES),
+        Source::Model(path) => (Some(model_page(&title, &path, view)), MODEL_RULES),
     };
     let Some(html) = html else {
         return Some(Vec::new());
@@ -766,7 +782,7 @@ fn head(theme: &Value) -> String {
     let scheme = theme["theme"].as_str().unwrap_or("dark");
     format!(
         "{THEME_TAG}:root{{color-scheme:{scheme};{rules}}}</style><style>{SCROLLBARS}</style>{}<script>{BRIDGE}</script>",
-        web_surface::font_style()
+        *FONTS
     )
 }
 
@@ -875,14 +891,8 @@ fn mount(args: &NodeArgs, colors: &Colors) -> Result<(String, Rc<RefCell<Page>>)
     let revision = args.number("revision").unwrap_or_default() as u64;
     let source = match (named("html"), named("path"), named("model")) {
         (Some(html), ..) => Source::Html(html.into()),
-        (_, Some(path), _) => Source::File {
-            path: PathBuf::from(path),
-            revision,
-        },
-        (.., Some(path)) => Source::Model {
-            path: PathBuf::from(path),
-            revision,
-        },
+        (_, Some(path), _) => Source::File(path.into()),
+        (.., Some(path)) => Source::Model(path.into()),
         _ => return Err("htmlPage needs html, a path or a model".to_owned()),
     };
     let side = |name: &str| {
@@ -892,8 +902,10 @@ fn mount(args: &NodeArgs, colors: &Colors) -> Result<(String, Rc<RefCell<Page>>)
     };
     let width = side("width").ok_or("Missing htmlPage width")?;
     let largest = LARGEST_SIDE / SCALE.get();
+    let fills = args.flag("fills");
     let height = HEIGHTS
         .with_borrow(|heights| heights.get(&id).copied())
+        .filter(|_| !fills)
         .or(side("height"))
         .unwrap_or(LEAST_HEIGHT)
         .min(side("maxHeight").unwrap_or(largest))
@@ -913,6 +925,7 @@ fn mount(args: &NodeArgs, colors: &Colors) -> Result<(String, Rc<RefCell<Page>>)
                     open_here: None,
                     place: Live::new([0.; 4]),
                     source: source.clone(),
+                    revision,
                     reload: false,
                     size: (width, height),
                     zoom: 1.,
@@ -931,6 +944,7 @@ fn mount(args: &NodeArgs, colors: &Colors) -> Result<(String, Rc<RefCell<Page>>)
                     drawn: false,
                     scrolls: [false; 4],
                     wheel_zooms: false,
+                    fills,
                     failed: false,
                     note: None,
                 }))
@@ -944,11 +958,13 @@ fn mount(args: &NodeArgs, colors: &Colors) -> Result<(String, Rc<RefCell<Page>>)
         page.size = (width, height);
         page.zoom = args.number("zoom").unwrap_or(1.);
         page.wheel_zooms = args.flag("wheelZooms");
+        page.fills = fills;
         if page.theme != theme {
             page.theme = theme;
         }
-        if page.source != source {
+        if page.source != source || page.revision != revision {
             page.source = source;
+            page.revision = revision;
             page.reload = true;
         }
     }
@@ -974,7 +990,8 @@ fn wheel(window: &mut Window, page: &RefCell<Page>, event: WheelEvent, tx: &mut 
     let thread_scrolls = THREAD_SCROLLED
         .get()
         .is_some_and(|at| now < at + SCROLL_GOES_ON);
-    if !can || thread_scrolls || event.mods.ctrl || event.mods.cmd {
+    let goes_on = !page.fills && (!can || thread_scrolls);
+    if goes_on || event.mods.ctrl || event.mods.cmd {
         THREAD_SCROLLED.set(Some(now));
         return false;
     }
@@ -1009,7 +1026,7 @@ pub(crate) fn node(colors: Colors) -> HostNode {
             app_key
         };
         let (w, h) = page.borrow().size;
-        let h = if page.borrow().failed {
+        let h = if page.borrow().failed && !page.borrow().fills {
             LEAST_HEIGHT
         } else {
             h
@@ -1106,6 +1123,7 @@ pub(crate) fn node(colors: Colors) -> HostNode {
                 | "path"
                 | "model"
                 | "wheelZooms"
+                | "fills"
                 | "revision"
                 | "width"
                 | "height"

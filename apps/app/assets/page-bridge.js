@@ -84,6 +84,10 @@
     if (link) {
       const url = new URL(link.getAttribute("href"), document.baseURI);
       if (!/^https?:$/.test(url.protocol)) return;
+      if (url.origin === location.origin) {
+        if (url.pathname !== location.pathname) event.preventDefault();
+        return;
+      }
       event.preventDefault();
       say({ link: url.href });
     } else if (path[0].matches?.("img") && !path.some((node) => node.matches?.("button"))) {

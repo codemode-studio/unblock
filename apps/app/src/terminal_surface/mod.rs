@@ -256,7 +256,7 @@ impl Surface {
         };
         let before = last_screen(&shows);
         let replaces = if before.is_none() { on_screen() } else { None };
-        let waker: rune::Waker = Arc::new(crate::web_surface::wake);
+        let waker: rune::Waker = Arc::new(crate::waker::wake);
         let (session, backend) = match spec {
             Some(spec) => {
                 let remote = Arc::new(Remote::new(spec));
@@ -279,7 +279,7 @@ impl Surface {
                 let (sender, typed) = mpsc::channel();
                 let sink = Box::new(move |bytes| {
                     let _ = sender.send(bytes);
-                    crate::web_surface::wake();
+                    crate::waker::wake();
                 });
                 let (session, stream) = TerminalSession::spawn_stream(config, None, waker, sink)?;
                 let shown = RefCell::default();
@@ -993,7 +993,7 @@ pub fn register(host: &mut Host<'_>) {
             text(0).and_then(|id| SURFACES.with_borrow(|surfaces| surfaces.get(&id).cloned()));
         if let Some(surface) = surface {
             surface.asked.borrow_mut().push(action);
-            crate::web_surface::wake();
+            crate::waker::wake();
         }
         Ok(Val::UNDEFINED)
     });
@@ -1070,7 +1070,7 @@ pub fn node(colors: Colors, sizes: Rc<Cell<(f32, f32)>>) -> HostNode {
         if !known && args.flag("autoFocus") {
             surface.awaits_focus.set(true);
             surface.asked.borrow_mut().push(Action::Focus);
-            crate::web_surface::wake();
+            crate::waker::wake();
         }
         if let Some(text) = args.string("text") {
             surface.set_text(text);

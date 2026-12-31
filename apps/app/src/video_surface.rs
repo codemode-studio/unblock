@@ -113,7 +113,7 @@ impl Shared {
         link.report = next;
         link.reports += 1;
         drop(link);
-        crate::web_surface::wake();
+        crate::waker::wake();
     }
 
     fn touch(&self, phase: Phase, point: Option<(f32, f32)>) {
@@ -424,7 +424,7 @@ fn mount(id: &str, spec: Spec, on_state: Option<Press>) -> Arc<Shared> {
         }
         let each = shown.entry(id.to_owned()).or_insert_with(|| {
             let shared = Arc::new(Shared::new(spec));
-            shared.surface.set_waker(Arc::new(crate::web_surface::wake));
+            shared.surface.set_waker(Arc::new(crate::waker::wake));
             let following = shared.clone();
             std::thread::Builder::new()
                 .name("unblock-video".into())

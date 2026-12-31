@@ -146,7 +146,7 @@ pub(crate) fn wake() {
     let waker = lock(&WAKER).clone();
     match waker {
         Some(waker) => waker(),
-        None => crate::web_surface::wake(),
+        None => crate::waker::wake(),
     }
 }
 
@@ -190,7 +190,7 @@ impl Browser {
         }
         self.folder = Some(folder.to_owned());
         self.host.keep_in(folder.to_owned());
-        self.host.set_waker(Arc::new(crate::web_surface::wake));
+        self.host.set_waker(Arc::new(crate::waker::wake));
         self.host.set_message_waker(Arc::new(wake));
         self.host.set_shell_shortcut(|_| false);
         self.host.set_share_sign_ins(true);

@@ -385,7 +385,7 @@ impl Follower for Remote {
             self.answered(frame);
         }
         if lock(&self.link).reports != known {
-            crate::web_surface::wake();
+            crate::waker::wake();
         }
         Ok(over)
     }
@@ -403,7 +403,7 @@ impl Follower for Remote {
             report.error = error;
         });
         drop(link);
-        crate::web_surface::wake();
+        crate::waker::wake();
         Next::Retry
     }
 

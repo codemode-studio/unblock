@@ -3105,7 +3105,6 @@ module.exports = {
   caretMenu: ui.caretMenu,
   fileIcon: ui.fileIcon,
   citedPassage: ui.citedPassage,
-  webSurface: ui.webSurface,
   htmlPage,
   modelPage,
   lacks,

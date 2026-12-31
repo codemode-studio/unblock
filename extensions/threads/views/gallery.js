@@ -310,17 +310,15 @@ function content(input, entry, width, height) {
     ]);
   if (entry.kind === "html")
     return box({ w: "full", grow: 1, minH: 0, clip: true }, [
-      ui.webSurface({
+      ui.htmlPage({
         id: "gallery-" + input.threadId + "-" + entry.path,
-        kind: "html",
         title: entry.name,
-        src: entry.path.split("/").pop().replace(/[%?#]/g, encodeURIComponent),
-        cwd,
+        path: entry.path,
         width,
         height,
-        open: true,
-        chromeless: true,
+        fills: true,
         revision: entry.modifiedAt,
+        dialog: input.dialog,
       }),
     ]);
   const kind = mediaOf(entry);

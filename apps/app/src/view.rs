@@ -6,7 +6,6 @@ use crate::{
     reference,
     theme::{Palette, Radius, Theme},
     views::app_view,
-    web_surface,
     window::Window,
 };
 use rune::{Align, Anim, El, Shadow, Side, Spring, Transition, el};
@@ -5082,7 +5081,6 @@ impl View {
                 markdown_state.clone(),
                 sizes.clone(),
             ))
-            .node(web_surface::node(current.clone()))
             .node(crate::video_surface::node())
             .node(crate::terminal_surface::node(current.clone(), sizes.clone()))
             .node(crate::browser_surface::node(current.clone(), picker.clone()))

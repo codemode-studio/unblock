@@ -5,7 +5,6 @@ use crate::{
     theme::{Palette, Theme},
     view::{Reach, View},
     views::{Source, ViewSources, app_view, extension_view},
-    web_surface::{self, SurfaceSpec},
 };
 use rune::{AppSpec, Chrome, Cx, El, memo::memo};
 use rune_psychoscript::{Data, HostNode, Sources};
@@ -314,10 +313,8 @@ pub struct Window {
     side: SideView,
     lightbox: Option<LightboxImage>,
     pub(crate) popup: Option<rune::PopupMenuRequest>,
-    expanded_surface: Option<SurfaceSpec>,
     lightbox_palette: Palette,
     image_revision: u64,
-    web_surface_revision: u64,
     dispatch_region: rune::RetainedRegion,
     has_retained_slots: bool,
     system_dark: std::cell::Cell<Option<bool>>,
@@ -432,19 +429,6 @@ impl Window {
 
     pub(crate) fn close_lightbox(&mut self, tx: &mut rune::Tx) {
         if self.lightbox.take().is_some() {
-            tx.instant();
-        } else {
-            tx.live_only();
-        }
-    }
-
-    pub(crate) fn open_expanded_surface(&mut self, spec: SurfaceSpec, tx: &mut rune::Tx) {
-        self.expanded_surface = Some(spec);
-        tx.instant();
-    }
-
-    pub(crate) fn close_expanded_surface(&mut self, tx: &mut rune::Tx) {
-        if self.expanded_surface.take().is_some() {
             tx.instant();
         } else {
             tx.live_only();
@@ -1139,10 +1123,8 @@ impl Window {
             side: SideView::default(),
             lightbox: None,
             popup: None,
-            expanded_surface: None,
             lightbox_palette: Theme::fixture().palette(),
             image_revision: crate::images::revision(),
-            web_surface_revision: crate::web_surface::revision(),
             dispatch_region: rune::RetainedRegion::new(),
             has_retained_slots: false,
             system_dark: Default::default(),
@@ -2199,7 +2181,6 @@ impl Window {
         next.inactive_spaces
             .remove(next.kernel.as_ref().unwrap().socket_path());
         next.edits = self.edits.take();
-        web_surface::leave_space();
         crate::video_surface::leave_space();
         crate::terminal_surface::leave_space();
         crate::browser_surface::leave_space();
@@ -2631,10 +2612,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
         })
         .on_paste_content(
             |window: &mut Window, content: &rune::ClipboardContent, tx| {
-                if window.lightbox.is_some()
-                    || window.expanded_surface.is_some()
-                    || window.views().any(View::modal_open)
-                {
+                if window.lightbox.is_some() || window.views().any(View::modal_open) {
                     return;
                 }
                 let target = window
@@ -2674,13 +2652,6 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
     if let Some(lightbox) = &state.lightbox {
         root = root.child(markdown::render_lightbox(
             lightbox,
-            &state.lightbox_palette,
-            (width, height),
-        ));
-    }
-    if let Some(surface) = &state.expanded_surface {
-        root = root.child(web_surface::render_expanded_modal(
-            surface,
             &state.lightbox_palette,
             (width, height),
         ));
@@ -2766,7 +2737,6 @@ pub fn app(launch: Launch, checkout: Option<PathBuf>) -> rune::App<Window> {
             .on_modifiers(modifiers)
             .on_popup_menu(crate::popup::opened)
             .on_quit(|window: &mut Window, _| {
-                web_surface::shutdown();
                 window.browser.quit();
             })
             .on_ime(on_ime)
@@ -2840,7 +2810,6 @@ pub fn spec() -> AppSpec<Window> {
                 s.browser.keep_in(&folder);
             }
         }
-        web_surface::close_unshown(tx);
         crate::video_surface::close_unshown(tx);
         polled |= crate::video_surface::poll(s, tx);
         polled |= crate::terminal_surface::poll(s, t, tx);
@@ -2848,10 +2817,8 @@ pub fn spec() -> AppSpec<Window> {
         crate::player::poll(tx);
         crate::pdf::poll(tx);
         let img_rev = crate::images::revision();
-        let ws_rev = crate::web_surface::revision();
-        if img_rev != s.image_revision || ws_rev != s.web_surface_revision {
+        if img_rev != s.image_revision {
             s.image_revision = img_rev;
-            s.web_surface_revision = ws_rev;
             for view in s.views() {
                 view.motion.invalidate_media();
             }
@@ -2961,8 +2928,7 @@ pub fn spec() -> AppSpec<Window> {
         if tx.key_repeat() {
             return false;
         }
-        let behind_modal =
-            s.lightbox.is_some() || s.expanded_surface.is_some() || s.views().any(View::modal_open);
+        let behind_modal = s.lightbox.is_some() || s.views().any(View::modal_open);
         let reach = if behind_modal {
             Reach::Focus
         } else {
@@ -2996,7 +2962,7 @@ pub fn spec() -> AppSpec<Window> {
         s.rows.script.set_waker(w.clone());
         crate::images::set_waker(w.clone());
         crate::notifications::set_waker(w.clone());
-        crate::web_surface::set_waker(w);
+        crate::waker::set_waker(w);
     });
     spec
 }

@@ -46,7 +46,6 @@ const {
   virtualRows,
   rowWithCalls,
   htmlPage,
-  webSurface,
   wrapAnywhere,
   videoStill,
 } = require("./view");
@@ -543,36 +542,15 @@ const stringOf = (value) => (typeof value === "string" && value ? value : undefi
 function inlineSurfaceForTool(item) {
   if (!item || item.type !== "dynamic_tool") return null;
   const out = toolAnswer(item.output);
-  if (out?.htmlRender) {
-    const { attachmentId, title, height, heights } = out.htmlRender;
-    return {
-      kind: "html",
-      title: title || "Page",
-      attachmentId: stringOf(attachmentId),
-      html: stringOf(out.html),
-      height,
-      heights,
-    };
-  }
-  const app = out?.unblockMcpApp ?? out?.mcpApp;
-  if (
-    app &&
-    (typeof out?.html === "string" || typeof app.url === "string" || typeof app.html === "string")
-  ) {
-    return {
-      kind: "mcp-app",
-      title: (app.server ? app.server + " · " : "") + (app.tool || item.toolName || "MCP App"),
-      html:
-        typeof app.html === "string"
-          ? app.html
-          : typeof out?.html === "string"
-            ? out.html
-            : undefined,
-      src: typeof app.url === "string" ? app.url : undefined,
-      height: typeof app.height === "number" ? app.height : 340,
-    };
-  }
-  return null;
+  if (!out?.htmlRender) return null;
+  const { attachmentId, title, height, heights } = out.htmlRender;
+  return {
+    title: title || "Page",
+    attachmentId: stringOf(attachmentId),
+    html: stringOf(out.html),
+    height,
+    heights,
+  };
 }
 
 /** Where to load the image at `path` from: as the kernel says, or from the thread's folder without one. */
@@ -781,22 +759,9 @@ function fullPage(threadId, room) {
   );
 }
 
-/** The page or app a tool showed. */
-function toolSurface({ item, spec }, links, width) {
-  const id = "tool-surface-" + item.id;
-  if (spec.kind === "html") return pageIn(id, spec, links, width);
-  if (elsewhere(links) && !spec.html && !isUrl(spec.src)) return renderMediaChip(spec, id, links);
-  return webSurface({
-    id,
-    kind: spec.kind,
-    title: spec.title,
-    html: spec.html,
-    src: spec.src,
-    cwd: elsewhere(links) ? undefined : links?.cwd,
-    width,
-    height: spec.height,
-  });
-}
+/** The page a tool showed. */
+const toolSurface = ({ item, spec }, links, width) =>
+  pageIn("tool-surface-" + item.id, spec, links, width);
 
 function hasToolDetail(item) {
   switch (item.type) {

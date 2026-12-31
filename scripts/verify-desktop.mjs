@@ -1383,7 +1383,7 @@ const check = async (socket) => {
       pages: () => checkPages({ ...page, call, repo, gone, type }),
       media: () => checkMedia({ ...page, call, repo, gone, type }),
       models: () => checkModels({ ...page, call, repo, gone, type }),
-      gallery: () => checkGallery({ ...page, call, repo, gone, type }),
+      gallery: () => checkGallery({ ...page, call, repo, out, gone, type }),
       extensions,
       machines,
       pairing,

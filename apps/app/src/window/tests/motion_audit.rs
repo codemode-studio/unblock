@@ -760,9 +760,6 @@ fn media_loaded_for_a_window_on_another_thread_redraws_nothing_here() {
             while crate::images::revision() == images {
                 woken.recv().unwrap();
             }
-            let previews = web_surface::revision();
-            let _shown = super::pages::shown_preview();
-            assert_ne!(web_surface::revision(), previews);
         })
         .join()
         .unwrap();

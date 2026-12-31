@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const nap = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -16,6 +16,12 @@ const objects = [
   "<</Type/Page/Parent 2 0 R/Contents 3 0 R>>",
 ];
 
+/** Ends out of sight, and says in its color how often it was changed. */
+const report = (color) => `<!doctype html><html><head><title>Upload report</title><style>
+section { height: 1400px; padding: 24px } .bar { display: block; height: 48px; background: ${color} }
+</style></head><body><section><h1>Upload report</h1><a class="bar" href="#end"></a></section>
+<h2 id="end">The end of the report</h2><div class="bar"></div></body></html>`;
+
 function pdf() {
   let text = "%PDF-1.4\n";
   let table = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
@@ -29,13 +35,15 @@ function pdf() {
 /** Reaches the oldest of many files a thread showed, the end of a long file and of a wide folder. */
 export async function checkGallery(tools) {
   const { call, run, nextTurn, finish, passed, modelSelection, repo } = tools;
-  const { wait, gone, tap, input, capture, type } = tools;
+  const { wait, gone, tap, input, capture, type, out } = tools;
   const shots = join(repo, "shots");
   const wide = join(repo, "wide");
   mkdirSync(shots, { recursive: true });
   mkdirSync(wide, { recursive: true });
   const plan = join(shots, "launch-plan.pdf");
   writeFileSync(plan, pdf());
+  const results = join(repo, "report.html");
+  writeFileSync(results, report("#2dd4bf"));
   const made = `-v error -y -f lavfi -i testsrc2=size=160x120:rate=5 -frames:v ${PICTURES}`;
   execFileSync("ffmpeg", [...made.split(" "), join(shots, "shot-%03d.png")]);
   const shot = (index) => join(shots, `shot-${String(index).padStart(3, "0")}.png`);
@@ -62,12 +70,39 @@ export async function checkGallery(tools) {
     await tap("send");
     await finish(await nextTurn(threadId), itemId, text);
   };
-  await answer("Where is the plan?", "plan", `It is in [the plan](${plan}).`);
+  await answer(
+    "Where is the plan?",
+    "plan",
+    `It is in [the plan](${plan}), and [the report](${results}).`,
+  );
   const pictures = Array.from({ length: PICTURES }, (_, index) => `![Shot](${shot(index + 1)})`);
   await answer("Show me every screen", "shots", pictures.join("\n"));
 
   const shown = async () => (await call("tree")).tree.elements.filter((e) => !e.exiting);
   const find = async (key) => (await shown()).find((e) => e.key === key);
+  /** The page whose key starts with `key`, once the engine drew it. */
+  const drawnPage = async (key) => {
+    const deadline = Date.now() + 30_000;
+    for (;;) {
+      const found = (await shown()).find((e) => e.key?.startsWith(key));
+      if (found && found.opacity !== 0) return found;
+      assert.ok(Date.now() < deadline, `${key} was never drawn`);
+      await nap(50);
+    }
+  };
+  const image = (label) => readFileSync(join(out, label + ".png"));
+  /** Captures the page before and after it scrolls to its end. */
+  const scrollsPage = async (key, label, go) => {
+    const { rect } = await drawnPage(key);
+    const at = { x: rect[0] + rect[2] / 2, y: rect[1] + 135 };
+    await input({ type: "move", ...at });
+    await nap(300);
+    await picture(label + "-start");
+    await go(at);
+    await nap(500);
+    await picture(label + "-end");
+    assert.notDeepEqual(image(label + "-end"), image(label + "-start"), "The page never scrolled");
+  };
   /** Captures the window, which writes on itself what a view took too long for. */
   const picture = async (label) => {
     const drawn = await capture(label);
@@ -125,6 +160,14 @@ export async function checkGallery(tools) {
   await picture("gallery-search-cleared");
   passed("The Gallery finds a picture by its name and comes back to its place");
 
+  await tap("gallery-" + results);
+  await scrollsPage("html-page-gallery-", "gallery-page", (link) =>
+    input({ type: "down", ...link }, { type: "up", ...link }),
+  );
+  await tap("gallery-back");
+  await wait({ key: "gallery-view" });
+  passed("An HTML file in the Gallery is drawn, and a link in it leads to its end");
+
   await tap("panel-new");
   await wait({ key: "surface-folder" });
   await tap("surface-folder");
@@ -155,5 +198,19 @@ export async function checkGallery(tools) {
   await nap(400);
   await picture("files-long-line-end");
   passed("A file of one very long line reads on to its end");
+
+  await tap("panel-tab-files");
+  await tap("entry-report.html");
+  await scrollsPage("html-page-code-html-", "files-page", (at) =>
+    input({ type: "wheel", ...at, dx: 0, dy: -4000, precise: true }),
+  );
+  writeFileSync(results, report("#e11d48"));
+  await tap("code-reload");
+  await nap(1000);
+  await drawnPage("html-page-code-html-");
+  await picture("files-page-changed");
+  await tap("code-preview");
+  await wait({ key: "line-number-1" });
+  passed("An HTML file in the Files panel is drawn, scrolls, reloads and shows its source");
   return { threadId };
 }
