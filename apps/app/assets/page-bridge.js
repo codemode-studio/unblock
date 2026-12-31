@@ -1,5 +1,6 @@
 (() => {
   const MOST_CHASES = 6;
+  const LEAST_CHASE = 3;
   const sheet = document.getElementById("un-theme");
   const root = document.documentElement;
   const news = {};
@@ -7,8 +8,9 @@
   let width = 0;
   let height = 0;
   let seen = 0;
-  let frame = 0;
+  let resizedAt = 0;
   let chases = 0;
+  let pushes = 0;
   let scrolls = "";
   let pointer = null;
 
@@ -25,39 +27,43 @@
     const next = Math.ceil(
       root.scrollHeight > root.clientHeight ? Math.max(root.scrollHeight, box) : box,
     );
-    if (innerWidth !== width || next < seen) chases = 0;
-    else if (next > seen) chases = innerHeight === frame ? 0 : chases + 1;
+    const grew = next - seen;
     seen = next;
-    frame = innerHeight;
+    const byItself = grew > 0 && performance.now() - resizedAt >= 100;
+    if (innerWidth !== width || grew < 0 || byItself) chases = pushes = 0;
+    else if (grew >= LEAST_CHASE) chases = Math.abs(innerHeight - height) <= 1 ? chases + 1 : 0;
     if (next === height && innerWidth === width) return;
     // A page whose height follows its frame would otherwise grow without end.
-    if (chases > MOST_CHASES) return;
+    if (Math.max(chases, pushes) > MOST_CHASES) return;
     width = innerWidth;
     height = next;
     say({ height, width });
   };
 
-  const room = (node) => {
-    if (!(node instanceof Element)) return [false, false, false, false];
-    const style = getComputedStyle(node);
-    const moves = (overflow) =>
-      node === root ? overflow !== "hidden" : overflow === "auto" || overflow === "scroll";
-    const y = moves(style.overflowY);
-    const x = moves(style.overflowX);
-    return [
-      y && node.scrollTop >= 1,
-      y && node.scrollTop + node.clientHeight <= node.scrollHeight - 1,
-      x && node.scrollLeft >= 1,
-      x && node.scrollLeft + node.clientWidth <= node.scrollWidth - 1,
-    ];
+  const scrollable = (path) => {
+    const can = [false, false, false, false];
+    for (const node of path) {
+      if (!(node instanceof Element)) continue;
+      const style = getComputedStyle(node);
+      const moves = (overflow) =>
+        node === root ? overflow !== "hidden" : overflow === "auto" || overflow === "scroll";
+      if (moves(style.overflowY)) {
+        can[0] ||= node.scrollTop >= 1;
+        can[1] ||= node.scrollTop + node.clientHeight <= node.scrollHeight - 1;
+      }
+      if (moves(style.overflowX)) {
+        can[2] ||= node.scrollLeft >= 1;
+        can[3] ||= node.scrollLeft + node.clientWidth <= node.scrollWidth - 1;
+      }
+    }
+    return can;
   };
 
   const look = () => {
     const path = [];
     for (let at = pointer && document.elementFromPoint(...pointer); at; at = at.parentElement)
       path.push(at);
-    const rooms = path.map(room);
-    const can = [0, 1, 2, 3].map((side) => rooms.some((each) => each[side]));
+    const can = scrollable(path);
     if (String(can) === scrolls) return;
     scrolls = String(can);
     say({ scrolls: can });
@@ -72,26 +78,6 @@
     { capture: true, passive: true },
   );
   addEventListener("scroll", look, { capture: true, passive: true });
-
-  // Chromium on Linux eases every wheel step, and falls behind a wheel that sends many small ones.
-  const follow = (event) => {
-    if (event.defaultPrevented || !event.cancelable || event.ctrlKey) return;
-    const path = event.composedPath();
-    const scroll = (by, back, on, side) => {
-      const node = by && path.find((each) => room(each)[by < 0 ? back : on]);
-      if (!node) return;
-      event.preventDefault();
-      node.scrollBy({ [side]: by, behavior: "instant" });
-    };
-    scroll(event.deltaY, 0, 1, "top");
-    scroll(event.deltaX, 2, 3, "left");
-  };
-  const eases = (eased) => {
-    if (eased) removeEventListener("wheel", follow);
-    else addEventListener("wheel", follow, { passive: false });
-  };
-  eases(!navigator.userAgent.includes("Linux"));
-
   root.addEventListener("pointerleave", () => {
     pointer = null;
     look();
@@ -151,13 +137,23 @@
     true,
   );
   addEventListener("load", measure);
-  addEventListener("resize", measure);
+  // A page's own resize handlers run between these two, and no animation does.
+  let before = 0;
+  addEventListener("resize", () => {
+    resizedAt = performance.now();
+    before = seen;
+    measure();
+    if (document.getAnimations().length > 0) before = seen;
+  });
+  visualViewport.addEventListener("resize", () => {
+    measure();
+    if (seen > before) pushes++;
+  });
   if (document.readyState === "loading") addEventListener("DOMContentLoaded", start);
   else start();
 
   Object.defineProperty(window, "__unblockPage", {
     value: Object.freeze({
-      eases,
       next: () =>
         new Promise((resolve) => {
           waiting?.({});

@@ -7,7 +7,7 @@ use crate::installer::{Fault, TRUST_MARKER, Version};
 
 /// `scripts/engine/` builds these and `.github/workflows/engine.yml` publishes them.
 const FILES: &str =
-    "https://github.com/codemode-studio/unblock/releases/download/browser-engine-158.0.7.58";
+    "https://github.com/codemode-studio/unblock/releases/download/browser-engine-158.0.7.59";
 const CEF: [u32; 3] = [158, 0, 7];
 
 /// One archive: its name, its size and its SHA-256.
@@ -23,9 +23,9 @@ const PINS: &[Pin] = if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
             "4e2e125896ac4f0efe5e1a38c5b788524cad2b49d7fbab3b65bf683ecc6db0bf",
         ),
         Pin(
-            "Unblock-Browser-Engine-Wrapper-158.0.7.58-linux-x64.tar.zst",
-            1_870_181,
-            "c82b1a3fb123ee53177f88c17b2860119c9fa9b24f7e960e4e1670a35e6839ab",
+            "Unblock-Browser-Engine-Wrapper-158.0.7.59-linux-x64.tar.zst",
+            1_870_479,
+            "9af7506e2a9f83e41fbdd4e9307fa0c0dd05e5db96b709086a54d020c16968e9",
         ),
     ]
 } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
@@ -36,16 +36,16 @@ const PINS: &[Pin] = if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
             "d6bc0287a97ce7e9d7e29dcbc4016884bfbf68e2a48078a31929781086a29b85",
         ),
         Pin(
-            "Unblock-Browser-Engine-Wrapper-158.0.7.58-linux-arm64.tar.zst",
-            1_655_351,
-            "7b00063a3c0c42fc2765f71771523b0ca9ad2afdfbf6ddfd5c4de47337b67748",
+            "Unblock-Browser-Engine-Wrapper-158.0.7.59-linux-arm64.tar.zst",
+            1_656_498,
+            "0e13bfda395da897c755896005e4cad59ae1c0d7fd187e0189fcd50734332a7d",
         ),
     ]
 } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
     &[Pin(
-        "Unblock-Browser-Engine-158.0.7.58-macos-arm64.zip",
-        136_933_808,
-        "30200f656893c6939e39deb956d7e73afb59dd7c906681fba9157e311c41b0e2",
+        "Unblock-Browser-Engine-158.0.7.59-macos-arm64.zip",
+        136_936_322,
+        "b2aba7288040c0eb5dbb8b9e0577fecee6fbf0451efbcecca7ab151181b9f029",
     )]
 } else {
     &[]

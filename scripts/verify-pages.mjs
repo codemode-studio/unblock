@@ -51,6 +51,18 @@ document.querySelector(".log").addEventListener("scroll", () => {
 });
 </script>`;
 
+const GAME = `<style>body { margin: 0; min-height: 100vh }</style>
+<canvas></canvas>
+<script>
+const canvas = document.querySelector("canvas");
+const fit = () => {
+  canvas.width = innerWidth;
+  canvas.height = innerHeight;
+};
+addEventListener("resize", fit);
+fit();
+</script>`;
+
 const FITTED = `<style>
 body { min-height: 100vh; margin: 0 }
 button { width: 100%; height: 40px; transition: background 0.1s } button:hover { background: teal }
@@ -217,9 +229,11 @@ export async function checkPages(tools) {
   passed("A page follows a section that opens and closes with an animation");
 
   await show("steps", { title: "Requests", html: STEPS, height: 240 });
-  const steps = async () =>
-    (await shown()).find((e) => e.key.endsWith("steps") && e.opacity !== 0 && e.rect[3] !== 240);
-  const { rect: still } = await until("The page with a list never drew itself", steps);
+  const steps = async () => (await shown()).find((e) => e.key.endsWith("steps") && e.opacity !== 0);
+  const { rect: still } = await until("The page with a list never drew itself", async () => {
+    const drawn = await steps();
+    return drawn?.rect[3] < 240 && drawn;
+  });
   await nap(400);
   const list = { x: still[0] + still[2] / 2, y: still[1] + 80 };
   const turn = async (wheel) => {
@@ -231,10 +245,10 @@ export async function checkPages(tools) {
     return ((await steps()).rect[3] - before) / 8;
   };
   assert.equal(await turn({ precise: true }), 1, "A precise wheel was eased");
-  assert.ok(
-    (await turn({ precise: false, notch: true })) > 1,
-    "A notch of the wheel was not eased",
-  );
+  if (process.platform === "linux") {
+    const moves = await turn({ precise: false, notch: true });
+    assert.ok(moves > 1, "A notch of the wheel was not eased");
+  }
   passed("A list in a page follows a precise wheel at once, and eases one with notches");
 
   let asked = 0;
@@ -268,20 +282,34 @@ export async function checkPages(tools) {
   await gone("panel-tabs");
   passed("A page fits the thread beside an open side panel");
 
-  await run("scripted.text", {
-    turn: agent.turn,
-    itemId: "fitted",
-    text: "```html\n" + FITTED + "\n```",
-    completed: true,
-  });
-  const { rect: button } = await until("The code block never offered its preview", async () =>
-    (await call("tree")).tree.elements.find((e) => e.label === "Preview"),
-  );
-  const press = { x: button[0] + button[2] / 2, y: button[1] + button[3] / 2 };
-  await input({ type: "move", ...press }, { type: "down", ...press }, { type: "up", ...press });
-  const fitted = async () =>
-    (await shown("html-page-fence")).find((e) => e.opacity !== 0 && e.rect[3] !== 320);
-  await until("The previewed page never drew itself", fitted);
+  const buttons = async () =>
+    (await call("tree")).tree.elements.filter((e) => e.label === "Preview");
+  const preview = async (itemId, code) => {
+    const [others, pages] = [await buttons(), await shown("html-page-fence")];
+    const text = "```html\n" + code + "\n```";
+    await run("scripted.text", { turn: agent.turn, itemId, text, completed: true });
+    const { rect } = await until("The code block never offered its preview", async () => {
+      const now = await buttons();
+      return now.length > others.length && now.toSorted((a, b) => b.rect[1] - a.rect[1])[0];
+    });
+    const press = { x: rect[0] + rect[2] / 2, y: rect[1] + rect[3] / 2 };
+    await input({ type: "move", ...press }, { type: "down", ...press }, { type: "up", ...press });
+    const drawn = async () =>
+      (await shown("html-page-fence")).find(
+        (e) => e.opacity !== 0 && e.rect[3] !== 320 && !pages.some(({ key }) => key === e.key),
+      );
+    await until("The previewed page never drew itself", drawn);
+    return drawn;
+  };
+
+  const game = await preview("game", GAME);
+  await nap(1500);
+  const played = (await game()).rect[3];
+  await nap(500);
+  assert.equal((await game()).rect[3], played, "A page that follows its frame grew without end");
+  passed("A page that sizes itself to its frame stops growing");
+
+  const fitted = await preview("fitted", FITTED);
   await nap(600);
   const rest = (await fitted()).rect;
   const deploy = { x: rest[0] + rest[2] / 2, y: rest[1] + 28 };

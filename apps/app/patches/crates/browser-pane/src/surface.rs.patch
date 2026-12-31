@@ -17,6 +17,15 @@
  ) -> El {
      let is_popup = matches!(target, OsrTarget::Popup);
      frame::draw(node, surface)
+@@ -268,7 +269,7 @@ fn wire_osr_pointer_and_keys_inner<S: 'static>(
+                 Some(r) => r(s),
+                 None => access(s),
+             };
+-            host.send_wheel(tab_id, w.x * z, w.y * z, w.dx, w.dy, pack_mods(w.mods));
++            host.send_wheel(tab_id, z, &w);
+             tx.live_only();
+             true
+         })
 @@ -277,6 +278,9 @@ fn wire_osr_pointer_and_keys_inner<S: 'static>(
                  access(s).close_extension_popup();
                  return true;
@@ -69,3 +78,35 @@
          )
              .on_focus_change(move |s: &mut S, focused: bool, _tx| {
                  access(s).set_surface_ime_focused(&focus_key, tab_id, focused);
+@@ -603,8 +610,16 @@ impl BrowserHost {
+         self.send(HostMsg::MouseButton { tab_id, x, y, button, up, clicks: clicks.clamp(1, 3), mods });
+     }
+ 
+-    fn send_wheel(&self, tab_id: u64, x: f32, y: f32, dx: f32, dy: f32, mods: u8) {
+-        self.send(HostMsg::Wheel { tab_id, x, y, dx, dy, mods });
++    fn send_wheel(&self, tab_id: u64, z: f32, w: &WheelEvent) {
++        self.send(HostMsg::Wheel {
++            tab_id,
++            x: w.x * z,
++            y: w.y * z,
++            dx: w.dx,
++            dy: w.dy,
++            mods: pack_mods(w.mods),
++            precise: w.precise,
++        });
+     }
+ 
+     /// Forwards a pointer move to an embedded surface from an auxiliary window.
+@@ -623,10 +638,10 @@ impl BrowserHost {
+     }
+ 
+     /// Forwards a wheel event to an embedded surface from an auxiliary window.
+-    pub fn embed_wheel(&mut self, tab_id: u64, x: f32, y: f32, dx: f32, dy: f32, mods: rune::Mods) {
++    pub fn embed_wheel(&mut self, tab_id: u64, w: &WheelEvent) {
+         if self.tab(tab_id).is_some() {
+             self.note_wheel_scroll(tab_id);
+-            self.send_wheel(tab_id, x, y, dx, dy, pack_mods(mods));
++            self.send_wheel(tab_id, 1., w);
+         }
+     }
+ 

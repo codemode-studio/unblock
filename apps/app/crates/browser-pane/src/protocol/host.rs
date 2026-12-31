@@ -117,7 +117,16 @@ pub enum HostMsg {
         clicks: u32,
         mods: u8,
     },
-    Wheel { tab_id: u64, x: f32, y: f32, dx: f32, dy: f32, mods: u8 },
+    Wheel {
+        tab_id: u64,
+        x: f32,
+        y: f32,
+        dx: f32,
+        dy: f32,
+        mods: u8,
+        #[serde(default)]
+        precise: bool,
+    },
     Key {
         tab_id: u64,
         down: bool,

@@ -307,7 +307,8 @@
     {
       "upstream": "crates/browser-pane/src/protocol/host.rs",
       "local": "crates/browser-pane/src/protocol/host.rs",
-      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "Says whether a wheel is precise, so the engine doesn't ease it."
     },
     {
       "upstream": "crates/browser-pane/src/protocol/mod.rs",
@@ -344,7 +345,7 @@
       "upstream": "crates/browser-pane/src/surface.rs",
       "local": "crates/browser-pane/src/surface.rs",
       "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
-      "patch": "Lets the app keep its own shortcuts from a page."
+      "patch": "Lets the app keep its own shortcuts from a page, and says whether a wheel is precise."
     },
     {
       "upstream": "crates/browser-pane/src/surface/ime.rs",

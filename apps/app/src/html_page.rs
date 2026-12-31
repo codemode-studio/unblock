@@ -180,8 +180,6 @@ struct Page {
     drawn: bool,
     /// Whether what is under the pointer can go up, down, left and right.
     scrolls: [bool; 4],
-    /// The engine eases the wheel, as it should for one with notches.
-    eases: bool,
     /// The wheel takes a model nearer instead of scrolling what is around it.
     wheel_zooms: bool,
     /// It has a panel to itself: it is as tall as that, and scrolls inside.
@@ -315,7 +313,6 @@ impl Page {
         self.again_at = None;
         self.drawn = false;
         self.scrolls = [false; 4];
-        self.eases = false;
         self.told_zoom = 1.;
     }
 
@@ -992,7 +989,6 @@ fn mount(
                     again_at: None,
                     drawn: false,
                     scrolls: [false; 4],
-                    eases: false,
                     wheel_zooms: false,
                     fills,
                     failed: false,
@@ -1024,7 +1020,7 @@ fn mount(
 }
 
 fn wheel(window: &mut Window, page: &RefCell<Page>, event: WheelEvent, tx: &mut Tx) -> bool {
-    let mut page = page.borrow_mut();
+    let page = page.borrow();
     let Some(tab) = page.tab else { return false };
     if page.is_model() {
         let zooms = page.wheel_zooms || event.mods.cmd || event.mods.ctrl;
@@ -1047,11 +1043,7 @@ fn wheel(window: &mut Window, page: &RefCell<Page>, event: WheelEvent, tx: &mut 
         return false;
     }
     let host = &mut window.browser.shown_pages.host;
-    if cfg!(target_os = "linux") && page.eases == event.precise {
-        page.eases = !event.precise;
-        page.tell(host, format!("__unblockPage?.eases({})", page.eases));
-    }
-    host.embed_wheel(tab, event.x, event.y, event.dx, event.dy, event.mods);
+    host.embed_wheel(tab, &event);
     tx.live_only();
     true
 }

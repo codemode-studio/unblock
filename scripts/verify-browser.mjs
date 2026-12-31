@@ -242,6 +242,25 @@ export async function checkBrowser(tools) {
     await input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
     passed("Found text on the page");
 
+    const ask = (expression) => run("browser.eval", { ...target, expression });
+    const turn = async (wheel) => {
+      const at = { x: page[0] + page[2] / 2, y: page[1] + page[3] / 2 };
+      await ask("scrollTo(0, 0)");
+      await input({ type: "move", ...at }, { type: "move", x: at.x + 1, y: at.y });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await ask("window.moves = 0; onscroll = () => void window.moves++");
+      await input({ type: "wheel", ...at, dy: -60, ...wheel });
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      const { value } = await ask("[window.moves, scrollY]");
+      return value;
+    };
+    assert.deepEqual(await turn({ precise: true }), [1, 60], "A precise wheel was eased");
+    if (process.platform === "linux") {
+      const [moves] = await turn({ precise: false, notch: true });
+      assert.ok(moves > 1, "A notch of the wheel was not eased");
+    }
+    passed("The page follows a precise wheel at once, and eases one with notches");
+
     await run("browser.eval", { ...target, expression: "scrollTo(0, 0)" });
     await click("#next");
     await until("The link never loaded", (now) => now.url.endsWith("/next"), tab);
