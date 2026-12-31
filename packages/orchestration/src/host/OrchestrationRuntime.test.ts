@@ -168,6 +168,7 @@ const withRuntime = <A, E>(
     });
     const layer = OrchestrationRuntime.layer({
       baseDir,
+      kernelHome: baseDir,
       cwd: baseDir,
       environmentId,
       adapters: Effect.gen(function* () {
@@ -1474,6 +1475,7 @@ it.effect(
       const runtime = (adapters: typeof register) =>
         OrchestrationRuntime.layer({
           baseDir,
+          kernelHome: baseDir,
           cwd: baseDir,
           environmentId,
           adapters: Effect.as(adapters, []),

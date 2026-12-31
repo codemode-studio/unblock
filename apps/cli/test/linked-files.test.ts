@@ -112,45 +112,39 @@ it(
   "shows a page its thread's agent made, here and on a linked machine, and takes none it may not read or that has no height of its own",
   SLOW,
   async () => {
-    // Without a browser a page is shown at the height its agent gave.
-    vi.stubEnv("UNBLOCK_CHROMIUM", "/nonexistent/chromium");
-    try {
-      const [here, studio] = await Promise.all([computer("macbook"), computer("studio")]);
-      await link(here, studio, "studio", "read-only");
-      const folder = repository(NodePath.join(studio.home, "monodrive"));
-      const { threadId } = await studio.run(
-        invoke<{ threadId: string }>("threads.create", {
-          folder,
-          modelSelection: scripted,
-          accessMode: "full-access",
-        }),
+    const [here, studio] = await Promise.all([computer("macbook"), computer("studio")]);
+    await link(here, studio, "studio", "read-only");
+    const folder = repository(NodePath.join(studio.home, "monodrive"));
+    const { threadId } = await studio.run(
+      invoke<{ threadId: string }>("threads.create", {
+        folder,
+        modelSelection: scripted,
+        accessMode: "full-access",
+      }),
+    );
+    const show = (level: "read-only" | "full-access", page: object) =>
+      invokeAs<{ htmlRender: { attachmentId: string; height: number } }>(
+        { who: "agent", level, thread: threadId },
+        "threads.renderHtml",
+        { title: "Latency", height: 240, ...page },
       );
-      const show = (level: "read-only" | "full-access", page: object) =>
-        invokeAs<{ htmlRender: { attachmentId: string; height: number } }>(
-          { who: "agent", level, thread: threadId },
-          "threads.renderHtml",
-          { title: "Latency", height: 240, ...page },
-        );
-      const secret = NodePath.join(studio.home, "page.html");
-      NodeFS.writeFileSync(secret, "<!doctype html><p>From a file</p>");
-      const { htmlRender } = await studio.run(show("read-only", { html: "<p>98 ms</p>" }));
-      expect(htmlRender.height).toBe(240);
-      const page = { threadId, path: htmlRender.attachmentId, page: true };
-      const own = await studio.run(invoke<Place>("threads.file", page));
-      const copy = await here.run(invoke<Place>("threads.file", { ...page, machine: "studio" }));
-      expect(NodeFS.readFileSync(own.path, "utf8")).toContain("<p>98 ms</p>");
-      expect(copy.path.startsWith(here.home)).toBe(true);
-      expect(NodeFS.readFileSync(copy.path)).toEqual(NodeFS.readFileSync(own.path));
+    const secret = NodePath.join(studio.home, "page.html");
+    NodeFS.writeFileSync(secret, "<!doctype html><p>From a file</p>");
+    const { htmlRender } = await studio.run(show("read-only", { html: "<p>98 ms</p>" }));
+    expect(htmlRender.height).toBe(240);
+    const page = { threadId, path: htmlRender.attachmentId, page: true };
+    const own = await studio.run(invoke<Place>("threads.file", page));
+    const copy = await here.run(invoke<Place>("threads.file", { ...page, machine: "studio" }));
+    expect(NodeFS.readFileSync(own.path, "utf8")).toContain("<p>98 ms</p>");
+    expect(copy.path.startsWith(here.home)).toBe(true);
+    expect(NodeFS.readFileSync(copy.path)).toEqual(NodeFS.readFileSync(own.path));
 
-      expect(await studio.run(why(show("read-only", { path: secret })))).toContain("full access");
-      expect((await studio.run(show("full-access", { path: secret }))).htmlRender.height).toBe(240);
-      const tall = { html: "<div style='height:100vh'></div>" };
-      expect(await studio.run(why(show("read-only", tall)))).toContain("vh");
-      const outside = { ...page, path: secret };
-      expect(await studio.run(why(invoke("threads.file", outside)))).toContain("no file to show");
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    expect(await studio.run(why(show("read-only", { path: secret })))).toContain("full access");
+    expect((await studio.run(show("full-access", { path: secret }))).htmlRender.height).toBe(240);
+    const tall = { html: "<div style='height:100vh'></div>" };
+    expect(await studio.run(why(show("read-only", tall)))).toContain("vh");
+    const outside = { ...page, path: secret };
+    expect(await studio.run(why(invoke("threads.file", outside)))).toContain("no file to show");
   },
 );
 

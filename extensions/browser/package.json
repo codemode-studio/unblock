@@ -8,10 +8,12 @@
   },
   "dependencies": {
     "@unblock/contracts": "workspace:*",
+    "@unblock/orchestration": "workspace:*",
     "@unblock/sdk": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {
+    "@effect/platform-node": "catalog:",
     "typescript": "catalog:"
   }
 }

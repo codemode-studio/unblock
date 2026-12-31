@@ -2,6 +2,8 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as PreviewBrowser from "@unblock/orchestration/preview/PreviewBrowser";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import type * as Scope from "effect/Scope";
@@ -39,7 +41,7 @@ const profiles = () =>
   );
 
 describe("pages in the hidden browser", () => {
-  const previousChromium = process.env.UNBLOCK_CHROMIUM;
+  let bin = "";
   let fake: FakeChromium;
   let capturesDir = "";
 
@@ -57,7 +59,13 @@ describe("pages in the hidden browser", () => {
     Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const hidden = yield* Chromium.makeHidden(navTimeoutMs);
+          const hidden = yield* Chromium.makeHidden(navTimeoutMs).pipe(
+            Effect.provideService(PreviewBrowser.PreviewBrowser, {
+              executable: Effect.sync(() => bin),
+              installed: Effect.succeedNone,
+            }),
+            Effect.provide(NodeServices.layer),
+          );
           const tabs = new Map<string, Sessions.BrowserTab>();
           const change = (tab: Sessions.BrowserTab, next: Partial<Sessions.BrowserTab>) => {
             const changed = { ...tab, ...next };
@@ -94,13 +102,11 @@ describe("pages in the hidden browser", () => {
   });
 
   beforeEach(() => {
-    process.env.UNBLOCK_CHROMIUM = fake.bin;
+    bin = fake.bin;
     fake.seenMethods.length = 0;
   });
 
   afterAll(async () => {
-    if (previousChromium === undefined) delete process.env.UNBLOCK_CHROMIUM;
-    else process.env.UNBLOCK_CHROMIUM = previousChromium;
     await fake.close();
     NodeFS.rmSync(capturesDir, { recursive: true, force: true });
   });
@@ -237,7 +243,7 @@ describe("pages in the hidden browser", () => {
   it("makes no page for a tab that closed while the browser started", async () => {
     const slow = await startFakeChromium({ launchDelayMs: 120 });
     try {
-      process.env.UNBLOCK_CHROMIUM = slow.bin;
+      bin = slow.bin;
       const refused = await withDriver(({ driver, put, close }) =>
         Effect.gen(function* () {
           const tab = put(sampleTab());
@@ -258,12 +264,11 @@ describe("pages in the hidden browser", () => {
 
   it("removes the profile of a browser that never started", async () => {
     const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "unblock-cdp-crash-"));
-    const bin = NodePath.join(dir, "crash-chromium");
+    bin = NodePath.join(dir, "crash-chromium");
     NodeFS.writeFileSync(bin, `#!${process.execPath}\nprocess.kill(process.pid, "SIGTERM");\n`, {
       mode: 0o755,
     });
     try {
-      process.env.UNBLOCK_CHROMIUM = bin;
       const before = profiles();
       const refused = await withDriver(({ driver, put }) =>
         driver.snapshot(put(sampleTab()), {}).pipe(Effect.flip),

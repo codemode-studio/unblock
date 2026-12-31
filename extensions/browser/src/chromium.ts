@@ -5,7 +5,10 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 
+import * as PreviewBrowser from "@unblock/orchestration/preview/PreviewBrowser";
+import * as PreviewBrowserHost from "@unblock/orchestration/preview/PreviewBrowserHost";
 import * as Effect from "effect/Effect";
+import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as Scope from "effect/Scope";
 
 import {
@@ -28,50 +31,14 @@ const PROFILE_PREFIX = "unblock-browser-cdp-";
 const hasExited = (child: NodeChildProcess.ChildProcess): boolean =>
   child.exitCode !== null || child.signalCode !== null;
 
-const isFile = (candidate: string): boolean => {
-  try {
-    return NodeFS.statSync(candidate).isFile();
-  } catch {
-    return false;
-  }
-};
+class LaunchError extends Error {
+  readonly output: string;
 
-export const findChromium = (): string | null => {
-  const override = process.env.UNBLOCK_CHROMIUM?.trim();
-  if (override && isFile(override)) return override;
-  const candidates = [
-    "/usr/bin/chromium",
-    "/usr/bin/google-chrome",
-    "/usr/bin/google-chrome-stable",
-    "/usr/bin/chromium-browser",
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    "/Applications/Chromium.app/Contents/MacOS/Chromium",
-  ];
-  for (const candidate of candidates) {
-    if (isFile(candidate)) return candidate;
+  constructor(message: string, output: string) {
+    super(message);
+    this.output = output;
   }
-  const home = process.env.HOME;
-  if (home) {
-    const pwDir = NodePath.join(home, ".cache", "ms-playwright");
-    try {
-      for (const entry of NodeFS.readdirSync(pwDir)) {
-        if (!entry.startsWith("chromium-")) continue;
-        for (const sub of [
-          "chrome-linux/chrome",
-          "chrome-linux64/chrome",
-          "chrome-mac/Chromium.app/Contents/MacOS/Chromium",
-          "chrome-mac-arm64/Chromium.app/Contents/MacOS/Chromium",
-        ]) {
-          const full = NodePath.join(pwDir, entry, sub);
-          if (isFile(full)) return full;
-        }
-      }
-    } catch {
-      // Playwright cache absent
-    }
-  }
-  return null;
-};
+}
 
 interface CdpMessage {
   readonly id?: number;
@@ -245,15 +212,8 @@ class CdpConnection {
   }
 }
 
-const launchChromium = (): Promise<CdpConnection> =>
+const launchChromium = (bin: string): Promise<CdpConnection> =>
   new Promise((resolve, reject) => {
-    const bin = findChromium();
-    if (bin === null) {
-      reject(
-        new Error("Chromium or Chrome was not found. Install chromium or set UNBLOCK_CHROMIUM."),
-      );
-      return;
-    }
     const suffix = `${process.pid}-${Date.now()}-${NodeCrypto.randomBytes(4).toString("hex")}`;
     const userDataDir = NodePath.join(NodeOS.tmpdir(), `${PROFILE_PREFIX}${suffix}`);
     try {
@@ -282,7 +242,7 @@ const launchChromium = (): Promise<CdpConnection> =>
       `--user-data-dir=${userDataDir}`,
       "about:blank",
     ];
-    if (process.env.UNBLOCK_CHROMIUM_NO_SANDBOX === "1") {
+    if (PreviewBrowserHost.sandboxDisabled(process.env)) {
       args.unshift("--no-sandbox");
     }
 
@@ -344,7 +304,7 @@ const launchChromium = (): Promise<CdpConnection> =>
       settled = true;
       clearTimeout(timer);
       cleanupOnFail();
-      reject(new Error(message));
+      reject(new LaunchError(message, stderrLines.join("\n")));
     };
 
     child.once("error", (error) => failLaunch(`Failed to spawn Chromium: ${error.message}`));
@@ -575,8 +535,14 @@ export interface HiddenBrowser {
  */
 export const makeHidden = (
   navTimeoutMs: number = NAV_TIMEOUT_MS,
-): Effect.Effect<HiddenBrowser, never, Scope.Scope> =>
+): Effect.Effect<
+  HiddenBrowser,
+  never,
+  Scope.Scope | PreviewBrowser.PreviewBrowser | ChildProcessSpawner.ChildProcessSpawner
+> =>
   Effect.gen(function* () {
+    const browser = yield* PreviewBrowser.PreviewBrowser;
+    const services = yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner>();
     let connecting: Promise<CdpConnection> | null = null;
     let disposed = false;
     const contexts = new Map<string, Promise<string>>();
@@ -588,6 +554,22 @@ export const makeHidden = (
       ready.clear();
       pages.clear();
       contexts.clear();
+    };
+
+    const launch = async (): Promise<CdpConnection> => {
+      const executable = await Effect.runPromise(browser.executable);
+      if (disposed) throw new Error("Browser extension is shutting down.");
+      try {
+        return await launchChromium(executable);
+      } catch (error) {
+        if (!(error instanceof LaunchError)) throw error;
+        const { output } = error;
+        throw (
+          (await Effect.runPromiseWith(services)(
+            PreviewBrowserHost.diagnoseLaunchFailure({ executable, output }),
+          )) ?? error
+        );
+      }
     };
 
     const connect = async (): Promise<CdpConnection> => {
@@ -603,7 +585,7 @@ export const makeHidden = (
         }
         return connect();
       }
-      const launching = launchChromium();
+      const launching = launch();
       connecting = launching;
       launching.catch(() => {
         if (connecting === launching) connecting = null;

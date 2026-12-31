@@ -107,6 +107,7 @@ import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceCont
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as AttachmentCleanup from "./attachment-cleanup.ts";
 import * as AssistantTextHub from "./assistant-text-hub.ts";
+import * as HeadlessBrowser from "./headless-browser.ts";
 import * as HeldThreads from "./held-threads.ts";
 import * as RepositoryClones from "./repository-clones.ts";
 import type { TextWriter } from "./text-writer.ts";
@@ -170,6 +171,8 @@ export class Adapters extends Context.Service<
 
 export interface OrchestrationRuntimeOptions<E> {
   readonly baseDir: string;
+  /** The kernel's home, whose spaces share one downloaded browser. */
+  readonly kernelHome: string;
   readonly cwd: string;
   readonly environmentId: EnvironmentId;
   /** Runs while the runtime starts, before it recovers runs; returns adapters to keep for its lifetime. */
@@ -953,7 +956,11 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
     layerContinuationWorker,
     layerDelegatedTaskQuestions,
     layerUsageLimitRecovery,
-    HtmlRender.layer.pipe(Layer.provide(McpProviderSessions.layer)),
+    HtmlRender.layer.pipe(
+      Layer.provide(
+        Layer.merge(McpProviderSessions.layer, HeadlessBrowser.layer(options.kernelHome)),
+      ),
+    ),
   );
   const layerStarted = Layer.effectDiscard(
     Effect.gen(function* () {

@@ -154,6 +154,10 @@ const up = (
   const home = path.join(folder, "home");
   fs.mkdirSync(home, { recursive: true });
   if (options.scripted) installScripted(home);
+  const tools = path.join(REPO, ".scratch/cache/tools");
+  fs.mkdirSync(tools, { recursive: true });
+  fs.mkdirSync(path.join(home, "cache"));
+  fs.symlinkSync(tools, path.join(home, "cache/tools"));
   const clones = path.join(folder, "clones");
   fs.mkdirSync(clones);
   fs.writeFileSync(

@@ -1,0 +1,27 @@
+--- a/src/preview/PreviewBrowserHost.test.ts
++++ b/src/preview/PreviewBrowserHost.test.ts
+@@ -67,7 +67,6 @@ const diagnose = (input: {
+   return PreviewBrowserHost.diagnoseLaunchFailure({
+     executable: "/home/me/.un/tools/chrome-headless-shell/linux64/154/chrome-headless-shell",
+     output: input.output,
+-    setupCommand: "sudo un browser setup",
+   }).pipe(
+     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+     Effect.provideService(HostProcess.Platform, input.platform),
+@@ -85,7 +84,7 @@ describe("diagnoseLaunchFailure", () => {
+         ldd: "",
+       });
+       expect(error).toBeInstanceOf(PreviewBrowserHost.PreviewBrowserSandboxError);
+-      expect(error?.message).toContain("Run `sudo un browser setup` on the host");
++      expect(error?.message).toContain('"/home/me/.un/tools/chrome-headless-shell/linux64/*/chrome-headless-shell"');
+     }),
+   );
+ 
+@@ -100,7 +99,6 @@ describe("diagnoseLaunchFailure", () => {
+         _tag: "PreviewBrowserLibrariesError",
+         libraries: ["libglib-2.0.so.0", "libnss3.so", "libX11.so.6"],
+       });
+-      expect(error?.message).toContain("Run `sudo un browser setup` on the host");
+     }),
+   );
+ });

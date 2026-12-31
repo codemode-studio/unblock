@@ -2,8 +2,18 @@ import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 
 import { AccessLevel, linkConnection, mayGrant } from "@unblock/contracts/caller";
-import { Calls, Command, DataDirectory, Extension, Setting, Stream } from "@unblock/sdk";
+import * as HeadlessBrowser from "@unblock/orchestration/host/headless-browser";
+import {
+  Calls,
+  Command,
+  DataDirectory,
+  Extension,
+  KernelHome,
+  Setting,
+  Stream,
+} from "@unblock/sdk";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as EffectStream from "effect/Stream";
@@ -558,7 +568,10 @@ export default Extension.make({
     const sessions = yield* Sessions.make;
     const windows = Windows.make(NodeCrypto.randomUUID());
     const tunnels = Tunnel.make();
-    const hidden = yield* Chromium.makeHidden();
+    const { path: home } = yield* KernelHome;
+    const hidden = yield* Chromium.makeHidden().pipe(
+      Effect.provideContext(yield* Layer.build(HeadlessBrowser.layer(home))),
+    );
 
     /** The page the tab has open now, if any. */
     const livePage = (tab: Sessions.BrowserTab) =>

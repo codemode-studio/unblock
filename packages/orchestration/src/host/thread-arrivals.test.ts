@@ -473,6 +473,7 @@ const withArrivals = <A, E>(
       });
       const layer = OrchestrationRuntime.layer({
         baseDir: NodePath.join(root, "base"),
+        kernelHome: root,
         cwd: root,
         environmentId: EnvironmentId.make("environment:box"),
         adapters: Effect.gen(function* () {

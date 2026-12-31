@@ -88,6 +88,7 @@ const adapters = ClaudeAdapter.createClaudeAdapter(
 const environmentId = EnvironmentId.make("environment:live-claude");
 const runtime = OrchestrationRuntime.layer({
   baseDir: stateDir,
+  kernelHome: stateDir,
   cwd: workDir,
   environmentId,
   adapters,

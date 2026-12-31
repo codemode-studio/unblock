@@ -197,7 +197,7 @@
       "upstream": "apps/server/src/htmlRender/HtmlRender.ts",
       "local": "src/htmlRender/HtmlRender.ts",
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
-      "patch": "Pages are drawn with a browser installed on this machine; the preview browser and thread viewers are not ported."
+      "patch": "Thread viewers are not ported, and a blocked start names its fix instead of a setup command."
     },
     {
       "upstream": "apps/server/src/htmlRender/headlessChrome.ts",
@@ -1901,6 +1901,28 @@
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
+      "upstream": "apps/server/src/preview/PreviewBrowser.test.ts",
+      "local": "src/preview/PreviewBrowser.test.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
+    },
+    {
+      "upstream": "apps/server/src/preview/PreviewBrowser.ts",
+      "local": "src/preview/PreviewBrowser.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
+    },
+    {
+      "upstream": "apps/server/src/preview/PreviewBrowserHost.test.ts",
+      "local": "src/preview/PreviewBrowserHost.test.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
+      "patch": "There is no setup command to name."
+    },
+    {
+      "upstream": "apps/server/src/preview/PreviewBrowserHost.ts",
+      "local": "src/preview/PreviewBrowserHost.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
+      "patch": "There is no setup command, so each error tells the agent what to ask the user for, and the sandbox is allowed for this browser's folder only."
+    },
+    {
       "upstream": "apps/server/src/process/launchedChild.ts",
       "local": "src/process/launchedChild.ts",
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
@@ -2379,6 +2401,11 @@
       "upstream": "apps/server/src/worktreesDirectory.ts",
       "local": "src/worktreesDirectory.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/zipArchive.ts",
+      "local": "src/zipArchive.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     }
   ],
   "standins": [

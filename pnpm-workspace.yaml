@@ -20,6 +20,7 @@ catalog:
   "@types/multicast-dns": 7.2.4
   "@types/node": 24.12.4
   "@types/ws": 8.18.2
+  "@types/yauzl": 3.4.0
   "@voidzero-dev/vite-task-client": 0.2.0
   diff: 8.0.3
   effect: 4.2.1
@@ -53,6 +54,7 @@ catalog:
   vite-plus: 1.12.0
   ws: 8.23.4
   yaml: 2.9.0
+  yauzl: 3.4.0
 
 # koffi ships prebuilt binaries; only its types and Windows calls are used.
 allowBuilds:

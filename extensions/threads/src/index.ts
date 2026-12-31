@@ -733,6 +733,7 @@ export default Extension.make({
 
     const runtime = OrchestrationRuntime.layer({
       baseDir: folder,
+      kernelHome,
       cwd: folder,
       environmentId: machine,
       heldBy: ({ id, workflowRun }) =>

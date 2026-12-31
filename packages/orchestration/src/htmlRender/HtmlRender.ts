@@ -40,9 +40,10 @@ import { extractedTextPath, resolveAttachmentRelativePath } from "../attachmentP
 import { createAttachmentId, removeAttachmentFiles } from "../attachmentStore.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import * as ServerConfig from "../config.ts";
-import { installedBrowser } from "../host/installed-browser.ts";
 import { decodeHtmlAttribute } from "../project/ProjectFaviconResolver.ts";
 import * as HeadlessChrome from "./headlessChrome.ts";
+import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
+import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
 
 const MIB = 1024 * 1024;
 const MAX_IMAGE_BYTES = 10 * MIB;
@@ -204,15 +205,6 @@ export class HtmlRenderStoreError extends Schema.TaggedError<HtmlRenderStoreErro
   }
 }
 
-export class HtmlRenderNoBrowserError extends Schema.TaggedError<HtmlRenderNoBrowserError>()(
-  "HtmlRenderNoBrowserError",
-  {},
-) {
-  override get message(): string {
-    return "This machine has no Chromium or Chrome to check a page with. Show it without checking, or ask the user to install one.";
-  }
-}
-
 export type HtmlRenderPrepareError =
   | HtmlRenderImagesNotFoundError
   | HtmlRenderLocalImagesDeniedError
@@ -266,7 +258,10 @@ export class HtmlRender extends Context.Service<
       | HtmlRenderFileNotFoundError
       | HtmlRenderFileTooLargeError
       | Exclude<HtmlRenderPrepareError, HtmlRenderImagesNotFoundError>
-      | HtmlRenderNoBrowserError
+      | PreviewBrowser.PreviewBrowserInstallError
+      | PreviewBrowser.PreviewBrowserInstallingError
+      | PreviewBrowser.PreviewBrowserUnsupportedError
+      | PreviewBrowserHost.PreviewBrowserHostError
       | HeadlessChrome.HtmlRenderBrowserError
     >;
   }
@@ -569,27 +564,44 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const config = yield* ServerConfig.ServerConfig;
   const isServerInternalPath = yield* makeIsServerInternalPath;
+  const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const services = yield* Effect.context<
     FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
   >();
   const browsers = yield* Semaphore.make(MAX_CONCURRENT_BROWSERS);
   // Keep Chrome sandboxed unless explicitly disabled; root must opt out to run.
-  const environment = yield* HostProcess.Environment;
-  const noSandbox = environment.UNBLOCK_CHROMIUM_NO_SANDBOX === "1";
+  const noSandbox = PreviewBrowserHost.sandboxDisabled(yield* HostProcess.Environment);
 
   const launching = <A>(
+    executable: string,
     run: (noSandbox: boolean) => Effect.Effect<A, HeadlessChrome.HtmlRenderBrowserError>,
-  ) => browsers.withPermits(1)(run(noSandbox));
+  ) =>
+    browsers.withPermits(1)(
+      run(noSandbox).pipe(
+        Effect.catchTags({
+          HtmlRenderBrowserError: (error) =>
+            error.output === undefined
+              ? Effect.fail(error)
+              : PreviewBrowserHost.diagnoseLaunchFailure({
+                  executable,
+                  output: error.output,
+                }).pipe(
+                  Effect.provideContext(services),
+                  Effect.flatMap((hostError) => Effect.fail(hostError ?? error)),
+                ),
+        }),
+      ),
+    );
 
   const measure = Effect.fn("HtmlRender.measure")(
     function* (html: string) {
-      const executable = installedBrowser(environment);
-      if (executable === undefined) return undefined;
+      const executable = yield* previewBrowser.installed;
+      if (Option.isNone(executable)) return undefined;
       const heights: Array<readonly [number, number]> = [];
-      const text = yield* launching((noSandbox) =>
+      const text = yield* launching(executable.value, (noSandbox) =>
         HeadlessChrome.measureHtmlRender({
-          executable,
+          executable: executable.value,
           noSandbox,
           html,
           widths: MEASURE_WIDTHS,
@@ -786,14 +798,13 @@ const make = Effect.gen(function* () {
     const source = yield* readSource(input);
     yield* rejectViewportHeight(source);
     const inlined = yield* inline(source, input.localImages);
-    const executable = installedBrowser(environment);
-    if (executable === undefined) return yield* new HtmlRenderNoBrowserError();
+    const executable = yield* previewBrowser.executable;
     const theme = htmlRenderTheme(
       appearance === "light" ? UNBLOCK_LIGHT_THEME_COLORS : UNBLOCK_DARK_THEME_COLORS,
       appearance,
       HTML_RENDER_MEASURE_FONTS,
     );
-    const screenshot = yield* launching((noSandbox) =>
+    const screenshot = yield* launching(executable, (noSandbox) =>
       HeadlessChrome.captureHtmlScreenshot({
         executable,
         noSandbox,

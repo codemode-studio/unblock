@@ -80,6 +80,7 @@ const withChats = <A, E>(
     });
     const runtime = OrchestrationRuntime.layer({
       baseDir: NodePath.join(root, "base"),
+      kernelHome: root,
       cwd: root,
       environmentId: here,
       adapters: Effect.gen(function* () {
