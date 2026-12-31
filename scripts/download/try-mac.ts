@@ -181,6 +181,15 @@ await new Promise<void>((resolve) => server.listen(8737, "127.0.0.1", resolve));
 drag(image);
 const base = path.join(work, "Unblock.app");
 fs.renameSync(APP, base);
+/** Leaves `un` working and stops its kernel from starting. */
+const breakKernel = (dist: string) => {
+  const kernel = fs
+    .globSync(path.join(dist, "*.js"))
+    .filter((file) => fs.readFileSync(file, "utf8").includes("apps/cli/src/serve.ts\n"));
+  assert.equal(kernel.length, 1, "One file of the bundle starts the kernel");
+  const code = fs.readFileSync(kernel[0]!, "utf8");
+  fs.writeFileSync(kernel[0]!, `throw new Error("this release is broken on purpose");\n${code}`);
+};
 const release = async (version: string, { broken = false, by = OURS } = {}) => {
   const folder = path.join(work, version);
   const app = path.join(folder, "Unblock.app");
@@ -195,11 +204,7 @@ const release = async (version: string, { broken = false, by = OURS } = {}) => {
   };
   fs.writeFileSync(path.join(tree, "release.json"), JSON.stringify({ ...from, version, updates }));
   fs.copyFileSync(sigstore.trust.root, path.join(tree, "sigstore-root.json"));
-  if (broken)
-    fs.writeFileSync(
-      path.join(tree, "apps/cli/src/serve.ts"),
-      'throw new Error("this release is broken on purpose");\n',
-    );
+  if (broken) breakKernel(path.join(tree, "dist"));
   const at = path.join(files, `v${version}`);
   const name = `unblock-${version}-${TARGET}.dmg`;
   fs.mkdirSync(at, { recursive: true });
