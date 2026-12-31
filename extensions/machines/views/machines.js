@@ -2846,8 +2846,11 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       const setUp = setUps.find((host) => host.machine === link.machine);
       const expired = link.status === "expired" || !!link.ended;
       const back = paired.find(({ data }) => data.kind === "link" && data.id === link.machine);
-      const reachable = !expired && (link.status === "reachable" || !!back?.data.connections);
-      const offline = !expired && !reachable && link.status === "unreachable";
+      const answers =
+        chrome.linksAnswering.get(link.name) ??
+        (link.status ? link.status === "reachable" : back?.data.connections ? true : undefined);
+      const reachable = !expired && answers === true;
+      const offline = !expired && answers === false;
       const name = link.label || link.name;
       const activity = expired
         ? "Link expired"

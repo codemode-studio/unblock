@@ -187,6 +187,47 @@ fn threads_of_a_linked_machine_are_listed_and_everything_they_ask_goes_there() {
 }
 
 #[test]
+fn a_machine_that_reaches_this_one_shows_reachable_only_while_it_answers_too() {
+    let (mut rt, rx, sidebar) = linked();
+    workspace_action(&mut rt, "open-machines");
+    rt.frame(0.2);
+    let calls: Vec<Value> = rx.try_iter().collect();
+    let of = |id: &str| calls.iter().find(|f| f["params"]["id"] == id);
+    let access = of("machines.access").expect("follow devices")["id"].clone();
+    let links = of("machines.links").expect("list links").clone();
+    reply(
+        &mut rt,
+        &links,
+        json!({"links":[{"machine":"studio-id","name":"studio","label":"Studio","level":"full-access","addresses":[]}]}),
+    );
+    deliver(
+        &mut rt,
+        access.as_str().unwrap(),
+        json!({"_tag":"Snapshot","devices":[
+            {"name":"Studio","id":"studio-id","kind":"link","level":"full-access","pairedBy":"code","connections":1,"status":"active"}
+        ],"requests":[]}),
+    );
+    let status = |rt: &mut Runtime<Window>| {
+        rt.pointer_move(1., 1.);
+        rt.frame(0.4);
+        let [x, y, w, h] = rect(rt, "machine-link-0-status");
+        rt.pointer_move(x + w * 0.5, y + h * 0.5);
+        rt.frame(0.);
+        rt.frame(0.4);
+        rt.help_tooltip().unwrap().0.to_owned()
+    };
+
+    deliver(&mut rt, &sidebar, json!({"away":"It didn’t answer."}));
+    assert_eq!(status(&mut rt), "Unreachable");
+    deliver(
+        &mut rt,
+        &sidebar,
+        json!({"item":{"kind":"snapshot","projects":[],"rows":[],"olderSettled":[]}}),
+    );
+    assert_eq!(status(&mut rt), "Reachable");
+}
+
+#[test]
 fn a_review_on_another_machine_follows_its_edits_and_waits_while_it_is_away() {
     let (mut rt, rx, _) = linked();
     open_far(&mut rt, &rx);

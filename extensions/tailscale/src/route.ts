@@ -25,6 +25,8 @@ export const DESCRIPTOR: Route.Descriptor = {
   setting: "tailscale.expose",
 };
 
+export type Interfaces = Tailnet.Interfaces;
+
 /** How often an exposed machine reads Tailscale's state again. */
 export const FOLLOW_INTERVAL = "30 seconds";
 export const HINT_LIFE_MS = 5 * 60_000;
@@ -70,6 +72,7 @@ const same = <A>(a: A, b: A) => JSON.stringify(a) === JSON.stringify(b);
 export const make = (options: {
   readonly settings: Effect.Effect<Settings>;
   readonly changes: Stream.Stream<Settings>;
+  readonly interfaces: () => Interfaces;
 }) =>
   Effect.gen(function* () {
     const context = yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner>();
@@ -136,6 +139,23 @@ export const make = (options: {
         return yield* Deferred.await(read);
       });
 
+    /**
+     * Where this machine listens when reading Tailscale failed. A failure that says nothing about
+     * Tailscale itself leaves it on the addresses Tailscale's interface still has.
+     */
+    const exposureUnread = (problem: Tailnet.Problem, port: number): Route.Exposure => {
+      const addresses = problem.reason === "other" ? Tailnet.addressesOn(options.interfaces()) : [];
+      if (addresses.length === 0) {
+        return { status: { _tag: "Unavailable", ...problem }, binds: [] };
+      }
+      const { dnsName, magicDns } = last ?? {};
+      return Tailnet.exposureOf(
+        { backendState: "Running", dnsName, addresses, userId: undefined, magicDns, peers: [] },
+        port,
+        false,
+      );
+    };
+
     const exposureNow = ({ expose, program }: Settings) =>
       readTailnet(program).pipe(
         Effect.flatMap((tailnet) =>
@@ -145,9 +165,7 @@ export const make = (options: {
             Effect.map((shielded) => Tailnet.exposureOf(tailnet, expose.port, shielded)),
           ),
         ),
-        Effect.catch((problem): Effect.Effect<Route.Exposure> =>
-          Effect.succeed({ status: { _tag: "Unavailable", ...problem }, binds: [] }),
-        ),
+        Effect.catch((problem) => Effect.sync(() => exposureUnread(problem, expose.port))),
       );
 
     const implementation: Route.Implementation = {

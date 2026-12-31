@@ -1,3 +1,5 @@
+import * as NodeOS from "node:os";
+
 import * as Route from "@unblock/extension-machines/route";
 import { Extension, ExtensionPoint, Setting } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
@@ -85,6 +87,7 @@ export default Extension.make({
         Stream.mapEffect(() => settings),
         Stream.orDie,
       ),
+      interfaces: NodeOS.networkInterfaces,
     });
     yield* ExtensionPoint.contribute(Route.point, {
       descriptor: Tailscale.DESCRIPTOR,

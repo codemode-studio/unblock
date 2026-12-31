@@ -582,6 +582,7 @@ function dressProjects() {
 function linkedSidebar(name, machine, frame) {
   if (!frame.chunk) {
     machine.key = null;
+    machine.away = undefined;
     machine.rows = [];
     machine.projects = [];
     reindex();
@@ -1801,6 +1802,12 @@ module.exports = {
         panelShown: panel.visible,
         pageWidth: chrome.width - panel.sidebarSize - 8,
         room: conversation.room,
+        /** Whether each linked machine answers this one, by its link, once that is known. */
+        linksAnswering: new Map(
+          [...machines].flatMap(([name, { away }]) =>
+            away === undefined ? [] : [[name, away === null]],
+          ),
+        ),
       },
       select,
       known,

@@ -57,13 +57,17 @@ const settingsOf = (enabled: boolean): Tailscale.Settings => ({
   program: "tailscale",
 });
 
-const routeWith = (enabled: boolean) =>
+const interfaceOf = (...addresses: ReadonlyArray<string>) =>
+  addresses.map((address) => ({ address, internal: false }));
+
+const routeWith = (enabled: boolean, interfaces: Tailscale.Interfaces = {}) =>
   Effect.gen(function* () {
     const fake = yield* tailscale;
     const settings = yield* SubscriptionRef.make(settingsOf(enabled));
     const route = yield* Tailscale.make({
       settings: SubscriptionRef.get(settings),
       changes: SubscriptionRef.changes(settings),
+      interfaces: () => interfaces,
     }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fake.spawner));
     return { ...fake, settings, route };
   });
@@ -114,6 +118,68 @@ describe("the tailscale route", () => {
         );
         assert.deepStrictEqual(yield* drained(calls), []);
         assert.strictEqual(Queue.sizeUnsafe(seen), 0);
+      }),
+  );
+
+  it.effect("keeps listening while Tailscale's command can't be read but its interface is up", () =>
+    Effect.gen(function* () {
+      const interfaces: Record<string, ReturnType<typeof interfaceOf>> = {
+        tailscale0: interfaceOf("100.101.1.1", "fe80::1", "fd7a:115c:a1e0::1"),
+      };
+      const { answers, route } = yield* routeWith(true, interfaces);
+      const status = JSON.parse(running());
+      status.Self.TailscaleIPs = ["100.101.1.1", "fd7a:115c:a1e0::1"];
+      answers.set("status --json", { stdout: JSON.stringify(status), code: 0 });
+      answers.set("debug prefs", { stdout: "{}", code: 0 });
+      const seen = yield* Queue.unbounded<Route.Exposure>();
+      yield* route.exposure.pipe(
+        Stream.runForEach((exposure) => Queue.offer(seen, exposure)),
+        Effect.forkScoped,
+      );
+      const read = yield* Queue.take(seen);
+
+      answers.set("status --json", { stdout: "The Tailscale CLI failed to start", code: 0 });
+      yield* TestClock.adjust(Tailscale.FOLLOW_INTERVAL);
+      yield* TestClock.adjust(Tailscale.FOLLOW_INTERVAL);
+      const whileUnread = yield* Queue.clear(seen);
+
+      assert.strictEqual(read.status._tag, "Ready");
+      assert.deepStrictEqual(whileUnread, []);
+
+      delete interfaces["tailscale0"];
+      yield* TestClock.adjust(Tailscale.FOLLOW_INTERVAL);
+      assert.deepStrictEqual(yield* Queue.take(seen), {
+        status: {
+          _tag: "Unavailable",
+          reason: "other",
+          message: "Tailscale answered in a form Unblock can't read.",
+        },
+        binds: [],
+      });
+    }),
+  );
+
+  it.effect(
+    "starts listening when Tailscale's command never could be read, only on Tailscale's own interface",
+    () =>
+      Effect.gen(function* () {
+        const { route } = yield* routeWith(true, {
+          lo: [{ address: "127.0.0.1", internal: true }],
+          ppp0: interfaceOf("100.70.0.9"),
+          utun4: interfaceOf("100.101.1.1", "fd7a:115c:a1e0::1"),
+        });
+        const [first] = yield* route.exposure.pipe(Stream.take(1), Stream.runCollect);
+
+        assert.deepStrictEqual(first, {
+          status: {
+            _tag: "Ready",
+            addresses: [{ route: "tailscale", url: "ws://100.101.1.1:7300/ws", order: 20 }],
+          },
+          binds: [
+            { host: "100.101.1.1", port: 7300 },
+            { host: "fd7a:115c:a1e0::1", port: 7300 },
+          ],
+        });
       }),
   );
 

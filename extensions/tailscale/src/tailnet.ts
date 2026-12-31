@@ -27,7 +27,8 @@ export interface Tailnet {
   readonly dnsName: string | undefined;
   readonly addresses: ReadonlyArray<string>;
   readonly userId: number | undefined;
-  readonly magicDns: boolean;
+  /** Undefined when Tailscale couldn't be asked. */
+  readonly magicDns: boolean | undefined;
   readonly peers: ReadonlyArray<Peer>;
 }
 
@@ -85,6 +86,26 @@ const addressesOf = (value: unknown) =>
   stringsOf(value).flatMap((text) => {
     const address = addressOf(text);
     return address === undefined ? [] : [address];
+  });
+
+/** This computer's network interfaces, as `os.networkInterfaces` gives them. */
+export type Interfaces = Readonly<
+  Record<
+    string,
+    ReadonlyArray<{ readonly address: string; readonly internal: boolean }> | undefined
+  >
+>;
+
+/**
+ * The addresses Tailscale gave this computer, read without asking Tailscale. Internet providers
+ * hand out its IPv4 range too, so an interface counts only with an address in its IPv6 range.
+ */
+export const addressesOn = (interfaces: Interfaces) =>
+  Object.values(interfaces).flatMap((entries = []) => {
+    const addresses = addressesOf(
+      entries.flatMap(({ address, internal }) => (internal ? [] : [address])),
+    );
+    return addresses.some((address) => !isIPv4(address)) ? addresses : [];
   });
 
 /** `text` as a DNS name, lowercase and without its trailing dot, or undefined when it isn't one. */
@@ -205,7 +226,7 @@ const urlOf = (host: string, port: number) => {
 /** Where devices dial a machine on the tailnet: its MagicDNS name first, then its IPv4. */
 const dialable = (
   dnsName: string | undefined,
-  magicDns: boolean,
+  magicDns: boolean | undefined,
   addresses: ReadonlyArray<string>,
   port: number,
 ) => {
@@ -301,9 +322,10 @@ export const exposureOf = (tailnet: Tailnet, port: number, shielded: boolean): R
     (url) => ({ route: "tailscale", url, order: 20 }),
   );
   const shown = tailnet.addresses.find(isIPv4) ?? tailnet.addresses[0] ?? "";
-  const status: RouteStatus = named
-    ? { _tag: "Ready", addresses }
-    : { _tag: "Ready", addresses, note: texts.magicDnsOff(shown) };
+  const status: RouteStatus =
+    named || tailnet.magicDns === undefined
+      ? { _tag: "Ready", addresses }
+      : { _tag: "Ready", addresses, note: texts.magicDnsOff(shown) };
   return { status, binds: tailnet.addresses.map((host) => ({ host, port })) };
 };
 
