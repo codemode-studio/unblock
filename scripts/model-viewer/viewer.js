@@ -152,6 +152,7 @@ async function show() {
   let frame = 0;
   let until = 0;
   let turn = null;
+  let settling = false;
   const clock = new THREE.Timer();
   const mixer = animations.length && !calm.matches ? new THREE.AnimationMixer(model) : null;
   mixer?.clipAction(animations[0]).play();
@@ -174,7 +175,10 @@ async function show() {
       stand(from, turn.target.clone().multiplyScalar(1 - eased));
       if (part === 1) turn = null;
     }
-    controls.update();
+    if (!controls.update() && settling) {
+      settling = false;
+      keep();
+    }
     renderer.render(scene, camera);
     if (mixer || turn || now < until) again();
   };
@@ -214,11 +218,17 @@ async function show() {
 
   controls.addEventListener("start", () => {
     turn = null;
+    settling = false;
     stir();
   });
   controls.addEventListener("change", stir);
-  controls.addEventListener("end", keep);
+  controls.addEventListener("end", () => {
+    settling = true;
+    keep();
+    stir();
+  });
   canvas.addEventListener("dblclick", () => {
+    settling = false;
     keeps(null);
     turn = calm.matches
       ? null

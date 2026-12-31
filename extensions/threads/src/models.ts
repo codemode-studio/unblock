@@ -303,6 +303,9 @@ const inBlender = async (from: string, to: string, script: string, signal: Abort
 
 export const isBlend = (path: string) => /\.blend$/i.test(path);
 
+/** Blender names files of its own too, such as brushes, which no model needs. */
+const SCENE_IMAGE = /\.(?:png|jpe?g|webp|avif|gif|bmp|tga|tiff?|exr|hdr|dds|psd)$/i;
+
 /** Which files the scene `file` uses beside itself, as JSON that {@link scene} reads. */
 export const usedBy = (file: Found): Whole => ({
   key: ["used", file.path, file.sizeBytes, file.modifiedAt],
@@ -339,7 +342,9 @@ export const scene = async (file: Found, used: string): Promise<Whole> => {
     ]),
     modifiedAt: Math.max(file.modifiedAt, ...parts.map(({ modifiedAt }) => modifiedAt)),
     name: `${NodePath.parse(file.path).name}.glb`,
-    without: parts.filter(({ sizeBytes }) => sizeBytes < 0).map(({ path }) => nameOf(path)),
+    without: parts
+      .filter(({ path, sizeBytes }) => sizeBytes < 0 && SCENE_IMAGE.test(path))
+      .map(({ path }) => nameOf(path)),
     write: (to, signal) =>
       inBlender(
         file.path,

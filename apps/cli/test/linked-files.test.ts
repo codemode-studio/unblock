@@ -185,7 +185,7 @@ folder=$(dirname "$4")
 case "$last" in
 *blend_paths*)
   to=$(printf %s "$last" | sed -n 's/^open("\\([^"]*\\)".*/\\1/p')
-  printf '["%s/skin.png", "%s/gone.png"]' "$folder" "$folder" > "$to" ;;
+  printf '["%s/skin.png", "%s/gone.png", "%s/brushes.blend"]' "$folder" "$folder" "$folder" > "$to" ;;
 *)
   to=$(printf %s "$last" | sed 's/.*filepath="\\([^"]*\\)".*/\\1/')
   { printf 'exported with '; cat "$folder/skin.png"; } > "$to" ;;

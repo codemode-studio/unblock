@@ -155,6 +155,10 @@ export async function checkPages(tools) {
     await until("Cut never emptied the field", async () =>
       (await shown()).find((e) => Math.abs(e.rect[3] - full) < 2),
     );
+    await pick("paste");
+    await until("Paste never filled the field again", async () =>
+      (await shown()).find((e) => Math.abs(e.rect[3] - less.rect[3]) < 2),
+    );
     passed("A right-click in a page offers what can be done there and does it");
   }
 

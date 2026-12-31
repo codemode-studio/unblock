@@ -386,12 +386,18 @@ impl Page {
                 let run = match picked {
                     Some("cut") => Some(ContextMenuCommand::CutToHost),
                     Some("copy-text") => Some(ContextMenuCommand::CopyToHost),
-                    Some("paste") => Some(ContextMenuCommand::Paste),
                     Some("all") => Some(ContextMenuCommand::SelectAll),
                     _ => None,
                 };
                 let host = &mut window.browser.shown_pages.host;
                 host.run_context_menu_action(tab, asked, run);
+                if picked == Some("paste") {
+                    // The engine reads another clipboard than the app's on Wayland.
+                    tx.read_clipboard(move |window: &mut Window, content, _| {
+                        let host = &mut window.browser.shown_pages.host;
+                        host.paste_host_clipboard(tab, content.text());
+                    });
+                }
                 if let (Some(picked), Some((url, copied))) = (picked, link) {
                     pick_link(window, picked, url, copied, open_here, tx);
                 }
