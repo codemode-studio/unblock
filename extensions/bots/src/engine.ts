@@ -68,6 +68,13 @@ export interface Files {
   readonly from: Caller;
 }
 
+export interface StartedThread {
+  readonly threadId: string;
+  readonly runId: string | null;
+  /** The linked machine that took it, by its link name. */
+  readonly machine?: string | undefined;
+}
+
 export interface Threads {
   /** False only when threads says the thread is gone; it fails while threads cannot say. */
   readonly exists: (threadId: string) => Effect.Effect<boolean, Refused>;
@@ -123,7 +130,11 @@ export interface Threads {
     readonly text?: string | undefined;
     /** The thread whose agent asked for it. */
     readonly startedBy?: string | undefined;
-  }) => Effect.Effect<{ readonly threadId: string; readonly runId: string | null }, Refused>;
+    /** Asking again with the same one gets the same thread. */
+    readonly requestId: string;
+    /** Whether another machine may take it. */
+    readonly isAuto: boolean;
+  }) => Effect.Effect<StartedThread, Refused>;
   readonly createRoutine: (input: {
     readonly bot: Bot;
     readonly projectId: string;
@@ -157,6 +168,7 @@ export interface CreateInput {
   readonly instructions?: string | undefined;
   readonly modelSelection: ModelSelection;
   readonly accessMode: AccessMode;
+  readonly threadsOn?: Bot["threadsOn"];
   readonly machine: string;
 }
 
@@ -166,6 +178,7 @@ export interface UpdateInput {
   readonly instructions?: string | undefined;
   readonly modelSelection?: ModelSelection | undefined;
   readonly accessMode?: AccessMode | undefined;
+  readonly threadsOn?: Bot["threadsOn"];
 }
 
 export const MAX_DATA_BYTES = 16 * 1024;
@@ -263,9 +276,24 @@ export interface EmitEvent {
 }
 
 const isUsed = (bot: Bot) =>
-  bot.threadId !== null || (bot.routines?.length ?? 0) > 0
+  bot.threadId !== null ||
+  (bot.routines?.length ?? 0) > 0 ||
+  bot.moving !== undefined ||
+  bot.moves !== undefined
     ? Effect.succeed(true)
     : Memory.hasText(bot.memoryPath).pipe(Effect.orElseSucceed(() => true));
+
+const PASS_PROMPT = "Memory consolidation pass: review the";
+const STILL_RUNNING = new Set(["preparing", "queued", "starting", "running", "waiting"]);
+const WORK_AT_ONCE = 1_000_000;
+
+/** Nothing about a bot on its way to another machine changes here. */
+const staying = (bot: Bot) =>
+  bot.moving === undefined
+    ? Effect.succeed(bot)
+    : refuse(
+        `${bot.name} is moving to ${bot.moving.to.label}. Try again once it is there, or cancel the move.`,
+      );
 
 export const make = Effect.fnUntraced(function* (options: {
   readonly dataDir: string;
@@ -410,6 +438,25 @@ export const make = Effect.fnUntraced(function* (options: {
       : Effect.succeed(found);
   };
 
+  const work = new Map<string, Semaphore.Semaphore>();
+  const workOf = (id: string) => {
+    const gate = work.get(id) ?? Semaphore.makeUnsafe(WORK_AT_ONCE);
+    work.set(id, gate);
+    return gate;
+  };
+  /** Does what a move of any of these bots has to wait for, or refuses once one is moving. */
+  const admitted = <A, E, R>(
+    ids: ReadonlyArray<string>,
+    doing: Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, E | Refused, R> =>
+    ids.reduceRight<Effect.Effect<A, E | Refused, R>>(
+      (inner, id) =>
+        workOf(id).withPermit(
+          Effect.andThen(lock.withPermit(Effect.flatMap(requireLocked(id), staying)), inner),
+        ),
+      doing,
+    );
+
   const nameConflictLocked = (name: string, exceptId?: string) => {
     const lowered = name.toLowerCase();
     for (const bot of cache.values()) {
@@ -440,6 +487,72 @@ export const make = Effect.fnUntraced(function* (options: {
     yield* saveLocked({ ...bot, memoryProjectId });
     return memoryProjectId;
   });
+  /** The bots a message goes to, which are all here or it goes to none. */
+  const taking = (input: {
+    readonly target: string;
+    readonly mentions?: ReadonlyArray<Mention> | undefined;
+  }) =>
+    lock.withPermit(
+      Effect.map(requireLocked(input.target), ({ id }) => {
+        const mentioned = (input.mentions ?? []).flatMap((mention) => {
+          const bot = mention.kind === "bot" ? findLocked(mention.id) : undefined;
+          return bot === undefined ? [] : [bot.id];
+        });
+        return [...new Set([id, ...mentioned])];
+      }),
+    );
+
+  /** Keeps how the last consolidation pass ended, once it has: what it read is behind the bot then. */
+  const settlePass = Effect.fnUntraced(function* (bot: Bot, threadId: string) {
+    const pending = bot.pendingConsolidation ?? null;
+    if (pending === null || options.threads.readRunStatus === undefined) return bot;
+    const read = yield* options.threads.readRunStatus(threadId, pending.runId);
+    const { status, resolvedRunId = pending.runId } =
+      typeof read === "string" || read === null ? { status: read } : read;
+    if (status !== null && STILL_RUNNING.has(status)) return "running" as const;
+    const now = yield* Clock.currentTimeMillis;
+    return yield* lock.withPermit(
+      Effect.gen(function* () {
+        const latest = cache.get(bot.id);
+        if (latest === undefined || removing.has(bot.id) || latest.threadId !== threadId) {
+          return "gone" as const;
+        }
+        return yield* saveLocked({
+          ...latest,
+          ...(status === "completed"
+            ? {
+                lastConsolidatedAt: Math.max(latest.lastConsolidatedAt ?? 0, pending.watermark),
+                lastConsolidatedPosition:
+                  pending.position === null
+                    ? (latest.lastConsolidatedPosition ?? null)
+                    : Math.max(latest.lastConsolidatedPosition ?? -1, pending.position),
+                lastConsolidationRunId: resolvedRunId,
+              }
+            : {}),
+          pendingConsolidation: null,
+          updatedAt: now,
+        });
+      }),
+    );
+  });
+
+  /**
+   * How far into its chat a bot's memory goes: past what the last pass read, and past that pass's
+   * own messages, which only the run they came from tells apart.
+   */
+  const rememberedTo = Effect.fnUntraced(function* (bot: Bot, threadId: string) {
+    let position = bot.lastConsolidatedPosition ?? null;
+    if (position === null) return position;
+    const pass = bot.lastConsolidationRunId ?? undefined;
+    for (const message of yield* options.threads.readRecentMessages(threadId, position)) {
+      const isOwn =
+        message.text.includes(PASS_PROMPT) || (pass !== undefined && message.runId === pass);
+      if (!isOwn || message.position === undefined) break;
+      position = message.position;
+    }
+    return position;
+  });
+
   const load = lock.withPermit(
     Effect.gen(function* () {
       for (const bot of yield* Effect.orDie(bots.query())) {
@@ -471,6 +584,28 @@ export const make = Effect.fnUntraced(function* (options: {
   );
 
   return {
+    admitted,
+    /** What a move works on. */
+    parts: {
+      threads: options.threads,
+      cache,
+      removing,
+      bots,
+      receipts,
+      pairMessages,
+      activities,
+      locked: lock.withPermit,
+      changing: (id: string) => mutationLockFor(id).withPermit,
+      /** Returns once all that was admitted for the bot has ended. */
+      drained: (id: string) => workOf(id).withPermits(WORK_AT_ONCE)(Effect.void),
+      staying,
+      requireLocked,
+      nameConflictLocked,
+      saveLocked,
+      memoryFor,
+      settlePass,
+      rememberedTo,
+    },
     start: load,
     forgetOldReceipts: Effect.gen(function* () {
       const kept = (yield* Clock.currentTimeMillis) - RECEIPTS_KEPT_MS;
@@ -523,6 +658,7 @@ export const make = Effect.fnUntraced(function* (options: {
             modelSelection: input.modelSelection,
             accessMode: input.accessMode,
             machine: input.machine,
+            ...(input.threadsOn === undefined ? {} : { threadsOn: input.threadsOn }),
             threadId: null,
             memoryPath,
             chainDepth: 0,
@@ -545,7 +681,7 @@ export const make = Effect.fnUntraced(function* (options: {
                 if (removing.has(target.id)) {
                   return yield* refuse(`Bot ${target.name} is being removed.`);
                 }
-                const current = yield* requireLocked(target.id);
+                const current = yield* staying(yield* requireLocked(target.id));
                 if (change.name !== undefined && nameConflictLocked(change.name, current.id)) {
                   return yield* refuse(
                     `A bot named ${change.name} already exists. Choose a different name.`,
@@ -610,6 +746,7 @@ export const make = Effect.fnUntraced(function* (options: {
                       ? {}
                       : { modelSelection: change.modelSelection }),
                     ...(change.accessMode === undefined ? {} : { accessMode: change.accessMode }),
+                    ...(change.threadsOn === undefined ? {} : { threadsOn: change.threadsOn }),
                     updatedAt: now,
                   };
                   return yield* saveLocked(next);
@@ -670,7 +807,7 @@ export const make = Effect.fnUntraced(function* (options: {
           Effect.gen(function* () {
             const bot = yield* lock.withPermit(
               Effect.gen(function* () {
-                const found = yield* requireLocked(target.id);
+                const found = yield* staying(yield* requireLocked(target.id));
                 removing.add(found.id);
                 return found;
               }),
@@ -746,7 +883,7 @@ export const make = Effect.fnUntraced(function* (options: {
                 if (removing.has(target.id)) {
                   return yield* refuse(`Bot ${target.name} is being removed.`);
                 }
-                return yield* requireLocked(target.id);
+                return yield* staying(yield* requireLocked(target.id));
               }),
             );
             const projectId =
@@ -818,7 +955,7 @@ export const make = Effect.fnUntraced(function* (options: {
           Effect.gen(function* () {
             const bot = yield* lock.withPermit(
               Effect.gen(function* () {
-                const latest = yield* requireLocked(target.id);
+                const latest = yield* staying(yield* requireLocked(target.id));
                 const existing = latest.routines ?? [];
                 if (!existing.includes(automationId)) {
                   return yield* refuse(
@@ -872,8 +1009,8 @@ export const make = Effect.fnUntraced(function* (options: {
           };
         }
         return yield* Effect.gen(function* () {
-          let bot = acquired.bot;
-          const threadId = bot.threadId;
+          let { bot } = acquired;
+          const { threadId } = bot;
           if (threadId === null || !(yield* options.threads.exists(threadId))) {
             return {
               botId: bot.id,
@@ -884,79 +1021,35 @@ export const make = Effect.fnUntraced(function* (options: {
               runId: null,
             };
           }
-          const pending = bot.pendingConsolidation ?? null;
-          if (pending !== null && options.threads.readRunStatus !== undefined) {
-            const rawStatus = yield* options.threads.readRunStatus(threadId, pending.runId);
-            const status = typeof rawStatus === "string" ? rawStatus : (rawStatus?.status ?? null);
-            const resolvedRunId =
-              rawStatus !== null && typeof rawStatus !== "string"
-                ? (rawStatus.resolvedRunId ?? pending.runId)
-                : pending.runId;
-            if (
-              status === "preparing" ||
-              status === "queued" ||
-              status === "starting" ||
-              status === "running" ||
-              status === "waiting"
-            ) {
-              return {
-                botId: bot.id,
-                consolidated: false,
-                reason: "A memory consolidation pass is still running for this bot.",
-                messageCount: 0,
-                threadId,
-                runId: pending.runId,
-              };
-            }
-            const now = yield* Clock.currentTimeMillis;
-            const updated = yield* lock.withPermit(
-              Effect.gen(function* () {
-                const latest = cache.get(bot.id);
-                if (latest === undefined || removing.has(bot.id) || latest.threadId !== threadId) {
-                  return undefined;
-                }
-                if (status === "completed") {
-                  const committedAt = Math.max(latest.lastConsolidatedAt ?? 0, pending.watermark);
-                  const committedPos =
-                    pending.position === null
-                      ? (latest.lastConsolidatedPosition ?? null)
-                      : Math.max(latest.lastConsolidatedPosition ?? -1, pending.position);
-                  return yield* saveLocked({
-                    ...latest,
-                    lastConsolidatedAt: committedAt,
-                    lastConsolidatedPosition: committedPos,
-                    lastConsolidationRunId: resolvedRunId,
-                    pendingConsolidation: null,
-                    updatedAt: now,
-                  });
-                }
-                return yield* saveLocked({
-                  ...latest,
-                  pendingConsolidation: null,
-                  updatedAt: now,
-                });
-              }),
-            );
-            if (updated === undefined) {
-              return {
-                botId: bot.id,
-                consolidated: false,
-                reason: "This bot was removed or its thread changed.",
-                messageCount: 0,
-                threadId,
-                runId: null,
-              };
-            }
-            bot = updated;
+          const settled = yield* settlePass(bot, threadId);
+          if (settled === "running") {
+            return {
+              botId: bot.id,
+              consolidated: false,
+              reason: "A memory consolidation pass is still running for this bot.",
+              messageCount: 0,
+              threadId,
+              runId: bot.pendingConsolidation?.runId ?? null,
+            };
           }
+          if (settled === "gone") {
+            return {
+              botId: bot.id,
+              consolidated: false,
+              reason: "This bot was removed or its thread changed.",
+              messageCount: 0,
+              threadId,
+              runId: null,
+            };
+          }
+          bot = settled;
           const lastPos =
             input.force === true ? undefined : (bot.lastConsolidatedPosition ?? undefined);
           const messages = yield* options.threads.readRecentMessages(threadId, lastPos);
           const skipRunId = bot.lastConsolidationRunId ?? null;
           const conversational = messages.filter(
             (msg) =>
-              (skipRunId === null || msg.runId !== skipRunId) &&
-              !msg.text.includes("Memory consolidation pass: review the"),
+              (skipRunId === null || msg.runId !== skipRunId) && !msg.text.includes(PASS_PROMPT),
           );
           const watermark = bot.lastConsolidatedAt ?? null;
           const recent =
@@ -1017,7 +1110,7 @@ export const make = Effect.fnUntraced(function* (options: {
             Effect.mapError(memoryRefusal),
           );
           const consolidationText = [
-            `Memory consolidation pass: review the ${recent.length} recent message(s) in this conversation and file anything durable (decisions, preferences, ongoing work, lessons learned) into your memory notes using bots.memoryWrite.`,
+            `${PASS_PROMPT} ${recent.length} recent message(s) in this conversation and file anything durable (decisions, preferences, ongoing work, lessons learned) into your memory notes using bots.memoryWrite.`,
             `Existing notes: ${notes.length === 0 ? "(none)" : notes.join(", ")}.`,
             `Update index.md so future runs have a concise table of contents. Skip transient chatter.`,
           ].join("\n");
@@ -1105,7 +1198,7 @@ export const make = Effect.fnUntraced(function* (options: {
             ),
           ),
         );
-      }),
+      }).pipe((pass) => admitted([input.botId], pass)),
     send: (input: {
       readonly target: string;
       readonly text: string;
@@ -1170,6 +1263,7 @@ export const make = Effect.fnUntraced(function* (options: {
               const bot = yield* lock.withPermit(requireLocked(params.target));
               return {
                 ...sent,
+                isCarried: receipt.carried === true,
                 bot: { ...bot, chainDepth: depth },
                 idempotencyKey: keyIn(threadId),
                 botId: bot.id,
@@ -1306,7 +1400,15 @@ export const make = Effect.fnUntraced(function* (options: {
               },
             });
             yield* keep({ _tag: "Delivered", ...sent });
-            return { ...sent, bot, idempotencyKey, botId: bot.id, threadId, depth };
+            return {
+              ...sent,
+              isCarried: false,
+              bot,
+              idempotencyKey,
+              botId: bot.id,
+              threadId,
+              depth,
+            };
           });
 
         const callerSender = yield* lock.withPermit(
@@ -1380,7 +1482,7 @@ export const make = Effect.fnUntraced(function* (options: {
           readonly runId: string;
         }> = [];
 
-        if (input.deliverMentions !== false) {
+        if (input.deliverMentions !== false && !primary.isCarried) {
           for (const peer of mentionedBots) {
             if (peer.id === primary.bot.id) continue;
             if (callerSender !== undefined && peer.id === callerSender.id) continue;
@@ -1430,7 +1532,15 @@ export const make = Effect.fnUntraced(function* (options: {
           depth: primary.depth,
           ...(deliveredTo.length > 0 ? { deliveredTo } : {}),
         };
-      }),
+      }).pipe((sent) => Effect.flatMap(taking(input), (ids) => admitted(ids, sent))),
+    /** Whether the bot has a message already, here or where it lived before. */
+    hasTaken: (id: BotId, messageId: string | undefined) =>
+      messageId === undefined
+        ? Effect.succeed(false)
+        : Effect.map(
+            Effect.orDie(receipts.get(`${id}/${messageId}`)),
+            (receipt) => Option.getOrUndefined(receipt)?.outcome._tag === "Delivered",
+          ),
     listActivity: (botOrName: string, limit = 50) =>
       Effect.gen(function* () {
         const bot = yield* lock.withPermit(requireLocked(botOrName));
@@ -1469,14 +1579,21 @@ export const make = Effect.fnUntraced(function* (options: {
       readonly workspace?: "worktree" | "folder" | undefined;
       readonly text?: string | undefined;
       readonly startedBy?: string | undefined;
-    }) =>
-      Effect.tap(
+      readonly requestId?: string | undefined;
+      /** Whether who asks for it may reach other machines. */
+      readonly mayLeave: boolean;
+    }) => {
+      const requestId = input.requestId ?? NodeCrypto.randomUUID();
+      const accessMode = input.accessMode ?? input.bot.accessMode;
+      return Effect.tap(
         options.threads.startCodingThread({
           bot: input.bot,
+          requestId,
+          isAuto: input.bot.threadsOn === "auto" && input.mayLeave,
           projectId: input.projectId,
           title: input.title ?? input.bot.name,
           modelSelection: input.modelSelection ?? input.bot.modelSelection,
-          accessMode: input.accessMode ?? input.bot.accessMode,
+          accessMode,
           workspace: input.workspace ?? "worktree",
           text: input.text,
           startedBy: input.startedBy,
@@ -1484,15 +1601,18 @@ export const make = Effect.fnUntraced(function* (options: {
         (started) =>
           emit({
             topic: "bot.thread.started",
+            idempotencyKey: `${input.bot.id}/${requestId}`,
             payload: {
               botId: input.bot.id,
               botName: input.bot.name,
               threadId: started.threadId,
               projectId: input.projectId,
               title: input.title ?? input.bot.name,
+              ...(started.machine === undefined ? {} : { machine: started.machine }),
             },
           }),
-      ),
+      ).pipe((starting) => admitted([input.bot.id], starting));
+    },
   };
 });
 

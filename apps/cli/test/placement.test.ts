@@ -4,10 +4,14 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
+import * as KernelClient from "@unblock/client";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vite-plus/test";
 
 import { invoke, newHome, startKernel, un } from "./machines-kernel.ts";
+import { pairPhone } from "./paired-phone.ts";
 
 const SCRIPTED = NodeURL.fileURLToPath(new URL("./fixtures/scripted", import.meta.url));
 const SLOW = { timeout: 180_000 };
@@ -72,6 +76,29 @@ const busy = (folder: string) =>
       accessMode: "full-access",
     })) as { threadId: string };
     yield* invoke("threads.send", { threadId, text: "Keep going" });
+  });
+
+interface Ran {
+  readonly id: string;
+  readonly lastRun: { readonly status: string } | null;
+}
+
+/** Runs an automation by hand and gives how that run ended. */
+const ranBy = (automationId: string) =>
+  Effect.gen(function* () {
+    yield* invoke("automations.run", { automationId });
+    const client = yield* KernelClient.KernelClient;
+    return yield* client["stream.subscribe"]({ id: "automations.all", input: {} }).pipe(
+      Stream.map(({ item }) => {
+        // `automations.all` declares this item's Schema.
+        const change = item as { documents?: ReadonlyArray<Ran>; document?: Ran };
+        return (change.documents ?? [change.document]).find((each) => each?.id === automationId)
+          ?.lastRun?.status;
+      }),
+      Stream.filter((ended) => ended === "succeeded" || ended === "failed"),
+      Stream.runHead,
+      Effect.map(Option.getOrUndefined),
+    );
   });
 
 const CHUNK_BYTES = 160 * 1024;
@@ -358,6 +385,83 @@ describe("placing a new thread", () => {
       );
       expect(await threadsOn(b)).toHaveLength(1);
       await here.run(waitingOnB(1));
+    },
+  );
+
+  it(
+    "starts a bot's threads on another machine only for a bot on Auto at full access, once for a repeated request, and never for work a paired device set up",
+    SLOW,
+    async () => {
+      const [here, b] = await Promise.all([machine("here"), machine("b")]);
+      await link(here, b);
+      await here.run(invoke("settings.set", { id: "threads.placement", value: { b: "prefer" } }));
+      const { project } = (await here.run(invoke("projects.add", { folder: here.repo }))) as {
+        project: { id: string };
+      };
+      const bot = async (name: string, more: object = {}) =>
+        (
+          (await here.run(
+            invoke("bots.create", {
+              name,
+              modelSelection: scripted,
+              accessMode: "full-access",
+              ...more,
+            }),
+          )) as { bot: { id: string; threadsOn: string } }
+        ).bot;
+      const auto = await bot("Auto");
+      const home = await bot("Home", { threadsOn: "home" });
+      const limited = await bot("Limited", { accessMode: "auto-accept-edits" });
+      expect([auto.threadsOn, home.threadsOn]).toEqual(["auto", "home"]);
+
+      const work = (of: { id: string }, more: object = {}) => ({
+        bot: of.id,
+        projectId: project.id,
+        workspace: "folder",
+        ...more,
+      });
+      const started = async (of: { id: string }, more: object = {}) =>
+        (await here.run(invoke("bots.startThread", work(of, more)))) as {
+          threadId: string;
+          machine?: string;
+        };
+      const request = { requestId: "tidy", text: "Tidy the README." };
+      const away = await started(auto, request);
+      expect(away.machine).toBe("b");
+      expect(await started(auto, request)).toEqual(away);
+      expect(await b.run(invoke("scripted.next-turn", { threadId: away.threadId }))).toMatchObject({
+        text: expect.stringContaining("Tidy the README."),
+      });
+      const { items } = (await b.run(invoke("threads.read", { threadId: away.threadId }))) as {
+        items: ReadonlyArray<{ text: string | null }>;
+      };
+      expect(items.filter(({ text }) => text === request.text)).toHaveLength(1);
+      expect(await started(home)).not.toHaveProperty("machine");
+      expect(await started(limited)).not.toHaveProperty("machine");
+      expect(await threadsOn(b)).toHaveLength(1);
+
+      const automation = {
+        name: "Tidy",
+        triggers: [{ kind: "manual" }],
+        projectId: project.id,
+        accessMode: "full-access",
+        action: { kind: "command", command: "bots.startThread", input: work(auto) },
+      };
+      const [fromPhone, fromPerson] = await here.run(
+        Effect.gen(function* () {
+          const phone = yield* pairPhone(here.home);
+          expect(yield* phone("bots.startThread", work(auto))).not.toHaveProperty("machine");
+          const created = [
+            yield* phone("automations.create", automation),
+            yield* invoke("automations.create", automation),
+          ] as ReadonlyArray<{ automation: { id: string } }>;
+          return created.map((each) => each.automation.id);
+        }),
+      );
+      expect(await here.run(ranBy(fromPhone ?? ""))).toBe("succeeded");
+      expect(await threadsOn(b)).toHaveLength(1);
+      expect(await here.run(ranBy(fromPerson ?? ""))).toBe("succeeded");
+      expect(await threadsOn(b)).toHaveLength(2);
     },
   );
 });

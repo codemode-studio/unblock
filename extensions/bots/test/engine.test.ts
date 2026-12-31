@@ -1211,6 +1211,7 @@ describe("a message sent again", () => {
     const result = await Effect.runPromise(
       Effect.gen(function* () {
         const waiting = yield* Waiting.make({
+          machine: "laptop",
           links: {
             list: Effect.succeed([
               {

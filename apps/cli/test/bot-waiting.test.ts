@@ -10,8 +10,8 @@ import { WebSocket } from "ws";
 
 import type { Bot } from "../../../extensions/bots/src/model.ts";
 import { relay } from "./relay.ts";
-import { invoke, scripted, type ScriptedKernel, upload, why } from "./scripted-kernel.ts";
-import { computer, SLOW } from "./sync-kernels.ts";
+import { invoke, invokeAs, scripted, type ScriptedKernel, upload, why } from "./scripted-kernel.ts";
+import { computer, link, SLOW } from "./sync-kernels.ts";
 
 const closing: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -180,6 +180,87 @@ it(
       expect(texts).toHaveLength(102);
       expect(texts.filter((text) => text.includes(message.text))).toHaveLength(1);
     }
+  },
+);
+
+/** Resolves once the bot has left `kernel`. */
+const gone = (kernel: ScriptedKernel, bot: string) =>
+  kernel.run(
+    Effect.gen(function* () {
+      const client = yield* KernelClient.KernelClient;
+      yield* client["stream.subscribe"]({ id: "bots.all", input: {} }).pipe(
+        Stream.filter(({ item }) => {
+          const change = item as { documents?: ReadonlyArray<Bot>; key?: string };
+          return change.documents?.every(({ id }) => id !== bot) ?? change.key === bot;
+        }),
+        Stream.runHead,
+      );
+    }),
+  );
+
+it(
+  "waiting messages follow a bot that moves here, and one whose answer was lost arrives once",
+  SLOW,
+  async () => {
+    const { pc, studio, mute, cut, join } = await linked();
+    await link(studio, pc, "pc", "full-access");
+    const radar = await create(studio, "Radar");
+    const scribe = await create(studio, "Scribe");
+    const stays = await create(studio, "Stays");
+    await pc.run(invoke("machines.call", { machine: "studio", command: "bots.list", input: {} }));
+    mute();
+    const answered = pc.run(
+      invoke("bots.enqueue", {
+        machine: "studio",
+        bot: radar.id,
+        messageId: "lost",
+        text: "Check the nightly build",
+        mentions: [scribe, stays].map(({ id }) => ({ kind: "bot", id })),
+      }),
+    );
+    await studio.logged("Command ended", "command=bots.send");
+    cut();
+    expect(await answered).toEqual({ state: "waiting" });
+
+    for (const { id } of [radar, scribe]) {
+      const { bot } = await studio.run(invoke<{ bot: Bot }>("bots.get", { bot: id }));
+      const { threadId } = bot;
+      const { turn } = await studio.run(
+        invoke<{ turn: number }>("scripted.next-turn", { threadId }),
+      );
+      await studio.run(invoke("scripted.complete", { turn }));
+      await studio.run(invoke("threads.wait", { threadId, timeoutSeconds: 60 }));
+    }
+    const bytes = Buffer.from("step 4 failed\n");
+    const { attachment } = await pc.run(upload("build.log", "text/plain", bytes));
+    const later = { messageId: "later", text: "Read this log", attachments: [attachment.id] };
+    expect(
+      await pc.run(invoke("bots.enqueue", { machine: "studio", bot: radar.id, ...later })),
+    ).toEqual({ state: "waiting" });
+    const byAgent = invokeAs({ who: "agent", level: "full-access", thread: "other" }, "bots.move", {
+      machine: radar.machine,
+      bot: radar.id,
+      to: "pc",
+    });
+    expect(await studio.run(why(byAgent))).toContain("not available to agents");
+    for (const { id, machine } of [scribe, radar]) {
+      await studio.run(invoke("bots.move", { machine, bot: id, to: "pc" }));
+      await gone(studio, id);
+    }
+    join();
+
+    const stuck = await waiting(pc, ([next]) => next === undefined || next.held !== undefined);
+    expect(stuck).toEqual([]);
+    const [lost, withFile, ...others] = await asked(pc, radar.id);
+    expect(lost).toContain("Check the nightly build");
+    expect(withFile).toContain("Read this log");
+    expect(others).toEqual([]);
+    expect(await asked(pc, scribe.id)).toHaveLength(1);
+    expect(await asked(studio, stays.id)).toHaveLength(1);
+    const { attachments } = await pc.run(
+      invoke<{ attachments: ReadonlyArray<{ name: string }> }>("scripted.next-turn", {}),
+    );
+    expect(attachments).toMatchObject([{ name: "build.log" }]);
   },
 );
 

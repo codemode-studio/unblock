@@ -95,6 +95,12 @@ export const BotName = Schema.String.check(
 
 export const Instructions = Schema.String.check(Schema.isMaxLength(MAX_INSTRUCTIONS_CHARS));
 
+/** Where a bot's coding threads start: on any machine that fits, or on its own. */
+export const ThreadsOn = Schema.Literals(["auto", "home"]);
+
+export const Place = Schema.Struct({ machine: Schema.String, label: Schema.String });
+export type Place = typeof Place.Type;
+
 export const Bot = Schema.Struct({
   id: BotId,
   name: BotName,
@@ -103,6 +109,8 @@ export const Bot = Schema.Struct({
   modelSelection: ModelSelection,
   accessMode: AccessMode,
   machine: Schema.String,
+  /** Bots from before they could choose have none, and start theirs at home. */
+  threadsOn: Schema.optional(ThreadsOn),
   threadId: Schema.NullOr(Schema.String),
   memoryPath: Schema.String,
   chainDepth: Schema.Int,
@@ -121,6 +129,23 @@ export const Bot = Schema.Struct({
       }),
     ),
   ),
+  /** It is on its way to another machine and does nothing here meanwhile. */
+  moving: Schema.optional(
+    Schema.Struct({
+      moveId: Schema.String,
+      to: Place,
+      /** Once it is confirming, only the machine it goes to says how the move ends. */
+      stage: Schema.Literals(["sending", "confirming"]),
+      at: Schema.Number,
+    }),
+  ),
+  moveFailed: Schema.optional(Schema.Struct({ why: Schema.String, to: Place, at: Schema.Number })),
+  /** The moves it made, oldest first. */
+  moves: Schema.optional(
+    Schema.Array(Schema.Struct({ from: Place, to: Place, at: Schema.Number })),
+  ),
+  /** The move that brought it here. */
+  arrivedBy: Schema.optional(Schema.String),
   createdAt: Schema.Number,
   updatedAt: Schema.Number,
 });
@@ -209,6 +234,8 @@ export const Receipt = Schema.Struct({
   threadId: Schema.String,
   depth: Schema.Int,
   at: Schema.Number,
+  /** It came with the bot from another machine, where the bots it mentions were told. */
+  carried: Schema.optional(Schema.Boolean),
   outcome: Schema.Union([
     Schema.TaggedStruct("Prepared", {
       prompt: Schema.String,

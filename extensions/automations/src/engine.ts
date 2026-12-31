@@ -17,6 +17,7 @@ import {
   AutomationId,
   type CreatedBy,
   type ModelSelection,
+  type Packed,
   Run,
   RunDepth,
   RunId,
@@ -34,6 +35,7 @@ import {
   type TriggerInput,
   type Workspace,
 } from "./model.ts";
+import type * as Moving from "./moving.ts";
 import * as Trigger from "./trigger.ts";
 
 export const Automations = Collection.make("automations", { schema: Automation, key: "id" });
@@ -123,6 +125,7 @@ export interface Commands {
     automation: Automation,
     command: string,
     input: Readonly<Record<string, Schema.Json>>,
+    run: Run,
   ) => Effect.Effect<Schema.Json, RunFailed>;
 }
 
@@ -338,7 +341,8 @@ export const make = Effect.fnUntraced(function* (options: {
     Effect.map(options.kinds, (all) => all.find((each) => each.descriptor.kind === kind));
 
   const owns = (automation: Automation) =>
-    options.machine === undefined || automation.machine === options.machine;
+    automation.leaving === undefined &&
+    (options.machine === undefined || automation.machine === options.machine);
 
   const putRun = (run: Run) => Effect.orDie(runs.put(run));
 
@@ -664,14 +668,16 @@ export const make = Effect.fnUntraced(function* (options: {
       const action = automation.action;
       const outcome =
         run.threadId === null && action?.kind === "command"
-          ? yield* options.commands.run(automation, action.command, commandInput(action, run)).pipe(
-              Effect.provideService(Trigger.RunDepth, run.depth),
-              Effect.map((result) => ({ status: "succeeded" as const, error: null, result })),
-              Effect.catch((failure) => Effect.succeed(failedWith(failure.message))),
-              Effect.catchDefect((defect) =>
-                Effect.succeed(failedWith(`It crashed: ${String(defect)}`)),
-              ),
-            )
+          ? yield* options.commands
+              .run(automation, action.command, commandInput(action, run), run)
+              .pipe(
+                Effect.provideService(Trigger.RunDepth, run.depth),
+                Effect.map((result) => ({ status: "succeeded" as const, error: null, result })),
+                Effect.catch((failure) => Effect.succeed(failedWith(failure.message))),
+                Effect.catchDefect((defect) =>
+                  Effect.succeed(failedWith(`It crashed: ${String(defect)}`)),
+                ),
+              )
           : yield* runThread(automation, run);
       yield* finishRun(runId, outcome);
     });
@@ -958,7 +964,9 @@ export const make = Effect.fnUntraced(function* (options: {
    */
   const keepOwn = (automation: Automation) => {
     const { machine } = options;
-    if (machine === undefined || owns(automation) || !runsBot(automation)) return Effect.void;
+    if (machine === undefined || automation.machine === machine || !runsBot(automation)) {
+      return Effect.void;
+    }
     const { released, ticket, ...rest } = automation;
     return released === undefined && ticket !== undefined
       ? Effect.catch(erase(automation), (error) =>
@@ -1213,13 +1221,19 @@ export const make = Effect.fnUntraced(function* (options: {
 
   const foundWithin = (id: string, level: AccessLevel | undefined) =>
     Effect.flatMap(found(id), (automation) =>
-      level !== undefined && rank(level) < rank(automation.accessMode)
+      automation.leaving !== undefined
         ? Effect.fail(
             new Refused({
-              message: `${automation.name} works at ${automation.accessMode}, which needs that level; this caller has ${level}.`,
+              message: `${automation.name} is moving to another machine with its bot. Try again once it has arrived.`,
             }),
           )
-        : Effect.succeed(automation),
+        : level !== undefined && rank(level) < rank(automation.accessMode)
+          ? Effect.fail(
+              new Refused({
+                message: `${automation.name} works at ${automation.accessMode}, which needs that level; this caller has ${level}.`,
+              }),
+            )
+          : Effect.succeed(automation),
     );
 
   const foundToRun = (id: string, by: ByHand) =>
@@ -1323,7 +1337,131 @@ export const make = Effect.fnUntraced(function* (options: {
     return Effect.void;
   };
 
+  /** The keys of the events it has started a run for, which must not start another elsewhere. */
+  const eventsOf = (automation: Automation) =>
+    Effect.map(Effect.orDie(runs.query({ automationId: automation.id })), (recent) =>
+      [
+        ...new Set([
+          ...(automation.previousEvents ?? []),
+          ...recent.flatMap((run) =>
+            run.eventKey === null ? [] : [JSON.stringify([run.triggerId, run.eventKey])],
+          ),
+        ]),
+      ].slice(-RUNS_KEPT),
+    );
+
+  /** What runs a bot, which a person's own automation may name rather than give the id of. */
+  const thatRun = ({ id, name }: Moving.Bot) =>
+    [...cache.values()].filter(({ action }) => {
+      if (action?.kind !== "command" || !runsBot({ action })) return false;
+      const { bot } = action.input;
+      return bot === id || (typeof bot === "string" && bot.toLowerCase() === name.toLowerCase());
+    });
+
   return {
+    /** Stops what runs `bot` before it leaves, unless some of it works now. */
+    stopFor: (bot: Moving.Bot) =>
+      changed(
+        Effect.gen(function* () {
+          const all = thatRun(bot).filter(({ leaving }) => leaving === undefined);
+          for (const automation of all) yield* idle(automation);
+          for (const automation of all) {
+            yield* save({
+              ...automation,
+              leaving: { nextRuns: automation.nextRuns },
+              nextRuns: {},
+            });
+          }
+        }),
+      ),
+    /** Puts back what `stopFor` stopped, or leaves it off. */
+    startFor: (bot: Moving.Bot, isOff: boolean) =>
+      changed(
+        Effect.gen(function* () {
+          for (const { leaving, ...automation } of thatRun(bot)) {
+            if (leaving === undefined) continue;
+            yield* save({
+              ...automation,
+              ...(isOff ? { enabled: false, nextRuns: {} } : { nextRuns: leaving.nextRuns }),
+            });
+          }
+        }),
+      ),
+    packFor: (bot: Moving.Bot) =>
+      lock.withPermit(
+        Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis;
+          const packed: Array<Packed> = [];
+          for (const { leaving, ...automation } of thatRun(bot)) {
+            if (leaving === undefined) continue;
+            packed.push({
+              automation,
+              nextRuns: leaving.nextRuns,
+              starts: inTheHour(automation.id, now),
+              events: yield* eventsOf(automation),
+            });
+          }
+          return packed;
+        }),
+      ),
+    /**
+     * Takes in what ran a bot on the machine it left, once each. Answers the ids they have here.
+     * One this machine can't run, or whose webhook has a new address, arrives off.
+     */
+    takeFor: Effect.fnUntraced(function* (bot: Moving.Arrived, packed: ReadonlyArray<Packed>) {
+      const ids = new Map<string, AutomationId>();
+      const inItsChat = (by: typeof CreatedBy.Type) =>
+        by.thread === undefined || by.thread !== bot.chat?.from
+          ? by
+          : { ...by, thread: bot.chat.to };
+      for (const { automation, nextRuns, starts, events } of packed) {
+        const { released: _released, ticket: _ticket, action, ...rest } = automation;
+        if (action?.kind !== "command") continue;
+        const fresh = AutomationId.make(
+          `automation-${bot.moveId.slice(0, 12)}-${automation.id.slice("automation-".length)}`,
+        );
+        const known = thatRun(bot).find(({ id }) => id === automation.id || id === fresh);
+        const id = known?.id ?? (cache.has(automation.id) ? fresh : automation.id);
+        ids.set(automation.id, id);
+        if (known !== undefined) continue;
+        const runsHere = yield* checkTriggers(automation.triggers, []).pipe(
+          Effect.as(!automation.triggers.some(({ kind }) => kind === "webhook")),
+          Effect.orElseSucceed(() => false),
+        );
+        const enabled = automation.enabled && runsHere;
+        yield* changed(
+          Effect.gen(function* () {
+            yield* Effect.orDie(startTimes.put({ automationId: id, times: starts }));
+            eventStarts.set(id, starts);
+            yield* save({
+              ...rest,
+              id,
+              enabled,
+              machine: options.machine ?? automation.machine,
+              originMachine: undefined,
+              generation: undefined,
+              action: { ...action, input: { ...action.input, bot: bot.id } },
+              createdBy: inItsChat(automation.createdBy),
+              updatedBy: inItsChat(automation.updatedBy),
+              actionBy: inItsChat(actionBy(automation)),
+              previousEvents: events,
+              nextRuns: enabled ? nextRuns : {},
+              lastRun: null,
+            });
+          }),
+        );
+      }
+      return ids;
+    }),
+    /** Removes what `stopFor` stopped, once the bot lives elsewhere. */
+    removeFor: (bot: Moving.Bot) =>
+      changed(
+        Effect.forEach(
+          thatRun(bot).filter(({ leaving }) => leaving !== undefined),
+          erase,
+          { discard: true },
+        ),
+      ),
     replaceShared: Effect.fnUntraced(function* (
       expected: Automation | undefined,
       value: Automation | undefined,
@@ -1390,15 +1528,7 @@ export const make = Effect.fnUntraced(function* (options: {
               message: "Only the current scheduler can transfer this schedule.",
             });
           const now = yield* Clock.currentTimeMillis;
-          const recent = yield* Effect.orDie(runs.query({ automationId: expected.id }));
-          const events = [
-            ...new Set([
-              ...(expected.previousEvents ?? []),
-              ...recent.flatMap((run) =>
-                run.eventKey === null ? [] : [JSON.stringify([run.triggerId, run.eventKey])],
-              ),
-            ]),
-          ].slice(-RUNS_KEPT);
+          const events = yield* eventsOf(expected);
           const released: Handoff = {
             ticket,
             revision,
@@ -1480,7 +1610,9 @@ export const make = Effect.fnUntraced(function* (options: {
             createdBy,
             updatedBy: createdBy,
             actionBy:
-              original === undefined || createdBy.who === "agent" ? createdBy : actionBy(original),
+              original === undefined || createdBy.who === "agent"
+                ? createdBy
+                : { ...actionBy(original), ...(createdBy.staysHere && { staysHere: true }) },
             createdAt: now,
             updatedAt: now,
             nextRuns: {},

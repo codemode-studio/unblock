@@ -180,6 +180,8 @@ export type RunSummary = typeof RunSummary.Type;
 export const CreatedBy = Schema.Struct({
   who: CallerKind,
   thread: Schema.optional(Schema.String),
+  /** They came through a paired device or a link, or are an isolated extension: none of these reaches other machines from here. */
+  staysHere: Schema.optional(Schema.Literal(true)),
 });
 
 export const Handoff = Schema.Struct({
@@ -218,6 +220,8 @@ export const Automation = Schema.Struct({
   ticket: Schema.optional(Schema.String),
   released: Schema.optional(Handoff),
   previousEvents: Schema.optional(Schema.Array(Schema.String)),
+  /** It fires nothing while the bot it runs moves to another machine; `nextRuns` was due by then. */
+  leaving: Schema.optional(Schema.Struct({ nextRuns: Schema.Record(Schema.String, Millis) })),
   /** A thread action's agent and model; a command action has none. */
   modelSelection: Schema.optional(ModelSelection),
   accessMode: AccessMode,
@@ -255,6 +259,15 @@ export type Automation = typeof Automation.Type;
 export const runsBot = ({ action }: Pick<Automation, "action">) =>
   action?.kind === "command" &&
   (action.command === "bots.send" || action.command === "bots.consolidate");
+
+/** An automation as it travels with the bot it runs. */
+export const Packed = Schema.Struct({
+  automation: Automation,
+  nextRuns: Schema.Record(Schema.String, Millis),
+  starts: Schema.Array(Millis),
+  events: Schema.Array(Schema.String),
+});
+export type Packed = typeof Packed.Type;
 
 /** Who set what `automation` does. One kept before `actionBy` answers its agent, when one made or last changed it. */
 export const actionBy = (

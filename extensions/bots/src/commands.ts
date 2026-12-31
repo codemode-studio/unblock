@@ -1,6 +1,6 @@
 import { type Caller, linkConnection, mayGrant, rank } from "@unblock/contracts/caller";
 import { SettingState } from "@unblock/contracts/setting";
-import { Calls, Collection, Command, Setting, Store, Stream } from "@unblock/sdk";
+import { Calls, Collection, Command, Machine, Setting, Store, Stream } from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -20,6 +20,7 @@ import {
   Mention,
   ModelSelection,
   PairMessage,
+  ThreadsOn,
 } from "./model.ts";
 
 const BotRef = Schema.String.check(
@@ -28,7 +29,7 @@ const BotRef = Schema.String.check(
   Schema.isMaxLength(80),
 ).annotate({ description: "A bot's id or name." });
 
-const Machine = Schema.String.annotate({
+const Home = Schema.String.annotate({
   description: "Omit to create here.",
 });
 
@@ -58,6 +59,10 @@ const Get = Command.make("bots.get", {
   }),
 });
 
+const StartsOn = ThreadsOn.annotate({
+  description:
+    "Where its coding threads start: auto lets threads.place choose at full access, home is its own machine. New bots use auto.",
+});
 const Create = Command.make("bots.create", {
   title: "Create a bot",
   description:
@@ -70,7 +75,8 @@ const Create = Command.make("bots.create", {
     instructions: Schema.optional(Instructions),
     modelSelection: Schema.optionalKey(ModelSelection),
     accessMode: AccessMode,
-    machine: Schema.optional(Machine),
+    machine: Schema.optional(Home),
+    threadsOn: Schema.optionalKey(StartsOn),
     dailyMemory: Schema.optional(Schema.Boolean),
     dailyMemoryTime: Schema.optional(
       Schema.String.check(Schema.isPattern(/^([01]?\d|2[0-3]):([0-5]\d)$/)).annotate({
@@ -93,6 +99,7 @@ const Update = Command.make("bots.update", {
     instructions: Schema.optionalKey(Instructions),
     modelSelection: Schema.optionalKey(ModelSelection),
     accessMode: Schema.optionalKey(AccessMode),
+    threadsOn: Schema.optionalKey(StartsOn),
   }),
   output: Schema.Struct({ bot: Bot }),
 });
@@ -277,11 +284,19 @@ const StartThread = Command.make("bots.startThread", {
     accessMode: Schema.optional(AccessMode),
     workspace: Schema.optional(Schema.Literals(["worktree", "folder"])),
     text: Schema.optional(Schema.NonEmptyString),
+    requestId: Schema.optional(
+      Schema.String.check(Schema.isPattern(/^[\w.:-]{1,100}$/)).annotate({
+        description: "Repeat it after a lost answer to get the same thread.",
+      }),
+    ),
   }),
   output: Schema.Struct({
     botId: BotId,
     threadId: Schema.String,
     runId: Schema.NullOr(Schema.String),
+    machine: Schema.optional(
+      Schema.String.annotate({ description: "The linked machine the thread is on, if not here." }),
+    ),
   }),
 });
 
@@ -360,7 +375,9 @@ const refuse = (reason: string) => Effect.fail(new Command.Failure({ reason }));
 const linkedPerson = (caller: Caller) => linkConnection(caller) && caller.level === "full-access";
 
 const fromPerson = (caller: Caller) =>
-  linkedPerson(caller) || ((caller.who ?? "person") === "person" && caller.thread === undefined);
+  linkedPerson(caller) ||
+  (caller.thread === undefined &&
+    (caller.extension === "bots" || (caller.who ?? "person") === "person"));
 const explain = (error: { readonly message: string }) =>
   new Command.Failure({ reason: error.message });
 
@@ -459,6 +476,7 @@ export const register = Effect.fnUntraced(function* (options: {
           instructions: input.instructions,
           modelSelection: input.modelSelection ?? (yield* defaultModel(caller)),
           accessMode: input.accessMode,
+          threadsOn: input.threadsOn ?? "auto",
           machine: options.machine,
         })
         .pipe(Effect.mapError(explain));
@@ -590,8 +608,13 @@ export const register = Effect.fnUntraced(function* (options: {
       yield* within(caller, target.accessMode, `Messaging ${target.name}, which`);
       for (const mention of input.mentions ?? []) {
         if (mention.kind === "bot") {
-          const tagged = yield* ready.find(mention.id).pipe(Effect.mapError(explain));
-          yield* within(caller, tagged.accessMode, `Mentioning ${tagged.name}, which`);
+          const tagged = yield* Effect.result(ready.find(mention.id));
+          if (tagged._tag === "Success") {
+            const { name, accessMode } = tagged.success;
+            yield* within(caller, accessMode, `Mentioning ${name}, which`);
+          } else if (!(yield* ready.hasTaken(target.id, input.messageId))) {
+            return yield* Effect.fail(explain(tagged.failure));
+          }
         }
       }
       return yield* ready
@@ -643,6 +666,8 @@ export const register = Effect.fnUntraced(function* (options: {
           workspace: input.workspace,
           text: input.text,
           startedBy: caller.thread,
+          requestId: input.requestId,
+          mayLeave: (yield* Machine.refusalOf(caller)) === undefined,
         })
         .pipe(Effect.mapError(explain));
       return { botId: bot.id, ...started };
@@ -676,18 +701,16 @@ export const register = Effect.fnUntraced(function* (options: {
         bot,
         `A thread's agent can edit only its own bot's memory, not ${bot.name}'s.`,
       );
+      const admitted = <A, E extends { readonly message: string }>(change: Effect.Effect<A, E>) =>
+        ready.admitted([bot.id], change).pipe(Effect.mapError(explain));
       if (input.delete === true) {
-        const deleted = yield* Memory.deleteNote(bot.memoryPath, input.path).pipe(
-          Effect.mapError(explain),
-        );
+        const deleted = yield* admitted(Memory.deleteNote(bot.memoryPath, input.path));
         return { botId: bot.id, path: input.path, deleted };
       }
       if (input.content === undefined) {
         return yield* refuse("content is required unless delete is true.");
       }
-      yield* Memory.writeNote(bot.memoryPath, input.path, input.content).pipe(
-        Effect.mapError(explain),
-      );
+      yield* admitted(Memory.writeNote(bot.memoryPath, input.path, input.content));
       return { botId: bot.id, path: input.path, deleted: false };
     }),
   );

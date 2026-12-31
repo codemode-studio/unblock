@@ -18,6 +18,7 @@ import * as CommandAction from "./command.ts";
 import * as Commands from "./commands.ts";
 import * as Engine from "./engine.ts";
 import * as Kinds from "./kinds.ts";
+import * as Moving from "./moving.ts";
 import * as Scheduling from "./scheduling.ts";
 import * as Shared from "./shared.ts";
 import * as ThreadFinished from "./thread-finished.ts";
@@ -125,6 +126,7 @@ export default Extension.make({
         Effect.map((all) => all.find((each) => each.descriptor.id === id)?.descriptor),
         Effect.provideContext(context),
       );
+    yield* Moving.offer(engine, Shared.projectsOf(calls));
     const shared = yield* Shared.make(calls);
     const dispatch = yield* Scheduling.register(machine.id, calls, engine, shared.fingerprint);
     yield* Commands.register({

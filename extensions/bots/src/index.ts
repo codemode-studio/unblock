@@ -1,7 +1,20 @@
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { type Caller, rank } from "@unblock/contracts/caller";
-import { Calls, DataDirectory, Extension, Extensions, Machine, Setting } from "@unblock/sdk";
+import { SettingState } from "@unblock/contracts/setting";
+import * as RoutineMoves from "@unblock/extension-automations/moving";
+import * as Moving from "@unblock/extension-threads/moving";
+import * as Workspaces from "@unblock/extension-threads/workspaces";
+import {
+  Calls,
+  DataDirectory,
+  Extension,
+  ExtensionPoint,
+  Extensions,
+  Machine,
+  Setting,
+} from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -10,6 +23,8 @@ import * as Schema from "effect/Schema";
 import * as Commands from "./commands.ts";
 import * as Copies from "./copies.ts";
 import * as Engine from "./engine.ts";
+import * as MoveCommands from "./move-commands.ts";
+import * as Moves from "./moves.ts";
 import * as Routines from "./routines.ts";
 import * as Startup from "./startup.ts";
 import * as Waiting from "./waiting.ts";
@@ -24,6 +39,8 @@ const destructiveLevel = (mode: AccessMode): AccessMode =>
 const higher = (a: AccessMode, b: AccessMode): AccessMode => (rank(a) >= rank(b) ? a : b);
 
 const Created = Schema.Struct({ threadId: Schema.String });
+const Placed = Schema.Struct({ threadId: Schema.String, machine: Schema.String });
+const HERE = "here";
 const ModeSet = Schema.Struct({ sequence: Schema.Number });
 const Sent = Schema.Struct({
   runId: Schema.String,
@@ -59,6 +76,10 @@ const ThreadReadPage = Schema.Struct({
   hasMore: Schema.Boolean,
   nextPosition: Schema.NullOr(Schema.Int),
 });
+const ThreadStatus = Schema.Struct({
+  timedOut: Schema.Boolean,
+  pendingRequestIds: Schema.Array(Schema.String),
+});
 const ThreadWaitResult = Schema.Struct({
   timedOut: Schema.Boolean,
   resultRun: Schema.optional(
@@ -75,7 +96,10 @@ const RoutineProjects = Schema.Struct({
   automations: Schema.Array(Schema.Struct({ id: Schema.String, projectId: Schema.String })),
 });
 
-const makeThreads = (calls: Calls.Calls["Service"]): Engine.Threads => {
+const makeThreads = (
+  calls: Calls.Calls["Service"],
+  links: Machine.Links["Service"],
+): Engine.Threads => {
   const call = <S extends Schema.Top>(
     mode: AccessMode,
     command: string,
@@ -294,27 +318,46 @@ const makeThreads = (calls: Calls.Calls["Service"]): Engine.Threads => {
           { projectId: input.projectId },
           Project,
         );
-        const created = yield* call(
-          input.accessMode,
-          "threads.create",
-          {
-            folder: project.workspaceRoot,
-            modelSelection: input.modelSelection,
-            accessMode: input.accessMode,
-            title: input.title,
-            workspace: { type: input.workspace },
-            ...(input.startedBy === undefined ? {} : { startedBy: input.startedBy }),
-          },
-          Created,
-        );
-        if (input.text === undefined) return { threadId: created.threadId, runId: null };
-        const sent = yield* call(
-          input.accessMode,
-          "threads.send",
-          { threadId: created.threadId, text: input.text },
-          Sent,
-        );
-        return { threadId: created.threadId, runId: sent.runId };
+        const { requestId } = input;
+        const thread = {
+          folder: project.workspaceRoot,
+          modelSelection: input.modelSelection,
+          accessMode: input.accessMode,
+          title: input.title,
+          workspace: { type: input.workspace },
+          requestId,
+          ...(input.startedBy === undefined ? {} : { startedBy: input.startedBy }),
+        };
+        const { threadId, machine } = input.isAuto
+          ? yield* call(input.accessMode, "threads.place", { ...thread, machine: "auto" }, Placed)
+          : {
+              ...(yield* call(input.accessMode, "threads.create", thread, Created)),
+              machine: HERE,
+            };
+        const started = { threadId, ...(machine === HERE ? {} : { machine }) };
+        if (input.text === undefined) return { ...started, runId: null };
+        const message = { threadId, text: input.text, messageId: `bot.${requestId}` };
+        if (machine === HERE) {
+          const { runId } = yield* call(input.accessMode, "threads.send", message, Sent);
+          return { ...started, runId };
+        }
+        const { runId } = yield* links
+          .call(machine, {
+            command: "threads.send",
+            input: message,
+            caller: { who: "bot", level: input.accessMode },
+          })
+          .pipe(
+            Effect.retry({ times: 1, while: (error) => error._tag === "CallOutcomeUnknown" }),
+            Effect.flatMap(Schema.decodeUnknownEffect(Sent)),
+            Effect.mapError(
+              (error) =>
+                new Engine.Refused({
+                  message: `The thread started on ${machine}, and its message didn't get through: ${error.message} Repeat bots.startThread with requestId ${requestId} to send it.`,
+                }),
+            ),
+          );
+        return { ...started, runId };
       }),
     createRoutine: (input) =>
       call(
@@ -399,6 +442,24 @@ const makeThreads = (calls: Calls.Calls["Service"]): Engine.Threads => {
   };
 };
 
+/** What a move does in threads that only the kernel's own work may: nobody asked for these steps. */
+const makeMoveThreads = (calls: Calls.Calls["Service"]): Moves.Threads => {
+  const run = (command: string, input: unknown) =>
+    calls
+      .run(command, input, { who: "bot", level: "full-access" })
+      .pipe(Effect.mapError((error) => new Engine.Refused({ message: error.message })));
+  return {
+    isWorking: (threadId) =>
+      run("threads.wait", { threadId, timeoutSeconds: 0 }).pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(ThreadStatus)),
+        Effect.map(({ timedOut, pendingRequestIds }) => timedOut || pendingRequestIds.length > 0),
+        Effect.mapError((error) => new Engine.Refused({ message: error.message })),
+      ),
+    remove: (threadId) => Effect.asVoid(run("threads.delete", { threadId })),
+    removeProject: (projectId) => Effect.asVoid(run("projects.remove", { projectId })),
+  };
+};
+
 export default Extension.make({
   activate: Effect.gen(function* () {
     yield* Setting.declarePage({
@@ -445,14 +506,43 @@ export default Extension.make({
     const { path: dataDir } = yield* DataDirectory;
     const { started } = yield* Extensions.Extensions;
     const engine = yield* Deferred.make<Engine.Engine>();
+    const moves = yield* Deferred.make<Moves.Moves>();
+    const context = yield* Effect.context<Extension.Services>();
+    const offered = <Descriptor, Implementation>(
+      point: ExtensionPoint.ExtensionPoint<Descriptor, Implementation>,
+      extension: string,
+    ) =>
+      ExtensionPoint.contributions(point).pipe(
+        Effect.map(
+          (all) => all.find(({ extensionId }) => extensionId === extension)?.implementation,
+        ),
+        Effect.provideContext(context),
+      );
 
     yield* Commands.register({ engine, machine: machine.id });
     const links = yield* Machine.Links;
     yield* Copies.settle({ engine: Deferred.await(engine), machine: machine.id, links });
+    yield* MoveCommands.register({
+      engine: Deferred.await(engine),
+      moves: Deferred.await(moves),
+      carrier: offered(Moving.carrier, "threads"),
+      machine: machine.id,
+      links,
+    });
+    const heldBy = yield* Moves.heldBy;
+    yield* ExtensionPoint.contribute(Workspaces.runs, {
+      descriptor: { title: "Bots" },
+      implementation: { levelOf: () => Effect.succeed(undefined), heldBy },
+    });
+    yield* ExtensionPoint.contribute(Moving.movable, {
+      descriptor: { title: "Bots" },
+      implementation: Moves.whenReady(Deferred.await(moves)),
+    });
     yield* Waiting.register({
       links,
       calls,
       folder: NodePath.join(dataDir, "waiting"),
+      machine: machine.id,
     });
     yield* Effect.gen(function* () {
       yield* started;
@@ -462,7 +552,7 @@ export default Extension.make({
           .pipe(Effect.asVoid, Effect.ignore);
       const ready = yield* Engine.make({
         dataDir,
-        threads: makeThreads(calls),
+        threads: makeThreads(calls, links),
         emitEvent,
       });
       yield* ready.start;
@@ -475,6 +565,23 @@ export default Extension.make({
           Effect.logWarning(`Could not check bot routines. ${error.message}`),
         ),
       );
+      const moving = yield* Moves.make({
+        engine: ready,
+        machine: machine.id,
+        label: calls
+          .run("settings.get", { id: "machines.name" }, { who: "bot", level: "read-only" })
+          .pipe(
+            Effect.flatMap(Schema.decodeUnknownEffect(SettingState)),
+            Effect.map(({ value }) =>
+              typeof value === "string" && value.trim() !== "" ? value : NodeOS.hostname(),
+            ),
+            Effect.orElseSucceed(() => NodeOS.hostname()),
+          ),
+        threads: makeMoveThreads(calls),
+        routines: offered(RoutineMoves.routines, "automations"),
+      });
+      yield* moving.recover;
+      yield* Deferred.succeed(moves, moving);
       yield* Deferred.succeed(engine, ready);
       yield* Startup.follow(calls);
     }).pipe(Effect.forkScoped);

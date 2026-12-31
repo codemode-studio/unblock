@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { type Caller, localPerson } from "@unblock/contracts/caller";
+import { CallFailed } from "@unblock/contracts/link";
 import { MachineId } from "@unblock/contracts/machine";
 import { uploadFile } from "@unblock/orchestration/host/attachment-uploads";
 import {
@@ -22,6 +23,7 @@ import * as Stream from "effect/Stream";
 
 import * as Commands from "./commands.ts";
 import { BotId } from "./model.ts";
+import { notLinked, Whereabouts } from "./move-commands.ts";
 
 const PERSON: Caller = { who: "person", level: "full-access" };
 const UNSURE_FOR_MS = 14 * 24 * 60 * 60 * 1000;
@@ -72,6 +74,14 @@ const Answer = Schema.Union([
 type Answer = typeof Answer.Type;
 const WAITING: Answer = { state: "waiting" };
 
+/** What came of sending a message once. */
+type Outcome =
+  | "away"
+  | "unsure"
+  | { readonly sent: typeof Sent.Type }
+  | { readonly held: string }
+  | { readonly moved: Pick<Row, "machine" | "bot"> };
+
 const Enqueue = Command.make("bots.enqueue", {
   title: "Message a bot on a linked machine",
   description:
@@ -114,6 +124,7 @@ const decodeUploaded = Schema.decodeUnknownEffect(
   Schema.Struct({ attachment: Schema.Struct({ id: Schema.String }) }),
 );
 const decodeSent = Schema.decodeUnknownEffect(Sent);
+const decodeWhereabouts = Schema.decodeUnknownEffect(Whereabouts.output);
 
 const refuse = (reason: string) => Effect.fail(new Command.Failure({ reason }));
 const explain = (error: { readonly message: string }) =>
@@ -140,6 +151,7 @@ interface Options {
   readonly links: Pick<Machine.Links["Service"], "list" | "call">;
   readonly calls: Pick<Calls.Calls["Service"], "run">;
   readonly folder: string;
+  readonly machine: string;
 }
 
 export const make = Effect.fnUntraced(function* (options: Options) {
@@ -158,6 +170,15 @@ export const make = Effect.fnUntraced(function* (options: Options) {
     Effect.map(Effect.orDie(rows.query()), (all) =>
       all.filter((row) => queueOf(row) === queue).toSorted((a, b) => a.at - b.at),
     );
+  /** The message a person means, which keeps its id here when its bot moves. */
+  const rowOf = (message: Pick<Row, "machine" | "bot" | "messageId">) =>
+    Effect.map(
+      Effect.orDie(rows.query()),
+      (all) =>
+        all.find(
+          (row) => queueOf(row) === queueOf(message) && row.messageId === message.messageId,
+        ) ?? all.find((row) => row.id === idOf(message)),
+    );
   const dropFiles = (id: string) =>
     Effect.promise(() => NodeFS.promises.rm(folderOf(id), { recursive: true, force: true }));
   const remove = (id: string) => Effect.andThen(Effect.orDie(rows.delete(id)), dropFiles(id));
@@ -169,11 +190,20 @@ export const make = Effect.fnUntraced(function* (options: Options) {
       return ask === undefined ? Effect.void : Deferred.succeed(ask, said);
     });
 
+  /** Runs a command where the bot lives, which is here once it has moved here. */
+  const callAt = (machine: string, command: string, input: unknown) =>
+    machine === options.machine
+      ? calls
+          .run(command, input, { who: "bot", level: "full-access" })
+          .pipe(
+            Effect.mapError(({ message }) => new CallFailed({ machine, command, detail: message })),
+          )
+      : links.call(machine, { command, input, caller: PERSON });
+
   /** The message's files on the bot's machine, uploaded as the person attaches them there. */
   const upload = (row: Row) =>
     Effect.forEach(row.files, ({ sha256, ...attachment }, index) => {
-      const ask = (command: string, input: unknown) =>
-        links.call(row.machine, { command, input, caller: PERSON });
+      const ask = (command: string, input: unknown) => callAt(row.machine, command, input);
       return uploadFile(
         { attachment, sha256, path: NodePath.join(folderOf(row.id), String(index)) },
         {
@@ -185,6 +215,20 @@ export const make = Effect.fnUntraced(function* (options: Options) {
     }).pipe(
       // Nothing of the message went yet, so a lost answer leaves nothing open.
       Effect.catchTag("CallOutcomeUnknown", () => Effect.succeed("away" as const)),
+    );
+
+  /** What a refusal means: the bot is on the move, lives elsewhere by now, or doesn't take it. */
+  const refused = (row: Row, why: string) =>
+    callAt(row.machine, Whereabouts.id, { bot: row.bot }).pipe(
+      Effect.flatMap(decodeWhereabouts),
+      Effect.map((where): Outcome =>
+        where.state === "moved"
+          ? { moved: where }
+          : where.state === "moving"
+            ? "away"
+            : { held: why },
+      ),
+      Effect.orElseSucceed(() => ({ held: why })),
     );
 
   /** Sends one message: what the bot answered, or why it stays here. */
@@ -199,43 +243,35 @@ export const make = Effect.fnUntraced(function* (options: Options) {
       const attachments = yield* upload(row);
       if (attachments === "away") return attachments;
       const { text, mode, mentions, bot, messageId, machine } = row;
-      const sent = yield* links
-        .call(machine, {
-          command: "bots.send",
-          input: {
-            bot,
-            text,
-            messageId,
-            ...(mode && { mode }),
-            ...(mentions && { mentions }),
-            ...(attachments.length > 0 && { attachments }),
-          },
-          caller: PERSON,
-        })
-        .pipe(Effect.flatMap(decodeSent));
+      const sent = yield* callAt(machine, "bots.send", {
+        bot,
+        text,
+        messageId,
+        ...(mode && { mode }),
+        ...(mentions && { mentions }),
+        ...(attachments.length > 0 && { attachments }),
+      }).pipe(Effect.flatMap(decodeSent));
       return attachments.length > 0 && sent.messageId === undefined
         ? {
             held: "The text arrived without its files, because that machine runs an older Unblock. Update it, then send the files in a new message.",
           }
         : { sent };
     },
-    (effect) =>
+    (effect, row) =>
       effect.pipe(
-        Effect.catch((error) =>
-          Effect.succeed(
-            isAway(error)
-              ? ("away" as const)
-              : error._tag === "CallOutcomeUnknown"
-                ? ("unsure" as const)
-                : {
+        Effect.catch((error): Effect.Effect<Outcome> =>
+          isAway(error)
+            ? Effect.succeed("away")
+            : error._tag === "CallOutcomeUnknown"
+              ? Effect.succeed("unsure")
+              : error._tag === "CallFailed" || error._tag === "CallRefused"
+                ? refused(row, error.detail)
+                : Effect.succeed({
                     held:
                       error._tag === "LinkNotFound"
-                        ? "Its machine isn't linked here anymore. Link it again, then send this again."
-                        : error._tag === "CallFailed" || error._tag === "CallRefused"
-                          ? error.detail
-                          : error.message,
-                  },
-          ),
+                        ? "Its machine isn't linked here. Link it, then send this again."
+                        : error.message,
+                  }),
         ),
       ),
   );
@@ -269,7 +305,17 @@ export const make = Effect.fnUntraced(function* (options: Options) {
       if (typeof outcome === "object") {
         state.isAway = false;
         pause = RETRY_MS;
-        if ("held" in outcome) {
+        if ("moved" in outcome) {
+          const { machine, bot } = outcome.moved;
+          yield* alone(
+            Effect.gen(function* () {
+              for (const each of yield* inOrder(queue)) {
+                yield* Effect.orDie(rows.put({ ...each, machine, bot }));
+              }
+              yield* wake(queueOf({ machine, bot }));
+            }),
+          );
+        } else if ("held" in outcome) {
           yield* change(row.id, (now) => ({ ...now, held: outcome.held }));
         } else {
           yield* remove(row.id);
@@ -292,7 +338,7 @@ export const make = Effect.fnUntraced(function* (options: Options) {
     }
   });
   /** Only within `alone`, which `next` also stops the work in, so no message is left behind. */
-  const wake = (queue: string) =>
+  const wake = (queue: string): Effect.Effect<{ isAway: boolean }> =>
     Effect.suspend(() => {
       const state = working.get(queue) ?? { isAway: false };
       if (working.has(queue)) return Effect.succeed(state);
@@ -339,18 +385,19 @@ export const make = Effect.fnUntraced(function* (options: Options) {
     caller: Caller,
   ) =>
     Effect.gen(function* () {
-      const link = (yield* links.list).find(
-        (each) => each.machine === named || each.name === named,
-      );
-      if (link === undefined) return yield* refuse(`No machine named ${named} is linked here.`);
-      const { machine } = link;
-      const queue = queueOf({ machine, bot: message.bot });
-      const id = idOf({ machine, ...message });
-      const known = (yield* Effect.orDie(rows.get(id)))._tag === "Some";
-      if (!known && message.text === "" && attachments.length === 0) {
+      const machine =
+        named === options.machine
+          ? MachineId.make(named)
+          : (yield* links.list).find((each) => each.machine === named || each.name === named)
+              ?.machine;
+      if (machine === undefined) return yield* refuse(notLinked(named));
+      const known = yield* rowOf({ machine, ...message });
+      const queue = queueOf(known ?? { machine, bot: message.bot });
+      const id = known?.id ?? idOf({ machine, ...message });
+      if (known === undefined && message.text === "" && attachments.length === 0) {
         return yield* refuse("Write a message or attach a file.");
       }
-      const files = known ? [] : yield* keepFiles(id, attachments, caller);
+      const files = known !== undefined ? [] : yield* keepFiles(id, attachments, caller);
       const { queued, answered } = yield* alone(
         Effect.gen(function* () {
           const all = yield* inOrder(queue);
@@ -384,18 +431,17 @@ export const make = Effect.fnUntraced(function* (options: Options) {
       return queued.isAway ? WAITING : yield* Deferred.await(answered);
     }).pipe(Effect.mapError(explain));
 
-  const cancel = (message: typeof Cancel.input.Type) => {
-    const id = idOf(message);
-    return alone(
+  const cancel = (message: typeof Cancel.input.Type) =>
+    alone(
       Effect.gen(function* () {
-        const removed = (yield* Effect.orDie(rows.get(id)))._tag === "Some";
-        yield* remove(id);
-        yield* answer(id, WAITING);
-        yield* wake(queueOf(message));
-        return { removed };
+        const row = yield* rowOf(message);
+        if (row === undefined) return { removed: false };
+        yield* remove(row.id);
+        yield* answer(row.id, WAITING);
+        yield* wake(queueOf(row));
+        return { removed: true };
       }),
     );
-  };
 
   const shown = ({ files, unsureSince: _unsure, ...row }: Row): typeof Waiting.Type => ({
     ...row,

@@ -85,7 +85,7 @@ const unsafe = ({ origin: _origin, runsOn: _runsOn, ...value }: Value) => {
   return undefined;
 };
 
-const projectsOf = (calls: Calls.Calls["Service"]) =>
+export const projectsOf = (calls: Calls.Calls["Service"]) =>
   calls.run("projects.list", {}, { who: "automation", level: "read-only" }).pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(Projects)),
     Effect.map(({ projects }) => {
@@ -99,11 +99,11 @@ const projectsOf = (calls: Calls.Calls["Service"]) =>
         ids.set(workspaceRoot, name);
         names.set(name, names.has(name) ? null : id);
       }
-      return { ids, names };
+      return { all: new Set(projects.map(({ id }) => id)), ids, names };
     }),
     Effect.mapError(failed),
   );
-type Projects = Effect.Success<ReturnType<typeof projectsOf>>;
+export type Projects = Effect.Success<ReturnType<typeof projectsOf>>;
 
 const references = Effect.fnUntraced(function* (
   settings: Pick<Automation, "action" | "triggers">,
@@ -165,6 +165,10 @@ export const make = Effect.fnUntraced(function* (calls: Calls.Calls["Service"]) 
     if (byAgent(automation) || actionBy(automation).thread !== undefined)
       return yield* waiting(
         "The agent's permissions belong to a thread here, so the automation stays here.",
+      );
+    if (automation.action?.kind === "command" && actionBy(automation).staysHere)
+      return yield* waiting(
+        "A paired device, a linked computer or an isolated extension set what it runs, so it stays here.",
       );
     if (runsBot(automation))
       return yield* waiting("It runs a bot, so it stays on the computer the bot lives on.");

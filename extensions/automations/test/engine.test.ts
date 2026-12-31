@@ -620,6 +620,67 @@ describe("automations", () => {
     );
   });
 
+  it("fires a routine that comes due while its bot moves once, where it arrives, and no event twice", async () => {
+    await test(
+      Effect.gen(function* () {
+        const fake = yield* fakeThreads(true);
+        const { commands, called, end } = yield* fakeCommands;
+        const source = yield* engineOn(memoryStorage(), fake.threads, 4, commands);
+        const box = yield* engineOn(memoryStorage(), fake.threads, 4, commands, [], "machine:box");
+        const bot = { id: "bot-a", name: "Radar" };
+        const routine = yield* source.engine.create(
+          settings({
+            triggers: [
+              { kind: "schedule", everyMinutes: 60, id: "hourly" },
+              { kind: "manual", id: "event" },
+            ],
+            action: {
+              kind: "command",
+              command: "bots.send",
+              input: { bot: bot.id, text: "Go" },
+            },
+          }),
+          { who: "person" },
+        );
+        const event = {
+          automationId: routine.id,
+          triggerId: "event",
+          eventKey: "deploy-1",
+          each: true,
+        };
+        yield* source.engine.fire(event);
+        yield* end({ result: null });
+        yield* TestClock.adjust(HOUR - MINUTE);
+        yield* Queue.clear(called);
+
+        yield* source.engine.stopFor(bot);
+        yield* TestClock.adjust(2 * MINUTE);
+        yield* source.engine.fire({ ...event, eventKey: "deploy-2" });
+        yield* settle;
+        expect(yield* Queue.size(called)).toBe(0);
+
+        const packed = yield* source.engine.packFor(bot);
+        const arrived = { ...bot, projectId: "project-box", moveId: "0123456789abcdef" };
+        yield* box.engine.takeFor(arrived, packed);
+        yield* box.engine.takeFor(arrived, packed);
+        yield* source.engine.removeFor(bot);
+        yield* settle;
+        expect(yield* Queue.clear(called)).toHaveLength(1);
+        yield* end({ result: null });
+        yield* box.engine.fire(event);
+        yield* settle;
+        expect(yield* Queue.size(called)).toBe(0);
+
+        yield* TestClock.adjust(HOUR);
+        yield* settle;
+        expect(yield* Queue.size(called)).toBe(1);
+        expect(yield* source.engine.list).toEqual([]);
+        yield* source.stop;
+        yield* box.stop;
+      }),
+    );
+  });
+
   it("records one missed run past the grace period and never fires an interval in a burst", async () => {
     const result = await test(
       Effect.gen(function* () {

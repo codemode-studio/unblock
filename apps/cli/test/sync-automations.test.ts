@@ -1,9 +1,11 @@
 import * as NodePath from "node:path";
 
+import * as Effect from "effect/Effect";
 import { expect, it } from "vite-plus/test";
 
 import type { Automation } from "../../../extensions/automations/src/model.ts";
 import type { Status } from "../../../extensions/sync/src/model.ts";
+import { pairPhone } from "./paired-phone.ts";
 import {
   gitIn,
   invoke,
@@ -35,6 +37,12 @@ const definition = (projectId: string) => ({
   ],
   prompt: "Review this week's changes",
   modelSelection: scripted,
+});
+
+const echo = (text: string) => ({
+  kind: "command",
+  command: "scripted.echo",
+  input: { text },
 });
 
 const approve = (key: string, hash: string) =>
@@ -150,6 +158,67 @@ it("keeps fenced actions, credentials and local paths off the wire", SLOW, async
     remote.held.filter((item) => item.key.startsWith("automations/")).map((item) => item.key),
   ).toEqual([key]);
 });
+
+it(
+  "keeps a command that a paired device set up here, and its limit, whatever another computer sends",
+  SLOW,
+  async () => {
+    const { pc, mac } = await synced();
+    const { modelSelection: _model, ...base } = definition(await addProject(pc, "vorea"));
+    await addProject(mac, "my-checkout");
+    const { automation } = await pc.run(
+      invoke<{ automation: Automation }>("automations.create", { ...base, action: echo("one") }),
+    );
+    const { id: automationId } = automation;
+    const key = `automations/${automationId}`;
+    await applied(mac, key);
+    const { automation: fromPhone } = await pc.run(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const phone = yield* pairPhone(pc.home);
+          yield* phone("automations.update", { automationId, action: echo("two") });
+          const created = yield* phone("automations.create", {
+            ...base,
+            name: "From the phone",
+            action: echo("phone"),
+          });
+          return created as { automation: Automation };
+        }),
+      ),
+    );
+
+    const settled = async (by: ScriptedKernel, at: ScriptedKernel, name: string) => {
+      const { automation: marker } = await by.run(
+        invoke<{ automation: Automation }>("automations.create", {
+          ...base,
+          name,
+          projectId: (await list(by)).find(({ id }) => id === automationId)!.projectId,
+          triggers: [{ kind: "manual" }],
+          action: echo(name),
+        }),
+      );
+      await applied(at, `automations/${marker.id}`);
+    };
+    await settled(pc, mac, "After the phone");
+    const onMac = await list(mac);
+    expect(onMac.map(({ id }) => id)).not.toContain(fromPhone.id);
+    expect(onMac.find(({ id }) => id === automationId)?.action).toEqual(echo("one"));
+
+    await mac.run(invoke("automations.update", { automationId, name: "Renamed on the Mac" }));
+    await settled(mac, pc, "After the Mac");
+    const onPc = (await list(pc)).filter(({ id }) => id === automationId || id === fromPhone.id);
+    expect(onPc.map(({ name, action, actionBy }) => [name, action, actionBy?.staysHere])).toEqual(
+      expect.arrayContaining([
+        [base.name, echo("two"), true],
+        ["From the phone", echo("phone"), true],
+      ]),
+    );
+    const held = (await status(pc)).held.filter(({ key: each }) => each.startsWith("automations/"));
+    expect(held.map(({ key: each }) => each).toSorted()).toEqual(
+      [key, `automations/${fromPhone.id}`].toSorted(),
+    );
+  },
+);
 
 it(
   "waits for the workflow extension and binds the action automatically to the project here",

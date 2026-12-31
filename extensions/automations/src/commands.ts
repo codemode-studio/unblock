@@ -282,10 +282,14 @@ const mayStartRuns = (caller: Caller, wanted: number | undefined, before = EVENT
       )
     : Effect.void;
 
-const byOf = (caller: Caller) => ({
-  who: caller.who ?? "person",
-  ...(caller.thread === undefined ? {} : { thread: caller.thread }),
-});
+const byOf = (caller: Caller) =>
+  Effect.map(Machine.StaysHere, (isIsolated) => ({
+    who: caller.who ?? ("person" as const),
+    ...(caller.thread === undefined ? {} : { thread: caller.thread }),
+    ...(isIsolated || caller.device !== undefined || caller.origin !== undefined
+      ? { staysHere: true as const }
+      : {}),
+  }));
 
 const freshContext = (mode: ThreadMode | undefined) =>
   mode === "fresh-context"
@@ -469,7 +473,7 @@ export const register = Effect.fnUntraced(function* (options: {
               ? {}
               : { eventRunsPerHour: input.eventRunsPerHour }),
           },
-          byOf(caller),
+          yield* byOf(caller),
         )
         .pipe(Effect.mapError(explain));
       return { automation };
@@ -494,7 +498,7 @@ export const register = Effect.fnUntraced(function* (options: {
         runsOn: before.runsOn,
       });
       const automation = yield* (yield* engine)
-        .update(automationId, { ...change, runsOn }, byOf(caller), caller.level)
+        .update(automationId, { ...change, runsOn }, yield* byOf(caller), caller.level)
         .pipe(Effect.mapError(explain));
       return { automation };
     }),
@@ -529,7 +533,7 @@ export const register = Effect.fnUntraced(function* (options: {
             machine: options.machine,
             ...(runsOn === undefined ? {} : { runsOn }),
           },
-          byOf(caller),
+          yield* byOf(caller),
           original,
         )
         .pipe(Effect.mapError(explain));
@@ -541,7 +545,7 @@ export const register = Effect.fnUntraced(function* (options: {
     Effect.gen(function* () {
       yield* existing(caller, automationId, enabled ? "Turning on" : "Turning off");
       const automation = yield* (yield* engine)
-        .update(automationId, { enabled }, byOf(caller), caller.level)
+        .update(automationId, { enabled }, yield* byOf(caller), caller.level)
         .pipe(Effect.mapError(explain));
       return { automation };
     }),

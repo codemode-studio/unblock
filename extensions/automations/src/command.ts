@@ -1,6 +1,6 @@
 import { type Caller, rank } from "@unblock/contracts/caller";
 import { type CommandDescriptor, levelNeeded } from "@unblock/contracts/command";
-import type { Calls } from "@unblock/sdk";
+import { type Calls, Machine } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -49,7 +49,7 @@ export const refusal = (
 
 /** Runs a command action's command as the automation, at its access mode and never above it. */
 export const make = (calls: Calls.Calls["Service"], named: Named): Commands => ({
-  run: (automation, command, input) =>
+  run: (automation, command, input, run) =>
     Effect.gen(function* () {
       const refused = refusal(command, yield* named(command), {
         accessMode: automation.accessMode,
@@ -63,6 +63,10 @@ export const make = (calls: Calls.Calls["Service"], named: Named): Commands => (
           for: agentOf(automation),
         })
         .pipe(
+          Effect.provideService(
+            Machine.StaysHere,
+            run.stayLocal === true || actionBy(automation).staysHere === true,
+          ),
           Effect.flatMap(Schema.decodeUnknownEffect(Schema.Json)),
           Effect.mapError((error) => new RunFailed({ message: `${command}: ${error.message}` })),
         );
