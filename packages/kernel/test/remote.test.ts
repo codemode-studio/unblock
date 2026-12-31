@@ -102,14 +102,14 @@ const callerOf = Command.make("echo.caller", {
   input: Schema.Struct({}),
   output: Schema.String,
   access: "read",
-  expose: ["cli", "agent"],
+  expose: ["palette", "cli", "agent"],
 });
 const write = Command.make("echo.write", {
   title: "Write",
   input: Schema.Struct({}),
   output: Schema.String,
   access: "write",
-  expose: ["cli"],
+  expose: ["palette", "cli"],
 });
 const hold = Command.make("echo.hold", {
   title: "Hold",
@@ -756,7 +756,7 @@ describe("Remote", () => {
     });
   });
 
-  it("lists only the commands exposed where the caller asks", async () => {
+  it("lists only the commands exposed where the caller asks, and no reads for the palette", async () => {
     const listed = await run(
       Effect.gen(function* () {
         const client = yield* (yield* redeemAt("full-access")).client;
@@ -767,7 +767,7 @@ describe("Remote", () => {
       }),
     );
     expect(listed.agent.map(({ id }) => id)).toEqual(["echo.caller"]);
-    expect(listed.palette).toEqual([]);
+    expect(listed.palette.map(({ id }) => id)).toEqual(["echo.write"]);
   });
 
   it("lists the streams a caller may subscribe to, held to what command.list shows it", async () => {

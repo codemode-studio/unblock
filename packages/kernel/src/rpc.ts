@@ -293,7 +293,11 @@ const handlersFor = (transport: Caller, limits?: Limits) =>
                   const expose = listing?.expose;
                   return expose === undefined
                     ? listed
-                    : listed.filter((command) => command.expose.includes(expose));
+                    : listed.filter(
+                        (command) =>
+                          command.expose.includes(expose) &&
+                          (expose !== "palette" || command.access !== "read"),
+                      );
                 }),
               ),
             ),

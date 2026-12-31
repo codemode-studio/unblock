@@ -41,7 +41,10 @@ const Listing = Schema.Struct({
 
 const CommandListing = Schema.Struct({
   ...Listing.fields,
-  /** Lists only the commands exposed there. A kernel from before it lists them all. */
+  /**
+   * Lists only the commands exposed there, and for the palette only those that
+   * do something. A kernel from before it lists them all.
+   */
   expose: Schema.optional(CommandExposure),
 });
 
