@@ -95,7 +95,6 @@ export async function checkModels(tools) {
     modelSelection,
     accessMode: "auto-accept-edits",
   });
-  await nap(1000);
   await tap(threadId);
   await wait({ key: "composer-" + threadId });
   const answer = async (question, itemId, text) => {

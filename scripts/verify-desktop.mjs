@@ -223,8 +223,16 @@ function inspector(call) {
     await input({ type: "tap", key });
     steps.push({ action: "Tap", result: key });
   };
+  // An empty thread's composer moves to the middle once the thread is there, from under a click.
+  const focus = async (key, deadline = Date.now() + 10_000) => {
+    await tap(key);
+    const { tree } = await call("tree");
+    if (tree.elements.some((e) => e.key === key && e.focused)) return;
+    assert.ok(Date.now() < deadline, key + " never took focus in 10 seconds");
+    await focus(key, deadline);
+  };
   const type = async (id, text) => {
-    await tap("composer-" + id);
+    await focus("composer-" + id);
     await input({ type: "type", text, every: 0 });
   };
   const send = async (

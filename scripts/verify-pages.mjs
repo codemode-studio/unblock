@@ -69,7 +69,6 @@ export async function checkPages(tools) {
     modelSelection,
     accessMode: "auto-accept-edits",
   });
-  await nap(1000);
   await tap(threadId);
   await wait({ key: "composer-" + threadId });
   await type(threadId, "Chart the latency by day");
