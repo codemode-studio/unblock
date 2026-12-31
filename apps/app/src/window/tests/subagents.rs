@@ -2,10 +2,11 @@ use super::side_chats::{START, answered, command, kept_in, message, sent, unique
 use super::*;
 
 const AUDIT: &str = "thread:audit";
+const LATER: &str = "2026-01-01T01:00:00.000Z";
 
 fn task(id: &str, title: &str, child: &str, status: &str) -> Value {
     json!({"id":id,"childThreadId":child,"origin":"app_owned","driver":"codex","providerInstanceId":"codex",
-        "threadId":"t","title":title,"prompt":title,"model":"gpt-5.6-sol","status":status,"result":null,
+        "threadId":"t","runId":"t-run","title":title,"prompt":title,"model":"gpt-5.6-sol","status":status,"result":null,
         "startedAt":START,"completedAt":if status == "running" { Value::Null } else { json!(START) },
         "updatedAt":START})
 }
@@ -588,6 +589,159 @@ fn a_thread_that_waits_keeps_its_subagents_in_reach_at_its_end() {
     assert!(shows(&rt, "Waiting on 1 subagent"));
     assert!(top(&rt, "subagent-item-lexer") < said(&rt, "The answer of Live."));
     assert!(said(&rt, "Here you go.") < top(&rt, "subagent-item-audit"));
+}
+
+fn placed(mut item: Value, ordinal: u32) -> Value {
+    item["item"]["ordinal"] = json!(ordinal);
+    item
+}
+
+/// A thread that opens with the last `items` of its 14th run, over history still to load.
+fn opened_with(audit: &Value, status: &str, items: Value) -> Value {
+    let mut shown = answered("t", "Live");
+    shown["hasMoreHistory"] = json!(true);
+    shown["historyCursor"] = json!("earlier");
+    let projection = &mut shown["projection"];
+    projection["subagents"] = json!([audit]);
+    projection["runs"] = json!([{"id":"later","ordinal":14,"status":status,"startedAt":LATER,
+        "completedAt":if status == "running" { Value::Null } else { json!(LATER) }}]);
+    projection["visibleTurnItems"] = items;
+    shown
+}
+
+fn update_audit(rt: &mut Runtime<Window>, stream: &str, audit: &Value, place: &Value) {
+    for (kind, payload) in [
+        ("subagent.updated", audit),
+        ("turn-item.updated", &place["item"]),
+    ] {
+        deliver(
+            rt,
+            stream,
+            json!({"kind":"event","event":{"type":kind,"payload":payload}}),
+        );
+    }
+    rt.frame(0.5);
+}
+
+fn load_earlier(rt: &mut Runtime<Window>, rx: &Receiver<Value>, items: Value) {
+    rt.wheel(800., 300., 4000.);
+    rt.frame(0.5);
+    let asked = command(&sent(rx), "threads.history");
+    reply(rt, &asked, json!({"items":items}));
+    rt.frame(0.5);
+}
+
+/// The top of the one row that says `text`.
+fn top_of(rt: &Runtime<Window>, text: &str) -> f32 {
+    let found: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.text.as_deref() == Some(text))
+        .collect();
+    assert_eq!(found.len(), 1, "one row says {text}");
+    found[0].rect[1]
+}
+
+#[test]
+fn a_subagent_from_before_the_loaded_page_stays_in_reach_until_it_ends() {
+    let (mut rt, rx, stream, _) = delegated_with_family();
+    let mut audit = task("audit", "Audit the parser", AUDIT, "running");
+    let asked = message("ask", "user_message", "later", "Meanwhile");
+    let said = message("reply", "assistant_message", "later", "Here you go.");
+    deliver(
+        &mut rt,
+        &stream,
+        opened_with(
+            &audit,
+            "completed",
+            json!([placed(asked, 14_000_000), placed(said, 14_000_001)]),
+        ),
+    );
+    rt.frame(0.5);
+    let waits = |rt: &Runtime<Window>| {
+        assert!(shows(rt, "Waiting on 1 subagent") && !shows(rt, "Done"));
+        assert!(top_of(rt, "Here you go.") < top_of(rt, "Audit the parser"));
+    };
+    waits(&rt);
+
+    audit["progress"] = json!("Reading the lexer");
+    let place = |audit: &Value| placed(item(audit), 1_000_001);
+    update_audit(&mut rt, &stream, &audit, &place(&audit));
+    waits(&rt);
+
+    let first = message("first", "user_message", "t-run", "Make it faster");
+    let begun = message(
+        "begun",
+        "assistant_message",
+        "t-run",
+        "An audit runs beside this.",
+    );
+    load_earlier(
+        &mut rt,
+        &rx,
+        json!([
+            placed(first, 1_000_000),
+            place(&audit),
+            placed(begun, 1_000_002)
+        ]),
+    );
+    waits(&rt);
+
+    sent(&rx);
+    rt.click("subagent-item-audit-stop");
+    let stop = command(&sent(&rx), "threads.stopBackground");
+    assert_eq!(
+        stop["params"]["input"],
+        json!({"threadId":"t","taskId":"audit"})
+    );
+
+    audit["status"] = json!("completed");
+    audit["completedAt"] = json!(LATER);
+    update_audit(&mut rt, &stream, &audit, &place(&audit));
+    assert!(rt.find("background-work").is_none());
+    let row = top_of(&rt, "Audit the parser");
+    assert!(top_of(&rt, "Make it faster") < row && row < top_of(&rt, "Meanwhile"));
+}
+
+#[test]
+fn a_subagent_a_long_run_started_before_the_loaded_page_leaves_until_its_place_loads() {
+    let (mut rt, rx, stream, _) = delegated_with_family();
+    let mut audit = task("audit", "Audit the parser", AUDIT, "running");
+    audit["runId"] = json!("later");
+    let place = |audit: &Value| {
+        let mut item = placed(item(audit), 14_000_001);
+        item["item"]["runId"] = json!("later");
+        item["item"]["updatedAt"] = audit["updatedAt"].clone();
+        item
+    };
+    let at_work = place(&audit);
+    let said = message("note", "assistant_message", "later", "Reading the queue.");
+    deliver(
+        &mut rt,
+        &stream,
+        opened_with(&audit, "running", json!([placed(said, 14_000_600)])),
+    );
+    rt.frame(0.5);
+    let in_reach = |rt: &Runtime<Window>| {
+        assert!(rt.find("subagent-audit-stop").is_some());
+        assert!(top_of(rt, "Audit the parser") < top_of(rt, "Reading the queue."));
+    };
+    in_reach(&rt);
+    update_audit(&mut rt, &stream, &audit, &at_work);
+    in_reach(&rt);
+
+    for ended in ["completedAt", "updatedAt"] {
+        audit[ended] = json!(LATER);
+    }
+    audit["status"] = json!("completed");
+    update_audit(&mut rt, &stream, &audit, &place(&audit));
+    assert!(!shows(&rt, "Audit the parser"));
+
+    let asked = message("ask", "user_message", "later", "Meanwhile");
+    load_earlier(&mut rt, &rx, json!([placed(asked, 14_000_000), at_work]));
+    let row = top_of(&rt, "Audit the parser");
+    assert!(top_of(&rt, "Meanwhile") < row && row < top_of(&rt, "Reading the queue."));
+    assert!(rt.find("subagent-item-audit-stop").is_none());
 }
 
 #[test]

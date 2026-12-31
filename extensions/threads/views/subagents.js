@@ -162,7 +162,9 @@ const idOf = ({ subagentId, id }) => subagentId ?? id;
 /** A turn item of a subagent with what its record knows besides, such as its model. */
 function joined(item, records) {
   const known = records?.get(item.subagentId);
-  return { ...known, ...item, title: item.title || known?.title, id: idOf(item) };
+  const isOlder = Date.parse(item.updatedAt) < Date.parse(known?.updatedAt);
+  const latest = isOlder ? { ...item, ...known } : { ...known, ...item };
+  return { ...latest, title: item.title || known?.title, id: idOf(item) };
 }
 
 function stopButton(key, subagent, stop, size) {
@@ -245,6 +247,30 @@ function card(item, { providers, records }) {
 }
 
 const startOf = ({ startedAt, updatedAt }) => Date.parse(startedAt ?? updatedAt) || 0;
+
+/**
+ * The subagents of `threadId` still at work with no place in what run `running` shows, as turn
+ * items. One in none of the loaded `pages` is made of its record. `unloaded` has the ids of those
+ * whose place is in history still to load.
+ */
+function outliving({ records, threadId, pages, unloaded, runs, running }) {
+  const found = new Map();
+  for (const record of records.values()) {
+    const { id, runId, status, undone } = record;
+    if (record.threadId !== threadId || !runId || !LIVE.has(status)) continue;
+    if (undone || runs.get(runId)?.status === "rolled_back") continue;
+    if (runId !== running || unloaded?.has(id))
+      found.set(id, { ...record, type: "subagent", subagentId: id });
+  }
+  for (const page of pages)
+    for (const item of page.values()) {
+      const known = item.type === "subagent" && found.get(idOf(item));
+      if (!known) continue;
+      if (LIVE.has(item.status) && known.runId !== running) found.set(idOf(item), item);
+      else found.delete(idOf(item));
+    }
+  return [...found.values()].toSorted((a, b) => startOf(a) - startOf(b));
+}
 
 /** Those still at work first, then the ones started last. */
 function ordered(records) {
@@ -442,6 +468,7 @@ module.exports = {
   isLive,
   leftAtWork,
   list,
+  outliving,
   logo,
   menuItems,
   ordered,

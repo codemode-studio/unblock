@@ -4,14 +4,23 @@ import { join } from "node:path";
 
 const CLAUDE = join(import.meta.dirname, "../apps/cli/test/fixtures/fake-claude-tasks/claude");
 
+function topOf(shown, wanted) {
+  const [[field, value]] = Object.entries(wanted);
+  const found = shown.find((each) => each[field] === value);
+  assert.ok(found, value + " is not in the window");
+  return found.rect[1];
+}
+
+const answers = (run) => async (turn, itemId, text) => {
+  await run("scripted.text", { turn: turn.turn, itemId, text, completed: true });
+  await run("scripted.complete", { turn: turn.turn });
+};
+
 /** Follows two tasks an agent delegates, beside their thread and in its place, as a person does. */
 export async function checkSubagents(tools) {
   const { run, nextTurn, passed, modelSelection, repo, wait, gone, tap, input, capture } = tools;
   const over = (key) => input({ type: "move", key });
-  const answer = async (turn, itemId, text) => {
-    await run("scripted.text", { turn: turn.turn, itemId, text, completed: true });
-    await run("scripted.complete", { turn: turn.turn });
-  };
+  const answer = answers(run);
   const { threadId } = await run("threads.create", {
     folder: repo,
     title: "Speed up offline sync",
@@ -155,7 +164,61 @@ export async function checkSubagents(tools) {
   await capture("subagents-rewound");
   passed("Rewinding the thread took the subagents of the undone turns off the list");
 
+  await checkOneFromBefore(tools);
   await checkOneClaudeRuns(tools);
+}
+
+/**
+ * A subagent at work since before the history its thread opens with stays in reach at the end, then
+ * goes back to where it started.
+ */
+async function checkOneFromBefore(tools) {
+  const { run, nextTurn, passed, modelSelection, repo, wait, gone, tap, input, capture } = tools;
+  const answer = answers(run);
+  const { threadId } = await run("threads.create", {
+    folder: repo,
+    title: "Batch the writes",
+    modelSelection,
+    accessMode: "auto-accept-edits",
+  });
+  const ask = async (text) => {
+    await run("threads.send", { threadId, text });
+    return nextTurn(threadId);
+  };
+  const first = await ask("Audit the merge while we talk");
+  const audit = await first.run("threads.delegate", {
+    title: "Audit the merge",
+    task: "Compare every merge with the spec.",
+  });
+  await nextTurn(audit.childThreadId);
+  await answer(first, "begun", "An audit runs beside this.");
+  const [item] = await subagentItems(run, threadId);
+  for (let at = 1; at <= 14; at++)
+    await answer(await ask("Question " + at), "a" + at, "Reply " + at);
+  await tap(threadId);
+  await wait({ text: "Reply 14" });
+  await wait({ key: "background-work", text: "Waiting on 1 subagent" });
+  const row = "subagent-" + audit.taskId;
+  await wait({ key: row + "-stop" });
+  const waiting = await capture("subagent-from-before");
+  assert.ok(!waiting.some(({ text }) => text === "Question 1"));
+  assert.ok(topOf(waiting, { text: "Reply 14" }) < topOf(waiting, { key: row }));
+  passed("A subagent from before the loaded history has its row at the end of its thread");
+
+  await tap(row + "-stop");
+  await gone(row);
+  await gone("background-work");
+  const [x, y] = waiting.find(({ text }) => text === "Reply 14").rect;
+  const up = () => input({ type: "wheel", x, y, dx: 0, dy: 400_000, precise: true });
+  await up();
+  await wait({ text: "Question 1" });
+  await up();
+  await wait({ key: "subagent-" + item });
+  const stopped = await capture("subagent-from-before-stopped");
+  const place = topOf(stopped, { key: "subagent-" + item });
+  assert.ok(topOf(stopped, { text: "Audit the merge while we talk" }) < place);
+  assert.ok(place < topOf(stopped, { text: "Question 1" }));
+  passed("Once it stopped, it was back where it started");
 }
 
 /** A subagent Claude Code runs itself takes no messages, and still says what it is and stops. */

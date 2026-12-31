@@ -647,6 +647,13 @@ function announceThread() {
   }
 }
 
+/** Whether `item` is a subagent whose place is in history still to load. */
+function isUnloaded(item) {
+  if (item.type !== "subagent" || !older?.cursor || items.has(item.id)) return false;
+  const [first] = (older.items.size ? older.items : items).values();
+  return first?.threadId === item.threadId && item.ordinal < first.ordinal;
+}
+
 function apply(item) {
   if (item.kind === "snapshot") {
     loadError = null;
@@ -677,7 +684,10 @@ function apply(item) {
     run = resolveRun();
     meter = context(item.projection, runs);
     selectedThread = item.projection.thread;
-    for (const subagent of item.projection.subagents ?? []) knowSubagent(subagent);
+    for (const subagent of item.projection.subagents ?? []) {
+      knowSubagent(subagent);
+      older?.subagents.add(subagent.id);
+    }
     if (hasFamily()) followFamily(active);
     announceThread();
     shownFiles.again(active);
@@ -764,6 +774,7 @@ function apply(item) {
     if (checkpointStore.applyEvent(type, payload)) return true;
     if (type !== "turn-item.updated") return false;
     if (older?.items.has(payload.id)) older.items.set(payload.id, payload);
+    else if (isUnloaded(payload)) older.subagents.add(payload.subagentId);
     else items.set(payload.id, payload);
     if (active && payload.type === "user_message" && payload.status !== "cancelled")
       markOccupied(active);
@@ -980,11 +991,22 @@ function rewindPoints() {
   };
 }
 
-function leftRunning() {
+function outlivingSubagents() {
+  return subagentsView.outliving({
+    records: subagents,
+    threadId: active,
+    pages: older ? [older.items, items] : [items],
+    unloaded: older?.subagents,
+    runs,
+    running: activeRun()?.id,
+  });
+}
+
+function leftRunning(outliving = outlivingSubagents()) {
   return backgroundWork.running({
     thread: selectedThread,
     agents: background,
-    items,
+    items: new Map([...outliving.map((item) => [item.id, item]), ...items]),
     runs,
     since: run?.completedAt,
   });
@@ -1021,6 +1043,7 @@ function refresh() {
       preview = submission;
     }
   }
+  const outliving = activeBot ? [] : outlivingSubagents();
   timeline.update(
     current,
     list,
@@ -1037,7 +1060,8 @@ function refresh() {
     media?.files,
     shownFiles,
     subagents,
-    !activeRun() && leftRunning().some(resumesThread),
+    !activeRun() && leftRunning(outliving).some(resumesThread),
+    outliving,
   );
   if (received) {
     markOccupied(current);
@@ -1744,6 +1768,7 @@ function historyPage(cursor) {
   const page = {
     cursor,
     items: new Map(),
+    subagents: new Set(),
     load() {
       if (!loaded || page !== older || page.key || !page.cursor || find?.result?.history) return;
       page.key = call("command.invoke", "threads.history", {

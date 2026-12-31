@@ -2315,8 +2315,11 @@ function timeline(detail, messages, request, bot, changes, settled) {
   const items = withApprovals(messages, detail.working);
   const runs = [];
   const lastByRun = new Map();
+  const stillAtWork = [...(detail.outliving ?? [])];
+  const outliving = new Set(stillAtWork.map(({ id }) => id));
   let current = null;
   for (const item of items) {
+    if (outliving.has(item.id)) continue;
     const { type, runId } = item;
     if (hidden.has(type) || isUnwritten(item)) continue;
     if (type === "error" && !(item.retry && item.status === "running")) continue;
@@ -2345,7 +2348,6 @@ function timeline(detail, messages, request, bot, changes, settled) {
     for (const change of (last && byRun.get(runId)) || [])
       rows.push({ key: "change-" + change.id, change });
   }
-  const stillAtWork = [];
   function addStillAtWork() {
     for (const agent of stillAtWork.splice(0)) rows.push({ key: "agent-" + agent.id, agent });
   }
@@ -2360,12 +2362,12 @@ function timeline(detail, messages, request, bot, changes, settled) {
     const last = lastByRun.get(run.runId) === run;
     const idle = detail.working?.id !== run.runId;
     if (index === turn) addStillAtWork();
-    const outlives =
-      index < turn && summary && !bot
+    const resumed =
+      index < turn && !idle && !bot
         ? run.items.filter((item) => item.type === "subagent" && subagents.isLive(item))
         : [];
-    stillAtWork.push(...outlives);
-    const known = idle && !outlives.length && settled?.get(id);
+    stillAtWork.push(...resumed);
+    const known = idle && settled?.get(id);
     if (
       known &&
       known.summary === summary &&
@@ -2380,7 +2382,7 @@ function timeline(detail, messages, request, bot, changes, settled) {
     const from = rows.length;
     const ask = run.items.find((item) => item.type === "user_message");
     if (ask) rows.push({ key: "user-" + ask.id, user: ask });
-    const rest = run.items.filter((item) => item !== ask && !outlives.includes(item));
+    const rest = run.items.filter((item) => item !== ask && !resumed.includes(item));
     if (!ask && rest[0]?.type === "notification") {
       const wake = rest.shift();
       rows.push({ key: "event-" + wake.id, event: wake });
@@ -2466,7 +2468,7 @@ function timeline(detail, messages, request, bot, changes, settled) {
       }
     }
     if (active && working) addWorking();
-    if (idle && !outlives.length && run.items.every(isSettled))
+    if (idle && run.items.every(isSettled))
       kept.set(id, { items: run.items, summary, last, rows: rows.slice(from) });
     addChanges(run.runId, last);
   }
@@ -5348,6 +5350,7 @@ module.exports = {
     shownFiles,
     knownSubagents,
     waiting,
+    outliving,
   ) {
     const state = stateOf(threadId);
     if (submitted?.sentAt) state.launched = submitted;
@@ -5377,6 +5380,7 @@ module.exports = {
         shownFiles,
         subagents: knownSubagents,
         waiting,
+        outliving,
       },
     };
     state.version++;
