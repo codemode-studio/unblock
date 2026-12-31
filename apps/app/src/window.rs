@@ -8271,7 +8271,7 @@ mod tests {
         assert!(
             !rt.elements()
                 .iter()
-                .any(|e| e.text.as_deref() == Some("Open a surface") && e.opacity > 0.01),
+                .any(|e| e.key.as_deref() == Some("surface-picker") && e.opacity > 0.01),
             "picker overlaps {key}"
         );
         rt.frame(0.4);

@@ -76,7 +76,7 @@ fn live_pull_request_creates_one_from_the_thread_and_follows_it() {
     press(&mut rt, rune::Key::Text("l".into()));
     rt.frame(0.1);
     assert!(
-        shows(&rt, "Open a surface"),
+        rt.find("surface-picker").is_some(),
         "disabled PR and linked surfaces must not open"
     );
     rt.update(|s, _| {

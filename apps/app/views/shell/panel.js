@@ -350,11 +350,10 @@ function picker(threadId, entries, height, live) {
         scrollY: true,
         align: "center",
         px: 16,
-        pt: Math.min(96, Math.max(16, (height - 424) / 2)),
+        pt: Math.min(96, Math.max(16, (height - 390) / 2)),
         pb: 16,
-        gap: 16,
       },
-      [label("Open a surface", "card"), list],
+      [list],
     ),
   );
 }
