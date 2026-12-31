@@ -515,6 +515,57 @@ describe("automations", () => {
     );
   });
 
+  it("keeps a bot's routines, off, when their backup is restored on another computer", async () => {
+    await test(
+      Effect.gen(function* () {
+        const fake = yield* fakeThreads(true);
+        const first = yield* engineOn(memoryStorage(), fake.threads);
+        const storage = memoryStorage();
+        const backedUp = yield* engineOn(storage, fake.threads, 4, noCommands, [], "machine:there");
+        const routine = (on: typeof first, name: string) =>
+          on.engine.create(
+            settings({
+              name,
+              action: {
+                kind: "command",
+                command: "bots.send",
+                input: { bot: "bot-a", text: "Go" },
+              },
+            }),
+            { who: "person" },
+          );
+        const made = yield* routine(backedUp, "Made there");
+        const taken = yield* routine(first, "Taken over there");
+        const copied = yield* routine(first, "Copied there");
+        for (const each of [taken, copied]) {
+          yield* backedUp.engine.replaceShared(undefined, { ...each, originMachine: each.machine });
+        }
+        const target = yield* backedUp.engine.get(taken.id);
+        const { released } = yield* first.engine.release(
+          taken,
+          "machine:there",
+          target.ticket!,
+          "same",
+        );
+        yield* backedUp.engine.acquire(target, "machine:here", released!);
+        yield* backedUp.stop;
+
+        const restored = yield* engineOn(storage, fake.threads, 4, noCommands, [], "machine:new");
+        const kept = yield* restored.engine.list;
+        expect(kept.map(({ name }) => name).toSorted()).toEqual(["Made there", "Taken over there"]);
+        for (const { id } of [made, taken]) {
+          expect(yield* restored.engine.get(id)).toMatchObject({
+            machine: "machine:new",
+            enabled: false,
+            nextRunAt: null,
+          });
+        }
+        yield* first.stop;
+        yield* restored.stop;
+      }),
+    );
+  });
+
   it("drops the copy of a bot's routine another computer schedules, and keeps a handed-over one off", async () => {
     await test(
       Effect.gen(function* () {

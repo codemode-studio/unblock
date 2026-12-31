@@ -951,14 +951,16 @@ export const make = Effect.fnUntraced(function* (options: {
   });
 
   /**
-   * Older versions copied a bot's routines to other computers. One that another computer schedules
-   * goes. One this computer handed over may never have arrived there, so it stays, off.
+   * Older versions copied a bot's routines to other computers. A copy holds a ticket to take over
+   * its schedule, and goes. Any other that isn't scheduled here stays, off: one this computer
+   * handed over may never have arrived there, and a restored backup has the id of the computer it
+   * came from.
    */
   const keepOwn = (automation: Automation) => {
     const { machine } = options;
     if (machine === undefined || owns(automation) || !runsBot(automation)) return Effect.void;
-    const { released, ticket: _ticket, ...rest } = automation;
-    return released === undefined
+    const { released, ticket, ...rest } = automation;
+    return released === undefined && ticket !== undefined
       ? Effect.catch(erase(automation), (error) =>
           Effect.logWarning(`Could not drop a copy of ${automation.name}. ${error.message}`),
         )
