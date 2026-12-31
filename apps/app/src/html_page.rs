@@ -8,6 +8,7 @@ use crate::{
     markdown::{LightboxImage, link_menu, pick_link},
     surface_link::lock,
     theme::{Colors, Palette},
+    view::Motion,
     waker,
     window::Window,
 };
@@ -152,6 +153,8 @@ type View = [[f64; 3]; 2];
 
 struct Page {
     title: String,
+    /// The view its row is in, which lays it out again when its height changes.
+    drawn_by: Rc<Motion>,
     open_here: Option<Press>,
     /// Where it is drawn in the window.
     place: Live<[f32; 4]>,
@@ -177,6 +180,8 @@ struct Page {
     drawn: bool,
     /// Whether what is under the pointer can go up, down, left and right.
     scrolls: [bool; 4],
+    /// The engine eases the wheel, as it should for one with notches.
+    eases: bool,
     /// The wheel takes a model nearer instead of scrolling what is around it.
     wheel_zooms: bool,
     /// It has a panel to itself: it is as tall as that, and scrolls inside.
@@ -310,6 +315,7 @@ impl Page {
         self.again_at = None;
         self.drawn = false;
         self.scrolls = [false; 4];
+        self.eases = false;
         self.told_zoom = 1.;
     }
 
@@ -511,7 +517,10 @@ impl Page {
         if let Some(height) = height.filter(|_| !self.is_model()) {
             let height = height as f32;
             HEIGHTS.with_borrow_mut(|heights| {
-                news.resized |= know(heights, HEIGHTS_KEPT, id, height) != Some(height);
+                if know(heights, HEIGHTS_KEPT, id, height) != Some(height) {
+                    self.drawn_by.invalidate_media();
+                    news.resized = true;
+                }
             });
         }
         if let Some(view) = said.get("view").filter(|_| self.is_model()) {
@@ -657,6 +666,7 @@ pub(crate) fn poll(window: &mut Window, tx: &mut Tx) -> Polled {
         if page.failed != failed || page.note != note {
             page.failed = failed;
             page.note = note;
+            page.drawn_by.invalidate_media();
             news.resized = true;
             news.redraw.push(page.region.token());
         }
@@ -919,7 +929,11 @@ fn theme(palette: &Palette, sans: &str, mono: &str) -> Value {
     json!({"theme": theme, "styles": {"variables": variables}})
 }
 
-fn mount(args: &NodeArgs, colors: &Colors) -> Result<(String, Rc<RefCell<Page>>), String> {
+fn mount(
+    args: &NodeArgs,
+    colors: &Colors,
+    view: &Rc<Motion>,
+) -> Result<(String, Rc<RefCell<Page>>), String> {
     let named = |name: &str| args.string(name).filter(|value| !value.is_empty());
     let id = named("id").ok_or("Missing htmlPage id")?.to_owned();
     let revision = args.number("revision").unwrap_or_default() as u64;
@@ -956,6 +970,7 @@ fn mount(args: &NodeArgs, colors: &Colors) -> Result<(String, Rc<RefCell<Page>>)
             .or_insert_with(|| {
                 Rc::new(RefCell::new(Page {
                     title: String::new(),
+                    drawn_by: view.clone(),
                     open_here: None,
                     place: Live::new([0.; 4]),
                     source: source.clone(),
@@ -977,6 +992,7 @@ fn mount(args: &NodeArgs, colors: &Colors) -> Result<(String, Rc<RefCell<Page>>)
                     again_at: None,
                     drawn: false,
                     scrolls: [false; 4],
+                    eases: false,
                     wheel_zooms: false,
                     fills,
                     failed: false,
@@ -988,6 +1004,7 @@ fn mount(args: &NodeArgs, colors: &Colors) -> Result<(String, Rc<RefCell<Page>>)
     {
         let mut page = page.borrow_mut();
         page.title = named("title").unwrap_or("this page").to_owned();
+        page.drawn_by = view.clone();
         page.open_here = args.press_later("onOpenHere");
         page.size = (width, height);
         page.zoom = args.number("zoom").unwrap_or(1.);
@@ -1007,7 +1024,7 @@ fn mount(args: &NodeArgs, colors: &Colors) -> Result<(String, Rc<RefCell<Page>>)
 }
 
 fn wheel(window: &mut Window, page: &RefCell<Page>, event: WheelEvent, tx: &mut Tx) -> bool {
-    let page = page.borrow();
+    let mut page = page.borrow_mut();
     let Some(tab) = page.tab else { return false };
     if page.is_model() {
         let zooms = page.wheel_zooms || event.mods.cmd || event.mods.ctrl;
@@ -1030,6 +1047,10 @@ fn wheel(window: &mut Window, page: &RefCell<Page>, event: WheelEvent, tx: &mut 
         return false;
     }
     let host = &mut window.browser.shown_pages.host;
+    if cfg!(target_os = "linux") && page.eases == event.precise {
+        page.eases = !event.precise;
+        page.tell(host, format!("__unblockPage?.eases({})", page.eases));
+    }
     host.embed_wheel(tab, event.x, event.y, event.dx, event.dy, event.mods);
     tx.live_only();
     true
@@ -1051,9 +1072,9 @@ fn dialog_key(window: &Window, event: &KeyEvent, tx: &Tx) -> bool {
     event.key == Key::Escape || app_key(window, event, tx)
 }
 
-pub(crate) fn node(colors: Colors) -> HostNode {
+pub(crate) fn node(colors: Colors, view: Rc<Motion>) -> HostNode {
     HostNode::new("htmlPage", move |args| {
-        let (id, page) = mount(args, &colors)?;
+        let (id, page) = mount(args, &colors, &view)?;
         let keeps = if args.flag("dialog") {
             dialog_key
         } else {

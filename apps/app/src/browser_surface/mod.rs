@@ -1285,11 +1285,6 @@ pub(crate) fn poll(window: &mut Window, focused: bool, tx: &mut Tx) -> bool {
     let html = crate::html_page::poll(window, tx);
     let html_due = html.due.map(|at| now + Duration::from_secs_f64((at - tx.clock()).max(0.)));
     due = due.into_iter().chain(html_due).min();
-    if html.resized {
-        for view in window.views() {
-            view.motion.invalidate_media();
-        }
-    }
     let browser = &mut window.browser;
     let mut seen = Vec::new();
     for surface in &shown {

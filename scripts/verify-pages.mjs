@@ -28,12 +28,28 @@ document.querySelector("input").addEventListener("input", (event) => show(event.
 show("");
 </script>`;
 
-const RELEASE = `<style>
+const RELEASE = (toggle) => `<style>
 .more { height: 0; overflow: hidden; transition: height 0.3s } .open { height: 240px }
 button { width: 100%; height: 40px; font: inherit }
 </style>
-<button onclick="this.nextElementSibling.classList.toggle('open')">What changed</button>
+<button onclick="const more = this.nextElementSibling; ${toggle}">What changed</button>
 <div class="more">Sync retries on its own.</div>`;
+const STYLED = RELEASE("more.classList.toggle('open')");
+const SCRIPTED = RELEASE(
+  "this.open = !this.open; more.animate({ height: this.open ? '240px' : '0px' }, { duration: 300, fill: 'forwards' })",
+);
+
+/** Grows by 8 px each time its list has moved. */
+const STEPS = `<style>
+.log { height: 160px; overflow-y: auto; background: var(--card); border-radius: var(--radius) } .log div { height: 40px }
+</style>
+<div class="log">${"<div></div>".repeat(60)}</div><div class="moved" style="height:0"></div>
+<script>
+let moves = 0;
+document.querySelector(".log").addEventListener("scroll", () => {
+  document.querySelector(".moved").style.height = 8 * ++moves + "px";
+});
+</script>`;
 
 const FITTED = `<style>
 body { min-height: 100vh; margin: 0 }
@@ -172,25 +188,54 @@ export async function checkPages(tools) {
   await gone("full-page");
   passed("Full screen opens from the page, zooms and closes with Escape");
 
-  await show("release", { title: "Release notes", html: RELEASE, height: 80 });
-  const release = async (tall) =>
-    (await shown()).find(
-      (e) => e.key.endsWith("release") && e.opacity !== 0 && Math.abs(e.rect[3] - tall) < 2,
-    );
-  const closed = await until("The second page never drew itself", async () =>
-    (await shown()).find((e) => e.key.endsWith("release") && e.opacity !== 0 && e.rect[3] < 80),
-  );
-  await nap(400);
-  for (const [tall, what] of [
-    [closed.rect[3] + 240, "open"],
-    [closed.rect[3], "close"],
+  for (const [name, html] of [
+    ["release", STYLED],
+    ["scripted-release", SCRIPTED],
   ]) {
-    const { rect } = (await shown()).find((e) => e.key.endsWith("release"));
-    const fold = { x: rect[0] + rect[2] / 2, y: rect[1] + 28 };
-    await input({ type: "move", ...fold }, { type: "down", ...fold }, { type: "up", ...fold });
-    await until(`The page never followed its section to its ${what} height`, () => release(tall));
+    const drawn = async (holds) =>
+      (await shown()).find(
+        (e) => e.key.endsWith(":" + name) && e.opacity !== 0 && holds(e.rect[3]),
+      );
+    // Each page is used before the next one moves it.
+    // oxlint-disable no-await-in-loop
+    await show(name, { title: "Release notes", html, height: 80 });
+    const closed = await until("The second page never drew itself", () => drawn((h) => h < 80));
+    await nap(400);
+    for (const [tall, what] of [
+      [closed.rect[3] + 240, "open"],
+      [closed.rect[3], "close"],
+    ]) {
+      const { rect } = await drawn(() => true);
+      const fold = { x: rect[0] + rect[2] / 2, y: rect[1] + 28 };
+      await input({ type: "move", ...fold }, { type: "down", ...fold }, { type: "up", ...fold });
+      await until(`The ${name} page never followed its section to its ${what} height`, () =>
+        drawn((h) => Math.abs(h - tall) < 2),
+      );
+    }
+    // oxlint-enable no-await-in-loop
   }
   passed("A page follows a section that opens and closes with an animation");
+
+  await show("steps", { title: "Requests", html: STEPS, height: 240 });
+  const steps = async () =>
+    (await shown()).find((e) => e.key.endsWith("steps") && e.opacity !== 0 && e.rect[3] !== 240);
+  const { rect: still } = await until("The page with a list never drew itself", steps);
+  await nap(400);
+  const list = { x: still[0] + still[2] / 2, y: still[1] + 80 };
+  const turn = async (wheel) => {
+    const before = (await steps()).rect[3];
+    await input({ type: "move", ...list }, { type: "move", x: list.x + 1, y: list.y });
+    await nap(300);
+    await input({ type: "wheel", ...list, dy: -60, ...wheel });
+    await nap(700);
+    return ((await steps()).rect[3] - before) / 8;
+  };
+  assert.equal(await turn({ precise: true }), 1, "A precise wheel was eased");
+  assert.ok(
+    (await turn({ precise: false, notch: true })) > 1,
+    "A notch of the wheel was not eased",
+  );
+  passed("A list in a page follows a precise wheel at once, and eases one with notches");
 
   let asked = 0;
   const kept = http.createServer((_, answer) => {

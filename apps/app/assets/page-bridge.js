@@ -6,7 +6,8 @@
   let waiting = null;
   let width = 0;
   let height = 0;
-  let resizedAt = 0;
+  let seen = 0;
+  let frame = 0;
   let chases = 0;
   let scrolls = "";
   let pointer = null;
@@ -24,8 +25,10 @@
     const next = Math.ceil(
       root.scrollHeight > root.clientHeight ? Math.max(root.scrollHeight, box) : box,
     );
-    if (innerWidth !== width || next < height) chases = 0;
-    else if (next > height && performance.now() - resizedAt < 100) chases++;
+    if (innerWidth !== width || next < seen) chases = 0;
+    else if (next > seen) chases = innerHeight === frame ? 0 : chases + 1;
+    seen = next;
+    frame = innerHeight;
     if (next === height && innerWidth === width) return;
     // A page whose height follows its frame would otherwise grow without end.
     if (chases > MOST_CHASES) return;
@@ -34,30 +37,27 @@
     say({ height, width });
   };
 
-  const scrollable = (path) => {
-    const can = [false, false, false, false];
-    for (const node of path) {
-      if (!(node instanceof Element)) continue;
-      const style = getComputedStyle(node);
-      const moves = (overflow) =>
-        node === root ? overflow !== "hidden" : overflow === "auto" || overflow === "scroll";
-      if (moves(style.overflowY)) {
-        can[0] ||= node.scrollTop >= 1;
-        can[1] ||= node.scrollTop + node.clientHeight <= node.scrollHeight - 1;
-      }
-      if (moves(style.overflowX)) {
-        can[2] ||= node.scrollLeft >= 1;
-        can[3] ||= node.scrollLeft + node.clientWidth <= node.scrollWidth - 1;
-      }
-    }
-    return can;
+  const room = (node) => {
+    if (!(node instanceof Element)) return [false, false, false, false];
+    const style = getComputedStyle(node);
+    const moves = (overflow) =>
+      node === root ? overflow !== "hidden" : overflow === "auto" || overflow === "scroll";
+    const y = moves(style.overflowY);
+    const x = moves(style.overflowX);
+    return [
+      y && node.scrollTop >= 1,
+      y && node.scrollTop + node.clientHeight <= node.scrollHeight - 1,
+      x && node.scrollLeft >= 1,
+      x && node.scrollLeft + node.clientWidth <= node.scrollWidth - 1,
+    ];
   };
 
   const look = () => {
     const path = [];
     for (let at = pointer && document.elementFromPoint(...pointer); at; at = at.parentElement)
       path.push(at);
-    const can = scrollable(path);
+    const rooms = path.map(room);
+    const can = [0, 1, 2, 3].map((side) => rooms.some((each) => each[side]));
     if (String(can) === scrolls) return;
     scrolls = String(can);
     say({ scrolls: can });
@@ -72,6 +72,26 @@
     { capture: true, passive: true },
   );
   addEventListener("scroll", look, { capture: true, passive: true });
+
+  // Chromium on Linux eases every wheel step, and falls behind a wheel that sends many small ones.
+  const follow = (event) => {
+    if (event.defaultPrevented || !event.cancelable || event.ctrlKey) return;
+    const path = event.composedPath();
+    const scroll = (by, back, on, side) => {
+      const node = by && path.find((each) => room(each)[by < 0 ? back : on]);
+      if (!node) return;
+      event.preventDefault();
+      node.scrollBy({ [side]: by, behavior: "instant" });
+    };
+    scroll(event.deltaY, 0, 1, "top");
+    scroll(event.deltaX, 2, 3, "left");
+  };
+  const eases = (eased) => {
+    if (eased) removeEventListener("wheel", follow);
+    else addEventListener("wheel", follow, { passive: false });
+  };
+  eases(!navigator.userAgent.includes("Linux"));
+
   root.addEventListener("pointerleave", () => {
     pointer = null;
     look();
@@ -108,7 +128,6 @@
     count ? requestAnimationFrame(() => frames(count - 1, then)) : then();
   const settled = new Promise((resolve) => {
     addEventListener("resize", () => {
-      resizedAt = performance.now();
       if (innerHeight >= height) resolve();
     });
   });
@@ -138,6 +157,7 @@
 
   Object.defineProperty(window, "__unblockPage", {
     value: Object.freeze({
+      eases,
       next: () =>
         new Promise((resolve) => {
           waiting?.({});
