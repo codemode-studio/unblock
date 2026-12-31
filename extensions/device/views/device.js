@@ -36,7 +36,7 @@ function deviceRow(input, device) {
       disabled: busy,
       w: "full",
       h: 40,
-      px: 12,
+      px: 10,
       gap: 10,
       align: "center",
       radius: radius.lg,
@@ -82,15 +82,13 @@ function chooser(input) {
       grow: 1,
       minH: 0,
       scrollY: true,
-      align: "center",
-      px: 16,
-      py: 32,
-      gap: 24,
+      pad: 8,
+      gap: 16,
     },
     [
       ...machines.map((machine) =>
-        col({ key: "device-machine-" + (machine ?? "here"), w: "full", maxW: 360, gap: 4 }, [
-          row({ px: 12, h: 24, align: "center" }, [
+        col({ key: "device-machine-" + (machine ?? "here"), w: "full", gap: 2 }, [
+          row({ px: 10, h: 28, align: "center" }, [
             label(machine ? listed.called(machine) : listed.here, "control", {
               grow: 1,
               minW: 0,
@@ -103,9 +101,7 @@ function chooser(input) {
             .map((device) => deviceRow(input, device)),
         ]),
       ),
-      notes
-        ? label(notes, "meta", { maxW: 360, w: "full", px: 12, wrap: true, color: "text-weak" })
-        : null,
+      notes ? label(notes, "meta", { w: "full", px: 10, wrap: true, color: "text-weak" }) : null,
     ],
   );
 }
