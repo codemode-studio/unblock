@@ -215,7 +215,12 @@ const make = Effect.gen(function* () {
           : {}),
         ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
         ...(input.workflowRun === undefined ? {} : { workflowRun: input.workflowRun }),
-        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: threadId,
+          ...(input.workflowRun === undefined ? {} : { workflowStep: true }),
+        },
         forkedFrom: null,
         createdAt: now,
         updatedAt: now,

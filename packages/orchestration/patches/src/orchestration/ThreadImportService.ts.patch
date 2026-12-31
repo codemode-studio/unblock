@@ -28,15 +28,22 @@
          /** Prepares the thread's checkout, only when this import creates the thread. */
          readonly workspace?: (
            threadId: ThreadId,
-@@ -209,6 +214,7 @@ const make = Effect.gen(function* () {
+@@ -209,7 +214,13 @@ const make = Effect.gen(function* () {
            ? { movedSubagentBranches: input.subagentBranches.map(({ branch }) => branch) }
            : {}),
          ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
+-        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
 +        ...(input.workflowRun === undefined ? {} : { workflowRun: input.workflowRun }),
-         lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
++        lineage: {
++          parentThreadId: null,
++          relationshipToParent: null,
++          rootThreadId: threadId,
++          ...(input.workflowRun === undefined ? {} : { workflowStep: true }),
++        },
          forkedFrom: null,
          createdAt: now,
-@@ -323,7 +329,7 @@ const make = Effect.gen(function* () {
+         updatedAt: now,
+@@ -323,7 +334,7 @@ const make = Effect.gen(function* () {
                title: input.title,
              },
              text: input.continuationPrompt,

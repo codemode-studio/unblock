@@ -636,7 +636,7 @@
       "upstream": "apps/server/src/orchestration-v2/ThreadImportService.ts",
       "local": "src/orchestration/ThreadImportService.ts",
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
-      "patch": "A moved thread carries its messages' attachments: its continuation gives them to the agent here, since the imported history reaches an agent as text only. Exports the import event prefix so the threads extension appends later source messages under the same ids, where a repeated append collides instead of duplicating. An import can name the workflow run its thread belongs to, for a chat that arrives with its owner."
+      "patch": "A moved thread carries its messages' attachments: its continuation gives them to the agent here, since the imported history reaches an agent as text only. Exports the import event prefix so the threads extension appends later source messages under the same ids, where a repeated append collides instead of duplicating. An import can name the workflow run its thread belongs to, for a chat that arrives with its owner. Such a thread is marked a workflow step, as one created here for its owner is, so only its owner lists it."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ThreadLiveEventCoalescer.ts",

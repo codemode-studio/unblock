@@ -8,6 +8,7 @@ import type { ExtensionStatus } from "@unblock/contracts/extension";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { expect } from "vite-plus/test";
@@ -76,6 +77,15 @@ export const invoke = <A>(id: string, input: unknown = {}) =>
     const client = yield* KernelClient.KernelClient;
     // The command's output Schema decided this shape on the kernel's side.
     return (yield* client["command.invoke"]({ id, input })) as A;
+  });
+
+/** The first item of a stream: its snapshot. */
+export const snapshotOf = <A>(id: string) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    const head = yield* client["stream.subscribe"]({ id, input: {} }).pipe(Stream.runHead);
+    // The stream's item Schema decided this shape on the kernel's side.
+    return Option.getOrThrow(head).item as A;
   });
 
 export const why = <A, E extends { readonly message: string }, R>(effect: Effect.Effect<A, E, R>) =>

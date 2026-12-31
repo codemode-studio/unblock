@@ -2,10 +2,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import * as KernelClient from "@unblock/client";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vite-plus/test";
 
 import { connect } from "./http-mcp.ts";
@@ -15,6 +12,7 @@ import {
   root,
   un,
   invoke,
+  snapshotOf,
   why,
   gitIn,
   type Kernel,
@@ -44,15 +42,6 @@ import {
 
 const STILL_FENCED =
   "This thread arrived over a limited link. Its user here makes it a normal thread with `un run threads.adopt` before it can move on.";
-
-/** The first item of a stream: its snapshot. */
-const snapshotOf = <A>(id: string) =>
-  Effect.gen(function* () {
-    const client = yield* KernelClient.KernelClient;
-    const head = yield* client["stream.subscribe"]({ id, input: {} }).pipe(Stream.runHead);
-    // The stream's item Schema decided this shape on the kernel's side.
-    return Option.getOrThrow(head).item as A;
-  });
 
 /** Lines logged at info or above after `from` that carry any of `texts`. */
 const leaked = (kernel: Kernel, from: number, texts: ReadonlyArray<string>) =>

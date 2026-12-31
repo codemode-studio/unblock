@@ -19,6 +19,7 @@ import {
   root,
   serve,
   SLOW,
+  snapshotOf,
   startKernel,
   startsOf,
   un,
@@ -119,6 +120,32 @@ const letGo = (kernel: Kernel, at: string) => kernel.run(invoke("movable.let-go"
 const lives = (pad: Pad | undefined) =>
   pad !== undefined && (pad.sending ?? pad.confirming ?? pad.incoming ?? pad.left) === undefined;
 
+/** The places a person or an agent finds the chat in `kernel`. A pad's own chat is only its owner's. */
+const listedIn = (kernel: Kernel, threadId: string, query: string) =>
+  kernel.run(
+    Effect.gen(function* () {
+      type Threads = { threads: ReadonlyArray<{ threadId: string }> };
+      const sidebar = yield* snapshotOf<{ rows: ReadonlyArray<{ threadId?: string }> }>(
+        "threads.sidebar",
+      );
+      const open = yield* invoke<Threads>("threads.list", { limit: 100 });
+      const owned = yield* invoke<Threads>("threads.list", {
+        owner: { extension: "movable" },
+        limit: 100,
+      });
+      const found = yield* invoke<{ matches: ReadonlyArray<{ threadId: string }> }>(
+        "threads.search",
+        { query, limit: 50 },
+      );
+      return Object.entries({
+        sidebar: sidebar.rows,
+        open: open.threads,
+        owned: owned.threads,
+        search: found.matches,
+      }).flatMap(([place, rows]) => (rows.some((row) => row.threadId === threadId) ? place : []));
+    }),
+  );
+
 /** Where the pad lives, checked to be one machine that has all of it, where its chat runs. */
 const homeOf = async (key: Key) => {
   const here = (await padsOn(laptop)).find((pad) => pad.id === key.reference);
@@ -202,6 +229,25 @@ describe("a move carried by a machine that links to both ends", () => {
     expect(whileStaged).toContain("is moving");
     expect(outcome).toEqual({ _tag: "Arrived", reference: staged?.id });
     expect(await homeOf(key)).toBe("box");
+  });
+
+  it("lists the chat as its owner's only, on the way and after it arrived", SLOW, async () => {
+    const { pad, key } = await newPad();
+    const atHome = await listedIn(laptop, pad.threadId, pad.name);
+    await hold(box, "after arrive");
+    await ask(desk, "start", key);
+    await reached(box, "after arrive");
+    const staged = (await padsOn(box)).find(({ name }) => name === pad.name)!;
+    const onTheWay = await listedIn(box, staged.threadId, pad.name);
+    await letGo(box, "after arrive");
+    await settled(desk, key);
+    const arrived = await listedIn(box, staged.threadId, pad.name);
+
+    expect({ atHome, onTheWay, arrived }).toEqual({
+      atHome: ["owned"],
+      onTheWay: ["owned"],
+      arrived: ["owned"],
+    });
   });
 
   it("takes a chat of 2,500 messages whole, with the place it was read to", SLOW, async () => {
