@@ -233,8 +233,8 @@ module.exports = function createSimlockSettingsViews(host) {
     isLeaving = false;
   }
 
-  function ask(command, input, then) {
-    const id = host.invoke("simlock." + command, input);
+  function ask(command, given, then) {
+    const id = host.invoke("simlock." + command, given);
     if (id) asked.set(id, then);
     return !!id;
   }
