@@ -22,6 +22,9 @@ pub(crate) struct Workspace {
     pub socket: PathBuf,
 }
 
+/// Where an update keeps a home's data from before it, until it keeps the version it started.
+const BEFORE_UPDATE: &str = "before-update";
+
 /// The CLI starting a kernel, until it says where the ready kernel is or why there is none.
 pub(crate) type Launch = thread::JoinHandle<io::Result<Workspace>>;
 
@@ -205,7 +208,11 @@ impl Workspace {
     }
 
     /// The kernel answering for `home` and `space` in `runtime`, in a folder only this user reaches.
+    /// None while an update can still put back the data from before it.
     fn serving(home: PathBuf, space: String, runtime: &Path) -> Option<Self> {
+        if home.join(BEFORE_UPDATE).exists() {
+            return None;
+        }
         let uid = unsafe { libc::getuid() };
         let folder = runtime.join(format!("un-{uid}"));
         let owner = fs::symlink_metadata(&folder).ok()?;
@@ -599,6 +606,9 @@ mod tests {
             (home.clone(), "lab", socket.clone())
         );
         assert!(find("default").is_none(), "another space's kernel");
+        fs::create_dir(home.join(BEFORE_UPDATE)).unwrap();
+        assert!(find("lab").is_none(), "an update that can still go back");
+        fs::remove_dir(home.join(BEFORE_UPDATE)).unwrap();
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
         assert!(find("lab").is_none(), "others can reach the folder");
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
