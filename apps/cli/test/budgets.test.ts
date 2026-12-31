@@ -6,6 +6,7 @@ import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
 
 import * as KernelClient from "@unblock/client";
+import type { CommandEntry } from "@unblock/contracts/command";
 import { PROTOCOL_VERSION } from "@unblock/contracts/kernel";
 import type { StreamItem } from "@unblock/contracts/stream";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
@@ -64,8 +65,6 @@ const CEILINGS = {
   "agent's listing of the user's MCP tools": { bytes: 24_500 },
   "agent's tool search page": { bytes: 8_060, tools: 8 },
   "kernel.hello": { bytes: 200 },
-  "command.list": { bytes: 102_200 },
-  "command.list with input schemas": { bytes: 231_000 },
   "threads.search of a common word": { bytes: 8_750 },
   "threads.queue of long messages": { bytes: 45_000 },
   "threads.queue of one long message": { bytes: 16_500 },
@@ -79,6 +78,12 @@ const CEILINGS = {
 } satisfies Record<string, Measured>;
 
 type Scenario = keyof typeof CEILINGS;
+
+/** Held per command, so adding one passes and one that says too much fails by name. */
+const COMMAND_CEILINGS = {
+  "command.list": { average: 290, largest: 1_600 },
+  "command.list with input schemas": { average: 650, largest: 4_300 },
+};
 
 const STREAMED_TURNS = [
   {
@@ -133,6 +138,25 @@ const bytesOf = (value: unknown) =>
       .replaceAll(REPO, "<repo>/")
       .replaceAll(NodeOS.hostname(), "<host>"),
   );
+
+const commandViolations = (
+  list: keyof typeof COMMAND_CEILINGS,
+  commands: ReadonlyArray<CommandEntry>,
+) => {
+  const { average, largest } = COMMAND_CEILINGS[list];
+  const observed = Math.ceil(bytesOf(commands) / commands.length);
+  return [
+    ...(observed > average
+      ? [`${list}: ${observed} bytes a command on average exceeded ceiling ${average}`]
+      : []),
+    ...commands.flatMap((command) => {
+      const bytes = bytesOf(command);
+      return bytes > largest
+        ? [`${list}: ${command.id} takes ${bytes} bytes, over the ceiling of ${largest}`]
+        : [];
+    }),
+  ];
+};
 
 const run = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope.Scope>) =>
   Effect.runPromise(
@@ -909,8 +933,8 @@ describe("what the kernel sends stays within its budget", () => {
         const withInputs = yield* client["command.list"]({ schemas: "input" });
         return [
           ...violations("kernel.hello", { bytes: bytesOf(hello) }),
-          ...violations("command.list", { bytes: bytesOf(commands) }),
-          ...violations("command.list with input schemas", { bytes: bytesOf(withInputs) }),
+          ...commandViolations("command.list", commands),
+          ...commandViolations("command.list with input schemas", withInputs),
         ];
       }),
     );
