@@ -610,7 +610,7 @@ function layout(
                 ),
               }
             : {}),
-          ...(active.kind === "browser" ? { covers: expanded } : {}),
+          ...(active.kind === "browser" || active.kind === "terminal" ? { covers: expanded } : {}),
           ...(active.kind === "browser" ||
           active.kind === "device" ||
           active.kind === "terminal" ||

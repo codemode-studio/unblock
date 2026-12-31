@@ -500,6 +500,27 @@ fn what_the_shell_printed_is_quoted_in_the_message() {
 }
 
 #[test]
+fn quote_is_gone_while_the_terminal_covers_the_message() {
+    let (mut rt, _rx, shell) = started();
+    shell.prints("copy me");
+    rt.click("panel-expand");
+    until(&mut rt, "the terminal over the thread", |rt| {
+        rt.find("composer-t").is_none() && rt.find("terminal-cursor").is_some()
+    });
+    menu(&mut rt);
+    rt.click("terminal-selectAll");
+    until(&mut rt, "the menu to close", |rt| {
+        rt.find("terminal-copy").is_none()
+    });
+    menu(&mut rt);
+    until(&mut rt, "the selection", |rt| {
+        !element(rt, "terminal-copy").disabled
+    });
+    assert!(rt.find("terminal-quote").is_none());
+    assert!(rt.find("terminal-quote-bar").is_none());
+}
+
+#[test]
 fn a_watcher_types_only_after_taking_control_and_stops_when_it_loses_it() {
     let shell = Shell::new();
     let (mut rt, rx) = header_on(shell.runtime());
