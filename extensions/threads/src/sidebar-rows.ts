@@ -61,6 +61,7 @@ import {
   ThreadMove,
   ThreadPullRequest,
 } from "./thread-read.ts";
+import { unplacedPinKey } from "./order.ts";
 
 export const Section = Schema.Literals(["pinned", "active", "working", "snoozed", "settled"]);
 export type Section = typeof Section.Type;
@@ -235,7 +236,6 @@ const sideChatsByThread = (
     ]),
   );
 };
-const AFTER_EVERY_PIN_KEY = "~";
 
 const visible = (threads: ReadonlyArray<EnvironmentThreadShell>) => {
   const listed = threads.filter(
@@ -290,11 +290,10 @@ const pinnedKeys = (
     pinned.map((thread) => {
       const key = keyOf(thread);
       if (key !== null) return [thread, key];
-      if (!thread.group)
-        return [thread, `${AFTER_EVERY_PIN_KEY}${activeOrderKeyAt(createdMs(thread))} `];
-      const place = activeOrderKeyAt(groupPlaces.get(thread.group.id)!);
+      if (!thread.group) return [thread, `${unplacedPinKey(createdMs(thread))} `];
+      const place = unplacedPinKey(groupPlaces.get(thread.group.id)!);
       const created = String(Math.max(createdMs(thread), 0)).padStart(16, "0");
-      return [thread, `${AFTER_EVERY_PIN_KEY}${place} ${thread.group.id} ${created}`];
+      return [thread, `${place} ${thread.group.id} ${created}`];
     }),
   );
 };
@@ -309,7 +308,7 @@ const keyOf = (
     case "active":
       return sectionKeys.get(thread) ?? "";
     case "working":
-      return activeOrderKeyAt(sentAt(thread));
+      return workingKey(thread);
     case "snoozed":
       return thread.snoozedUntil ?? "";
     case "settled":
@@ -330,6 +329,15 @@ const storedActiveOrder: ActiveOrder<EnvironmentThreadShell> = {
     const run = runTimes(thread);
     return run.some((at) => at > formedAt) ? formedAt : Math.max(...run);
   },
+};
+
+/** Newest message first, except where someone placed a thread since its message and its run. */
+const workingKey = (thread: EnvironmentThreadShell) => {
+  const sent = sentAt(thread);
+  return (
+    storedActiveOrder.arrangedKey(thread, Math.max(sent, ...runTimes(thread))) ??
+    activeOrderKeyAt(sent)
+  );
 };
 
 interface Placed {

@@ -34,6 +34,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { expect, it as vitestIt } from "vite-plus/test";
 
+import { orderKeyBetween } from "../src/order.ts";
 import * as Sidebar from "../src/sidebar.ts";
 import { type Row, rows } from "../src/sidebar-rows.ts";
 
@@ -330,7 +331,7 @@ describe("orderKey", () => {
             updatedAt: hour(spec.created),
             group:
               spec.group === null ? null : { id: GROUPS[spec.group]!, name: `Group ${spec.group}` },
-            ...(spec.activeKey === null
+            ...(spec.activeKey === null || spec.kind === "working"
               ? {}
               : { activeOrderKey: spec.activeKey, activeOrderAt: hour(spec.orderedAt) }),
             ...(spec.unsettled === null
@@ -376,6 +377,88 @@ describe("orderKey", () => {
       })),
     ]),
   );
+});
+
+const list = (threads: ReadonlyArray<OrchestrationV2ThreadShell>, section: Row["section"]) =>
+  ordered(placed(threads), section);
+
+const pin = (id: string, created: number, pinOrderKey: string | null = null) =>
+  shell(id, { pinnedAt: at(NOW), createdAt: hour(created), pinOrderKey });
+
+const withRun = (id: string, requested: number, completed: number | null) =>
+  shell(id, {
+    status: completed === null ? "running" : "completed",
+    latestRunId: RunId.make(`run-${id}`),
+    activeRunId: completed === null ? RunId.make(`run-${id}`) : null,
+    latestRunRequestedAt: hour(requested),
+    latestRunCompletedAt: completed === null ? null : hour(completed),
+  });
+
+describe("orderKeyBetween", () => {
+  it("places a pin anywhere, among those nobody placed and beside a group", () => {
+    const grouped = { group: { id: GROUPS[0]!, name: "Review" } };
+    const pins = [
+      pin("mine", 0),
+      pin("newest", 9),
+      { ...pin("grouped", 6), ...grouped },
+      { ...pin("grouped-later", 7), ...grouped },
+      pin("oldest", 3),
+      pin("placed", 1, "m"),
+      pin("placed-elsewhere", 2, "m"),
+    ];
+    const keys = placed(pins);
+    const others = ordered(keys, "pinned").filter((id) => id !== "mine");
+    assert.deepStrictEqual(others.slice(0, 3), ["placed", "placed-elsewhere", "newest"]);
+    for (let to = 0; to <= others.length; to++) {
+      const [above, below] = [others[to - 1], others[to]].map((id) => keys.get(id!)?.orderKey);
+      const key = orderKeyBetween("pinned", { above, below }, nowMs);
+      const after = list([{ ...pins[0]!, pinOrderKey: key }, ...pins.slice(1)], "pinned");
+      const splits =
+        above !== undefined && [others[to - 1], others[to]].join() === "grouped,grouped-later";
+      const tied = others[to] === "placed-elsewhere";
+      if (!splits) assert.strictEqual(after.indexOf("mine"), tied ? to + 1 : to, `${to}: ${after}`);
+    }
+  });
+
+  it("keeps an active or working thread's place until its run ends, then lists it first", () => {
+    for (const [section, others] of [
+      [
+        "working",
+        [withRun("first", 8, null), withRun("second", 6, null), withRun("third", 4, null)],
+      ],
+      ["active", [withRun("first", 1, 8), withRun("second", 1, 6), withRun("third", 1, 4)]],
+    ] as const) {
+      const keys = placed(others);
+      const place = (above: string | undefined, below: string | undefined) => ({
+        activeOrderKey: orderKeyBetween(
+          "active",
+          { above: keys.get(above!)?.orderKey, below: keys.get(below!)?.orderKey },
+          Date.parse(iso(10)),
+        ),
+        activeOrderAt: hour(10),
+      });
+      const [first, second, third] = others;
+      assert.deepStrictEqual(
+        list([first, second, { ...third, ...place(undefined, "first") }], section),
+        ["third", "first", "second"],
+      );
+      const last = { ...first, ...place("third", undefined) };
+      assert.deepStrictEqual(list([last, second, third], section), ["second", "third", "first"]);
+      const between = { ...first, ...place("second", "third") };
+      assert.deepStrictEqual(list([between, second, third], section), ["second", "first", "third"]);
+      const back = {
+        ...withRun("first", 8, 12),
+        activeOrderKey: between.activeOrderKey,
+        activeOrderAt: hour(10),
+      };
+      const done = { ...withRun("done", 1, 11) };
+      assert.deepStrictEqual(list([back, done], "active"), ["first", "done"]);
+    }
+  });
+
+  it("gives no key beside one the list did not make", () => {
+    assert.strictEqual(orderKeyBetween("pinned", { above: "A1", below: "m" }, nowMs), null);
+  });
 });
 
 describe("a row", () => {

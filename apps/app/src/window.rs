@@ -3195,6 +3195,7 @@ mod tests {
     mod reload;
     mod shell;
     mod terminal;
+    mod thread_order;
     mod toasts;
     mod references;
     mod secrets;

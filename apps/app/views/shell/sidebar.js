@@ -60,6 +60,7 @@ const navigationGap = 12;
 const footerGap = 12;
 const footerPad = 10;
 const sections = ["pinned", "active", "working", "snoozed", "settled"];
+const sortableSections = new Set(["pinned", "active", "working"]);
 const expanded = new Map();
 let expandDefault;
 let lastLayout;
@@ -257,6 +258,8 @@ function botsHeading({ open, working }, action = null) {
 }
 
 let botDrag = null;
+/** The thread being dragged, as `slideOf` reads it. */
+let threadDrag = null;
 let footerMenu;
 let projectMenu = null;
 let groupMenu = null;
@@ -859,6 +862,7 @@ function addProjectButton(live) {
 
 function rowList(model, drawRow, drawBot, switching, expanding, live) {
   const connected = live?.connected;
+  const move = connected && !live.placing ? live.placeThread : undefined;
   const exit = "fade spring:0.15";
   const enter = switching || expanding ? "fade spring:0.1" : "none";
   const { entries, versions } = model;
@@ -876,7 +880,11 @@ function rowList(model, drawRow, drawBot, switching, expanding, live) {
       const bottom = i === children.length - 1 ? end : 0;
       if (!child.children) {
         const after = isCard(i + 1) ? rowGap : 0;
-        return drawRow(child, { top: 0, bottom, before: rowGap, after, inset });
+        return sliding(child, move, (held) =>
+          box({ key: "thread-row-" + child.key, w: "full" }, [
+            drawRow(child, { top: 0, bottom, before: rowGap, after, inset, held }),
+          ]),
+        );
       }
       const members = child.children;
       const nested = {
@@ -920,6 +928,7 @@ function rowList(model, drawRow, drawBot, switching, expanding, live) {
         focusReturn: "sidebar-rows",
         order,
         keepOnScreen: key,
+        slides: true,
         enter,
         exit,
         w: "full",
@@ -991,7 +1000,7 @@ function rowList(model, drawRow, drawBot, switching, expanding, live) {
           [heading],
         );
       }
-      if (entry.children) return cardRow(entry, order);
+      if (entry.children) return sliding(entry, move, () => cardRow(entry, order));
       if (entry.botsBlock) {
         const { bots, open, liveBots } = entry;
         const rows = bots.map(({ id }) => id);
@@ -1060,18 +1069,20 @@ function rowList(model, drawRow, drawBot, switching, expanding, live) {
           ],
         );
       }
-      return fold(
-        {
-          focusReturn: "sidebar-rows",
-          fill: "bg-weak",
-          order,
-          enter,
-          exit,
-          w: "full",
-          pt: entry.pt,
-          pb: entry.pb,
-        },
-        [drawRow(entry, { top: entry.pt, bottom: entry.pb })],
+      return sliding(entry, move, (held) =>
+        fold(
+          {
+            focusReturn: "sidebar-rows",
+            fill: "bg-weak",
+            order,
+            enter,
+            exit,
+            w: "full",
+            pt: entry.pt,
+            pb: entry.pb,
+          },
+          [drawRow(entry, { top: entry.pt, bottom: entry.pb, held })],
+        ),
       );
     },
   };
@@ -1103,6 +1114,25 @@ function threadsOf(entries, scope) {
     result.push({ ...group, children });
   }
   return result;
+}
+
+/** Gives each thread of `section` in `entries` that can be dragged its `run`: the rows it moves among. */
+function sortable(entries, section) {
+  const passes = ({ thread }) => (thread ? thread.section === section : section === "pinned");
+  const passed = entries.filter(passes);
+  if (passed.length < 2) return;
+  const run = {
+    section,
+    rows: passed.map(({ key }) => key),
+    orderKeys: passed.map(({ thread, members }) => (thread ?? members[0]).orderKey),
+  };
+  for (const entry of passed) entry.run = run;
+}
+
+/** The run `key` moves among now, in a list built since its drag began. */
+function runOf({ entries, keyIndex }, key) {
+  const entry = entries[keyIndex.get(key)];
+  return entry?.key === key ? entry.run : entry?.children?.find((child) => child.key === key)?.run;
 }
 
 function heightOf(entry) {
@@ -1193,7 +1223,9 @@ function buildList(snapshot, layout, height, shelved, liveBots = null, selection
       if (thread) push({ key: thread.threadId, thread });
       return;
     }
-    threadsOf(rows, key).forEach(push);
+    const listed = threadsOf(rows, key);
+    if (sortableSections.has(key)) sortable(listed, key);
+    listed.forEach(push);
     if (more) push({ key: "settled-more", more: true });
   }
   const bots = liveBots ?? snapshot.bots;
@@ -1235,12 +1267,15 @@ function buildList(snapshot, layout, height, shelved, liveBots = null, selection
         );
     for (const [id, rows] of projectOrder) {
       const entry = snapshot.projectById.get(id);
+      const listed = threadsOf(rows, id);
+      sortable(listed, "active");
+      sortable(listed, "working");
       if (!entry) {
-        threadsOf(rows, id).forEach(push);
+        listed.forEach(push);
         continue;
       }
       const project = header(id, rows, entry);
-      push({ ...project, children: project.open ? threadsOf(rows, id) : [] });
+      push({ ...project, children: project.open ? listed : [] });
     }
   } else {
     shelf("active", entries.length ? 12 : 0);
@@ -1471,6 +1506,42 @@ function dragBot(id, rows, reorder, { phase, steps, y, height }) {
   if (to !== from) reorder(rows.toSpliced(from, 1).toSpliced(to, 0, id));
 }
 
+/** Follows a drag of `entry` through its run, and moves its thread between the rows it drops at. */
+function dragThread({ key, run }, move, { phase, steps, y, height }) {
+  const { rows, orderKeys, section } = run;
+  threadDrag = phase === "move" ? { row: key, rows, steps, y, height } : null;
+  if (phase !== "drop" || !steps) return;
+  const from = rows.indexOf(key);
+  const to = Math.min(rows.length - 1, Math.max(0, from + steps));
+  if (to === from) return;
+  const others = orderKeys.toSpliced(from, 1);
+  move(key, section, { above: others[to - 1], below: others[to] });
+}
+
+/** Draws `entry` where a drag has it, and lets `move` take its thread to another place in its run. */
+function sliding(entry, move, draw) {
+  const { key, run, thread } = entry;
+  if (!run) return draw(false);
+  const { rows } = run;
+  const slide = slideOf(threadDrag?.rows === rows ? threadDrag : null, rows.indexOf(key));
+  const onMove = thread && move && ((gesture) => dragThread(entry, move, gesture));
+  return slideRow({ row: key, ...slide }, [
+    dragHandle({ rows, row: key, pressable: true, onMove }, [draw(slide.held)]),
+  ]);
+}
+
+/** Where a drag draws `entry`, or the children it passes, for the version of its row. */
+function dragVersion(entry) {
+  if (!threadDrag) return "";
+  if (entry.run?.rows === threadDrag.rows) {
+    const { y, held } = slideOf(threadDrag, entry.run.rows.indexOf(entry.key));
+    return y || held ? "d:" + y + held : "";
+  }
+  return entry.children?.some(({ run }) => run?.rows === threadDrag.rows)
+    ? "d:" + [threadDrag.row, threadDrag.steps, threadDrag.y].join()
+    : "";
+}
+
 function rowVersion(model, index, selection, live) {
   const entry = model.entries[index];
   if (entry.key === "projects") return live?.addProject ? "1" : "0";
@@ -1506,8 +1577,10 @@ function rowVersion(model, index, selection, live) {
     .filter(([key]) => model.keyIndex.get(key) === index)
     .map(([key, caps]) => key + "=" + caps.join("+"))
     .join();
-  if (!sel && !openMenu && !rename && !busy && !hovered && !hints) return model.base[index];
-  return [model.base[index], sel, openMenu, rename, busy, hovered, hints].join("|");
+  const drag = dragVersion(entry);
+  if (!sel && !openMenu && !rename && !busy && !hovered && !hints && !drag)
+    return model.base[index];
+  return [model.base[index], sel, openMenu, rename, busy, hovered, hints, drag].join("|");
 }
 
 function render(
@@ -1626,6 +1699,10 @@ function render(
   if (renamingThread && (!snapshot.threads.has(renamingThread) || (live && !live.connected))) {
     renamingThread = null;
   }
+  if (threadDrag) {
+    const rows = live?.connected ? runOf(model, threadDrag.row)?.rows : undefined;
+    threadDrag = rows?.join() === threadDrag.rows.join() ? { ...threadDrag, rows } : null;
+  }
   model.hints = jumpHints(snapshot, model);
   if (model.selection !== selection) {
     const previous = model.positions.get(model.selection);
@@ -1659,6 +1736,11 @@ function render(
     }
     model.touched = touched;
   }
+  for (const key of new Set([...(model.dragged ?? []), ...(threadDrag?.rows ?? [])])) {
+    const at = model.keyIndex.get(key);
+    if (at !== undefined) model.versions[at] = rowVersion(model, at, selection, live);
+  }
+  model.dragged = threadDrag?.rows;
   if (liveBotsEnabled) {
     const at = model.keyIndex.get("bots");
     if (at !== undefined) model.versions[at] = rowVersion(model, at, selection, live);
@@ -1784,7 +1866,8 @@ function render(
       const held = rowSnoozeMenu === key;
       const menuOpen = threadMenu?.threadId === key;
       const caps = held ? undefined : model.hints.get(key);
-      const showActions = !caps && (held || (hoveredThread === key && !waitsOnYou(thread)));
+      const showActions =
+        !caps && (held || (hoveredThread === key && !waitsOnYou(thread) && !options.held));
       const input = {
         thread,
         project: projectInfo,

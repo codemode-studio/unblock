@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { type Drive, linkedPerson, newId, notMoved, notOwnAgent, refuse } from "./commands.ts";
+import { orderKeyBetween } from "./order.ts";
 
 type Upstream = Parameters<Drive["dispatch"]>[0];
 
@@ -79,11 +80,13 @@ const Unpin = lifecycleCommand("threads.unpin", {
 const Reorder = lifecycleCommand("threads.reorder", {
   title: "Move a thread in its section",
   description:
-    "Gives a pinned thread (section pinned) or an active one (section active) a new orderKey, the key its section sorts by.",
+    "Places a pinned thread (section pinned), or an active or working one (section active), between the threads.sidebar rows whose orderKey is above and below; leave one out at an end. orderKey sets the key itself. A message, or a run that starts or ends, undoes an active one's place.",
   input: Schema.Struct({
     threadId: ThreadId,
     section: Schema.Literals(["pinned", "active"]),
-    orderKey: OrderKey,
+    orderKey: Schema.optional(OrderKey),
+    above: Schema.optional(Schema.String),
+    below: Schema.optional(Schema.String),
   }),
 });
 
@@ -224,12 +227,21 @@ export const register = Effect.fnUntraced(function* ({ mayDrive, dispatch, moves
   yield* change(
     Reorder,
     { doing: "moving it", notByOwnAgent: "move" },
-    ({ threadId, section, orderKey }, commandId) =>
-      Effect.succeed({
-        type: section === "pinned" ? "thread.pin.reorder" : "thread.active.reorder",
-        commandId,
-        threadId,
-        orderKey,
+    ({ threadId, section, orderKey, above, below }, commandId) =>
+      Effect.gen(function* () {
+        if (orderKey === undefined && above === undefined && below === undefined)
+          return yield* refuse("Say which row the thread goes below or above.");
+        const now = yield* DateTime.now;
+        const placed =
+          orderKey ?? orderKeyBetween(section, { above, below }, DateTime.toEpochMillis(now));
+        if (placed === null)
+          return yield* refuse("Those rows have no place between them. Read the list again.");
+        return {
+          type: section === "pinned" ? "thread.pin.reorder" : "thread.active.reorder",
+          commandId,
+          threadId,
+          orderKey: placed,
+        } as const;
       }),
   );
   yield* change(

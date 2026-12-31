@@ -154,6 +154,8 @@ const projectEdits = new Map();
 const endings = new Map();
 const groupEdits = new Map();
 const threadEdits = new Map();
+/** The thread just dragged, listed at `orderKey` until its machine moves it from `over`. */
+let placing = null;
 /** The failure each thread already had when a new title was asked for, by thread. */
 const titlesAsked = new Map();
 
@@ -789,6 +791,10 @@ function receive(answer) {
             );
         if (edit.from === "settings" && pages.projectAddError(message)) edits.delete(id);
         else edits.set(id, { title: edit.title, error: message });
+        if (thread && placing?.threadId === id) {
+          placing = null;
+          reindex();
+        }
       } else {
         edits.delete(id);
         if (project) {
@@ -844,9 +850,19 @@ function everyRow() {
   );
 }
 
+function arranged(rows) {
+  if (!placing) return rows;
+  const at = rows.findIndex(({ threadId }) => threadId === placing.threadId);
+  if (rows[at]?.orderKey !== placing.over) {
+    placing = null;
+    return rows;
+  }
+  return rows.toSpliced(at, 1, { ...rows[at], orderKey: placing.orderKey });
+}
+
 function reindex() {
   dressProjects();
-  const listedRows = everyRow();
+  const listedRows = arranged(everyRow());
   const visibleRows =
     preferences["threads.separateWorking"] === false && layout === "by-status"
       ? listedRows.map((item) =>
@@ -1046,6 +1062,22 @@ function invokeThread(threadId, command, fields) {
   });
 }
 
+/** Moves a thread between the rows keyed `above` and `below`, listing it there at once. */
+function placeThread(threadId, section, { above, below }) {
+  if (placing || !connected || threadEdits.get(threadId)?.key) return;
+  invokeThread(threadId, "threads.reorder", {
+    section: section === "working" ? "active" : section,
+    above,
+    below,
+  });
+  placing = {
+    threadId,
+    over: snapshot.threads.get(threadId).orderKey,
+    orderKey: (above ?? "").split(" ")[0] + "!",
+  };
+  reindex();
+}
+
 function disconnect() {
   connection++;
   if (groupingKey) {
@@ -1086,8 +1118,9 @@ function disconnect() {
   listError = null;
   projectValidation = null;
   sidebar.closeGroup();
-  if (deleting.size) {
+  if (deleting.size || placing) {
     deleting.clear();
+    placing = null;
     reindex();
   }
   for (const [id, entry] of deleteErrors) {
@@ -1785,6 +1818,8 @@ module.exports = {
       editGroup,
       groupEdits,
       invokeThread,
+      placeThread,
+      placing: !!placing,
       threadEdits,
       moreSettled,
       hasOlder: [data, ...reachable().map(([, machine]) => machine)].some(hasOlder),

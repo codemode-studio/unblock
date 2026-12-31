@@ -1107,6 +1107,14 @@ describe("a thread in a Git repository", () => {
             { section: "pinned", orderKey: "b" },
             (row) => row.pinOrderKey === "b",
           );
+          const placedPinned = yield* step(
+            "threads.reorder",
+            { section: "pinned", above: "b", below: "c" },
+            (row) => row.pinOrderKey != null && row.pinOrderKey !== "b",
+          );
+          const nowhere = yield* refusalOf(
+            invoke("threads.reorder", { threadId, section: "pinned" }),
+          );
           const unpinned = yield* step("threads.unpin", {}, (row) => row.pinnedAt == null);
           const movedActive = yield* step(
             "threads.reorder",
@@ -1160,6 +1168,8 @@ describe("a thread in a Git repository", () => {
           return {
             pinned: { pinnedAt: pinned?.pinnedAt != null, pinOrderKey: pinned?.pinOrderKey },
             movedPinned: movedPinned?.pinOrderKey,
+            placedPinned: placedPinned?.pinOrderKey,
+            nowhere,
             unpinned: unpinned?.pinOrderKey,
             movedActive: movedActive?.activeOrderKey,
             snoozed: snoozed?.snoozedUntil === wakeAt,
@@ -1179,6 +1189,8 @@ describe("a thread in a Git repository", () => {
       expect(result).toEqual({
         pinned: { pinnedAt: true, pinOrderKey: "a" },
         movedPinned: "b",
+        placedPinned: expect.stringMatching(/^b[a-z]+$/),
+        nowhere: "Say which row the thread goes below or above.",
         unpinned: null,
         movedActive: "m",
         snoozed: true,

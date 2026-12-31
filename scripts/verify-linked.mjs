@@ -53,6 +53,8 @@ const notes = {
   args: ["-y", "notes-server", "--read-only"],
   env: { NOTES_TOKEN: { secret: "for one machine alone" } },
 };
+const activeOrderKey = async (kernel, threadId) =>
+  (await kernel.run("threads.get", { threadId })).projection.thread.activeOrderKey ?? null;
 const timing = {};
 const timed = async (name, work) => {
   const from = performance.now();
@@ -352,6 +354,64 @@ await there.verify(async () => {
             await tap("right-panel");
             await gone("panel-tabs");
           };
+          const inOrder = async () => {
+            const rows = (await elements()).filter((e) => threadsShown.includes(e.key));
+            return rows.toSorted((a, b) => a.rect[1] - b.rect[1]).map((e) => e.key);
+          };
+          let threadsShown = [];
+          const drag = async (id, onto, label) => {
+            const rows = await elements();
+            const [from, to] = [id, onto].map((key) => rows.find((e) => e.key === key).rect);
+            const at = { x: from[0] + 60, y: from[1] + 16 };
+            const by = to[1] - from[1];
+            await input({ type: "move", ...at }, { type: "down", ...at });
+            for (let step = 1; step <= 6; step++)
+              await input({ type: "move", x: at.x, y: at.y + (by * step) / 8 });
+            await shot(label);
+            const end = { x: at.x, y: at.y + by };
+            await input({ type: "move", ...end }, { type: "up", ...end });
+          };
+          const dragsThreads = async (ids) => {
+            const [mine, , theirs] = ids;
+            threadsShown = ids;
+            const active = await inOrder();
+            const last = active.at(-1);
+            const wanted = [last, ...active.slice(0, -1)];
+            await drag(last, active[0], "1-active-dragged");
+            const order = async () => (await inOrder()).join();
+            await settles(order, wanted.join(), "the active thread went back");
+            await settles(
+              async () => (await activeOrderKey(last === mine ? here : there, last)) !== null,
+              true,
+              "the place was never saved",
+            );
+            await shot("1-active-dropped");
+
+            threadsShown = [mine, theirs];
+            const turns = [];
+            for (const [kernel, threadId] of [
+              [here, mine],
+              [there, theirs],
+            ]) {
+              await kernel.run("threads.send", { threadId, text: "Go on" });
+              turns.push([kernel, (await kernel.nextTurn(threadId)).turn]);
+            }
+            await wait({ key: "working" });
+            await settles(order, [theirs, mine].join(), "the newest message does not lead");
+            const before = await activeOrderKey(here, mine);
+            await drag(mine, theirs, "1-working-dragged");
+            await settles(
+              async () => (await activeOrderKey(here, mine)) !== before,
+              true,
+              "the working thread's place was never saved",
+            );
+            await settles(order, [mine, theirs].join(), "the working thread went back");
+            await shot("1-working-dropped");
+            for (const [kernel, turn] of turns) await kernel.run("scripted.complete", { turn });
+            await gone("working");
+            await settles(order, [theirs, mine].join(), "a finished thread does not lead");
+            await shot("1-finished");
+          };
           await tap(nearby.threadId);
           await showsPictures(here, nearby.threadId, "0-pictures-here");
           const { link } = await there.run("machines.pair", { kind: "link", level: "full-access" });
@@ -375,6 +435,9 @@ await there.verify(async () => {
             "the icon of a project only there never came",
           );
           await shot("1-sidebar");
+          await timed("threads dragged", () =>
+            dragsThreads([nearby.threadId, old.threadId, onlyThereThread.threadId]),
+          );
           await here.run("projects.update", { projectId: monodriveHere.id, faviconPath: null });
 
           await tap(old.threadId);
