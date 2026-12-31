@@ -1,3 +1,4 @@
+use super::media::{READABLE_FILMS, film};
 use super::*;
 
 /// The draft window with the linked machine `studio` running, and the stream of its sidebar.
@@ -760,7 +761,7 @@ fn a_video_attached_to_a_thread_elsewhere_shows_a_still_from_its_copy() {
             let _ = wake.send(());
         }))
     });
-    let video = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/film/turned.mp4");
+    let video = std::path::PathBuf::from(film(READABLE_FILMS[1]));
     rt.click("attach");
     rt.frame(0.1);
     rt.resolve_file_dialog_files(Some(vec![video.clone()]))

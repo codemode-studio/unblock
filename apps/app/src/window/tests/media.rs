@@ -37,7 +37,14 @@ fn thread_with(text: &str) -> (Runtime<Window>, Receiver<Value>) {
     (rt, rx)
 }
 
-fn film(name: &str) -> String {
+/// macOS reads neither WebM nor an AV1 picture this small, and Linux may have no H.264 decoder.
+pub(super) const READABLE_FILMS: [&str; 2] = if cfg!(target_os = "macos") {
+    ["turned.mp4", "turned.mp4"]
+} else {
+    ["av1.mp4", "vp8.webm"]
+};
+
+pub(super) fn film(name: &str) -> String {
     format!("{}/src/film/{name}", env!("CARGO_MANIFEST_DIR"))
 }
 
@@ -47,11 +54,7 @@ fn label(rt: &Runtime<Window>, key: &str) -> String {
 
 #[test]
 fn a_reply_plays_its_videos_in_place_one_at_a_time_and_larger_from_the_same_moment() {
-    // macOS reads neither WebM nor an AV1 picture this small, and Linux may have no H.264 decoder.
-    let (before, after) = match cfg!(target_os = "macos") {
-        true => ("turned.mp4", "turned.mp4"),
-        false => ("av1.mp4", "vp8.webm"),
-    };
+    let [before, after] = READABLE_FILMS;
     let copy = temp_file(
         &format!("reply-{after}"),
         std::fs::read(film(after)).unwrap(),
