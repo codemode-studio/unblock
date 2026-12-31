@@ -27,6 +27,12 @@ impl Drop for Engine {
     }
 }
 
+/// Holds the lock for the whole line, since a line is many writes and two threads talk to the app.
+fn say(app: &Mutex<Option<UnixStream>>, message: &Value) {
+    let mut app = app.lock().unwrap();
+    writeln!(app.as_mut().unwrap(), "{message}").unwrap();
+}
+
 fn shown(tab: u64, url: &str) -> Value {
     json!({"type": "tab_update", "tab": {"tab_id": tab, "url": url, "title": "Monodrive",
         "loading": false, "can_go_back": false, "can_go_forward": false, "zoom": 1.0,
@@ -49,7 +55,6 @@ impl Engine {
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { return };
-                let mut answer = stream.try_clone().unwrap();
                 *open.lock().unwrap() = Some(stream.try_clone().unwrap());
                 for line in BufReader::new(stream).lines().map_while(Result::ok) {
                     let call: Value = serde_json::from_str(&line).unwrap();
@@ -73,7 +78,7 @@ impl Engine {
                         _ => None,
                     };
                     if let Some(reply) = reply {
-                        writeln!(answer, "{reply}").unwrap();
+                        say(&open, &reply);
                     }
                     if call["params"]["awaitPromise"] == true {
                         *pointing.lock().unwrap() = Some(call.clone());
@@ -107,8 +112,7 @@ impl Engine {
     }
 
     fn says(&self, message: Value) {
-        let mut app = self.app.lock().unwrap();
-        writeln!(app.as_mut().unwrap(), "{message}").unwrap();
+        say(&self.app, &message);
     }
 
     /// The next message of the kind `wanted`, past any others.
