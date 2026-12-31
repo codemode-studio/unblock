@@ -122,6 +122,8 @@ module.exports = {
       .filter(({ title }) => title)
       .toSorted((a, b) => b.createdAt - a.createdAt);
   },
+  /** The composers that hold something unsent. */
+  written: () => [...new Set([...Object.keys(previews()), ...held.keys()])],
   /** Which of `threads` have something unsent in their composer, apart from the open one. */
   unsent(threads, selection) {
     const texts = previews();

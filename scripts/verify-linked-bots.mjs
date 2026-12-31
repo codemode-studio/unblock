@@ -32,14 +32,14 @@ const make = async (machine, name, instructions, avatar) =>
       accessMode: "auto-accept-edits",
     })
   ).bot;
-const answer = async (turn, text) => {
-  await there.run("scripted.text", {
+const answer = async (turn, text, machine = there) => {
+  await machine.run("scripted.text", {
     turn: turn.turn,
     itemId: turn.runId,
     text,
     completed: true,
   });
-  await there.run("scripted.complete", { turn: turn.turn });
+  await machine.run("scripted.complete", { turn: turn.turn });
 };
 
 function driver(call) {
@@ -67,6 +67,7 @@ function driver(call) {
     throw new Error(what);
   };
   return {
+    snap: (label) => call("snap", { path: join(out, label + ".png") }),
     input,
     wait,
     until,
@@ -101,7 +102,7 @@ await there.verify(async () => {
     });
     const { link } = await there.run("machines.pair", { kind: "link", level: "full-access" });
     await here.run("machines.link", { link, name: "studio" });
-    await make(here, "Radar", "Watch the inbox.", { color: "cyan" });
+    const own = await make(here, "Radar", "Watch the inbox.", { color: "cyan" });
     const radar = await make(there, "Radar", "Watch CI.", {
       color: "purple",
       face: { style: "dither", character: "wisp" },
@@ -214,8 +215,8 @@ await there.verify(async () => {
       await until("Shipwright was never made on studio", async () =>
         (await there.run("bots.list")).bots.some(({ name }) => name === "Shipwright"),
       );
-      const own = (await here.run("bots.list")).bots.map(({ name }) => name);
-      assert.ok(!own.includes("Shipwright") && !own.includes("Lookout"), own.join());
+      const names = (await here.run("bots.list")).bots.map(({ name }) => name);
+      assert.ok(!names.includes("Shipwright") && !names.includes("Lookout"), names.join());
       await wait({ text: "Shipwright" });
       await shot("6-made-there");
       await tap(id);
@@ -228,7 +229,7 @@ await there.verify(async () => {
       await shot("7-away");
     });
 
-    await window(async ({ input, wait, until, gone, tap, type, shot }) => {
+    await window(async ({ snap, input, wait, until, gone, tap, type, shot }) => {
       await wait({ key: id, text: "Lookout" });
       await wait({ key: "machine-away" });
       await shot("8-away-after-restart");
@@ -273,6 +274,73 @@ await there.verify(async () => {
       here.passed(
         "A bot whose machine is off stays listed after a restart, and what was written to it arrives once",
       );
+
+      await here.run("settings.set", {
+        id: "themes.selected",
+        value: { light: "themes.unblock", dark: "themes.unblock", scheme: "dark" },
+      });
+      for (const [name, triggers] of [
+        ["Morning review", [{ kind: "schedule", everyMinutes: 1440 }]],
+        ["Deploys", [{ kind: "webhook" }]],
+      ])
+        await here.run("bots.addRoutine", { bot: own.id, name, prompt: "Look.", triggers });
+      const [left, arrived] = [own.id, "studio/" + own.id];
+      await tap(left);
+      await wait({ text: "Created routine" });
+      await tap("composer-" + left);
+      await type("Anything in the inbox?");
+      await tap("send");
+      await answer(await here.nextTurn(), "Two reviews.", here);
+      await wait({ text: "Two reviews." });
+      await tap("composer-" + left);
+      await type("Start with the older one");
+      await tap("composer-add");
+      await tap("attach");
+      await input({ type: "file-dialog", paths: [log] });
+      await wait({ key: "attachment-0" });
+      await tap("bot-options");
+      await tap("bot-move");
+      await wait({ key: "bot-move-studio" });
+      await shot("11-move-to");
+      await tap("bot-move-studio");
+      await wait({ key: "bot-move-dialog-confirm" });
+      await shot("12-move-asks");
+      await tap("bot-move-dialog-confirm");
+      await wait({ key: "bot-moving" });
+      await snap("13-moving");
+      await wait({ key: "composer-" + arrived, text: "Start with the older one" });
+      await wait({ key: "attachment-0" });
+      await wait({ text: "Two reviews." });
+      await wait({ text: "Moved from" });
+      await shot("14-moved");
+      await tap("send");
+      const followed = await there.nextTurn();
+      assert.match(followed.text, /Start with the older one$/);
+      assert.equal(followed.attachments.length, 1);
+      await answer(followed, "On it.");
+      await wait({ text: "On it." });
+      await shot("15-goes-on");
+      assert.ok((await here.run("bots.list")).bots.every(({ id: each }) => each !== own.id));
+      const { automations } = await there.run("automations.list", {});
+      const enabled = Object.fromEntries(automations.map((each) => [each.name, each.enabled]));
+      assert.deepEqual([enabled["Morning review"], enabled.Deploys], [true, false]);
+
+      const scout = await make(here, "Scout", "Watch the releases.", { color: "green" });
+      const [before, after] = [scout.id, "studio/" + scout.id];
+      await tap(before);
+      await tap("composer-" + before);
+      await type("Read the last three");
+      await wait({ key: "composer-" + before, text: "Read the last three" });
+      await tap("Inbox");
+      await gone("composer-" + before);
+      const { machine } = await here.run("machines.status", {});
+      await here.run("bots.move", { machine, bot: scout.id, to: "studio" });
+      await wait({ key: after });
+      await gone(before);
+      await tap(after);
+      await wait({ key: "composer-" + after, text: "Read the last three" });
+      await shot("16-draft-followed");
+      here.passed("A bot moves with its chat and routines, and its page and drafts follow it");
     });
   });
 });

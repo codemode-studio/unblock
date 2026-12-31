@@ -17,6 +17,7 @@ module.exports = function createMachineIcons({ invoke, chosen }) {
   let links = new Map();
   const answered = new Set();
   let linksKey = null;
+  let isRead = false;
   let hereId = null;
 
   function of(id) {
@@ -37,6 +38,9 @@ module.exports = function createMachineIcons({ invoke, chosen }) {
     here: () => of(hereId),
     linked: (name) => of(links.get(name)?.machine),
     idOf: (name) => links.get(name)?.machine,
+    /** Whether this machine is known to have no link to the one with that id. */
+    isUnlinked: (id) =>
+      isRead && id !== hereId && !links.values().some(({ machine }) => machine === id),
     setHere(machine) {
       hereId = machine.machine;
       detected.set(hereId, machine.detected);
@@ -53,6 +57,7 @@ module.exports = function createMachineIcons({ invoke, chosen }) {
         linksKey = null;
         if (frame.error) return true;
         links = new Map(frame.result.links.map((link) => [link.name, link]));
+        isRead = true;
         for (const name of answered) if (links.has(name)) detect(links.get(name));
         return true;
       }

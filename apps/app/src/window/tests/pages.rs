@@ -557,17 +557,16 @@ fn live_bots_lists_inspects_memory_sends_and_manages_bots() {
     );
     let claims_connected = |rt: &Runtime<Window>| {
         let inspector = rect(rt, "bot-inspector");
-        shows(rt, "Connected")
-            || rt.elements().iter().any(|e| {
-                !e.exiting
-                    && e.role != "icon"
-                    && e.fill.a > 0.
-                    && e.rect[2] > 0.
-                    && e.rect[2] <= 8.
-                    && e.rect[3] <= 8.
-                    && e.rect[0] >= inspector[0]
-                    && e.rect[0] < inspector[0] + inspector[2]
-            })
+        rt.elements().iter().any(|e| {
+            !e.exiting
+                && e.role != "icon"
+                && e.fill.a > 0.
+                && e.rect[2] > 0.
+                && e.rect[2] <= 8.
+                && e.rect[3] <= 8.
+                && e.rect[0] >= inspector[0]
+                && e.rect[0] < inspector[0] + inspector[2]
+        })
     };
     assert!(
         !claims_connected(&rt),
@@ -591,7 +590,7 @@ fn live_bots_lists_inspects_memory_sends_and_manages_bots() {
         json!([{"id":"auto-1","name":"Nightly check","enabled":true,"triggers":[]}]),
     );
     assert!(shows(&rt, "Studio"));
-    assert!(shows(&rt, "Connected"));
+    assert!(claims_connected(&rt));
     assert!(
         shows(&rt, "What changed?"),
         "machine instructions leaked into user text"

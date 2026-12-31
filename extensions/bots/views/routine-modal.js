@@ -30,9 +30,9 @@ const {
 
 const lost = "Connection lost. Check the routine before trying again.";
 
+/** Edits the routines of the bots of `home`, and goes along with a bot that moves to another. */
 module.exports = function createRoutineModal({
-  invoke,
-  ctx,
+  home,
   onSaved,
   onDeleted,
   onOpenThread,
@@ -60,26 +60,27 @@ module.exports = function createRoutineModal({
   const clearError = () => {
     error = null;
   };
+  const invoke = (...call) => home.invoke(...call);
   const kinds = createTriggerKinds(invoke);
   const triggers = createTriggerEditor({
     prefix: "routine",
     invoke,
     kinds,
-    name: projectNames(ctx),
+    name: (field, value) => projectNames(home.ctx)(field, value),
     automationId: () => automation?.id,
     connect(page) {
       bot = null;
-      onConnect(page);
+      onConnect(page, home);
     },
     changed: clearError,
   });
   const history = createRunHistory({
     prefix: "routine",
     invoke,
-    working: (threadId) => !!ctx.threads.get(threadId)?.working,
+    working: (threadId) => !!home.ctx.threads.get(threadId)?.working,
     openThread(threadId) {
       bot = null;
-      onOpenThread(threadId);
+      onOpenThread(threadId, home);
     },
   });
 
@@ -118,6 +119,20 @@ module.exports = function createRoutineModal({
     automation = next;
     if (enabled === before.enabled) enabled = next.enabled;
     if (historyChanged(before, next)) history.follow(next.id);
+  }
+
+  /** Keeps what is being written for the bot `from`, which is now `next` and lives at `at`. */
+  function moved(from, next, at) {
+    if (bot?.id !== from) return false;
+    bot = next;
+    home = at;
+    saveKey = runKey = deleteKey = null;
+    kinds.load();
+    if (automation) {
+      sync(home.routines.find(automation.id) ?? automation);
+      history.follow(automation.id);
+    }
+    return true;
   }
 
   function hide() {
@@ -477,5 +492,5 @@ module.exports = function createRoutineModal({
     history.disconnect();
   }
 
-  return { showCreate, showEdit, sync, hide, receive, disconnect, render };
+  return { showCreate, showEdit, sync, moved, hide, receive, disconnect, render };
 };

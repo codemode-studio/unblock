@@ -5,6 +5,7 @@ const timeline = require("./thread");
 const checkpoints = require("./checkpoints");
 const queue = require("./queue");
 const { createWaiting, linkOf, ownId } = require("./bot-waiting");
+const createBotMoving = require("./bot-moving");
 const queuedEdit = require("./queued-edit");
 const requestCard = require("./request");
 const header = require("./header");
@@ -413,6 +414,7 @@ const shownFiles = require("./shown-files")({
 });
 
 const waitingForBots = createWaiting({ call });
+const botMoving = createBotMoving({ call });
 const cloudStart = require("./cloud-start")({ call });
 
 const backgroundWork = require("./background")({
@@ -1102,6 +1104,15 @@ function botThreadStarted(bot, threadId, from = bot) {
   }
   for (const sent of [submissions.get(threadId), recoveries.get(bot), ...overtaken])
     if (sent?.threadId === from) sent.threadId = threadId;
+}
+
+/** Reads a bot's chat afresh once the bot moved, from the machine it is on now. */
+function followBot({ threadId, machine: link }) {
+  if ((placed.get(threadId) ?? null) === (link ?? null)) return;
+  if (active === threadId) subscribe(undefined);
+  kept.delete(threadId);
+  if (link) placed.set(threadId, link);
+  else placed.delete(threadId);
 }
 
 function botReached({ bot, threadId: from }, { threadId }) {
@@ -2035,7 +2046,8 @@ function receive(answer) {
     if (!frame.result.length) return;
   }
   if (changeCards.receive(frame) || backgroundWork.receive(frame)) return;
-  if (waitingForBots.receive(frame) || cloudStart.receive(frame)) return;
+  if (waitingForBots.receive(frame) || botMoving.receive(frame) || cloudStart.receive(frame))
+    return;
   if (shownFiles.receive(frame, rpc.reason)) return loaded ? refresh() : undefined;
   for (const known of catalogs.values()) {
     if (!known.key || known.key !== frame.id) continue;
@@ -2482,6 +2494,7 @@ function offline() {
   pullRequestSession.offline();
   backgroundWork.offline();
   waitingForBots.offline();
+  botMoving.offline();
   cloudStart.offline();
   commits.offline();
   attachments.offline();
@@ -2884,9 +2897,10 @@ function content(view, input, drawing) {
   const pending = pendings.get(threadId);
   const submission = submissions.get(threadId);
   const unavailable = !connected || (!loaded && !!thread);
+  const isHeld = !!bot?.isAway || !!bot?.moving;
   /** A message to a bot elsewhere is kept here until its machine takes it. */
-  const cannotSend = bot?.machine ? !connected : unavailable;
-  const running = unavailable || bot?.isAway ? null : activeRun();
+  const cannotSend = !!bot?.moving || (bot?.machine ? !connected : unavailable);
+  const running = unavailable || isHeld ? null : activeRun();
   const current =
     created?.threadId === threadId ? { ...created, ...thread } : (thread ?? { threadId });
   const savingModel = pending?.id === "threads.setModel" && !!modelChoice;
@@ -2937,7 +2951,7 @@ function content(view, input, drawing) {
     },
     running,
     busy: !!pending,
-    unavailable: unavailable || !!bot?.isAway,
+    unavailable: unavailable || isHeld,
     actions: {
       edit(entry) {
         if (!waits(entry.runId)) return;
@@ -3060,11 +3074,10 @@ function content(view, input, drawing) {
           },
         },
     activities: input.activities,
-    commandError: commandErrorFor(threadId) ?? waitingError(),
+    commandError: commandErrorFor(threadId) ?? waitingError() ?? botMoving.error(bot),
     threadError:
-      (bot?.isAway
-        ? botAway(bot, connected)
-        : threadError(threadId, connected, input.thread?.machineIcon)) ??
+      botHeld(bot, connected) ??
+      threadError(threadId, connected, input.thread?.machineIcon) ??
       (bot || input.sideChatOf ? (editError(threadId) ?? historyError(threadId)) : null),
     fallbackNotice: bot
       ? null
@@ -3114,7 +3127,7 @@ function content(view, input, drawing) {
       !!pending || !!awaitingRun || cannotSend,
       cannotSend,
     ),
-    ...pastesKeys(threadId, !unavailable && !bot?.isAway, edit?.field ?? "composer-" + composer),
+    ...pastesKeys(threadId, !unavailable && !isHeld, edit?.field ?? "composer-" + composer),
     ...(edit && secrets.loose(edit.field).length ? { busy: true } : {}),
     secretRequest: secretCard(threadId, unavailable),
     previewFile,
@@ -3129,7 +3142,7 @@ function content(view, input, drawing) {
     queue: queueRows,
     hasQueue: queueRows.count > 0 || queueRows.errors.length > 0,
     elsewhere: !!current.machine,
-    canCenterEmpty: !bot?.isCard && (!thread || canCenterEmpty),
+    canCenterEmpty: !bot?.isCard && !bot?.hasRoutines && (!thread || canCenterEmpty),
     send: (text, primary, reply) => sendNew(text, primary, reply),
     stop: pending ? undefined : () => command("threads.interrupt", { threadId, runId: running.id }),
     drawChange: changeCards.draw,
@@ -3275,6 +3288,12 @@ function botAway(bot, connected) {
       onPress: offer.start,
     },
   };
+}
+
+/** Why `bot` can't work now, when it can't. */
+function botHeld(bot, connected) {
+  if (bot?.isAway) return botAway(bot, connected);
+  return bot?.moving ? botMoving.state(bot, connected) : null;
 }
 
 /** What failed at the top of the thread, where the island above the composer would not be seen. */
@@ -3457,6 +3476,17 @@ module.exports = {
     }
     const choices = [...draftChoices].map(([key, choice]) => ({ key, ...choice }));
     return { sends, files: attachments.snapshot(), choices };
+  },
+  /** Moves what was being written to a bot along with it, from what the window called it before. */
+  botMoved(from, to) {
+    attachments.rename(from, to);
+    const recovery = recoveries.has(to) ? null : recoveries.get(from);
+    if (recovery) {
+      recoveries.delete(from);
+      recoveries.set(to, recovery);
+    }
+    for (const send of [recovery, ...overtaken]) if (send?.bot === from) send.bot = to;
+    refresh();
   },
   discardDraft(id) {
     const prefix = pickKey(id, "");
@@ -3830,7 +3860,8 @@ module.exports = {
       return col(frame, [drawnThread.draw(view), filePreview(), timeline.fullPage(active, room)]);
     drawnThread = null;
     const { thread, connected, draft } = input;
-    if (thread?.machine) placed.set(thread.threadId, thread.machine);
+    if (input.bot && thread) followBot(thread);
+    else if (thread?.machine) placed.set(thread.threadId, thread.machine);
     if (
       terminal &&
       (!connected ||

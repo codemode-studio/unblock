@@ -8,12 +8,18 @@ const card = ({ id, name, avatar }) => ({ id, name, avatar });
 /** What the window calls a bot: its own id on this machine, and its machine's link before it elsewhere. */
 const windowId = (link, id) => (link ? link + "/" + id : id);
 
+/** Where the threads a bot starts can run, on the machine it lives on or any. */
+const threadPlaces = ({ title, symbol }) => [
+  { value: "auto", title: "Auto", symbol: "machines", detail: "The machine with the most room" },
+  { value: "home", title, symbol },
+];
+
 /**
  * The bots of this machine and of each one it links to at full access, live. A bot is read from and
  * changed at its home, the machine it lives on. The last list of a machine outlives the connection,
  * as cards: who its bots are, so they show while it is off.
  */
-module.exports = function createBotHomes({
+function createBotHomes({
   invoke,
   subscribe,
   unsubscribe,
@@ -166,6 +172,20 @@ module.exports = function createBotHomes({
 
   const find = (id) => list().find((bot) => bot.id === id);
 
+  /** How a command names the machine of `home`: its link, or this one's id. */
+  const keyOf = (home) => home.link ?? ctx.localMachine?.machine;
+
+  /** The machines a bot can live on, as a menu lists them. */
+  const machines = () =>
+    lists().map((home) => ({
+      home,
+      key: home.link ?? "here",
+      title: home.machine()?.name ?? "This machine",
+      symbol: home.icon(),
+      detail: home.away ? "Away" : undefined,
+      disabled: home.away || !keyOf(home),
+    }));
+
   function readModels(home) {
     if (!ctx.connected || home.models.key) return;
     home.models = { ...home.models, error: null, key: home.invoke("threads.providers", {}) };
@@ -174,7 +194,10 @@ module.exports = function createBotHomes({
   return {
     here,
     at: (link) => homes.get(link),
-    shown: lists,
+    keyOf,
+    machines,
+    /** The home on the machine with that id. */
+    on: (machine) => lists().find((home) => home.machine()?.machine === machine),
     list,
     find,
     windowId,
@@ -254,4 +277,6 @@ module.exports = function createBotHomes({
       roster = null;
     },
   };
-};
+}
+
+module.exports = { createBotHomes, threadPlaces };

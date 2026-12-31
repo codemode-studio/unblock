@@ -131,6 +131,11 @@ module.exports = function createMemoryModal({ callBot, onRefreshBot }) {
     }
   }
 
+  /** Keeps the open note of the bot `from`, which is now `next`. */
+  function moved(from, next) {
+    if (bot?.id === from) bot = next;
+  }
+
   function hide() {
     if (saveKey || deleteKey) return;
     resetState();
@@ -470,6 +475,7 @@ module.exports = function createMemoryModal({ callBot, onRefreshBot }) {
   return {
     show,
     syncBot,
+    moved,
     hide,
     isOpen: () => open,
     receive: (frame) => handle(frame?.id, frame),

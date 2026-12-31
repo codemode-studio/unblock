@@ -2652,6 +2652,46 @@ function renderActivityRow(activity, threadId, showTime = true) {
   );
 }
 
+const moveWords = (text) => label(text, "control", { color: "text-weak", shrink: false });
+const moveMachine = ({ label: name }) =>
+  label(name, "control", { color: "text-strong", weight: 500, minW: 0, truncate: true });
+
+function renderMoveRow({ from, to }) {
+  return centered(
+    row({ w: "full", py: 2, gap: 6, justify: "center", align: "center" }, [
+      icon("handoff", "icon-weak", 13),
+      moveWords("Moved from"),
+      moveMachine(from),
+      moveWords("to"),
+      moveMachine(to),
+    ]),
+    {},
+    botColumn,
+  );
+}
+
+/** When what `entry` shows was said, for the messages of a chat. */
+function saidAt({ key, user, message }, detail) {
+  if (key === "user-pending") return Infinity;
+  const item = user ?? message;
+  const at = item && (item.createdAt ?? item.startedAt ?? item.completedAt);
+  const known = at ?? (item && lookupMessage(detail, item.messageId)?.createdAt);
+  return known ? new Date(known).getTime() : null;
+}
+
+/** Puts the moves of a bot between its messages. One from before `hasOlder` ones waits for them. */
+function addMoves(moves, rows, rowVersions, detail, hasOlder) {
+  const times = rows.map((entry) => saidAt(entry, detail));
+  for (const move of moves.toReversed()) {
+    const next = times.findIndex((at) => at > move.at);
+    if (hasOlder && next === times.findIndex((at) => at !== null)) return;
+    const at = next < 0 ? rows.length : next;
+    rows.splice(at, 0, { key: "move-" + move.at, move });
+    rowVersions.splice(at, 0, 1);
+    times.splice(at, 0, move.at);
+  }
+}
+
 function parseJsonObject(value) {
   if (value && typeof value === "object") return value;
   if (typeof value !== "string") return null;
@@ -2930,6 +2970,7 @@ function drawRow(entry, first, last, threadId, links) {
       ],
     );
   }
+  if (entry.move) return fold(frame, [renderMoveRow(entry.move)]);
   if (entry.activity) {
     return fold(frame, [renderActivityRow(entry.activity, threadId, entry.showTime !== false)]);
   }
@@ -4729,11 +4770,12 @@ function doneState(state, detail, working, waits) {
 
 function threadError(error) {
   if (!error) return null;
-  return error.key === "machine-away"
+  return error.symbol || error.isBusy
     ? {
         key: error.key,
-        tone: "warning",
+        tone: error.isBusy ? "neutral" : "warning",
         symbol: error.symbol,
+        lead: error.isBusy ? () => spinner(error.key) : undefined,
         ...dock.sentence(error.reason),
         actions: [error.action ? dock.action(error.action) : null],
       }
@@ -5404,6 +5446,8 @@ module.exports = {
       rows.push({ key: "background", background });
       rowVersions.push(background.version);
     }
+    const moves = (rows.length && !find && !hit && actions?.bot?.moves) || [];
+    addMoves(moves, rows, rowVersions, transcripts[threadId], !!older);
     const activities = actions?.bot && Array.isArray(actions.activities) ? actions.activities : [];
     if (activities.length > 0) {
       let prevStamp = 0;
@@ -5496,6 +5540,7 @@ module.exports = {
               !!actions?.unavailable,
               activities.length,
               activities[activities.length - 1]?.id ?? "",
+              moves.length,
             ],
             ...(selected >= 0 ? { scrollToIndex: selected } : {}),
             rowVersions,

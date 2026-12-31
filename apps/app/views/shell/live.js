@@ -672,6 +672,7 @@ function receive(answer) {
   if (frame.id.startsWith("pages:")) {
     const before = pages.preferences();
     let result = pages.receive(frame);
+    for (const { threadId } of result?.movedBots ?? []) placed.delete(threadId);
     watchBrowser();
     watchNotifications();
     watchLinked();
@@ -1265,7 +1266,10 @@ module.exports = {
   receive,
   patch(patches) {
     for (const [id, patch] of Object.entries(patches)) {
-      if (patch.held !== undefined) drafts.hold(id, patch.held);
+      if (patch.held !== undefined) {
+        drafts.hold(id, patch.held);
+        pages.followBotDrafts();
+      }
       if (patch.sideChat && !panels.sideChatStarted(id, patch.sideChat))
         closeSideChat(id, patch.sideChat.chat);
       if (patch.opened?.parents && patch.opened.worktreePath)

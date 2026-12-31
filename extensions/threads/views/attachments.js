@@ -281,6 +281,16 @@ module.exports = {
     errors.delete(threadId);
     return kept;
   },
+  /** Keeps the files of the message `from` under `to`, with those that one has. */
+  rename(from, to) {
+    for (const entries of [files, missingFiles]) {
+      const moved = entries.get(from);
+      if (!moved) continue;
+      entries.set(to, [...(entries.get(to) ?? []), ...moved]);
+      entries.delete(from);
+    }
+    if (current?.threadId === from) current.threadId = to;
+  },
   /** Adds the picture `file` of a page note under `name`. */
   attach(threadId, { pick }, name) {
     files.set(threadId, [...listOf(threadId), { pick, name }]);

@@ -4,52 +4,72 @@ use super::{
     *,
 };
 
-const KEY: &str = "ed25519:studio";
-const RADAR: &str = "studio/bot-radar";
+pub(super) const KEY: &str = "ed25519:studio";
+pub(super) const RADAR: &str = "studio/bot-radar";
 
-fn bot(id: &str, name: &str) -> Value {
+pub(super) fn bot(id: &str, name: &str) -> Value {
     json!({"id": id, "name": name, "avatar": {"color": "cyan"}, "accessMode": "auto",
         "instructions": "Watch CI.", "threadId": format!("t-{id}"), "createdAt": 1,
         "modelSelection": {"instanceId": "scripted", "model": "scripted-model"}})
 }
 
-struct Desk {
-    rt: Runtime<Window>,
-    rx: Receiver<Value>,
+pub(super) struct Desk {
+    pub(super) rt: Runtime<Window>,
+    pub(super) rx: Receiver<Value>,
     /// The stream of the bots on `studio`.
     bots: String,
+    /// The stream of the machines this one links to.
+    linked: String,
 }
 
 impl Desk {
-    /// Radar here, Radar and Courier on `studio`.
-    fn open() -> Self {
+    /// A window linked to `studio` that no machine has told its bots yet.
+    pub(super) fn launched() -> Self {
         let project = json!({"id": "p", "title": "Project", "workspaceRoot": "/repo"});
-        let (mut rt, rx, _, [bots, links]) = linked_with_bots(project);
+        let (mut rt, rx, _, [bots, links, linked]) = linked_with_bots(project);
+        let studio = json!({"name": "studio", "machine": KEY, "level": "full-access"});
+        reply(&mut rt, &links, json!({"links": [studio]}));
+        Desk::on(rt, rx, &bots, &linked)
+    }
+
+    /// Radar here, Radar and Courier on `studio`.
+    pub(super) fn open() -> Self {
+        let mut desk = Desk::launched();
         deliver(
-            &mut rt,
+            &mut desk.rt,
             BOTS_STREAM,
             json!({"_tag": "Snapshot", "documents": [bot("bot-radar", "Radar")]}),
         );
-        let studio = json!({"name": "studio", "machine": KEY, "level": "full-access"});
-        reply(&mut rt, &links, json!({"links": [studio]}));
-        let mut desk = Desk::on(rt, rx, &bots);
         desk.studio(json!({"_tag": "Snapshot",
             "documents": [bot("bot-radar", "Radar"), bot("bot-courier", "Courier")]}));
         desk
     }
 
-    fn on(rt: Runtime<Window>, rx: Receiver<Value>, bots: &Value) -> Self {
-        let bots = bots["id"].as_str().unwrap().to_owned();
-        Desk { rt, rx, bots }
+    fn on(rt: Runtime<Window>, rx: Receiver<Value>, bots: &Value, linked: &Value) -> Self {
+        let [bots, linked] = [bots, linked].map(|call| call["id"].as_str().unwrap().to_owned());
+        Desk {
+            rt,
+            rx,
+            bots,
+            linked,
+        }
     }
 
-    fn studio(&mut self, item: Value) {
+    pub(super) fn unlink(&mut self) {
+        let linked = self.linked.clone();
+        deliver(&mut self.rt, &linked, json!({"links": []}));
+        let links = panel::next_call(&self.rx, "machines.links");
+        reply(&mut self.rt, &links, json!({"links": []}));
+        self.rt.frame(0.5);
+    }
+
+    pub(super) fn studio(&mut self, item: Value) {
         let bots = self.bots.clone();
         deliver(&mut self.rt, &bots, json!({"item": item}));
         self.rt.frame(0.5);
     }
 
-    fn away(&mut self) {
+    pub(super) fn away(&mut self) {
         let bots = self.bots.clone();
         deliver(
             &mut self.rt,
@@ -60,7 +80,7 @@ impl Desk {
     }
 
     /// Opens Radar on `studio`, returning what that asked for.
-    fn radar(&mut self) -> Vec<Value> {
+    pub(super) fn radar(&mut self) -> Vec<Value> {
         self.rt.click(RADAR);
         self.rt.frame(0.3);
         self.rx.try_iter().collect()
@@ -86,7 +106,7 @@ impl Desk {
     }
 }
 
-fn asked<'a>(calls: &'a [Value], id: &str) -> &'a Value {
+pub(super) fn asked<'a>(calls: &'a [Value], id: &str) -> &'a Value {
     calls
         .iter()
         .find(|call| {
@@ -303,10 +323,10 @@ fn a_bot_on_a_machine_that_is_off_stays_listed_after_a_relaunch() {
     drop(desk);
 
     let project = json!({"id": "p", "title": "Project", "workspaceRoot": "/repo"});
-    let (mut rt, rx, _, [bots, _]) = linked_with_bots(project);
+    let (mut rt, rx, _, [bots, _, linked]) = linked_with_bots(project);
     rt.update(|s, _| s.restore_session(workspace.session()).unwrap());
     restore_sidebar(&mut rt);
-    let mut desk = Desk::on(rt, rx, &bots);
+    let mut desk = Desk::on(rt, rx, &bots, &linked);
     desk.away();
     assert!(desk.row(RADAR).contains("Away"));
     let calls = desk.radar();
@@ -318,6 +338,18 @@ fn a_bot_on_a_machine_that_is_off_stays_listed_after_a_relaunch() {
         "what only its machine knows waits until it is back"
     );
     projects_are_listed_here(&mut desk);
+
+    desk.rt.key(rune::Key::Escape.into());
+    desk.rt.frame(0.3);
+    let _ = desk.radar();
+    let lives_on = element(&desk.rt, "bot-inspector-home").path;
+    desk.studio(json!({"_tag": "Snapshot", "documents": [bot("bot-radar", "Radar")]}));
+    assert!(desk.rt.find("bot-memory").is_some());
+    assert_eq!(
+        element(&desk.rt, "bot-inspector-home").path,
+        lives_on,
+        "the panel's sections stay themselves when the machine is back"
+    );
     drop(desk);
     std::fs::remove_dir_all(&workspace.home).unwrap();
 }
@@ -362,6 +394,10 @@ fn a_new_bot_is_made_on_the_machine_picked_for_it() {
     desk.rt.click("bot-create-name");
     desk.rt.paste("Shipwright");
     desk.rt.frame(0.1);
+    desk.rt.click("bot-create-threads");
+    desk.rt.frame(0.3);
+    desk.rt.click("bot-create-threads-home");
+    desk.rt.frame(0.3);
     desk.rt.click("bot-create-submit");
     let create = there(&desk.rx, "bots.create");
     assert_eq!(create["params"]["input"]["machine"], "studio");
@@ -369,6 +405,7 @@ fn a_new_bot_is_made_on_the_machine_picked_for_it() {
         create["params"]["input"]["input"]["modelSelection"],
         json!({"instanceId": "claude", "model": "opus"})
     );
+    assert_eq!(create["params"]["input"]["input"]["threadsOn"], "home");
     reply(
         &mut desk.rt,
         &create,

@@ -22,6 +22,7 @@ const {
 } = require("./view");
 
 const { colorForName, picker } = require("./avatar-picker");
+const { threadPlaces } = require("./bot-homes");
 
 const BOT_ACCESS_ORDER = ["approval-required", "auto-accept-edits", "auto", "full-access"];
 
@@ -56,6 +57,7 @@ module.exports = function createNewBotModal({ homes, modelsAt, onCreated }) {
   let instructions = "";
   let picked = null;
   let link;
+  let threadsOn;
   let accessMode = "auto-accept-edits";
   let dailyMemory = false;
   let dailyMemoryTime = "03:00";
@@ -88,6 +90,7 @@ module.exports = function createNewBotModal({ homes, modelsAt, onCreated }) {
     instructions = "";
     picked = initialModel;
     link = undefined;
+    threadsOn = "auto";
     accessMode = "auto-accept-edits";
     dailyMemory = false;
     dailyMemoryTime = "03:00";
@@ -161,6 +164,7 @@ module.exports = function createNewBotModal({ homes, modelsAt, onCreated }) {
       ...(trimmedInstructions ? { instructions: trimmedInstructions } : {}),
       modelSelection: model,
       accessMode,
+      threadsOn,
       ...(dailyMemory && canDaily
         ? {
             dailyMemory: true,
@@ -276,8 +280,9 @@ module.exports = function createNewBotModal({ homes, modelsAt, onCreated }) {
   }
 
   function livesOn(connected) {
-    const shown = homes.shown();
-    if (shown.length === 1) return [];
+    const machines = homes.machines();
+    if (machines.length === 1) return [];
+    const { title, symbol } = machines.find((each) => each.home === home());
     return [
       divider(),
       row({ w: "full", px: 14, py: 12, gap: 12, align: "center", shrink: false }, [
@@ -290,13 +295,10 @@ module.exports = function createNewBotModal({ homes, modelsAt, onCreated }) {
           disabled: !connected || !!createKey,
           width: 204,
           value: home().link,
-          options: shown.map((each) => ({
-            value: each.link,
-            key: "bot-create-home-" + (each.link ?? "here"),
-            title: each.machine()?.name ?? "This machine",
-            symbol: each.icon(),
-            detail: each.away ? "Away" : undefined,
-            disabled: each.away,
+          options: machines.map((each) => ({
+            ...each,
+            value: each.home.link,
+            key: "bot-create-home-" + each.key,
           })),
           onOpen: () => {
             openMenu = "home";
@@ -308,6 +310,32 @@ module.exports = function createNewBotModal({ homes, modelsAt, onCreated }) {
             link = next;
             error = null;
             readModels();
+          },
+        }),
+      ]),
+      divider(),
+      row({ w: "full", px: 14, py: 12, gap: 12, align: "center", shrink: false }, [
+        col({ grow: 1, minW: 0, gap: 2 }, [label("Threads run on", "card")]),
+        select({
+          key: "bot-create-threads",
+          title: "Threads run on",
+          symbol: threadsOn === "auto" ? "machines" : symbol,
+          open: openMenu === "threads",
+          disabled: !connected || !!createKey,
+          width: 240,
+          value: threadsOn,
+          options: threadPlaces({ title, symbol }).map((each) => ({
+            ...each,
+            key: "bot-create-threads-" + each.value,
+          })),
+          onOpen: () => {
+            openMenu = "threads";
+          },
+          onDismiss: () => {
+            if (openMenu === "threads") openMenu = null;
+          },
+          onSelect: (next) => {
+            threadsOn = next;
           },
         }),
       ]),
@@ -415,7 +443,7 @@ module.exports = function createNewBotModal({ homes, modelsAt, onCreated }) {
   function render(chrome, connected, presets, hiddenModels, modelOrder) {
     if (!open) return null;
     const width = Math.min(800, chrome.width - 32);
-    const height = Math.min(568, chrome.height - 48);
+    const height = Math.min(625, chrome.height - 48);
     const compact = width < 640;
     const canSubmit =
       connected && !home().away && !createKey && !!name.trim() && !!modelSelection();

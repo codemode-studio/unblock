@@ -11,9 +11,11 @@ fn linked_beside(project: Value) -> (Runtime<Window>, Receiver<Value>, String) {
 }
 
 /// The same, with the stream of the bots on `studio` and the read of the links beside its sidebar's.
+pub(super) const HERE: &str = "ed25519:here";
+
 pub(super) fn linked_with_bots(
     project: Value,
-) -> (Runtime<Window>, Receiver<Value>, String, [Value; 2]) {
+) -> (Runtime<Window>, Receiver<Value>, String, [Value; 3]) {
     let (mut rt, rx) = live_runtime();
     let stream = connect_thread(&mut rt, &rx);
     deliver(
@@ -47,6 +49,7 @@ pub(super) fn linked_with_bots(
         ]})),
     );
     calls.extend(rx.try_iter());
+    let mut linked = Value::Null;
     for call in calls {
         if call["params"]["id"] == "projects.list" {
             reply(&mut rt, &call, json!({"projects":[project]}));
@@ -59,6 +62,9 @@ pub(super) fn linked_with_bots(
                     {"name":"gone","label":"Gone","level":"full-access","ended":true}
                 ]}),
             );
+            linked = call;
+        } else if call["params"]["id"] == "machines.status" {
+            reply(&mut rt, &call, json!({"machine": HERE, "name": "Desk"}));
         }
     }
     let watch = |id: &str| {
@@ -66,7 +72,7 @@ pub(super) fn linked_with_bots(
             .find(|f| f["params"]["input"]["stream"] == id || f["params"]["id"] == id)
             .unwrap_or_else(|| panic!("no {id} once studio is linked"))
     };
-    let bots = ["bots.all", "machines.links"].map(watch);
+    let [bots, links] = ["bots.all", "machines.links"].map(watch);
     let follow = watch("threads.sidebar");
     assert_eq!(
         follow["params"]["input"],
@@ -85,7 +91,7 @@ pub(super) fn linked_with_bots(
         ],"olderSettled":[]}}),
     );
     rt.frame(0.5);
-    (rt, rx, id, bots)
+    (rt, rx, id, [bots, links, linked])
 }
 
 pub(super) fn there(rx: &Receiver<Value>, command: &str) -> Value {

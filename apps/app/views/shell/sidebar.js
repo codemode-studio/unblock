@@ -163,6 +163,8 @@ function botStatus(state) {
           icon("attention", "status-warning", 14),
         ]),
       );
+    case "moving":
+      return trail(tooltip({ text: "Moving", side: "right" }, [icon("handoff", "icon-weak", 14)]));
     case "watching":
       if (!state.subject) return trail(icon("eye", "icon-weak", 14));
       return quietStatus(icon("eye", "icon-weak", 14, "grid", "text-strong"), state.subject, true);

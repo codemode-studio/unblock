@@ -17,6 +17,7 @@ function inboxItemUnseenActive(entry) {
 }
 const { usageRows } = require("./providers");
 const references = require("./references");
+const drafts = require("./drafts");
 const { readyProvider } = require("./usage-limits");
 const {
   agentIcon,
@@ -38,6 +39,7 @@ const {
   iconButton,
   label,
   menuItem,
+  menuItems,
   openUrl,
   pageHeader,
   popover,
@@ -161,6 +163,10 @@ const inbox = {
 
 const bots = {
   selectedId: null,
+  /** The open bot as it was last listed. */
+  shown: null,
+  /** The bots found on another machine, until the rest of the window has followed them. */
+  arrived: [],
   generation: undefined,
   getKey: null,
   getBotId: null,
@@ -171,6 +177,7 @@ const bots = {
   pairKey: null,
   details: new Map(),
   menu: false,
+  moveMenu: null,
   confirmDelete: null,
   deleteKey: null,
   deleteBotId: null,
@@ -1253,14 +1260,26 @@ function followBots() {
 
 function selectListedBot(home, reread = false) {
   const before = homes.find(bots.selectedId);
-  if (!before) bots.selectedId = homes.list()[0]?.id ?? null;
+  if (before) bots.shown = before;
+  else if (hasLeft(bots.shown)) return;
+  else selectFirstBot();
   if (currentPage === "bots" && (!before || (reread && before.link === home.link)))
     fetchBotDetail(bots.selectedId);
 }
 
+function selectFirstBot() {
+  bots.shown = homes.list()[0] ?? null;
+  bots.selectedId = bots.shown?.id ?? null;
+}
+
+/** Whether the open `bot` is gone from a machine that can say where it went. */
+const hasLeft = (bot) =>
+  bot?.id === bots.selectedId && bots.deleteBotId !== bot.id && !!homes.at(bot.link)?.loaded;
+
 const homeOf = (bot) => homes.at(bot.link);
 /** Whether `bot`'s home can be asked about it now. */
 const reaches = (bot) => ctx.connected && !bot.isAway && !bot.isCard;
+const canChange = (bot) => reaches(bot) && !bot.moving;
 const callBot = (bot, command, input) => homeOf(bot).invoke(command, { bot: bot.botId, ...input });
 
 function fetchBotActivity(id) {
@@ -2022,7 +2041,11 @@ function receive(frame) {
     }
     return true;
   }
-  if (updates.receive(frame) || ctx.machineIcons.receive(frame)) return true;
+  if (updates.receive(frame)) return true;
+  if (ctx.machineIcons.receive(frame)) {
+    botMoves.follow();
+    return true;
+  }
   if (paletteView.receive(frame)) return true;
   if (extensionViews.heard(frame)) return { sameStructure: true };
   if (extensionViews.receive(frame)) return pageChanged(currentPage);
@@ -2280,7 +2303,7 @@ function receive(frame) {
     return true;
   }
 
-  if (homes.receive(frame)) return true;
+  if (homes.receive(frame) || botMoves.receive(frame)) return true;
 
   if (frame.id === ctx.spaceKey) {
     ctx.spaceKey = null;
@@ -2368,6 +2391,7 @@ function receive(frame) {
     } else {
       bots.error = null;
       bots.confirmDelete = null;
+      if (bots.shown?.id === botId) bots.shown = null;
       const removed = homes.find(botId);
       if (removed) homes.remove(homeOf(removed), removed.botId);
     }
@@ -2656,6 +2680,7 @@ function disconnect() {
   ctx.spaceKey = null;
   ctx.space = null;
   homes.disconnect();
+  botMoves.disconnect();
   bots.getKey = null;
   bots.getBotId = null;
   bots.activityKey = null;
@@ -2749,7 +2774,7 @@ const inboxController = inboxView({
   close,
 });
 
-const homes = require("./bot-homes")({
+const homes = require("./bot-homes").createBotHomes({
   invoke,
   subscribe,
   unsubscribe,
@@ -2760,13 +2785,40 @@ const homes = require("./bot-homes")({
       bots.loaded = true;
       bots.error = null;
     }
-    for (const id of bots.details.keys()) if (!homes.find(id)) bots.details.delete(id);
     selectListedBot(home, isSnapshot);
+    for (const id of bots.details.keys())
+      if (!homes.find(id) && id !== bots.selectedId) bots.details.delete(id);
+    botMoves.follow();
   },
   onFailed(error) {
     if (!rpc.interrupted(error)) bots.error = rpc.reason(error, "Unable to load bots.");
   },
   onRoutineChanged: (link, automation) => routineModals.get(link)?.sync(automation),
+});
+
+const botMoves = require("./bot-moves")({
+  homes,
+  invoke,
+  isLaptop: ({ symbol }) => symbol === "laptop",
+  watched: () => [...drafts.written(), ...(hasLeft(bots.shown) ? [bots.shown.id] : [])],
+  onArrived(from, to) {
+    const bot = homes.find(to);
+    bots.arrived.push({ from, to, threadId: bot.threadId });
+    botInspectorView.moved(from, to);
+    botMemoryModal.moved(from, bot);
+    moveRoutineModal(from, bot);
+    if (from !== bots.selectedId) return;
+    bots.shown = bot;
+    bots.selectedId = to;
+    if (currentPage === "bots") fetchBotDetail(to);
+  },
+  onOutOfReach(id, machine) {
+    if (id !== bots.selectedId || !bots.shown) return;
+    const { name } = bots.shown;
+    selectFirstBot();
+    bots.error = machine ? `${name} moved to ${machine}.` : null;
+    if (currentPage === "bots") fetchBotDetail(bots.selectedId);
+  },
 });
 
 let lastBotStyle = "dither";
@@ -2786,24 +2838,34 @@ const createRoutineModal = require("./bot-routine-modal");
 const routineModals = new Map();
 
 function routineModalOf(bot) {
-  const { link, invoke: call, ctx: context, machine } = homeOf(bot);
+  const { link } = bot;
   if (!routineModals.has(link)) {
     const modal = createRoutineModal({
-      invoke: call,
-      ctx: context,
+      home: homeOf(bot),
       onSaved: fetchBotDetail,
       onDeleted: fetchBotDetail,
-      onOpenThread: (threadId) => activateThread(threadId, link),
-      onConnect: (page) => openSettings(page, link && { ...machine(), remote: true }),
+      onOpenThread: (threadId, home) => activateThread(threadId, home.link),
+      onConnect: (page, home) =>
+        openSettings(page, home.link && { ...home.machine(), remote: true }),
     });
     routineModals.set(link, modal);
   }
   return routineModals.get(link);
 }
 
+/** Takes the open routine of the bot `from` along to where that is now `bot`. */
+function moveRoutineModal(from, bot) {
+  for (const [link, modal] of routineModals) {
+    if (!modal.moved(from, bot, homeOf(bot))) continue;
+    routineModals.delete(link);
+    routineModals.set(bot.link, modal);
+    return;
+  }
+}
+
 const reachesSelected = () => {
   const bot = selectedBot();
-  return bot ? reaches(bot) : ctx.connected;
+  return bot ? canChange(bot) : ctx.connected;
 };
 
 function renderRoutineModal(chrome) {
@@ -2836,6 +2898,7 @@ const botInspectorView = require("./bot-inspector")({
     bots.confirmDelete = null;
     routineModalOf(bot).showEdit(bot, automation, initialTab);
   },
+  onMove: botMoves.ask,
   onOpenMemory(bot) {
     bots.menu = false;
     bots.confirmDelete = null;
@@ -2847,6 +2910,7 @@ const botInspectorView = require("./bot-inspector")({
 function chooseBot(id) {
   open("bots");
   bots.selectedId = id;
+  bots.shown = homes.find(id);
   bots.pairChat = null;
   bots.pairKey = null;
   bots.confirmDelete = null;
@@ -2861,11 +2925,13 @@ function newBot() {
 }
 
 function selectedBot() {
-  return currentPage === "bots" ? homes.find(bots.selectedId) : null;
+  if (currentPage !== "bots") return null;
+  return homes.find(bots.selectedId) ?? (hasLeft(bots.shown) ? bots.shown : null);
 }
 
 function botState(bot) {
   if (bot.isAway) return "idle";
+  if (bot.moving) return "moving";
   const home = homeOf(bot);
   const status = home.activity[bot.botId];
   const routines = home.routines.of(bot).filter((routine) => routine.enabled);
@@ -2881,6 +2947,7 @@ function botInspector(chrome) {
   return botInspectorView.render({
     bot: selected,
     at: homeOf(selected),
+    machines: homes.machines(),
     detail: bots.details.get(selected.id),
     models: {
       ...modelsAt(homeOf(selected)),
@@ -3100,8 +3167,13 @@ function renderBots(chrome) {
   }
   const dismissMenu = () => {
     bots.menu = false;
+    bots.moveMenu = null;
     bots.confirmDelete = null;
   };
+  const destinations = selected
+    ? homes.machines().filter(({ home }) => home !== homeOf(selected))
+    : [];
+  const option = menuItems(bots.moveMenu, (next) => (bots.moveMenu = next));
   const current = ctx.threads.get(selected?.threadId);
   return col({ key: "page-bots", grow: 1, minH: 0, w: "full", exit: "none" }, [
     windowDrag([
@@ -3131,6 +3203,7 @@ function renderBots(chrome) {
                 pressed: bots.menu,
                 onPress: () => {
                   bots.menu = !bots.menu;
+                  bots.moveMenu = null;
                 },
               })
             : null,
@@ -3141,15 +3214,13 @@ function renderBots(chrome) {
                   side: "bottom",
                   align: "end",
                   gap: 6,
-                  onDismiss: () => {
-                    bots.menu = false;
-                  },
+                  onDismiss: dismissMenu,
                   focusReturn: "bot-options",
                 },
                 [
                   menu({ key: "bot-options-menu", width: 220, label: "Bot options" }, [
                     selected.threadId
-                      ? menuItem({
+                      ? option({
                           key: "bot-open-thread",
                           title: "Open thread",
                           symbol: "open-file",
@@ -3159,14 +3230,23 @@ function renderBots(chrome) {
                           },
                         })
                       : null,
-                    menuItem({
+                    destinations.length
+                      ? option({
+                          key: "bot-move",
+                          title: "Move to",
+                          symbol: "handoff",
+                          submenu: "machines",
+                          disabled: !canChange(selected),
+                        })
+                      : null,
+                    option({
                       key: "bot-delete",
                       title: "Delete bot",
                       symbol: "delete",
                       danger: true,
-                      disabled: !reaches(selected) || !!bots.deleteKey,
+                      disabled: !canChange(selected) || !!bots.deleteKey,
                       onPress: () => {
-                        bots.menu = false;
+                        dismissMenu();
                         bots.error = null;
                         bots.confirmDelete = selected.id;
                       },
@@ -3175,6 +3255,37 @@ function renderBots(chrome) {
                 ],
               )
             : null,
+          selected && bots.menu && bots.moveMenu && canChange(selected)
+            ? anchored(
+                {
+                  anchor: "bot-move",
+                  side: "right",
+                  align: "start",
+                  gap: 4,
+                  onClose: () => (bots.moveMenu = null),
+                },
+                [
+                  menu(
+                    { key: "bot-move-menu", width: 220, label: "Move to" },
+                    destinations.map((to, index) =>
+                      menuItem({
+                        key: "bot-move-" + to.key,
+                        title: to.title,
+                        symbol: to.symbol,
+                        detail: to.detail,
+                        disabled: to.disabled,
+                        autoFocus: index === 0,
+                        onPress: () => {
+                          dismissMenu();
+                          botMoves.ask(selected, to);
+                        },
+                      }),
+                    ),
+                  ),
+                ],
+              )
+            : null,
+          selected ? botMoves.dialog(selected, canChange(selected)) : null,
           selected && bots.confirmDelete === selected.id
             ? confirmDialog({
                 key: "bot-delete-dialog",
@@ -3187,7 +3298,7 @@ function renderBots(chrome) {
                 confirmTitle: "Delete",
                 confirmSymbol: "delete",
                 disabled: !!bots.deleteKey,
-                confirmDisabled: !reaches(selected),
+                confirmDisabled: !canChange(selected),
                 focusReturn: "bot-options",
                 onCancel: dismissMenu,
                 onConfirm: () => {
@@ -3228,6 +3339,19 @@ function renderBots(chrome) {
               machineIcon: homeOf(selected).icon(),
               isAway: selected.isAway,
               isCard: selected.isCard,
+              hasRoutines: !!selected.routines?.length,
+              moving: selected.moving && {
+                label: selected.moving.to.label,
+                isAway: !!homes.on(selected.moving.to.machine)?.away,
+                isUnlinked:
+                  selected.moving.stage === "confirming" &&
+                  ctx.machineIcons.isUnlinked(selected.moving.to.machine),
+              },
+              moveFailed: selected.moveFailed && {
+                why: selected.moveFailed.why,
+                label: selected.moveFailed.to.label,
+              },
+              moves: selected.moves,
             },
             thread: selected.threadId
               ? {
@@ -3558,8 +3682,13 @@ module.exports = {
       ctx.preferences["threads.hiddenModels"],
       ctx.preferences["threads.modelOrder"],
     ),
-  receive,
+  receive(frame) {
+    const result = receive(frame);
+    if (!bots.arrived.length) return result;
+    return { ...(typeof result === "object" && result), movedBots: bots.arrived.splice(0) };
+  },
   disconnect,
+  followBotDrafts: () => ctx.connected && botMoves.follow(),
   drain() {
     extensionViews.report();
     return outgoing.splice(0);

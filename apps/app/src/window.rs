@@ -688,6 +688,10 @@ fn thread_sources(entry: Source) -> ViewSources {
             extension_view!("threads/views/bot-waiting.js"),
         )
         .with(
+            "bot-moving.js",
+            extension_view!("threads/views/bot-moving.js"),
+        )
+        .with(
             "cloud-start.js",
             extension_view!("ssh/views/cloud-start.js"),
         )
@@ -1384,6 +1388,7 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
         )
         .with("new-bot.js", extension_view!("bots/views/new-bot.js"))
         .with("bot-homes.js", extension_view!("bots/views/homes.js"))
+        .with("bot-moves.js", extension_view!("bots/views/moves.js"))
         .with("bot-routines.js", extension_view!("bots/views/routines.js"))
         .with(
             "bot-inspector.js",
@@ -1974,6 +1979,9 @@ impl Window {
         from: Drafts,
         result: Data,
     ) -> Result<(), rune_psychoscript::ScriptError> {
+        if let Data::List(moved) = result.get("movedBots") {
+            self.follow_bots(moved)?;
+        }
         if let Some(id) = result.get("deletedThread").as_str() {
             if let Data::String(draft) = self
                 .shell
@@ -2025,6 +2033,34 @@ impl Window {
         } else if matches!(result.get("providersUpdated"), Data::Bool(true)) {
             self.shell.motion.invalidate();
         }
+        Ok(())
+    }
+
+    /// Moves what is written to each bot along with it, before what its new composer holds already.
+    fn follow_bots(&mut self, moved: &[Data]) -> Result<(), rune_psychoscript::ScriptError> {
+        for bot in moved {
+            let (Some(from), Some(to)) = (bot.get("from").as_str(), bot.get("to").as_str()) else {
+                continue;
+            };
+            if let Some(mut draft) = self.text_fields.remove(&format!("composer-{from}")) {
+                let there = self
+                    .text_fields
+                    .entry(format!("composer-{to}"))
+                    .or_default();
+                if !there.text.is_empty() && !draft.text.is_empty() {
+                    let both = [&draft, &*there].map(crate::citation::message).join("\n\n");
+                    crate::citation::fill(&mut draft, &both);
+                }
+                if !draft.text.is_empty() {
+                    *there = draft;
+                }
+            }
+            self.rows.script.call(
+                "botMoved",
+                [Data::String(from.to_owned()), Data::String(to.to_owned())],
+            )?;
+        }
+        self.list_drafts();
         Ok(())
     }
 
@@ -2975,6 +3011,7 @@ mod tests {
 
     mod automations;
     mod background;
+    mod bot_moves;
     mod bots;
     mod browser;
     mod changes;

@@ -28,6 +28,7 @@ const {
 } = require("./view");
 
 const { picker } = require("./avatar-picker");
+const { threadPlaces } = require("./bot-homes");
 
 const ACCESS_ORDER = ["approval-required", "auto-accept-edits", "auto", "full-access"];
 
@@ -38,6 +39,7 @@ module.exports = function createBotInspector({
   onAddRoutine,
   onEditRoutine,
   onOpenMemory,
+  onMove,
 }) {
   let active = null;
   let home = null;
@@ -53,8 +55,10 @@ module.exports = function createBotInspector({
   let instructionsVersion = 0;
   let instructionsKey = null;
 
-  let permissionsOpen = false;
+  /** Which setting of the Computer card is being picked. */
+  let openMenu = null;
   let permissionsKey = null;
+  let threadsKey = null;
 
   let modelOpen = false;
   /** The model picked for the bot until it is saved: a newer pick waits for the one on its way. */
@@ -78,6 +82,7 @@ module.exports = function createBotInspector({
       instructionsVersion++;
       instructionsKey = null;
       permissionsKey = null;
+      threadsKey = null;
       model = null;
       error = null;
     } else if (!instructionsKey && (bot.instructions ?? "") !== instructionsBase) {
@@ -90,6 +95,13 @@ module.exports = function createBotInspector({
     }
   }
 
+  /** Keeps what is being written for the bot `from`, which the window now calls `to`. */
+  function moved(from, to) {
+    if (active?.id !== from) return;
+    active = { ...active, id: to };
+    disconnect();
+  }
+
   function saveModel() {
     model.sent = model.chosen;
     model.key = update({ modelSelection: model.sent });
@@ -100,7 +112,7 @@ module.exports = function createBotInspector({
   /** Closes the menus and dialogs opened from the panel. */
   function fold() {
     identityOpen = false;
-    permissionsOpen = false;
+    openMenu = null;
     modelOpen = false;
     routineMenuId = null;
     confirmDeleteRoutine = null;
@@ -156,10 +168,16 @@ module.exports = function createBotInspector({
       if (frame.error) {
         error = rpc.reason(frame.error, "Could not update permissions.");
       } else {
-        permissionsOpen = false;
+        openMenu = null;
         error = null;
         if (frame.result?.bot) onBotUpdated(home, frame.result.bot);
       }
+      return true;
+    }
+    if (key === threadsKey) {
+      threadsKey = null;
+      if (frame.error) error = rpc.reason(frame.error, "Couldn’t change where its threads run.");
+      else onBotUpdated(home, frame.result.bot);
       return true;
     }
     if (model && key === model.key) {
@@ -188,10 +206,10 @@ module.exports = function createBotInspector({
     return false;
   }
 
-  function render({ bot, at, detail, models, connected: isOnline, chrome, state }) {
+  function render({ bot, at, machines, detail, models, connected: isOnline, chrome, state }) {
     syncBot(bot, at);
     const machine = home.machine();
-    const connected = isOnline && !bot.isAway && !bot.isCard;
+    const connected = isOnline && !bot.isAway && !bot.isCard && !bot.moving;
     const botRoutines = home.routines.of(bot);
     const instructionsDirty = instructionsDraft !== instructionsBase;
     const accessInfo = accessLevels[bot.accessMode] ?? {
@@ -228,7 +246,7 @@ module.exports = function createBotInspector({
           };
           identityVersion++;
           identityOpen = !identityOpen;
-          permissionsOpen = false;
+          openMenu = null;
           routineMenuId = null;
         },
       },
@@ -248,7 +266,7 @@ module.exports = function createBotInspector({
       ],
     );
 
-    const instructionsSection = col({ w: "full", gap: 8, shrink: false }, [
+    const instructionsSection = col({ key: "bot-instructions", w: "full", gap: 8, shrink: false }, [
       label("Instructions", "meta", { color: "text-weaker", weight: 500 }),
       textarea({
         id: "bot-inspector-instructions",
@@ -364,7 +382,7 @@ module.exports = function createBotInspector({
               onPress: () => {
                 routineMenuId = routineMenuId === item.id ? null : item.id;
                 identityOpen = false;
-                permissionsOpen = false;
+                openMenu = null;
               },
             }),
           ],
@@ -372,7 +390,7 @@ module.exports = function createBotInspector({
       );
     });
 
-    const routinesSection = col({ w: "full", gap: 8, shrink: false }, [
+    const routinesSection = col({ key: "bot-routines", w: "full", gap: 8, shrink: false }, [
       row({ w: "full", align: "center" }, [
         label("Routines", "meta", { grow: 1, color: "text-weaker", weight: 500 }),
         iconButton({
@@ -383,7 +401,7 @@ module.exports = function createBotInspector({
           disabled: !connected,
           onPress: () => {
             identityOpen = false;
-            permissionsOpen = false;
+            openMenu = null;
             routineMenuId = null;
             onAddRoutine?.(bot);
           },
@@ -423,7 +441,7 @@ module.exports = function createBotInspector({
       onOpen: () => {
         modelOpen = true;
         identityOpen = false;
-        permissionsOpen = false;
+        openMenu = null;
         routineMenuId = null;
       },
       onDismiss: () => {
@@ -438,25 +456,58 @@ module.exports = function createBotInspector({
     });
     const { shown: picked } = modelPicker;
 
-    const computerRow = row({ w: "full", px: 12, py: 10, gap: 8, align: "center" }, [
-      icon(home.icon(), "icon-base", 15),
-      label(machine?.name ?? "This machine", "control", {
-        grow: 1,
-        color: "text-strong",
-        truncate: true,
-      }),
-      bot.isAway
+    /** One of the settings in a card: what it is, and its value, which opens a menu once pressed. */
+    const setting = ({ key, symbol, title, value, warning, lead, disabled, onPress }) =>
+      row(
+        {
+          key,
+          role: onPress ? "button" : undefined,
+          label: title + ": " + value,
+          ...(onPress && { focusable: !disabled, disabled, hover: "surface-hover", onPress }),
+          w: "full",
+          px: 12,
+          py: 9,
+          gap: 8,
+          align: "center",
+        },
+        [
+          icon(symbol, warning ? "status-warning" : "icon-base", 15),
+          label(title, "control", { grow: 1, color: "text-weak" }),
+          lead ?? null,
+          label(value, "meta", {
+            color: warning ? "status-warning" : "text-strong",
+            weight: 500,
+            truncate: true,
+          }),
+          onPress ? icon("down", "icon-weak", 11) : null,
+        ],
+      );
+    const toggle = (name) => () => {
+      const isOpen = openMenu === name;
+      fold();
+      openMenu = isOpen ? null : name;
+    };
+
+    const machineName = machine?.name ?? "This machine";
+    const canMove = machines.length > 1;
+    const livesOn = setting({
+      key: "bot-inspector-home",
+      symbol: home.icon(),
+      title: "Lives on",
+      value: machineName,
+      lead: bot.isAway
         ? label("Away", "meta", { shrink: false })
-        : connected && machine
-          ? row({ align: "center", gap: 6, shrink: false }, [
-              box({ w: 6, h: 6, radius: 3, fill: "status-success" }),
-              label("Connected", "meta", { color: "text-weak" }),
-            ])
+        : isOnline && machine
+          ? box({ w: 6, h: 6, radius: 3, fill: "status-success", shrink: false })
           : null,
-    ]);
+      disabled: !connected,
+      onPress: canMove && !bot.isCard ? toggle("home") : undefined,
+    });
+    const places = threadPlaces({ title: machineName, symbol: home.icon() });
+    const place = places.find(({ value }) => value === (bot.threadsOn ?? "home"));
 
     const computer = (rows) =>
-      col({ w: "full", gap: 8, shrink: false }, [
+      col({ key: "bot-computer", w: "full", gap: 8, shrink: false }, [
         label("Computer", "meta", { color: "text-weaker", weight: 500 }),
         box(
           { w: "full", radius: radius.panel, fill: "surface-1", shadow: "raised", shrink: false },
@@ -475,74 +526,129 @@ module.exports = function createBotInspector({
           gap: 18,
           scrollY: true,
         },
-        [row({ w: "full", px: 32, shrink: false }, [identity]), ...children],
+        [row({ key: "bot-who", w: "full", px: 32, shrink: false }, [identity]), ...children],
       );
-    if (bot.isCard) return panel([computer([computerRow])]);
+    if (bot.isCard) return panel([computer([livesOn])]);
 
     const computerSection = computer([
-      computerRow,
-      divider(),
-      shortcuts({ commands: connected ? ["modelPicker.toggle"] : [], onPress: picked.onPress }, [
-        row(
-          {
-            key: "bot-inspector-model",
-            role: "button",
-            label: picked.label,
-            focusable: connected,
-            disabled: !connected,
-            w: "full",
-            px: 12,
-            py: 9,
-            gap: 8,
-            align: "center",
-            hover: "surface-hover",
-            onPress: picked.onPress,
-          },
-          [
-            icon("agent", "icon-base", 15),
-            label("Model", "control", { grow: 1, color: "text-weak" }),
-            label(picked.detail ? picked.name + " " + picked.detail : picked.name, "meta", {
-              color: "text-strong",
-              weight: 500,
-              truncate: true,
+      livesOn,
+      ...(canMove
+        ? [
+            divider(),
+            setting({
+              key: "bot-inspector-threads",
+              symbol: "to-thread",
+              title: "Threads run on",
+              value: place.title,
+              disabled: !connected || !!threadsKey,
+              onPress: toggle("threads"),
             }),
-            icon("down", "icon-weak", 11),
-          ],
-        ),
-      ]),
+          ]
+        : []),
       divider(),
-      row(
+      shortcuts(
         {
-          key: "bot-inspector-permissions",
-          role: "button",
-          label: "Permissions: " + accessInfo.title,
-          focusable: connected && !permissionsKey,
-          disabled: !connected || !!permissionsKey,
-          w: "full",
-          px: 12,
-          py: 9,
-          gap: 8,
-          align: "center",
-          hover: "surface-hover",
-          onPress: () => {
-            permissionsOpen = !permissionsOpen;
-            modelOpen = false;
-            identityOpen = false;
-            routineMenuId = null;
-          },
+          key: "bot-model",
+          commands: connected ? ["modelPicker.toggle"] : [],
+          onPress: picked.onPress,
         },
         [
-          icon(accessInfo.symbol, accessInfo.warning ? "status-warning" : "icon-base", 15),
-          label("Permissions", "control", { grow: 1, color: "text-weak" }),
-          label(accessInfo.title, "meta", {
-            color: accessInfo.warning ? "status-warning" : "text-strong",
-            weight: 500,
-            truncate: true,
+          setting({
+            key: "bot-inspector-model",
+            symbol: "agent",
+            title: "Model",
+            value: picked.detail ? picked.name + " " + picked.detail : picked.name,
+            disabled: !connected,
+            onPress: picked.onPress,
           }),
-          icon("down", "icon-weak", 11),
         ],
       ),
+      divider(),
+      setting({
+        key: "bot-inspector-permissions",
+        symbol: accessInfo.symbol,
+        title: "Permissions",
+        value: accessInfo.title,
+        warning: accessInfo.warning,
+        disabled: !connected || !!permissionsKey,
+        onPress: toggle("permissions"),
+      }),
     ]);
+
+    const menus = {
+      home: () => ({
+        width: 220,
+        label: "Lives on",
+        items: machines.map((to) =>
+          menuItem({
+            key: "bot-home-" + to.key,
+            symbol: to.symbol,
+            title: to.title,
+            detail: to.detail,
+            disabled: to.disabled,
+            marked: to.home === home,
+            onPress: () => {
+              openMenu = null;
+              if (to.home !== home) onMove(bot, to);
+            },
+          }),
+        ),
+      }),
+      threads: () => ({
+        width: 264,
+        label: "Threads run on",
+        items: places.map(({ value, ...shown }) =>
+          menuItem({
+            ...shown,
+            key: "bot-threads-" + value,
+            marked: value === place.value,
+            onPress: () => {
+              openMenu = null;
+              if (value === place.value) return;
+              error = null;
+              threadsKey = update({ threadsOn: value });
+            },
+          }),
+        ),
+      }),
+      permissions: () => ({
+        width: 240,
+        label: "Permissions",
+        items: ACCESS_ORDER.map((mode) => {
+          const info = accessLevels[mode];
+          return menuItem({
+            key: "bot-perm-" + mode,
+            symbol: info.symbol,
+            title: info.title,
+            warning: !!info.warning,
+            marked: bot.accessMode === mode,
+            onPress: () => {
+              openMenu = null;
+              if (permissionsKey || bot.accessMode === mode) return;
+              error = null;
+              permissionsKey = update({ accessMode: mode });
+            },
+          });
+        }),
+      }),
+    };
+
+    function settingMenu() {
+      const { width, label: title, items } = menus[openMenu]();
+      const key = "bot-inspector-" + openMenu;
+      return anchored(
+        {
+          anchor: key,
+          side: "bottom",
+          align: "end",
+          gap: 6,
+          onDismiss: () => {
+            openMenu = null;
+          },
+        },
+        [menu({ key: "bot-" + openMenu + "-menu", width, label: title }, items)],
+      );
+    }
 
     const memorySection = row(
       {
@@ -563,7 +669,7 @@ module.exports = function createBotInspector({
         onPress: () => {
           if (!connected) return;
           identityOpen = false;
-          permissionsOpen = false;
+          openMenu = null;
           routineMenuId = null;
           onOpenMemory?.(bot);
         },
@@ -620,39 +726,8 @@ module.exports = function createBotInspector({
             }),
           ],
         )
-      : permissionsOpen
-        ? anchored(
-            {
-              anchor: "bot-inspector-permissions",
-              side: "top",
-              align: "end",
-              gap: 6,
-              onDismiss: () => {
-                permissionsOpen = false;
-              },
-            },
-            [
-              menu(
-                { key: "bot-permissions-menu", width: 240, label: "Permissions" },
-                ACCESS_ORDER.map((mode) => {
-                  const info = accessLevels[mode];
-                  return menuItem({
-                    key: "bot-perm-" + mode,
-                    symbol: info.symbol,
-                    title: info.title,
-                    warning: !!info.warning,
-                    marked: bot.accessMode === mode,
-                    onPress: () => {
-                      permissionsOpen = false;
-                      if (!connected || permissionsKey || bot.accessMode === mode) return;
-                      error = null;
-                      permissionsKey = update({ accessMode: mode });
-                    },
-                  });
-                }),
-              ),
-            ],
-          )
+      : openMenu && connected
+        ? settingMenu()
         : activeRoutineItem
           ? anchored(
               {
@@ -746,6 +821,7 @@ module.exports = function createBotInspector({
     identityKey = null;
     instructionsKey = null;
     permissionsKey = null;
+    threadsKey = null;
     model = null;
     routineActionKey = null;
   }
@@ -753,6 +829,7 @@ module.exports = function createBotInspector({
   return {
     clear,
     receive: (frame) => handle(frame?.id, frame),
+    moved,
     disconnect,
     render,
     hidden,
