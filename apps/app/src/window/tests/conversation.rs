@@ -2635,6 +2635,44 @@ flowchart LR
 }
 
 #[test]
+fn every_table_in_a_reply_is_as_wide_as_the_reply() {
+    let (mut rt, _rx, stream) = active_thread();
+    deliver(
+        &mut rt,
+        &stream,
+        json!({
+            "kind": "snapshot",
+            "projection": {
+                "thread": { "id": "t" },
+                "runs": [{ "id": "r1", "status": "completed" }],
+                "visibleTurnItems": [
+                    { "item": { "id": "u1", "messageId": "m-u1", "type": "user_message", "runId": "r1", "text": "How did it go?" } },
+                    { "item": {
+                        "id": "a1",
+                        "messageId": "m-a1",
+                        "type": "assistant_message",
+                        "phase": "final_answer",
+                        "runId": "r1",
+                        "text": "| Check | Runs |\n|---|---|\n| Passed | 38 |\n\nThen:\n\n| Item | Status | Left |\n|---|---|---|\n| Page checks without Chrome installed | Built | Release |",
+                        "streaming": false
+                    } }
+                ]
+            }
+        }),
+    );
+    rt.frame(0.3);
+
+    let reply = rect(&rt, "md-root-a1");
+    let tables: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.role == "table")
+        .map(|e| (e.rect[0], e.rect[2]))
+        .collect();
+    assert_eq!(tables, [(reply[0], reply[2]); 2]);
+}
+
+#[test]
 fn html_in_a_code_block_opens_as_a_page_on_a_click() {
     let (mut rt, _rx, stream) = active_thread();
     deliver(

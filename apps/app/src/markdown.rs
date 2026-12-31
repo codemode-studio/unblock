@@ -344,6 +344,7 @@ fn markdown_style(p: &Palette, max_width: Option<f32>, (sans, mono): (f32, f32))
         .table_font(table_font)
         .table_cell_padding(12.0, 8.0)
         .table_scroll_bar(p.surface_3, p.surface_4)
+        .table_full_width(true)
         .table_shrink(TableShrink::Proportional)
         .diff(
             theme::over(p.status_success_bg, p.surface_1),
