@@ -40,7 +40,7 @@ const {
   segments,
   settingsSwitch,
   textarea,
-  toolbarActions,
+  settingsControls,
   virtualRows,
 } = require("./view");
 
@@ -107,7 +107,7 @@ const outlineRow = (step) =>
 const heading = (children) =>
   row({ w: "full", minH: 32, gap: 8, align: "center", shrink: false }, children);
 
-const back = (key, title, onPress) => iconButton({ key, title, symbol: "left", onPress });
+const back = (key, title, onPress) => iconButton({ key, title, symbol: "left", size: 32, onPress });
 
 const status = (text, color) =>
   row({ align: "center", gap: 6, minW: 0 }, [
@@ -1114,7 +1114,7 @@ module.exports = function createWorkflows({
         minW: 0,
         truncate: true,
       }),
-      toolbarActions([
+      settingsControls([
         iconTextButton({
           key: "workflow-start",
           title: "Run now",
@@ -1142,7 +1142,7 @@ module.exports = function createWorkflows({
         form.error
           ? feedback("workflow-form-error", form.error, { inline: true })
           : box({ grow: 1 }),
-        toolbarActions([
+        settingsControls([
           button({
             key: "workflow-cancel",
             title: "Cancel",

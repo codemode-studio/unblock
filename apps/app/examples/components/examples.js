@@ -79,6 +79,8 @@ const actions = [
   ["Compact", "Use in dense toolbars and popovers.", { title: "Merge", compact: true }],
 ];
 let active = "Primary";
+let synced = Date.now() - 5 * 60_000;
+let filtersOpen = false;
 let presses = 0;
 let compact = false;
 let disabled = false;
@@ -133,6 +135,31 @@ function buttons() {
       ),
       variant("Disabled", "Omit onPress when the action is unavailable.", [
         ui.button({ key: "disabled-example", title: "Add preset" }),
+      ]),
+    ]),
+    section("Page header", [
+      variant("Sync status", "Refresh comes before the page’s other actions.", [
+        ui.syncStatus({
+          key: "example-sync",
+          syncedAt: synced,
+          onRefresh: () => {
+            synced = Date.now();
+          },
+        }),
+      ]),
+      variant("Opens a menu", "The chevron says so, and the fill holds while it is open.", [
+        ui.button({
+          key: "example-menu-button",
+          title: "Filters",
+          symbol: "filter",
+          showTitle: true,
+          count: 2,
+          trailingSymbol: "down",
+          open: filtersOpen,
+          onPress: () => {
+            filtersOpen = !filtersOpen;
+          },
+        }),
       ]),
     ]),
     section("Toolbar", [

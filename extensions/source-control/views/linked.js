@@ -235,7 +235,8 @@ function sortControl(state) {
     showTitle: true,
     compact: true,
     quiet: true,
-    selected: state.sortOpen,
+    trailingSymbol: "down",
+    open: state.sortOpen,
     onPress: () => {
       state.sortOpen = true;
     },
@@ -722,7 +723,6 @@ function liveSession({ threadId, cwd: initialCwd }, call, open) {
               title: "Link item",
               symbol: "plus",
               showTitle: true,
-              compact: true,
               onPress: () => startLink(),
             }),
           ),

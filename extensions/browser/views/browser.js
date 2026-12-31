@@ -343,7 +343,11 @@ const empty = (key, title, detail, action) =>
 /** What takes the page's place while there is none to see. */
 function stand(state, url) {
   const { told } = state;
-  const retry = small("browser-retry", "Try again", () => act(state.id, "retry"));
+  const retry = ui.button({
+    key: "browser-retry",
+    title: "Try again",
+    onPress: () => act(state.id, "retry"),
+  });
   if (told.refused) return empty("browser-refused", "Can’t show this page", told.refused, retry);
   if (told.engine === "failed")
     return empty("browser-failed", "The browser didn’t start", told.engineError, retry);
@@ -352,7 +356,11 @@ function stand(state, url) {
       "browser-elsewhere",
       "Open in another window",
       undefined,
-      small("browser-take", "Move here", () => act(state.id, "take")),
+      ui.button({
+        key: "browser-take",
+        title: "Move here",
+        onPress: () => act(state.id, "take"),
+      }),
     );
   if (told.engine === "downloading")
     return empty(
@@ -367,7 +375,11 @@ function stand(state, url) {
       "browser-unreachable",
       crashed ? "This page crashed" : "Can’t reach " + hostOf(told.url || url),
       crashed ? undefined : told.failure,
-      small("browser-reload-failed", "Try again", () => act(state.id, "reload")),
+      ui.button({
+        key: "browser-reload-failed",
+        title: "Try again",
+        onPress: () => act(state.id, "reload"),
+      }),
     );
   }
   return null;
@@ -471,8 +483,12 @@ function renderLive(input) {
         : ui.emptyState({
             symbol: "globe",
             title: "Open a preview URL",
-            action: small("browser-open", "Enter URL", () => {
-              state.editing = true;
+            action: ui.button({
+              key: "browser-open",
+              title: "Enter URL",
+              onPress: () => {
+                state.editing = true;
+              },
             }),
           }),
       instead
@@ -581,7 +597,6 @@ module.exports = (input) => {
             action: ui.button({
               key: "browser-open",
               title: url ? "Change URL" : "Enter URL",
-              compact: true,
               onPress: () => {
                 state.editing = true;
               },

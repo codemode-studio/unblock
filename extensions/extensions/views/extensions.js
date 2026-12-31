@@ -182,7 +182,7 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
   let list = null;
   let pending = null;
   let error = null;
-  let tab = "extensions-installed";
+  let tab = "installed";
   let detail = null;
   let options = null;
   let removing = null;
@@ -209,7 +209,7 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
 
   function start(target) {
     dismiss();
-    tab = target?.change ? "extensions-changes" : "extensions-installed";
+    tab = target?.change ? "changes" : "installed";
     refresh();
     if (target?.change) reveal(target.change);
   }
@@ -276,7 +276,7 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
 
   function addFrom(source) {
     dismiss();
-    tab = "extensions-installed";
+    tab = "installed";
     error = null;
     draft = { source, text: "", ref: "", version: 0, error: null };
   }
@@ -924,9 +924,9 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
     };
     const compact = chrome.pageWidth - chrome.headerInset < 560;
     const tabs = [
-      { key: "extensions-installed", title: "Installed", count: compact ? 0 : installed.length },
+      { key: "installed", title: "Installed", count: compact ? 0 : installed.length },
       {
-        key: "extensions-changes",
+        key: "changes",
         title: "Changes",
         count: Array.from(changes.values()).filter((change) => !change.reviewed).length,
       },
@@ -948,10 +948,16 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
           pageHeader({ key: "page-extensions-header", inset: chrome.headerInset }, [
             icon("extensions"),
             compact ? null : label("Extensions", "card"),
-            segments(tabs, tab, (next) => {
-              dismiss();
-              tab = next;
-            }),
+            segments(
+              tabs,
+              tab,
+              (next) => {
+                dismiss();
+                tab = next;
+              },
+              "extensions",
+              true,
+            ),
             box({ grow: 1 }),
             button({
               key: "extensions-add",
@@ -959,6 +965,8 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
               symbol: "plus",
               primary: true,
               showTitle: !compact,
+              trailingSymbol: compact ? undefined : "down",
+              open: adding,
               disabled: !ctx.connected || !!pending,
               onPress: () => {
                 const open = !adding;
@@ -1000,7 +1008,7 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
                     },
                   })
                 : null,
-              ...(tab === "extensions-installed"
+              ...(tab === "installed"
                 ? [
                     group(
                       "Always on",

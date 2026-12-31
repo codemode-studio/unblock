@@ -15,7 +15,7 @@ const suggested = [
 const whenW = 128;
 const detailW = 222;
 const amountW = 118;
-const gap = 6;
+const gap = ui.toolbarLayout.groupGap;
 const settleMs = 600;
 
 const same = (a, b) =>
@@ -263,6 +263,8 @@ module.exports = function snoozeOptions(host) {
           rightControl: ui.button({
             key: "snooze-options-add",
             title: "Add option",
+            symbol: "plus",
+            showTitle: true,
             disabled: state.disabled || rows.length >= time.maxSnoozeOptions,
             onPress: () =>
               edit(() => {

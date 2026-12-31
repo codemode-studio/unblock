@@ -3,7 +3,7 @@ const prepareRows = require("@unblock/prepareRows");
 const radius = require("./radius");
 const { fileKind } = require("./file-kinds");
 const platform = require("./platform");
-const { dateNumber, dayNames, monthNames, movedDate, region, weekdayOf } = require("./time");
+const { ago, dateNumber, dayNames, monthNames, movedDate, region, weekdayOf } = require("./time");
 
 const type = {
   title: { size: 19, lineHeight: 25, weight: 600, color: "text-strong" },
@@ -592,6 +592,9 @@ function button({
   quiet = false,
   compact = false,
   selected = false,
+  open = false,
+  spinning,
+  count,
   danger = false,
   disabled = false,
   minW,
@@ -613,20 +616,27 @@ function button({
           ? "text-weak"
           : "text-strong";
   const size = compact ? 28 : control.h;
+  const glyph = symbol ? icon(symbol, ink) : null;
   const node = ui.row(
     {
       key,
       role: "button",
       label: title,
-      selected,
+      selected: selected || open,
       ...action(disabled ? undefined : onPress),
       center: true,
       ...control,
       ...(minW ? { minW } : {}),
-      ...(symbol && !showTitle ? { w: size, px: 0 } : { px: compact ? 10 : control.px }),
+      ...(symbol && !showTitle && !count ? { w: size, px: 0 } : { px: compact ? 10 : control.px }),
       shadow: ghost ? undefined : emphasized ? "primary" : control.shadow,
       h: size,
-      fill: ghost ? undefined : emphasized ? "surface-inverse" : "surface-hover",
+      fill: emphasized
+        ? "surface-inverse"
+        : open
+          ? "surface-press"
+          : ghost
+            ? undefined
+            : "surface-hover",
       hover: disabled
         ? undefined
         : ghost
@@ -637,10 +647,11 @@ function button({
       press: emphasized ? "surface-inverse-hover" : "surface-press",
     },
     [
-      symbol ? icon(symbol, ink) : null,
+      spinning === undefined ? glyph : ui.spin({ id: key, active: spinning }, [glyph]),
       !symbol || showTitle
         ? label(title, "control", { weight: quiet ? 400 : 500, color: ink })
         : null,
+      count ? label(String(count), "count", { key: key + "-count", tabular: true }) : null,
       trailingSymbol ? icon(trailingSymbol, ink, 12) : null,
       keys ? label(keys, "hint", { color: emphasized ? ink : "text-weaker" }) : null,
     ],
@@ -2215,6 +2226,27 @@ function toolbarActions(children) {
   return ui.row({ align: "center", shrink: false, gap: toolbarLayout.gap }, children);
 }
 
+function syncStatus({ key, syncedAt, syncing = false, compact = false, onRefresh }) {
+  return ui.row({ align: "center", shrink: false, gap: toolbarLayout.groupGap }, [
+    syncedAt && !compact
+      ? label("Synced " + ago(syncedAt).toLowerCase(), "meta", {
+          key: key + "-last-sync",
+          shrink: false,
+        })
+      : null,
+    button({
+      key: key + "-refresh",
+      title: "Refresh",
+      symbol: "reload",
+      spinning: syncing,
+      disabled: !onRefresh,
+      onPress: () => {
+        if (!syncing) onRefresh();
+      },
+    }),
+  ]);
+}
+
 function toolbar(children, key = "surface-toolbar") {
   return ui.row(
     {
@@ -3089,6 +3121,7 @@ module.exports = {
   toolbar,
   toolbarLayout,
   toolbarActions,
+  syncStatus,
   pageHeader,
   divider,
   card,

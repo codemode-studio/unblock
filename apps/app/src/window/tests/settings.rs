@@ -188,7 +188,7 @@ fn live_settings_matches_paper_geometry_and_handles_real_settings() {
     assert_eq!(rect(&rt, "settings-main"), [434., 98., 794., 704.]);
     assert_eq!(rect(&rt, "page-settings-header"), [470., 98., 722., 68.]);
     let close_btn = rect(&rt, "workspace-page-close");
-    assert_eq!([close_btn[2], close_btn[3]], [28., 28.]);
+    assert_eq!([close_btn[2], close_btn[3]], [32., 32.]);
     assert_eq!(close_btn[0] + close_btn[2], 1192.);
     assert!(
         rt.find("settings-layer").is_none() && !shows(&rt, "User") && !shows(&rt, "Space"),
@@ -1898,7 +1898,7 @@ fn about_shows_health_and_persists_the_update_track_without_opening_setup() {
     rt.frame(0.2);
     assert!(rt.find("settings-machine").is_none());
     assert!(shows(&rt, env!("CARGO_PKG_VERSION")));
-    assert_eq!(rect(&rt, "about-copy")[3], 28.);
+    assert_eq!(rect(&rt, "about-copy")[3], 32.);
     assert!(!shows(&rt, "App") && rt.find("about-setup").is_none());
     let status = rx.try_recv().expect("About reads kernel health");
     assert_eq!(status["method"], "kernel.status");

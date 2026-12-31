@@ -1636,6 +1636,7 @@ module.exports = function createProjectSettingsViews(host) {
             key: key + "-copy",
             title: "Copy command",
             symbol: "copy",
+            size: control.h,
             onPress: () => {},
           }),
         ]),
@@ -1665,7 +1666,8 @@ module.exports = function createProjectSettingsViews(host) {
           iconButton({
             key: "project-script-edit-" + i,
             title: "Edit script",
-            symbol: "more",
+            symbol: "rename",
+            size: control.h,
             onPress: disabled ? undefined : () => edit(s),
           }),
         ),

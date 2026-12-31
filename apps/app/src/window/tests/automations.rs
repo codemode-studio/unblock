@@ -811,6 +811,8 @@ fn events_have_a_limit_to_set_and_say_why_they_wait_or_started_nothing() {
     );
     assert!(shows(&rt, "Waiting: 10 runs this hour"));
     assert!(element(&rt, "automation-run").focusable);
+    let [start, options] = ["automation-run", "automation-options"].map(|key| rect(&rt, key));
+    assert_eq!(options[0], start[0] + start[2] + 8.);
     click(&mut rt, "automation-limit");
     click(&mut rt, "automation-limit-menu-25");
     assert!(shows(&rt, "25 runs an hour"));

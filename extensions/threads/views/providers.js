@@ -45,6 +45,7 @@ const {
   tooltip,
   radius,
   row,
+  selectTrigger,
   settingsControlGap,
   settingsControls,
   sectionHeading,
@@ -52,7 +53,6 @@ const {
   selection,
   spaceTile,
   textField,
-  toolbarActions,
   emptyState,
   control,
   grip,
@@ -1605,6 +1605,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
           key: "provider-remove-identity",
           title: "Remove provider",
           symbol: "delete",
+          size: control.h,
           color: "status-danger",
           onPress: offline() || saving || activeFlow ? undefined : () => removeIdentity(p),
         })
@@ -1621,7 +1622,6 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
         ? button({
             key: "provider-auth-cancel",
             title: "Cancel",
-            compact: true,
             disabled: offline() || !!pendingCall || !state?.flowId,
             onPress: () => cancelSignIn(p),
           })
@@ -1637,7 +1637,6 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
               button({
                 key: "provider-auth-open-browser",
                 title: "Open browser",
-                compact: true,
                 primary: !needsManualCallback,
                 onPress: () => {},
               }),
@@ -1654,7 +1653,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
                   key: "provider-auth-copy-url",
                   title: authCopied === "url" ? "Copied link" : "Copy sign-in link",
                   symbol: authCopied === "url" ? "check" : "copy",
-                  size: 28,
+                  size: control.h,
                   onPress: () => {},
                 }),
               ],
@@ -1666,37 +1665,16 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
         if (showMethodPicker) {
           const methodDisabled = offline() || !!pendingCall || probing;
           controls.push(
-            row(
-              {
-                key: methodTriggerKey,
-                role: "button",
-                label: "Sign-in method: " + selectedMethod.name,
-                focusable: !methodDisabled,
-                disabled: methodDisabled,
-                onPress: methodDisabled
-                  ? undefined
-                  : () => {
-                      authMethodOpen = !authMethodOpen;
-                    },
-                h: 28,
-                px: 10,
-                gap: 6,
-                align: "center",
-                radius: radius.lg,
-                fill: authMethodOpen ? "surface-press" : "surface-1",
-                hover: methodDisabled ? undefined : "surface-2",
-                press: "surface-press",
-                shadow: "button",
-                shrink: false,
+            selectTrigger({
+              key: methodTriggerKey,
+              title: "Sign-in method",
+              valueText: selectedMethod.name,
+              open: authMethodOpen,
+              disabled: methodDisabled,
+              onPress: () => {
+                authMethodOpen = !authMethodOpen;
               },
-              [
-                label(selectedMethod.name, "control", {
-                  color: methodDisabled ? "text-weaker" : "text-strong",
-                  shrink: false,
-                }),
-                icon("down", methodDisabled ? "icon-weaker" : "icon-base", 12),
-              ],
-            ),
+            }),
           );
         }
         if (isSignedIn) {
@@ -1704,7 +1682,6 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
             button({
               key: "provider-change-account",
               title: "Change account",
-              compact: true,
               disabled: offline() || !!pendingCall || probing,
               onPress: () => startSignIn(p),
             }),
@@ -1714,7 +1691,6 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
               button({
                 key: "provider-sign-out",
                 title: "Sign out",
-                compact: true,
                 disabled: offline() || !!pendingCall || probing,
                 onPress: () => {
                   confirmLogoutFor = p.id;
@@ -1728,7 +1704,6 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
             button({
               key: "provider-sign-in",
               title: retry ? "Retry sign-in" : "Sign in",
-              compact: true,
               primary: true,
               disabled: offline() || !!pendingCall || probing,
               onPress: () => startSignIn(p),
@@ -1744,6 +1719,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
             key: "provider-refresh",
             title: !canAuth && p.auth?.status === "unauthenticated" ? "Check sign-in" : "Refresh",
             symbol: "reload",
+            size: control.h,
             onPress: offline() || request ? undefined : () => refresh(true),
           })
         : null;
@@ -1820,7 +1796,6 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
                 button({
                   key: "provider-auth-copy-code",
                   title: authCopied === "code" ? "Copied" : "Copy code",
-                  compact: true,
                   minW: 90,
                   onPress: () => {},
                 }),
@@ -1869,7 +1844,6 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
             button({
               key: "provider-auth-continue",
               title: "Continue",
-              compact: true,
               primary: true,
               disabled: offline() || !!pendingCall,
               onPress: () => completeSignIn(p),
@@ -1881,11 +1855,10 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
 
     if (credentialFields?.length) {
       const credentialRow = compact ? col : row;
-      const submit = toolbarActions([
+      const submit = settingsControls([
         button({
           key: "provider-auth-connect",
           title: "Connect",
-          compact: true,
           primary: true,
           disabled: offline() || !!pendingCall,
           onPress: () => respondCredentials(p, interaction),
@@ -1993,7 +1966,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
               {
                 grow: 1,
                 minW: 0,
-                h: 28,
+                h: control.h,
                 px: 12,
                 gap: 6,
                 radius: radius.lg,
@@ -2024,7 +1997,6 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
                     button({
                       key: "provider-copy-command",
                       title: copied ? "Copied" : "Copy command",
-                      compact: true,
                       minW: 118,
                       onPress() {},
                     }),
@@ -2711,7 +2683,6 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
               ? button({
                   key: "provider-edit-in-" + space.id,
                   title: "Edit settings",
-                  compact: true,
                   disabled: offline() || !host.canOpenSpace(space),
                   onPress: () => host.editInSpace(space),
                 })
@@ -3152,6 +3123,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
             key: "providers-refresh",
             title: "Refresh providers",
             symbol: "reload",
+            size: control.h,
             onPress: offline() ? undefined : () => refresh(true),
           })
         : null,
@@ -3297,7 +3269,6 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
           ctx.spaceLayer === "space" && settingFor(modelPresetsKey)?.layer === "space"
             ? button({
                 key: "provider-presets-reset",
-                compact: true,
                 quiet: true,
                 title: "Use shared presets",
                 disabled: offline() || presetCalls.size > 0,
@@ -3306,8 +3277,9 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
             : null,
           button({
             key: "provider-presets-add",
-            compact: true,
             title: "Add preset",
+            symbol: "plus",
+            showTitle: true,
             disabled: offline() || !presetCandidate,
             onPress: offline() || !presetCandidate ? undefined : () => savePreset(presetCandidate),
           }),

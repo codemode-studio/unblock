@@ -362,7 +362,8 @@ fn pull_request_tabs_and_verdicts_show_whole_names_down_to_the_narrowest_panel()
     let checks: Vec<_> = (0..12)
         .map(|i| json!({"name": format!("Check {i}"), "status": "success", "url": null}))
         .collect();
-    deliver(&mut rt, &stream, detail(7, json!({ "checks": checks })));
+    let url = "https://github.com/donnes-personal/monodrive-desktop/pull/7";
+    deliver(&mut rt, &stream, detail(7, json!({ "checks": checks, "url": url })));
     rt.click("pr-compose");
     rt.frame(0.3);
     rt.click("pr-review-open");
@@ -389,6 +390,11 @@ fn pull_request_tabs_and_verdicts_show_whole_names_down_to_the_narrowest_panel()
         rt.pointer_up(x + by, y);
         rt.frame(0.4);
         assert_eq!(rect(&rt, "panel")[2], width);
+        let [panel, actions] = ["panel", "pr-actions"].map(|key| rect(&rt, key));
+        assert!(
+            actions[0] + actions[2] <= panel[0] + panel[2] - 12.,
+            "the actions leave a {width} wide panel"
+        );
         whole(&rt, &tabs);
         if rt.find("pr-verdict").is_none() {
             rt.click("pr-compose");

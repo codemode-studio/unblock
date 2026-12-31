@@ -13,7 +13,7 @@ const {
   label,
   radius,
   row,
-  toolbarActions,
+  settingsControls,
 } = require("./view");
 
 const POPULAR = "Popular";
@@ -346,7 +346,7 @@ module.exports = function createTemplates({
           entry.error
             ? feedback("workflow-setup-error", entry.error, { inline: true })
             : box({ grow: 1 }),
-          toolbarActions([
+          settingsControls([
             button({
               key: "workflow-setup-cancel",
               title: "Cancel",

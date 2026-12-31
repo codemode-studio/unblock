@@ -58,7 +58,7 @@ function referenceParts(symbol, scope, name) {
   ];
 }
 
-const referenceBox = { minW: 0, h: 24, px: 4, gap: 6, radius: radius.md };
+const referenceBox = { minW: 0, shrink: true, h: 24, px: 4, gap: 6, radius: radius.md };
 
 function folderFor(projectId, input, cwd) {
   if (!projectId) return cwd;

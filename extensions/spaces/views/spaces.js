@@ -1,6 +1,7 @@
 const {
   button,
   col,
+  control,
   confirmDialog,
   copyText,
   dialog,
@@ -15,7 +16,7 @@ const {
   settingsControlGap,
   spaceTile,
   tile,
-  toolbarActions,
+  settingsControls,
   tooltip,
 } = require("./view");
 const rpc = require("./rpc");
@@ -229,7 +230,7 @@ module.exports = function spaces({ ctx, invoke, open }) {
       [
         spaceTile(target.space, 20),
         field,
-        toolbarActions([
+        settingsControls([
           button({
             key: "space-cancel",
             title: "Cancel",
@@ -279,6 +280,7 @@ module.exports = function spaces({ ctx, invoke, open }) {
           key: "spaces-refresh",
           title: "Refresh spaces",
           symbol: "reload",
+          size: control.h,
           onPress:
             ctx.connected && !write
               ? () => {
@@ -322,7 +324,6 @@ module.exports = function spaces({ ctx, invoke, open }) {
                     ? button({
                         key: "space-launch-" + i,
                         title: "Open in new window",
-                        compact: true,
                         disabled: !!opening || !ctx.connected,
                         onPress: () => launch(s.id),
                       })
@@ -331,7 +332,6 @@ module.exports = function spaces({ ctx, invoke, open }) {
                           key: "space-start-" + i,
                           symbol: "copy",
                           title: "Copy start command",
-                          compact: true,
                           onPress: () => {},
                         }),
                       ])),
@@ -339,6 +339,7 @@ module.exports = function spaces({ ctx, invoke, open }) {
                   key: "space-edit-" + s.id,
                   title: "Edit space",
                   symbol: "rename",
+                  size: control.h,
                   onPress: ctx.connected && !editor && !write ? () => edit(s) : undefined,
                 }),
                 s.id !== "default" && !s.current && !s.running
@@ -346,6 +347,7 @@ module.exports = function spaces({ ctx, invoke, open }) {
                       key: "space-remove-" + s.id,
                       title: "Delete space",
                       symbol: "delete",
+                      size: control.h,
                       color: "status-danger",
                       onPress:
                         ctx.connected && !editor && !write

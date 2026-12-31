@@ -31,10 +31,12 @@ const {
   popoverFacts,
   radius,
   row,
+  syncStatus,
+  settingsControls,
   toolbarActions,
+  toolbarLayout,
   segments,
   windowDrag,
-  control,
   tooltip,
 } = require("./view");
 const rpc = require("./rpc");
@@ -332,6 +334,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   let statusKey = null;
   let linksKey = null;
   let checkKey = null;
+  let checkedAt = null;
   let linkedKey = null;
   let linksStale = false;
   let checksLinks = false;
@@ -344,7 +347,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   const cancelledSignIns = new Map();
   let pending = null;
   let error = null;
-  let tab = "machines-list";
+  let tab = "list";
   let panel = null;
   let options = null;
   let removing = null;
@@ -420,7 +423,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   let arrivals = 0;
 
   function start(target) {
-    tab = "machines-list";
+    tab = "list";
     refresh();
     sync.close();
     if (target?.link) {
@@ -451,6 +454,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     arrived = null;
     statusKey = linksKey = linkedKey = accessKey = routesKey = hostsKey = pending = null;
     linksStale = checksLinks = false;
+    checkedAt = null;
     codeKey = nearbyKey = shortCode = nearby = null;
     clearTimeout(searching);
     hosts.clear();
@@ -602,6 +606,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           Object.assign({ status: known.get(link.machine) }, link),
         );
         read.links = true;
+        if (frame.id === checkKey) checkedAt = Date.now();
         detectLinked();
         const { item } = panel ?? {};
         if (item?.type === "link" && !links.some((link) => link.machine === item.machine))
@@ -1259,7 +1264,13 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
             again,
           ]),
       (width < 388 ? col : row)(
-        { key: "machines-share-options", w: "full", center: true, gap: 6, shrink: false },
+        {
+          key: "machines-share-options",
+          w: "full",
+          center: true,
+          gap: toolbarLayout.gap,
+          shrink: false,
+        },
         [
           edit("access", form.level, accessLevels[form.level]),
           edit("network", current.id, current),
@@ -2008,7 +2019,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     const { type, data } = item;
     const device = type === "device";
     const link = type === "link";
-    const controls = tab === "machines-map" ? sync.controls(item, { anchor: panel.anchor }) : [];
+    const controls = tab === "map" ? sync.controls(item, { anchor: panel.anchor }) : [];
     const remove = removalOf(item);
     const busy = !!pending || !ctx.connected;
     return [
@@ -2109,7 +2120,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     }
     if (!item) return anchor === "machines-add" ? setupDialog(chrome) : shareDialog(chrome);
     const request = item.type === "request";
-    const routes = tab === "machines-list" && !request && item.type !== "device";
+    const routes = tab === "list" && !request && item.type !== "device";
     const title = routes
       ? "Routes"
       : request
@@ -2124,8 +2135,8 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         key: "machine-popover",
         anchor,
         side: "bottom",
-        align: tab === "machines-map" && item.type === "local" ? "start" : "end",
-        width: tab === "machines-map" && item.type !== "device" ? 302 : routes ? 420 : 372,
+        align: tab === "map" && item.type === "local" ? "start" : "end",
+        width: tab === "map" && item.type !== "device" ? 302 : routes ? 420 : 372,
         maxH: height - 96,
         scrollY: true,
         label: title,
@@ -2133,7 +2144,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         onDismiss: dismiss,
       },
       [
-        request || tab === "machines-map"
+        request || tab === "map"
           ? null
           : row({ key: "machine-title", w: "full", align: "center" }, [
               label(title, "card", { grow: 1 }),
@@ -2188,7 +2199,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           ),
         ]),
         data.phrase
-          ? toolbarActions([
+          ? settingsControls([
               button({
                 key: key + "-decline",
                 title: "Decline",
@@ -2918,24 +2929,25 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
               compact ? null : label("Machines", "card"),
               segments(
                 [
-                  { key: "machines-list", title: "List" },
-                  { key: "machines-map", title: "Map" },
+                  { key: "list", title: "List" },
+                  { key: "map", title: "Map" },
                 ],
                 tab,
                 (next) => {
                   dismiss();
                   tab = next;
                 },
+                "machines",
+                true,
               ),
               box({ grow: 1 }),
               links.length
-                ? iconButton({
-                    key: "machines-refresh",
-                    title: "Check linked machines",
-                    symbol: "reload",
-                    size: control.h,
-                    spinning: !!checkKey && linksKey === checkKey,
-                    onPress: ctx.connected
+                ? syncStatus({
+                    key: "machines",
+                    syncedAt: checkedAt,
+                    syncing: !!checkKey && linksKey === checkKey,
+                    compact: width - chrome.headerInset < 640,
+                    onRefresh: ctx.connected
                       ? () => {
                           if (linksKey || pending) return;
                           dismiss();
@@ -2949,7 +2961,6 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
                 key: "machines-pair",
                 title: "Share",
                 symbol: "link",
-                primary: true,
                 disabled: !!pending || !ctx.connected || !machine,
                 onPress: () => select("machines-pair"),
               }),
@@ -2957,6 +2968,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
                 key: "machines-add",
                 title: "Set up machine",
                 symbol: "plus",
+                primary: true,
                 showTitle: !compact,
                 disabled: !!pending || !ctx.connected,
                 onPress: () => select("machines-add"),
@@ -2981,7 +2993,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
               },
             })
           : null,
-        tab === "machines-list"
+        tab === "list"
           ? list([local, ...peers, ...unlinked].filter(Boolean), devicesOnly, width)
           : map(local, [...peers, ...devicesOnly], width, chrome.height),
         popover(chrome, peers),

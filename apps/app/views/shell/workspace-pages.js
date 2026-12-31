@@ -3372,7 +3372,13 @@ function renderBots(chrome) {
         })
       : row({ w: "full", grow: 1, center: true }, [
           bots.loaded
-            ? button({ key: "create-bot", title: "New bot", compact: true, onPress: newBot })
+            ? button({
+                key: "create-bot",
+                title: "New bot",
+                symbol: "plus",
+                showTitle: true,
+                onPress: newBot,
+              })
             : null,
         ]),
   ]);

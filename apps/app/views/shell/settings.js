@@ -2100,7 +2100,7 @@ module.exports = function createView({
           key: "workspace-page-close",
           title: "Close",
           symbol: "close",
-          size: 28,
+          size: 32,
           iconSize: 14,
           corner: radius.lg,
           onPress: dismiss,

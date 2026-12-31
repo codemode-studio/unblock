@@ -27,7 +27,9 @@ const {
   rowPace,
   selection,
   splitButton,
+  syncStatus,
   tabRadius,
+  tabSize,
   tile,
   toolbarActions,
   toolbarLayout,
@@ -238,9 +240,6 @@ const lineCount = (count) =>
 function chip(text) {
   return sharedChip({ text, tone: "subtle" });
 }
-
-const toolbarH = toolbarLayout.size;
-const toolbarTabH = toolbarH - 2 * track.pad;
 
 function propertyRow(key, symbol, name, children) {
   return row({ key, w: "full", h: 26, align: "center", gap: 8, shrink: false }, [
@@ -586,7 +585,7 @@ function createView({
         key: "inbox-filter",
         role: "radiogroup",
         label: "Inbox sources",
-        h: toolbarH,
+        h: control.h,
         gap: 2,
         align: "center",
         shrink: false,
@@ -602,7 +601,7 @@ function createView({
               label: tab.title,
               selected,
               focusable: true,
-              h: toolbarTabH,
+              h: tabSize,
               px: 10,
               gap: 5,
               center: true,
@@ -625,7 +624,7 @@ function createView({
                 ? icon(
                     tab.symbol,
                     selected ? "icon-strong" : "icon-base",
-                    12,
+                    14,
                     "grid",
                     undefined,
                     selected,
@@ -652,8 +651,7 @@ function createView({
               key: "inbox-add-source",
               title: "Add inbox source",
               symbol: "plus",
-              size: toolbarTabH,
-              iconSize: 12,
+              size: tabSize,
               color: "text-weaker",
               corner: tabRadius(),
               onPress: () => {
@@ -667,42 +665,21 @@ function createView({
   }
 
   function headerButton({ key, title, symbol, menu: name, count }) {
-    return tooltip({ text: title, side: "bottom" }, [
-      row(
-        {
-          key,
-          role: "button",
-          label: title,
-          focusable: true,
-          onPress: () => {
-            filterSub = null;
-            openMenu = openMenu === name ? null : name;
-            onlyPage();
-          },
-          ...control,
-          h: toolbarH,
-          px: onePane ? 7 : 10,
-          gap: 6,
-          shrink: false,
-          fill: openMenu === name ? "surface-press" : "surface-hover",
-          hover: "surface-2",
-          press: "surface-press",
-        },
-        [
-          icon(symbol, "icon-base", 13),
-          onePane ? null : label(title, "control", { color: "text-strong", weight: 500 }),
-          count
-            ? label(String(count), "meta", {
-                key: key + "-count",
-                size: 11,
-                lineHeight: 14,
-                color: "text-weaker",
-                tabular: true,
-              })
-            : null,
-        ],
-      ),
-    ]);
+    return button({
+      key,
+      title,
+      symbol,
+      count,
+      showTitle: !onePane,
+      trailingSymbol: onePane ? undefined : "down",
+      open: openMenu === name,
+      tooltipSide: "bottom",
+      onPress: () => {
+        filterSub = null;
+        openMenu = openMenu === name ? null : name;
+        onlyPage();
+      },
+    });
   }
 
   function sortMenu() {
@@ -1640,7 +1617,6 @@ function createView({
       .filter(Boolean)
       .toSorted()
       .at(-1);
-    const lastSyncText = lastReadAt ? formatAge(lastReadAt) : null;
     const busy = working();
     const filterCount = Object.keys(chosenFilters(inbox)).length;
     const hasQuery = !!inbox.query?.trim();
@@ -1715,40 +1691,32 @@ function createView({
           ]),
           empty ? null : sourceTabs(sources),
           box({ grow: 1, minW: 8 }),
-          !empty && lastSyncText && !onePane
-            ? label(
-                lastSyncText === "Now" ? "Synced just now" : "Synced " + lastSyncText + " ago",
-                "meta",
-                { key: "inbox-last-sync", color: "text-weaker", shrink: false },
-              )
-            : null,
           empty
             ? null
-            : toolbarActions([
-                headerButton({ key: "inbox-sort", title: "Sort", symbol: "sort", menu: "sort" }),
-                headerButton({
-                  key: "inbox-filters",
-                  title: "Filters",
-                  symbol: "filter",
-                  menu: "filters",
-                  count: filterCount,
-                }),
-                iconButton({
-                  key: "inbox-refresh",
-                  title: "Refresh",
-                  symbol: "reload",
-                  size: toolbarH,
-                  iconSize: 14,
-                  color: !ctx.connected || !!inbox.refreshKey ? "icon-weaker" : undefined,
-                  onPress:
-                    !ctx.connected || !!inbox.refreshKey
-                      ? undefined
-                      : () => {
-                          inbox.error = null;
-                          inbox.refreshKey = invoke("inbox.refresh", {});
-                        },
-                }),
-              ]),
+            : syncStatus({
+                key: "inbox",
+                syncedAt: lastReadAt && Date.parse(lastReadAt),
+                syncing: !!inbox.refreshKey,
+                compact: onePane,
+                onRefresh: ctx.connected
+                  ? () => {
+                      inbox.error = null;
+                      inbox.refreshKey = invoke("inbox.refresh", {});
+                    }
+                  : undefined,
+              }),
+          empty
+            ? null
+            : headerButton({ key: "inbox-sort", title: "Sort", symbol: "sort", menu: "sort" }),
+          empty
+            ? null
+            : headerButton({
+                key: "inbox-filters",
+                title: "Filters",
+                symbol: "filter",
+                menu: "filters",
+                count: filterCount,
+              }),
         ],
       ),
     ]);
@@ -1862,7 +1830,7 @@ function createView({
                           px: 10,
                           pt: 10,
                           pb: 4,
-                          gap: 6,
+                          gap: toolbarLayout.groupGap,
                           align: "center",
                           shrink: false,
                         },

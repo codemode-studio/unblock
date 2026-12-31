@@ -92,7 +92,6 @@ function updateRow(update, pending, error, run) {
     ? button({
         key: "about-update",
         title,
-        compact: true,
         primary: command === "updater.restart",
         disabled: !command || !!pending,
         onPress: () => run(command),
@@ -228,7 +227,6 @@ module.exports = function about(host) {
                 button({
                   key: "about-copy",
                   minW: 100,
-                  compact: true,
                   title: copied ? "Copied" : "Copy details",
                   onPress: () => {},
                 }),
@@ -272,7 +270,6 @@ module.exports = function about(host) {
               button({
                 key: "about-licenses",
                 title: license ? "Hide licenses" : "View licenses",
-                compact: true,
                 onPress: () => {
                   license = license ? null : notices[0].key;
                 },

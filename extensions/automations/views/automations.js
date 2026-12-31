@@ -60,7 +60,7 @@ const {
   settingsSwitch,
   textarea,
   tile,
-  toolbarActions,
+  settingsControls,
   virtualRows,
   windowDrag,
 } = require("./view");
@@ -1295,7 +1295,7 @@ module.exports = function createPage({
         entry.error
           ? feedback("automation-form-error", entry.error, { inline: true })
           : box({ grow: 1 }),
-        toolbarActions([
+        settingsControls([
           button({ key: "automation-cancel", title: "Cancel", tooltip: false, onPress: onCancel }),
           button({
             key: "automation-save",
@@ -1370,6 +1370,7 @@ module.exports = function createPage({
             key: "automation-back",
             title: "Back to the list",
             symbol: "left",
+            size: 32,
             onPress: () => {
               closeMenus();
               reading = false;
@@ -1405,7 +1406,7 @@ module.exports = function createPage({
             minW: 0,
             truncate: true,
           }),
-      toolbarActions([
+      settingsControls([
         iconTextButton({
           key: "automation-run",
           title: "Run now",

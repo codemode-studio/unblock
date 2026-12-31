@@ -607,6 +607,43 @@ fn management_machines_turn_the_check_icon_until_the_answer_and_finish_the_turn(
 }
 
 #[test]
+fn management_machines_say_when_they_last_synced_beside_refresh() {
+    let (mut rt, rx, _) = management_machines();
+    rt.frame(0.3);
+    assert!(
+        rt.find("machines-last-sync").is_none(),
+        "a failed check is not a sync"
+    );
+    rt.click("machines-refresh");
+    let check = next_page_rpc(&rx, "machines.links");
+    reply(
+        &mut rt,
+        &check,
+        json!({"links":[{"machine":"private-sample-remote","name":"private-sample-link","level":"read-only","status":"reachable"}]}),
+    );
+    rt.frame(0.3);
+    assert!(shows(&rt, "Synced just now"));
+    let [synced, refresh, share, add] = [
+        "machines-last-sync",
+        "machines-refresh",
+        "machines-pair",
+        "machines-add",
+    ]
+    .map(|key| rect(&rt, key));
+    assert!((synced[0] + synced[2] + 8. - refresh[0]).abs() < 1.);
+    assert_eq!(refresh[2..], [32., 32.]);
+    assert_eq!([share[3], add[3]], [32., 32.]);
+    assert_eq!(share[0], refresh[0] + refresh[2] + 8.);
+    assert_eq!(add[0], share[0] + share[2] + 8.);
+
+    rt.set_viewport((820., 700.), 1.);
+    rt.frame(0.3);
+    assert!(rt.find("machines-last-sync").is_none());
+    let [page, add] = ["page-machines", "machines-add"].map(|key| rect(&rt, key));
+    assert!(add[0] + add[2] <= page[0] + page[2]);
+}
+
+#[test]
 fn management_machines_map_moves_with_the_pointer_and_zooms_around_it() {
     let (mut rt, _rx, _) = management_machines();
     rt.click("machines-map");

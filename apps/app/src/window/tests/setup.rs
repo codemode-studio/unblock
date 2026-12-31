@@ -2396,7 +2396,7 @@ fn provider_sign_in_ignores_late_callback_and_credential_replies() {
     let cancel = element(&rt, "provider-auth-cancel").rect;
     assert_eq!(
         [cancel[0], cancel[1]],
-        [connect[0] + connect[2] + 4., connect[1]],
+        [connect[0] + connect[2] + 8., connect[1]],
         "Cancel belongs immediately to the right of Connect"
     );
     rt.click("provider-auth-cred-input-grok-apiKey");

@@ -223,20 +223,27 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     let sort = rect(&rt, "inbox-sort");
     let filters = rect(&rt, "inbox-filters");
     let refresh = rect(&rt, "inbox-refresh");
-    assert_eq!(filter[3], 28.);
-    assert_eq!(active_tab[3], 22.);
-    assert_eq!(sort[3], 28.);
-    assert_eq!(filters[3], 28.);
-    assert_eq!(filters[0], sort[0] + sort[2] + 4.);
-    assert_eq!(refresh[0], filters[0] + filters[2] + 4.);
+    let synced = rect(&rt, "inbox-last-sync");
+    assert_eq!(filter[3], 32.);
+    assert_eq!(active_tab[3], 26.);
+    assert_eq!(sort[3], 32.);
+    assert_eq!(filters[3], 32.);
+    assert!((synced[0] + synced[2] + 8. - refresh[0]).abs() < 1.);
+    assert_eq!(sort[0], refresh[0] + refresh[2] + 8.);
+    assert_eq!(filters[0], sort[0] + sort[2] + 8.);
     assert!(rt.find("inbox-source-github").is_some());
     assert!(rt.find("inbox-add-source").is_some());
     assert!(
         filter[0] >= title[0] + title[2] + 7. && filter[2] < 400.,
         "segmented source filter must sit beside title with natural width: {filter:?}"
     );
-    assert_eq!(refresh[3], 28.);
-    assert!((refresh[0] + refresh[2] - (header[0] + header[2] - 12.)).abs() < 1.5);
+    assert_eq!(refresh[2..], [32., 32.]);
+    assert_eq!(
+        element(&rt, "inbox-refresh").fill,
+        element(&rt, "inbox-sort").fill,
+        "a flat Refresh beside raised buttons makes even gaps look uneven"
+    );
+    assert!((filters[0] + filters[2] - (header[0] + header[2] - 12.)).abs() < 1.5);
     assert!(rt.find("inbox-mark-all-read").is_none());
 
     let list_pane = rect(&rt, "inbox-list");
@@ -777,6 +784,7 @@ fn a_window_too_narrow_for_two_panes_shows_the_inbox_list_then_one_item() {
         x >= page[0] && x + w <= page[0] + page[2]
     };
     assert!(inside(&rt, "inbox-list") && inside(&rt, "inbox-refresh"));
+    assert!(inside(&rt, "inbox-filters") && rt.find("inbox-last-sync").is_none());
     assert!(rt.find("inbox-detail").is_none());
 
     rt.click("inbox-item-0");

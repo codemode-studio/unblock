@@ -425,8 +425,6 @@ module.exports = function createGithubSettingsViews(host, folder) {
           title: "Refresh GitHub accounts",
           symbol: "reload",
           size: control.h,
-          iconSize: 14,
-          color: "icon-base",
           onPress:
             !state.connected || state.disabled || entry.readKey || entry.saveKey
               ? undefined
@@ -440,8 +438,6 @@ module.exports = function createGithubSettingsViews(host, folder) {
               title: isSpaceScope ? "Inherit from All spaces" : "Use automatic GitHub account",
               symbol: "revert",
               size: control.h,
-              iconSize: 14,
-              color: "icon-base",
               onPress: busy
                 ? undefined
                 : () => chooseAccount(entry, null, state, { inherit: isSpaceScope }),
@@ -602,7 +598,6 @@ module.exports = function createGithubSettingsViews(host, folder) {
                 button({
                   key: "github-account-use-active",
                   title: "Use Automatic",
-                  compact: true,
                   disabled: busy,
                   onPress: () => chooseAccount(entry, null, state),
                 }),

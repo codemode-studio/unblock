@@ -999,6 +999,7 @@ function commentsSection(input, state, request) {
                   ? "Filter"
                   : filters.find((f) => f.key === state.filter).title,
               symbol: "filter",
+              trailingSymbol: "down",
               showTitle: true,
               compact: true,
               quiet: true,
@@ -1315,25 +1316,28 @@ function inlineCommentEditor(state) {
         },
         onSubmit: () => queueInlineDraft(state),
       }),
-      row({ w: "full", gap: 6, justify: "end", align: "center", shrink: false }, [
-        button({
-          key: "pr-inline-comment-cancel",
-          title: "Cancel",
-          compact: true,
-          quiet: true,
-          onPress: () => {
-            state.inlineDraft = null;
-          },
-        }),
-        button({
-          key: "pr-inline-comment-add",
-          title: "Add to review",
-          compact: true,
-          primary: true,
-          disabled: !draft.text.trim(),
-          onPress: () => queueInlineDraft(state),
-        }),
-      ]),
+      row(
+        { w: "full", gap: ui.toolbarLayout.gap, justify: "end", align: "center", shrink: false },
+        [
+          button({
+            key: "pr-inline-comment-cancel",
+            title: "Cancel",
+            compact: true,
+            quiet: true,
+            onPress: () => {
+              state.inlineDraft = null;
+            },
+          }),
+          button({
+            key: "pr-inline-comment-add",
+            title: "Add to review",
+            compact: true,
+            primary: true,
+            disabled: !draft.text.trim(),
+            onPress: () => queueInlineDraft(state),
+          }),
+        ],
+      ),
     ],
   );
 }
@@ -1571,6 +1575,7 @@ function code(input, state, request) {
               id: "pr-code-filter",
               name: "Filter files",
               placeholder: "Filter files",
+              compact: true,
               value: state.fileFilter,
               valueVersion: state.fileFilterVersion,
               transient: true,
@@ -1852,7 +1857,6 @@ function artifacts(input, request) {
                 title: "Refresh",
                 symbol: "reload",
                 showTitle: true,
-                compact: true,
                 onPress: () => input.review.loadArtifacts(true),
               })
             : null,
@@ -2332,14 +2336,12 @@ function view(input) {
           ? button({
               key: "pr-relink",
               title: "Link #" + detached.number + " to this thread",
-              compact: true,
               onPress: input.review.relink,
             })
           : create
             ? button({
                 key: "pr-create-open",
                 title: "Create pull request",
-                compact: true,
                 primary: true,
                 onPress: create.start,
               })
@@ -2347,7 +2349,6 @@ function view(input) {
               ? button({
                   key: "request-linked",
                   title: "View linked items",
-                  compact: true,
                   onPress: () => input.open("linked"),
                 })
               : null,

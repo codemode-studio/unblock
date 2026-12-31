@@ -809,8 +809,8 @@ fn cross_app_elevation_geometry_and_composer_spacing() {
             machine_r[3]
         );
         assert!(
-            (close_r[3] - 28.).abs() < 0.5,
-            "Settings close button must be 28px tall per Paper spec, got {}",
+            (close_r[3] - machine_r[3]).abs() < 0.5,
+            "Settings close button must match the machine select beside it, got {}",
             close_r[3]
         );
     }

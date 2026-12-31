@@ -189,7 +189,7 @@ module.exports = function createShortcutsSettingsViews(host) {
             })
           : null,
         keys.length
-          ? row({ key: id + "-assigned", gap: 12, align: "center" }, [
+          ? row({ key: id + "-assigned", gap: settingsControlGap, align: "center" }, [
               ...keys.map((entry, index) => {
                 if (entry === replacing) return recorderNode();
                 const caps = keymap.keycaps(entry.shortcut);
