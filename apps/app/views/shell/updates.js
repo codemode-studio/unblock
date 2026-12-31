@@ -364,27 +364,17 @@ module.exports = function updates({ subscribe, unsubscribe, invoke, active, open
       return { text: "Restart in", figure: seconds + "s", act: "Later", run: dismiss };
     const busy = now.machines.filter((machine) => !ended(machine));
     const slowest = busy.toSorted((a, b) => a.startedAt - b.startedAt)[0];
-    const percent = now.active ? downloading(now) : null;
-    if (slowest && Date.now() - slowest.startedAt >= SLOW_AFTER)
+    if (now.active) {
+      const percent = downloading(now);
+      const text = slowest?.label ?? everything.here;
+      const slow = slowest && Date.now() - slowest.startedAt >= SLOW_AFTER;
       return {
-        text: slowest.label,
-        figure: elapsed(slowest.startedAt),
-        color: "status-warning",
+        text,
+        spoken: percent === null ? "Restarting " + text : "Updating " + text + ", " + percent + "%",
         glyph: percent === null ? turning() : ringed(percent),
+        ...(slow && { figure: elapsed(slowest.startedAt), color: "status-warning" }),
       };
-    if (percent !== null)
-      return {
-        text: "Downloading",
-        figure: percent ? percent + "%" : null,
-        glyph: ringed(percent),
-      };
-    if (now.active)
-      return {
-        text: busy.length
-          ? "Restarting " + (busy.length === 1 ? busy[0].label : plural(busy.length, "machine"))
-          : "Updating…",
-        glyph: turning(),
-      };
+    }
     const failed = now.machines.filter(({ status }) => status === "failed");
     return {
       text: failed.length === 1 ? failed[0].label + " failed" : failed.length + " failed",
@@ -406,7 +396,7 @@ module.exports = function updates({ subscribe, unsubscribe, invoke, active, open
   }
 
   function capsule(now) {
-    const { text, figure, color = "text-strong", glyph, act, run: press } = capsuleOf(now);
+    const { text, figure, spoken, color = "text-strong", glyph, act, run: press } = capsuleOf(now);
     const failed = !now.active;
     return row(
       {
@@ -423,7 +413,7 @@ module.exports = function updates({ subscribe, unsubscribe, invoke, active, open
           {
             key: "update-details",
             role: "button",
-            label: figure ? text + " " + figure : text,
+            label: spoken ?? (figure ? text + " " + figure : text),
             focusable: true,
             onPress: () => {
               details = !details;
