@@ -1,6 +1,6 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use qrcodegen::{QrCode, QrCodeEcc};
-use rune::{Image, ImageCache, Pixels};
+use rune::{Image, ImageCache, Pixels, SurfaceFit};
 use std::{
     cell::RefCell,
     collections::{HashMap, VecDeque},
@@ -35,12 +35,15 @@ const MAX_QR_PAYLOAD_BYTES: usize = 2048;
 const QR_QUIET_ZONE_MODULES: usize = 4;
 const QR_TARGET_MIN_PX: usize = 376;
 
+const FULL_SIDE: f32 = 744.;
+const TILE_SIDES: [f32; 3] = [96., 192., 384.];
+
 struct Loaded {
     revision: Arc<AtomicU64>,
     waker: Arc<Mutex<Option<rune::Waker>>>,
     cache: ImageCache,
     handles: RefCell<HandleRing>,
-    file_revisions: RefCell<HashMap<PathBuf, String>>,
+    file_revisions: RefCell<HashMap<(PathBuf, Option<u32>), String>>,
 }
 
 thread_local! {
@@ -123,6 +126,9 @@ pub fn resolve_image(src: &str, cwd: Option<&str>) -> Option<Image> {
     resolve_image_at(src, cwd, None)
 }
 
+/// The image at `src` with only the pixels a tile `size` points on its longer side draws. The
+/// renderer drops icons from the window once the images it holds pass 48 MiB, which a few
+/// screenshots reach at full size.
 pub fn resolve_image_at(src: &str, cwd: Option<&str>, size: Option<f32>) -> Option<Image> {
     if src.contains('\0') {
         return None;
@@ -149,8 +155,10 @@ pub fn resolve_image_at(src: &str, cwd: Option<&str>, size: Option<f32>) -> Opti
     let fixture = resolve_local_path(trimmed, cwd)
         .and_then(|path| FIXTURE_FILES.with(|files| files.borrow().get(&path).cloned()));
     if let Some(fixture) = fixture {
-        return resolve_image(&fixture, None);
+        return resolve_image_at(&fixture, None, size);
     }
+    let tile = size.and_then(|size| TILE_SIDES.into_iter().find(|side| size <= *side));
+    let variant = tile.map(|side| side as u32);
     LOADED.with(|loaded| {
         let cache = &loaded.cache;
         let once = |key: String, load: &dyn Fn() -> Option<Image>| {
@@ -168,17 +176,15 @@ pub fn resolve_image_at(src: &str, cwd: Option<&str>, size: Option<f32>) -> Opti
             return once(format!("builtin:{trimmed}"), &|| Some(cache.load(bytes)));
         }
         if trimmed.starts_with("data:") {
-            let raster =
-                if trimmed.starts_with("data:image/svg+xml") && size.is_some_and(|s| s <= 96.) {
-                    96.
-                } else {
-                    744.
-                };
-            let key = format!("data:{raster}:{}", sha256_hex(trimmed.as_bytes()));
-            return once(key, &|| decode_data_url(cache, trimmed, raster));
+            let key = format!("data:{variant:?}:{}", sha256_hex(trimmed.as_bytes()));
+            return once(key, &|| decode_data_url(cache, trimmed, tile));
         }
+        let load = |path: &Path| match tile {
+            Some(side) => cache.file_resized(path, [side; 2], 2.0, SurfaceFit::Fill),
+            None => cache.file(path, FULL_SIDE, 2.0),
+        };
         once(
-            format!("file:{}\0{trimmed}", cwd.unwrap_or_default()),
+            format!("file:{variant:?}:{}\0{trimmed}", cwd.unwrap_or_default()),
             &|| {
                 resolve_in_folder(trimmed, cwd)
                     .filter(|path| {
@@ -189,11 +195,11 @@ pub fn resolve_image_at(src: &str, cwd: Option<&str>, size: Option<f32>) -> Opti
                         let before = loaded
                             .file_revisions
                             .borrow_mut()
-                            .insert(path.clone(), revision.to_owned());
+                            .insert((path.clone(), variant), revision.to_owned());
                         if before.is_some_and(|before| before != revision) {
-                            cache.evict(cache.file(&path, 744.0, 2.0).id());
+                            cache.evict(load(&path).id());
                         }
-                        cache.file(&path, 744.0, 2.0)
+                        load(&path)
                     })
             },
         )
@@ -234,7 +240,7 @@ pub fn resolve_local_path(src: &str, cwd: Option<&str>) -> Option<PathBuf> {
     Some(Path::new(base).join(path))
 }
 
-fn decode_data_url(cache: &ImageCache, url: &str, raster: f32) -> Option<Image> {
+fn decode_data_url(cache: &ImageCache, url: &str, tile: Option<f32>) -> Option<Image> {
     let rest = url.strip_prefix("data:")?;
     let (meta, payload) = rest.split_once(',')?;
     let mime = meta.split(';').next().unwrap_or("").trim();
@@ -250,7 +256,12 @@ fn decode_data_url(cache: &ImageCache, url: &str, raster: f32) -> Option<Image> 
     if bytes.is_empty() {
         return None;
     }
-    Some(cache.load_mime(bytes, mime, raster, 2.0))
+    Some(match tile {
+        Some(side) if mime != "image/svg+xml" => {
+            cache.load_resized(bytes, [side; 2], 2.0, SurfaceFit::Fill)
+        }
+        _ => cache.load_mime(bytes, mime, tile.unwrap_or(FULL_SIDE), 2.0),
+    })
 }
 
 fn percent_decode(input: &str) -> String {
@@ -380,6 +391,46 @@ mod tests {
         ];
         std::fs::remove_dir_all(&base).unwrap();
         assert_eq!(results, [true, true, true, false, false, false, false]);
+    }
+
+    #[test]
+    fn a_tile_holds_the_pixels_it_draws_and_an_edited_file_replaces_every_size() {
+        let folder = crate::scratch_path("tile-pixels");
+        std::fs::create_dir_all(&folder).unwrap();
+        let picture = |width: u32, height: u32| {
+            let mut bytes = Vec::new();
+            let mut encoder = png::Encoder::new(&mut bytes, width, height);
+            encoder.set_color(png::ColorType::Rgba);
+            let mut writer = encoder.write_header().unwrap();
+            let pixels = vec![255; (width * height * 4) as usize];
+            writer.write_image_data(&pixels).unwrap();
+            writer.finish().unwrap();
+            bytes
+        };
+        let sizes = |src: &str| {
+            [Some(16.), Some(64.), Some(180.), Some(600.), None].map(|size| {
+                let image = resolve_image_at(src, folder.to_str(), size).unwrap();
+                image.wait().unwrap()
+            })
+        };
+
+        let screenshot = picture(1000, 1500);
+        std::fs::write(folder.join("shot.png"), &screenshot).unwrap();
+        let drawn = [
+            [192, 288],
+            [192, 288],
+            [384, 576],
+            [1000, 1500],
+            [1000, 1500],
+        ];
+        assert_eq!(sizes("shot.png?1"), drawn);
+        let inline = format!("data:image/png;base64,{}", STANDARD.encode(&screenshot));
+        assert_eq!(sizes(&inline), drawn);
+
+        std::fs::write(folder.join("shot.png"), picture(1500, 1000)).unwrap();
+        let edited = sizes("shot.png?2");
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(edited, drawn.map(|[width, height]| [height, width]));
     }
 
     #[test]

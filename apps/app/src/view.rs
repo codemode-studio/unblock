@@ -1899,7 +1899,8 @@ fn image() -> HostNode {
         {
             return Ok(el().size(size, size).radius(radius).pixels(pixels));
         }
-        let Some(img) = images::resolve_image_at(src, cwd, size) else {
+        let tile = size.or_else(|| cover.then_some(max_w?.max(max_h?)));
+        let Some(img) = images::resolve_image_at(src, cwd, tile) else {
             return fallback.ok_or_else(|| format!("No image at {src}"));
         };
         if !img.is_ready() || img.error().is_some() {
@@ -1935,6 +1936,7 @@ fn image() -> HostNode {
         };
         if zoomable {
             let src_owned = src.to_owned();
+            let cwd_owned = cwd.map(str::to_owned);
             let img_owned = img.clone();
             node = node
                 .role("button")
@@ -1942,11 +1944,13 @@ fn image() -> HostNode {
                 .focusable(true)
                 .cursor(rune::Cursor::ZoomIn)
                 .on_press(move |window: &mut Window, tx: &mut rune::Tx| {
+                    let full = images::resolve_image(&src_owned, cwd_owned.as_deref());
                     window.open_lightbox(
                         LightboxImage {
                             src: src_owned.clone(),
                             alt: alt.clone(),
-                            image: img_owned.clone(),
+                            image: full.unwrap_or_else(|| img_owned.clone()),
+                            preview: Some(img_owned.clone()),
                         },
                         tx,
                     );

@@ -662,7 +662,13 @@ pub(crate) fn poll(window: &mut Window, tx: &mut Tx) -> Polled {
                 if src.starts_with("data:")
                     && let Some(image) = images::resolve_image(&src, None)
                 {
-                    window.open_lightbox(LightboxImage { src, alt, image }, tx);
+                    let picture = LightboxImage {
+                        src,
+                        alt,
+                        image,
+                        preview: None,
+                    };
+                    window.open_lightbox(picture, tx);
                 }
             }
         }

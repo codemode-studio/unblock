@@ -18,6 +18,8 @@ pub struct LightboxImage {
     pub src: String,
     pub alt: String,
     pub image: Image,
+    /// A smaller copy to show until `image` is decoded.
+    pub preview: Option<Image>,
 }
 
 #[derive(Default)]
@@ -984,6 +986,7 @@ pub fn node(
                                 src: src_owned.clone(),
                                 alt: alt_owned.clone(),
                                 image: img_owned.clone(),
+                                preview: None,
                             },
                             tx,
                         );
@@ -1325,10 +1328,15 @@ pub fn render_lightbox(
             .to_owned()
     };
 
-    let (disp_w, disp_h) = match lightbox.image.size() {
-        Some([w, h]) if w > 0 && h > 0 => {
-            let wf = w as f32;
-            let hf = h as f32;
+    let (image, size) = match &lightbox.preview {
+        Some(preview) if !lightbox.image.is_ready() => (preview, preview.intrinsic_size()),
+        _ => (
+            &lightbox.image,
+            lightbox.image.size().map(|size| size.map(|n| n as f32)),
+        ),
+    };
+    let (disp_w, disp_h) = match size {
+        Some([wf, hf]) if wf > 0. && hf > 0. => {
             let scale = (max_w / wf).min(max_h / hf).min(1.0);
             ((wf * scale).max(64.0), (hf * scale).max(64.0))
         }
@@ -1395,7 +1403,7 @@ pub fn render_lightbox(
 
     let picture = el()
         .size(disp_w, disp_h)
-        .pixels(lightbox.image.pixels())
+        .pixels(image.pixels())
         .radius(p.radius.lg);
 
     let dialog = col()
