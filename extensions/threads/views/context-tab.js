@@ -15,12 +15,12 @@ const groups = [
   { id: "conversation", name: "Conversation", color: "chart-orange" },
 ];
 const symbols = {
-  skills: "extensions",
-  memory: "book",
+  skills: "book",
+  memory: "file",
   mcp: "mcp",
   tools: "configure",
   agents: "agent",
-  prompt: "file",
+  prompt: "details",
   rest: "more",
   replies: "chat",
   thinking: "thought",
