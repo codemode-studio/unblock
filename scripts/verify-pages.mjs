@@ -253,6 +253,9 @@ export async function checkPages(tools) {
     // Each page is published after the one before it, as an agent does.
     // oxlint-disable-next-line no-await-in-loop
     await show("machine-" + at, { title: "Machine " + at, html: small(at), height: 200 });
+    // Rune's inspector hangs up after a minute without a request.
+    // oxlint-disable-next-line no-await-in-loop
+    await call("tree");
   }
   await finish(agent, "done", "Twelve machines synced.");
   await wait({ text: "Twelve machines synced." });
