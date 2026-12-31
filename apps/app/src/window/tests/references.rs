@@ -137,9 +137,11 @@ fn a_thread_in_the_menu_has_the_title_and_status_the_sidebar_shows() {
 
     let mut row = listed("thread:2", "Queue renamed");
     row["working"] = json!(true);
+    row["workingSince"] = json!("2026-12-11T14:58:00.000Z");
     let stream = watch["id"].as_str().unwrap();
     deliver(&mut rt, stream, json!({"kind":"row.updated","row":row}));
     until(&mut rt, "the work", |rt| says(rt, "Queue renamed, Working"));
+    assert!(rt.find("reference-elapsed-thread:2").is_some());
     row["needsYou"] = json!("input");
     deliver(&mut rt, stream, json!({"kind":"row.updated","row":row}));
     until(&mut rt, "the question", |rt| {

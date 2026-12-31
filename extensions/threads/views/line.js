@@ -1,6 +1,5 @@
 const {
   row,
-  elapsed,
   tile,
   icon,
   label,
@@ -9,6 +8,7 @@ const {
   trail,
   providerIcon,
   hideOnHover,
+  threadState,
   tooltip,
 } = require("./view");
 
@@ -16,36 +16,8 @@ module.exports = function render(
   view,
   { thread, project, selected, live, age, unsent, byProject, driver, actionsOpen },
 ) {
-  const trailing = thread.needsYou
-    ? trail(
-        tooltip({ text: "Needs attention", side: "right" }, [
-          row({ key: "needs-you-" + thread.threadId, shrink: false }, [
-            icon("attention", "status-warning", 13),
-          ]),
-        ]),
-      )
-    : thread.waitingSince
-      ? tooltip({ text: "Waiting on background work", side: "right" }, [
-          row({ key: "waiting-" + thread.threadId, gap: 4, align: "center", shrink: false }, [
-            icon("waiting", "icon-weaker", 13),
-            live
-              ? elapsed("elapsed-" + thread.threadId, thread.waitingSince, "meta", {
-                  color: "text-weaker",
-                })
-              : label(age, "meta", { shrink: false, tabular: true, color: "text-weaker" }),
-          ]),
-        ])
-      : live && thread.working && thread.workingSince
-        ? elapsed("elapsed-" + thread.threadId, thread.workingSince, "meta", {
-            color: "text-interactive",
-          })
-        : age
-          ? label(age, "meta", {
-              shrink: false,
-              tabular: true,
-              color: thread.working ? "text-interactive" : "text-weaker",
-            })
-          : null;
+  const state = threadState(thread, { age, live });
+  const trailing = thread.needsYou ? trail(state) : state;
   const leadTip = byProject
     ? (thread.providerName ?? thread.provider ?? driver ?? null)
     : (project?.title ?? null);

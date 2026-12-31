@@ -2954,6 +2954,31 @@ function threadStatusIcon(status, side) {
   return withTooltip(icon(status, color, size), text, { side });
 }
 
+/** How a thread's row ends: that it needs you, how long it has worked or waited, or its age. */
+function threadState(thread, { age, live = true, prefix = "" }) {
+  const { threadId, waitingSince, working, workingSince } = thread;
+  const status = threadStatus(thread);
+  const timer = prefix + "elapsed-" + threadId;
+  const aged = (color) =>
+    age ? label(age, "meta", { shrink: false, tabular: true, color }) : null;
+  if (status === "attention")
+    return ui.tooltip({ text: threadStatuses.attention.text, side: "right" }, [
+      ui.row({ key: prefix + "needs-you-" + threadId, shrink: false }, [
+        icon("attention", "status-warning", 13),
+      ]),
+    ]);
+  if (status === "waiting")
+    return ui.tooltip({ text: threadStatuses.waiting.text, side: "right" }, [
+      ui.row({ key: prefix + "waiting-" + threadId, gap: 4, align: "center", shrink: false }, [
+        icon("waiting", "icon-weaker", 13),
+        live ? elapsed(timer, waitingSince, "meta", { color: "text-weaker" }) : aged("text-weaker"),
+      ]),
+    ]);
+  if (live && working && workingSince)
+    return elapsed(timer, workingSince, "meta", { color: "text-interactive" });
+  return aged(working ? "text-interactive" : "text-weaker");
+}
+
 /** The handle that reorders its row. `along` is the `pitch` of the rows, or the `rows` and this `row`. */
 function grip({ key, title, onMove, h = 28, color = "text-weaker", ...along }) {
   const disabled = !onMove;
@@ -3071,6 +3096,7 @@ module.exports = {
   disclosureTitle,
   sidebarHeading,
   trail,
+  threadState,
   threadStatus,
   threadStatuses,
   threadStatusIcon,

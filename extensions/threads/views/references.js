@@ -11,9 +11,9 @@ const {
   reveal,
   rich,
   row,
+  threadState,
   threadStatus,
   threadStatuses,
-  threadStatusIcon,
   tile,
 } = require("./view");
 const { threadAge } = require("./time");
@@ -188,7 +188,7 @@ function threadItems() {
       name: thread.title,
       project: thread.noProject ? noProject : projects.get(thread.projectId),
       status: threadStatus(thread),
-      age: threadAge(thread, Date.now()),
+      thread,
     }));
   const older = (open.matches ?? [])
     .filter(({ threadId }) => !rows.has(threadId))
@@ -472,10 +472,12 @@ function itemRow(item, index, at, take) {
             label(item.detail, "meta", { truncate: true, minW: 0 }),
           ])
         : null,
-      item.kind === "thread"
-        ? row({ grow: 1, shrink: false, justify: "end", align: "center", gap: menuLayout.gap }, [
-            threadStatusIcon(item.status),
-            item.age ? label(item.age, "meta", { tabular: true, shrink: false }) : null,
+      item.thread
+        ? row({ grow: 1, shrink: false, justify: "end" }, [
+            threadState(item.thread, {
+              age: threadAge(item.thread, Date.now()),
+              prefix: "reference-",
+            }),
           ])
         : null,
     ],
