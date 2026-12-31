@@ -681,6 +681,7 @@ fn a_page_in_the_files_panel_fills_it_and_is_drawn_from_the_whole_file() {
     assert!(document(&open).contains("<p>The end</p>"));
 
     let page = "html-page-frame-code-html-source-t-long.html-new";
+    rt.frame(1.);
     let before = rect(&rt, page);
     engine.points(&mut rt, json!({"height": 9000, "drawn": true}));
     until(&mut rt, "the page heard", |_| {
