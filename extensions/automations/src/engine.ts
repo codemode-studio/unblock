@@ -957,29 +957,29 @@ export const make = Effect.fnUntraced(function* (options: {
   });
 
   /**
-   * Older versions copied a bot's routines to other computers. A copy holds a ticket to take over
-   * its schedule, and goes. Any other that isn't scheduled here stays, off: one this computer
-   * handed over may never have arrived there, and a restored backup has the id of the computer it
-   * came from.
+   * A synced copy holds a ticket to take over its schedule, so it waits for its scheduler. One of a
+   * bot's routines, which only older versions copied, goes. A schedule without a ticket that names
+   * another computer came with a backup restored here: it is this computer's now, off so it can't
+   * also run on the other. So is a routine this computer handed over, which may never have arrived.
    */
   const keepOwn = (automation: Automation) => {
     const { machine } = options;
-    if (machine === undefined || automation.machine === machine || !runsBot(automation)) {
-      return Effect.void;
+    const { released, ticket, originMachine: _, generation: _was, ...rest } = automation;
+    if (machine === undefined || automation.machine === machine) return Effect.void;
+    if (ticket !== undefined && !runsBot(automation)) return Effect.void;
+    if (ticket !== undefined && released === undefined) {
+      return Effect.catch(erase(automation), (error) =>
+        Effect.logWarning(`Could not drop a copy of ${automation.name}. ${error.message}`),
+      );
     }
-    const { released, ticket, ...rest } = automation;
-    return released === undefined && ticket !== undefined
-      ? Effect.catch(erase(automation), (error) =>
-          Effect.logWarning(`Could not drop a copy of ${automation.name}. ${error.message}`),
-        )
-      : Effect.asVoid(save({ ...rest, machine, enabled: false, nextRuns: {} }));
+    const runsOn = rest.runsOn === automation.machine ? machine : rest.runsOn;
+    return Effect.asVoid(save({ ...rest, machine, runsOn, enabled: false, nextRuns: {} }));
   };
 
   const recover = lock.withPermit(
     Effect.gen(function* () {
       const all = yield* Effect.orDie(automations.query());
       for (const automation of all) cache.set(automation.id, automation);
-      yield* Effect.forEach(all, keepOwn, { discard: true });
       for (const { automationId, times } of yield* Effect.orDie(startTimes.query())) {
         eventStarts.set(automationId, times);
       }
@@ -1021,6 +1021,7 @@ export const make = Effect.fnUntraced(function* (options: {
           yield* queue(run);
         }
       }
+      yield* Effect.forEach([...cache.values()], keepOwn, { discard: true });
       yield* drain;
       yield* dueNow;
       yield* arm;

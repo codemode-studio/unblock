@@ -132,7 +132,7 @@ it("recovers a stopped space, including SQLite WAL commits, bot notes, threads a
 });
 
 it.each([true, false])(
-  "keeps user settings and moves restored routines with automations initially enabled = %s",
+  "keeps user settings and takes over restored routines and automations with automations initially enabled = %s",
   async (enabled) => {
     const [source, target] = await Promise.all([start("backup-source-"), start("backup-target-")]);
     try {
@@ -171,6 +171,17 @@ it.each([true, false])(
           prompt: "Review",
           triggers: [{ kind: "manual" }],
           projectId: project.id,
+        }),
+      );
+      const { automation: own } = await run(
+        invoke<{ automation: { id: string } }>("automations.create", {
+          name: "Review the project",
+          prompt: "Review",
+          triggers: [{ kind: "schedule", everyMinutes: 60 }],
+          projectId: project.id,
+          modelSelection: scripted,
+          accessMode: "auto-accept-edits",
+          workspace: "folder",
         }),
       );
       if (!enabled)
@@ -212,6 +223,16 @@ it.each([true, false])(
       ).toMatchObject({
         automation: { projectId: project.id },
       });
+      const mine = { automationId: own.id };
+      expect(await target.run(invoke("automations.scheduling", mine))).toMatchObject({
+        local: true,
+      });
+      expect(await target.run(invoke("automations.get", mine))).toMatchObject({
+        automation: { enabled: false, nextRunAt: null },
+      });
+      expect(
+        await target.run(invoke("automations.update", { ...mine, enabled: true })),
+      ).toMatchObject({ automation: { enabled: true, nextRunAt: expect.any(Number) } });
       expect(
         await target.run(invoke("threads.list", { owner: { extension: "bots" } })),
       ).toMatchObject({

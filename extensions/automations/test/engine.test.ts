@@ -13,7 +13,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import * as Engine from "../src/engine.ts";
 import * as Kinds from "../src/kinds.ts";
-import { RunId, type Automation, type Run } from "../src/model.ts";
+import { AutomationId, RunId, type Automation, type Run } from "../src/model.ts";
 import * as Trigger from "../src/trigger.ts";
 
 const MINUTE = 60_000;
@@ -562,6 +562,57 @@ describe("automations", () => {
         }
         yield* first.stop;
         yield* restored.stop;
+      }),
+    );
+  });
+
+  it("takes over an automation, off, when its backup is restored on another computer", async () => {
+    await test(
+      Effect.gen(function* () {
+        const fake = yield* fakeThreads();
+        const storage = memoryStorage();
+        const backedUp = yield* engineOn(storage, fake.threads, 1, noCommands, [], "machine:there");
+        const make = (name: string) =>
+          backedUp.engine.create(
+            settings({ name, machine: "machine:there", runsOn: "machine:there" }),
+            { who: "person" },
+          );
+        const running = yield* make("Running there");
+        const queued = yield* make("Queued there");
+        yield* backedUp.engine.runNow(running.id);
+        yield* Queue.take(fake.started);
+        yield* backedUp.engine.runNow(queued.id);
+        const shared = yield* make("Scheduled elsewhere");
+        yield* backedUp.engine.remove(shared.id);
+        yield* backedUp.engine.replaceShared(undefined, {
+          ...shared,
+          id: AutomationId.make("automation-elsewhere"),
+          machine: "machine:here",
+          originMachine: "machine:here",
+          runsOn: "machine:here",
+        });
+        yield* backedUp.stop;
+
+        const { engine } = yield* engineOn(storage, fake.threads, 1, noCommands, [], "machine:new");
+        for (const { id } of [running, queued]) {
+          expect(yield* engine.get(id)).toMatchObject({
+            machine: "machine:new",
+            runsOn: "machine:new",
+            enabled: false,
+            nextRunAt: null,
+          });
+          expect(yield* runsOf(engine, yield* engine.get(id))).toMatchObject([
+            { status: "skipped" },
+          ]);
+        }
+        expect(yield* engine.get(AutomationId.make("automation-elsewhere"))).toMatchObject({
+          machine: "machine:here",
+          enabled: true,
+        });
+
+        yield* engine.update(queued.id, { enabled: true }, { who: "person" });
+        yield* TestClock.adjust(HOUR);
+        expect((yield* Queue.take(fake.started)).run.automationId).toBe(queued.id);
       }),
     );
   });
