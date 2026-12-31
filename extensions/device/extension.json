@@ -3,5 +3,6 @@
   "name": "Device",
   "version": "0.1.0",
   "description": "iOS Simulators and Android Emulators beside a thread.",
-  "capabilities": ["commands"]
+  "capabilities": ["commands"],
+  "offers": ["@unblock/extension-device/source"]
 }

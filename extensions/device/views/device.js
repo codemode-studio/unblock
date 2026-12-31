@@ -5,6 +5,28 @@ const GAP = 16;
 
 const keyOf = (device) => (device.machine ?? "") + "/" + device.deviceId;
 
+/** Where a device is, as its group and the picker call it: its pool, or the machine that runs it. */
+function placeOf({ called, here }, { machine, source }) {
+  const runsOn = machine ? called(machine) : here;
+  if (!source?.pool) return runsOn;
+  return machine ? source.title + " · " + runsOn : source.title;
+}
+
+/** The devices of each place, the pools after the machines. */
+function byPlace(listed) {
+  const places = new Map();
+  for (const device of listed.devices) {
+    const { machine = "", source } = device;
+    const pool = source?.pool ? source.id : "";
+    const key = machine + "/" + pool;
+    const place = places.get(key) ?? { key, pool, title: placeOf(listed, device), devices: [] };
+    place.devices.push(device);
+    places.set(key, place);
+  }
+  const all = [...places.values()];
+  return [...all.filter(({ pool }) => !pool), ...all.filter(({ pool }) => pool)];
+}
+
 const FAMILY = { ios: "iOS Simulators", android: "Android Emulators" };
 
 /** What would add devices, one line for each: what is missing here, and machines that keep theirs. */
@@ -45,7 +67,12 @@ function deviceRow(input, device) {
     },
     [
       icon("phone", on ? "icon-strong" : "icon-base", 16),
-      label(device.name, "control", { grow: 1, minW: 0, truncate: true, color: "text-strong" }),
+      row({ grow: 1, minW: 0, gap: 8, align: "center" }, [
+        label(device.name, "control", { minW: 0, truncate: true, color: "text-strong" }),
+        device.source && !device.source.pool
+          ? label(device.source.title, "control", { shrink: false, color: "text-weaker" })
+          : null,
+      ]),
       busy
         ? ui.elapsed("device-elapsed-" + keyOf(device), session.startedAt(device), "meta")
         : on
@@ -55,7 +82,7 @@ function deviceRow(input, device) {
   );
 }
 
-/** Every device to pick from, under the machine it is on. */
+/** Every device to pick from, under the machine or pool it is in. */
 function chooser(input) {
   const { listed, setUpMachine } = input.device;
   if (!listed) return box({ grow: 1 });
@@ -73,7 +100,6 @@ function chooser(input) {
       }),
     });
   }
-  const machines = [...new Set(listed.devices.map((device) => device.machine ?? null))];
   const notes = howToAdd({ ...listed, missing: [] }).join("\n");
   return col(
     {
@@ -86,19 +112,12 @@ function chooser(input) {
       gap: 16,
     },
     [
-      ...machines.map((machine) =>
-        col({ key: "device-machine-" + (machine ?? "here"), w: "full", gap: 2 }, [
+      ...byPlace(listed).map(({ key, title, devices }) =>
+        col({ key: "device-place-" + key, w: "full", gap: 2 }, [
           row({ px: 10, h: 28, align: "center" }, [
-            label(machine ? listed.called(machine) : listed.here, "control", {
-              grow: 1,
-              minW: 0,
-              truncate: true,
-              color: "text-weak",
-            }),
+            label(title, "control", { grow: 1, minW: 0, truncate: true, color: "text-weak" }),
           ]),
-          ...listed.devices
-            .filter((device) => (device.machine ?? null) === machine)
-            .map((device) => deviceRow(input, device)),
+          ...devices.map((device) => deviceRow(input, device)),
         ]),
       ),
       notes ? label(notes, "meta", { w: "full", px: 10, wrap: true, color: "text-weak" }) : null,
@@ -110,14 +129,10 @@ function picker(input, device) {
   const { device: session } = input;
   const all = session.listed?.devices ?? [];
   const clashes = (each) => all.filter(({ name }) => name === each.name).length > 1;
-  const full = (each) => {
-    const machine = each.machine
-      ? session.listed.called(each.machine)
-      : clashes(each)
-        ? session.listed.here
-        : null;
-    return machine ? each.name + " · " + machine : each.name;
-  };
+  const full = (each) =>
+    each.machine || each.source?.pool || clashes(each)
+      ? each.name + " · " + placeOf(session.listed, each)
+      : each.name;
   return ui.select({
     key: "device-select",
     menuKey: "device-menu",

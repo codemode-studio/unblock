@@ -1,0 +1,7 @@
+{
+  "icon": "phone",
+  "name": "x86sim",
+  "version": "0.1.0",
+  "description": "iPhones and iPads on this Linux computer, through x86sim.",
+  "capabilities": []
+}

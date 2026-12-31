@@ -105,6 +105,7 @@ export const make = ({ serveSim, env = process.env }: Options): Host | undefined
       name: all.some((other) => other.name === name && other.udid !== udid)
         ? `${name} (${system})`
         : name,
+      platform: "ios",
       kind: "simulator",
       serial: state === "Shutdown" ? undefined : udid,
       state: starting.has(udid)
@@ -215,7 +216,6 @@ export const make = ({ serveSim, env = process.env }: Options): Host | undefined
   };
 
   return {
-    platform: "ios",
     list,
     start,
     stop,

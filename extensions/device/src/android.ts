@@ -75,6 +75,7 @@ export const make = ({
         return {
           id: avd || serial,
           name: spoken(avd || model || serial),
+          platform: "android",
           kind: isEmulator ? "emulator" : "phone",
           serial,
           state: state === "device" && booted === "1" ? "on" : "starting",
@@ -106,6 +107,7 @@ export const make = ({
         .map((id): Found => ({
           id,
           name: spoken(id),
+          platform: "android",
           kind: "emulator",
           serial: undefined,
           state: starting.has(id) ? "starting" : "off",
@@ -243,7 +245,6 @@ export const make = ({
   };
 
   return {
-    platform: "android",
     list,
     start,
     stop,

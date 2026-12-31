@@ -615,6 +615,33 @@ fn devices_with(decoder: &str, state: &str, acting: bool, order: Option<u32>) ->
 }
 
 #[test]
+fn devices_are_listed_under_their_machine_or_their_pool() {
+    let (mut rt, rx) = live_header();
+    open_surface(&mut rt, "surface-phone");
+    let follow = next_call(&rx, "device.changes");
+    let device = |id: &str, name: &str, source: Value| {
+        json!({"deviceId":id,"name":name,"platform":"ios","kind":"simulator","state":"off",
+            "agentActing":false,"source":source})
+    };
+    let pool = json!({"id":"simlock","title":"Simlock","pool":true});
+    deliver(
+        &mut rt,
+        follow["id"].as_str().unwrap(),
+        json!({"here":"desk","missing":[],"problems":[],"decoder":"ready","opened":[],"devices":[
+            device("simlock:1", "iPhone 17", pool),
+            device("a64", "iPhone 18", json!({"id":"x86sim","title":"x86sim","pool":false})),
+        ]}),
+    );
+    rt.frame(0.2);
+    let top = |key: &str| element(&rt, key).rect[1];
+    assert!(top("device-place-/") < top("device-row-/a64"));
+    assert!(top("device-row-/a64") < top("device-place-/simlock"));
+    assert!(top("device-place-/simlock") < top("device-row-/simlock:1"));
+    assert!(shows(&rt, "desk") && shows(&rt, "Simlock"));
+    assert!(shows(&rt, "x86sim"), "it says what runs it");
+}
+
+#[test]
 fn an_agent_opening_a_device_shows_its_tab_and_who_is_in_control() {
     let (mut rt, rx) = live_runtime();
     let stream = connect_thread(&mut rt, &rx);

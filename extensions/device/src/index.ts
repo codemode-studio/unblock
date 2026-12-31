@@ -8,6 +8,7 @@ import {
   Command,
   DataDirectory,
   Extension,
+  ExtensionPoint,
   KernelHome,
   Setting,
   Stream,
@@ -24,6 +25,7 @@ import * as Helpers from "./helpers.ts";
 import type { Found, Host } from "./host.ts";
 import * as Ios from "./ios.ts";
 import * as Screens from "./screens.ts";
+import * as Source from "./source.ts";
 
 const CAPTURES_KEPT = 20;
 /** The most a whole picture from another machine may take. */
@@ -47,6 +49,15 @@ const deviceFields = {
   platform: Schema.Literals(["android", "ios"]),
   kind: Schema.Literals(["emulator", "simulator", "phone"]),
   state: Schema.Literals(["off", "starting", "on"]),
+  /** The extension that brings it, when it isn't Xcode or Android Studio. */
+  source: Schema.optional(
+    Schema.Struct({
+      id: Schema.String,
+      title: Schema.String,
+      /** Its devices are elsewhere, and this machine only reaches them. */
+      pool: Schema.Boolean,
+    }),
+  ),
 };
 /** What to install on a machine before it can run a platform's devices. */
 const Missing = Schema.Struct({
@@ -279,6 +290,15 @@ const Changes = Stream.make("device.changes", {
   }),
 });
 
+const Sources = Stream.make("device.sources", {
+  title: "What brings this machine's devices",
+  description:
+    "The kinds of simulators and emulators this machine can run and what the others need, then all of them again after each change.",
+  access: "read",
+  input: Schema.Struct({}),
+  item: Schema.Struct({ ready: Schema.Array(Schema.String), missing: Schema.Array(Missing) }),
+});
+
 const Opened = Stream.make("device.opened", {
   title: "Devices agents opened",
   description:
@@ -286,6 +306,23 @@ const Opened = Stream.make("device.opened", {
   access: "read",
   input: Schema.Struct({}),
   item: Schema.Struct({ opened: OpenedDevices }),
+});
+
+const Agents = Setting.make("device.agents", {
+  title: "Agents can use devices",
+  description: "Whether an agent can list, open, read and use devices.",
+  sync: true,
+  schema: Schema.Boolean,
+  default: true,
+  ui: {
+    page: "devices",
+    sectionKey: "page.devices.title",
+    sectionOrder: 10,
+    order: 10,
+    scopes: ["user", "space"],
+    labelKey: "setting.agents.label",
+    control: "switch",
+  },
 });
 
 /** Cisco's terms ask for this switch, with its credit line beside it. */
@@ -296,10 +333,10 @@ const OpenH264 = Setting.make("device.openh264", {
   schema: Schema.Boolean,
   default: true,
   ui: {
-    page: "general",
-    sectionKey: "section.devices",
-    sectionOrder: 40,
-    order: 10,
+    page: "devices",
+    sectionKey: "page.devices.title",
+    sectionOrder: 10,
+    order: 20,
     scopes: ["user"],
     labelKey: "setting.openh264.label",
     hintKey: "setting.openh264.hint",
@@ -327,20 +364,45 @@ const fail = (reason: string) => new Command.Failure({ reason });
 const said = (error: unknown) => fail(error instanceof Error ? error.message : String(error));
 const attempt = <A>(run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: said });
 
+const DEFAULT_NEEDS = {
+  ios: process.platform === "darwin" ? "Xcode" : "a Mac",
+  android: "Android Studio",
+};
+
 const NEEDS_FULL_THREAD =
   "Using a device on another machine needs full access. Switch this thread to full access, or use a device on this machine.";
 const needsFullLink = (machine: string) =>
   `${machine} is linked with limited access. Link it again with full access to use its devices.`;
 
-const FAMILY = { ios: "iOS Simulators", android: "Android devices" };
+const OWN = "device";
+type Contributed = ExtensionPoint.Contribution<Source.Descriptor, Host>;
 
-const plain = ({ id, name, kind, state, host }: Found & { readonly host: Host }) => ({
+const plain = ({ id, name, platform, kind, state, from }: Found & { from: Contributed }) => ({
   deviceId: id,
   name,
-  platform: host.platform,
+  platform,
   kind,
   state,
+  ...(from.extensionId === OWN
+    ? {}
+    : {
+        source: {
+          id: from.extensionId,
+          title: from.descriptor.title,
+          pool: from.descriptor.platform === undefined,
+        },
+      }),
 });
+
+/** What each platform needs before this machine has devices of it. */
+const missingOf = (sources: ReadonlyArray<Contributed>): Listed["missing"] =>
+  (["ios", "android"] as const).flatMap((platform) => {
+    const own = sources.filter(({ descriptor }) => descriptor.platform === platform);
+    const needs = own.map(({ implementation }) => implementation.needs?.());
+    if (needs.includes(undefined)) return [];
+    const [first = DEFAULT_NEEDS[platform]] = needs;
+    return [{ platform, needs: first }];
+  });
 
 const as = (caller: Caller): Calls.As => ({
   who: "automation",
@@ -372,23 +434,68 @@ const byPerson = (caller: Caller) =>
 
 export default Extension.make({
   activate: Effect.gen(function* () {
+    yield* Setting.declarePage({
+      id: "devices",
+      titleKey: "page.devices.title",
+      icon: "phone",
+      navGroupKey: "navGroup.workspace",
+      order: 115,
+      scopes: ["user", "space"],
+      keywords: ["simulator", "emulator", "iphone", "android", "phone"],
+    });
+    yield* Setting.declareSection({
+      id: "device.machines",
+      page: "devices",
+      titleKey: "section.machines",
+      sectionOrder: 20,
+      order: 10,
+      scopes: ["user", "space"],
+      view: "device.settings.machines",
+    });
+    yield* Setting.declare(Agents);
     const calls = yield* Calls.Calls;
     const { path: data } = yield* DataDirectory;
     const helpers = Helpers.make(NodePath.join(data, "helpers"));
-    const hosts = [
-      Android.make({ folder: NodePath.join(data, "agent-tool"), ...helpers }),
-      Ios.make(helpers),
-    ].filter((host) => host !== undefined);
+    const android = Android.make({ folder: NodePath.join(data, "agent-tool"), ...helpers });
+    const ios = Ios.make(helpers);
+    const builtIn = [
+      ...(android === undefined
+        ? []
+        : [{ title: "Android Emulators", platform: "android", host: android } as const]),
+      ...(ios === undefined
+        ? []
+        : [{ title: "iOS Simulators", platform: "ios", host: ios } as const]),
+    ];
+    for (const { host, ...descriptor } of builtIn) {
+      yield* ExtensionPoint.contribute(Source.point, { descriptor, implementation: host });
+    }
+    const sources = ExtensionPoint.contributions(Source.point).pipe(
+      Effect.provideContext(yield* Effect.context<Extension.Services>()),
+    );
     const claims = Claims.make(Date.now);
     const screens = Screens.make();
     const { path: home } = yield* KernelHome;
     const decoder = process.platform === "linux" ? Decoder.make(home) : undefined;
     let getting = false;
-    let following: AbortController | undefined;
+    /** The hosts whose changes someone is told of. */
+    const followed = new Map<Host, AbortController>();
+    const follow = (hosts: ReadonlyArray<Host>) => {
+      for (const [host, stop] of followed) {
+        if (hosts.includes(host)) continue;
+        stop.abort();
+        followed.delete(host);
+      }
+      for (const host of hosts) {
+        if (followed.has(host)) continue;
+        const stop = new AbortController();
+        followed.set(host, stop);
+        void host.follow(changed, stop.signal);
+      }
+    };
     yield* Effect.addFinalizer(() =>
       Effect.promise(() => {
-        following?.abort();
-        return Promise.all([screens.close(), ...hosts.map((host) => host.close())]);
+        follow([]);
+        return Promise.all([screens.close(), ...builtIn.map(({ host }) => host.close())]);
       }),
     );
 
@@ -403,19 +510,25 @@ export default Extension.make({
       for (const listener of listeners) listener();
     };
     let using: ReadonlyArray<{ readonly host: Host; readonly serial: string }> = [];
+    let hosts: ReadonlyArray<Host> = builtIn.map(({ host }) => host);
     const listen = (listener: () => void) => {
       listeners.add(listener);
-      if (following === undefined) {
-        const { signal } = (following = new AbortController());
-        for (const host of hosts) void host.follow(changed, signal);
-      }
+      follow(hosts);
       return () => {
         listeners.delete(listener);
-        if (listeners.size > 0) return;
-        following?.abort();
-        following = undefined;
+        if (listeners.size === 0) follow([]);
       };
     };
+    yield* ExtensionPoint.watch(Source.point).pipe(
+      EffectStream.runForEach((all) =>
+        Effect.sync(() => {
+          hosts = all.map(({ implementation }) => implementation);
+          if (listeners.size > 0) follow(hosts);
+          changed();
+        }),
+      ),
+      Effect.forkScoped,
+    );
 
     if (decoder !== undefined) {
       yield* Setting.declare(OpenH264);
@@ -441,39 +554,41 @@ export default Extension.make({
                   : ("needed" as const),
           }));
 
-    /** The devices here, and why a platform that should have some has none. */
-    const look = Effect.forEach(
-      hosts,
-      (host) =>
-        attempt(host.list).pipe(
-          Effect.match({
-            onSuccess: (all) => ({
-              answered: [host],
-              devices: all.map((each) => ({ ...each, host })),
-              problems: [],
+    /** The devices of every source, and why one that should have some has none. */
+    const look = Effect.flatMap(sources, (all) =>
+      Effect.forEach(
+        all,
+        (from) =>
+          attempt(from.implementation.list).pipe(
+            Effect.match({
+              onSuccess: (devices) => ({
+                devices: devices.map((each) => ({ ...each, from, host: from.implementation })),
+              }),
+              onFailure: ({ reason }) => ({
+                devices: [],
+                silent: from.implementation,
+                problem: `${from.descriptor.title}: ${reason.trim().split("\n")[0]}`,
+              }),
             }),
-            onFailure: ({ reason }) => ({
-              answered: [],
-              devices: [],
-              problems: [`${FAMILY[host.platform]}: ${reason.trim().split("\n")[0]}`],
-            }),
-          }),
-        ),
-      { concurrency: "unbounded" },
+          ),
+        { concurrency: "unbounded" },
+      ).pipe(
+        Effect.map((answers) => ({
+          devices: answers.flatMap(({ devices }) => devices),
+          problems: answers.flatMap((each) => ("problem" in each ? [each.problem] : [])),
+          silent: answers.flatMap((each) => ("silent" in each ? [each.silent] : [])),
+          missing: missingOf(all),
+        })),
+      ),
     ).pipe(
-      Effect.map((all) => ({
-        answered: all.flatMap(({ answered }) => answered),
-        devices: all.flatMap(({ devices }) => devices),
-        problems: all.flatMap(({ problems }) => problems),
-      })),
-      Effect.tap(({ answered, devices }) =>
+      Effect.tap(({ silent, devices }) =>
         Effect.sync(() => {
           const now = [
             ...devices.flatMap(({ host, serial }) =>
               serial === undefined ? [] : [{ host, serial }],
             ),
             // One whose tools didn't answer this time may still have its devices.
-            ...using.filter(({ host }) => !answered.some((each) => each === host)),
+            ...using.filter(({ host }) => silent.includes(host)),
           ];
           for (const { host, serial } of using) {
             if (now.some((each) => each.serial === serial)) continue;
@@ -484,13 +599,6 @@ export default Extension.make({
       ),
     );
     const found = Effect.map(look, ({ devices }) => devices);
-    const has = (platform: Host["platform"]) => hosts.some((host) => host.platform === platform);
-    const missing: Listed["missing"] = [
-      ...(has("ios")
-        ? []
-        : [{ platform: "ios" as const, needs: process.platform === "darwin" ? "Xcode" : "a Mac" }]),
-      ...(has("android") ? [] : [{ platform: "android" as const, needs: "Android Studio" }]),
-    ];
 
     const device = (deviceId: string) =>
       Effect.gen(function* () {
@@ -517,7 +625,7 @@ export default Extension.make({
         Effect.gen(function* () {
           yield* byPerson(caller);
           if (!(yield* shows)) {
-            return yield* fail("The video decoder is turned off in Settings, under General.");
+            return yield* fail("The video decoder is turned off in Settings, under Devices.");
           }
           getting = true;
           changed();
@@ -533,6 +641,21 @@ export default Extension.make({
         }),
       );
     }
+
+    /** Only a thread's agent ever holds a device, so only one is asked about. */
+    const mayUse = (caller: Caller) =>
+      Claims.agentThread(caller) === undefined
+        ? Effect.void
+        : Setting.get(Agents).pipe(
+            Effect.mapError(said),
+            Effect.flatMap((on) =>
+              on
+                ? Effect.void
+                : fail(
+                    "Agents can’t use devices. The person can allow it in Settings, under Devices.",
+                  ),
+            ),
+          );
 
     const linked = (caller: Caller) =>
       calls.run("machines.links", {}, as(caller)).pipe(
@@ -574,7 +697,8 @@ export default Extension.make({
 
     yield* Command.handle(List, (_, caller) =>
       Effect.gen(function* () {
-        const { devices: mine, problems } = yield* look;
+        yield* mayUse(caller);
+        const { devices: mine, problems, missing } = yield* look;
         const own: Listed = {
           devices: mine.map(plain),
           missing,
@@ -645,6 +769,7 @@ export default Extension.make({
 
     yield* Command.handle(Open, ({ deviceId, machine }, caller) =>
       Effect.gen(function* () {
+        yield* mayUse(caller);
         const thread = Claims.agentThread(caller);
         if (machine !== undefined) yield* there(Open, machine, { deviceId }, caller);
         else {
@@ -688,6 +813,7 @@ export default Extension.make({
     );
     yield* Command.handle(Snapshot, ({ deviceId, machine }, caller) =>
       Effect.gen(function* () {
+        yield* mayUse(caller);
         if (machine !== undefined) return yield* there(Snapshot, machine, { deviceId }, caller);
         const { serial, name, host } = yield* running(deviceId);
         if (!claims.sees(deviceId, caller)) {
@@ -698,6 +824,7 @@ export default Extension.make({
     );
     yield* Command.handle(Act, ({ deviceId, machine, action }, caller) =>
       Effect.gen(function* () {
+        yield* mayUse(caller);
         if (machine !== undefined) return yield* there(Act, machine, { deviceId, action }, caller);
         const { serial, name, host } = yield* running(deviceId);
         const refused = claims.act(deviceId, name, caller);
@@ -757,6 +884,7 @@ export default Extension.make({
       });
     yield* Command.handle(Screenshot, ({ deviceId, machine, part }, caller) =>
       Effect.gen(function* () {
+        yield* mayUse(caller);
         if (machine !== undefined) {
           return yield* saved(yield* fetched(machine, deviceId, caller));
         }
@@ -809,6 +937,20 @@ export default Extension.make({
         EffectStream.map(([item, index]) => ({ sequence: index + 1, item })),
       ),
     );
+    yield* Stream.handle(Sources, () =>
+      ExtensionPoint.watch(Source.point).pipe(
+        EffectStream.map((all) => ({
+          ready: all.flatMap(({ descriptor, implementation }) =>
+            descriptor.platform === undefined || implementation.needs?.() !== undefined
+              ? []
+              : [descriptor.title],
+          ),
+          missing: missingOf(all),
+        })),
+        EffectStream.zipWithIndex,
+        EffectStream.map(([item, index]) => ({ sequence: index + 1, item })),
+      ),
+    );
     yield* Stream.handle(Changes, (_, { caller }) => {
       const here = calls.run("machines.status", {}, as(caller)).pipe(
         Effect.flatMap(Schema.decodeUnknownEffect(Named)),
@@ -820,17 +962,19 @@ export default Extension.make({
           whenever(listen).pipe(
             EffectStream.mapEffect(() => look),
             EffectStream.mapEffect((all) => Effect.map(decoderState, (state) => ({ all, state }))),
-            EffectStream.map(({ all: { devices, problems }, state }): typeof Changes.item.Type => ({
-              ...state,
-              problems,
-              here: name,
-              devices: devices.map((each) => ({
-                ...plain(each),
-                agentActing: claims.sees(each.id, caller) && claims.agentActing(each.id),
-              })),
-              missing,
-              opened: openedFor(caller),
-            })),
+            EffectStream.map(
+              ({ all: { devices, problems, missing }, state }): typeof Changes.item.Type => ({
+                ...state,
+                problems,
+                here: name,
+                devices: devices.map((each) => ({
+                  ...plain(each),
+                  agentActing: claims.sees(each.id, caller) && claims.agentActing(each.id),
+                })),
+                missing,
+                opened: openedFor(caller),
+              }),
+            ),
             EffectStream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
             EffectStream.zipWithIndex,
             EffectStream.map(([item, index]) => ({ sequence: index + 1, item })),

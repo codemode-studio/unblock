@@ -1,5 +1,8 @@
 {
-  "section.devices": "Devices",
+  "navGroup.workspace": "Workspace",
+  "page.devices.title": "Devices",
+  "section.machines": "Machines",
+  "setting.agents.label": "Agents can use devices",
   "setting.openh264.label": "Show device screens and H.264 videos",
   "setting.openh264.hint": "OpenH264 Video Codec provided by Cisco Systems, Inc."
 }

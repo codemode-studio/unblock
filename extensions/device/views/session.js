@@ -201,7 +201,7 @@ module.exports = function session({ threadId, tab, machine: runsOn }, call, inte
           decoder: decoder(),
           decoderError: download?.error ?? null,
           getDecoder,
-          openSettings: () => patch({ openSettings: "general" }),
+          openSettings: () => patch({ openSettings: "devices" }),
           setUpMachine: () => patch({ openMachineSetup: true }),
           surface: "device-" + tab.id,
           listed: listed(),

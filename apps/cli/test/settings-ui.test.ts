@@ -113,6 +113,7 @@ beforeAll(async () => {
         "tailscale",
         "boat",
         "extensions",
+        "device",
       ].every((id) => all.get(id)?.state === "active"),
     ),
   );
@@ -128,6 +129,7 @@ const SYNCED = [
   "bots.defaultModel",
   "bots.order",
   "browser.agents",
+  "device.agents",
   "inbox.pollInterval",
   "machines.icons",
   "settings.developerTools",

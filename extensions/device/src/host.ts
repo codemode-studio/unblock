@@ -2,6 +2,7 @@ export interface Found {
   /** Stays the same across restarts: a virtual device's name or id, or a phone's serial. */
   readonly id: string;
   readonly name: string;
+  readonly platform: "android" | "ios";
   readonly kind: "emulator" | "simulator" | "phone";
   /** What its own tools call it while it runs. An emulator may get another's old one. */
   readonly serial: string | undefined;
@@ -75,9 +76,10 @@ export type Action =
   | { readonly do: "scroll"; readonly direction: "up" | "down" }
   | { readonly do: "back" | "home" };
 
-/** The devices of one platform on this machine. */
+/** Where some of the devices come from: this machine's own tools, or a pool elsewhere. */
 export interface Host {
-  readonly platform: "android" | "ios";
+  /** What to install here before it has any devices, or undefined once it is there. */
+  readonly needs?: () => string | undefined;
   readonly list: () => Promise<ReadonlyArray<Found>>;
   /** Starts a device, or waits with whoever already is. */
   readonly start: (id: string) => Promise<void>;

@@ -10,23 +10,28 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { FakeAndroid } from "../../../extensions/device/test/fake-android.ts";
 import { FakeXcode } from "../../../extensions/device/test/fake-xcode.ts";
+import { FakeX86sim } from "../../../extensions/x86sim/test/fake-x86sim.ts";
 import { invoke, listenOn, newHome, startKernel } from "./machines-kernel.ts";
 
 const SLOW = { timeout: 120_000 };
 const environment = { ...process.env };
 const fakes: Array<FakeAndroid> = [];
 const xcodes: Array<FakeXcode> = [];
+const x86sims: Array<FakeX86sim> = [];
+const RUNS_X86SIM = process.platform === "linux" && process.arch === "x64";
+const IOS_NEEDS = RUNS_X86SIM ? "x86sim" : process.platform === "darwin" ? "Xcode" : "a Mac";
 afterEach(() => {
   process.env = { ...environment };
   for (const fake of fakes.splice(0)) fake.stop();
   for (const xcode of xcodes.splice(0)) xcode.remove();
+  for (const x86sim of x86sims.splice(0)) x86sim.remove();
 });
 
 /**
  * A kernel on a machine with a Pixel 9 running and a Small Phone off, or with no Android SDK, and
- * with the simulators of `xcode` or none.
+ * with the simulators of `xcode` and `x86sim` or none.
  */
-const machine = async (name: string, sdk: boolean, xcode?: FakeXcode) => {
+const machine = async (name: string, sdk: boolean, xcode?: FakeXcode, x86sim?: FakeX86sim) => {
   let fake: FakeAndroid | undefined;
   if (sdk) {
     fake = await new FakeAndroid().start();
@@ -38,7 +43,10 @@ const machine = async (name: string, sdk: boolean, xcode?: FakeXcode) => {
   }
   Object.assign(
     process.env,
-    { DEVELOPER_DIR: xcode?.folder ?? "/nowhere" },
+    {
+      DEVELOPER_DIR: xcode?.folder ?? "/nowhere",
+      UNBLOCK_X86SIM: x86sim?.program ?? "/nowhere",
+    },
     fake?.env ?? { ANDROID_HOME: "", ANDROID_SDK_ROOT: "", HOME: newHome(`${name}-user`) },
   );
   const kernel = await startKernel(name);
@@ -226,7 +234,7 @@ describe("devices", () => {
           },
         ],
         missing: [
-          { platform: "ios", needs: process.platform === "darwin" ? "Xcode" : "a Mac" },
+          { platform: "ios", needs: IOS_NEEDS },
           { platform: "android", needs: "Android Studio" },
         ],
         unavailable: [],
@@ -249,6 +257,26 @@ describe("devices", () => {
       expect(await ask(here, "act", { ...home, machine: "studio" }, one)).toContain(
         "The person is using Pixel 9.",
       );
+
+      const allow = (value: boolean) =>
+        studio.run(invoke("settings.set", { id: "device.agents", value }));
+      const off = "Agents can’t use devices.";
+      await allow(false);
+      for (const [command, input] of [
+        ["open", pixel],
+        ["act", home],
+        ["snapshot", pixel],
+        ["screenshot", pixel],
+      ] as const) {
+        expect(await ask(here, command, { ...input, machine: "studio" }, one)).toContain(off);
+        expect(await ask(studio, command, input, one)).toContain(off);
+      }
+      expect(await ask(here, "list", {}, one)).toMatchObject({
+        devices: [],
+        unavailable: [{ machine: "studio", reason: expect.stringContaining(off) }],
+      });
+      expect(await ask(here, "close", there, one)).toEqual({});
+      expect(await ask(here, "list", {})).toMatchObject({ devices: [{}, {}] });
       expect(await relayed("stop", pixel)).toEqual({});
       expect(studio.fake!.devices.has("emulator-5554")).toBe(false);
     },
@@ -290,6 +318,57 @@ describe("devices", () => {
     });
     expect(await ask(here, "stop", pixel)).toEqual({});
   });
+
+  it.runIf(RUNS_X86SIM)(
+    "brings x86sim's phones to this machine and the ones linked to it, until it is turned off",
+    SLOW,
+    async () => {
+      const x86sim = await new FakeX86sim().start();
+      x86sims.push(x86sim);
+      const [here, studio] = await Promise.all([
+        machine("here", false),
+        machine("studio", false, undefined, x86sim),
+      ]);
+      await link(here, studio, "full-access");
+      const phone = { deviceId: "one", machine: "studio" };
+      const act = { ...phone, action: { do: "tap", ref: "e2" } };
+      const one = agent("t1");
+      const listed = async () => {
+        const { devices, missing } = (await ask(here, "list", {}, one)) as {
+          devices: ReadonlyArray<object>;
+          missing: ReadonlyArray<object>;
+        };
+        return { devices, ios: missing.length };
+      };
+
+      expect((await listed()).devices[0]).toEqual({
+        deviceId: "one",
+        name: "iPhone 18 Pro",
+        platform: "ios",
+        kind: "simulator",
+        state: "on",
+        source: { id: "x86sim", title: "x86sim", pool: false },
+        machine: "studio",
+      });
+      expect(await ask(studio, "list", {})).toMatchObject({ missing: [{ platform: "android" }] });
+      expect(await ask(here, "act", act, one)).toContain("Open iPhone 18 Pro with device.open");
+      expect(await ask(here, "open", phone, one)).toEqual({});
+      expect(await ask(here, "act", act, one)).toEqual({});
+      expect(await ask(here, "snapshot", phone, one)).toMatchObject({
+        elements: [{ label: "General" }, { value: "Search" }],
+      });
+      expect(await firstOf(studio, "device.screen", { deviceId: "one" })).toMatchObject({
+        key: true,
+      });
+
+      await studio.run(invoke("extensions.setEnabled", { id: "x86sim", enabled: false }));
+      expect((await listed()).devices).toEqual([]);
+      expect(await ask(here, "open", phone, one)).toContain("has no device one");
+      expect(x86sim.log.at(-1)).toEqual(["ended"]);
+      await studio.run(invoke("extensions.setEnabled", { id: "x86sim", enabled: true }));
+      expect((await listed()).devices).toHaveLength(3);
+    },
+  );
 
   it(
     "says that a device on another machine needs full access, of the thread and of the link",

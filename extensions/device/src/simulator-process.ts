@@ -2,7 +2,9 @@ import * as NodeChildProcess from "node:child_process";
 import { createRequire } from "node:module";
 import * as NodeTimers from "node:timers/promises";
 
+import { parameters, units } from "./h264.ts";
 import type { Action, Input, Size, Snapshot } from "./host.ts";
+import { LEFT_SHIFT, strokesOf, USAGES } from "./keyboard.ts";
 
 export type Request =
   | { readonly do: "watch" }
@@ -71,31 +73,6 @@ const PHASES = { down: "begin", move: "move", up: "end" } as const;
 /** A drag from this low on the screen is the swipe that goes home. */
 const BOTTOM = 0.985;
 
-const START = Buffer.from([0, 0, 0, 1]);
-
-/** The H.264 units of `data`, which has each one's length before it, as a stream has them. */
-const units = (data: Buffer) => {
-  const parts: Array<Buffer> = [];
-  for (let at = 0; at + 4 <= data.length;) {
-    const length = data.readUInt32BE(at);
-    parts.push(START, data.subarray(at + 4, at + 4 + length));
-    at += 4 + length;
-  }
-  return Buffer.concat(parts);
-};
-
-/** The two parameter sets of an `avcC` record, as a stream has them. */
-const parameters = (record: Buffer) => {
-  const first = 8 + record.readUInt16BE(6);
-  const second = first + 3 + record.readUInt16BE(first + 1);
-  return Buffer.concat([
-    START,
-    record.subarray(8, first),
-    START,
-    record.subarray(first + 3, second),
-  ]);
-};
-
 /** Each chunk says its length and kind in this many bytes first. */
 const ENVELOPE = 5;
 
@@ -144,35 +121,8 @@ const watch = async () => {
   await watching;
 };
 
-const LEFT_SHIFT = 0xe1;
 const COMMAND = 0xe3;
 const [A, V] = [0x04, 0x19];
-const USAGES = {
-  enter: 0x28,
-  escape: 0x29,
-  backspace: 0x2a,
-  tab: 0x2b,
-  delete: 0x4c,
-  right: 0x4f,
-  left: 0x50,
-  down: 0x51,
-  up: 0x52,
-};
-/** The characters of a US keyboard from `usage` on, plain and with Shift. */
-const ROWS = [
-  [0x04, "abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ"],
-  [0x1e, "1234567890", "!@#$%^&*()"],
-  [0x2c, " -=[]\\", " _+{}|"],
-  [0x33, ";'`,./", ':"~<>?'],
-] as const;
-const CHARACTERS = new Map<string, { readonly usage: number; readonly shift: boolean }>(
-  ROWS.flatMap(([usage, plain, shifted]) => [
-    ...[...shifted].map(
-      (character, at) => [character, { usage: usage + at, shift: true }] as const,
-    ),
-    ...[...plain].map((character, at) => [character, { usage: usage + at, shift: false }] as const),
-  ]),
-);
 
 const press = async (usage: number, held?: number) => {
   if (held !== undefined) await hid.key("down", held);
@@ -195,12 +145,9 @@ const paste = async (text: string) => {
 
 /** Types as a person would, and pastes what a US keyboard has no key for. */
 const type = async (text: string) => {
-  if ([...text].every((character) => CHARACTERS.has(character))) {
-    for (const character of text) {
-      const { usage, shift } = CHARACTERS.get(character)!;
-      await press(usage, shift ? LEFT_SHIFT : undefined);
-    }
-  } else await paste(text);
+  const strokes = strokesOf(text);
+  if (strokes === undefined) return paste(text);
+  for (const { usage, shift } of strokes) await press(usage, shift ? LEFT_SHIFT : undefined);
 };
 
 /** Puts exactly `text` in the focused field. Typed, the simulator would correct and capitalize it. */

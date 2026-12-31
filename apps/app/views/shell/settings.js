@@ -816,7 +816,10 @@ module.exports = function createView({
     projectsChanged: () => ctx.projectsChanged?.(),
     kernelStatus,
     updates,
-    open,
+    open: (page, target) => {
+      notifyHide();
+      open(page, target);
+    },
     renderSections: renderPageSections,
     settingRow: (setting, options) =>
       renderSettingRow({ setting, meta: { ...settingMeta(setting), hint: undefined, ...options } }),
@@ -1640,6 +1643,7 @@ module.exports = function createView({
     for (const group of orderedGroups) {
       group.items.sort((a, b) => a.order - b.order);
       const children = [];
+      const actions = [];
       for (const entry of group.items) {
         if (entry.kind === "setting") {
           children.push(renderSettingRow(entry.item));
@@ -1648,6 +1652,7 @@ module.exports = function createView({
         const customView = registeredViews.get(entry.section.view);
         if (customView) {
           const content = customView.render({ ...viewStateBase, section: entry.section });
+          if (customView.headingAction) actions.push(customView.headingAction(viewStateBase));
           const target = "settings-section-" + entry.section.id;
           const node =
             settings.revealed === entry.section.id && content
@@ -1683,7 +1688,7 @@ module.exports = function createView({
             shrink: false,
           },
           [
-            orderedGroups.length === 1 && group.label === page.title
+            group === orderedGroups[0] && group.label === page.title
               ? null
               : row(
                   {
@@ -1694,7 +1699,7 @@ module.exports = function createView({
                     gap: 10,
                     shrink: false,
                   },
-                  [label(group.label, "settingGroup")],
+                  [label(group.label, "settingGroup", { grow: 1, minW: 0 }), ...actions],
                 ),
             ...children,
           ],

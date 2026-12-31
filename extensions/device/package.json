@@ -2,6 +2,9 @@
   "name": "@unblock/extension-device",
   "private": true,
   "type": "module",
+  "exports": {
+    "./source": "./src/source.ts"
+  },
   "scripts": {
     "test": "vp test run --config ../../vite.config.ts --dir .",
     "typecheck": "tsc --noEmit"
@@ -13,7 +16,9 @@
     "effect": "catalog:"
   },
   "devDependencies": {
+    "@types/ws": "catalog:",
     "typescript": "catalog:",
-    "vite-plus": "catalog:"
+    "vite-plus": "catalog:",
+    "ws": "catalog:"
   }
 }
