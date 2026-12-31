@@ -656,6 +656,14 @@ function isUnloaded(item) {
   return first?.threadId === item.threadId && item.ordinal < first.ordinal;
 }
 
+/** Notes which subagents of `records` have no place in the loaded history. */
+function noteUnplaced(records = []) {
+  const withPlace = new Set();
+  for (const page of [older.items, items])
+    for (const { subagentId } of page.values()) withPlace.add(subagentId);
+  for (const { id } of records) if (!withPlace.has(id)) older.unplaced.add(id);
+}
+
 function takeProjection(projection) {
   decisions.clear();
   runtimeRequests.clear();
@@ -724,7 +732,7 @@ function apply(item) {
       }
     } else older = historyPage(item.historyCursor);
     takeProjection(item.projection);
-    for (const { id } of item.projection.subagents ?? []) older?.subagents.add(id);
+    if (older) noteUnplaced(item.projection.subagents);
     if (hasFamily()) followFamily(active);
     announceThread();
     shownFiles.again(active);
@@ -811,7 +819,7 @@ function apply(item) {
     if (checkpointStore.applyEvent(type, payload)) return true;
     if (type !== "turn-item.updated") return false;
     if (older?.items.has(payload.id)) older.items.set(payload.id, payload);
-    else if (isUnloaded(payload)) older.subagents.add(payload.subagentId);
+    else if (isUnloaded(payload)) older.unplaced.add(payload.subagentId);
     else items.set(payload.id, payload);
     if (active && payload.type === "user_message" && payload.status !== "cancelled")
       markOccupied(active);
@@ -1033,7 +1041,7 @@ function outlivingSubagents() {
     records: subagents,
     threadId: active,
     pages: older ? [older.items, items] : [items],
-    unloaded: older?.subagents,
+    unplaced: older?.unplaced,
     runs,
     running: activeRun()?.id,
   });
@@ -1043,7 +1051,9 @@ function leftRunning(outliving = outlivingSubagents()) {
   return backgroundWork.running({
     thread: selectedThread,
     agents: background,
-    items: new Map([...outliving.map((item) => [item.id, item]), ...items]),
+    items: outliving.length
+      ? new Map([...outliving.map((item) => [item.id, item]), ...items])
+      : items,
     runs,
     since: run?.completedAt,
   });
@@ -1805,7 +1815,7 @@ function historyPage(cursor) {
   const page = {
     cursor,
     items: new Map(),
-    subagents: new Set(),
+    unplaced: new Set(),
     load() {
       if (!loaded || page !== older || page.key || !page.cursor || find?.result?.history) return;
       page.key = call("command.invoke", "threads.history", {

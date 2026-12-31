@@ -2315,11 +2315,13 @@ function timeline(detail, messages, request, bot, changes, settled) {
   const items = withApprovals(messages, detail.working);
   const runs = [];
   const lastByRun = new Map();
-  const stillAtWork = [...(detail.outliving ?? [])];
-  const outliving = new Set(stillAtWork.map(({ id }) => id));
+  const { outliving = [] } = detail;
+  const atTheEnd = new Set(outliving.map(({ id }) => id));
+  const ofThisTurn = outliving.filter(({ runId }) => runId === detail.working?.id);
+  const stillAtWork = outliving.filter((item) => !ofThisTurn.includes(item));
   let current = null;
   for (const item of items) {
-    if (outliving.has(item.id)) continue;
+    if (atTheEnd.has(item.id)) continue;
     const { type, runId } = item;
     if (hidden.has(type) || isUnwritten(item)) continue;
     if (type === "error" && !(item.retry && item.status === "running")) continue;
@@ -2472,6 +2474,7 @@ function timeline(detail, messages, request, bot, changes, settled) {
       kept.set(id, { items: run.items, summary, last, rows: rows.slice(from) });
     addChanges(run.runId, last);
   }
+  stillAtWork.push(...ofThisTurn);
   addStillAtWork();
   if (detail.submitted && !detail.submitted.queued && !isCompactCommand(detail.submitted))
     rows.push({ key: "user-pending", user: detail.submitted });

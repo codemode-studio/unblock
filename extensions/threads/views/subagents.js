@@ -249,24 +249,24 @@ function card(item, { providers, records }) {
 const startOf = ({ startedAt, updatedAt }) => Date.parse(startedAt ?? updatedAt) || 0;
 
 /**
- * The subagents of `threadId` still at work with no place in what run `running` shows, as turn
- * items. One in none of the loaded `pages` is made of its record. `unloaded` has the ids of those
- * whose place is in history still to load.
+ * The subagents of `threadId` whose rows stay at its end while they are at work, as turn items. One
+ * run `running` started is among them only if it is in `unplaced`, the ids of those the thread
+ * opened without the place of. One in none of the loaded `pages` is made of its record.
  */
-function outliving({ records, threadId, pages, unloaded, runs, running }) {
+function outliving({ records, threadId, pages, unplaced, runs, running }) {
   const found = new Map();
   for (const record of records.values()) {
     const { id, runId, status, undone } = record;
     if (record.threadId !== threadId || !runId || !LIVE.has(status)) continue;
     if (undone || runs.get(runId)?.status === "rolled_back") continue;
-    if (runId !== running || unloaded?.has(id))
+    if (runId !== running || unplaced?.has(id))
       found.set(id, { ...record, type: "subagent", subagentId: id });
   }
+  if (!found.size) return [];
   for (const page of pages)
     for (const item of page.values()) {
-      const known = item.type === "subagent" && found.get(idOf(item));
-      if (!known) continue;
-      if (LIVE.has(item.status) && known.runId !== running) found.set(idOf(item), item);
+      if (item.type !== "subagent" || !found.has(idOf(item))) continue;
+      if (LIVE.has(item.status)) found.set(idOf(item), item);
       else found.delete(idOf(item));
     }
   return [...found.values()].toSorted((a, b) => startOf(a) - startOf(b));

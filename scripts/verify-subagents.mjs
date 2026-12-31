@@ -211,7 +211,7 @@ async function checkOneFromBefore(tools) {
   const [x, y] = waiting.find(({ text }) => text === "Reply 14").rect;
   const up = () => input({ type: "wheel", x, y, dx: 0, dy: 400_000, precise: true });
   await up();
-  await wait({ text: "Question 1" });
+  await wait({ text: "Reply 4" });
   await up();
   await wait({ key: "subagent-" + item });
   const stopped = await capture("subagent-from-before-stopped");
