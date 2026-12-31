@@ -9,7 +9,7 @@ use std::{
         net::UnixStream,
     },
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Output, Stdio},
     sync::mpsc,
     thread,
     time::{Duration, Instant},
@@ -20,6 +20,25 @@ pub(crate) struct Workspace {
     pub home: PathBuf,
     pub space: String,
     pub socket: PathBuf,
+}
+
+/// The CLI starting a kernel, until it says where the ready kernel is or why there is none.
+pub(crate) type Launch = thread::JoinHandle<io::Result<Workspace>>;
+
+/// What `listening` finds while `launch` goes on, or what it ended with.
+fn first_of(
+    launch: Launch,
+    listening: impl Fn() -> Option<Workspace>,
+) -> io::Result<(Workspace, Option<Launch>)> {
+    loop {
+        if launch.is_finished() {
+            return Ok((launch.join().unwrap()?, None));
+        }
+        if let Some(found) = listening() {
+            return Ok((found, Some(launch)));
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// Whether this is the installed app on the person's own home and default space, which takes the
@@ -35,16 +54,25 @@ pub fn is_installed() -> bool {
 }
 
 impl Workspace {
-    pub fn ensure(space: Option<&str>) -> io::Result<Self> {
-        Self::ensure_in(None, space)
+    /// The kernel of `space`, started when none runs, as soon as it listens. It holds what it is
+    /// asked until it has loaded, and the launch, when there is one, ends then or says what failed.
+    pub fn open(space: Option<&str>) -> io::Result<(Self, Option<Launch>)> {
+        Self::check_environment(None)?;
+        let installed = Self::installed()?;
+        if let Some(running) = Self::running(None, space, installed.is_some()) {
+            return Ok((running, None));
+        }
+        let launch = Self::launch(None, space, installed.as_deref())?;
+        let listening = || Self::running(None, space, installed.is_some());
+        first_of(launch, listening)
     }
 
     /// The session of the space `ensure` is about to open, for a window to start with. None when it
     /// would refuse to, or when the space has no folder yet.
     pub fn expected_session(space: Option<&str>) -> Option<Session> {
         Self::check_environment(None).ok()?;
-        let installed = env::current_exe().is_ok_and(|exe| exe.with_file_name("un").is_file());
-        let (home, space) = Self::place(None, space, installed)?;
+        let installed = Self::installed().ok()?;
+        let (home, space) = Self::place(None, space, installed.is_some())?;
         let folder = home.join("spaces").join(space);
         folder.is_dir().then(|| Session::in_space(&folder))
     }
@@ -77,12 +105,24 @@ impl Workspace {
 
     pub fn ensure_in(home: Option<&Path>, space: Option<&str>) -> io::Result<Self> {
         Self::check_environment(home)?;
-        let sibling = env::current_exe()?.with_file_name("un");
-        if let Some(running) = Self::running(home, space, sibling.is_file()) {
+        let installed = Self::installed()?;
+        if let Some(running) = Self::running(home, space, installed.is_some()) {
             return Ok(running);
         }
-        let mut cmd = if sibling.is_file() {
-            Command::new(sibling)
+        Self::launch(home, space, installed.as_deref())?
+            .join()
+            .unwrap()
+    }
+
+    /// The `un` beside this program, in an installed copy.
+    fn installed() -> io::Result<Option<PathBuf>> {
+        let sibling = env::current_exe()?.with_file_name("un");
+        Ok(sibling.is_file().then_some(sibling))
+    }
+
+    fn launch(home: Option<&Path>, space: Option<&str>, un: Option<&Path>) -> io::Result<Launch> {
+        let mut cmd = if let Some(un) = un {
+            Command::new(un)
         } else {
             let app = Path::new(env!("CARGO_MANIFEST_DIR"));
             let mut cmd = Command::new("node");
@@ -99,7 +139,17 @@ impl Workspace {
         if let Some(id) = space {
             cmd.args(["--space", id]);
         }
-        let output = cmd.output()?;
+        let child = cmd
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        Ok(thread::spawn(move || {
+            Self::launched(child.wait_with_output()?)
+        }))
+    }
+
+    fn launched(output: Output) -> io::Result<Self> {
         if !output.status.success() {
             let reason = String::from_utf8_lossy(&output.stderr);
             if reason.contains("Restore the scratch environment") {
@@ -499,6 +549,30 @@ fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_launch_is_over_once_its_kernel_listens_and_still_says_what_failed() {
+        let workspace = Workspace {
+            home: "/home".into(),
+            space: "lab".into(),
+            socket: "/socket".into(),
+        };
+        let (fail, failed) = mpsc::channel();
+        let launch = thread::spawn(move || Err(failed.recv().unwrap()));
+        let looks = std::cell::Cell::new(0);
+        let (found, launch) = first_of(launch, || {
+            looks.set(looks.get() + 1);
+            (looks.get() == 3).then(|| workspace.clone())
+        })
+        .unwrap();
+        assert_eq!(found.socket, workspace.socket);
+        fail.send(io::Error::other("a crash")).unwrap();
+        let error = launch.unwrap().join().unwrap().err().unwrap();
+        assert_eq!(error.to_string(), "a crash");
+
+        let refused = thread::spawn(|| Err(io::Error::other("no such space")));
+        assert!(first_of(refused, || None).is_err());
+    }
 
     #[test]
     fn a_kernel_is_found_by_its_socket_only_while_it_answers_in_a_private_folder() {

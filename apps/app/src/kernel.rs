@@ -278,27 +278,35 @@ impl Kernel {
         self.stop = Some(stop);
         self.wake = Some(wake.clone());
         thread::spawn(move || {
-            let emit = |event| {
+            let emit = move |event| {
                 events.send(event).map_err(|_| io::ErrorKind::BrokenPipe)?;
                 wake();
                 Ok::<_, io::Error>(())
             };
-            let reject_launch = |error: io::Error| {
+            let rejecting = emit.clone();
+            let reject_launch = move |error: io::Error| {
                 eprintln!("Could not open the local workspace: {error}");
                 let message = if error.kind() == io::ErrorKind::InvalidInput {
                     error.to_string()
                 } else {
                     "Couldn’t open this workspace. Check the kernel log and reopen Unblock.".into()
                 };
-                let _ = emit(Event::Rejected(message));
+                let _ = rejecting(Event::Rejected(message));
             };
             let (path, workspace) = match target {
-                Target::Local(space) => match Workspace::ensure(space.as_deref()) {
-                    Ok(target) => {
+                Target::Local(space) => match Workspace::open(space.as_deref()) {
+                    Ok((target, launch)) => {
                         if emit(Event::Workspace(target.clone(), Box::new(target.session())))
                             .is_err()
                         {
                             return;
+                        }
+                        if let Some(launch) = launch {
+                            thread::spawn(move || {
+                                if let Err(error) = launch.join().unwrap() {
+                                    reject_launch(error);
+                                }
+                            });
                         }
                         (target.socket.clone(), Some(target))
                     }
