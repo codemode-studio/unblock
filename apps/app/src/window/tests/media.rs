@@ -213,3 +213,87 @@ fn models_stand_beside_each_other_and_one_that_cannot_be_shown_says_why() {
     let alone = rect(&rt, "html-page-frame-media-a-0");
     assert!(alone[2] > width * 2. && alone[3] > 400.);
 }
+
+#[test]
+fn an_opened_image_zooms_where_it_is() {
+    let path = temp_file("reply-shot.png", {
+        let pixels = [90, 120, 200, 255].repeat(1600 * 1000);
+        rune::ClipboardImage::from_rgba(1600, 1000, &pixels)
+            .unwrap()
+            .png()
+            .to_vec()
+    });
+    let (mut rt, _rx) = thread_with(&format!("![Shot]({})", path.display()));
+    rt.click("media-a-0");
+    let key = format!("image-zoom-gallery-preview-{}", path.display());
+    let shown = format!("{key}-picture");
+    until(&mut rt, "the picture", |rt| rt.find(&shown).is_some());
+    rt.frame(0.5);
+    let room = element(&rt, &key).rect;
+    let fitted = element(&rt, &shown).rect;
+    assert!(fitted[2] < room[2] && fitted[3] < room[3], "it fits: {fitted:?} in {room:?}");
+
+    let at = [fitted[0] + fitted[2] * 0.25, fitted[1] + fitted[3] * 0.25];
+    let under = |rt: &Runtime<Window>| {
+        let [x, y, w, h] = element(rt, &shown).rect;
+        [(at[0] - x) / w, (at[1] - y) / h]
+    };
+    let click = |rt: &mut Runtime<Window>| {
+        rt.pointer_down(at[0], at[1]);
+        rt.pointer_up(at[0], at[1]);
+        rt.frame(0.016);
+    };
+    rt.pointer_move(at[0], at[1]);
+    rt.frame(0.016);
+    assert_eq!(rt.cursor(), rune::Cursor::ZoomIn);
+    click(&mut rt);
+    let started = element(&rt, &shown).rect[2];
+    assert!(started < fitted[2] * 1.4, "it glides there: {started}");
+    rt.frame(0.6);
+    rt.frame(0.6);
+    let near = element(&rt, &shown).rect;
+    assert!((near[2] / fitted[2] - 1.5).abs() < 0.01, "a little closer: {near:?}");
+    assert!(under(&rt).iter().all(|part| (part - 0.25).abs() < 0.01));
+    assert_eq!(rt.cursor(), rune::Cursor::ZoomOut);
+    assert!(rt.find("image-lightbox").is_none(), "no window opens over it");
+
+    let mut width = near[2];
+    for (gesture, precise) in [("a wheel", false), ("a trackpad", true)] {
+        let mut event = rune::WheelEvent::new(0., 30.);
+        [event.x, event.y] = at;
+        event.precise = precise;
+        rt.wheel_event(event);
+        rt.frame(0.6);
+        rt.frame(0.6);
+        let now = element(&rt, &shown).rect[2];
+        assert!(now > width * 1.3, "{gesture} goes on: {now}");
+        width = now;
+    }
+    let mut pinch = rune::MagnifyEvent::new(0.2);
+    [pinch.x, pinch.y] = at;
+    rt.magnify_event(pinch);
+    rt.frame(0.016);
+    let closer = element(&rt, &shown).rect;
+    assert!((closer[2] / width - 1.2).abs() < 0.01, "a pinch follows the fingers");
+    assert!(under(&rt).iter().all(|part| (part - 0.25).abs() < 0.01));
+
+    rt.pointer_down(at[0], at[1]);
+    rt.pointer_move(at[0] - 60., at[1] - 40.);
+    rt.frame(0.016);
+    assert_eq!(rt.cursor(), rune::Cursor::Grabbing);
+    rt.pointer_up(at[0] - 60., at[1] - 40.);
+    rt.frame(0.3);
+    let moved = element(&rt, &shown).rect;
+    assert!((moved[0] - closer[0] + 60.).abs() < 1. && (moved[1] - closer[1] + 40.).abs() < 1.);
+    assert_eq!(moved[2], closer[2], "a drag doesn't zoom");
+
+    click(&mut rt);
+    rt.frame(0.6);
+    rt.frame(0.6);
+    let back = element(&rt, &shown).rect;
+    assert!(back.iter().zip(fitted).all(|(a, b)| (a - b).abs() < 0.5), "{back:?} {fitted:?}");
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.6);
+    assert!(rt.find("file-preview").is_none());
+    std::fs::remove_file(path).unwrap();
+}

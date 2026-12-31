@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { picture as zoomable } from "./verify-media.mjs";
 
 const nap = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const PICTURES = 520;
@@ -46,6 +47,10 @@ export async function checkGallery(tools) {
   writeFileSync(results, report("#2dd4bf"));
   const made = `-v error -y -f lavfi -i testsrc2=size=160x120:rate=5 -frames:v ${PICTURES}`;
   execFileSync("ffmpeg", [...made.split(" "), join(shots, "shot-%03d.png")]);
+  execFileSync("ffmpeg", [
+    ..."-v error -y -f lavfi -i testsrc2=size=1200x2400 -frames:v 1".split(" "),
+    join(repo, "tall.png"),
+  ]);
   const shot = (index) => join(shots, `shot-${String(index).padStart(3, "0")}.png`);
   for (let index = 0; index < WIDE; index++)
     writeFileSync(join(wide, `part-${String(index).padStart(4, "0")}.txt`), "part\n");
@@ -89,6 +94,29 @@ export async function checkGallery(tools) {
       assert.ok(Date.now() < deadline, `${key} was never drawn`);
       await nap(50);
     }
+  };
+  /** Zooms the picture the side panel shows, with a click and then the wheel. */
+  const zoomsIn = async (label) => {
+    const until = async (holds) => {
+      const deadline = Date.now() + 15_000;
+      for (;;) {
+        const found = zoomable(await shown());
+        if (found && holds(found.rect)) return found.rect;
+        assert.ok(Date.now() < deadline, `${label}: the picture is at ${found?.rect}`);
+        await nap(50);
+      }
+    };
+    const [x, y, w, h] = await until(() => true);
+    await nap(400);
+    await picture(label + "-fitted");
+    const at = { x: x + w / 2, y: y + h / 2 };
+    await input({ type: "move", ...at }, { type: "down", ...at }, { type: "up", ...at });
+    await until((rect) => Math.abs(rect[2] / w - 1.5) < 0.02);
+    await input({ type: "wheel", ...at, dx: 0, dy: 60 });
+    await until((rect) => rect[2] > w * 1.9);
+    await nap(400);
+    await picture(label + "-zoomed");
+    assert.ok(!(await find("image-lightbox")), "A dialog opened over the panel");
   };
   const image = (label) => readFileSync(join(out, label + ".png"));
   /** Captures the page before and after it scrolls to its end. */
@@ -160,6 +188,12 @@ export async function checkGallery(tools) {
   await picture("gallery-search-cleared");
   passed("The Gallery finds a picture by its name and comes back to its place");
 
+  await tap("gallery-" + shot(PICTURES));
+  await zoomsIn("gallery-picture");
+  await tap("gallery-back");
+  await wait({ key: "gallery-view" });
+  passed("A picture in the Gallery zooms in place");
+
   await tap("gallery-" + results);
   await scrollsPage("html-page-gallery-", "gallery-page", (link) =>
     input({ type: "down", ...link }, { type: "up", ...link }),
@@ -190,6 +224,11 @@ export async function checkGallery(tools) {
   await wait({ text: LAST_LINE });
   await picture("files-long-file-end");
   passed("A log of several MiB reads on to its last line");
+
+  await tap("panel-tab-files");
+  await tap("entry-tall.png");
+  await zoomsIn("files-picture");
+  passed("A picture in Files zooms in place");
 
   await tap("panel-tab-files");
   await tap("entry-bundle.min.js");

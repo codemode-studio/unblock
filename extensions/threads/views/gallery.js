@@ -281,32 +281,30 @@ function content(input, entry, width, height) {
   }
   const cwd = folderOf(entry.path);
   if (entry.kind === "image")
-    return col({ w: "full", grow: 1, minH: 0, center: true }, [
-      ui.image(
-        {
-          src: entry.drawn?.src ?? source(entry),
-          cwd: entry.drawn?.cwd ?? cwd,
-          maxW: width - 2 * inset,
-          maxH: height - 2 * inset,
-          radius: radius.lg,
-          zoomable: true,
-          framed: true,
-          alt: entry.name,
-        },
-        [
-          ui.emptyState({
-            symbol: "image",
-            title: entry.name,
-            action:
-              !entry.drawn && entry.path.startsWith("/")
-                ? ui.openMedia({ path: entry.path }, [
-                    ui.button({ key: "media-open", title: "Open image" }),
-                  ])
-                : undefined,
-          }),
-        ],
-      ),
-    ]);
+    return ui.zoomImage(
+      {
+        id: "gallery-" + input.threadId + "-" + entry.path,
+        src: entry.drawn?.src ?? source(entry),
+        cwd: entry.drawn?.cwd ?? cwd,
+        width,
+        height,
+        padding: inset,
+        radius: radius.lg,
+        alt: entry.name,
+      },
+      [
+        ui.emptyState({
+          symbol: "image",
+          title: entry.name,
+          action:
+            !entry.drawn && entry.path.startsWith("/")
+              ? ui.openMedia({ path: entry.path }, [
+                  ui.button({ key: "media-open", title: "Open image" }),
+                ])
+              : undefined,
+        }),
+      ],
+    );
   if (entry.kind === "html")
     return box({ w: "full", grow: 1, minH: 0, clip: true }, [
       ui.htmlPage({

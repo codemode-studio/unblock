@@ -1310,14 +1310,15 @@ pub fn node(
     })
 }
 
+/// The room an image smaller than this still gets, to zoom in.
+const LIGHTBOX_ROOM: [f32; 2] = [1120., 747.];
+
 pub fn render_lightbox(
     lightbox: &LightboxImage,
     palette_map: &theme::Palette,
     window_size: (f32, f32),
 ) -> El {
     let p = Palette::from_map(palette_map);
-    let max_w = (window_size.0 - 96.0).max(240.0);
-    let max_h = (window_size.1 - 140.0).max(200.0);
     let caption = if !lightbox.alt.is_empty() {
         lightbox.alt.clone()
     } else {
@@ -1335,13 +1336,17 @@ pub fn render_lightbox(
             lightbox.image.size().map(|size| size.map(|n| n as f32)),
         ),
     };
-    let (disp_w, disp_h) = match size {
-        Some([wf, hf]) if wf > 0. && hf > 0. => {
-            let scale = (max_w / wf).min(max_h / hf).min(1.0);
-            ((wf * scale).max(64.0), (hf * scale).max(64.0))
-        }
-        _ => (max_w.min(640.0), max_h.min(420.0)),
-    };
+    let natural = size
+        .filter(|[w, h]| *w > 0. && *h > 0.)
+        .unwrap_or([640., 420.]);
+    const PADDING: f32 = 16.;
+    let largest = [window_size.0 - 64., window_size.1 - 108.].map(|side| side.max(240.));
+    let fit = (0..2)
+        .map(|axis| (largest[axis] - 2. * PADDING) / natural[axis])
+        .fold(1., f32::min);
+    let viewport = [0, 1].map(|axis| {
+        (natural[axis] * fit + 2. * PADDING).max(LIGHTBOX_ROOM[axis].min(largest[axis]))
+    });
 
     let open_path = images::resolve_local_path(&lightbox.src, None);
 
@@ -1353,7 +1358,7 @@ pub fn render_lightbox(
         .center_y()
         .fill(p.surface_1)
         .child(
-            text(caption)
+            text(caption.clone())
                 .font(TextStyle::new(13.0, 500.0).lh(18.0))
                 .color(p.text_strong)
                 .truncate()
@@ -1401,10 +1406,14 @@ pub fn render_lightbox(
     };
     let header = header.child(actions.child(close_btn));
 
-    let picture = el()
-        .size(disp_w, disp_h)
-        .pixels(image.pixels())
-        .radius(p.radius.lg);
+    let picture = crate::image_zoom::pane(
+        "lightbox",
+        &caption,
+        el().pixels(image.pixels()).radius(p.radius.lg),
+        natural,
+        viewport,
+        PADDING,
+    );
 
     let dialog = col()
         .key("image-lightbox")
@@ -1414,7 +1423,7 @@ pub fn render_lightbox(
         .clip_rounded(p.radius.panel)
         .child(header)
         .child(el().w_full().h(1.0).fill(p.border_weak))
-        .child(col().px(16.0).py(16.0).center().child(picture))
+        .child(picture)
         .raise()
         .modal_tx(true, |window: &mut Window, tx: &mut rune::Tx| {
             window.close_lightbox(tx);

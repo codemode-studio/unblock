@@ -11,6 +11,7 @@ mod film;
 mod frame_log;
 mod html_page;
 mod icons;
+mod image_zoom;
 mod images;
 mod kernel;
 mod keymap;

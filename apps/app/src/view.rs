@@ -1945,7 +1945,6 @@ fn image() -> HostNode {
         let radius = args.number("radius").unwrap_or(0.) as f32;
         let zoomable = args.flag("zoomable");
         let cover = args.flag("cover");
-        let frame = (args.flag("framed").then(|| args.palette("border-base"))).flatten();
         let alt = args.string("alt").unwrap_or_default().to_owned();
         if let Some(size) = size
             && let Some(pixels) = images::get(src)
@@ -1979,9 +1978,6 @@ fn image() -> HostNode {
             }
         };
         let mut node = el().size(w, h).radius(radius);
-        if let Some(color) = frame {
-            node = node.border(0.5, color);
-        }
         node = if cover {
             node.pixels_fit(img.pixels(), rune::SurfaceFit::Fill)
         } else {
@@ -2021,8 +2017,53 @@ fn image() -> HostNode {
                 | "radius"
                 | "cover"
                 | "zoomable"
-                | "framed"
                 | "alt"
+        )
+    })
+}
+
+/// An image that zooms where it is. Its child stands in until the image is there.
+fn zoom_image() -> HostNode {
+    HostNode::new("zoomImage", |args| {
+        let fallback = std::mem::take(&mut args.children)
+            .into_iter()
+            .next()
+            .ok_or("Expected one child")?;
+        let id = args.string("id").ok_or("Missing image id")?;
+        let src = args.string("src").ok_or("Missing image src")?;
+        let size = |name: &str| args.number(name).map(|side| side as f32);
+        let viewport = [
+            size("width").ok_or("Missing width")?,
+            size("height").ok_or("Missing height")?,
+        ];
+        let ready = images::resolve_image(src, args.string("cwd"))
+            .filter(|image| image.is_ready() && image.error().is_none());
+        let shown = ready.and_then(|image| Some((image.size()?.map(|side| side as f32), image)));
+        let Some((natural, image)) = shown.filter(|([w, h], _)| *w > 0. && *h > 0.) else {
+            return Ok(rune::col()
+                .size(viewport[0], viewport[1])
+                .center()
+                .child(fallback));
+        };
+        let mut picture = el()
+            .pixels(image.pixels())
+            .radius(size("radius").unwrap_or_default());
+        if let Some(color) = args.palette("border-base") {
+            picture = picture.border(0.5, color);
+        }
+        Ok(crate::image_zoom::pane(
+            id,
+            args.string("alt").unwrap_or_default(),
+            picture,
+            natural,
+            viewport,
+            size("padding").unwrap_or_default(),
+        ))
+    })
+    .props(|p| {
+        matches!(
+            p,
+            "id" | "src" | "cwd" | "width" | "height" | "padding" | "radius" | "alt"
         )
     })
 }
@@ -5319,6 +5360,7 @@ impl View {
             .node(window_overlay())
             .node(window_drag())
             .node(image())
+            .node(zoom_image())
             .node(selection_toolbar(markdown_state.clone()))
             .node(crate::canvas::node(canvases.clone()))
             .node(crate::canvas::action(canvases))

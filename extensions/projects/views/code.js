@@ -304,8 +304,6 @@ function content(input, doc, file, line, find) {
     ]);
   }
   if (file.binary) {
-    const maxW = Math.max(240, panelW - 32);
-    const maxH = Math.max(220, panelH - 64);
     const media = mediaOf(input, file);
     if (media)
       return ui.mediaViewer({
@@ -323,20 +321,22 @@ function content(input, doc, file, line, find) {
         title: "Binary file",
         detail: file.byteLength + " bytes",
       });
-    return col({ key: "binary-preview", w: "full", grow: 1, minH: 0, center: true, gap: 16 }, [
-      ui.image(
+    const sizeH = 36;
+    return col({ key: "binary-preview", w: "full", grow: 1, minH: 0 }, [
+      ui.zoomImage(
         {
+          id: "code-" + doc.key,
           src: rel,
           cwd: root,
-          maxW,
-          maxH,
+          width: panelW,
+          height: panelH - sizeH,
+          padding: 16,
           radius: radius.lg,
-          zoomable: true,
-          alt: named,
+          alt: nameOf(named),
         },
         [label("No preview for this file", "body")],
       ),
-      label(file.byteLength + " bytes", "meta"),
+      row({ w: "full", h: sizeH, center: true }, [label(file.byteLength + " bytes", "meta")]),
     ]);
   }
   if (doc.markdown && !doc.source) return markdown(input, doc);

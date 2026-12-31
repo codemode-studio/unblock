@@ -3222,6 +3222,7 @@ module.exports = {
   pdfCover,
   videoStill,
   image: ui.image,
+  zoomImage: ui.zoomImage,
   textField: ui.textField,
   toolbar,
   toolbarLayout,

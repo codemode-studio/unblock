@@ -46,6 +46,10 @@ const notes =
 
 const labelled = (label) => (elements) => elements.find((e) => e.label === label);
 
+/** The image a dialog or the side panel zooms. */
+export const picture = (elements) =>
+  elements.find((e) => e.key?.startsWith("image-zoom-") && e.key.endsWith("-picture"));
+
 /** Shows files in a thread as its agent, then watches and opens them as a person does. */
 export async function checkMedia(tools) {
   const { call, run, nextTurn, finish, passed, modelSelection, repo } = tools;
@@ -61,6 +65,7 @@ export async function checkMedia(tools) {
     ffmpeg(`gradients=size=${size}:seed=${seed} -frames:v 1`, at(name + format)),
   );
   ffmpeg("gradients=size=900x600 -frames:v 1", at("scan.tif"));
+  ffmpeg("testsrc2=size=1920x1200 -frames:v 1", at("detail.png"));
   writeFileSync(at("plan.pdf"), pdf());
   writeFileSync(at("frame-times.csv"), times);
   writeFileSync(at("notes.md"), notes);
@@ -162,6 +167,59 @@ export async function checkMedia(tools) {
   await escape();
   await gone("file-preview");
   passed("The arrows step through every file of a message, the hidden ones too");
+
+  await answer("Let me look closer", "closer", `![Every pixel](${at("detail.png")})`);
+  await press("Open Every pixel");
+  const fitted = (await until("The picture never opened", picture)).rect;
+  await nap(400);
+  await capture("media-zoom-fitted");
+  const point = { x: fitted[0] + fitted[2] * 0.3, y: fitted[1] + fitted[3] * 0.4 };
+  const click = () =>
+    input({ type: "move", ...point }, { type: "down", ...point }, { type: "up", ...point });
+  const zoomed = (scale) => (elements) => {
+    const { rect } = picture(elements);
+    const under = [(point.x - rect[0]) / rect[2], (point.y - rect[1]) / rect[3]];
+    return (
+      Math.abs(rect[2] / fitted[2] / scale - 1) < 0.02 &&
+      (scale === 1 || (Math.abs(under[0] - 0.3) < 0.01 && Math.abs(under[1] - 0.4) < 0.01))
+    );
+  };
+  await click();
+  await until("A click never zoomed in", zoomed(1.5));
+  await nap(400);
+  await capture("media-zoom-click");
+  for (let notch = 0; notch < 4; notch++) {
+    await input({ type: "wheel", ...point, dx: 0, dy: 60 });
+    await nap(120);
+  }
+  await until("The wheel never zoomed further", zoomed(1.5 * Math.exp(1.2)));
+  await nap(400);
+  await capture("media-zoom-wheel");
+  assert.ok(!(await shown()).some((e) => e.key === "image-lightbox"), "A second window opened");
+  await click();
+  await until("A click never zoomed out", zoomed(1));
+  await escape();
+  await gone("file-preview");
+  passed("An opened image zooms in place with a click and the wheel, around the pointer");
+
+  await tap("attach");
+  await input({ type: "file-dialog", paths: [at("five.png")] });
+  await wait({ key: "attachment-preview-0" });
+  await nap(600);
+  await tap("attachment-preview-0");
+  await wait({ key: "image-lightbox" });
+  const { rect: small } = await until("The attachment never opened", picture);
+  await nap(400);
+  await capture("media-attachment-open");
+  const middle = { x: small[0] + small[2] / 2, y: small[1] + small[3] / 2 };
+  await input({ type: "wheel", ...middle, dx: 0, dy: 60 });
+  await until("The attachment never zoomed", (e) => picture(e).rect[2] > small[2] * 1.3);
+  await nap(400);
+  await capture("media-attachment-zoomed");
+  await tap("lightbox-close");
+  await gone("image-lightbox");
+  await tap("remove-attachment-0");
+  passed("An attached image zooms the same way");
 
   await answer(
     "Anything else?",
