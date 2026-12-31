@@ -9,6 +9,8 @@ import * as Stream from "effect/Stream";
 export const WAITING_PER_CONNECTION = 64;
 /** The most calls all connections together may have waiting for the kernel to start. */
 export const WAITING_IN_ALL = 1024;
+/** The longest what nobody waits for is put off for the streams held at start. */
+const ANSWERED_WITHIN = "1 second";
 
 /**
  * Whether the kernel has started: every extension found at start has loaded
@@ -23,6 +25,12 @@ export class Start extends Context.Service<
     readonly progress: Effect.Effect<KernelStarting | undefined>;
     /** Completes once the kernel has started, or fails once it stops before that. */
     readonly started: Effect.Effect<void, KernelStopping>;
+    /**
+     * Completes once the kernel has started and every stream it held has sent its first item, so
+     * what a window shows comes before work nobody waits for. A stream that stays silent puts it
+     * off by a second at most.
+     */
+    readonly answered: Effect.Effect<void, KernelStopping>;
     /**
      * `self` after the kernel has started, and at once when it already has.
      * A call waits as one of `connection`'s, and is refused past the caps.
@@ -54,6 +62,14 @@ export const make = Effect.gen(function* () {
   let loaded = 0;
   let waitingInAll = 0;
   const waitingBy = new Map<unknown, number>();
+  const unanswered = new Set<object>();
+  const allAnswered = yield* Deferred.make<void>();
+  const answer = (stream: object) =>
+    Effect.suspend(() =>
+      unanswered.delete(stream) && open && unanswered.size === 0
+        ? Deferred.succeed(allAnswered, undefined)
+        : Effect.void,
+    );
 
   const wait = (connection: unknown) =>
     Effect.suspend((): Effect.Effect<void, ConnectionBusy | KernelStopping> => {
@@ -83,9 +99,22 @@ export const make = Effect.gen(function* () {
   return Start.of({
     progress: Effect.sync(() => (open ? undefined : { extensions, loaded })),
     started: Deferred.await(done),
+    answered: Effect.andThen(
+      Deferred.await(done),
+      Effect.asVoid(Effect.timeoutOption(Deferred.await(allAnswered), ANSWERED_WITHIN)),
+    ),
     gate: (connection, self) => (open ? self : Effect.andThen(wait(connection), self)),
     gateStream: (connection, self) =>
-      open ? self : Stream.unwrap(Effect.as(wait(connection), self)),
+      open
+        ? self
+        : Stream.suspend(() => {
+            const stream = {};
+            unanswered.add(stream);
+            return Stream.unwrap(Effect.as(wait(connection), self)).pipe(
+              Stream.onFirst(() => answer(stream)),
+              Stream.ensuring(answer(stream)),
+            );
+          }),
     expect: (count) =>
       Effect.sync(() => {
         extensions = count;
@@ -93,8 +122,9 @@ export const make = Effect.gen(function* () {
     loadedOne: Effect.sync(() => {
       loaded += 1;
     }),
-    finish: Effect.map(Deferred.succeed(done, undefined), (finished) => {
+    finish: Effect.flatMap(Deferred.succeed(done, undefined), (finished) => {
       if (finished) open = true;
+      return open && unanswered.size === 0 ? Deferred.succeed(allAnswered, undefined) : Effect.void;
     }),
     stop: Effect.map(Deferred.fail(done, new KernelStopping()), (failed) => {
       if (failed) stopped = true;

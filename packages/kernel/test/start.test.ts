@@ -1,7 +1,9 @@
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, it } from "vite-plus/test";
 
 import { Start } from "../src/index.ts";
@@ -61,6 +63,48 @@ describe("the start gate", () => {
       ran: Start.WAITING_IN_ALL,
       refused: 0,
     });
+  });
+
+  it("puts off what nobody waits for until each held stream has sent its first item, or for a second", async () => {
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const start = yield* Start.make;
+        const shown = yield* Deferred.make<string>();
+        const follow = (stream: Stream.Stream<string>) =>
+          Effect.forkChild(Stream.runDrain(start.gateStream("window", stream)), {
+            startImmediately: true,
+          });
+        yield* follow(Stream.concat(Stream.fromEffect(Deferred.await(shown)), Stream.never));
+        const silent = yield* follow(Stream.never);
+        const left = yield* follow(Stream.never);
+        yield* Fiber.interrupt(left);
+
+        const answered = yield* Effect.forkChild(start.answered, { startImmediately: true });
+        yield* start.finish;
+        const isWaiting = Effect.andThen(
+          TestClock.adjust("900 millis"),
+          Effect.sync(() => answered.pollUnsafe() === undefined),
+        );
+        const beforeAny = yield* isWaiting;
+        yield* Deferred.succeed(shown, "sidebar");
+        yield* TestClock.adjust("50 millis");
+        const whileOneIsSilent = answered.pollUnsafe() === undefined;
+        yield* Fiber.interrupt(silent);
+        yield* Fiber.join(answered);
+
+        const quiet = yield* Start.make;
+        yield* Effect.forkChild(Stream.runDrain(quiet.gateStream("window", Stream.never)), {
+          startImmediately: true,
+        });
+        const inTime = yield* Effect.forkChild(quiet.answered, { startImmediately: true });
+        yield* quiet.finish;
+        yield* TestClock.adjust("1 second");
+        yield* Fiber.join(inTime);
+        return { beforeAny, whileOneIsSilent };
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+
+    expect(result).toEqual({ beforeAny: true, whileOneIsSilent: true });
   });
 
   it("keeps failing gated calls and streams with KernelStopping if stop runs before finish, even at the waiting cap", async () => {

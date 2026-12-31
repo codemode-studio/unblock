@@ -73,9 +73,10 @@ export class Extensions extends Context.Service<
      * calls it, and when activating takes longer than 10 seconds.
      */
     /**
-     * Succeeds once the kernel has loaded the extensions it started with, and
-     * at once after that. Work the kernel need not wait for, such as checking
-     * for an agent's program, waits for it so the kernel answers sooner.
+     * Succeeds once the kernel has loaded the extensions it started with and
+     * sent what the windows open since then show first, and at once after that.
+     * Work nobody waits for, such as checking for an agent's program, waits for
+     * it so the kernel answers sooner.
      */
     readonly started: Effect.Effect<void>;
     /**

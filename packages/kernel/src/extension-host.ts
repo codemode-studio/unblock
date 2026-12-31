@@ -1478,7 +1478,7 @@ const make = Effect.gen(function* () {
     icons: allIcons,
     views: allViews,
     sources,
-    started: Deferred.await(loadedAtStart),
+    started: Effect.andThen(Deferred.await(loadedAtStart), Effect.ignore(start.answered)),
     tryActivate,
     swap,
     setEnabled,
