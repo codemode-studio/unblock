@@ -700,13 +700,6 @@ fn live_bots_lists_inspects_memory_sends_and_manages_bots() {
     rt.click("bot-delete-cancel");
     rt.frame(0.2);
     assert!(rt.find("bot-delete-confirm").is_none());
-
-    rt.click("bot-options");
-    rt.frame(0.2);
-    rt.click("bot-open-thread");
-    rt.frame(0.2);
-    assert!(rt.find("page-bots").is_none());
-    assert!(rt.find("composer-t-radar").is_some());
 }
 
 #[test]

@@ -462,3 +462,27 @@ fn a_stopped_cloud_machine_starts_from_the_bot_that_lives_on_it() {
     desk.rt.frame(0.3);
     assert!(shows(&desk.rt, "No capacity left"));
 }
+
+#[test]
+fn the_chat_of_a_bot_elsewhere_opens_as_the_bot_from_an_alert() {
+    let sink = Rc::new(crate::notifications::RecordingSink::default());
+    let mut desk = Desk::launched();
+    desk.rt.state.notifications = sink.clone();
+    sink.push_click("t-bot-radar");
+    desk.rt.frame(0.3);
+    assert!(
+        desk.rt.find("composer-t-bot-radar").is_some(),
+        "nothing says yet that it is a bot's"
+    );
+    desk.studio(json!({"_tag": "Snapshot", "documents": [bot("bot-radar", "Radar")]}));
+    assert!(desk.rt.find(&format!("composer-{RADAR}")).is_some());
+    assert!(desk.rt.find("composer-t-bot-radar").is_none());
+
+    desk.rt.click("Inbox");
+    desk.rt.frame(0.3);
+    assert!(desk.rt.find(&format!("composer-{RADAR}")).is_none());
+    sink.push_click("t-bot-radar");
+    desk.rt.frame(0.3);
+    assert!(desk.rt.find(&format!("composer-{RADAR}")).is_some());
+    assert!(desk.rt.find("composer-t-bot-radar").is_none());
+}

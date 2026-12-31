@@ -680,6 +680,7 @@ function receive(answer) {
     const before = pages.preferences();
     let result = pages.receive(frame);
     for (const { threadId } of result?.movedBots ?? []) placed.delete(threadId);
+    if (!pages.inline()) openBotOfChat(selection);
     watchBrowser();
     watchNotifications();
     watchLinked();
@@ -1059,12 +1060,22 @@ function reopen(saved) {
 }
 
 function select(id, project, member, machine) {
-  if (machine && !snapshot.threads.has(id)) placed.set(id, machine);
-  pages.showThread();
   if (windowFocused && id && id !== "new" && !id.startsWith("draft:")) {
     notificationQueue.push({ kind: "dismissGroup", threadId: id });
   }
+  if (openBotOfChat(id)) return;
+  if (machine && !snapshot.threads.has(id)) placed.set(id, machine);
+  pages.showThread();
   selectThread(id, project, member);
+}
+
+/** A bot's chat opens as the bot, wherever it was picked. */
+function openBotOfChat(threadId) {
+  const bot = pages.botOfChat(threadId);
+  if (!bot) return false;
+  if (selection === threadId) selectThread("new");
+  pages.chooseBot(bot.id);
+  return true;
 }
 
 function selectThread(id, project, member) {

@@ -3262,17 +3262,6 @@ function renderBots(chrome) {
                 },
                 [
                   menu({ key: "bot-options-menu", width: 220, label: "Bot options" }, [
-                    selected.threadId
-                      ? option({
-                          key: "bot-open-thread",
-                          title: "Open thread",
-                          symbol: "open-file",
-                          onPress: () => {
-                            dismissMenu();
-                            activateThread(selected.threadId, selected.link);
-                          },
-                        })
-                      : null,
                     destinations.length
                       ? option({
                           key: "bot-move",
@@ -3842,6 +3831,9 @@ module.exports = {
   /** The link of the machine a bot, or its chat, is on. */
   botHome: (id) =>
     id ? homes.list().find((bot) => bot.id === id || bot.threadId === id)?.link : undefined,
+  /** The bot whose chat that thread is. */
+  botOfChat: (threadId) =>
+    threadId ? homes.list().find((bot) => bot.threadId === threadId) : undefined,
   linksChanged: homes.linksChanged,
   botState,
   selectedBot,
