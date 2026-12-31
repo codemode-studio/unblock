@@ -1678,8 +1678,8 @@ function contextTab(input) {
 }
 
 /**
- * The composer of the thread for its browser to put comments on pages in, or null without one: a
- * request stands in its place, or the thread went on elsewhere.
+ * The composer of the thread for its browser to put comments on pages in and its terminal to put
+ * quotes in, or null without one: a request stands in its place, or the thread went on elsewhere.
  */
 function composerBeside(threadId) {
   if (selectedThread?.id !== threadId || isSubagent(selectedThread)) return null;
@@ -1688,6 +1688,7 @@ function composerBeside(threadId) {
   const { put, ...held } = timeline.pageNotes(threadId);
   return {
     ...held,
+    quote: (text) => timeline.quoteTerminal(threadId, text),
     put(note, file, send) {
       const picture = file && pageNotes.pictureOf(note.id);
       if (file) attachments.attach(queuedEdit.filesKey(threadId), file, picture);
@@ -1854,7 +1855,10 @@ function panel(view, input) {
         (title) => timeline.patch(threadId, { panelTitle: { tabId: input.tab.id, title } }),
       );
     }
-    return terminal.render(input);
+    return terminal.render({
+      ...input,
+      composer: input.covers ? null : composerBeside(threadId),
+    });
   }
   if (terminal) {
     terminal.detach();

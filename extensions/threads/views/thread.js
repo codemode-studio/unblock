@@ -297,7 +297,7 @@ function cite(state, link, at) {
 
 /** Takes the comment on a passage or on part of a page, then puts it in the composer or sends it. */
 function citationEditor(thread, state, canSend) {
-  const { at, anchor, note, ...citing } = state.citing;
+  const { at, anchor, note, terminal, ...citing } = state.citing;
   const cancel = () => {
     state.citing = null;
     state.replyFocus++;
@@ -306,7 +306,9 @@ function citationEditor(thread, state, canSend) {
     const comment = state.citing.comment.trim().slice(0, citations.most);
     const link = note
       ? pageNotes.format({ ...note, comment })
-      : citations.format({ ...citing, machine: thread.machine, comment });
+      : terminal
+        ? citations.formatTerminal({ ...terminal, comment })
+        : citations.format({ ...citing, machine: thread.machine, comment });
     cite(state, link, at);
     cancel();
   };
@@ -1774,23 +1776,49 @@ function withApprovals(items, working) {
   return shown;
 }
 
+const QUOTED_LINES = 6;
+
+/** What a person quoted from a terminal, as it was printed. */
+function terminalCard(key, { text }) {
+  const lines = text.split("\n");
+  const rest = lines.length - QUOTED_LINES;
+  return row(
+    { key, w: "full", px: 10, py: 8, gap: 8, align: "start", radius: radius.lg, fill: "bg-base" },
+    [
+      row({ h: 21, align: "center", shrink: false }, [icon("terminal", "icon-weak", 14)]),
+      col({ grow: 1, minW: 0 }, [
+        ...lines
+          .slice(0, QUOTED_LINES)
+          .map((line, index) =>
+            label(line || " ", "code", { key: key + "-line-" + index, truncate: true }),
+          ),
+        rest > 0
+          ? label(rest === 1 ? "1 more line" : rest + " more lines", "meta", {
+              color: "text-weaker",
+            })
+          : null,
+      ]),
+    ],
+  );
+}
+
 /** What a person wrote, each passage they cited as a card with their comment under it. */
 function userParts(id, content, links, hit, onToggle, pictures) {
   const draw = (key, text, found) =>
     renderMarkdown(key, text, links, false, 432, found, onToggle, undefined, true);
   const parts = citations.split(content);
-  if (!parts.some(({ citation, note }) => citation || note))
-    return content.trim() ? [draw(id, content, hit)] : [];
+  if (!parts.some(citations.cited)) return content.trim() ? [draw(id, content, hit)] : [];
   const words = hit?.query?.toLowerCase();
   return parts
     .flatMap((part) => {
-      const comment = (part.citation ?? part.note)?.comment;
+      const comment = citations.cited(part)?.comment;
       return comment ? [part, { text: comment }] : [part];
     })
-    .map(({ text, citation, note }, index) => {
+    .map(({ text, citation, note, terminal }, index) => {
       const key = id + "-" + index;
       if (note) return pageNoteCard(key, note, links, pictures.get(note.picture));
       if (citation) return citedCard(key, citation, links);
+      if (terminal) return terminalCard(key, terminal);
       const found = words && text.toLowerCase().includes(words) ? hit : null;
       if (found) hit = null;
       return draw(key, text, found);
@@ -5118,6 +5146,12 @@ function composer(thread, request, providers, actions, draftControls, failure, i
         state.citing = { note, comment: note.comment ?? "", at, anchor };
         return;
       }
+      const terminal = citations.terminalOf(link);
+      if (terminal) {
+        state.passage = null;
+        state.citing = { terminal, comment: terminal.comment ?? "", at, anchor };
+        return;
+      }
       const citation = citations.of(link);
       if (!citation)
         return actions?.draftId
@@ -5294,6 +5328,12 @@ module.exports = {
         state.sendSoon = !!sends;
       },
     };
+  },
+  /** Puts `text` from a terminal in the message, which takes the keyboard. */
+  quoteTerminal(threadId, text) {
+    const state = stateOf(threadId);
+    cite(state, citations.formatTerminal({ text }));
+    state.replyFocus++;
   },
   git(threadId) {
     return transcripts[threadId]?.git ?? null;

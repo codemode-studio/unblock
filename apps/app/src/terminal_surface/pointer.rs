@@ -2,9 +2,7 @@
 
 use super::{PAD_X, PAD_TOP, SCROLLBAR, Surface, cell, edge, input, links};
 use crate::{theme::Palette, window::Window};
-use rune::{
-    Anim, Cursor, Drag, El, Phase, PointerButton, PointerEvent, PointerPress, Tx, WheelEvent, el,
-};
+use rune::{Anim, Cursor, Drag, El, Phase, PointerButton, PointerEvent, Tx, WheelEvent, el};
 use rune_psychoscript::Data;
 use std::{cell::Cell, rc::Rc};
 use terminal::{
@@ -289,10 +287,15 @@ impl Surface {
         }
     }
 
-    fn on_menu(&self, at: PointerPress, tx: &mut Tx) {
+    pub(super) fn selecting(&self) -> bool {
+        self.drags.selecting.get() != Selecting::No
+    }
+
+    /// `x` and `y` are inside the surface, where the view pins the menu.
+    fn on_menu(&self, x: f32, y: f32, tx: &mut Tx) {
         let fields = vec![
-            ("x", Data::Number(f64::from(at.x))),
-            ("y", Data::Number(f64::from(at.y))),
+            ("x", Data::Number(f64::from(x))),
+            ("y", Data::Number(f64::from(y))),
         ];
         self.asked_press(|presses| presses.menu.clone(), fields, tx);
     }
@@ -349,7 +352,7 @@ pub(super) fn attach(body: El, surface: &Rc<Surface>) -> El {
                 }
                 tx.live_only();
             } else {
-                pressed.on_menu(event.window(), tx);
+                pressed.on_menu(event.x, event.y, tx);
             }
         })
         .on_pointer_move_local(move |_: &mut Window, event: PointerEvent, tx: &mut Tx| {

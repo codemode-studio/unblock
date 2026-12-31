@@ -60,6 +60,8 @@ module.exports = {
     const context = { ...input, now: session.now };
     if (tab.kind === "terminal" || tab.kind === "files" || tab.kind === "code")
       context.workspace = workspace(snapshots, diffs, input);
+    if (tab.kind === "terminal" && !input.covers)
+      context.composer = { quote: (text) => threadView.quoteTerminal(threadId, text) };
     if (tab.kind === "pull-request" || tab.kind === "linked" || tab.kind === "issue")
       context.review = sourceControl(snapshots.reviews, context, threadView.git, (status) =>
         threadView.patch(threadId, status),

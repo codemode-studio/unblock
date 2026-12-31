@@ -1,7 +1,8 @@
 //! Citations of a reply. In a message each is a Markdown link the kernel reads
 //! (`packages/orchestration-shared/src/assistantCitations.ts`), in a text field one pill whose id is
 //! that link, and in a sent message a card. A comment on something a page shows, a page note, is one
-//! too, with a link of its own (`packages/orchestration-shared/src/pageNotes.ts`).
+//! too, with a link of its own (`packages/orchestration-shared/src/pageNotes.ts`), and so is what a
+//! terminal printed (`packages/orchestration-shared/src/terminalQuotes.ts`).
 
 use std::borrow::Cow;
 use std::ops::Range;
@@ -14,6 +15,7 @@ use crate::{icons, reference};
 
 const QUOTE: &str = "[Assistant quote](un-citation://v1/";
 const PAGE_NOTE: &str = "[Page note](un-page://v1/";
+const TERMINAL: &str = "[Terminal quote](un-terminal://v1/";
 const LABEL: usize = 38;
 /// Ends every label, for the pencil the field draws over it.
 const PENCIL: char = '\u{2003}';
@@ -182,7 +184,8 @@ pub fn pencils(edit: &TextEdit, id: &str, field: &str, color: Color, cx: &Cx<Win
 fn links(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
     let mut at = 0;
     std::iter::from_fn(move || {
-        let opens = [QUOTE, PAGE_NOTE].map(|open| Some((text[at..].find(open)?, open.len())));
+        let opens =
+            [QUOTE, PAGE_NOTE, TERMINAL].map(|open| Some((text[at..].find(open)?, open.len())));
         let (next, open) = opens.into_iter().flatten().min()?;
         let start = at + next;
         let href = start + open;
@@ -194,7 +197,9 @@ fn links(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
 }
 
 fn is_citation(link: &str) -> bool {
-    link.starts_with(QUOTE) || link.starts_with(PAGE_NOTE)
+    [QUOTE, PAGE_NOTE, TERMINAL]
+        .iter()
+        .any(|open| link.starts_with(open))
 }
 
 /// The page notes and secrets in `edit`, each by its place among the pills.
@@ -216,6 +221,9 @@ pub fn marked(notes: &[(usize, String)]) -> u64 {
 pub fn icon(link: &str) -> &'static str {
     if link.starts_with(PAGE_NOTE) {
         return "point";
+    }
+    if link.starts_with(TERMINAL) {
+        return "terminal";
     }
     reference::icon(link).unwrap_or("quote")
 }

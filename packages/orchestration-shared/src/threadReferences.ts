@@ -1,4 +1,5 @@
 import { pageNotesToPlainText } from "./pageNotes.ts";
+import { terminalQuotesToPlainText } from "./terminalQuotes.ts";
 
 /** A thread a person points at in a message, as Markdown: `[Its title](unblock://thread/<id>)`. */
 const REFERENCE = /\[((?:\\.|[^\\[\]\n])+)\]\(unblock:\/\/thread\/([^\s()<>#]+)\)/g;
@@ -18,7 +19,9 @@ export const withThreadReferences = (text: string) => {
 
 /** `text` with each file, thread, issue and pull request it links to by its name alone. */
 export const linkNamesToPlainText = (text: string) =>
-  pageNotesToPlainText(text).replace(
-    /\[((?:\\.|[^\\[\]\n])+)\]\((?!t3-context:|un-citation:)[^\s()<>]+\)/g,
-    (_, name: string) => name.replace(/\\(.)/g, "$1"),
+  terminalQuotesToPlainText(
+    pageNotesToPlainText(text).replace(
+      /\[((?:\\.|[^\\[\]\n])+)\]\((?!t3-context:|un-citation:|un-terminal:)[^\s()<>]+\)/g,
+      (_, name: string) => name.replace(/\\(.)/g, "$1"),
+    ),
   );

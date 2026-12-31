@@ -22,6 +22,7 @@ import { unified } from "unified";
 import { expandAssistantCitationsForProvider } from "./assistantCitations.ts";
 import { withKeptSecrets } from "./keptSecrets.ts";
 import { withPageNotes } from "./pageNotes.ts";
+import { withTerminalQuotes } from "./terminalQuotes.ts";
 import { graphemeCutIndex, trimCutPrefix } from "./String.ts";
 import { withThreadReferences } from "./threadReferences.ts";
 import { replaceThreadLinks, threadLinkCandidates, threadLinkLabelText } from "./threadLinks.ts";
@@ -559,8 +560,10 @@ export function projectComposerContextForProvider(input: {
   records: ReadonlyArray<ComposerContextRecord>;
 }): string {
   return withInstructions(
-    withKeptSecrets(
-      withPageNotes(withThreadReferences(projectComposerReferencesForProvider(input))),
+    withTerminalQuotes(
+      withKeptSecrets(
+        withPageNotes(withThreadReferences(projectComposerReferencesForProvider(input))),
+      ),
     ),
     input.records,
   );

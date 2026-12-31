@@ -1,4 +1,4 @@
-use super::*;
+use super::{panel::next_call, *};
 use std::{
     io::{BufRead, BufReader, Write},
     os::unix::net::{UnixListener, UnixStream},
@@ -403,6 +403,92 @@ fn ctrl_c_copies_a_selection_and_ctrl_v_pastes_and_otherwise_both_reach_the_shel
     rt.use_clipboard(&rune::clipboard::memory());
     stroke(&mut rt, ctrl('v', false));
     shell.hears(&mut rt, "\u{16}");
+}
+
+#[test]
+fn the_menu_opens_at_the_pointer() {
+    let (mut rt, _rx, _shell) = started();
+    let [x, y, w, h] = rect(&rt, "terminal-body");
+    for (x, y) in [(x + 60., y + 60.), (x + w - 260., y + h / 2.)] {
+        rt.pointer_move(x, y);
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        until(&mut rt, "the terminal's menu", |rt| {
+            rt.find("terminal-actions").is_some()
+        });
+        rt.frame(0.3);
+        let [left, top, ..] = rect(&rt, "terminal-actions");
+        assert!(
+            (left - x).abs() < 2. && (top - y).abs() < 2.,
+            "it is at {left}, {top}, not {x}, {y}"
+        );
+        press(&mut rt, rune::Key::Escape);
+        until(&mut rt, "the menu gone", |rt| {
+            rt.find("terminal-actions").is_none()
+        });
+    }
+    menu(&mut rt);
+    rt.click("terminal-find");
+    until(&mut rt, "Find", |rt| rt.find("terminal-find-bar").is_some());
+}
+
+#[test]
+fn what_the_shell_printed_is_quoted_in_the_message() {
+    let (mut rt, rx, shell) = started();
+    shell.prints("error: (1 + 1)");
+    menu(&mut rt);
+    assert!(element(&rt, "terminal-quote").disabled);
+    press(&mut rt, rune::Key::Escape);
+    let cell = rect(&rt, "terminal-cursor");
+    let grid = rect(&rt, "terminal-grid");
+    let line = grid[1] + cell[3] / 2.;
+    let from = grid[0] + 2.2 * cell[2];
+    rt.pointer_down(from, line);
+    rt.frame(0.016);
+    rt.pointer_move(from + 20. * cell[2], line);
+    until(&mut rt, "the selection", |rt| {
+        rt.elements().iter().any(|e| {
+            e.key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("terminal-selection-"))
+        })
+    });
+    assert!(rt.find("terminal-quote-bar").is_none(), "still selecting");
+    rt.pointer_up(from + 20. * cell[2], line);
+    until(&mut rt, "Quote", |rt| {
+        rt.find("terminal-quote-bar").is_some()
+    });
+    rt.frame(0.1);
+    let bar = rect(&rt, "terminal-quote-bar");
+    let below = bar[1] - (grid[1] + cell[3]);
+    assert!((0. ..12.).contains(&below), "it is {below} under the line");
+    assert!((bar[0] - from).abs() < cell[2], "{bar:?} is not at {from}");
+
+    rt.click("terminal-quote-selection");
+    until(&mut rt, "the quote", |rt| {
+        rt.state
+            .text_fields
+            .get("composer-t")
+            .is_some_and(|edit| edit.text.contains("error: (1 + 1)"))
+    });
+    rt.frame(0.1);
+    assert!(rt.find("terminal-quote-bar").is_none());
+    assert_eq!(focused(&rt).as_deref(), Some("composer-t"));
+    rt.paste("Fix it");
+    rt.frame(0.1);
+    rt.click("composer-t-citation-0");
+    until(&mut rt, "the comment box", |rt| {
+        rt.find("citation-editor").is_some()
+    });
+    rt.paste("Why?");
+    rt.click("citation-save");
+    rt.frame(0.1);
+    rt.click("send");
+    let send = next_call(&rx, "threads.send");
+    assert_eq!(
+        send["params"]["input"]["text"],
+        "[Terminal quote](un-terminal://v1/?text=error%3A%20%281%20%2B%201%29&comment=Why%3F) Fix it"
+    );
 }
 
 #[test]

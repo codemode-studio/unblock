@@ -51,27 +51,29 @@ function menu(state, { anchor, key }, dismiss, items) {
     dismiss();
     fn();
   };
-  return ui.anchored({ anchor, side: "bottom", align: "start", gap: 4, onDismiss: dismiss }, [
+  return ui.anchored({ anchor, side: "bottom", align: "start", gap: 0, onDismiss: dismiss }, [
     ui.menu({ key, width: 232, label: "Terminal" }, items(run)),
   ]);
 }
 
-function contextMenu(state) {
+function contextMenu(state, input) {
   const dismiss = () => {
     state.menuAt = null;
   };
-  const item = (name, title, disabled) => (run) =>
-    ui.menuItem({
-      key: "terminal-" + name,
-      title,
-      disabled,
-      onPress: run(() => act(state.id, name)),
-    });
+  const item =
+    (name, title, disabled, onPress = () => act(state.id, name)) =>
+    (run) =>
+      ui.menuItem({ key: "terminal-" + name, title, disabled, onPress: run(onPress) });
+  const watching = state.told.role !== "controller";
   const items = [
     item("copy", "Copy", !state.told.selected),
-    item("paste", "Paste", state.told.role !== "controller"),
+    item("paste", "Paste", watching),
     item("selectAll", "Select all"),
-    item("clear", "Clear", state.told.role !== "controller"),
+    ui.menuDivider,
+    item("find", "Find", false, () => startFind(state)),
+    ...(input.composer ? [item("quote", "Quote", !state.told.quotable)] : []),
+    ui.menuDivider,
+    item("clear", "Clear", watching),
   ];
   return [
     box({
@@ -84,6 +86,35 @@ function contextMenu(state) {
       items.map((each) => each(run)),
     ),
   ];
+}
+
+/** Offers to put what is selected in the message, under the selection. */
+function quoteBar(state) {
+  return ui.anchored(
+    { anchor: "terminal-selection-terminal-screen-" + state.id, side: "bottom", gap: 6 },
+    [
+      row(
+        {
+          key: "terminal-quote-bar",
+          pad: 4,
+          radius: ui.radius.panel,
+          fill: "surface-floating",
+          shadow: "floating",
+        },
+        [
+          button({
+            key: "terminal-quote-selection",
+            title: "Quote",
+            showTitle: true,
+            symbol: "quote",
+            compact: true,
+            quiet: true,
+            onPress: () => act(state.id, "quote"),
+          }),
+        ],
+      ),
+    ],
+  );
 }
 
 function pasteDialog(state) {
@@ -235,6 +266,7 @@ function view(input) {
           },
           onLink: input.follow,
           onFind: () => startFind(state),
+          onQuote: ({ text }) => input.composer?.quote(text),
           onMenu: ({ x, y }) => {
             state.menuAt = { x, y };
           },
@@ -244,7 +276,8 @@ function view(input) {
               ui.findBar(state.id, findState(state), null, () => endFind(state)),
             ])
           : null,
-        ...(state.menuAt ? contextMenu(state) : []),
+        input.composer && told.quotable && told.settled ? quoteBar(state) : null,
+        ...(state.menuAt ? contextMenu(state, input) : []),
         notice(state, input),
       ]),
     ),

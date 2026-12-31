@@ -59,6 +59,8 @@ const FRESH: Duration = Duration::from_millis(500);
 const KEPT: usize = 16;
 /// Lines of a paste the question shows, and characters of each.
 const PASTE_SHOWN: (usize, usize) = (8, 120);
+/// The longest selection a message can quote, in UTF-16 units as the kernel counts.
+const QUOTE_MOST: usize = 8000;
 
 /// Where a terminal's output comes from and its typing goes.
 enum Backend {
@@ -78,6 +80,7 @@ struct Presses {
     link: Option<Press>,
     menu: Option<Press>,
     find: Option<Press>,
+    quote: Option<Press>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -97,6 +100,7 @@ enum Action {
     Find(Option<String>),
     FindStep(bool),
     AnswerPaste(bool),
+    Quote,
 }
 
 /// What the view was last told, beyond the connection's own report.
@@ -105,6 +109,9 @@ struct Told {
     report: Report,
     found: Option<(usize, Option<usize>)>,
     selected: bool,
+    quotable: bool,
+    /// The selection is made and its end is in view.
+    settled: bool,
     paste: Option<(Vec<String>, usize)>,
 }
 
@@ -160,6 +167,19 @@ struct Surface {
 thread_local! {
     static SURFACES: RefCell<HashMap<String, Rc<Surface>>> = RefCell::default();
     static LAST: RefCell<VecDeque<(String, Arc<TerminalSnapshot>)>> = RefCell::default();
+}
+
+fn quotable(text: &str) -> bool {
+    !text.trim().is_empty() && text.encode_utf16().count() <= QUOTE_MOST
+}
+
+/// The last row of the selection in view and the column it starts in there.
+fn selection_end(snapshot: &TerminalSnapshot) -> Option<(usize, u16)> {
+    let mut rows = snapshot.screen_rows.iter().enumerate().rev();
+    rows.find_map(|(at, row)| {
+        let span = row.bg_spans.iter().find(|span| span.selected)?;
+        Some((at, span.start_col))
+    })
 }
 
 fn on_screen() -> Option<Arc<TerminalSnapshot>> {
@@ -454,6 +474,14 @@ impl Surface {
             .child(grid);
         if self.cursor_shown(&snapshot) {
             screen = screen.child(self.cursor(&snapshot, &cells));
+        }
+        if let Some((row, col)) = selection_end(&snapshot) {
+            screen = screen.child(
+                el().key(format!("terminal-selection-{}", self.key))
+                    .absolute(f32::from(col) * cells.w, row as f32 * cells.h)
+                    .size(1., cells.h)
+                    .inert(),
+            );
         }
         let (spans, follows) = self.hovered_link(&snapshot);
         screen
@@ -792,6 +820,13 @@ impl Surface {
                 }
                 tx.focus(self.key.clone(), false);
             }
+            Action::Quote => {
+                if let Some(text) = self.session.selected_text().filter(|text| quotable(text)) {
+                    self.session.select(SelectionOp::Clear);
+                    let fields = vec![("text", Data::String(text))];
+                    self.asked_press(|presses| presses.quote.clone(), fields, tx);
+                }
+            }
         }
     }
 
@@ -816,13 +851,18 @@ impl Surface {
             .find
             .as_ref()
             .map(|find| (find.total, find.selected));
-        told.selected = self.session.selected_text().is_some();
+        let selected = self.session.selected_text();
+        told.selected = selected.is_some();
+        told.quotable = selected.as_deref().is_some_and(quotable);
+        told.settled = !self.selecting() && selection_end(&snapshot).is_some();
         told.paste = self.pending_paste.borrow().as_deref().map(input::shown);
         if *self.told.borrow() == told {
             return None;
         }
         let mut fields = told.report.fields();
         fields.push(("selected", Data::Bool(told.selected)));
+        fields.push(("quotable", Data::Bool(told.quotable)));
+        fields.push(("settled", Data::Bool(told.settled)));
         if let Some((total, selected)) = told.found {
             fields.push(("found", Data::Number(total as f64)));
             if let Some(selected) = selected {
@@ -1006,6 +1046,7 @@ pub fn register(host: &mut Host<'_>) {
             Some("find") => Action::Find(text(2).filter(|needle| !needle.is_empty())),
             Some("findStep") => Action::FindStep(flag),
             Some("answerPaste") => Action::AnswerPaste(flag),
+            Some("quote") => Action::Quote,
             _ => return Ok(Val::UNDEFINED),
         };
         let surface =
@@ -1101,6 +1142,7 @@ pub fn node(colors: Colors, sizes: Rc<Cell<(f32, f32)>>) -> HostNode {
             link: args.press_later("onLink"),
             menu: args.press_later("onMenu"),
             find: args.press_later("onFind"),
+            quote: args.press_later("onQuote"),
         });
         let label = args.string("label").unwrap_or("Terminal").to_owned();
         let (inner_w, inner_h) = ((w - 2. * PAD_X).max(1.), (h - PAD_TOP - PAD_BOTTOM).max(1.));
@@ -1196,6 +1238,7 @@ pub fn node(colors: Colors, sizes: Rc<Cell<(f32, f32)>>) -> HostNode {
                 | "onLink"
                 | "onMenu"
                 | "onFind"
+                | "onQuote"
         )
     })
 }

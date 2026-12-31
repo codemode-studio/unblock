@@ -44,7 +44,8 @@ export async function shellSays(run, target, pattern) {
 
 /** Uses the terminal beside a thread as a person does, and reads the shell to see what reached it. */
 export async function checkTerminal(tools) {
-  const { run, passed, modelSelection, repo, wait, tap, input, capture } = tools;
+  const { run, nextTurn, finish, passed, modelSelection, repo } = tools;
+  const { wait, gone, tap, input, capture } = tools;
   await run("settings.set", { id: "terminal.shell", value: "/bin/bash" });
   const { threadId } = await run("threads.create", {
     folder: repo,
@@ -153,18 +154,18 @@ export async function checkTerminal(tools) {
   await press("Escape");
   passed("Scrolled back and searched the scrollback");
 
-  if (!MAC) {
-    await type("PS1='$ '; clear; echo copied-word");
-    await press("Enter");
-    await says(/^copied-word$/m);
-    const screen = (await capture("terminal-word")).find((e) => e.key === "terminal-grid");
-    const line = (await run("terminal.read", { threadId, rows: Number(lines) })).text
-      .split("\n")
-      .indexOf("copied-word");
-    const word = {
-      x: screen.rect[0] + 20,
-      y: screen.rect[1] + (line + 0.5) * (screen.rect[3] / Number(lines)),
-    };
+  await type("PS1='$ '; clear; echo copied-word");
+  await press("Enter");
+  await says(/^copied-word$/m);
+  const screen = (await capture("terminal-word")).find((e) => e.key === "terminal-grid");
+  const line = (await run("terminal.read", { threadId, rows: Number(lines) })).text
+    .split("\n")
+    .indexOf("copied-word");
+  const word = {
+    x: screen.rect[0] + 20,
+    y: screen.rect[1] + (line + 0.5) * (screen.rect[3] / Number(lines)),
+  };
+  const selectWord = async () => {
     await input(
       { type: "move", ...word },
       { type: "down", ...word },
@@ -172,7 +173,31 @@ export async function checkTerminal(tools) {
       { type: "down", ...word },
       { type: "up", ...word },
     );
-    await capture("terminal-selected");
+    await wait({ key: "terminal-quote-bar" });
+  };
+  await selectWord();
+  await capture("terminal-selected");
+  const openMenu = async () => {
+    await input(
+      { type: "move", ...word },
+      { type: "down", button: "secondary", ...word },
+      { type: "up", button: "secondary", ...word },
+    );
+    await wait({ key: "terminal-actions" });
+  };
+  await openMenu();
+  const [left, top] = (await capture("terminal-menu")).find(
+    (e) => e.key === "terminal-actions",
+  ).rect;
+  assert.ok(
+    Math.abs(left - word.x) < 2 && Math.abs(top - word.y) < 2,
+    `The menu is at ${left}, ${top}, not ${word.x}, ${word.y}`,
+  );
+  await press("Escape");
+  await gone("terminal-actions");
+  passed("A right-click opened the menu at the pointer");
+
+  if (!MAC) {
     await press("c", "ctrl");
     await type("echo pasted-");
     await press("v", "ctrl");
@@ -182,5 +207,34 @@ export async function checkTerminal(tools) {
     await capture("terminal-pasted");
     passed("Ctrl+C copied the selected word and Ctrl+V pasted it");
   }
+
+  await type(
+    "clear; echo copied-word; for i in 1 2 3 4 5 6 7 8 9; do printf 'row %s %0150d\\n' $i 0; done",
+  );
+  await press("Enter");
+  await says(/row 9 0/);
+  await selectWord();
+  await tap("terminal-quote-selection");
+  await wait({ key: "composer-" + threadId, text: "copied-word" });
+  await openMenu();
+  await tap("terminal-selectAll");
+  await wait({ key: "terminal-quote-bar" });
+  await capture("terminal-quote-all");
+  await tap("terminal-quote-selection");
+  await gone("terminal-quote-bar");
+  await type("Where is this from?");
+  await capture("terminal-quoted");
+  await press("Enter");
+  const agent = await nextTurn(threadId);
+  assert.match(
+    agent.text,
+    /^\[terminal-quote-1\] \[terminal-quote-2\] Where is this from\?\n\n<terminal_quotes>/,
+  );
+  assert.match(agent.text, /"text": "copied-word"/);
+  assert.match(agent.text, /row 9 0+/);
+  await finish(agent, "done", "From echo.");
+  await wait({ text: "Worked for" });
+  await capture("terminal-quote-sent");
+  passed("Quote put the selection in the message and the agent read it");
   return { threadId, says, type, press };
 }

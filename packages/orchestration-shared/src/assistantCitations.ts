@@ -14,6 +14,7 @@ import * as Schema from "effect/Schema";
 
 import { keptSecretsToPlainText } from "./keptSecrets.ts";
 import { pageNotesToPlainText } from "./pageNotes.ts";
+import { terminalQuotesToPlainText } from "./terminalQuotes.ts";
 
 const CITATION_PROTOCOL = "un-citation:";
 const CITATION_HREF_PREFIX = `${CITATION_PROTOCOL}//v1/`;
@@ -138,7 +139,7 @@ export function collectAssistantCitations(text: string) {
 }
 
 export function assistantCitationsToPlainText(prompt: string): string {
-  return keptSecretsToPlainText(pageNotesToPlainText(prompt)).replace(CITATION_LINK, (source: string, href: string) => {
+  return terminalQuotesToPlainText(keptSecretsToPlainText(pageNotesToPlainText(prompt))).replace(CITATION_LINK, (source: string, href: string) => {
     const citation = parseAssistantCitationHref(href);
     if (!citation) return source;
     return citation.comment === undefined
