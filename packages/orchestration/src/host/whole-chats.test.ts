@@ -303,9 +303,9 @@ it.live("takes the answers to an agent's questions along, each once", () =>
         const requestId = yield* turn.requestApproval(question.replaceAll(" ", "-"), { question });
         yield* seen(
           (event) =>
-            event.type === "turn-item.updated" &&
-            event.payload.type === "user_input_request" &&
-            event.payload.requestId === requestId,
+            event.type === "runtime-request.updated" &&
+            event.payload.id === requestId &&
+            event.payload.status === "pending",
         );
         if (by === "live") return requestId;
         const { runtimeRequests } = yield* orchestrator.getThreadProjection(threadId);

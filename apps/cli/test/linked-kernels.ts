@@ -219,6 +219,18 @@ export const loggedSince = (kernel: Kernel, from: number, ...parts: ReadonlyArra
     .slice(from)
     .filter((line) => parts.every((part) => line.includes(part)));
 
+/** Resolves once the kernel's log has what `found` looks for. */
+export const inLog = (kernel: Kernel, found: () => boolean) =>
+  new Promise<void>((resolve) => {
+    const watcher = NodeFS.watch(NodePath.join(kernel.home, "logs"), () => check());
+    const check = () => {
+      if (!found()) return;
+      watcher.close();
+      resolve();
+    };
+    check();
+  });
+
 const loggedOf = (message: string) => (kernel: Kernel, from: number, command: string) =>
   loggedSince(kernel, from, `message="${message}"`).filter((line) =>
     new RegExp(`command=${command.replaceAll(".", "\\.")}(?:\\s|$)`).test(line),
@@ -227,7 +239,7 @@ const loggedOf = (message: string) => (kernel: Kernel, from: number, command: st
 /** Each time the kernel began running `command` after `from`. */
 export const startsOf = loggedOf("Command started");
 
-/** Each time the kernel finished running `command` after `from`, logged before it answers. */
+/** Each time the kernel finished running `command` after `from`. Its answer can come before the line. */
 export const endsOf = loggedOf("Command ended");
 
 /**
@@ -239,7 +251,7 @@ export const makeGate = () => ({
   target: "",
   refuse: false,
   hold: () => false,
-  cut: () => false,
+  cut: (): boolean | Promise<boolean> => false,
 });
 export type Gate = ReturnType<typeof makeGate>;
 
@@ -266,9 +278,12 @@ export const gatedRelay = (gate: Gate) =>
       kernel.once("open", () => {
         for (const message of early.splice(0)) kernel.send(message);
       });
+      let passing = Promise.resolve();
       kernel.on("message", (data: Buffer) => {
-        if (gate.refuse || gate.cut()) return device.terminate();
-        device.send(data);
+        passing = passing.then(async () => {
+          if (gate.refuse || (await gate.cut())) return device.terminate();
+          device.send(data);
+        });
       });
     },
   );

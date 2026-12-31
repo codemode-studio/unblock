@@ -17,6 +17,7 @@ import {
   endsOf,
   startsOf,
   gate,
+  inLog,
   open,
   type Move,
   type Moved,
@@ -47,12 +48,13 @@ const chunksSince = (kernel: Kernel, from: number) => {
   return byUpload;
 };
 
-/** Cuts the connection instead of passing on bot-box's answer to the next import, then refuses all. */
+/** Passes on nothing bot-box says from when it begins the next import, cuts the connection once it ended, then refuses all. */
 const loseImportReply = () => {
   const from = mark(botBox);
   let cut = false;
-  gate.cut = () => {
-    if (endsOf(botBox, from, "threads.import").length === 0) return false;
+  gate.cut = async () => {
+    if (startsOf(botBox, from, "threads.import").length === 0) return false;
+    await inLog(botBox, () => endsOf(botBox, from, "threads.import").length > 0);
     gate.cut = () => false;
     gate.refuse = true;
     cut = true;

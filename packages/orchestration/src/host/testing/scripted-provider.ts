@@ -338,25 +338,6 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
                 const requestId = RuntimeRequestId.make(`runtime-request:${nativeRequestId}`);
                 const nodeId = IdAllocator.derive.approvalNode({ requestId });
                 yield* emit({
-                  type: "runtime_request.updated",
-                  driver,
-                  threadId: turn.threadId,
-                  runtimeRequest: {
-                    id: requestId,
-                    nodeId,
-                    providerTurnId,
-                    nativeRequestRef: nativeRef(nativeRequestId),
-                    kind: question === undefined ? "command" : "user_input",
-                    status: "pending",
-                    responseCapability: {
-                      type: "live",
-                      providerSessionId: input.providerSessionId,
-                    },
-                    createdAt: now,
-                    resolvedAt: null,
-                  },
-                });
-                yield* emit({
                   type: "node.updated",
                   driver,
                   node: {
@@ -400,6 +381,25 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
                         requestId,
                         questions: [{ id: "question", header: "Question", question, options: [] }],
                       }),
+                });
+                yield* emit({
+                  type: "runtime_request.updated",
+                  driver,
+                  threadId: turn.threadId,
+                  runtimeRequest: {
+                    id: requestId,
+                    nodeId,
+                    providerTurnId,
+                    nativeRequestRef: nativeRef(nativeRequestId),
+                    kind: question === undefined ? "command" : "user_input",
+                    status: "pending",
+                    responseCapability: {
+                      type: "live",
+                      providerSessionId: input.providerSessionId,
+                    },
+                    createdAt: now,
+                    resolvedAt: null,
+                  },
                 });
                 return requestId;
               }),

@@ -53,7 +53,7 @@ type Outcome =
   | { readonly _tag: "Arrived"; readonly reference: string }
   | { readonly _tag: "Released"; readonly why?: string };
 
-/** The pad lives on laptop and moves to box. desk links to both, which have no link to each other. */
+/** The pad lives on laptop and moves to box. desk links to both, which start with no link to each other. */
 let laptop: Kernel;
 let box: Kernel;
 let desk: Kernel;
@@ -486,45 +486,48 @@ describe("a move carried by a machine that links to both ends", () => {
     expect(await homeOf(key)).toBe("laptop");
   });
 
-  it(
-    "is finished by a second machine when the first is gone, which then agrees",
-    SLOW,
-    async () => {
-      await link(box, laptop, "full-access");
-      const { key } = await newPad();
-      await hold(box, "after arrive");
-      await ask(desk, "start", key);
-      await reached(box, "after arrive");
-      crash(desk);
-      await letGo(box, "after arrive");
-      await ask(box, "resume", key);
-      const outcome = await settled(box, key);
-      await startAgain(desk);
-      const agreed = await settled(desk, key);
+  describe("carried on by box once desk is gone", () => {
+    beforeAll(() => link(box, laptop, "full-access"), SLOW.timeout);
 
-      expect(outcome?._tag).toBe("Arrived");
-      expect(agreed).toEqual(outcome);
-      expect(await homeOf(key)).toBe("box");
-    },
-  );
+    it(
+      "is finished by a second machine when the first is gone, which then agrees",
+      SLOW,
+      async () => {
+        const { key } = await newPad();
+        await hold(box, "after arrive");
+        await ask(desk, "start", key);
+        await reached(box, "after arrive");
+        crash(desk);
+        await letGo(box, "after arrive");
+        await ask(box, "resume", key);
+        const outcome = await settled(box, key);
+        await startAgain(desk);
+        const agreed = await settled(desk, key);
 
-  it(
-    "is cancelled by a second machine when the first is gone, which then agrees",
-    SLOW,
-    async () => {
-      const { key } = await newPad();
-      await hold(laptop, "after confirm");
-      await ask(desk, "start", key);
-      await reached(laptop, "after confirm");
-      crash(desk);
-      await letGo(laptop, "after confirm");
-      const outcome = await ask<Outcome>(box, "cancel", key);
-      await startAgain(desk);
-      const agreed = await settled(desk, key);
+        expect(outcome?._tag).toBe("Arrived");
+        expect(agreed).toEqual(outcome);
+        expect(await homeOf(key)).toBe("box");
+      },
+    );
 
-      expect(outcome).toEqual({ _tag: "Released" });
-      expect(agreed).toEqual(outcome);
-      expect(await homeOf(key)).toBe("laptop");
-    },
-  );
+    it(
+      "is cancelled by a second machine when the first is gone, which then agrees",
+      SLOW,
+      async () => {
+        const { key } = await newPad();
+        await hold(laptop, "after confirm");
+        await ask(desk, "start", key);
+        await reached(laptop, "after confirm");
+        crash(desk);
+        await letGo(laptop, "after confirm");
+        const outcome = await ask<Outcome>(box, "cancel", key);
+        await startAgain(desk);
+        const agreed = await settled(desk, key);
+
+        expect(outcome).toEqual({ _tag: "Released" });
+        expect(agreed).toEqual(outcome);
+        expect(await homeOf(key)).toBe("laptop");
+      },
+    );
+  });
 });
