@@ -25,6 +25,7 @@ import * as Copies from "./copies.ts";
 import * as Engine from "./engine.ts";
 import * as MoveCommands from "./move-commands.ts";
 import * as Moves from "./moves.ts";
+import * as Order from "./order.ts";
 import * as Routines from "./routines.ts";
 import * as Startup from "./startup.ts";
 import * as Waiting from "./waiting.ts";
@@ -501,6 +502,7 @@ export default Extension.make({
         },
       }),
     );
+    yield* Setting.declare(Order.BotOrder);
     const calls = yield* Calls.Calls;
     const machine = yield* Machine.Machine;
     const { path: dataDir } = yield* DataDirectory;

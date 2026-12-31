@@ -27,12 +27,15 @@ const {
   disclosure,
   disclosureTitle,
   discardDraft,
+  dragHandle,
   hideOnHover,
   hoverActions,
   afterFrame,
   lead,
   shortcuts,
   sidebarHeading,
+  slideOf,
+  slideRow,
   slot,
   textField,
   threadStatus,
@@ -253,6 +256,7 @@ function botsHeading({ open, working }, action = null) {
   });
 }
 
+let botDrag = null;
 let footerMenu;
 let projectMenu = null;
 let groupMenu = null;
@@ -990,7 +994,11 @@ function rowList(model, drawRow, drawBot, switching, expanding, live) {
       if (entry.children) return cardRow(entry, order);
       if (entry.botsBlock) {
         const { bots, open, liveBots } = entry;
-        const below = (child) => box({ w: "full", pt: sidebarLayout.gap.status }, [child]);
+        const rows = bots.map(({ id }) => id);
+        const below = (key, child) =>
+          box({ key: "bot-row-" + key, w: "full", pt: sidebarLayout.gap.status }, [
+            motion({ w: "full" }, [child]),
+          ]);
         const addBot = liveBots
           ? iconButton({
               key: "bot-new",
@@ -1008,6 +1016,7 @@ function rowList(model, drawRow, drawBot, switching, expanding, live) {
             onPress: () => toggle("bots", open),
             keepOnScreen: liveBots ? "Bots" : "bots",
             fadeContents: true,
+            slides: true,
             enter,
             exit,
             w: "full",
@@ -1028,9 +1037,25 @@ function rowList(model, drawRow, drawBot, switching, expanding, live) {
               [botsHeading(entry, addBot)],
             ),
             ...(open
-              ? bots.map((bot) => below(drawBot(bot)))
+              ? bots.map((bot, at) => {
+                  const slide = slideOf(botDrag, at);
+                  return slideRow({ row: bot.id, ...slide }, [
+                    dragHandle(
+                      {
+                        rows,
+                        row: bot.id,
+                        pressable: true,
+                        onMove:
+                          liveBots && live.connected && rows.length > 1
+                            ? (gesture) => dragBot(bot.id, rows, live.pages.reorderBots, gesture)
+                            : undefined,
+                      },
+                      [below(bot.id, drawBot(bot, undefined, slide.held))],
+                    ),
+                  ]);
+                })
               : bots.length
-                ? [below(botStack(bots, drawBot))]
+                ? [below(bots[0].id, botStack(bots, drawBot))]
                 : []),
           ],
         );
@@ -1437,12 +1462,22 @@ function navigation(snapshot, selection, select) {
   ]);
 }
 
+/** Follows a drag of the bot `id` through `rows`, those listed, and moves it where it drops. */
+function dragBot(id, rows, reorder, { phase, steps, y, height }) {
+  botDrag = phase === "move" ? { row: id, rows, steps, y, height } : null;
+  if (phase !== "drop" || !steps) return;
+  const from = rows.indexOf(id);
+  const to = Math.min(rows.length - 1, Math.max(0, from + steps));
+  if (to !== from) reorder(rows.toSpliced(from, 1).toSpliced(to, 0, id));
+}
+
 function rowVersion(model, index, selection, live) {
   const entry = model.entries[index];
   if (entry.key === "projects") return live?.addProject ? "1" : "0";
   if (entry.botsBlock && entry.liveBots) {
     const botSel = live?.pages?.selectedBot?.()?.id ?? "";
-    return model.base[index] + "|" + (live?.connected ? "1" : "0") + "|" + botSel;
+    const drag = botDrag && [botDrag.row, botDrag.steps, botDrag.y].join();
+    return [model.base[index], live?.connected ? "1" : "0", botSel, drag].join("|");
   }
   if (entry.more) return live?.paging ? "p" : live?.settledError ? "e:" + live.settledError : "0";
   const sel = model.positions.get(selection) === index ? selection : "";
@@ -1514,6 +1549,8 @@ function render(
       machineIcon: bot.link && live.pages.machineIcons.linked(bot.link),
     }),
   );
+  if (!live?.connected || botDrag?.rows.join() !== botRows.map(({ id }) => id).join())
+    botDrag = null;
   const liveBotsKey = liveBotsEnabled ? "1:" + botRows.map(botVersion).join(",") : "0";
   const height = Math.floor(
     sidebarHeight - 48 - 12 - footerGap - toolbarLayout.size - footerPad - navigationHeight,
@@ -1635,11 +1672,11 @@ function render(
     model.versions[last] = rowVersion(model, last, selection, live);
   }
   const byProject = layout === "by-project";
-  function drawBot(bot, index) {
+  function drawBot(bot, index, held) {
     const selected = (liveBotsEnabled ? live.pages.selectedBot()?.id : selection) === bot.id;
     const onPress = () => (liveBotsEnabled ? live.pages.chooseBot(bot.id) : select(bot.id));
     return index === undefined
-      ? botRow(bot, selected, onPress, { top: 1, bottom: 0 })
+      ? botRow(bot, selected, onPress, { top: 1, bottom: 0, held })
       : botAvatar(bot, index, selected, onPress);
   }
   function drawRow(entry, options) {

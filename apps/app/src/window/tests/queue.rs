@@ -164,7 +164,7 @@ pub(super) fn alt_arrow(rt: &mut Runtime<Window>, key: &str, arrow: rune::Key) {
     rt.frame(0.1);
 }
 
-fn drag_by(rt: &mut Runtime<Window>, key: &str, distance: f32) -> [f32; 2] {
+pub(super) fn drag_by(rt: &mut Runtime<Window>, key: &str, distance: f32) -> [f32; 2] {
     let (x, y) = rt.find(key).unwrap();
     rt.pointer_down(x, y);
     for step in 1..=10 {

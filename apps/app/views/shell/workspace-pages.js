@@ -3713,6 +3713,7 @@ module.exports = {
       ...updates.toasts(),
       ...inbox.undos.map(undoHide),
       botMemoryModal.toast(),
+      homes.toast(),
     ].filter(Boolean),
   render,
   overlay: (chrome) =>
@@ -3828,6 +3829,7 @@ module.exports = {
   fetchMachine,
   machineIcons: ctx.machineIcons,
   botRoster: homes.list,
+  reorderBots: homes.reorder,
   /** The link of the machine a bot, or its chat, is on. */
   botHome: (id) =>
     id ? homes.list().find((bot) => bot.id === id || bot.threadId === id)?.link : undefined,

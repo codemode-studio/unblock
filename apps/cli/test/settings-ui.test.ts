@@ -126,6 +126,7 @@ afterAll(async () => {
 /** What goes to the person's other computers when they sync a space. Everything else stays. */
 const SYNCED = [
   "bots.defaultModel",
+  "bots.order",
   "browser.agents",
   "inbox.pollInterval",
   "machines.icons",

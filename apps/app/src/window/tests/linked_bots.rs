@@ -486,3 +486,106 @@ fn the_chat_of_a_bot_elsewhere_opens_as_the_bot_from_an_alert() {
     assert!(desk.rt.find(&format!("composer-{RADAR}")).is_some());
     assert!(desk.rt.find("composer-t-bot-radar").is_none());
 }
+
+/// The stream of settings that the shell of `Desk::launched` follows.
+const SETTINGS_STREAM: &str = "pages:2";
+const SCOUT: &str = "bot-scout";
+const COURIER: &str = "studio/bot-courier";
+
+/// Scout here, Courier and Radar on `studio`, in no order anyone chose.
+fn three_bots() -> Desk {
+    let mut desk = Desk::launched();
+    deliver(
+        &mut desk.rt,
+        SETTINGS_STREAM,
+        json!({"_tag": "Snapshot", "settings": [{"id": "bots.order", "value": []}]}),
+    );
+    deliver(
+        &mut desk.rt,
+        BOTS_STREAM,
+        json!({"_tag": "Snapshot", "documents": [bot(SCOUT, "Scout")]}),
+    );
+    desk.studio(json!({"_tag": "Snapshot",
+        "documents": [bot("bot-radar", "Radar"), bot("bot-courier", "Courier")]}));
+    let _ = desk.rx.try_iter().count();
+    desk
+}
+
+fn listed(desk: &Desk) -> [&'static str; 3] {
+    let mut bots = [SCOUT, COURIER, RADAR];
+    bots.sort_by(|a, b| rect(&desk.rt, a)[1].total_cmp(&rect(&desk.rt, b)[1]));
+    bots
+}
+
+fn reordered(desk: &Desk) -> Option<Value> {
+    desk.rx
+        .try_iter()
+        .find(|call| call["params"]["id"] == "bots.reorder")
+}
+
+#[test]
+fn bots_go_where_they_are_dragged_whichever_machine_they_live_on() {
+    let mut desk = three_bots();
+    assert_eq!(listed(&desk), [SCOUT, COURIER, RADAR]);
+    let top = |desk: &Desk, id: &str| rect(&desk.rt, id)[1];
+    let (first, last) = (top(&desk, SCOUT), top(&desk, RADAR));
+
+    let [x, y] = queue::drag_by(&mut desk.rt, RADAR, first - last - 200.);
+    assert!((top(&desk, RADAR) - first).abs() < 2., "it stays in the list");
+    assert!(top(&desk, SCOUT) > first + 20., "the others make room");
+    desk.rt.pointer_up(x, y);
+    desk.rt.frame(0.5);
+    let call = reordered(&desk).expect("dropping saves the order");
+    assert_eq!(
+        call["params"]["input"],
+        json!({"ids": ["bot-radar", SCOUT, "bot-courier"]})
+    );
+    assert_eq!(listed(&desk), [RADAR, SCOUT, COURIER]);
+    assert!(
+        desk.rt.find("composer-studio/bot-radar").is_none(),
+        "a drag opens nothing"
+    );
+    receive(
+        &mut desk.rt,
+        Data::from_json(&json!({"id": call["id"], "error": {"message": "Refused"}})),
+    );
+    desk.rt.frame(0.5);
+    assert_eq!(listed(&desk), [SCOUT, COURIER, RADAR]);
+    assert!(shows(&desk.rt, "Couldn’t reorder bots"));
+
+    let step = top(&desk, COURIER) - first;
+    let [x, y] = queue::drag_by(&mut desk.rt, SCOUT, step);
+    desk.rt.pointer_up(x, y);
+    desk.rt.frame(0.5);
+    let call = reordered(&desk).expect("dropping saves the order");
+    let order = json!(["bot-courier", SCOUT, "bot-radar"]);
+    assert_eq!(call["params"]["input"], json!({"ids": order}));
+    reply(&mut desk.rt, &call, json!({"order": order}));
+    assert_eq!(listed(&desk), [COURIER, SCOUT, RADAR]);
+
+    let order = json!(["bot-radar", "bot-courier", SCOUT]);
+    deliver(
+        &mut desk.rt,
+        SETTINGS_STREAM,
+        json!({"_tag": "Changed", "setting": {"id": "bots.order", "value": order}}),
+    );
+    desk.rt.frame(0.5);
+    assert_eq!(
+        listed(&desk),
+        [RADAR, COURIER, SCOUT],
+        "an order from another computer shows at once"
+    );
+
+    desk.rt.click(COURIER);
+    desk.rt.frame(0.3);
+    assert!(desk.rt.find("composer-studio/bot-courier").is_some());
+    assert!(reordered(&desk).is_none(), "a press moves nothing");
+    desk.rt.update(|_, tx| tx.focus(COURIER, false));
+    desk.rt.frame(0.1);
+    desk.rt.key(rune::KeyEvent {
+        key: rune::Key::Down,
+        mods: rune::Mods::ALT,
+    });
+    desk.rt.frame(0.5);
+    assert_eq!(listed(&desk), [RADAR, SCOUT, COURIER]);
+}

@@ -4,10 +4,12 @@ import { Calls, Collection, Command, Machine, Setting, Store, Stream } from "@un
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as EffectStream from "effect/Stream";
 
 import * as Engine from "./engine.ts";
 import * as Memory from "./memory.ts";
+import * as Order from "./order.ts";
 import {
   AccessMode,
   Avatar,
@@ -112,6 +114,16 @@ const Remove = Command.make("bots.remove", {
   expose: everyone,
   input: Schema.Struct({ bot: BotRef }),
   output: Schema.Struct({ removed: Schema.Boolean }),
+});
+
+const Reorder = Command.make("bots.reorder", {
+  title: "Reorder bots",
+  description:
+    "Puts bots in the order the sidebar lists them, on every computer this space syncs with. Takes ids, also of bots on linked machines. Those left out keep their places.",
+  access: "write",
+  expose: everyone,
+  input: Schema.Struct({ ids: Schema.Array(BotId).check(Schema.isMinLength(1)) }),
+  output: Schema.Struct({ order: Schema.Array(BotId) }),
 });
 
 /** The most runs an hour from events that an agent may give a routine, as in automations. */
@@ -417,6 +429,7 @@ export const register = Effect.fnUntraced(function* (options: {
   const engine = Deferred.await(options.engine);
   const settings = yield* Setting.Settings;
   const calls = yield* Calls.Calls;
+  const reordering = yield* Semaphore.make(1);
   const defaultModel = (caller: Caller) =>
     Effect.gen(function* () {
       const value =
@@ -525,6 +538,16 @@ export const register = Effect.fnUntraced(function* (options: {
         .pipe(Effect.mapError(explain));
       return { bot };
     }),
+  );
+
+  yield* Command.handle(Reorder, ({ ids }) =>
+    reordering.withPermit(
+      Effect.gen(function* () {
+        const order = Order.place(yield* Setting.get(Order.BotOrder), ids);
+        yield* Setting.set(Order.BotOrder.id, order, "space");
+        return { order };
+      }).pipe(Effect.mapError(({ message }) => new Command.Failure({ reason: message }))),
+    ),
   );
 
   yield* Command.handle(Remove, ({ bot: ref }, caller) =>

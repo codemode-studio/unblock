@@ -34,6 +34,12 @@ function createBotHomes({
   let linked = false;
   let roster = null;
   let rosterFrom;
+  /** The order last asked for, shown until the setting changes from what it was `over`. */
+  let placed = null;
+  let orderError = null;
+
+  const savedOrder = () => ctx.preferences["bots.order"];
+  const order = () => (placed && savedOrder() === placed.over ? placed.ids : savedOrder()) ?? [];
 
   const machineOf = (link) =>
     link ? { machine: ctx.machineIcons.idOf(link), name: homes.get(link).label } : ctx.localMachine;
@@ -144,7 +150,8 @@ function createBotHomes({
 
   function list() {
     const shown = lists();
-    const from = ctx.localMachine?.name + "|" + shown.length;
+    const placedAt = new Map(order().map((id, at) => [id, at]));
+    const from = [ctx.localMachine?.name, shown.length, ...placedAt.keys()].join("|");
     if (roster && rosterFrom === from) return roster;
     rosterFrom = from;
     const named = new Map();
@@ -153,7 +160,8 @@ function createBotHomes({
         if (!named.has(name)) named.set(name, new Set());
         named.get(name).add(home);
       }
-    roster = shown.flatMap((home) =>
+    const at = ({ botId }) => placedAt.get(botId) ?? placedAt.size;
+    const all = shown.flatMap((home) =>
       home.items.map((bot) => {
         const machine = home.machine()?.name;
         return {
@@ -167,6 +175,7 @@ function createBotHomes({
         };
       }),
     );
+    roster = all.toSorted((a, b) => at(a) - at(b));
     return roster;
   }
 
@@ -201,6 +210,22 @@ function createBotHomes({
     list,
     find,
     windowId,
+    /** Lists the bots in the order of `ids`, what the window calls them. */
+    reorder(ids) {
+      const wanted = [...new Set(ids.map((id) => find(id).botId))];
+      orderError = null;
+      placed = { ids: wanted, over: savedOrder(), key: invoke("bots.reorder", { ids: wanted }) };
+    },
+    toast: () =>
+      orderError && {
+        key: "bot-order-error",
+        tone: "error",
+        title: "Couldn’t reorder bots",
+        message: orderError,
+        dismiss() {
+          orderError = null;
+        },
+      },
     put,
     remove,
     readModels,
@@ -245,6 +270,14 @@ function createBotHomes({
       roster = null;
     },
     receive(frame) {
+      if (placed?.key && frame.id === placed.key) {
+        placed.key = null;
+        if (frame.error) {
+          placed = null;
+          orderError = rpc.reason(frame.error, "Try again.");
+        }
+        return true;
+      }
       for (const home of homes.values()) {
         if (home.stream && frame.id === home.stream) change(home, frame);
         else if (home.models.key && frame.id === home.models.key)
@@ -259,6 +292,7 @@ function createBotHomes({
       return false;
     },
     disconnect() {
+      placed = null;
       for (const home of homes.values()) {
         home.stream = null;
         home.models.key = null;

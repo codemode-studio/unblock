@@ -100,6 +100,23 @@ it("a bot and what runs it stay on their computer while the rest syncs", SLOW, a
   expect(await list(pc)).toHaveLength(1);
 });
 
+const reorder = async (kernel: ScriptedKernel, ids: ReadonlyArray<string>) =>
+  (await kernel.run(invoke<{ order: string[] }>("bots.reorder", { ids }))).order;
+
+it("puts bots in one order on every computer, whichever each lives on", SLOW, async () => {
+  const { pc, mac } = await synced();
+  const [radar, scout] = [await create(pc), await create(pc, { name: "Scout" })];
+  const courier = await create(mac, { name: "Courier" });
+
+  const order = await reorder(pc, [scout.id, courier.id, radar.id]);
+  expect(order).toEqual([scout.id, courier.id, radar.id]);
+  await until(mac, arrived("settings/user/bots.order", order));
+
+  const swapped = [radar.id, courier.id, scout.id];
+  expect(await reorder(mac, [radar.id, scout.id])).toEqual(swapped);
+  await until(pc, arrived("settings/user/bots.order", swapped));
+});
+
 it(
   "reconciles bot membership on startup after a routine was deleted through automations",
   SLOW,

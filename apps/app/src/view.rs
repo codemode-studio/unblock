@@ -1243,6 +1243,7 @@ fn row_with_calls() -> HostNode {
     })
 }
 
+/// A row that opens and shuts what is under it. With `slides`, each `slideRow` in it keeps its motion.
 fn fold(motion: Rc<Motion>) -> HostNode {
     HostNode::new("fold", move |args| {
         let mut children = std::mem::take(&mut args.children);
@@ -1267,6 +1268,7 @@ fn fold(motion: Rc<Motion>) -> HostNode {
         };
         let fade_contents = args.flag("fadeContents");
         let instant = args.flag("instant");
+        let slides = args.flag("slides");
         let reduced = args.reduced_motion();
         let contents = children.split_off(1);
         let toggle = args.on_press(children.remove(0), "onPress");
@@ -1316,7 +1318,7 @@ fn fold(motion: Rc<Motion>) -> HostNode {
                     )
             };
             row.child(holder.children(contents.into_iter().map(|row| {
-                let row = row.instant_changes();
+                let row = if slides { row } else { row.instant_changes() };
                 if reduced || instant {
                     row
                 } else {
@@ -1382,6 +1384,7 @@ fn fold(motion: Rc<Motion>) -> HostNode {
                 | "instant"
                 | "list"
                 | "glide"
+                | "slides"
         )
     })
 }
@@ -2899,7 +2902,8 @@ fn slide_row(motion: Rc<Motion>) -> HostNode {
     .props(|p| matches!(p, "row" | "y" | "held"))
 }
 
-/// Drags its child along rows of one `pitch`, or along `rows`, each a `slideRow`, from `row`.
+/// Drags its child along rows of one `pitch`, or along `rows`, each a `slideRow`, from `row`. A
+/// mouse press on something `pressable` in it stays a press until it travels along the rows.
 fn drag_handle(motion: Rc<Motion>) -> HostNode {
     HostNode::new("dragHandle", move |args| {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
@@ -2921,7 +2925,12 @@ fn drag_handle(motion: Rc<Motion>) -> HostNode {
                 .iter()
                 .position(|each| each == row)
                 .ok_or("The row is not one of the rows")?;
-            return Ok(drag_along_rows(child, motion.clone(), rows, from, on_move));
+            let child = drag_along_rows(child, motion.clone(), rows, from, on_move);
+            return Ok(if args.flag("pressable") {
+                child.claims_drag_axis(false).touch_drag_axis(true)
+            } else {
+                child
+            });
         }
         let pitch = args
             .number("pitch")
@@ -2956,7 +2965,7 @@ fn drag_handle(motion: Rc<Motion>) -> HostNode {
             });
         Ok(step_by_key(child, horizontal, by_key))
     })
-    .props(|p| matches!(p, "pitch" | "horizontal" | "onMove" | "rows" | "row"))
+    .props(|p| matches!(p, "pitch" | "horizontal" | "onMove" | "rows" | "row" | "pressable"))
 }
 
 fn step(phase: &'static str, steps: f32) -> Vec<(&'static str, Data)> {
@@ -3015,6 +3024,7 @@ fn drag_along_rows(
                 let mut fields = step("move", steps);
                 fields.push(("y", Data::Number(f64::from(y))));
                 fields.push(("height", Data::Number(f64::from(heights[from]))));
+                tx.animated();
                 fields
             }
         };

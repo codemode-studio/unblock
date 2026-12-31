@@ -11,6 +11,7 @@ const {
   label,
   radius,
   row,
+  slideOf,
   slideRow,
   toolbarActions,
   toolbarLayout,
@@ -191,7 +192,7 @@ function recordResult(threadId, id, error, text) {
 /** Follows a drag of `runId` through `shown`, the rows on screen, and moves it where it drops. */
 function reorder(threadId, runId, shown, entries, actions, { phase, steps, y, height }) {
   if (phase === "move") {
-    drags.set(threadId, { runId, shown, steps, y, height });
+    drags.set(threadId, { row: runId, rows: shown, steps, y, height });
     return;
   }
   drags.delete(threadId);
@@ -206,17 +207,6 @@ function reorder(threadId, runId, shown, entries, actions, { phase, steps, y, he
   const beforeRunId = next ?? others[others.indexOf(previous) + 1] ?? null;
   if (beforeRunId === (movable[movable.indexOf(runId) + 1] ?? null)) return;
   if (actions.move(runId, beforeRunId)) moves.set(threadId, { runId, beforeRunId, saved: false });
-}
-
-/** Where the row at `index` is drawn from its place while another, or itself, is dragged. */
-function slideOf(drag, index) {
-  if (!drag) return { y: 0, held: false };
-  const from = drag.shown.indexOf(drag.runId);
-  if (index === from) return { y: drag.y, held: true };
-  const to = from + drag.steps;
-  if (index > from && index <= to) return { y: -drag.height, held: false };
-  if (index < from && index >= to) return { y: drag.height, held: false };
-  return { y: 0, held: false };
 }
 
 function sendNow(entry, first, onPress) {
@@ -400,7 +390,7 @@ function render({ threadId, state, sent, kept, running, busy, unavailable, actio
   const next = entries.find(({ send }) => send);
   const pending = !!sent && !entries.some((entry) => isSent(entry, sent));
   const shown = entries.map(({ runId }) => runId);
-  if (drags.get(threadId)?.shown.join() !== shown.join()) drags.delete(threadId);
+  if (drags.get(threadId)?.rows.join() !== shown.join()) drags.delete(threadId);
   const drag = drags.get(threadId);
   const list = (pictureOf) => {
     const drawn = entries.map((entry, index) => {

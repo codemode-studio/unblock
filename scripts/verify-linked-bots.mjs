@@ -67,6 +67,7 @@ function driver(call) {
     throw new Error(what);
   };
   return {
+    elements,
     snap: (label) => call("snap", { path: join(out, label + ".png") }),
     input,
     wait,
@@ -124,11 +125,42 @@ await there.verify(async () => {
     await using display = await headlessDisplay(here.env);
     const window = (drive) => withApp([], out, (call) => drive(driver(call)), display.env);
 
-    await window(async ({ input, wait, until, gone, tap, type, shot }) => {
+    await window(async ({ elements, input, wait, until, gone, tap, type, shot }) => {
       await wait({ key: id, text: "Radar (studio)" });
       await wait({ text: "Radar (macbook)" });
       await wait({ key: "studio/" + long.id });
       await shot("0-sidebar");
+
+      await here.run("sync.enable", { machine: "studio", prefer: "here" });
+      const listed = [own.id, id, "studio/" + long.id];
+      const tops = async () => {
+        const rows = (await elements()).filter(({ key }) => listed.includes(key));
+        return Object.fromEntries(rows.map(({ key, rect }) => [key, rect[1]]));
+      };
+      const showsOrder = (order, what) =>
+        until(what, async () => {
+          const at = await tops();
+          return order.every((key, i) => !i || at[order[i - 1]] < at[key]);
+        });
+      const row = (await elements()).find(({ key }) => key === id).rect;
+      const at = { x: row[0] + 60, y: row[1] + 16 };
+      const up = (await tops())[own.id] - row[1];
+      await input({ type: "move", ...at }, { type: "down", ...at });
+      for (let step = 1; step <= 6; step++)
+        await input({ type: "move", x: at.x, y: at.y + (up * step) / 8 });
+      await shot("0-dragged");
+      await input({ type: "move", x: at.x, y: at.y + up }, { type: "up", x: at.x, y: at.y + up });
+      await showsOrder([id, own.id, "studio/" + long.id], "the dragged bot went back");
+      await shot("0-dropped");
+      const saved = async (order) => {
+        const { value } = await there.run("settings.get", { id: "bots.order" });
+        return value.join() === order.join();
+      };
+      await until("the order never reached studio", () => saved([radar.id, own.id, long.id]));
+      await there.run("bots.reorder", { ids: [own.id, long.id, radar.id] });
+      await showsOrder([own.id, "studio/" + long.id, id], "the order of studio never showed here");
+      here.passed("Bots stay where they are dragged, on both machines");
+
       await tap(id);
       await wait({ key: field });
       await wait({ text: "Nightly check" });

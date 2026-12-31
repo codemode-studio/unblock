@@ -194,6 +194,7 @@ function item(key, title, selected, onPress, children, options = {}) {
     corner = radius.lg,
     pad = sidebarLayout.inner,
     selectedFill = "surface-1",
+    held = false,
     active = false,
     gap = sidebarLayout.inner,
     hoverTransition = 0.075,
@@ -235,7 +236,7 @@ function item(key, title, selected, onPress, children, options = {}) {
         key,
         { left: inset, right: inset, top: top + before, bottom: bottom + after },
         corner,
-        selected && selectedFill,
+        (selected || held) && selectedFill,
         inset === 0,
         active,
         hoverTransition,
@@ -3025,6 +3026,17 @@ function threadState(thread, { age, live = true, prefix = "" }) {
   return aged(working ? "text-interactive" : "text-weaker");
 }
 
+/** Where the row at `index` of `drag.rows` is drawn from its place while `drag.row` is dragged. */
+function slideOf(drag, index) {
+  if (!drag) return { y: 0, held: false };
+  const from = drag.rows.indexOf(drag.row);
+  if (index === from) return { y: drag.y, held: true };
+  const to = from + drag.steps;
+  if (index > from && index <= to) return { y: -drag.height, held: false };
+  if (index < from && index >= to) return { y: drag.height, held: false };
+  return { y: 0, held: false };
+}
+
 /** The handle that reorders its row. `along` is the `pitch` of the rows, or the `rows` and this `row`. */
 function grip({ key, title, onMove, h = 28, color = "text-weaker", ...along }) {
   const disabled = !onMove;
@@ -3281,6 +3293,7 @@ module.exports = {
   dragHandle: ui.dragHandle,
   grip,
   slideRow: ui.slideRow,
+  slideOf,
   col: ui.col,
   backdrop: ui.backdrop,
   box: ui.box,
