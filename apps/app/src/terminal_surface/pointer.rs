@@ -38,11 +38,21 @@ pub(super) struct Drags {
 }
 
 impl Drags {
-    /// Goes on scrolling while a drag is held at an edge. Returns when to step next.
+    /// Goes on scrolling while a drag is held at an edge with more past it. Returns when to look next.
     pub(super) fn scroll_at_edge(&self, session: &TerminalSession, now: f64) -> Option<f64> {
         let mut held = self.at_edge.get()?;
         if now >= held.due {
+            held.due = now + edge::STEP_SECS;
+            self.at_edge.set(Some(held));
             let snapshot = session.peek();
+            let bar = snapshot.scrollbar;
+            let more = match held.direction < 0 {
+                true => bar.offset > 0,
+                false => bar.offset + bar.len < bar.total,
+            };
+            if !more {
+                return Some(held.due);
+            }
             let end = match held.direction < 0 {
                 true => GridPoint::Viewport { col: 0, row: 0 },
                 false => GridPoint::Viewport {
@@ -59,8 +69,6 @@ impl Drags {
                 },
                 _ => SelectionOp::Extend(end),
             });
-            held.due = now + edge::STEP_SECS;
-            self.at_edge.set(Some(held));
         }
         Some(held.due)
     }

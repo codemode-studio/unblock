@@ -238,6 +238,17 @@ pub(super) fn types(rt: &mut Runtime<Window>, text: &str) {
     }
 }
 
+/// Waits until the screen shows what the shell printed, which leaves its cursor at `column`.
+fn until_cursor_at(rt: &mut Runtime<Window>, column: usize) {
+    until(rt, "what the shell printed", |rt| {
+        rt.find("terminal-cursor").is_some() && {
+            let [left, ..] = rect(rt, "terminal-grid");
+            let [cursor, _, cell, _] = rect(rt, "terminal-cursor");
+            ((cursor - left) / cell).round() == column as f32
+        }
+    });
+}
+
 fn on_terminal(rt: &Runtime<Window>) -> bool {
     focused(rt).is_some_and(|key| key.starts_with("terminal-screen-"))
 }
@@ -388,13 +399,7 @@ fn output_draws_scrolls_back_and_is_found_and_copied() {
 fn ctrl_c_copies_a_selection_and_ctrl_v_pastes_and_otherwise_both_reach_the_shell() {
     let (mut rt, _rx, shell) = started();
     shell.prints("copy me");
-    until(&mut rt, "what the shell printed", |rt| {
-        rt.find("terminal-cursor").is_some() && {
-            let [left, ..] = rect(rt, "terminal-grid");
-            let [cursor, _, cell, _] = rect(rt, "terminal-cursor");
-            cursor > left + 8.5 * cell
-        }
-    });
+    until_cursor_at(&mut rt, "$ copy me".len());
     let copied = screen(&mut rt);
     assert!(copied.contains("$ copy me"));
     let clipboard = rune::clipboard::memory();
@@ -444,6 +449,7 @@ fn the_menu_opens_at_the_pointer() {
 fn what_the_shell_printed_is_quoted_in_the_message() {
     let (mut rt, rx, shell) = started();
     shell.prints("error: (1 + 1)");
+    until_cursor_at(&mut rt, "$ error: (1 + 1)".len());
     menu(&mut rt);
     assert!(element(&rt, "terminal-quote").disabled);
     press(&mut rt, rune::Key::Escape);
@@ -461,6 +467,9 @@ fn what_the_shell_printed_is_quoted_in_the_message() {
                 .is_some_and(|key| key.starts_with("terminal-selection-"))
         })
     });
+    for _ in 0..10 {
+        rt.frame(0.016);
+    }
     assert!(rt.find("terminal-quote-bar").is_none(), "still selecting");
     rt.pointer_up(from + 20. * cell[2], line);
     until(&mut rt, "Quote", |rt| {
@@ -479,8 +488,9 @@ fn what_the_shell_printed_is_quoted_in_the_message() {
             .get("composer-t")
             .is_some_and(|edit| edit.text.contains("error: (1 + 1)"))
     });
-    rt.frame(0.1);
-    assert!(rt.find("terminal-quote-bar").is_none());
+    until(&mut rt, "the bar gone", |rt| {
+        rt.find("terminal-quote-bar").is_none()
+    });
     assert_eq!(focused(&rt).as_deref(), Some("composer-t"));
     rt.paste("Fix it");
     rt.frame(0.1);
@@ -497,6 +507,27 @@ fn what_the_shell_printed_is_quoted_in_the_message() {
         send["params"]["input"]["text"],
         "[Terminal quote](un-terminal://v1/?text=error%3A%20%281%20%2B%201%29&comment=Why%3F) Fix it"
     );
+}
+
+#[test]
+fn a_drag_held_at_an_edge_selects_what_is_past_it() {
+    let (mut rt, _rx, shell) = started();
+    let lines: Vec<_> = (1..=60).map(|n| format!("line {n}.")).collect();
+    shell.prints(&lines.join("\r\n"));
+    until_cursor_at(&mut rt, "line 60.".len());
+    let cell = rect(&rt, "terminal-cursor");
+    let grid = rect(&rt, "terminal-grid");
+    let end = grid[0] + 7.5 * cell[2];
+    rt.pointer_down(end, cell[1] + cell[3] / 2.);
+    rt.frame(0.016);
+    rt.pointer_move(end, grid[1] + cell[3] / 2.);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    until(&mut rt, "the first line selected", |rt| {
+        stroke(rt, app('c', true));
+        let copied = clipboard.content();
+        copied.is_some_and(|content| content.text().contains("line 1.\n"))
+    });
 }
 
 #[test]
