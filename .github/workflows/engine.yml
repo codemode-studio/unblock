@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       release:
-        description: "Tag to publish it under, such as browser-engine-158.0.7.58. Empty builds and signs without publishing"
+        description: "Tag to publish it under, such as browser-engine-158.0.7.59. Empty builds and signs without publishing"
         required: false
         type: string
 

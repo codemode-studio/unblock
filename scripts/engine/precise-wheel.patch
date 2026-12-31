@@ -1,0 +1,82 @@
+diff --git i/apps/browser-engine/src/engine/dispatch.rs w/apps/browser-engine/src/engine/dispatch.rs
+index 3083e1a..738ef52 100644
+--- i/apps/browser-engine/src/engine/dispatch.rs
++++ w/apps/browser-engine/src/engine/dispatch.rs
+@@ -2,7 +2,7 @@
+ 
+ use std::sync::atomic::Ordering;
+ 
+-use cef::{CefString, ImplBrowser, ImplBrowserHost, MouseButtonType, MouseEvent, sys};
++use cef::{CefString, ImplBrowser, ImplBrowserHost, MouseButtonType, MouseEvent, WheelInputEvent, sys};
+ 
+ use super::{EngineManager, emulation};
+ use crate::handlers::{cef_mods, event_flag};
+@@ -17,6 +17,27 @@ fn mouse_event(x: f32, y: f32, mods: u8, held_buttons: u32) -> MouseEvent {
+     }
+ }
+ 
++/// What a point of a precise wheel counts for in a page's older `wheelDelta`, as Chromium has it.
++const POINTS_PER_TICK: f32 = 40.;
++
++/// Chromium eases every step of the plain wheel event outside macOS, and falls behind a trackpad or a
++/// wheel that sends many small ones. This one is taken as it is, with its fractions.
++fn precise_wheel_event(x: f32, y: f32, dx: f32, dy: f32, modifiers: u32) -> WheelInputEvent {
++    WheelInputEvent {
++        modifiers,
++        x,
++        y,
++        screen_x: x,
++        screen_y: y,
++        delta_x: dx,
++        delta_y: dy,
++        wheel_ticks_x: dx / POINTS_PER_TICK,
++        wheel_ticks_y: dy / POINTS_PER_TICK,
++        delta_units: sys::cef_gesture_scroll_units_t::CEF_GESTURE_SCROLL_PRECISE_PIXEL.into(),
++        ..Default::default()
++    }
++}
++
+ impl EngineManager {
+     pub(super) fn handle_msg(&mut self, msg: HostMsg) -> bool {
+         match msg {
+@@ -134,7 +155,13 @@ impl EngineManager {
+                     t.host.send_mouse_click_event(Some(&ev), btn, i32::from(up), clicks as i32);
+                 }
+             }
+-            HostMsg::Wheel { tab_id, x, y, dx, dy, mods } => {
++            HostMsg::Wheel { tab_id, x, y, dx, dy, mods, precise: true } => {
++                if let Some(t) = self.tabs.get(&tab_id) {
++                    let ev = precise_wheel_event(x, y, dx, dy, cef_mods(mods) | t.held_buttons);
++                    t.host.send_wheel_event(Some(&ev));
++                }
++            }
++            HostMsg::Wheel { tab_id, x, y, dx, dy, mods, precise: false } => {
+                 if let Some(t) = self.tabs.get(&tab_id) {
+                     let ev = mouse_event(x, y, mods, t.held_buttons);
+                     let (dx, dy) = crate::handlers::wheel_delta(dx, dy);
+diff --git i/apps/browser-engine/src/wire/mod.rs w/apps/browser-engine/src/wire/mod.rs
+index cb74e84..7f6f395 100644
+--- i/apps/browser-engine/src/wire/mod.rs
++++ w/apps/browser-engine/src/wire/mod.rs
+@@ -216,7 +216,7 @@ pub enum HostMsg {
+     Emulate { tab_id: u64, device: Option<device::Device>, scale: f32 },
+     MouseMove { tab_id: u64, x: f32, y: f32, mods: u8, leave: bool },
+     MouseButton { tab_id: u64, x: f32, y: f32, button: PointerBtn, up: bool, clicks: u32, mods: u8 },
+-    Wheel { tab_id: u64, x: f32, y: f32, dx: f32, dy: f32, mods: u8 },
++    Wheel { tab_id: u64, x: f32, y: f32, dx: f32, dy: f32, mods: u8, #[serde(default)] precise: bool },
+     Key { tab_id: u64, down: bool, text: Option<String>, named: Option<String>, mods: u8 },
+     EditCmd { tab_id: u64, cmd: String },
+     /// Reads the focused frame's selected text (and deletes it when `cut` and editable) without
+diff --git i/crates/browser-pane/src/installer.rs w/crates/browser-pane/src/installer.rs
+index 6c22ebc..2ce1300 100644
+--- i/crates/browser-pane/src/installer.rs
++++ w/crates/browser-pane/src/installer.rs
+@@ -23,7 +23,7 @@ pub(crate) use net_trust::sidecar::{debug_env_os as dev_override, is_reparse_or_
+ /// revision (`158.0.7.49`). Bump it when the app needs an engine built from newer engine code (a
+ /// protocol change); a release of a newer CEF with the same revision is an update for every app
+ /// that accepts it.
+-pub const ENGINE_REVISION: u32 = 58;
++pub const ENGINE_REVISION: u32 = 59;
+ pub const ENGINE_BUNDLE_NAME: &str = if cfg!(any(windows, target_os = "linux")) {
+     "OpenCode Browser Engine"
+ } else {

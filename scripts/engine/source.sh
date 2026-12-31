@@ -1,7 +1,8 @@
 #!/bin/bash
 # source.sh FOLDER: puts the browser engine's source in FOLDER, under our name. It is OpenCode's (MIT),
-# from the same commit as the client in apps/app/crates/browser-pane.
+# from the same commit as the client in apps/app/crates/browser-pane, with our own patches.
 set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
 commit=015fd9139798e77a7f8a1de9cf5e7d4be256acb8
 
 mkdir -p "$1"
@@ -10,6 +11,7 @@ cd "$1"
 git cat-file -e "$commit" 2>/dev/null ||
   git fetch --quiet --depth 1 https://github.com/anomalyco/opencode-rune "$commit"
 git -c advice.detachedHead=false checkout --quiet --force "$commit"
+git apply "$here/precise-wheel.patch"
 
 engine=apps/browser-engine
 git ls-files -z "$engine/src" "$engine/scripts" | xargs -0 perl -pi -e '

@@ -262,7 +262,7 @@ Before renaming either one, ship a version that also accepts the new name.
 
 The browser engine has [a workflow of its own](.github/workflows/engine.yml), run by hand
 when `scripts/engine/` changes. It builds and signs the engine, and with a tag such as
-`browser-engine-158.0.7.58` it also publishes it. Then write the names, sizes and hashes
+`browser-engine-158.0.7.59` it also publishes it. Then write the names, sizes and hashes
 from its `SHA256SUMS` in `apps/app/crates/browser-pane/src/source.rs`: the app takes no
 other engine.
 
