@@ -168,7 +168,7 @@ function pullRequest(pr, threadId) {
     leading: icon(
       merged ? "merge" : "pull-request",
       merged ? "text-interactive" : "status-success",
-      15,
+      16,
     ),
     title: pr.title,
     detail:

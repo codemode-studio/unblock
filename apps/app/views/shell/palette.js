@@ -122,7 +122,7 @@ function strong(group) {
 
 function trailing(item, running) {
   return [
-    running ? icon("working", "text-interactive", 11) : null,
+    running ? icon("working", "text-interactive", 12) : null,
     threadStatusIcon(item.status),
     item.pin
       ? box({ shrink: false, ...(item.pin.on ? {} : { revealOnHover: true }) }, [
@@ -698,7 +698,7 @@ module.exports = function createPalette({
                           icon(
                             item.symbol,
                             item.danger ? "status-danger" : "text-weak",
-                            15,
+                            16,
                             "extensions",
                           ),
                         ])

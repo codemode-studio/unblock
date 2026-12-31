@@ -264,7 +264,7 @@ module.exports = function createMemoryModal({ callBot, onRefreshBot }) {
             title: copied ? "Copied path" : "Copy path",
             symbol: copied ? "check" : "copy",
             size: 20,
-            iconSize: 11,
+            iconSize: 12,
             color: copied ? "status-success" : "icon-weak",
           }),
         ],
@@ -311,7 +311,7 @@ module.exports = function createMemoryModal({ callBot, onRefreshBot }) {
                 onPress: busy ? undefined : () => loadNote(path),
               },
               [
-                icon(indexFile ? "preset" : "file", active ? "text-strong" : "text-weaker", 13),
+                icon(indexFile ? "preset" : "file", active ? "text-strong" : "text-weaker", 14),
                 label(path, "control", {
                   grow: 1,
                   minW: 0,

@@ -1292,7 +1292,7 @@ module.exports = function createWorkflows({
         shadow: "raised",
       },
       [
-        icon("regenerate", "text-interactive", 15),
+        icon("regenerate", "text-interactive", 16),
         col({ grow: 1, minW: 0 }, [
           textarea({
             id: "workflow-describe-" + requestVersion,

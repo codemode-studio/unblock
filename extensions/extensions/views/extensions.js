@@ -166,7 +166,7 @@ function sourceItem(source, onPress) {
       hoverTransition: 0.075,
     },
     [
-      icon(source.symbol, "text-weak", 15),
+      icon(source.symbol, "text-weak", 16),
       label(source.title, "control", { key: key + "-title", shrink: false, color: "text-strong" }),
       label(source.detail, "meta", { key: key + "-detail", minW: 0, truncate: true }),
     ],
@@ -730,7 +730,7 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
       row({ w: "full", h: 56, px: 12, gap: 10, align: "center" }, [
         tile(
           !local && entry.id === "agent-antigravity"
-            ? agentIcon("antigravity", 15, "antigravity")
+            ? agentIcon("antigravity", 16, "antigravity")
             : extensionIcon(entry),
         ),
         col(

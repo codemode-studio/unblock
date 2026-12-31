@@ -186,7 +186,7 @@ function entryRow(entry, rowKey, context) {
                     : "Open pull request"
               : (entry.state?.name ?? "Issue"),
           },
-          [icon(symbol, color, 15, "info")],
+          [icon(symbol, color, 16, "info")],
         ),
       ]),
       col({ grow: 1, minW: 0, gap: 3 }, [

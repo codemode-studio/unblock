@@ -166,7 +166,7 @@ function entryRow(item, state, modified, choose) {
       depth === undefined
         ? null
         : row({ w: 10, shrink: false, center: true }, [
-            directory ? icon(expanded ? "down" : "right", "icon-weak", 11) : null,
+            directory ? icon(expanded ? "down" : "right", "icon-weak", 12) : null,
           ]),
       directory
         ? icon("folder", ignored ? "icon-weaker" : "icon-base", 16)

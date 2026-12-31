@@ -43,7 +43,7 @@ module.exports = function render(
       thread.machine && !byProject && !actionsOpen
         ? hideOnHover([
             tooltip({ text: thread.machineLabel ?? thread.machine, side: "right" }, [
-              icon(thread.machineIcon ?? "machines", "icon-weak", 13),
+              icon(thread.machineIcon ?? "machines", "icon-weak", 14),
             ]),
           ])
         : null,
@@ -51,7 +51,7 @@ module.exports = function render(
         ? hideOnHover([
             tooltip({ text: "Unsent draft", side: "right" }, [
               row({ key: "unsent-" + thread.threadId, shrink: false }, [
-                icon("compose", "status-warning", 13),
+                icon("compose", "status-warning", 14),
               ]),
             ]),
           ])

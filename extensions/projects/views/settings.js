@@ -862,7 +862,7 @@ module.exports = function createProjectSettingsViews(host) {
                     shrink: false,
                   },
                   [
-                    icon(host.machineIcon(inst.target?.machine), "icon-base", 13),
+                    icon(host.machineIcon(inst.target?.machine), "icon-base", 14),
                     label(inst.target?.name ?? "This machine", "control", {
                       color: "text-strong",
                       grow: 1,

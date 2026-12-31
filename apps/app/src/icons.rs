@@ -1,7 +1,7 @@
 use rune::{Anim, Curve, Easing, Icon, el, icon, row};
 use rune_psychoscript::HostNode;
 
-const WORKING_DOT_SCALE: f32 = 0.62;
+const WORKING_DOT_INSET: f32 = 0.19;
 
 struct IconEntry {
     name: &'static str,
@@ -220,7 +220,7 @@ fn glyph_el(
     reduced: bool,
 ) -> rune::El {
     if entry.name == "working" {
-        let mut dot = icon(&entry.regular, (size * WORKING_DOT_SCALE).round()).color(color);
+        let mut dot = icon(&entry.regular, size - 2. * (size * WORKING_DOT_INSET).round()).color(color);
         if let Some(hover) = hover_group_color {
             dot = dot.group_color(hover);
         }

@@ -180,7 +180,7 @@ function crumbs(input, { url, number, repository, status, primary, checkout, tri
 function statusLabel([title, color, symbol], narrow) {
   const node = row(
     { key: "request-status", h: 28, px: narrow ? 4 : 8, gap: 5, align: "center", shrink: false },
-    [icon(symbol, color, 13), narrow ? null : label(title, "meta", { color, weight: 500 })],
+    [icon(symbol, color, 14), narrow ? null : label(title, "meta", { color, weight: 500 })],
   );
   return narrow ? ui.tooltip({ text: title, side: "bottom" }, [node]) : node;
 }
@@ -370,7 +370,7 @@ function header(input, state, request, trigger, wide) {
             onPress: () => selectTab(input, state, "code"),
           },
           [
-            changed != null ? icon("file", "icon-weak", 13) : null,
+            changed != null ? icon("file", "icon-weak", 14) : null,
             changed != null ? label(changed + (changed === 1 ? " file" : " files"), "meta") : null,
             label("+" + request.additions, "reference", { color: "status-success" }),
             label("−" + request.deletions, "reference", { color: "status-danger" }),
@@ -578,7 +578,7 @@ function checkRow(input, state, check, index) {
           },
         },
         [
-          icon(symbol, color, 15),
+          icon(symbol, color, 16),
           label(check.name, "control", { grow: 1, color: "text-strong", truncate: true }),
           check.required ? chip("check-required-" + index, "Required") : null,
           label(check.description || check.status, "meta", {
@@ -685,7 +685,7 @@ function checkRow(input, state, check, index) {
                 check.url
                   ? external(input, "check-open-" + index, check.url, "Open " + check.name, [
                       label("Open details", "meta", { color: "text-interactive" }),
-                      icon("open-file", "text-interactive", 11),
+                      icon("open-file", "text-interactive", 12),
                     ])
                   : null,
               ],
@@ -846,7 +846,7 @@ function discussion(input, state, thread, index) {
           label(path, "reference", { grow: 1, minW: 0, truncate: true, color: "text-weak" }),
           line ? label("L" + line, "reference", { color: "text-interactive" }) : null,
           thread.isOutdated ? label("Outdated", "meta") : null,
-          thread.isResolved ? icon("check", "status-success", 15) : null,
+          thread.isResolved ? icon("check", "status-success", 16) : null,
         ],
       ),
       ...thread.comments.map((comment) =>
@@ -1491,7 +1491,7 @@ function code(input, state, request) {
         onPress: () => state.toggled.set(file.path, !open),
       },
       [
-        icon(open ? "down" : "right", "icon-weak", 11),
+        icon(open ? "down" : "right", "icon-weak", 12),
         label(file.path.slice(split), "control", {
           color: "text-strong",
           weight: 500,
@@ -1751,7 +1751,7 @@ function artifacts(input, request) {
             },
             [
               row({ w: "full", gap: 8, align: "center" }, [
-                icon("file", "icon-weak", 15),
+                icon("file", "icon-weak", 16),
                 col({ grow: 1, minW: 0, gap: 2 }, [
                   label(artifact.name, "control", { color: "text-strong", truncate: true }),
                   label(
@@ -1822,7 +1822,7 @@ function artifacts(input, request) {
             artifact.url,
             "Open " + artifact.title,
             [
-              icon(artifact.symbol, "icon-weak", 15),
+              icon(artifact.symbol, "icon-weak", 16),
               col({ grow: 1, minW: 0, gap: 2 }, [
                 label(artifact.title, "control", { color: "text-strong", truncate: true }),
                 label(
@@ -1835,7 +1835,7 @@ function artifacts(input, request) {
                   },
                 ),
               ]),
-              icon("open-file", "icon-weak", 13),
+              icon("open-file", "icon-weak", 14),
             ],
             { w: "full", h: 48, px: 8, gap: 10, radius: radius.lg },
           ),

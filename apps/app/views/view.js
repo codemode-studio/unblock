@@ -438,7 +438,7 @@ function menuItem({
     leading ??
     (symbol
       ? ui.row({ pl: Math.floor((leadWidth - 15) / 2) }, [
-          icon(symbol, tone ?? (marked ? "text-strong" : muted ? "text-weaker" : "text-weak"), 15),
+          icon(symbol, tone ?? (marked ? "text-strong" : muted ? "text-weaker" : "text-weak"), 16),
         ])
       : null);
   const slot = glyph && ui.row({ minW: leadWidth, shrink: false }, [glyph]);
@@ -488,7 +488,7 @@ function menuItem({
               weight: marked ? 500 : 400,
             }),
       ...(trailing ?? []),
-      marked ? icon("check", "text-interactive", 13) : null,
+      marked ? icon("check", "text-interactive", 14) : null,
     ],
   );
   return autoFocus ? ui.menuRow({ id: key, autoFocus }, [menuEntry]) : menuEntry;
@@ -1284,7 +1284,7 @@ function fieldError(key, message, { textKey } = {}) {
       shrink: false,
     },
     [
-      icon("failed", "status-danger", 13),
+      icon("failed", "status-danger", 14),
       label(message, "meta", {
         ...(textKey ? { key: textKey } : {}),
         color: "status-danger",
@@ -2207,7 +2207,7 @@ function splitButton({
             press: disabled ? undefined : press,
           },
           [
-            symbol ? icon(symbol, ink, 13) : null,
+            symbol ? icon(symbol, ink, 14) : null,
             label(title, "control", { weight: 500, color: ink }),
           ],
         ),
@@ -2671,7 +2671,7 @@ function selectTrigger({
     },
     [
       symbol
-        ? icon(symbol, disabled ? "icon-weaker" : (symbolColor ?? "icon-base"), compact ? 14 : 15)
+        ? icon(symbol, disabled ? "icon-weaker" : (symbolColor ?? "icon-base"), compact ? 14 : 16)
         : null,
       valueNode ??
         label(valueText, "control", {
@@ -2888,7 +2888,7 @@ function identityTile(name, size, chosen, src, cwd) {
   const color = chosen?.color ?? mark(name).color;
   const glyph =
     chosen?.kind === "lucide" && pickable.has(chosen.name)
-      ? icon(chosen.name, "avatar-text", Math.round(size * 0.6))
+      ? icon(chosen.name, "avatar-text", size - 2 * Math.round(size * 0.2))
       : ui.text(
           chosen?.kind === "monogram" ? chosen.text.match(/\P{M}\p{M}*/u)[0] : mark(name).letter,
           {
@@ -2989,9 +2989,9 @@ function threadStatus({ needsYou, working, waitingSince }) {
 }
 
 const threadStatuses = {
-  attention: { text: "Needs attention", color: "status-warning", size: 13 },
-  working: { text: "Working", color: "text-interactive", size: 11 },
-  waiting: { text: "Waiting on background work", color: "icon-weaker", size: 13 },
+  attention: { text: "Needs attention", color: "status-warning", size: 14 },
+  working: { text: "Working", color: "text-interactive", size: 12 },
+  waiting: { text: "Waiting on background work", color: "icon-weaker", size: 14 },
 };
 
 function threadStatusIcon(status, side) {
@@ -3010,13 +3010,13 @@ function threadState(thread, { age, live = true, prefix = "" }) {
   if (status === "attention")
     return ui.tooltip({ text: threadStatuses.attention.text, side: "right" }, [
       ui.row({ key: prefix + "needs-you-" + threadId, shrink: false }, [
-        icon("attention", "status-warning", 13),
+        icon("attention", "status-warning", 14),
       ]),
     ]);
   if (status === "waiting")
     return ui.tooltip({ text: threadStatuses.waiting.text, side: "right" }, [
       ui.row({ key: prefix + "waiting-" + threadId, gap: 4, align: "center", shrink: false }, [
-        icon("waiting", "icon-weaker", 13),
+        icon("waiting", "icon-weaker", 14),
         live ? elapsed(timer, waitingSince, "meta", { color: "text-weaker" }) : aged("text-weaker"),
       ]),
     ]);
@@ -3044,7 +3044,7 @@ function grip({ key, title, onMove, h = 28, color = "text-weaker", ...along }) {
           radius: radius.lg,
           hover: disabled ? undefined : "surface-hover",
         },
-        [icon("grip", color, 15)],
+        [icon("grip", color, 16)],
       ),
     ]),
   ]);

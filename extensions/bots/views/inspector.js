@@ -471,7 +471,7 @@ module.exports = function createBotInspector({
           align: "center",
         },
         [
-          icon(symbol, warning ? "status-warning" : "icon-base", 15),
+          icon(symbol, warning ? "status-warning" : "icon-base", 16),
           label(title, "control", { grow: 1, color: "text-weak" }),
           lead ?? null,
           label(value, "meta", {
@@ -479,7 +479,7 @@ module.exports = function createBotInspector({
             weight: 500,
             truncate: true,
           }),
-          onPress ? icon("down", "icon-weak", 11) : null,
+          onPress ? icon("down", "icon-weak", 12) : null,
         ],
       );
     const toggle = (name) => () => {
@@ -675,7 +675,7 @@ module.exports = function createBotInspector({
         },
       },
       [
-        icon("book", "icon-base", 15),
+        icon("book", "icon-base", 16),
         label("Memory", "control", { grow: 1, color: "text-strong" }),
         label(notesCount + (notesCount === 1 ? " note" : " notes"), "meta", {
           color: "text-weaker",

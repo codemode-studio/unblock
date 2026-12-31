@@ -243,7 +243,7 @@ function chip(text) {
 
 function propertyRow(key, symbol, name, children) {
   return row({ key, w: "full", h: 26, align: "center", gap: 8, shrink: false }, [
-    icon(symbol, "icon-weak", 13),
+    icon(symbol, "icon-weak", 14),
     label(name, "meta", { w: 84, shrink: false }),
     ...children,
   ]);
@@ -859,12 +859,12 @@ function createView({
     return row({ gap: 8, align: "center", shrink: false }, [
       wake
         ? row({ align: "center", gap: 4, shrink: false }, [
-            icon("snoozed", "icon-weak", 11),
+            icon("snoozed", "icon-weak", 12),
             label(wake, "meta", { size: 11, lineHeight: 14 }),
           ])
         : null,
       item.threadId
-        ? tooltip({ text: "In a thread" }, [icon("comment", "text-interactive", 13)])
+        ? tooltip({ text: "In a thread" }, [icon("comment", "text-interactive", 14)])
         : null,
       reason ? tooltip({ text: reasonLabels[item.reason] }, [icon(reason, "text-weak", 14)]) : null,
       item.additions != null && item.deletions != null
@@ -1368,7 +1368,7 @@ function createView({
               title: "More actions",
               symbol: "more",
               size: 28,
-              iconSize: 15,
+              iconSize: 16,
               pressed: openMenu === "more",
               onPress: () => {
                 openMenu = openMenu === "more" ? null : "more";
@@ -1468,7 +1468,7 @@ function createView({
           label(selected.title, "title", { wrap: true, selectable: true }),
           row({ w: "full", align: "center", gap: 8 }, [
             row({ align: "center", gap: 5, shrink: false }, [
-              icon(state.symbol, state.color, 13),
+              icon(state.symbol, state.color, 14),
               label(state.text, "meta", { color: state.color, weight: 500 }),
             ]),
             updated ? label(updated, "meta", { color: "text-weak", shrink: false }) : null,

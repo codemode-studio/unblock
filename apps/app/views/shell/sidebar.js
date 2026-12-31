@@ -158,7 +158,7 @@ function botStatus(state) {
       return quietStatus(icon("eye", "icon-weak", 14, "grid", "text-strong"), state.subject, true);
     case "scheduled":
       if (!state.nextRun) return trail(icon("clock", "icon-weak", 14));
-      return quietStatus(icon("clock", "icon-weak", 13, "grid", "text-strong"), state.nextRun);
+      return quietStatus(icon("clock", "icon-weak", 14, "grid", "text-strong"), state.nextRun);
     default:
       return null;
   }
@@ -231,7 +231,7 @@ function botRow(bot, selected, onPress, options) {
       }),
       botStatus(bot.state),
       bot.isAway ? label("Away", "meta", { shrink: false }) : null,
-      bot.machineIcon ? icon(bot.machineIcon, "icon-weak", 13, "grid", "text-strong") : null,
+      bot.machineIcon ? icon(bot.machineIcon, "icon-weak", 14, "grid", "text-strong") : null,
     ],
     options,
   );
@@ -496,7 +496,7 @@ function threadQuickActions(thread, live, edit, held) {
         title: snoozed ? "Wake thread" : "Snooze",
         symbol: "clock",
         size: 22,
-        iconSize: 13,
+        iconSize: 14,
         pressed: held,
         focusable: false,
         hover: canSnooze ? "surface-hover" : undefined,
@@ -702,7 +702,7 @@ function spacesMenu({ spaces, selected }, layout, setLayout, live) {
           : undefined,
         active: pages && space === selected,
         marked: space === selected,
-        trailing: space.needsYou ? [icon("attention", "status-warning", 13)] : [],
+        trailing: space.needsYou ? [icon("attention", "status-warning", 14)] : [],
         onPress:
           pages && space !== selected
             ? () => {
@@ -956,7 +956,7 @@ function rowList(model, drawRow, drawBot, switching, expanding, live) {
         const { key, count, open, gap } = entry;
         const leading =
           key === "snoozed" || key === "settled"
-            ? icon(key, "icon-weak", 13, "grid", "text-strong")
+            ? icon(key, "icon-weak", 14, "grid", "text-strong")
             : null;
         const heading = entry.bots
           ? botsHeading(entry)
@@ -1650,7 +1650,7 @@ function render(
             hoverGroupColor: "text-strong",
           }),
           hoverActions(
-            [icon("compose", "status-warning", 13)],
+            [icon("compose", "status-warning", 14)],
             () => [
               discardDraft({ id }, [
                 iconButton({
@@ -1860,7 +1860,7 @@ function render(
       ? row({ shrink: false, align: "center", gap: 6 }, [
           urgent,
           count,
-          icon(project.machineIcon ?? "machines", "icon-weak", 13, "grid", "text-strong"),
+          icon(project.machineIcon ?? "machines", "icon-weak", 14, "grid", "text-strong"),
         ])
       : hoverActions(
           [urgent, count],

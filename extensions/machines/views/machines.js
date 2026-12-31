@@ -1395,7 +1395,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         field("invitation", "machine-invite", "Pairing link", "unblock://pair?…"),
         dialed
           ? row({ key: "machines-pairing-hosts", w: "full", align: "center", gap: 6 }, [
-              icon("machines", "icon-weak", 13),
+              icon("machines", "icon-weak", 14),
               label(dialed.join(" · "), "meta", { grow: 1, minW: 0, wrap: true }),
             ])
           : null,

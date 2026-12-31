@@ -25,7 +25,7 @@ const corner = () => Math.round(radius.panel * 1.5);
 
 function spinner(id) {
   return row({ key: "island-spinner", shrink: false }, [
-    spin({ id, active: true }, [icon("spinner", "icon-base", 15)]),
+    spin({ id, active: true }, [icon("spinner", "icon-base", 16)]),
   ]);
 }
 
@@ -34,7 +34,7 @@ function shownText({ message, detail }) {
 }
 
 function leading({ lead, symbol, tone }) {
-  return lead ? lead() : icon(symbol, tones[tone], 15);
+  return lead ? lead() : icon(symbol, tones[tone], 16);
 }
 
 function cap(state, { asks, open, toggle, alerts, queued, wide, most }) {
@@ -119,7 +119,7 @@ function cap(state, { asks, open, toggle, alerts, queued, wide, most }) {
             title: state.dismissTitle ?? "Dismiss",
             symbol: "close",
             size: 26,
-            iconSize: 13,
+            iconSize: 14,
             corner: 13,
             color: "icon-weak",
             onPress: dismiss,

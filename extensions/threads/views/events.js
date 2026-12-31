@@ -191,7 +191,7 @@ function line(item, symbol, text, { detail, danger = false, open } = {}) {
             label(detail, "control", { color: "text-weaker", minW: 0, wrap: true }),
           ])
         : detail,
-      open ? icon("right", "text-weaker", 11) : null,
+      open ? icon("right", "text-weaker", 12) : null,
     ],
   );
 }

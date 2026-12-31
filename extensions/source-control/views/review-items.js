@@ -54,7 +54,7 @@ function referenceParts(symbol, scope, name) {
     icon(symbol, "icon-base", 14),
     scope ? label(scope, "reference", { color: "text-weak", truncate: true, minW: 0 }) : null,
     label(name, "reference", { color: "text-interactive", shrink: false }),
-    icon("open-file", "icon-weak", 11),
+    icon("open-file", "icon-weak", 12),
   ];
 }
 

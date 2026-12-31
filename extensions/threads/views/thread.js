@@ -627,7 +627,7 @@ function renderMediaChip(preview, key, links) {
           center: true,
           shrink: false,
         },
-        [icon(symbol, "text-interactive", 13)],
+        [icon(symbol, "text-interactive", 14)],
       ),
       col({ grow: 1, minW: 0, gap: 2 }, [
         label(preview.title, "control", { color: "text-strong", weight: 500, truncate: true }),
@@ -962,7 +962,7 @@ function toolDetail(item, links) {
             icon(
               done ? "done" : active ? "working" : "unread",
               done ? "status-success" : active ? "text-interactive" : "text-weaker",
-              13,
+              14,
             ),
             label(step.step ?? step.title ?? step.text ?? "", "control", {
               color: done ? "text-weak" : "text-strong",
@@ -1827,7 +1827,7 @@ function pageNoteCard(key, { name, url }, links, picture) {
           )
         : null,
       row({ w: "full", px: 10, py: 6, gap: 8, align: "center" }, [
-        icon("point", "icon-weak", 13),
+        icon("point", "icon-weak", 14),
         label(name, "meta", { color: "text-weak", minW: 0, truncate: true }),
         label(pageNotes.place(url), "meta", {
           grow: 1,
@@ -2565,7 +2565,7 @@ function renderInlineMentions(mentions, threadId) {
             onPress: () => patch(threadId, { openRoutine: m.automationId }),
           },
           [
-            icon("clock", "text-interactive", 13),
+            icon("clock", "text-interactive", 14),
             label(name, "body", { color: "text-interactive", weight: 500 }),
           ],
         );
@@ -2584,7 +2584,7 @@ function renderInlineMentions(mentions, threadId) {
           onPress: () => patch(threadId, { openThread: m.threadId }),
         },
         [
-          icon("comment", "text-interactive", 13),
+          icon("comment", "text-interactive", 14),
           label(title, "body", { color: "text-interactive", weight: 500, truncate: true }),
         ],
       );
@@ -2631,7 +2631,7 @@ function renderActivityRow(activity, threadId, showTime = true) {
           label(prefix, "control", { color: "text-weak" }),
           isPeer
             ? botPortrait(targetName, activity.peerAvatar, 16)
-            : icon("clock", "text-interactive", 13),
+            : icon("clock", "text-interactive", 14),
           label(targetName, "control", { color: "text-strong", weight: 500 }),
         ],
       ),
@@ -2648,7 +2648,7 @@ const moveMachine = ({ label: name }) =>
 function renderMoveRow({ from, to }) {
   return centered(
     row({ w: "full", py: 2, gap: 6, justify: "center", align: "center" }, [
-      icon("handoff", "icon-weak", 13),
+      icon("handoff", "icon-weak", 14),
       moveWords("Moved from"),
       moveMachine(from),
       moveWords("to"),
@@ -2769,7 +2769,7 @@ function renderBotArtifacts(artifacts, threadId) {
                   center: true,
                   shrink: false,
                 },
-                [icon("comment", "icon-strong", 15)],
+                [icon("comment", "icon-strong", 16)],
               ),
               col({ grow: 1, minW: 0, gap: 2 }, [
                 label(art.title, "control", {
@@ -3055,7 +3055,7 @@ function drawRow(entry, first, last, threadId, links) {
                 borderWidth: 0.5,
               },
               [
-                icon(a.isImg ? "image" : symbolOf(a.name), "icon-weak", 13),
+                icon(a.isImg ? "image" : symbolOf(a.name), "icon-weak", 14),
                 label(a.name ?? "File", "reference", {
                   color: "text-strong",
                   truncate: true,
@@ -3147,7 +3147,7 @@ function drawRow(entry, first, last, threadId, links) {
                   title: "Edit from here",
                   symbol: "rename",
                   size: 24,
-                  iconSize: 13,
+                  iconSize: 14,
                   color: links.rewind.busy ? "icon-weaker" : "icon-weak",
                   onPress: links.rewind.busy ? undefined : () => links.rewind.edit(rewindTarget),
                 })
@@ -3163,7 +3163,7 @@ function drawRow(entry, first, last, threadId, links) {
                   title: msgCopied ? "Copied" : "Copy message",
                   symbol: msgCopied ? "check" : "copy",
                   size: 24,
-                  iconSize: 13,
+                  iconSize: 14,
                   color: msgCopied ? "status-success" : "icon-weak",
                   onPress: () => {},
                 }),
@@ -3181,7 +3181,7 @@ function drawRow(entry, first, last, threadId, links) {
                       title: linkCopied ? "Copied link" : "Copy message link",
                       symbol: linkCopied ? "check" : "link",
                       size: 24,
-                      iconSize: 13,
+                      iconSize: 14,
                       color: linkCopied ? "status-success" : "icon-weak",
                       onPress: () => {},
                     }),
@@ -3269,7 +3269,7 @@ function drawRow(entry, first, last, threadId, links) {
                     title: msgCopied ? "Copied" : "Copy message",
                     symbol: msgCopied ? "check" : "copy",
                     size: 24,
-                    iconSize: 13,
+                    iconSize: 14,
                     color: msgCopied ? "status-success" : "icon-weak",
                     onPress: () => {},
                   }),
@@ -3281,7 +3281,7 @@ function drawRow(entry, first, last, threadId, links) {
                     title: "Fork from this response",
                     symbol: "branch",
                     size: 24,
-                    iconSize: 13,
+                    iconSize: 14,
                     color: links.forking || links.unavailable ? "icon-weaker" : "icon-weak",
                     onPress:
                       links.forking || links.unavailable
@@ -3295,7 +3295,7 @@ function drawRow(entry, first, last, threadId, links) {
                     title: "Quote in thread",
                     symbol: "to-thread",
                     size: 24,
-                    iconSize: 13,
+                    iconSize: 14,
                     color: "icon-weak",
                     onPress: () => links.addToChat(entry.message),
                   })
@@ -3305,7 +3305,7 @@ function drawRow(entry, first, last, threadId, links) {
                 title: "Reply to this response",
                 symbol: "revert",
                 size: 24,
-                iconSize: 13,
+                iconSize: 14,
                 color: "icon-weak",
                 onPress: () => {
                   const state = stateOf(threadId);
@@ -4164,14 +4164,14 @@ function draft(view, input, providers, actions) {
               : toolbarButton(
                   "draft-workspace",
                   worktree ? "New worktree" : "Current checkout",
-                  icon(worktree ? "branch" : "folder", "text-weaker", 13),
+                  icon(worktree ? "branch" : "folder", "text-weaker", 14),
                   toggleMenu("draft-workspace"),
                 ),
             group
               ? toolbarButton(
                   "draft-group",
                   drafting.group ? drafting.group.name : "No group",
-                  icon("group", "text-weaker", 13),
+                  icon("group", "text-weaker", 14),
                   toggleMenu("draft-group"),
                 )
               : null,
@@ -4179,7 +4179,7 @@ function draft(view, input, providers, actions) {
               ? toolbarButton(
                   "draft-machine",
                   machineTitle(machine, places.labels),
-                  icon(machineSymbol(machine, places.icons), "text-weaker", 13),
+                  icon(machineSymbol(machine, places.icons), "text-weaker", 14),
                   toggleMenu("draft-machine"),
                 )
               : null,
@@ -4731,7 +4731,7 @@ function workingState(threadId, detail, working) {
     key: "working-pill",
     lead: () =>
       agent
-        ? agentIcon(agent.driver, 15, agent.id, agent.accentColor)
+        ? agentIcon(agent.driver, 16, agent.id, agent.accentColor)
         : spinner("working-" + threadId),
     message: agent?.text ?? (left > 0 ? subagents.waitingOn(left) : "Working"),
     time: elapsed("working-elapsed", workingSince(threadId, working), "control", {
@@ -4760,7 +4760,7 @@ function doneState(state, detail, working, waits) {
   if (!state.done || working || waits) return null;
   return {
     key: "done",
-    lead: () => icon("passed", "status-success", 15),
+    lead: () => icon("passed", "status-success", 16),
     message: "Done",
     detail: state.done.time,
   };

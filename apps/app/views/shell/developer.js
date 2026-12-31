@@ -352,7 +352,7 @@ function perfTab(devtools) {
         shrink: false,
       },
       [
-        icon("gauge", "icon-base", 15),
+        icon("gauge", "icon-base", 16),
         label("Performance HUD", "control", { color: "text-strong", grow: 1 }),
         settingsSwitch({
           key: "dev-perf-hud",
@@ -862,7 +862,7 @@ function developerMenu(live, devtools) {
     },
     [
       row({ w: "full", align: "center", gap: 8, shrink: false }, [
-        icon("code", "icon-base", 15),
+        icon("code", "icon-base", 16),
         label("Developer", "card", { grow: 1 }),
         live ? kernelStatusBadge(live) : label("Fixture", "meta"),
         canRefresh
@@ -936,7 +936,7 @@ function hud(telemetry) {
       exit: "none",
     },
     [
-      icon("gauge", "text-interactive", 13),
+      icon("gauge", "text-interactive", 14),
       label(fps, "reference", {
         key: "perf-hud-fps",
         color: idle ? "text-weak" : "text-strong",

@@ -3124,7 +3124,7 @@ function renderPairChat(chrome, pair) {
                           },
                         },
                         [
-                          icon("comment", "text-interactive", 13),
+                          icon("comment", "text-interactive", 14),
                           label(m.title || m.threadId, "control", {
                             color: "text-interactive",
                             weight: 500,

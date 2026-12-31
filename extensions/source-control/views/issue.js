@@ -142,7 +142,7 @@ function ago(iso, now) {
 
 function property(name, value, action = null) {
   return row({ w: "full", minH: 24, gap: 12, align: "center", shrink: false }, [
-    icon(name === "Labels" ? "hash" : "account", "icon-weak", 13),
+    icon(name === "Labels" ? "hash" : "account", "icon-weak", 14),
     label(name, "control", { w: 76, shrink: false }),
     row({ grow: 1, minW: 0, gap: 6, align: "center", wrap: true }, value),
     action,

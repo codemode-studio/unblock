@@ -299,7 +299,7 @@ function accentSwatches({ prefix, selected, disabled, onPick }) {
           title: "Clear accent color",
           symbol: "close",
           size: 20,
-          iconSize: 11,
+          iconSize: 12,
           disabled,
           onPress: disabled ? undefined : () => onPick(""),
         })
@@ -2364,7 +2364,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     const connecting = featured.find((item) => item.id === connectingId);
     return col({ key: "setup-provider-list", w: "full", gap: 10, shrink: false }, [
       row({ w: "full", h: 20, align: "center", gap: 8, shrink: false }, [
-        icon(ctx.machineIcons.here(), "icon-base", 15),
+        icon(ctx.machineIcons.here(), "icon-base", 16),
         label(title, "card", { grow: 1, truncate: true }),
       ]),
       ...cards(featured, narrow, { actionOf: connectAction }),
@@ -3234,7 +3234,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
                     },
                   },
                   [
-                    icon("plus", "icon-base", 13),
+                    icon("plus", "icon-base", 14),
                     label("Add provider", "control", { color: "text-strong", weight: 500 }),
                   ],
                 ),

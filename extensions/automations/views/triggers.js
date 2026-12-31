@@ -379,7 +379,7 @@ function choiceRow({ key, symbol, title, value, disabled, onPress }) {
       icon(symbol, "icon-base", 14),
       label(title, "control", { grow: 1, minW: 0, truncate: true, color: "text-strong" }),
       label(value, "meta", { color: "text-weak", shrink: false }),
-      icon("down", "icon-weak", 11),
+      icon("down", "icon-weak", 12),
     ],
   );
 }
@@ -839,7 +839,7 @@ function createTriggerEditor({
           truncate: true,
           color: value ? "text-strong" : "text-weaker",
         }),
-        icon("down", "icon-weak", 11),
+        icon("down", "icon-weak", 12),
       ],
     );
   }

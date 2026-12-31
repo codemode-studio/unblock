@@ -237,7 +237,7 @@ function stepBar(questions, state) {
           hover: "surface-hover",
         },
         [
-          done ? icon("check", "text-interactive", 11) : null,
+          done ? icon("check", "text-interactive", 12) : null,
           label(q.header || "Question " + (i + 1), "meta", {
             color: current ? "text-strong" : "text-weak",
             weight: 500,

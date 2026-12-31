@@ -66,7 +66,7 @@ function addressBar(state, url, go, normalizeLocally) {
         onPress: edit,
       },
       [
-        icon(url?.startsWith("https://") ? "lock" : "globe", "icon-weak", 13),
+        icon(url?.startsWith("https://") ? "lock" : "globe", "icon-weak", 14),
         label(url ? url.replace(/^https?:\/\//, "").replace(/\/$/, "") : "Enter URL", "reference", {
           grow: 1,
           minW: 0,
@@ -89,7 +89,7 @@ function agentBadge() {
         shrink: false,
         center: true,
       },
-      [icon("agent", "text-interactive", 15)],
+      [icon("agent", "text-interactive", 16)],
     ),
   ]);
 }

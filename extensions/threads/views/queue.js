@@ -239,7 +239,7 @@ function sendNow(entry, first, onPress) {
     },
     [
       row({ gap: 6, align: "center" }, [
-        icon("send", "icon-weak", 13),
+        icon("send", "icon-weak", 14),
         label("Send now", "meta", { color: "text-weak" }),
       ]),
       caps.length ? toolbarActions(caps.map((text) => keycap(text, 18))) : null,
@@ -291,7 +291,7 @@ function files(entry, pictureOf) {
         ],
       );
     }),
-    shown.some(({ image: isImage }) => !isImage) ? icon("attach", "icon-weak", 13) : null,
+    shown.some(({ image: isImage }) => !isImage) ? icon("attach", "icon-weak", 14) : null,
   ];
 }
 
@@ -305,7 +305,7 @@ function waitingRow(
       title,
       symbol,
       size: 26,
-      iconSize: 13,
+      iconSize: 14,
       color: "icon-weak",
       onPress: enabled ? onPress : undefined,
     });

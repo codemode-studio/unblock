@@ -370,7 +370,7 @@ function settingsNavItem({ key, title, symbol, active, onPress }) {
       press: "surface-press",
     },
     [
-      icon(symbol, active ? "text-strong" : "icon-base", 15, "grid", undefined, active),
+      icon(symbol, active ? "text-strong" : "icon-base", 16, "grid", undefined, active),
       label(title, "settingGroup", {
         weight: active ? 500 : 400,
         color: active ? "text-strong" : "text-weak",
@@ -708,7 +708,7 @@ module.exports = function createView({
                     shrink: false,
                   },
                   [
-                    icon(ctx.machineIcons.of(entry.machine), "icon-base", 13),
+                    icon(ctx.machineIcons.of(entry.machine), "icon-base", 14),
                     label(entry.name, "control", {
                       color: "text-strong",
                       grow: 1,
@@ -2002,7 +2002,7 @@ module.exports = function createView({
                         title: "Space",
                         valueText: spaceName,
                         valueNode: row({ gap: 6, align: "center" }, [
-                          space ? spaceTile(space, 18) : icon("settings", "icon-base", 15),
+                          space ? spaceTile(space, 18) : icon("settings", "icon-base", 16),
                           headerName(spaceName),
                         ]),
                         open: spaceMenu,

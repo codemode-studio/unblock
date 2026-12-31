@@ -458,7 +458,7 @@ function choiceRow({ key, title, selected, onPress, leading, trailing, inline })
     },
     [
       ...leading,
-      selected ? icon("check", "text-interactive", 13) : null,
+      selected ? icon("check", "text-interactive", 14) : null,
       inline ? null : box({ grow: 1 }),
       ...trailing,
     ],
@@ -936,7 +936,7 @@ function modelMenu(pick, providers, change, actions, dismiss = close, presetStor
                 showPresets
                   ? railButton(
                       "presets",
-                      icon("preset", "text-weak", 15),
+                      icon("preset", "text-weak", 16),
                       tab === "presets",
                       "Presets",
                     )
@@ -1245,8 +1245,8 @@ function editPresetRow({
         { grow: 1, minW: 0 },
         [
           entry
-            ? agentIcon(entry.provider.driver, 13, entry.provider.id, entry.provider.accentColor)
-            : agentIcon(chosen.provider, 13, chosen.provider),
+            ? agentIcon(entry.provider.driver, 14, entry.provider.id, entry.provider.accentColor)
+            : agentIcon(chosen.provider, 14, chosen.provider),
           label(name, "control", {
             color: entry ? "text-strong" : "text-weaker",
             grow: 1,
@@ -1271,7 +1271,7 @@ function editPresetRow({
             { w: 132 },
             [
               ...(mode.symbols.length ? mode.symbols : ["mode"]).map((symbol) =>
-                icon(symbol, "icon-base", 13),
+                icon(symbol, "icon-base", 14),
               ),
               label(mode.words.join(" · ") || "Standard", "control", {
                 color: "text-strong",

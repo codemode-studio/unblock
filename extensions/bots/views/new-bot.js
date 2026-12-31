@@ -484,7 +484,7 @@ module.exports = function createNewBotModal({ homes, modelsAt, onCreated }) {
               },
               [
                 selection("new-bot-nav", active, radius.lg, false),
-                icon(item.symbol, active ? "icon-strong" : "icon-base", 15),
+                icon(item.symbol, active ? "icon-strong" : "icon-base", 16),
                 compact
                   ? null
                   : label(item.title, "control", {

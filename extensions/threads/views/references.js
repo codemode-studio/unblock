@@ -431,7 +431,7 @@ function leading(item) {
   if (item.kind === "bot") return botPortrait(item.name, item.avatar, 16);
   if (item.project) return tile(item.project, 16);
   const [symbol, color] = markOf(item);
-  return row({ w: 16, justify: "center" }, [icon(symbol, color, 15)]);
+  return row({ w: 16, justify: "center" }, [icon(symbol, color, 16)]);
 }
 
 function itemRow(item, index, at, take) {
