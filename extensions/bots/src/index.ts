@@ -519,8 +519,8 @@ export default Extension.make({
         Effect.provideContext(context),
       );
 
-    yield* Commands.register({ engine, machine: machine.id });
     const links = yield* Machine.Links;
+    yield* Commands.register({ engine, machine: machine.id, links });
     yield* Copies.settle({ engine: Deferred.await(engine), machine: machine.id, links });
     yield* MoveCommands.register({
       engine: Deferred.await(engine),

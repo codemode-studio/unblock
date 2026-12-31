@@ -30,7 +30,7 @@ const BotRef = Schema.String.check(
 ).annotate({ description: "A bot's id or name." });
 
 const Home = Schema.String.annotate({
-  description: "Omit to create here.",
+  description: "A linked machine it lives on: its id or link name. Omit to create here.",
 });
 
 const everyone = ["palette", "cli", "agent"] as const;
@@ -412,6 +412,7 @@ const notItsThread = (doing: string, bot: Bot) =>
 export const register = Effect.fnUntraced(function* (options: {
   readonly engine: Deferred.Deferred<Engine.Engine>;
   readonly machine: string;
+  readonly links: Machine.Links["Service"];
 }) {
   const engine = Deferred.await(options.engine);
   const settings = yield* Setting.Settings;
@@ -433,13 +434,6 @@ export const register = Effect.fnUntraced(function* (options: {
       Effect.mapError((error) => (error instanceof Command.Failure ? error : explain(error))),
     );
 
-  const onThisMachine = (machine: string | undefined) =>
-    machine === undefined || machine === options.machine
-      ? Effect.void
-      : refuse(
-          `A bot runs only on this machine (${options.machine}) for now. Running on ${machine === "new-computer" ? "a new computer" : machine} is not built yet.`,
-        );
-
   yield* Command.handle(List, () =>
     Effect.map(
       Effect.flatMap(engine, (ready) => ready.list),
@@ -459,10 +453,17 @@ export const register = Effect.fnUntraced(function* (options: {
     }),
   );
 
-  yield* Command.handle(Create, (input, caller) =>
+  yield* Command.handle(Create, ({ machine, ...input }, caller) =>
     Effect.gen(function* () {
       yield* within(caller, input.accessMode, "This bot");
-      yield* onThisMachine(input.machine);
+      if (machine !== undefined && machine !== options.machine) {
+        return yield* options.links
+          .call(machine, { command: Create.id, input, caller })
+          .pipe(
+            Effect.flatMap(Schema.decodeUnknownEffect(Create.output)),
+            Effect.mapError(explain),
+          );
+      }
       if (input.dailyMemory === true && rank(input.accessMode) < rank("auto-accept-edits")) {
         return yield* refuse(
           `dailyMemory requires accessMode auto-accept-edits or higher so the daily consolidation routine can run bots.consolidate; this bot has ${input.accessMode}.`,

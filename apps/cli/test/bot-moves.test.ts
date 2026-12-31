@@ -183,6 +183,17 @@ afterAll(async () => {
   NodeFS.rmSync(root, { recursive: true, force: true });
 });
 
+it("makes a bot on the linked computer its creator names", SLOW, async () => {
+  const input = { name: "Lookout", modelSelection: model, accessMode: "full-access" };
+  const { bot } = await desk.run(invoke<{ bot: Bot }>("bots.create", { ...input, machine: "box" }));
+  expect(await named(box, "Lookout")).toMatchObject({ id: bot.id, machine: bot.machine });
+  expect(await named(desk, "Lookout")).toBeUndefined();
+  expect(await desk.run(why(invoke("bots.create", { ...input, machine: "studio" })))).toMatch(
+    /studio/,
+  );
+  await box.run(invoke("bots.remove", { bot: bot.id }));
+});
+
 it("takes all of a bot along and leaves nothing of it behind", SLOW, async () => {
   const radar = await create("Radar", { dailyMemory: true });
   await say(laptop, radar.id, "Remember the nightly build");
