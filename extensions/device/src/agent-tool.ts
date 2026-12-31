@@ -1,10 +1,16 @@
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import type { Answer, Reads, Request } from "./agent-tool-process.ts";
-import type { Snapshot } from "./host.ts";
+import type { Answer, Remote, Request } from "./agent-tool-process.ts";
+import type { Action, Snapshot } from "./host.ts";
+
+export type { Remote } from "./agent-tool-process.ts";
+
+/** What the tool does on the screen here. Opening an app is ours: the tool closes the ones it opens. */
+export type Reads = Exclude<Action, { readonly do: "open" | "back" | "home" }>;
 
 const PROCESS = NodePath.join(import.meta.dirname, "agent-tool-process.ts");
 const ANSWER_MOST = 60_000;
@@ -33,6 +39,16 @@ export interface AgentTool {
   readonly act: (serial: string, action: Reads) => Promise<void>;
   /** Forgets a device that stopped or was given up. */
   readonly release: (serial: string) => Promise<void>;
+  /** Uses a device elsewhere, which the tool itself never ends. */
+  readonly elsewhere: (
+    serial: string,
+    remote: Remote,
+  ) => {
+    readonly snapshot: () => Promise<Snapshot>;
+    readonly act: (action: Action) => Promise<void>;
+    readonly screenshot: () => Promise<Buffer>;
+    readonly forget: () => Promise<void>;
+  };
   readonly close: () => Promise<void>;
 }
 
@@ -91,12 +107,28 @@ export const make = (folder: string, entry: () => Promise<string>): AgentTool =>
     });
   };
 
+  const release = async (serial: string) => {
+    if (running !== undefined) await ask({ serial, do: { do: "release" } });
+  };
   return {
     snapshot: (serial) => ask({ serial, do: { do: "snapshot" } }) as Promise<Snapshot>,
     act: async (serial, action) => void (await ask({ serial, do: action })),
-    release: async (serial) => {
-      if (running !== undefined) await ask({ serial, do: { do: "release" } });
-    },
+    release,
+    elsewhere: (serial, remote) => ({
+      snapshot: () => ask({ serial, remote, do: { do: "snapshot" } }) as Promise<Snapshot>,
+      act: async (action) => void (await ask({ serial, remote, do: action })),
+      screenshot: async () => {
+        NodeFS.mkdirSync(folder, { recursive: true, mode: 0o700 });
+        const path = NodePath.join(folder, `${NodeCrypto.randomUUID()}.png`);
+        try {
+          await ask({ serial, remote, do: { do: "screenshot", path } });
+          return NodeFS.readFileSync(path);
+        } finally {
+          NodeFS.rmSync(path, { force: true });
+        }
+      },
+      forget: () => release(serial),
+    }),
     close: async () => {
       const child = await running?.catch(() => undefined);
       if (child?.connected !== true) return;

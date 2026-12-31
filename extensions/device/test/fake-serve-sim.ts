@@ -34,7 +34,7 @@ export class FakeServeSim {
   readonly #sockets = new WebSocketServer({ noServer: true });
   readonly #server = NodeHttp.createServer((request, response) => {
     const url = request.url ?? "";
-    if (!url.includes("/stream")) return this.other(request, response);
+    if (!url.includes("/stream") || url.includes("/none/")) return this.other(request, response);
     this.asked.push({ url, headers: request.headers });
     if (this.status !== 200) return void response.writeHead(this.status).end();
     this.watching.add(response);

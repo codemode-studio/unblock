@@ -24,6 +24,8 @@ export interface Endpoint {
   readonly input: string;
   readonly headers?: Readonly<Record<string, string>>;
   readonly protocols?: ReadonlyArray<string>;
+  /** Whether the device has a back button, as Android does. */
+  readonly back?: boolean;
   /** Types what a US keyboard has no key for. */
   readonly write?: (text: string) => Promise<void>;
 }
@@ -70,6 +72,10 @@ const pictures = (
       if (response.statusCode !== 200) {
         response.resume();
         return reject(new Error(`The device's screen answered ${response.statusCode}.`));
+      }
+      if (response.headers["content-type"]?.includes("mjpeg")) {
+        response.destroy();
+        return reject(new Error("The machine that runs this device can't send it as H.264 video."));
       }
       let waiting: Array<Buffer> = [];
       let held = 0;
@@ -139,6 +145,7 @@ export const open = async (endpoint: Endpoint, signal: AbortSignal): Promise<Ses
         if (event.key === "home") send(SENT.button, { button: "home" });
         else if (event.key === "recents") send(SENT.button, { button: "app_switcher" });
         else if (event.key !== "back") key(USAGES[event.key]);
+        else if (endpoint.back === true) send(SENT.button, { button: "back" });
     }
   };
 

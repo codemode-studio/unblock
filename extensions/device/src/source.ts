@@ -1,8 +1,14 @@
+import * as NodePath from "node:path";
+
 import { ExtensionPoint } from "@unblock/sdk";
 
+import * as AgentTool from "./agent-tool.ts";
+import * as Helpers from "./helpers.ts";
 import type { Host } from "./host.ts";
 
+export type { Remote } from "./agent-tool.ts";
 export type * from "./host.ts";
+export * as Pool from "./pool.ts";
 export * as ServeSim from "./serve-sim.ts";
 
 export interface Descriptor {
@@ -17,3 +23,10 @@ export interface Descriptor {
  * host closes it, which ends the screens it opened.
  */
 export const point = ExtensionPoint.make<Descriptor, Host>("device/sources");
+
+/** What agents use a device elsewhere through, fetched into `folder` the first time one does. */
+export const agentTool = (folder: string) =>
+  AgentTool.make(
+    NodePath.join(folder, "agent-tool"),
+    Helpers.make(NodePath.join(folder, "helpers")).agentDevice,
+  );

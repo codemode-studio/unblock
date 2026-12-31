@@ -1924,8 +1924,11 @@ function settingResult(frame, target = settings.target) {
   return undefined;
 }
 
+/** A setting with a secret has no row of its own. Its view shows one that is hidden. */
 function visibleSettings(items) {
-  return Array.isArray(items) ? items.filter((entry) => !entry.secrets?.length) : [];
+  return Array.isArray(items)
+    ? items.filter((entry) => !entry.secrets?.length || entry.ui?.hidden)
+    : [];
 }
 
 function fetchHandoff(threadId) {

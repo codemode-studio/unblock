@@ -68,7 +68,7 @@ const Missing = Schema.Struct({
 const List = Command.make("device.list", {
   title: "List devices",
   description:
-    "iOS Simulators, Android Emulators and connected Android phones on this machine and the machines linked to it, and why a machine's can't be used.",
+    "iOS Simulators, Android Emulators and connected Android phones on this machine, in the pools it borrows from and on the machines linked to it, and why a machine's can't be used.",
   access: "read",
   expose: ["palette", "cli", "agent", "link"],
   input: Schema.Struct({}),
@@ -88,7 +88,7 @@ type Listed = typeof List.output.Type;
 const Start = Command.make("device.start", {
   title: "Start a device",
   description:
-    "Starts an emulator or simulator on this machine and answers once it is ready to use.",
+    "Starts an emulator or simulator on this machine, or borrows a device from a pool, and answers once it is ready to use.",
   access: "write",
   expose: ["cli", "link"],
   input: Here,
@@ -97,7 +97,8 @@ const Start = Command.make("device.start", {
 
 const Stop = Command.make("device.stop", {
   title: "Turn off a device",
-  description: "Turns an emulator or simulator on this machine off. Its apps and data stay.",
+  description:
+    "Turns an emulator or simulator on this machine off, and its apps and data stay. Gives a pool's device back, and they don't.",
   access: "write",
   expose: ["cli", "link"],
   input: Here,
@@ -169,7 +170,8 @@ const Open = Command.make("device.open", {
 
 const Close = Command.make("device.close", {
   title: "Close a device",
-  description: "Gives up a device your thread opened. It keeps running.",
+  description:
+    "Gives up a device your thread opened. It keeps running, but a pool's goes back once nobody watches it.",
   access: "write",
   expose: ["agent"],
   input: Anywhere,
@@ -377,6 +379,8 @@ const needsFullLink = (machine: string) =>
 const OWN = "device";
 type Contributed = ExtensionPoint.Contribution<Source.Descriptor, Host>;
 
+const isPool = ({ descriptor }: Contributed) => descriptor.platform === undefined;
+
 const plain = ({ id, name, platform, kind, state, from }: Found & { from: Contributed }) => ({
   deviceId: id,
   name,
@@ -389,7 +393,7 @@ const plain = ({ id, name, platform, kind, state, from }: Found & { from: Contri
         source: {
           id: from.extensionId,
           title: from.descriptor.title,
-          pool: from.descriptor.platform === undefined,
+          pool: isPool(from),
         },
       }),
 });
@@ -747,7 +751,8 @@ export default Extension.make({
         yield* byPerson(caller);
         const one = yield* device(deviceId);
         const { serial } = one;
-        if (one.kind === "phone") return yield* fail(`${one.name} is a phone. Turn it off there.`);
+        if (one.kind === "phone" && !isPool(one.from))
+          return yield* fail(`${one.name} is a phone. Turn it off there.`);
         if (serial === undefined) return {};
         claims.forget(deviceId);
         yield* attempt(() => one.host.release(serial)).pipe(Effect.ignore);

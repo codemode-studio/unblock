@@ -114,6 +114,7 @@ beforeAll(async () => {
         "boat",
         "extensions",
         "device",
+        "simlock",
       ].every((id) => all.get(id)?.state === "active"),
     ),
   );
@@ -202,6 +203,7 @@ const LOCAL = [
   "machines.startup",
   "projects.openIn",
   "settings.updateTrack",
+  "simlock.gateway",
   "source-control.accounts",
   "source-control.projectAccounts",
   "source-control.token",

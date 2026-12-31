@@ -8,6 +8,7 @@ const factories = [
   require("./shortcuts-settings"),
   require("./browser-settings"),
   require("./device-settings"),
+  require("./simlock-settings"),
   require("./mcp-servers-settings"),
 ];
 

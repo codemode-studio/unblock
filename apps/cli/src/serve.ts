@@ -85,6 +85,7 @@ const BUILTIN_DEPENDENCIES: Readonly<Record<string, ReadonlyArray<ExtensionId>>>
   tailscale: [ExtensionId.make("machines")],
   boat: [ExtensionId.make("ssh")],
   x86sim: [ExtensionId.make("device")],
+  simlock: [ExtensionId.make("device")],
 };
 
 const refused = (socket: string) =>

@@ -2,13 +2,23 @@ import * as NodeUrl from "node:url";
 
 import type { Action, Snapshot } from "./host.ts";
 
-/** What the tool does on the screen. Opening an app is ours: the tool closes the ones it opens. */
-export type Reads = Exclude<Action, { readonly do: "open" | "back" | "home" }>;
+/** Where the tool reaches a device that isn't on this machine. */
+export interface Remote {
+  readonly url: string;
+  readonly token: string;
+  /** What the tool sends with each request to say which device it means. */
+  readonly target: Readonly<Record<string, string>>;
+}
 
 export interface Request {
   readonly id: number;
   readonly serial: string;
-  readonly do: Reads | { readonly do: "snapshot" } | { readonly do: "release" };
+  readonly remote?: Remote | undefined;
+  readonly do:
+    | Action
+    | { readonly do: "snapshot" }
+    | { readonly do: "release" }
+    | { readonly do: "screenshot"; readonly path: string };
 }
 
 export interface Answer {
@@ -20,7 +30,11 @@ export interface Answer {
 /** The part of agent-device this uses. */
 interface Library {
   readonly ensureDaemon: () => Promise<unknown>;
-  readonly createAgentDeviceClient: (options: { readonly session: string }) => Client;
+  readonly createAgentDeviceClient: (options: {
+    readonly session: string;
+    readonly daemonBaseUrl?: string;
+    readonly daemonAuthToken?: string;
+  }) => Client;
 }
 interface Client {
   readonly capture: {
@@ -34,7 +48,10 @@ interface Client {
         readonly value?: string;
       }>;
     }>;
+    readonly screenshot: (options: object) => Promise<unknown>;
   };
+  readonly apps: { readonly open: (options: object) => Promise<unknown> };
+  readonly command: Record<"back" | "home", (options: object) => Promise<unknown>>;
   readonly interactions: Record<
     "press" | "fill" | "type" | "scroll",
     (options: object) => Promise<unknown>
@@ -43,39 +60,44 @@ interface Client {
 }
 
 const [entry = ""] = process.argv.slice(2);
-const sessions = new Map<string, Client>();
+const sessions = new Map<string, { readonly client: Client; readonly isHere: boolean }>();
 let library: Promise<Library> | undefined;
+let daemon: Promise<unknown> | undefined;
 
-const load = async () => {
-  const loaded: Library = await import(NodeUrl.pathToFileURL(entry).href);
-  await loaded.ensureDaemon();
-  return loaded;
-};
-
-const sessionOn = async (serial: string) => {
-  library ??= load();
-  const { createAgentDeviceClient } = await library.catch((error: unknown) => {
-    library = undefined;
-    throw error;
-  });
+const clientOn = async (serial: string, remote: Remote | undefined) => {
+  library ??= import(NodeUrl.pathToFileURL(entry).href) as Promise<Library>;
+  const { createAgentDeviceClient, ensureDaemon } = await library;
+  if (remote === undefined) {
+    daemon ??= ensureDaemon();
+    await daemon.catch((error: unknown) => {
+      daemon = undefined;
+      throw error;
+    });
+  }
   const known = sessions.get(serial);
-  if (known !== undefined) return known;
-  const opened = createAgentDeviceClient({ session: `un-${serial}` });
-  sessions.set(serial, opened);
-  return opened;
+  if (known !== undefined) return known.client;
+  const client = createAgentDeviceClient({
+    session: `un-${serial}`,
+    ...(remote === undefined ? {} : { daemonBaseUrl: remote.url, daemonAuthToken: remote.token }),
+  });
+  sessions.set(serial, { client, isHere: remote === undefined });
+  return client;
 };
 
+/** Closing a session elsewhere would end the device with it, which is for whoever holds it. */
 const release = async (serial: string) => {
   const session = sessions.get(serial);
   sessions.delete(serial);
-  await session?.sessions.close().catch(() => {});
+  if (session?.isHere === true) await session.client.sessions.close().catch(() => {});
 };
 
-const answer = async ({ serial, do: wanted }: Request): Promise<unknown> => {
+const LINK = /^[a-z][a-z0-9+.-]*:\S+$/i;
+
+const answer = async ({ serial, remote, do: wanted }: Request): Promise<unknown> => {
   if (wanted.do === "release") return release(serial);
-  const { capture, interactions } = await sessionOn(serial);
+  const { apps, capture, command, interactions } = await clientOn(serial, remote);
   const { press, fill, type, scroll } = interactions;
-  const on = { platform: "android", serial };
+  const on = remote?.target ?? { platform: "android", serial };
   switch (wanted.do) {
     case "snapshot": {
       const seen = await capture.snapshot({ ...on, interactiveOnly: true });
@@ -97,6 +119,17 @@ const answer = async ({ serial, do: wanted }: Request): Promise<unknown> => {
       return type({ ...on, text: wanted.text });
     case "scroll":
       return scroll({ ...on, direction: wanted.direction });
+    case "open":
+      return apps.open({
+        ...on,
+        ...(LINK.test(wanted.app) ? { url: wanted.app } : { app: wanted.app }),
+        snapshot: false,
+      });
+    case "back":
+    case "home":
+      return command[wanted.do](on);
+    case "screenshot":
+      return capture.screenshot({ ...on, path: wanted.path });
   }
 };
 

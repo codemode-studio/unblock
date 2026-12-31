@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { FakeAndroid } from "../../../extensions/device/test/fake-android.ts";
 import { FakeXcode } from "../../../extensions/device/test/fake-xcode.ts";
+import { FakeGateway, TOKEN } from "../../../extensions/simlock/test/fake-gateway.ts";
 import { FakeX86sim } from "../../../extensions/x86sim/test/fake-x86sim.ts";
 import { invoke, listenOn, newHome, startKernel } from "./machines-kernel.ts";
 
@@ -18,6 +19,7 @@ const environment = { ...process.env };
 const fakes: Array<FakeAndroid> = [];
 const xcodes: Array<FakeXcode> = [];
 const x86sims: Array<FakeX86sim> = [];
+const gateways: Array<FakeGateway> = [];
 const RUNS_X86SIM = process.platform === "linux" && process.arch === "x64";
 const IOS_NEEDS = RUNS_X86SIM ? "x86sim" : process.platform === "darwin" ? "Xcode" : "a Mac";
 afterEach(() => {
@@ -25,6 +27,7 @@ afterEach(() => {
   for (const fake of fakes.splice(0)) fake.stop();
   for (const xcode of xcodes.splice(0)) xcode.remove();
   for (const x86sim of x86sims.splice(0)) x86sim.remove();
+  for (const gateway of gateways.splice(0)) gateway.stop();
 });
 
 /**
@@ -61,18 +64,21 @@ const agent = (thread: string, level: Caller["level"] = "full-access"): Caller =
   level,
 });
 
-/** What `command` answers `caller`, or the words it is refused with. */
-const ask = (on: Machine, command: string, input: object, caller?: Caller) =>
+/** What `id` answers `caller`, or the words it is refused with. */
+const call = (on: Machine, id: string, input: object, caller?: Caller) =>
   on.run(
     Effect.gen(function* () {
       const client = yield* KernelClient.KernelClient;
       return yield* client["command.invoke"]({
-        id: `device.${command}`,
+        id,
         input,
         ...(caller === undefined ? {} : { caller }),
       });
     }).pipe(Effect.catch((error) => Effect.succeed(error.message))),
   );
+
+const ask = (on: Machine, command: string, input: object, caller?: Caller) =>
+  call(on, `device.${command}`, input, caller);
 
 const firstOf = (on: Machine, id: string, input: object, caller?: Caller) =>
   on.run(
@@ -367,6 +373,65 @@ describe("devices", () => {
       expect(x86sim.log.at(-1)).toEqual(["ended"]);
       await studio.run(invoke("extensions.setEnabled", { id: "x86sim", enabled: true }));
       expect((await listed()).devices).toHaveLength(3);
+    },
+  );
+
+  it(
+    "lends a Simlock gateway's devices to this machine and the ones linked to it, until it is disconnected",
+    SLOW,
+    async () => {
+      const gateway = await new FakeGateway().start();
+      gateways.push(gateway);
+      const [here, studio] = await Promise.all([machine("here", false), machine("studio", false)]);
+      await link(here, studio, "full-access");
+      const connect = { url: gateway.url, token: TOKEN };
+      const names = async (on: Machine) => {
+        const { devices } = (await ask(on, "list", {})) as {
+          devices: ReadonlyArray<{ name: string; state: string }>;
+        };
+        return devices.map(({ name, state }) => `${name} ${state}`);
+      };
+
+      expect(await call(studio, "simlock.connect", connect, agent("t1"))).toContain(
+        "not available to agents",
+      );
+      gateway.off.gateway.add("input");
+      expect(await call(studio, "simlock.connect", connect)).toEqual({
+        connected: false,
+        turnOn: {
+          gateway: ["simlock --gateway config set capabilities.input.enabled true"],
+          workers: [],
+        },
+      });
+      expect(await names(studio)).toEqual([]);
+
+      gateway.off.gateway.clear();
+      expect(await call(studio, "simlock.connect", connect)).toMatchObject({ connected: true });
+      expect(await call(studio, "settings.get", { id: "simlock.gateway" })).toMatchObject({
+        value: { url: gateway.url, token: "stored", most: 2, minutes: 60 },
+      });
+      expect(await names(studio)).toEqual(["iPhone 17 Pro off", "Pixel 9 off"]);
+      const phone = { deviceId: "simlock:ios:iPhone 17 Pro" };
+      expect(await ask(here, "open", { ...phone, machine: "studio" }, agent("t1"))).toEqual({});
+      expect(await names(here)).toEqual([
+        "iPhone 17 Pro on",
+        "iPhone 17 Pro (2) off",
+        "Pixel 9 off",
+      ]);
+      expect(await firstOf(studio, "device.screen", phone)).toMatchObject({ key: true });
+
+      expect(await call(studio, "simlock.connect", { url: gateway.url, most: 1 })).toMatchObject({
+        connected: true,
+      });
+      expect(await names(studio)).toEqual(["iPhone 17 Pro on", "Pixel 9 off"]);
+      expect(gateway.leases.size).toBe(1);
+      expect(
+        await call(studio, "simlock.connect", { url: "http://127.0.0.1:1", most: 1 }),
+      ).toContain("Enter an agent token for this gateway.");
+
+      expect(await call(studio, "simlock.disconnect", {})).toEqual({});
+      expect(await names(here)).toEqual([]);
+      expect(gateway.leases.size).toBe(0);
     },
   );
 

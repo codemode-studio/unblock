@@ -1,0 +1,7 @@
+{
+  "icon": "simlock",
+  "name": "Simlock",
+  "version": "0.1.0",
+  "description": "Simulators, emulators and phones lent by a Simlock pool.",
+  "capabilities": ["secrets"]
+}

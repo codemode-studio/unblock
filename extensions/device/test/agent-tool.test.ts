@@ -68,6 +68,29 @@ describe("the agents' tool", () => {
     ]);
   });
 
+  it("uses a device elsewhere without a daemon here, and leaves ending it to its holder", async () => {
+    const tool = AgentTool.make(NodePath.join(folder, "tool"), async () => LIBRARY);
+    const target = { platform: "ios", leaseId: "one" };
+    const far = tool.elsewhere("one", { url: "https://pool.test/agents", token: "slk_1", target });
+    await far.act({ do: "open", app: "com.apple.Preferences" });
+    await far.act({ do: "open", app: "https://unblock.test" });
+    await far.act({ do: "home" });
+    expect((await far.screenshot()).toString()).toBe("a picture");
+    expect(NodeFS.readdirSync(NodePath.join(folder, "tool"))).toEqual(["home"]);
+    await far.forget();
+    await tool.close();
+    const sent = {
+      session: "un-one",
+      daemonBaseUrl: "https://pool.test/agents",
+      daemonAuthToken: "slk_1",
+    };
+    expect(noted()).toEqual([
+      { open: { ...target, app: "com.apple.Preferences", snapshot: false }, ...sent },
+      { open: { ...target, url: "https://unblock.test", snapshot: false }, ...sent },
+      { home: target },
+    ]);
+  });
+
   it("tries again after its daemon didn't start", async () => {
     process.env.ANDROID_FAKE_BROKEN_ONCE = "yes";
     const tool = AgentTool.make(folder, async () => LIBRARY);

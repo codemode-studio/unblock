@@ -165,9 +165,12 @@ function control(key, title, symbol, onPress) {
 
 function controls(input, device) {
   const { device: session } = input;
-  const reached = device.state === "on" && !session.listed.away.includes(device.machine ?? "");
+  const reached = !session.listed.away.includes(device.machine ?? "");
+  const on = reached && device.state === "on";
+  // A pool can keep someone waiting for minutes, and gives up on what is turned off meanwhile.
+  const stoppable = on || (reached && device.state === "starting" && device.source?.pool);
   const press = (key) =>
-    reached && session.status === "live" ? () => session.key(device, key) : undefined;
+    on && session.status === "live" ? () => session.key(device, key) : undefined;
   return ui.toolbar([
     picker(input, device),
     box({ grow: 1 }),
@@ -175,13 +178,13 @@ function controls(input, device) {
       device.platform === "android" ? control("back", "Back", "left", press("back")) : null,
       control("home", "Home", "home", press("home")),
       control("recents", "Recent apps", "recents", press("recents")),
-      device.kind === "phone"
+      device.kind === "phone" && !device.source?.pool
         ? null
         : control(
             "power",
-            "Turn off " + device.name,
+            (device.source?.pool ? "Give back " : "Turn off ") + device.name,
             "power",
-            reached ? () => session.stop(device) : undefined,
+            stoppable ? () => session.stop(device) : undefined,
           ),
     ]),
   ]);
