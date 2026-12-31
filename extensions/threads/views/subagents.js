@@ -105,6 +105,71 @@ function trailing(key, subagent) {
   ]);
 }
 
+/** The longest a time of so many seconds reads, so one that counts up stays in its room. */
+const ROOMS = [
+  [60, "00s"],
+  [600, "0m 00s"],
+  [3600, "00m 00s"],
+  [Infinity, "0h 00m 00s"],
+];
+const LETTERS = { m: 11.5, h: 8, s: 7, " ": 3.5 };
+const DIGIT = 8;
+
+/**
+ * A subagent's time and mark for a line of text, which leaves them a set `width`. While it works,
+ * `changesIn` is how many seconds the time still fits.
+ */
+function inline(key, subagent) {
+  const { startedAt, completedAt } = subagent;
+  const passed = startedAt ? seconds(startedAt, new Date().toISOString()) : 0;
+  const [limit, longest] = ROOMS.find(([end]) => passed < end);
+  const live = isLive(subagent);
+  const text = live ? longest : completedAt ? duration(seconds(startedAt, completedAt)) : "";
+  const room = [...text].reduce((sum, letter) => sum + (LETTERS[letter] ?? DIGIT), 0);
+  return {
+    width: Math.ceil(room) + 24,
+    changesIn: live && startedAt ? limit - passed : Infinity,
+    node: row(
+      {
+        key,
+        pl: 6,
+        gap: 4,
+        align: "center",
+        shrink: false,
+        label: titleOf(subagent) + ", " + statusOf(subagent),
+      },
+      [time(key, subagent), mark(key, subagent)],
+    ),
+  };
+}
+
+/** What the machines are called and their icons, by id, as the window last said. */
+let computers = {};
+const knowComputers = (known) => {
+  computers = known ?? {};
+};
+const computerOf = ({ remoteChild }) => remoteChild && computers[remoteChild.environmentId];
+
+/** The machine a subagent went to, when that is another one than its parent's. */
+function computer(subagent) {
+  const on = computerOf(subagent);
+  return on
+    ? row({ gap: 5, align: "center", minW: 0, shrink: true }, [
+        icon(on.icon, "icon-weak", 14),
+        label(on.label, "control", { color: "text-weaker", minW: 0, truncate: true }),
+      ])
+    : null;
+}
+
+/** What opens the thread of a subagent that went to another machine. */
+const openingOf = ({ remoteChild }) => ({
+  openThread: remoteChild.threadId,
+  openThreadOn: remoteChild.environmentId,
+});
+
+/** Whether a subagent has a thread to open, here or on the machine it went to. */
+const opens = ({ childThreadId, remoteChild }) => !!childThreadId || !!remoteChild?.threadId;
+
 function logo({ driver, providerInstanceId }, providers, size) {
   const provider = providers.find(({ id }) => id === providerInstanceId);
   return agentIcon(
@@ -185,7 +250,7 @@ function rowOf(item, { providers, records, open, stop, onHover }) {
   const subagent = joined(item, records);
   const title = titleOf(subagent);
   const key = "subagent-" + item.id;
-  const press = subagent.childThreadId ? () => open(subagent) : undefined;
+  const press = opens(subagent) ? () => open(subagent) : undefined;
   const detail = subagent.status === "completed" ? "" : said(subagent);
   const drawn = row(
     {
@@ -210,6 +275,7 @@ function rowOf(item, { providers, records, open, stop, onHover }) {
           ? label(detail, "control", { color: "text-weaker", grow: 1, minW: 80, truncate: true })
           : null,
       ]),
+      computer(subagent),
       trailing(key, subagent),
       canStop(subagent, stop) ? stopButton(key, subagent, stop, 22) : null,
     ],
@@ -233,6 +299,7 @@ function card(item, { providers, records }) {
               label(model, "control", { grow: 1, minW: 0, truncate: true }),
             ])
           : null,
+        computer(subagent),
         row({ w: "full", gap: 8, align: "center" }, [
           mark("subagent-card", subagent),
           label(statusOf(subagent), "control", { color: toneOf(subagent) }),
@@ -309,8 +376,10 @@ const remaining = (records) =>
 function listed({ subagent, depth }, { providers, open, stop }) {
   const key = "subagents-" + subagent.id;
   const title = titleOf(subagent);
-  const press = subagent.childThreadId ? () => open(subagent) : undefined;
-  const about = [modelOf(subagent, providers), said(subagent)].filter(Boolean).join(" · ");
+  const press = opens(subagent) ? () => open(subagent) : undefined;
+  const about = [computerOf(subagent)?.label, modelOf(subagent, providers), said(subagent)]
+    .filter(Boolean)
+    .join(" · ");
   const at = !isLive(subagent) && Date.parse(subagent.completedAt ?? subagent.updatedAt);
   const status = trailing(key, subagent);
   return row(
@@ -445,9 +514,9 @@ function menuItems(records, { providers, open, openList }) {
         leading: logo(subagent, providers, 15),
         title: titleOf(subagent),
         height: 34,
-        readOnly: !subagent.childThreadId,
+        readOnly: !opens(subagent),
         trailing: [trailing(key, subagent)],
-        onPress: subagent.childThreadId ? () => open(subagent) : undefined,
+        onPress: opens(subagent) ? () => open(subagent) : undefined,
       });
     }),
     records.size > shown.length
@@ -465,7 +534,11 @@ module.exports = {
   bar,
   card,
   idOf,
+  inline,
+  openingOf,
+  opens,
   isLive,
+  knowComputers,
   leftAtWork,
   list,
   outliving,

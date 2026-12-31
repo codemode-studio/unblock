@@ -1,4 +1,5 @@
 const {
+  agentIcon,
   botPortrait,
   caretMenu,
   col,
@@ -16,10 +17,11 @@ const {
   threadStatuses,
   tile,
 } = require("./view");
+const tags = require("./tags");
 const { threadAge } = require("./time");
 
 const KINDS = {
-  "@": ["bot", "routine", "file", "folder", "thread"],
+  "@": ["bot", "routine", "model", "machine", "file", "folder", "thread"],
   "#": ["issue", "pull"],
   $: ["skill"],
   "/": ["command", "skill"],
@@ -27,6 +29,8 @@ const KINDS = {
 const TITLES = {
   bot: "Bots",
   routine: "Routines",
+  model: "Models",
+  machine: "Machines",
   file: "Files",
   folder: "Folders",
   thread: "Threads",
@@ -38,6 +42,8 @@ const TITLES = {
 /** These are too many to browse, so a group shows the best and typing brings the others. */
 const SEARCHED = new Set(["file", "folder", "thread", "issue", "pull"]);
 const FEW = 4;
+/** Files stay in sight under the models, which typing brings the rest of. */
+const FEW_MODELS = 3;
 const MORE = 6;
 const MOST = 50;
 const FRESH_MS = 30_000;
@@ -96,6 +102,9 @@ function sourceOf(item) {
     case "routine":
     case "thread":
       return `[${escaped(item.name)}](unblock://${item.kind}/${item.id})`;
+    case "model":
+    case "machine":
+      return `[${escaped(item.label)}](${item.href})`;
     case "issue":
     case "pull":
       return `[#${item.number} ${escaped(item.name)}](${item.url})`;
@@ -247,6 +256,39 @@ function searchIssues(place, query) {
   }, REST_MS);
 }
 
+function setFound(kind, items) {
+  open.found[kind] = items;
+}
+
+/** The presets and linked machines where the thread runs: the window's own, or asked for there. */
+function findTags(place) {
+  const { tags: known } = place;
+  if (!known) return;
+  if (!place.machine) {
+    setFound("model", tags.modelItems(known.presets, known.providers()));
+    setFound("machine", tags.machineItems(known.machines));
+    return;
+  }
+  look(
+    place,
+    "threads.listPresets",
+    {},
+    ({ presets }) => setFound("model", tags.modelItems(presets, known.providers())),
+    true,
+  );
+  look(
+    place,
+    "machines.links",
+    {},
+    ({ links }) => {
+      const linked = links.filter(({ ended }) => !ended);
+      const labels = Object.fromEntries(linked.map((each) => [each.name, each.label]));
+      setFound("machine", tags.machineItems({ names: Object.keys(labels), labels }));
+    },
+    true,
+  );
+}
+
 const skillsInput = ({ instanceId, folder }) => ({ instanceId, ...(folder && { folder }) });
 
 /** What the agent at `place` offers, asked for once, or nothing until it answers. */
@@ -341,6 +383,7 @@ function follow(place, { sign, query, start }) {
   open.on = null;
   if (sign === "@") {
     Object.assign(open.found, place.known);
+    findTags(place);
     searchFiles(place, query);
     searchThreads(place, query);
   } else if (sign === "#") searchIssues(place, query);
@@ -372,6 +415,18 @@ function receive(frame) {
   return true;
 }
 
+const wordsOf = (text) =>
+  text
+    .toLowerCase()
+    .split(/[\s·-]+/)
+    .filter(Boolean);
+
+/** Whether each word of `query` starts one of the model or machine: `astra-high`, `mac`. */
+function namesAll({ name, about = "", label: full }, query) {
+  const words = wordsOf([full, name, about].join(" "));
+  return wordsOf(query).every((part) => words.some((word) => word.startsWith(part)));
+}
+
 /** How well `item` fits what was typed, nothing when it doesn't. */
 function fit(item, query) {
   if (!query) return 1;
@@ -381,6 +436,7 @@ function fit(item, query) {
     if (String(item.number).startsWith(query)) return 3;
     return name.includes(query) ? 1 : 0;
   }
+  if (item.href) return namesAll(item, query) ? 3 : 0;
   if (name.startsWith(query)) return 3;
   if (name.includes(query)) return 2;
   if (item.title?.toLowerCase().includes(query)) return 2;
@@ -396,7 +452,8 @@ function groups() {
       .filter(([score]) => score)
       .toSorted(([a], [b]) => b - a)
       .map(([, item]) => item);
-    const items = fits.slice(0, SEARCHED.has(kind) ? (query ? MORE : FEW) : MOST);
+    const few = kind === "model" ? FEW_MODELS : SEARCHED.has(kind) ? FEW : MOST;
+    const items = fits.slice(0, !query ? few : SEARCHED.has(kind) ? MORE : MOST);
     return items.length ? [{ kind, items }] : [];
   });
 }
@@ -429,6 +486,11 @@ function markOf({ kind, symbol, state }) {
 function leading(item) {
   if (item.kind === "file") return fileIcon({ path: item.path, size: 16 });
   if (item.kind === "bot") return botPortrait(item.name, item.avatar, 16);
+  if (item.kind === "machine") return tags.leading(item);
+  if (item.kind === "model") {
+    const { driver, id, accentColor } = item.provider;
+    return agentIcon(driver, 16, id, accentColor);
+  }
   if (item.project) return tile(item.project, 16);
   const [symbol, color] = markOf(item);
   return row({ w: 16, justify: "center" }, [icon(symbol, color, 16)]);
@@ -444,13 +506,15 @@ function itemRow(item, index, at, take) {
       label: [
         item.number && "#" + item.number,
         shown,
+        item.about,
         item.detail,
+        item.away && "Offline",
         item.status && threadStatuses[item.status].text,
       ]
         .filter(Boolean)
         .join(", "),
       selected: index === at,
-      onPress: () => take(item),
+      onPress: () => item.away || take(item),
       w: "full",
       h: ROW,
       px: menuLayout.rowPad,
@@ -459,7 +523,8 @@ function itemRow(item, index, at, take) {
       shrink: false,
       radius: menuLayout.rowRadius,
       fill: index === at ? "surface-hover" : undefined,
-      hover: "surface-hover",
+      hover: item.away ? undefined : "surface-hover",
+      opacity: item.away ? 0.5 : undefined,
     },
     [
       leading(item),
@@ -467,9 +532,12 @@ function itemRow(item, index, at, take) {
       row({ minW: 0, shrink: item.kind !== "command" && item.kind !== "skill" }, [
         matched(shown, query),
       ]),
-      item.detail
+      item.about
+        ? label(item.about, "control", { color: "text-weaker", truncate: true, minW: 0 })
+        : null,
+      item.detail || item.away
         ? row({ grow: 1, minW: 72, justify: "end" }, [
-            label(item.detail, "meta", { truncate: true, minW: 0 }),
+            label(item.away ? "Offline" : item.detail, "meta", { truncate: true, minW: 0 }),
           ])
         : null,
       item.thread
@@ -491,8 +559,9 @@ function itemRow(item, index, at, take) {
 function menu(threadId, field, choose) {
   if (open?.threadId !== threadId) return null;
   const shown = groups();
-  const items = shown.flatMap((group) => group.items);
-  if (!items.length && !open.query) return null;
+  const listed = shown.flatMap((group) => group.items);
+  const items = listed.filter((item) => !item.away);
+  if (!listed.length && !open.query) return null;
   // More can come above the one someone went to, which stays the one they take.
   const best = (item) =>
     open.on ? sourceOf(item) === open.on : String(item.number) === open.query;
@@ -507,7 +576,7 @@ function menu(threadId, field, choose) {
     row({ w: "full", h: 26, px: menuLayout.rowPad, align: "center", shrink: false }, [
       label(TITLES[kind], "meta", { color: "text-weak", weight: 500 }),
     ]),
-    ...group.map((item) => itemRow(item, index++, at, take)),
+    ...group.map((item) => itemRow(item, item.away ? "away-" + item.name : index++, at, take)),
   ]);
   const surface = col(
     {
@@ -522,7 +591,7 @@ function menu(threadId, field, choose) {
       radius: radius.panel,
       shadow: "floating",
     },
-    items.length
+    listed.length
       ? list
       : [
           row({ w: "full", h: ROW, px: menuLayout.rowPad, align: "center" }, [

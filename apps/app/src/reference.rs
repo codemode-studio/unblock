@@ -1,5 +1,5 @@
-//! What a message points at: a file, a folder, a thread, an issue, a pull request, a skill or a
-//! secret kept out of it. In a message each is what the agent reads, a Markdown link or `$skill`,
+//! What a message points at: a file, a folder, a thread, an issue, a pull request, a skill, a model,
+//! a machine or a secret kept out of it. In a message each is what the agent reads, a Markdown link or `$skill`,
 //! and in a text field one pill whose id is that. A `/command` opens nothing, so it stays text.
 
 use std::{
@@ -15,6 +15,9 @@ const LABEL: usize = 38;
 const THREAD: &str = "unblock://thread/";
 const BOT: &str = "unblock://bot/";
 const ROUTINE: &str = "unblock://routine/";
+/// Each followed by the name of its icon: `unblock://model/claude/…`, `unblock://machine/laptop/…`.
+const MODEL: &str = "unblock://model/";
+const MACHINE: &str = "unblock://machine/";
 /// Only in what a view draws: a message says `$name`.
 const SKILL: &str = "unblock://skill/";
 /// The file a pasted secret is in instead of the message.
@@ -47,6 +50,8 @@ enum Kind {
     Issue,
     Pull,
     Skill,
+    Model,
+    Machine,
     Secret,
 }
 
@@ -157,6 +162,8 @@ fn kind_of(href: &str) -> Option<Kind> {
         (BOT, Kind::Bot),
         (ROUTINE, Kind::Routine),
         (SKILL, Kind::Skill),
+        (MODEL, Kind::Model),
+        (MACHINE, Kind::Machine),
         (SECRET, Kind::Secret),
     ] {
         if let Some(id) = href.strip_prefix(scheme) {
@@ -208,13 +215,6 @@ pub fn label(source: &str) -> Option<String> {
     Some(out)
 }
 
-/// The name of the file `source` points at, when it is one.
-pub fn file(source: &str) -> Option<String> {
-    parse(source)
-        .filter(|link| link.kind == Kind::File)
-        .map(|link| link.label.into_owned())
-}
-
 /// The web address of the issue or pull request `source` points at.
 pub fn address(source: &str) -> Option<&str> {
     let link = parse(source)?;
@@ -223,11 +223,30 @@ pub fn address(source: &str) -> Option<&str> {
 }
 
 pub fn icon(source: &str) -> Option<&'static str> {
-    parse(source).map(|link| symbol(link.kind))
+    let kind = parse(source)?.kind;
+    Some(symbol(&kind, href_of(source)))
 }
 
-fn symbol(kind: Kind) -> &'static str {
+/// Where the reference `source` leads, or `source` when it is a skill.
+fn href_of(source: &str) -> &str {
+    let href = source.rsplit_once("](").map(|(_, href)| href);
+    href.and_then(|href| href.strip_suffix(')'))
+        .unwrap_or(source)
+}
+
+/// The icon the link to a model or a machine names.
+fn own_icon(href: &str) -> &str {
+    let rest = href
+        .strip_prefix(MODEL)
+        .or_else(|| href.strip_prefix(MACHINE));
+    rest.and_then(|rest| rest.split('/').next())
+        .unwrap_or_default()
+}
+
+fn symbol(kind: &Kind, href: &str) -> &'static str {
     match kind {
+        Kind::Model => crate::icons::known(own_icon(href)).unwrap_or("agent"),
+        Kind::Machine => crate::icons::known(own_icon(href)).unwrap_or("machines"),
         Kind::File => "file",
         Kind::Folder => "folder",
         Kind::Thread => "chat",
@@ -264,7 +283,13 @@ pub fn help(href: &str) -> Option<String> {
     match kind_of(href)? {
         Kind::File | Kind::Folder => Some(path_of(href)),
         Kind::Issue | Kind::Pull => Some(href.to_owned()),
-        Kind::Thread | Kind::Bot | Kind::Routine | Kind::Skill | Kind::Secret => None,
+        Kind::Thread
+        | Kind::Bot
+        | Kind::Routine
+        | Kind::Skill
+        | Kind::Model
+        | Kind::Machine
+        | Kind::Secret => None,
     }
 }
 
@@ -296,18 +321,54 @@ pub fn named(
         .collect()
 }
 
+/// The colors references are drawn in.
+#[derive(Clone, Copy)]
+pub struct Inks {
+    pub link: Color,
+    pub machine: Color,
+    pub dark: bool,
+}
+
+impl Inks {
+    pub fn key(self) -> impl std::hash::Hash {
+        let bits = |c: Color| [c.r, c.g, c.b, c.a].map(f32::to_bits);
+        (self.dark, bits(self.link), bits(self.machine))
+    }
+}
+
 /// How a sent message draws the link to `href`, when it is a reference: as the field did.
-pub fn drawn(href: &str, color: Color, dark: bool) -> Option<(PillStyle, Option<Pixels>)> {
+pub fn drawn(href: &str, inks: Inks) -> Option<(PillStyle, Option<Pixels>)> {
     let kind = kind_of(href)?;
     let image = match kind {
-        Kind::File => crate::file_icons::of(&path_of(href), dark),
+        Kind::File => crate::file_icons::of(&path_of(href), inks.dark),
+        Kind::Model => {
+            let logo = own_icon(href);
+            crate::images::provider(logo).or_else(|| crate::icons::colored(logo))
+        }
         _ => None,
     };
-    let look = look(color).icon(crate::icons::named(symbol(kind)));
+    let color = match kind {
+        Kind::Machine => inks.machine,
+        _ => inks.link,
+    };
+    let look = look(color).icon(crate::icons::named(symbol(&kind, href)));
     Some((look, image))
 }
 
-/// An icon and a name in the color of links.
+/// How a text field draws the pill whose id is `source`, when it is a reference.
+pub fn pill(source: &str, inks: Inks) -> Option<(PillStyle, Option<Pixels>)> {
+    match source.strip_prefix('$') {
+        Some(name) => drawn(&format!("{SKILL}{name}"), inks),
+        None => parse(source).and_then(|_| drawn(href_of(source), inks)),
+    }
+}
+
+/// Which of the models a sent message names `href` is, as its view numbered them: `…#0`.
+pub fn model_at(href: &str) -> Option<usize> {
+    href.strip_prefix(MODEL)?.rsplit_once('#')?.1.parse().ok()
+}
+
+/// An icon and a name in one color.
 pub fn look(color: Color) -> PillStyle {
     PillStyle::new()
         .bg(Color::TRANSPARENT)

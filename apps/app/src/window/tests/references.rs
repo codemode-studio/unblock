@@ -464,3 +464,173 @@ fn up_brings_back_what_was_sent_latest_first_and_down_returns_to_the_draft() {
         assert_eq!(message(&rt), text);
     }
 }
+
+const OPUS: &str =
+    "[Opus 5 Extra High](unblock://model/claude/claudeAgent/claude-opus-5?effort=xhigh)";
+
+/// `composing` with two presets of Claude's, the linked machine `studio` and `attic`, which is away.
+fn naming() -> (Runtime<Window>, Receiver<Value>, String) {
+    let (mut rt, rx) = live_runtime();
+    let (stream, agents) = follow_thread(&mut rt, &rx);
+    let mut calls: Vec<Value> = rx.try_iter().collect();
+    let preset = |effort: &str| {
+        json!({"id":effort,"instanceId":"claudeAgent","model":"claude-opus-5",
+            "options":[{"id":"effort","value":effort}]})
+    };
+    let presets = json!([preset("high"), preset("xhigh")]);
+    let of = |calls: &[Value], id: &str| {
+        let call = calls.iter().find(|f| f["params"]["id"] == id);
+        call.unwrap_or_else(|| panic!("no {id}"))["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let settings = of(&calls, "settings.changes");
+    deliver(
+        &mut rt,
+        &settings,
+        json!({"_tag":"Snapshot","settings":[{"id":"threads.modelPresets","value":presets}]}),
+    );
+    calls.extend(rx.try_iter());
+    let extensions = calls.iter().find(|f| f["method"] == "extension.watch");
+    receive(
+        &mut rt,
+        Data::from_json(
+            &json!({"id":extensions.unwrap()["id"],"chunk":true,"result":[
+                {"_tag":"Snapshot","extensions":[
+                    {"id":"threads","state":"active"},{"id":"machines","state":"active"}
+                ]}
+            ]}),
+        ),
+    );
+    calls.extend(rx.try_iter());
+    let project = json!({"id":"p","title":"unblock","workspaceRoot":"/repo"});
+    for call in calls
+        .iter()
+        .filter(|f| f["params"]["id"] == "projects.list")
+    {
+        reply(&mut rt, call, json!({"projects":[project]}));
+    }
+    let link = |name: &str, label: &str| json!({"name":name,"label":label,"level":"full-access","ended":false});
+    let linked = of(&calls, "machines.linked");
+    deliver(
+        &mut rt,
+        &linked,
+        json!({"links":[link("attic","Attic"), link("studio","Studio Mac")]}),
+    );
+    let follows: Vec<Value> = rx.try_iter().collect();
+    for (name, item) in [
+        (
+            "studio",
+            json!({"item":{"kind":"snapshot","projects":[],"rows":[],"olderSettled":[]}}),
+        ),
+        ("attic", json!({"away":"It does not answer."})),
+    ] {
+        let follow = follows.iter().find(|f| {
+            f["params"]["input"]["machine"] == name
+                && f["params"]["input"]["stream"] == "threads.sidebar"
+        });
+        deliver(&mut rt, follow.unwrap()["id"].as_str().unwrap(), item);
+    }
+    let effort = |id: &str, label: &str| json!({"id":id,"label":label});
+    receive(
+        &mut rt,
+        Data::from_json(
+            &json!({"id":agents,"chunk":true,"result":[{"sequence":2,"item":[{
+            "id":"claudeAgent","name":"Claude","driver":"claudeAgent","available":true,
+            "models":[{"slug":"claude-opus-5","name":"Claude Opus 5","capabilities":{"optionDescriptors":[
+                {"id":"effort","type":"select","label":"Effort","currentValue":"high","options":[
+                    effort("high","High"), effort("xhigh","Extra high")]}
+            ]}}]}]}]}),
+        ),
+    );
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":[]}}),
+    );
+    rt.frame(0.5);
+    (rt, rx, stream)
+}
+
+#[test]
+fn a_model_and_a_machine_go_into_the_text_by_name_and_one_that_is_away_does_not() {
+    let (mut rt, rx, _) = naming();
+    rt.click("composer-t");
+    types(&mut rt, "Have @opus-ex");
+    until(&mut rt, "the models", |rt| rt.find("reference-0").is_some());
+    assert!(rt.find("reference-1").is_none(), "one preset is extra high");
+    press(&mut rt, rune::Key::Enter);
+    until(&mut rt, "the model", |rt| message(rt).contains("model/"));
+
+    types(&mut rt, "build it on @");
+    until(&mut rt, "the machines", |rt| {
+        rt.find("reference-away-Attic").is_some()
+    });
+    rt.click("reference-away-Attic");
+    rt.frame(0.1);
+    assert!(
+        rt.find("references").is_some(),
+        "a machine that is away was taken"
+    );
+    types(&mut rt, "stu");
+    until(&mut rt, "one machine", |rt| {
+        rt.find("reference-1").is_none()
+    });
+    press(&mut rt, rune::Key::Enter);
+    until(&mut rt, "the machine", |rt| {
+        message(rt).contains("machine/")
+    });
+    press(&mut rt, rune::Key::Enter);
+    let sent = next_call(&rx, "threads.send");
+    assert_eq!(
+        sent["params"]["input"]["text"],
+        format!("Have {OPUS} build it on [Studio Mac](unblock://machine/machines/studio) ")
+    );
+}
+
+#[test]
+fn a_model_in_a_sent_message_shows_and_opens_the_delegate_it_went_to() {
+    let (mut rt, rx, stream) = naming();
+    let started = "2026-01-01T00:00:00.000Z";
+    let delegate = |id: &str, effort: &str, status: &str| {
+        json!({"id":id,"childThreadId":format!("thread:{id}"),"origin":"app_owned","threadId":"t",
+            "runId":"r1","driver":"claudeAgent","providerInstanceId":"claudeAgent","title":id,"prompt":id,
+            "modelSelection":{"instanceId":"claudeAgent","model":"claude-opus-5",
+                "options":[{"id":"effort","value":effort}]},
+            "status":status,"startedAt":started,"updatedAt":started,
+            "completedAt":if status == "running" { Value::Null } else { json!("2026-01-01T00:01:04.000Z") }})
+    };
+    let shown = |status: &str| {
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},
+            "runs":[{"id":"r1","ordinal":1,"status":"completed"}],
+            "subagents":[delegate("other", "high", "running"), delegate("review", "xhigh", status)],
+            "visibleTurnItems":[{"item":{"id":"ask","messageId":"ask","type":"user_message",
+                "runId":"r1","text":format!("Have {OPUS} review this")}}]}})
+    };
+    let says = |rt: &Runtime<Window>, label: &str| {
+        rt.elements()
+            .iter()
+            .any(|e| !e.exiting && e.label.as_deref() == Some(label))
+    };
+    deliver(&mut rt, &stream, shown("running"));
+    until(&mut rt, "the work", |rt| says(rt, "review, Running"));
+    assert!(rt.find("tag-ask-0-spin").is_some() || rt.find("tag-ask-0-time").is_some());
+
+    deliver(&mut rt, &stream, shown("completed"));
+    until(&mut rt, "the end", |rt| says(rt, "review, Done"));
+    let took = element(&rt, "tag-ask-0-took");
+    assert_eq!(took.text.as_deref(), Some("1m 4s"));
+    let tag = element(&rt, "tag-ask-0");
+    let mark = element(&rt, "tag-ask-0-mark");
+    assert!(
+        mark.rect[0] + mark.rect[2] <= tag.rect[0] + tag.rect[2] + 0.5,
+        "{mark:?} {tag:?}"
+    );
+
+    rx.try_iter().count();
+    rt.click("unblock://model/claude/claudeAgent/claude-opus-5?effort=xhigh#0");
+    rt.frame(0.5);
+    let opened = next_call(&rx, "threads.thread");
+    assert_eq!(opened["params"]["input"]["threadId"], "thread:review");
+}

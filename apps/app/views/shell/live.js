@@ -1440,7 +1440,12 @@ module.exports = {
       if (patch.botSent) pages.refreshBotActivity(id);
       if (patch.placed) placed.set(id, patch.placed);
       const machine = machineOf(id);
-      if (patch.openThread) select(patch.openThread, undefined, undefined, machine);
+      if (patch.openThread) {
+        const on = patch.openThreadOn;
+        const { isHere, linkTo } = pages.machineIcons;
+        const at = !on ? machine : isHere(on) ? undefined : linkTo(on);
+        if (!on || at || isHere(on)) select(patch.openThread, undefined, undefined, at);
+      }
       if (patch.openChange) pages.open("extensions", { change: patch.openChange });
       if (patch.openBot) pages.chooseBot(machine ? machine + "/" + patch.openBot : patch.openBot);
       if (patch.openPairChat) pages.openPairChat(patch.openPairChat);
@@ -1676,15 +1681,6 @@ module.exports = {
           project: draftProject(),
           group: draftMember?.group,
           projects: projects ? [...projects.values()] : null,
-          machines: [...machines.keys()],
-          machineLabels: Object.fromEntries(
-            [...machines].map(([name, each]) => [name, each.label]),
-          ),
-          machineIcons: {
-            here: pages.machineIcons.here(),
-            ...Object.fromEntries([...machines].map(([name, each]) => [name, each.icon])),
-          },
-          machinesAway: [...machines].flatMap(([name, each]) => (each.away ? [name] : [])),
           placement: preferences["threads.placement"],
           projectReady: connected && !projectsList && !listError && !!projects,
           projectError: listError,
@@ -1728,6 +1724,14 @@ module.exports = {
       defaultModel: project?.defaultModelSelection ?? preferences["threads.defaultModel"],
       fallbackModel: preferences["threads.fallbackModel"],
       browser: pages.enabled("browser"),
+      machines: [...machines.keys()],
+      machineLabels: Object.fromEntries([...machines].map(([name, each]) => [name, each.label])),
+      machineIcons: {
+        here: pages.machineIcons.here(),
+        ...Object.fromEntries([...machines].map(([name, each]) => [name, each.icon])),
+      },
+      machinesAway: [...machines].flatMap(([name, each]) => (each.away ? [name] : [])),
+      computers: pages.computers([...machines]),
     };
     snapshot.drafts = drafts.list().map(({ id, projectId, title }) => ({
       key: "draft:" + id,

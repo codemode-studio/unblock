@@ -24,7 +24,7 @@ import { withKeptSecrets } from "./keptSecrets.ts";
 import { withPageNotes } from "./pageNotes.ts";
 import { withTerminalQuotes } from "./terminalQuotes.ts";
 import { graphemeCutIndex, trimCutPrefix } from "./String.ts";
-import { withThreadReferences } from "./threadReferences.ts";
+import { withReferences } from "./threadReferences.ts";
 import { replaceThreadLinks, threadLinkCandidates, threadLinkLabelText } from "./threadLinks.ts";
 
 const CONTEXT_PROTOCOL = "un-context:";
@@ -562,7 +562,7 @@ export function projectComposerContextForProvider(input: {
   return withInstructions(
     withTerminalQuotes(
       withKeptSecrets(
-        withPageNotes(withThreadReferences(projectComposerReferencesForProvider(input))),
+        withPageNotes(withReferences(projectComposerReferencesForProvider(input))),
       ),
     ),
     input.records,

@@ -1,4 +1,6 @@
-use rune::{Anim, Curve, Easing, Icon, el, icon, row};
+use std::{cell::RefCell, collections::HashMap};
+
+use rune::{Anim, Curve, Easing, Icon, Pixels, el, icon, row};
 use rune_psychoscript::HostNode;
 
 const WORKING_DOT_INSET: f32 = 0.19;
@@ -280,6 +282,34 @@ pub fn icon_names() -> impl Iterator<Item = &'static str> {
 pub fn named(name: &str) -> &'static Icon {
     let entry = ICONS.iter().find(|entry| entry.name == name);
     &entry.expect("a known icon").regular
+}
+
+/// The logo `name` as a picture when it has colors of its own, which a tint would paint over.
+pub fn colored(name: &str) -> Option<Pixels> {
+    thread_local! {
+        static DRAWN: RefCell<HashMap<&'static str, Pixels>> = RefCell::default();
+    }
+    let entry = ICONS.iter().find(|entry| entry.name == name)?;
+    let svg = entry.regular.body;
+    if svg.contains("currentColor") {
+        return None;
+    }
+    DRAWN.with_borrow_mut(|drawn| {
+        if let Some(pixels) = drawn.get(entry.name) {
+            return Some(pixels.clone());
+        }
+        let (width, height, rgba) =
+            rune::image::svg_rgba(svg.as_bytes(), crate::file_icons::SIDE).ok()?;
+        let pixels = Pixels::from_rgba(width, height, rgba);
+        drawn.insert(entry.name, pixels.clone());
+        Some(pixels)
+    })
+}
+
+/// `name` when there is an icon of that name.
+pub fn known(name: &str) -> Option<&'static str> {
+    let entry = ICONS.iter().find(|entry| entry.name == name)?;
+    Some(entry.name)
 }
 
 pub fn render(name: &str, size: f32, color: rune::Color) -> Option<rune::El> {

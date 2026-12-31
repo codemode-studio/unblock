@@ -23,6 +23,7 @@ export const dark = Schema.decodeUnknownSync(Theme)({
       "text-on-accent": "#FFFFFF",
       "text-on-inverse": "#161616",
       "text-interactive": "#A2BCFF",
+      "text-machine": "#D9A0F5",
       "icon-weaker": "#5C5C5C",
       "border-strong": "#FFFFFF33",
       "border-base": "#FFFFFF1A",

@@ -1364,6 +1364,18 @@ const MACHINE_LOCAL_SETTINGS = new Set([
   "threads.cloneFolder",
 ]);
 
+/** What each machine this one knows is called and its icon, by its id. */
+function computers(linked) {
+  const { localMachine: here, machineIcons } = ctx;
+  return Object.fromEntries([
+    ...linked.map(([name, each]) => [
+      machineIcons.idOf(name),
+      { label: each.label, icon: each.icon },
+    ]),
+    ...(here ? [[here.machine, { label: here.name, icon: machineIcons.here() }]] : []),
+  ]);
+}
+
 function localMachineTarget() {
   return {
     machine: ctx.localMachine?.machine ?? "local",
@@ -3775,6 +3787,7 @@ module.exports = {
   localSetting,
   fetchMachine,
   machineIcons: ctx.machineIcons,
+  computers,
   botRoster: homes.list,
   reorderBots: homes.reorder,
   /** The link of the machine a bot, or its chat, is on. */

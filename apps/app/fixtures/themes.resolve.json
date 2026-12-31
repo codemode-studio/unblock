@@ -25,6 +25,7 @@
     "text-on-accent": "#FFFFFF",
     "text-on-inverse": "#161616",
     "text-interactive": "#A2BCFF",
+    "text-machine": "#D9A0F5",
     "icon-strong": "#FAFAFA",
     "icon-base": "#AEAEAE",
     "icon-weak": "#808080",

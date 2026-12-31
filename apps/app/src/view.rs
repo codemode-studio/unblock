@@ -3107,6 +3107,7 @@ struct ComposerMarkdownTheme {
     border: rune::Color,
     hover: rune::Color,
     link: rune::Color,
+    machine: rune::Color,
     link_underline: rune::Color,
     list_marker: rune::Color,
     marker: rune::Color,
@@ -3143,6 +3144,7 @@ impl ComposerMarkdownTheme {
                 surface_2.alpha(0.6)
             },
             link: text_interactive,
+            machine: get("text-machine", text_interactive),
             link_underline: text_interactive.alpha(0.42),
             list_marker: text_interactive,
             marker: text_weaker,
@@ -4783,13 +4785,19 @@ fn text_field(
                         }
                     });
                 if edit.pills().next().is_some() {
-                    let look = reference::look(md_theme.link);
+                    let inks = reference::Inks {
+                        link: md_theme.link,
+                        machine: md_theme.machine,
+                        dark: crate::file_icons::on_dark(text),
+                    };
                     input = input
-                        .pill_style(move |link| look.icon(icons::named(citation::icon(link))))
-                        .pill_image(move |link| {
-                            let path = reference::file(link)?;
-                            crate::file_icons::of(&path, crate::file_icons::on_dark(text))
+                        .pill_style(move |link| match reference::pill(link, inks) {
+                            Some((look, _)) => look,
+                            None => {
+                                reference::look(inks.link).icon(icons::named(citation::icon(link)))
+                            }
                         })
+                        .pill_image(move |link| reference::pill(link, inks)?.1)
                         .pill_copy_text(|link| Some(link.to_owned()));
                 }
                 if refers {

@@ -201,10 +201,22 @@ function callFor(threadId) {
 }
 
 /** Where `threadId` runs, for what its composer can point at. A bot's takes no commands. */
-function placeOf(threadId, folder, modelSelection, commands) {
+function placeOf(threadId, folder, modelSelection, commands, shown) {
   const ask = callFor(threadId);
   return {
     threadId,
+    ...(shown && {
+      tags: {
+        presets: resolvePresets(shown),
+        providers: () => agentsOf(threadId),
+        machines: {
+          names: shown.machines ?? [],
+          labels: shown.machineLabels,
+          icons: shown.machineIcons,
+          away: shown.machinesAway,
+        },
+      },
+    }),
     machine: placed.get(threadId),
     folder,
     instanceId: modelSelection?.instanceId,
@@ -612,6 +624,7 @@ function markOccupied(threadId) {
 }
 
 function openSubagent(threadId, subagent) {
+  if (subagent.remoteChild) return timeline.patch(threadId, subagentsView.openingOf(subagent));
   timeline.patch(threadId, {
     openPanel: {
       kind: "subagents",
@@ -2976,7 +2989,13 @@ function draftComposer(view, input) {
     },
     draftId,
     refer: (selected, selection) =>
-      placeOf("new", selected?.noProject ? undefined : selected?.workspaceRoot, selection, []),
+      placeOf(
+        "new",
+        selected?.noProject ? undefined : selected?.workspaceRoot,
+        selection,
+        [],
+        input,
+      ),
     ...files,
     ...pastesKeys("new", connected, "composer-" + draftId),
     commandError: commandErrorFor("new"),
@@ -3126,6 +3145,7 @@ function steeringCapability(provider) {
 }
 
 function content(view, input, drawing) {
+  subagentsView.knowComputers(input.computers);
   const { thread, connected, draft, cwd } = input;
   if (draft && !(pendings.has("new") && activeDraft === submissions.get("new")?.draftVersion))
     return draftComposer(view, input);
@@ -3350,13 +3370,19 @@ function content(view, input, drawing) {
           known: edit ? undefined : input.mentionTargets,
         }
       : edit
-        ? { ...placeOf(threadId, cwd, modelSelection, []), commands: [] }
-        : placeOf(threadId, cwd, modelSelection, [
-            ...(agents.find(({ id }) => id === modelSelection?.instanceId)?.compactsContext
-              ? ["compact"]
-              : []),
-            ...(input.sideChatOf ? [] : ["btw"]),
-          ]),
+        ? { ...placeOf(threadId, cwd, modelSelection, [], input), commands: [] }
+        : placeOf(
+            threadId,
+            cwd,
+            modelSelection,
+            [
+              ...(agents.find(({ id }) => id === modelSelection?.instanceId)?.compactsContext
+                ? ["compact"]
+                : []),
+              ...(input.sideChatOf ? [] : ["btw"]),
+            ],
+            input,
+          ),
     editing,
     recovery: recoveryFor(bot?.id ?? threadId),
     draftId: draft ? draftId : undefined,

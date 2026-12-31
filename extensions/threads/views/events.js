@@ -94,10 +94,11 @@ function wokenBy(item, records) {
   const threads =
     item.threads ?? (source.childThreadId ? [{ threadId: source.childThreadId }] : []);
   const named = threads.map(({ threadId, environmentId, title }) => {
-    if (environmentId) return null;
-    const record = known.find(({ childThreadId }) => childThreadId === threadId);
+    const record = known.find(({ childThreadId, remoteChild }) =>
+      environmentId ? remoteChild?.threadId === threadId : childThreadId === threadId,
+    );
     if (record) return record;
-    return title && outcome === "completed"
+    return !environmentId && title && outcome === "completed"
       ? { id: threadId, childThreadId: threadId, title, status: outcome }
       : null;
   });
@@ -113,17 +114,18 @@ function wake(item, woken, providers, openSubagent) {
   return col(
     { key: "event-" + item.id, role: "status", label: item.summary, w: "full", shrink: false },
     woken.map((subagent) => {
-      const { id, status, childThreadId } = subagent;
+      const { id, status } = subagent;
+      const isOpenable = subagents.opens(subagent);
       const said = outcomes[item.outcome === "updated" ? "updated" : status] ?? outcomes.completed;
       const title = subagents.titleOf(subagent);
       const verdict = verdictOf(item, subagent);
       return row(
         {
           key: "event-" + item.id + "-" + id,
-          role: childThreadId ? "button" : undefined,
+          role: isOpenable ? "button" : undefined,
           label: title + ". " + said + (verdict ? ". " + verdict : ""),
-          focusable: !!childThreadId,
-          onPress: childThreadId ? () => openSubagent(subagent) : undefined,
+          focusable: isOpenable,
+          onPress: isOpenable ? () => openSubagent(subagent) : undefined,
           w: "full",
           h: 24,
           gap: 8,

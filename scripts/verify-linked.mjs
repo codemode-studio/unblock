@@ -845,6 +845,63 @@ await there.verify(async () => {
           await wait({ text: "Review the latest changes." });
           await shot("8o-its-thread");
           here.passed("An automation runs on the machine picked for it and its thread opens here");
+          const naming = await here.run("threads.create", {
+            folder: here.repo,
+            title: "Split the release",
+            modelSelection: model,
+            accessMode: "full-access",
+          });
+          await here.run("threads.send", {
+            threadId: naming.threadId,
+            text: "Have [Scripted](unblock://model/agent/scripted/scripted-model) write the changelog",
+          });
+          const first = await here.nextTurn(naming.threadId);
+          await here.run("scripted.complete", { turn: first.turn });
+          await tap(naming.threadId);
+          await tap("composer-" + naming.threadId);
+          await input({ type: "type", text: "Run it on @stu", every: 0 });
+          await wait({ key: "references", text: "Machines" });
+          await shot("8p-naming-a-machine");
+          await input({ type: "key", name: "Enter" }, { type: "key-up", name: "Enter" });
+          await gone("references");
+          await input({
+            type: "type",
+            text: "with [Scripted](unblock://model/agent/scripted/scripted-model)",
+            every: 0,
+          });
+          await shot("8p-named");
+          await tap("send");
+          const sent = await here.nextTurn(naming.threadId);
+          assert.ok(sent.text.includes('"machine":"studio"'), sent.text);
+          const away = await sent.run("threads.delegate", {
+            title: "Write the changelog",
+            task: "Write the changelog",
+            modelSelection: model,
+            machine: "studio",
+          });
+          const writing = await there.nextTurn(away.remoteChild.threadId);
+          await settles(labelled("Write the changelog, Running"), true, "no time beside the name");
+          await shot("8q-delegate-running-there");
+          await there.run("scripted.text", {
+            turn: writing.turn,
+            itemId: "written",
+            text: "The changelog is written.",
+            completed: true,
+          });
+          await there.run("scripted.complete", { turn: writing.turn });
+          await settles(labelled("Write the changelog, Done"), true, "the end never came");
+          const ended = await shot("8r-delegate-done-there");
+          const names = ended.filter((e) => e.role === "link" && e.label?.includes("Scripted"));
+          const [left, top, , tall] = names.at(-1).rect;
+          const at = { x: left + 20, y: top + tall / 2 };
+          await input({ type: "move", ...at }, { type: "down", ...at }, { type: "up", ...at });
+          await wait({ text: "The changelog is written." });
+          await wait({ key: "composer-" + away.remoteChild.threadId });
+          await shot("8s-delegate-open-there");
+          await here.run("scripted.complete", { turn: sent.turn });
+          here.passed(
+            "A machine named in a message takes the delegate, shown and opened from here",
+          );
           await tap(placed.threadId);
           await there.un("stop");
           await timed("says it is away", () => wait({ key: "machine-away" }));

@@ -188,7 +188,49 @@ export async function checkReferences(tools) {
   await capture("references-skill-open");
   passed("Skills and commands come from the thread's own agent, and a skill opens its file");
 
+  const opus = { instanceId: "claudeAgent", model: "claude-opus-5-6" };
+  const high = [{ id: "effort", value: "high" }];
+  await run("threads.savePreset", { ...opus, options: high });
+  const naming = await thread("Split the sync work");
+  await open(naming.threadId);
+  await type("Have @");
+  await wait({ key: "references", text: "Models" });
+  await capture("references-models");
+  await type("opus-hi");
+  await wait({ key: "references", text: "High" });
+  await key("Enter");
+  await gone("references");
+  await type("review it");
+  await capture("references-models-in-composer");
+  await key("Enter");
+  const named = await nextTurn(naming.threadId);
+  assert.ok(named.text.includes(JSON.stringify({ ...opus, options: high })), named.text);
+  await finish(named, "named", "On it.");
+  await run("threads.send", {
+    threadId: naming.threadId,
+    text: "Have [Scripted High](unblock://model/agent/scripted/scripted-model) read the queue, then [Opus 5.6 High](unblock://model/claude/claudeAgent/claude-opus-5-6?effort=high) check it on [Studio](unblock://machine/laptop/studio) today",
+  });
+  const asked = await nextTurn(naming.threadId);
+  const { childThreadId } = await asked.run("threads.delegate", {
+    title: "Read the queue",
+    task: "Read the queue",
+    modelSelection,
+  });
+  const reading = await nextTurn(childThreadId);
+  const tagged = (label) =>
+    until((shown) => shown.some((e) => e.label === label), "No " + label + " beside its name");
+  await tagged("Read the queue, Running");
+  await capture("references-delegate-running");
+  await finish(reading, "read", "It is fine.");
+  await tagged("Read the queue, Done");
+  const done = await capture("references-delegate-done");
+  await press(done.find((e) => e.role === "link" && e.label?.includes("Scripted")).rect, 20);
+  await wait({ key: "subagent-strip" });
+  await capture("references-delegate-open");
+  passed("A model named in a message shows the delegate it went to, and opens it");
+
   await run("settings.set", { id: "themes.selected", value: LIGHT });
+  await capture("references-delegate-light");
   await tap(threadId);
   await wait({ key: field, text: "Look in sync" });
   await tap(field);

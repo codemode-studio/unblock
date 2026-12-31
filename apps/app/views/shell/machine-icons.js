@@ -38,6 +38,9 @@ module.exports = function createMachineIcons({ invoke, chosen }) {
     here: () => of(hereId),
     linked: (name) => of(links.get(name)?.machine),
     idOf: (name) => links.get(name)?.machine,
+    /** The name of the link to the machine with that id. */
+    linkTo: (id) => links.values().find(({ machine }) => machine === id)?.name,
+    isHere: (id) => id === hereId,
     /** Whether this machine is known to have no link to the one with that id. */
     isUnlinked: (id) =>
       isRead && id !== hereId && !links.values().some(({ machine }) => machine === id),

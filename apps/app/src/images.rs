@@ -118,6 +118,11 @@ pub fn get(src: &str) -> Option<&'static Pixels> {
     IMAGES.get(src)
 }
 
+/// The logo of the provider `name`, when it is a picture and not an icon.
+pub fn provider(name: &str) -> Option<Pixels> {
+    get(&format!("provider-icon://{name}")).cloned()
+}
+
 pub fn serve_fixture_file(path: impl Into<PathBuf>, src: String) {
     FIXTURE_FILES.with(|files| files.borrow_mut().insert(path.into(), src));
 }

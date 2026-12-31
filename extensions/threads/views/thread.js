@@ -66,6 +66,7 @@ const dock = require("./dock");
 const { island, spinner } = require("./island");
 const events = require("./events");
 const subagents = require("./subagents");
+const tags = require("./tags");
 const { duration, seconds } = require("./time");
 
 const column = 744;
@@ -145,6 +146,18 @@ function bumpRowKey(threadId, key) {
   if (!derived) return;
   const index = derived.rows.findIndex((r) => r.key === key);
   if (index >= 0) derived.rowVersions[index] = ++drawnRows;
+}
+
+const redraws = new Map();
+
+/** Draws a row again once a time in it has outgrown its room. */
+function redrawIn(threadId, key, inSeconds) {
+  clearTimeout(redraws.get(key));
+  const timer = setTimeout(() => {
+    redraws.delete(key);
+    bumpRowKey(threadId, key);
+  }, inSeconds * 1000);
+  redraws.set(key, timer);
 }
 
 function markCopied(actionKey, onUpdate) {
@@ -1802,6 +1815,29 @@ function terminalCard(key, { text }) {
   );
 }
 
+/** The delegates of the models a sent message names, to draw beside their names and open. */
+function delegatesIn(item, links) {
+  const found = tags.delegatesOf(item.text, links.detail?.subagents, {
+    threadId: links.threadId,
+    runId: item.runId,
+  });
+  const drawn = Array.from(found, ([at, subagent]) => {
+    const key = "tag-" + (item.id ?? "pending") + "-" + at;
+    return { at, subagent, ...subagents.inline(key, subagent) };
+  });
+  return {
+    drawn,
+    version: drawn
+      .map(({ subagent, width }) => ":" + subagent.id + subagent.status + width)
+      .join(""),
+    open(href) {
+      const subagent = found.get(tags.numberIn(href));
+      if (subagent && subagents.opens(subagent)) openSubagent(links, subagent);
+      return !!subagent;
+    },
+  };
+}
+
 /** What a person wrote, each passage they cited as a card with their comment under it. */
 function userParts(id, content, links, hit, onToggle, pictures) {
   const draw = (key, text, found) =>
@@ -2087,7 +2123,8 @@ function renderProse(
   );
   const inside = embeds.filter(isDrawn).map(({ src, ...embed }) => ({ ...embed, path: src }));
   const files = placed(id + "~in", inside, links);
-  const mdNode = markdown({
+  const delegates = asReferences ? (links?.delegates?.drawn ?? []) : [];
+  const drawnText = {
     id,
     text,
     cwd: links?.cwd,
@@ -2113,6 +2150,7 @@ function renderProse(
       ? ({ href }) => {
           if (!href) return;
           const trimmed = href.trim();
+          if (links.delegates?.open(trimmed)) return;
           if (openReference(links.threadId, trimmed, links.refer, links.previewFile) || !links.cwd)
             return;
           let candidate = trimmed;
@@ -2140,7 +2178,13 @@ function renderProse(
           onToggle();
         }
       : undefined,
-  });
+  };
+  const mdNode = delegates.length
+    ? markdown(
+        { ...drawnText, delegates: delegates.map(({ at, width }) => ({ at, width })) },
+        delegates.map(({ node }) => node),
+      )
+    : markdown(drawnText);
   const htmlPreview = previewedHtml.get(id);
   if (!htmlPreview && embeds.length === 0) return mdNode;
   const surfaceW = Math.max(280, Math.min(maxWidth, column));
@@ -2168,6 +2212,7 @@ function renderProse(
 }
 
 function openSubagent({ threadId, bot }, { childThreadId: chat, ...subagent }) {
+  if (subagent.remoteChild) return patch(threadId, subagents.openingOf(subagent));
   if (bot) return patch(threadId, { openThread: chat });
   patch(threadId, {
     openPanel: { kind: "subagents", title: subagents.titleOf(subagent), side: { chat } },
@@ -3107,8 +3152,18 @@ function drawRow(entry, first, last, threadId, links) {
     const folds = !isBotChat && isAgentPrompt(entry.user);
     const promptKey = "prompt-" + msgKey;
     const unfolded = !folds || !!userHit || openedTools.has(promptKey);
+    const delegates = delegatesIn(entry.user, links);
+    const changesIn = Math.min(...delegates.drawn.map((each) => each.changesIn));
+    if (Number.isFinite(changesIn)) redrawIn(threadId, entry.key, changesIn);
     const parts = () =>
-      userParts(entry.user.id ?? entry.key, message ?? "", links, userHit, bumpRow, notePictures);
+      userParts(
+        entry.user.id ?? entry.key,
+        tags.numbered(message ?? ""),
+        { ...links, delegates },
+        userHit,
+        bumpRow,
+        notePictures,
+      );
     const bubble = hasBubble
       ? col(
           {
@@ -5495,7 +5550,10 @@ module.exports = {
       rows.push(entry);
       rowVersions.push(
         entry.user
-          ? allVersions[i] + rewindVersion + references.skillsVersion()
+          ? allVersions[i] +
+              rewindVersion +
+              references.skillsVersion() +
+              delegatesIn(entry.user, { threadId, detail: transcripts[threadId] }).version
           : entry.event
             ? allVersions[i] +
               ":" +

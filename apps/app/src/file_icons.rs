@@ -26,7 +26,7 @@ static ICONS: LazyLock<Icons> = LazyLock::new(|| {
 });
 
 /// Sharp at 16 points on a display of three times the density.
-const SIDE: u32 = 48;
+pub const SIDE: u32 = 48;
 
 fn named(path: &str) -> &'static str {
     let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();

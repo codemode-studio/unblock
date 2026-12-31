@@ -293,9 +293,11 @@ function speedSymbol(speed) {
   return speed.standard ? "mode" : speed.id === "ultrafast" ? "ultrafast" : "fast";
 }
 
+const speedOf = (model, options) => speedsOf(model).find((speed) => speed.on(options));
+
 function modeOf(model, options) {
   const speeds = speedsOf(model);
-  const speed = speeds.find((s) => s.on(options));
+  const speed = speedOf(model, options);
   const ultracode = ultracodeOf(model);
   const extra = options.ultracode && ultracode?.label;
   return {
@@ -1871,6 +1873,7 @@ module.exports = {
   setDefaultPresets,
   settingsModelPicker,
   sortModels,
+  speedOf,
   toKernelPreset,
   modelHidden,
   visibleProviders,

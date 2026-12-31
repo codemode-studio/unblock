@@ -66,6 +66,8 @@ export const ThemeColors = Schema.Struct({
   "text-on-inverse": color,
   /** Links and other interactive text. */
   "text-interactive": color,
+  /** A machine's name in a message, told apart from the links around it. Unblock's. */
+  "text-machine": color,
   /** An icon that needs emphasis. */
   "icon-strong": color,
   /** The default icon color. */
@@ -168,6 +170,7 @@ export const themeFallbacks: Partial<Record<ThemeToken, ThemeToken>> = {
   "text-chrome": "text-strong",
   "text-muted": "text-weak",
   "text-faint": "text-weaker",
+  "text-machine": "markdown-code",
   "icon-strong": "text-strong",
   "icon-base": "text-weak",
   "icon-weak": "text-weaker",

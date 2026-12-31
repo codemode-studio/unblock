@@ -1,8 +1,11 @@
 use crate::{icons, images, reference, theme, view::Motion, window::Window};
-use rune::{Color, Cursor, El, Image, PopupItem, PopupMenu, TextStyle, Tx, col, el, row, text};
+use rune::{
+    Color, Cursor, El, Image, InlineAlign, InlineBox, PopupItem, PopupMenu, TextStyle, Tx, col, el,
+    row, text,
+};
 use rune_kit::{
     InputEdit, InputTransform, Markdown, MarkdownStyle,
-    markdown::{Case, Highlight, MissingImage, StreamSourceKey, TableShrink},
+    markdown::{Case, Highlight, InlineDecorations, MissingImage, StreamSourceKey, TableShrink},
     syntax::{Syntax, SyntaxTheme},
 };
 use rune_psychoscript::{Data, HostNode, Press};
@@ -12,6 +15,8 @@ use std::{
     path::Path,
     rc::Rc,
 };
+
+const DELEGATE_HEIGHT: f32 = 18.;
 
 #[derive(Clone)]
 pub struct LightboxImage {
@@ -184,6 +189,7 @@ struct Palette {
     text_weak: Color,
     text_weaker: Color,
     text_interactive: Color,
+    text_machine: Color,
     border_strong: Color,
     border_base: Color,
     border_weak: Color,
@@ -241,6 +247,7 @@ impl Palette {
             text_weak,
             text_weaker,
             text_interactive,
+            text_machine: get("text-machine", text_interactive),
             border_strong,
             border_base,
             border_weak,
@@ -757,6 +764,21 @@ pub fn node(
                 .collect(),
             _ => Default::default(),
         };
+        // How each model the message names is getting on, drawn beside its name.
+        let delegates: HashMap<usize, (f32, El)> = match args.data("delegates") {
+            Some(Data::List(slots)) => slots
+                .iter()
+                .filter_map(|slot| {
+                    let at = slot.get("at").as_f64()? as usize;
+                    Some((at, slot.get("width").as_f64()? as f32))
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+                .zip(args.children.drain(..))
+                .map(|((at, width), node)| (at, (width, node)))
+                .collect(),
+            _ => Default::default(),
+        };
         let web_images = (on_load_image.is_some() && src.contains("![") && src.contains("http"))
             .then(|| {
                 sources
@@ -873,11 +895,29 @@ pub fn node(
             });
 
         if references {
-            let dark = crate::file_icons::on_dark(palette.text_strong);
-            let color = palette.text_interactive;
+            let inks = reference::Inks {
+                link: palette.text_interactive,
+                machine: palette.text_machine,
+                dark: crate::file_icons::on_dark(palette.text_strong),
+            };
             md = md
-                .link_pill(move |url| reference::drawn(url, color, dark))
-                .link_pill_key((dark, [color.r, color.g, color.b, color.a].map(f32::to_bits)));
+                .link_pill(move |url| reference::drawn(url, inks))
+                .link_pill_key(inks.key());
+        }
+        if !delegates.is_empty() {
+            md = md.on_inline_text(move |text, _| {
+                let mut out = InlineDecorations::new();
+                for (_, end, href) in text.links() {
+                    let at = reference::model_at(href);
+                    if let Some((width, node)) = at.and_then(|at| delegates.get(&at)) {
+                        let slot = InlineBox::new(*width, DELEGATE_HEIGHT)
+                            .align(InlineAlign::TextCenter)
+                            .keep_with_prev(true);
+                        out.push_box_at(*end, slot, node.clone());
+                    }
+                }
+                out
+            });
         }
 
         md = md.on_link_secondary(move |_: &mut Window, url, point: rune::PointerPress, tx| {
@@ -1292,6 +1332,7 @@ pub fn node(
                 | "webOnly"
                 | "references"
                 | "skills"
+                | "delegates"
                 | "streaming"
                 | "selectable"
                 | "maxWidth"

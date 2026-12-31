@@ -252,7 +252,7 @@
       "upstream": "packages/shared/src/composerContextReferences.ts",
       "local": "src/composerContextReferences.ts",
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
-      "patch": "Agents here read a thread a message links with threads_read, and hear what a page note points at, what a terminal quote says and where a pasted secret is."
+      "patch": "Tells the agent about threads, models, machines, page notes, secrets and terminal quotes a message names"
     },
     {
       "upstream": "packages/shared/src/composerInlineTokens.ts",

@@ -714,6 +714,7 @@ fn thread_sources(entry: Source) -> ViewSources {
             "references.js",
             extension_view!("threads/views/references.js"),
         )
+        .with("tags.js", extension_view!("threads/views/tags.js"))
         .with(
             "bot-message.js",
             extension_view!("threads/views/bot-message.js"),
@@ -1367,6 +1368,7 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
         .with("add-project.js", app_view!("shell/add-project.js"))
         .with("inbox.js", app_view!("shell/inbox.js"))
         .with("pickers.js", extension_view!("threads/views/pickers.js"))
+        .with("tags.js", extension_view!("threads/views/tags.js"))
         .with(
             "references.js",
             extension_view!("threads/views/references.js"),

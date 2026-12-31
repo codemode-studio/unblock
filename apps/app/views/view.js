@@ -2806,6 +2806,12 @@ function agentIcon(driver, size = 16, fallback = driver, accentColor = null) {
   ]);
 }
 
+/** The name of an agent's icon, for a link to say which one it is. */
+function agentSymbol(driver, provider) {
+  const entry = agentIcons[provider] ?? agentIcons[driver];
+  return entry?.image?.slice("provider-icon://".length) ?? entry ?? "agent";
+}
+
 function providerIcon(thread, driver, size = 16) {
   return agentIcon(driver, size, thread.providerInstanceId);
 }
@@ -3206,6 +3212,7 @@ module.exports = {
   lead,
   providerIcon,
   agentIcon,
+  agentSymbol,
   providerAccentColors,
   providerAccentDot,
   badge,

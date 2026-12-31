@@ -72,16 +72,18 @@ const colorsOf = (colors: Colors) => {
     Contrast.readable(color, (at) => [card, sidebar, Contrast.mix(card, at, tint)], foreground);
   const accent = readable(colors.accent);
   const link = Contrast.distinct(accent, foreground) ? accent : readable(colors.blue);
+  const magenta = readable(colors.magenta);
+  const machine = Contrast.distinct(magenta, link) ? magenta : readable(colors.yellow);
   const onAccent = Contrast.inkOn(colors.accent, [background, foreground]);
   const { colors: tokens } = variant(
     [background, sidebar, card, raised(0.1), raised(0.16)],
     [foreground, readable(raised(0.72)), readable(raised(0.55))],
-    [colors.accent, link, readable(colors.magenta)],
+    [colors.accent, link, magenta],
     [status(colors.green), status(colors.yellow), status(colors.red)],
     onAccent,
   );
   const knob = Contrast.ratio(KNOB, colors.accent) < KNOB_CONTRAST ? onAccent : KNOB;
-  return { colors: { ...tokens, "switch-knob": knob } };
+  return { colors: { ...tokens, "switch-knob": knob, "text-machine": machine } };
 };
 
 export const themeOf = (desktop: {
