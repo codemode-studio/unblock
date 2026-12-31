@@ -67,6 +67,19 @@ module.exports = function createMachineIcons({ invoke, chosen }) {
       if (!frame.error) detected.set(id, frame.result.output.detected);
       return true;
     },
+    remember: () => ({
+      here: hereId,
+      detected: [...detected],
+      links: links
+        .values()
+        .map(({ name, machine, level }) => ({ name, machine, level }))
+        .toArray(),
+    }),
+    recall(saved) {
+      hereId = saved.here;
+      for (const [id, shape] of saved.detected) detected.set(id, shape);
+      links = new Map(saved.links.map((link) => [link.name, link]));
+    },
     disconnect() {
       linksKey = null;
       detecting.clear();

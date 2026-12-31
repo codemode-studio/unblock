@@ -163,6 +163,21 @@ const inbox = {
   error: null,
 };
 
+/** What draws the Inbox's list, for the next window to start with. */
+const LISTED_INBOX = [
+  "loaded",
+  "items",
+  "selectedId",
+  "sources",
+  "counts",
+  "allCount",
+  "more",
+  "matchingUnread",
+  "choices",
+  "listedInput",
+  "listedNarrowed",
+];
+
 const bots = {
   selectedId: null,
   /** The open bot as it was last listed. */
@@ -266,7 +281,8 @@ const assets = new Map();
 let iconsKey, viewsKey;
 let appearance = "dark",
   themeStream,
-  followedTheme;
+  followedTheme,
+  shownTheme;
 function localSetting(id) {
   return settings.local.find((entry) => entry.id === id);
 }
@@ -1909,6 +1925,28 @@ function fetchHandoff(threadId) {
   handoff.optionsKey = invoke("threads.handoffOptions", { threadId });
 }
 
+/** The page `page`, whose code loads the first time it is asked for. */
+function pageOf(page) {
+  if (!pages.has(page))
+    pages.set(
+      page,
+      loaders[page]()({
+        invoke,
+        subscribe,
+        unsubscribe,
+        enabled,
+        ctx,
+        open,
+        openSettings,
+        openThread: activateThread,
+        close: (result) => {
+          if (active() === page) close(result);
+        },
+      }),
+    );
+  return pages.get(page);
+}
+
 function open(page, target) {
   if (!enabled(page)) return;
   const arriving = currentPage !== page;
@@ -1932,24 +1970,7 @@ function open(page, target) {
     return;
   }
   if (loaders[page]) {
-    if (!pages.has(page))
-      pages.set(
-        page,
-        loaders[page]()({
-          invoke,
-          subscribe,
-          unsubscribe,
-          enabled,
-          ctx,
-          open,
-          openSettings,
-          openThread: activateThread,
-          close: (result) => {
-            if (active() === page) close(result);
-          },
-        }),
-      );
-    pages.get(page).start(target);
+    pageOf(page).start(target);
     return;
   }
   if (page === "inbox") {
@@ -2030,7 +2051,7 @@ function receive(frame) {
     const { sequence, item: theme } = frame.result.at(-1);
     if (sequence > 1) ctx.themeEdits = (ctx.themeEdits ?? 0) + 1;
     const selected = localSetting("themes.selected")?.value;
-    return {
+    shownTheme = {
       palette: theme.colors,
       radius: theme.radius,
       typography: {
@@ -2040,6 +2061,7 @@ function receive(frame) {
         monoSize: selected?.monoSize ?? 13,
       },
     };
+    return shownTheme;
   }
   if (frame.id === iconsKey) {
     iconsKey = null;
@@ -3764,6 +3786,36 @@ module.exports = {
       if (saved.page === "bots" && typeof saved.bot === "string") bots.selectedId = saved.bot;
       currentPage = saved.page;
     }
+  },
+  /** What the window draws around its pages, for the next one to start with. */
+  remember: () => ({
+    inbox:
+      currentPage === "inbox" && inbox.loaded
+        ? Object.fromEntries(LISTED_INBOX.map((field) => [field, inbox[field]]))
+        : null,
+    automations: currentPage === "automations" ? pageOf("automations").remember() : null,
+    botDetails: [...bots.details].filter(([id]) => id === selectedBot()?.id),
+    settings: settings.local,
+    extensions: [...extensionStates],
+    theme: shownTheme,
+    spaces: spaceManager.remember(),
+    machines: ctx.machineIcons.remember(),
+    bots: homes.remember(),
+    inboxUnread: inbox.unread,
+    workflowsWaiting: ctx.workflowsWaiting,
+  }),
+  recall(saved) {
+    settings.local = [...saved.settings];
+    for (const [id, state] of saved.extensions) extensionStates.set(id, state);
+    shownTheme = saved.theme;
+    spaceManager.recall(saved.spaces);
+    ctx.machineIcons.recall(saved.machines);
+    if (saved.bots) homes.recall(saved.bots);
+    for (const [id, detail] of saved.botDetails) bots.details.set(id, detail);
+    if (saved.inbox) Object.assign(inbox, saved.inbox);
+    if (saved.automations) pageOf("automations").recall(saved.automations);
+    inbox.unread = saved.inboxUnread;
+    ctx.workflowsWaiting = saved.workflowsWaiting;
   },
   inline: () => !!currentPage,
   inboxUnread: () => inbox.unread,

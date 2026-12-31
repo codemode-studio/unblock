@@ -124,6 +124,10 @@ const RESENDS_MOST = 2;
 const LOCATED_MOST = 500;
 const kept = new Map();
 const KEPT_THREADS_MOST = 8;
+/** The most of a thread's latest items, as JSON, that the next window draws before the kernel answers. */
+const REMEMBERED_MOST = 200_000;
+/** The thread the last window had open, until this one draws it. */
+let recalled = null;
 /** How long after a thread reopens its first updates are what it missed, not something new. */
 const CATCH_UP_MS = 1000;
 let reopenedAt = 0;
@@ -368,6 +372,7 @@ function resetThread(threadId) {
     worksAs.clear();
     family = null;
     runs.clear();
+    run = meter = selectedThread = null;
     checkpointStore.clear();
     rollbackDialog = null;
     rollbackNotice = null;
@@ -380,8 +385,6 @@ function resetThread(threadId) {
   stream = null;
   sequence = null;
   active = threadId;
-  meter = null;
-  selectedThread = null;
   deletion = null;
   header.reset();
   media = null;
@@ -390,7 +393,6 @@ function resetThread(threadId) {
   awaitingRun = null;
   loaded = false;
   loadError = null;
-  run = null;
   if (!resume || !recoveries.get(activeBot ?? threadId)?.preview) refresh();
 }
 
@@ -654,6 +656,61 @@ function isUnloaded(item) {
   return first?.threadId === item.threadId && item.ordinal < first.ordinal;
 }
 
+function takeProjection(projection) {
+  decisions.clear();
+  runtimeRequests.clear();
+  for (const request of projection.runtimeRequests ?? []) recordDecision(request);
+  messages.clear();
+  for (const message of projection.messages ?? []) messages.set(message.id, message);
+  background.clear();
+  for (const { id, pendingBackgroundTasks } of projection.providerThreads ?? [])
+    if (pendingBackgroundTasks?.length) background.set(id, pendingBackgroundTasks);
+  providerSessions.clear();
+  for (const each of projection.providerSessions ?? []) providerSessions.set(each.id, each);
+  items = new Map(projection.visibleTurnItems.map(({ item }) => [item.id, item]));
+  runs.clear();
+  for (const each of projection.runs) runs.set(each.id, each);
+  checkpointStore.loadSnapshot(projection);
+  run = resolveRun();
+  meter = context(projection, runs);
+  selectedThread = projection.thread;
+  for (const subagent of projection.subagents ?? []) knowSubagent(subagent);
+}
+
+/** The open thread as its stream would open it, down to the latest items that fill a window. */
+function latestOfThread() {
+  if (!active || !loaded || !selectedThread) return null;
+  const latest = [];
+  let size = 0;
+  for (const item of [...items.values()].toReversed()) {
+    size += JSON.stringify(item).length;
+    if (size > REMEMBERED_MOST) break;
+    latest.unshift({ item });
+  }
+  const drawn = new Set(latest.map(({ item }) => item.runId)).add(run?.id);
+  for (const { id, status } of runs.values()) if (status === "queued") drawn.add(id);
+  const ofDrawn = (records) => [...records.values()].filter(({ runId }) => drawn.has(runId));
+  return {
+    thread: selectedThread,
+    visibleTurnItems: latest,
+    runs: [...runs.values()].filter(({ id }) => drawn.has(id)),
+    messages: ofDrawn(messages),
+    runtimeRequests: ofDrawn(runtimeRequests),
+    checkpointScopes: [...checkpointStore.scopes.values()],
+    checkpoints: ofDrawn(checkpointStore.checkpoints),
+    subagents: [...worksAs.values(), ...subagents.values()],
+  };
+}
+
+function drawRecalled() {
+  if (recalled?.thread.id !== active) return;
+  const saved = recalled;
+  recalled = null;
+  takeProjection(saved);
+  announceThread();
+  refresh();
+}
+
 function apply(item) {
   if (item.kind === "snapshot") {
     loadError = null;
@@ -666,28 +723,8 @@ function apply(item) {
         older.items.set(id, message);
       }
     } else older = historyPage(item.historyCursor);
-    decisions.clear();
-    runtimeRequests.clear();
-    for (const request of item.projection.runtimeRequests ?? []) recordDecision(request);
-    messages.clear();
-    for (const message of item.projection.messages ?? []) messages.set(message.id, message);
-    background.clear();
-    for (const { id, pendingBackgroundTasks } of item.projection.providerThreads ?? [])
-      if (pendingBackgroundTasks?.length) background.set(id, pendingBackgroundTasks);
-    providerSessions.clear();
-    for (const ps of item.projection.providerSessions ?? []) providerSessions.set(ps.id, ps);
-    items = new Map();
-    for (const entry of item.projection.visibleTurnItems) items.set(entry.item.id, entry.item);
-    runs.clear();
-    for (const r of item.projection.runs) runs.set(r.id, r);
-    checkpointStore.loadSnapshot(item.projection);
-    run = resolveRun();
-    meter = context(item.projection, runs);
-    selectedThread = item.projection.thread;
-    for (const subagent of item.projection.subagents ?? []) {
-      knowSubagent(subagent);
-      older?.subagents.add(subagent.id);
-    }
+    takeProjection(item.projection);
+    for (const { id } of item.projection.subagents ?? []) older?.subagents.add(id);
     if (hasFamily()) followFamily(active);
     announceThread();
     shownFiles.again(active);
@@ -3453,6 +3490,16 @@ module.exports = {
   panel,
   offline,
   receive,
+  /** What this window shows, for the next one to draw before the kernel answers. */
+  remember: () => JSON.stringify({ providers, thread: latestOfThread() }),
+  recall(saved) {
+    providers = [...saved.providers];
+    recalled = saved.thread;
+  },
+  /** Asks for the open thread without waiting for the thread list to arrive. */
+  connected() {
+    if (active && !stream) subscribe(active);
+  },
   draftState() {
     const sends = [];
     for (const [key, send] of recoveries) {
@@ -3963,7 +4010,10 @@ module.exports = {
     if (active !== thread?.threadId || (connected && thread && !stream)) {
       if (active !== thread?.threadId) attachments.dismiss(left);
       if (connected) subscribe(thread?.threadId);
-      else resetThread(thread?.threadId);
+      else {
+        resetThread(thread?.threadId);
+        drawRecalled();
+      }
     } else if (botChanged && !active) refresh();
     if (connected && pendingFind && active === pendingFind) {
       pendingFind = null;

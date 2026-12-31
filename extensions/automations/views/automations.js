@@ -268,10 +268,7 @@ module.exports = function createPage({
 
   function follow() {
     if (!ctx.connected) return;
-    if (!stream) {
-      synced = false;
-      stream = subscribe("automations.all", {});
-    }
+    if (!stream) stream = subscribe("automations.all", {});
     kinds.load();
     if (area === "workflows") workflowsTab().follow();
     else readWorkflows();
@@ -318,6 +315,7 @@ module.exports = function createPage({
     removing = null;
     if (stream) unsubscribe(stream);
     stream = null;
+    synced = false;
     opened = false;
     pace.reset();
     shownId = null;
@@ -1920,6 +1918,15 @@ module.exports = function createPage({
     receive,
     disconnect,
     render,
+    /** The tasks this page lists, for the next window to draw before the kernel answers. */
+    remember: () => ({
+      documents: [...automations.values()],
+      workflows: listed.names && [...listed.names],
+    }),
+    recall({ documents, workflows: names }) {
+      listed.names = names && new Set(names);
+      if (documents.length) change({ _tag: "Snapshot", documents });
+    },
     extensionsChanged: () => {
       if (!stream) return;
       kinds.load();

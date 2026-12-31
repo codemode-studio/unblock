@@ -177,6 +177,7 @@ Keep the gap when space runs out. Move actions to a second row before they clip.
 
 - Use `emptyState` for an empty page, pane or list, except where a browse page fills it. Show a symbol on a fanned tile, a title and the action that fills it, if one exists. Hide search when there is nothing to search. Menus, pickers and one-line sections use a short label.
 - Show what’s missing. In Inbox, offer Browse extensions if there’s no source and Add project if there’s no project. If no source can be read, say why and offer the settings that fix it. If filters hide every result, keep the filters and offer Clear filters. Reserve “All clear” for a caught-up inbox.
+- Open the window on what it last showed: the sidebar, the open thread or page, and the theme. A view that adds something to that first screen also adds it to `remember` and `recall`, so nothing appears late.
 - Keep the workspace and controls in place during reads. Retain the last valid values for the same selection and disable unsafe actions until checks pass. Omit spinners and loading text. A refresh must never flash an empty state or replace the current selection with a late reply for another one.
 - Show the consequence of a destructive action as soon as its dialog opens. Keep a refusal in that dialog. If the thread is already gone, show an error toast. Name the worktree and offer Open folder when its location is known.
 

@@ -379,6 +379,10 @@ module.exports = function spaces({ ctx, invoke, open }) {
     ];
   }
   return {
+    remember: () => entries,
+    recall(known) {
+      entries = [...known];
+    },
     start,
     refresh,
     launch,

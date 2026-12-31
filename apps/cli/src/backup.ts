@@ -49,7 +49,9 @@ const excluded = new Set([
 const exists = (path: string) => NodeFS.lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 
 const excludedFile = (relative: string, name = relative) =>
-  excluded.has(relative) || name === "node_modules" || /^desktop[^/]*\.tmp$/.test(relative);
+  excluded.has(relative) ||
+  name === "node_modules" ||
+  /^desktop[^/]*(\.tmp|-shown\.json)$/.test(relative);
 
 const copySpace = (source: string, target: string, restoring: boolean) => {
   const copy = (relative: string) => {

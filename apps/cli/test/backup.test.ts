@@ -84,6 +84,7 @@ it("recovers a stopped space, including SQLite WAL commits, bot notes, threads a
     NodeFS.writeFileSync(draft, "saved");
     NodeFS.writeFileSync(temporary, "unfinished");
     NodeFS.writeFileSync(NodePath.join(space, "desktop-drafts.lock"), "");
+    NodeFS.writeFileSync(NodePath.join(space, "desktop-shown.json"), "{}");
     const attachment = NodePath.join(space, "data/threads/userdata/attachments/test");
     NodeFS.writeFileSync(attachment, "private attachment");
     NodeFS.writeFileSync(NodePath.join(space, "data/threads/worktrees/omitted"), "work");
@@ -96,6 +97,7 @@ it("recovers a stopped space, including SQLite WAL commits, bot notes, threads a
       const backup = un(home, ["backup", directory]);
       expect(backup.status, backup.stderr).toBe(0);
       expect(NodeFS.existsSync(NodePath.join(directory, "space/desktop-drafts.lock"))).toBe(false);
+      expect(NodeFS.existsSync(NodePath.join(directory, "space/desktop-shown.json"))).toBe(false);
       expect(backup.stdout + backup.stderr).not.toContain("private secret");
     } finally {
       db.close();

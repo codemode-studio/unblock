@@ -1673,6 +1673,61 @@ impl Window {
         Ok(())
     }
 
+    /// A window that restores `session` and draws what its last one showed until the kernel answers.
+    fn opened(
+        kernel: Kernel,
+        checkout: Option<Arc<Path>>,
+        session: Option<crate::persistent::Session>,
+    ) -> Self {
+        let restored = |kernel, session| {
+            let mut window = connected_window(kernel, checkout.clone());
+            if let Some(session) = session
+                && let Err(error) = window.restore_session(session)
+            {
+                eprintln!("session: {}", error.message);
+            }
+            window
+        };
+        let shown = session.as_ref().and_then(|session| session.shown());
+        let mut window = restored(kernel, session);
+        if let Some(shown) = shown
+            && let Err(error) = window.recall(&shown)
+        {
+            eprintln!("session: {}", error.message);
+            window = restored(window.kernel.take().unwrap(), window.session.take());
+        }
+        window
+    }
+
+    fn recall(&mut self, shown: &Data) -> Result<(), rune_psychoscript::ScriptError> {
+        self.rows
+            .script
+            .call("recall", [shown.get("rows").clone()])?;
+        let theme = self
+            .shell
+            .script
+            .query("recall", [shown.get("shell").clone()])?;
+        self.apply_theme(&theme)
+    }
+
+    /// Saves what the window shows for the next one to `recall`.
+    fn remember(&self) {
+        let Some(session) = &self.session else { return };
+        let shown = |view: &View| match view.eval("remember", &[]) {
+            Some(Ok(Data::String(shown))) => Some(shown),
+            Some(Err(error)) => {
+                eprintln!("session: {}", error.message);
+                None
+            }
+            _ => None,
+        };
+        if let Some(shell) = shown(&self.shell)
+            && let Some(rows) = shown(&self.rows)
+        {
+            session.keep_shown(format!(r#"{{"shell":{shell},"rows":{rows}}}"#));
+        }
+    }
+
     fn restore_space(
         &mut self,
         navigation: &Data,
@@ -1882,33 +1937,7 @@ impl Window {
                     *self.telemetry.get_mut() = DevTelemetry::default();
                 }
             }
-            if let Data::Map(tokens) = result.get("palette") {
-                let mut palette = Theme::fixture().palette();
-                if let Ok(radius) = serde_json::from_value(result.get("radius").to_json()) {
-                    palette.radius = radius;
-                }
-                for (name, value) in tokens {
-                    if let Some(color) = value.as_str().and_then(rune::color::hex) {
-                        palette.colors.insert(name.clone(), color);
-                    }
-                }
-                let fonts = result.get("typography");
-                let mut resized = false;
-                if let (Some(sans), Some(mono)) =
-                    (fonts.get("sans").as_str(), fonts.get("mono").as_str())
-                {
-                    self.pending_fonts = Some((sans.to_owned(), mono.to_owned()));
-                    for view in self.views() {
-                        resized |= view.apply_typography(fonts)?;
-                    }
-                }
-                if resized || self.lightbox_palette != palette {
-                    for view in self.views() {
-                        view.apply_palette(&palette)?;
-                    }
-                    self.lightbox_palette = palette;
-                }
-            }
+            self.apply_theme(&result)?;
             let space = result.get("openSpace");
             if let (Some(kernel), Some(current), Some(id), Some(path)) = (
                 self.kernel.as_ref(),
@@ -1958,6 +1987,37 @@ impl Window {
         }
         self.update_composer(from, result)?;
         Ok(true)
+    }
+
+    /// Takes the theme in what the shell answered, if it has one.
+    fn apply_theme(&mut self, result: &Data) -> Result<(), rune_psychoscript::ScriptError> {
+        let Data::Map(tokens) = result.get("palette") else {
+            return Ok(());
+        };
+        let mut palette = Theme::fixture().palette();
+        if let Ok(radius) = serde_json::from_value(result.get("radius").to_json()) {
+            palette.radius = radius;
+        }
+        for (name, value) in tokens {
+            if let Some(color) = value.as_str().and_then(rune::color::hex) {
+                palette.colors.insert(name.clone(), color);
+            }
+        }
+        let fonts = result.get("typography");
+        let mut resized = false;
+        if let (Some(sans), Some(mono)) = (fonts.get("sans").as_str(), fonts.get("mono").as_str()) {
+            self.pending_fonts = Some((sans.to_owned(), mono.to_owned()));
+            for view in self.views() {
+                resized |= view.apply_typography(fonts)?;
+            }
+        }
+        if resized || self.lightbox_palette != palette {
+            for view in self.views() {
+                view.apply_palette(&palette)?;
+            }
+            self.lightbox_palette = palette;
+        }
+        Ok(())
     }
 
     fn offline(&mut self) -> Result<(), rune_psychoscript::ScriptError> {
@@ -2165,6 +2225,7 @@ impl Window {
         let navigation = self.shell.eval("session", &[]);
         if let Some(session) = &self.session {
             self.save_drafts();
+            self.remember();
             if let Some(Ok(Data::String(snapshot))) = navigation {
                 session.save(&snapshot);
             }
@@ -2222,7 +2283,15 @@ impl Window {
                 Event::Workspace(target, session) => {
                     changed = true;
                     kernel.ready(target);
-                    self.restore_session(*session)
+                    if self
+                        .session
+                        .as_ref()
+                        .is_some_and(|own| own.is_same(&session))
+                    {
+                        Ok(())
+                    } else {
+                        self.restore_session(*session)
+                    }
                 }
                 Event::Offline => {
                     changed = true;
@@ -2274,6 +2343,7 @@ impl Window {
             self.telemetry.get_mut().record_outgoing(&payload);
         }
         let _ = writer.send(payload);
+        self.rows.script.call("connected", [])?;
         let _ = writer.send(serde_json::json!({
             "id": SHORTCUTS_STREAM,
             "method": "stream.subscribe",
@@ -2522,6 +2592,9 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
             .shell
             .script
             .call("windowFocused", [Data::Bool(focused)]);
+        if !focused {
+            state.remember();
+        }
     }
     state.list_drafts();
     state.patch_sidebar();
@@ -2753,6 +2826,8 @@ pub fn app(launch: Launch, checkout: Option<PathBuf>) -> rune::App<Window> {
             .on_modifiers(modifiers)
             .on_popup_menu(crate::popup::opened)
             .on_quit(|window: &mut Window, _| {
+                window.remember();
+                window.session.take();
                 window.browser.quit();
             })
             .on_ime(on_ime)
@@ -2762,17 +2837,13 @@ pub fn app(launch: Launch, checkout: Option<PathBuf>) -> rune::App<Window> {
     let app = match launch {
         Launch::Fixture => app.init(move || with_shell(desktop().from_checkout(checkout))),
         Launch::Socket(path, session) => app.init(move || {
-            let mut window = connected_window(Kernel::new(path), checkout);
-            if let Some(file) = session
-                && let Err(error) = window.restore_session(crate::persistent::Session::open(&file))
-            {
-                eprintln!("session: {}", error.message);
-            }
-            window
+            let session = session.map(|file| crate::persistent::Session::open(&file));
+            Window::opened(Kernel::new(path), checkout, session)
         }),
-        Launch::Persistent(space) => {
-            app.init(move || connected_window(Kernel::persistent(space), checkout))
-        }
+        Launch::Persistent(space) => app.init(move || {
+            let session = crate::persistent::Workspace::expected_session(space.as_deref());
+            Window::opened(Kernel::persistent(space), checkout, session)
+        }),
     };
     let handle = app.handle();
     app.on_ready(move |_| crate::browser_surface::wake_through(handle.clone()))
@@ -3030,6 +3101,7 @@ mod tests {
     mod secrets;
     mod side_chats;
     mod snooze;
+    mod startup;
     mod subagents;
     mod workflows;
 

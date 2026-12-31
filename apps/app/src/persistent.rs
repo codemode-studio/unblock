@@ -39,7 +39,17 @@ impl Workspace {
         Self::ensure_in(None, space)
     }
 
-    pub fn ensure_in(home: Option<&Path>, space: Option<&str>) -> io::Result<Self> {
+    /// The session of the space `ensure` is about to open, for a window to start with. None when it
+    /// would refuse to, or when the space has no folder yet.
+    pub fn expected_session(space: Option<&str>) -> Option<Session> {
+        Self::check_environment(None).ok()?;
+        let installed = env::current_exe().is_ok_and(|exe| exe.with_file_name("un").is_file());
+        let (home, space) = Self::place(None, space, installed)?;
+        let folder = home.join("spaces").join(space);
+        folder.is_dir().then(|| Session::in_space(&folder))
+    }
+
+    fn check_environment(home: Option<&Path>) -> io::Result<()> {
         if env::var("UNBLOCK_TEST_KERNEL").as_deref() == Ok("1")
             && home.is_none()
             && env::var_os("UNBLOCK_HOME").is_none_or(|home| home.is_empty())
@@ -62,6 +72,11 @@ impl Workspace {
                 ));
             }
         }
+        Ok(())
+    }
+
+    pub fn ensure_in(home: Option<&Path>, space: Option<&str>) -> io::Result<Self> {
+        Self::check_environment(home)?;
         let sibling = env::current_exe()?.with_file_name("un");
         if let Some(running) = Self::running(home, space, sibling.is_file()) {
             return Ok(running);
@@ -104,9 +119,12 @@ impl Workspace {
         Ok(serde_json::from_slice(&output.stdout)?)
     }
 
-    /// The kernel already serving this home and space, found where `un serve` puts its socket.
-    /// None leaves the CLI to start one, or to say what is wrong.
-    fn running(home: Option<&Path>, space: Option<&str>, installed: bool) -> Option<Self> {
+    /// The home and space a launch opens.
+    fn place(
+        home: Option<&Path>,
+        space: Option<&str>,
+        installed: bool,
+    ) -> Option<(PathBuf, String)> {
         let home = match home {
             Some(home) => home.to_owned(),
             None => match env::var_os("UNBLOCK_HOME") {
@@ -121,6 +139,13 @@ impl Workspace {
             .or_else(|| env::var("UNBLOCK_SPACE").ok())
             .filter(|space| !space.is_empty())
             .unwrap_or_else(|| "default".into());
+        Some((home, space))
+    }
+
+    /// The kernel already serving this home and space, found where `un serve` puts its socket.
+    /// None leaves the CLI to start one, or to say what is wrong.
+    fn running(home: Option<&Path>, space: Option<&str>, installed: bool) -> Option<Self> {
+        let (home, space) = Self::place(home, space, installed)?;
         let set = |name| env::var_os(name).filter(|value| !value.is_empty());
         if let Some(runtime) = set("XDG_RUNTIME_DIR") {
             return Self::serving(home, space, Path::new(&runtime));
@@ -150,13 +175,7 @@ impl Workspace {
     }
 
     pub fn session(&self) -> Session {
-        Session::open(
-            &self
-                .home
-                .join("spaces")
-                .join(&self.space)
-                .join("desktop.json"),
-        )
+        Session::in_space(&self.home.join("spaces").join(&self.space))
     }
 }
 
@@ -236,6 +255,7 @@ const UNSAVED_MOST: Duration = Duration::from_secs(1);
 
 enum Update {
     Navigation(Vec<u8>),
+    Shown(String),
     Drafts(Drafts),
     Edit(String, String),
     Dispatch(Box<dyn FnOnce() + Send>),
@@ -257,6 +277,8 @@ fn settled(rx: &mpsc::Receiver<Update>, first: Update) -> Vec<Update> {
 
 pub(crate) struct Session {
     pub path: PathBuf,
+    /// What the last window showed, which the next draws until its kernel answers.
+    shown: PathBuf,
     previous: RefCell<Vec<u8>>,
     pub saved: RefCell<Drafts>,
     tx: Option<mpsc::Sender<Update>>,
@@ -273,25 +295,34 @@ impl Drop for Session {
 }
 
 impl Session {
-    /// Keeps a window's selection and layout in `path` and its drafts in a file beside it.
+    fn in_space(folder: &Path) -> Self {
+        Self::open(&folder.join("desktop.json"))
+    }
+
+    /// Keeps a window's selection and layout in `path`, and its drafts and what it showed in files
+    /// beside it.
     pub fn open(path: &Path) -> Self {
         let path = path.to_owned();
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
         let drafts = path.with_file_name(format!("{name}-drafts.json"));
+        let shown = path.with_file_name(format!("{name}-shown.json"));
         let previous = read(&path).unwrap_or_default();
         let saved = Drafts::load(&drafts);
         let (tx, rx) = mpsc::channel();
         let mut state = saved.clone();
         let session_path = path.clone();
+        let shown_path = shown.clone();
         let worker = thread::spawn(move || {
             let mut previous_state = state.clone();
             while let Ok(first) = rx.recv() {
                 let mut navigation = None;
+                let mut drawn = None;
                 let mut changed = false;
                 let mut forward = None;
                 for update in settled(&rx, first) {
                     match update {
                         Update::Navigation(bytes) => navigation = Some(bytes),
+                        Update::Shown(state) => drawn = Some(state),
                         Update::Drafts(snapshot) => {
                             state = snapshot;
                             changed = true;
@@ -317,10 +348,16 @@ impl Session {
                 {
                     eprintln!("Could not save the desktop session: {error}");
                 }
+                if let Some(state) = drawn
+                    && let Err(error) = write(&shown, state.as_bytes())
+                {
+                    eprintln!("Could not save what the window showed: {error}");
+                }
             }
         });
         Self {
             path: session_path,
+            shown: shown_path,
             previous: RefCell::new(previous),
             saved: RefCell::new(saved),
             tx: Some(tx),
@@ -342,6 +379,24 @@ impl Session {
     pub fn load(&self) -> Option<Data> {
         let value: serde_json::Value = serde_json::from_slice(&self.previous.borrow()).ok()?;
         value.is_object().then(|| Data::from_json(&value))
+    }
+
+    /// What the last window saved with `keep_shown`.
+    pub fn shown(&self) -> Option<Data> {
+        let value: serde_json::Value = serde_json::from_slice(&read(&self.shown)?).ok()?;
+        Some(Data::from_json(&value))
+    }
+
+    /// Whether both keep the same window.
+    pub fn is_same(&self, other: &Self) -> bool {
+        let folder = |session: &Self| session.path.parent()?.canonicalize().ok();
+        self.path == other.path
+            || (self.path.file_name() == other.path.file_name()
+                && folder(self).is_some_and(|own| folder(other) == Some(own)))
+    }
+
+    pub fn keep_shown(&self, state: String) {
+        let _ = self.tx.as_ref().unwrap().send(Update::Shown(state));
     }
 
     pub fn save(&self, state: &str) {

@@ -48,6 +48,10 @@ module.exports = function createRoutines({ invoke, subscribe, unsubscribe, ctx, 
       else stream = null;
       return true;
     },
+    remember: () => [...all.values()],
+    recall(automations) {
+      all = new Map(automations.map((each) => [each.id, each]));
+    },
     disconnect() {
       stream = null;
       kinds.disconnect();

@@ -180,15 +180,9 @@ function byRepository(list) {
   return new Map([...known].filter(([, project]) => project));
 }
 
-function listedProjects(frame) {
-  if (frame.error) {
-    revealProject = null;
-    listError = rpc.reason(frame.error, "Unable to load projects. Reopen New thread to try again.");
-    return;
-  }
-  projectsReady = true;
+function keepProjects(list) {
   projects = new Map();
-  for (const project of frame.result.projects) {
+  for (const project of list) {
     projects.set(project.id, {
       id: project.id,
       title: project.title,
@@ -202,8 +196,18 @@ function listedProjects(frame) {
       repositoryIdentity: project.repositoryIdentity,
     });
   }
-  icons.listed(frame.result.projects);
   projectsByRepository = byRepository(projects.values());
+}
+
+function listedProjects(frame) {
+  if (frame.error) {
+    revealProject = null;
+    listError = rpc.reason(frame.error, "Unable to load projects. Reopen New thread to try again.");
+    return;
+  }
+  projectsReady = true;
+  icons.listed(frame.result.projects);
+  keepProjects(frame.result.projects);
   if (restoringProject) {
     draftTarget = projects.get(restoringProject) ?? noProject;
     restoringProject = null;
@@ -366,6 +370,7 @@ function watchNotifications() {
   });
 }
 
+const valuesOf = (settings) => Object.fromEntries(settings.map(({ id, value }) => [id, value]));
 const wants = (id) => preferences[id] !== false;
 
 /** An alert of the linked machine `name`, as this computer's own settings want it, or null. */
@@ -678,7 +683,7 @@ function receive(answer) {
     watchNotifications();
     watchLinked();
     if (before !== pages.preferences()) {
-      const next = Object.fromEntries(pages.preferences().map((entry) => [entry.id, entry.value]));
+      const next = valuesOf(pages.preferences());
       const grouping = next["threads.sidebarGrouping"];
       const changed = grouping && grouping !== preferences["threads.sidebarGrouping"];
       const reflow =
@@ -1036,6 +1041,22 @@ function disconnect() {
   }
 }
 
+/** Opens what the last window had open. */
+function reopen(saved) {
+  if (typeof saved.selection === "string" && saved.selection) {
+    if (typeof saved.machine === "string") placed.set(saved.selection, saved.machine);
+    if (saved.selection === "new") {
+      const projectId = saved.project ?? null;
+      const groupId = saved.group ?? null;
+      const left = drafts.get(saved.draft) ? saved.draft : drafts.left(projectId, groupId);
+      openDraft(
+        left ?? drafts.start({ projectId, groupId, detached: saved.draftDetached === true }),
+      );
+    } else selection = saved.selection;
+  }
+  pages.restore(saved);
+}
+
 function select(id, project, member, machine) {
   if (machine && !snapshot.threads.has(id)) placed.set(id, machine);
   pages.showThread();
@@ -1239,6 +1260,46 @@ module.exports = {
       ...panels.session(),
       ...pages.session(),
     });
+  },
+  /** What this window shows, for the next one to draw before the kernel answers. */
+  remember() {
+    if (!projectsReady || !pages.preferences().length) return null;
+    return JSON.stringify({
+      ...data,
+      layout,
+      offPage,
+      listed: projects && [...projects.values()],
+      machines: [...machines].map(([name, { label: called, icon, rows, projects: theirs }]) => ({
+        name,
+        label: called,
+        icon,
+        rows,
+        projects: theirs,
+      })),
+      pages: pages.remember(),
+    });
+  },
+  /** Draws what the last window `saved`, and what it had open, until the kernel answers. */
+  recall({
+    layout: grouped,
+    offPage: unlisted,
+    listed: known,
+    machines: linked,
+    pages: around,
+    ...rest
+  }) {
+    data = rest;
+    layout = grouped;
+    for (const { name, ...machine } of linked)
+      machines.set(name, { ...machine, images: new Map() });
+    pages.recall(around);
+    preferences = valuesOf(pages.preferences());
+    if (known) keepProjects(known);
+    reindex();
+    reopen(restoring);
+    restoring = null;
+    offPage = unlisted;
+    return around.theme;
   },
   select,
   shortcuts: keymap.receive,
@@ -1464,18 +1525,7 @@ module.exports = {
           ? { canStartSpaces: restoring.canStartSpaces, linkedBots: restoring.linkedBots }
           : restoring;
       restoring = null;
-      if (typeof saved.selection === "string" && saved.selection) {
-        if (typeof saved.machine === "string") placed.set(saved.selection, saved.machine);
-        if (saved.selection === "new") {
-          const projectId = saved.project ?? null;
-          const groupId = saved.group ?? null;
-          const left = drafts.get(saved.draft) ? saved.draft : drafts.left(projectId, groupId);
-          openDraft(
-            left ?? drafts.start({ projectId, groupId, detached: saved.draftDetached === true }),
-          );
-        } else selection = saved.selection;
-      }
-      pages.restore(saved);
+      reopen(saved);
     }
     selection ??= snapshot.threads.keys().next().value;
     const current = snapshot.threads.get(selection);

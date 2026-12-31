@@ -265,6 +265,14 @@ function createBotHomes({
         home.routines.disconnect();
       }
     },
+    /** This machine's bots. Those of the others are in the window's session. */
+    remember: () => (here.loaded ? { bots: here.items, routines: here.routines.remember() } : null),
+    recall(saved) {
+      here.items = [...saved.bots];
+      here.routines.recall(saved.routines);
+      here.loaded = true;
+      roster = null;
+    },
     session: () =>
       [...homes.values()].flatMap(({ link, label, items }) =>
         link && items.length ? [{ link, label, bots: items.map(card) }] : [],
