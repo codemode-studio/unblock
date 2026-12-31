@@ -757,13 +757,8 @@ module.exports = {
         }),
       ]);
     }
-    const asked = input.tab.branchRange
-      ? "branch-range"
-      : input.tab.uncommitted
-        ? "working-tree"
-        : null;
-    if (asked && state.serial !== input.tab.serial) {
-      state.source = state.sources.find((source) => source.kind === asked) ?? state.source;
+    if (input.tab.branchRange && state.serial !== input.tab.serial) {
+      state.source = state.sources.find((source) => source.kind === "branch-range") ?? state.source;
     }
     state.serial = input.tab.serial;
     const source = state.source;

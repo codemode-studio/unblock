@@ -442,7 +442,6 @@
         "base": "main",
         "additions": 3,
         "deletions": 1,
-        "uncommitted": 1,
         "pullRequest": {
           "number": 41,
           "title": "Restore the last workspace after a restart",
@@ -1034,8 +1033,7 @@
         "branch": "un/002c41e2a9",
         "base": "main",
         "additions": 2,
-        "deletions": 2,
-        "uncommitted": 1
+        "deletions": 2
       }
     },
     "thread-003": {
@@ -1291,7 +1289,6 @@
         "base": "main",
         "additions": 13,
         "deletions": 5,
-        "uncommitted": 2,
         "pullRequest": {
           "number": 218,
           "title": "Upgrade release scripts to Effect 4",
@@ -1521,8 +1518,7 @@
         "branch": "un/004c41e2a9",
         "base": "main",
         "additions": 3,
-        "deletions": 0,
-        "uncommitted": 0
+        "deletions": 0
       }
     },
     "thread-005": {
@@ -1806,8 +1802,7 @@
         "branch": "un/005c41e2a9",
         "base": "main",
         "additions": 2,
-        "deletions": 0,
-        "uncommitted": 0
+        "deletions": 0
       }
     },
     "thread-006": {
@@ -2266,8 +2261,7 @@
         "branch": "un/006c41e2a9",
         "base": "main",
         "additions": 2,
-        "deletions": 1,
-        "uncommitted": 1
+        "deletions": 1
       }
     },
     "thread-007": {
@@ -3704,7 +3698,6 @@
         "base": "main",
         "additions": 4,
         "deletions": 1,
-        "uncommitted": 1,
         "pullRequest": {
           "number": 212,
           "title": "Port the file manager to Linux",
@@ -4038,8 +4031,7 @@
         "branch": "un/018c41e2a9",
         "base": "main",
         "additions": 3,
-        "deletions": 0,
-        "uncommitted": 0
+        "deletions": 0
       }
     }
   }

@@ -2359,16 +2359,7 @@ function receive(answer) {
     details.gitKey = null;
     details.repo = null;
     if (frame.error) details.gitError = rpc.reason(frame.error, "Could not read Git status.");
-    else if (frame.result.isRepo) {
-      const { refName, branchChanges } = frame.result;
-      details.repo = {
-        branch: refName,
-        base: branchChanges?.baseRef,
-        additions: branchChanges?.insertions,
-        deletions: branchChanges?.deletions,
-        uncommitted: frame.result.workingTree?.fileCount,
-      };
-    }
+    else if (frame.result.isRepo) details.repo = { branch: frame.result.refName };
     return;
   }
   if (terminal?.receive(frame)) return;

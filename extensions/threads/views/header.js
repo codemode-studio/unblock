@@ -256,26 +256,26 @@ function usageItem(window) {
 }
 
 function contextItem(use, compactContext) {
-  const item = tooltip({ text: use.text, side: "left" }, [
-    menuItem({
-      key: "details-context",
-      symbol: "context",
-      title: "Context",
-      titleNode: row({ grow: 1, minW: 0, gap: 12, align: "center" }, [
-        label("Context", "control", { color: "text-strong", shrink: false }),
-        meterBar({ percent: use.percent, fill: "text-weak", grow: 1 }),
-      ]),
-      readOnly: true,
-      height: 34,
-      trailing: [
-        label(use.percent + "%", "control", {
-          color: "text-weaker",
-          tabular: true,
-          shrink: false,
-        }),
-      ],
-    }),
-  ]);
+  const item = menuItem({
+    key: "details-context",
+    leading: row({ w: menuLayout.lead, justify: "center" }, [
+      contextRing(use, "details-context-ring"),
+    ]),
+    title: "Context",
+    titleNode: row({ grow: 1, minW: 0, gap: 12, align: "center" }, [
+      label("Context", "control", { color: "text-strong", shrink: false }),
+      meterBar({ percent: use.percent, fill: "text-weak", grow: 1 }),
+    ]),
+    readOnly: true,
+    height: 34,
+    trailing: [
+      label(tokens(use.usedTokens) + "/" + tokens(use.maxTokens), "control", {
+        color: "text-weaker",
+        tabular: true,
+        shrink: false,
+      }),
+    ],
+  });
   if (!compactContext) return item;
   return row({ w: "full", align: "center", pr: menuLayout.rowPad, shrink: false }, [
     col({ grow: 1, minW: 0 }, [item]),
@@ -371,10 +371,6 @@ function openInMenu({ apps, preferred }, openIn) {
   );
 }
 
-function changeCount(sign, count, color) {
-  return label(sign + (count ?? 0), "reference", { color: count ? color : "text-weaker" });
-}
-
 function subagentsSection({ records, providers, open: show, openList }) {
   if (!records.size) return [];
   return [
@@ -406,7 +402,6 @@ function detailsMenu({
 }) {
   const { threadId } = thread;
   const repo = live ? live.repo : git(threadId);
-  const changes = repo?.base && (repo.additions || repo.deletions);
   const option = menuItems(sub, (key) => (sub = key));
   const named = machine?.name || machine?.error;
   const checkout = !live || live.folder;
@@ -469,41 +464,6 @@ function detailsMenu({
         })
       : null,
     repo?.pullRequest ? pullRequest(repo.pullRequest, threadId) : null,
-    repo
-      ? menuItem({
-          key: "details-commit",
-          symbol: "commit",
-          title: "Commit",
-          height: 34,
-          disabled: !repo.uncommitted,
-          onPress: act(() => patch(threadId, { openPanel: { kind: "diff", uncommitted: true } })),
-          trailing: [
-            label(
-              repo.uncommitted
-                ? repo.uncommitted + (repo.uncommitted === 1 ? " file" : " files")
-                : "Nothing to commit",
-              "meta",
-            ),
-          ],
-        })
-      : null,
-    changes
-      ? menuItem({
-          key: "details-changes",
-          onPress: act(() =>
-            patch(threadId, {
-              openPanel: live ? { kind: "diff", branchRange: true, baseRef: repo.base } : "diff",
-            }),
-          ),
-          symbol: "diff",
-          title: "Changes",
-          height: 34,
-          trailing: [
-            changeCount("+", repo.additions, "status-success"),
-            changeCount("−", repo.deletions, "status-danger"),
-          ],
-        })
-      : null,
     hasScripts
       ? option({
           key: "details-script",
@@ -1012,6 +972,10 @@ function contextUse(context) {
   };
 }
 
+function contextRing({ fraction }, key) {
+  return progressRing({ key, fraction, w: 14, h: 14, shrink: false });
+}
+
 function contextMeter(context) {
   const use = contextUse(context);
   if (!use) return null;
@@ -1029,16 +993,7 @@ function contextMeter(context) {
         enter: "none",
         exit: "none",
       },
-      [
-        progressRing({
-          key: "context-ring",
-          fraction: use.fraction,
-          w: 14,
-          h: 14,
-          shrink: false,
-        }),
-        label(tokens(use.usedTokens), "reference"),
-      ],
+      [contextRing(use, "context-ring"), label(tokens(use.usedTokens), "reference")],
     ),
   ]);
 }

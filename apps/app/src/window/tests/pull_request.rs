@@ -666,6 +666,21 @@ fn live_pull_request_inline_review_checks_edit_merge_method_and_ci_artifacts() {
 }
 
 #[test]
+fn view_diff_compares_the_checkout_with_the_branch_a_pull_request_merges_into() {
+    let (mut rt, rx) = live_header();
+    linked_row(&mut rt, 7);
+    open_pull_request(&mut rt);
+    let stream = followed(&rx, 7);
+    deliver(&mut rt, &stream, detail(7, json!({"baseBranch": "develop"})));
+    rt.click("pr-tab-code");
+    rt.frame(0.2);
+    rt.click("review-diff");
+    rt.frame(0.5);
+    let compared = panel::next_call(&rx, "git.diff");
+    assert_eq!(compared["params"]["input"]["baseRef"], "develop");
+}
+
+#[test]
 fn a_thread_watches_its_pull_request_until_checks_finish_or_it_merges() {
     let (mut rt, rx) = live_runtime();
     let thread = connect(&mut rt, &rx);

@@ -332,30 +332,6 @@ fn a_written_message_never_replaces_what_was_typed_since_or_lands_in_another_thr
 }
 
 #[test]
-fn the_commit_row_counts_uncommitted_files_and_opens_them_over_another_comparison() {
-    let (mut rt, rx) = review(THREE);
-    rt.click("diff-scope");
-    rt.click("scope-branch-range");
-    rt.frame(0.3);
-    rx.try_iter().for_each(drop);
-    rt.click("thread-details");
-    rt.frame(0.3);
-    let status = json!({"isRepo":true,"refName":"main","workingTree":{"files":[],"fileCount":3}});
-    reply(&mut rt, &next_call(&rx, "git.refresh"), status);
-    rt.frame(0.2);
-    assert!(shows(&rt, "3 files"));
-    rt.click("details-commit");
-    rt.frame(0.3);
-    reply(&mut rt, &next_call(&rx, "git.diff"), sources(THREE));
-    rt.frame(0.3);
-    assert_eq!(
-        element(&rt, "diff-scope").label.as_deref(),
-        Some("Uncommitted")
-    );
-    assert!(rt.find("commit-bar").is_some());
-}
-
-#[test]
 fn a_read_during_a_commit_that_fails_leaves_the_ticks_and_the_message() {
     for lost in [false, true] {
         let (mut rt, rx) = review(THREE);

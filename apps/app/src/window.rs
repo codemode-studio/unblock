@@ -9418,6 +9418,10 @@ diff --git a/unresolved "b/\377"
         assert!(rt.find("context").is_none());
         deliver(&mut rt, &stream, update(1024));
         assert!(shows(&rt, "1K"));
+        for (used, shown) in [(999_949, "999.9K"), (999_950, "1M"), (1_250_000_000, "1.3B")] {
+            deliver(&mut rt, &stream, update(used));
+            assert!(shows(&rt, shown), "{used} should show as {shown}");
+        }
         deliver(
             &mut rt,
             &stream,
@@ -9454,7 +9458,7 @@ diff --git a/unresolved "b/\377"
     }
 
     #[test]
-    fn live_details_opens_files_and_branch_changes_in_the_actual_checkout() {
+    fn live_details_leave_changes_to_the_header_and_follow_the_actual_checkout() {
         let (mut rt, rx) = live_header();
         sidebar_change(
             &mut rt,
@@ -9468,73 +9472,28 @@ diff --git a/unresolved "b/\377"
         open_details(&mut rt);
         let opening = rect(&rt, "thread-details-menu");
         let [x, _, w, _] = rect(&rt, "right-panel");
-        assert_eq!(opening, [x + w - 300., 52., 300., 221.]);
+        assert_eq!(opening, [x + w - 300., 52., 300., 153.]);
         let refresh = checkout_read(&rx, "/worktree");
-        assert!(shows(&rt, "+7") && element(&rt, "details-changes").focusable);
         reply(&mut rt, &refresh, status);
         assert_eq!(opening, rect(&rt, "thread-details-menu"));
-        assert!(shows(&rt, "Studio") && shows(&rt, "retry"));
-        assert!(shows(&rt, "Worktree") && shows(&rt, "Changes"));
-        assert!(shows(&rt, "+7") && shows(&rt, "−2"));
+        assert!(shows(&rt, "Studio") && shows(&rt, "retry") && shows(&rt, "Worktree"));
+        assert!(!shows(&rt, "2 files") && !shows(&rt, "+7") && !shows(&rt, "−2"));
         for key in ["details-script", "pull-request"] {
             assert!(rt.find(key).is_none(), "unsupported action {key}");
         }
         assert!(rx.try_recv().is_err());
-        rt.click("details-changes");
-        rt.frame(0.5);
-        assert!(rt.find("thread-details-menu").is_none());
-        let diff = rx.try_recv().unwrap();
-        assert_eq!(
-            diff["params"],
-            json!({"id":"git.diff","input":{"folder":"/worktree","baseRef":"develop","includeFileFingerprints":true}})
-        );
-        assert_eq!(rx.try_recv().unwrap()["params"]["id"], "git.edits");
-        reply(
-            &mut rt,
-            &diff,
-            json!({"sources":[
-                {"id":"working-tree","kind":"working-tree","title":"Uncommitted","diff":""},
-                {"id":"branch-range","kind":"branch-range","title":"Changes vs develop","diff":""}
-            ]}),
-        );
-        assert_eq!(
-            element(&rt, "diff-scope").label.as_deref(),
-            Some("Changes vs develop")
-        );
-        open_details(&mut rt);
-        let changed = checkout_read(&rx, "/worktree");
-        assert!(shows(&rt, "Studio") && shows(&rt, "retry") && shows(&rt, "+7"));
-        assert!(element(&rt, "details-changes").focusable);
-        reply(
-            &mut rt,
-            &changed,
-            json!({"isRepo":true,"refName":"other","branchChanges":{"baseRef":"develop","insertions":3,"deletions":0}}),
-        );
-        rt.click("details-changes");
+        rt.click("thread-details");
         rt.frame(0.3);
-        let refresh = rx
-            .try_recv()
-            .expect("an already-open diff must refresh when opening the new comparison");
-        assert_eq!(refresh["params"], diff["params"]);
-        assert!(rt.find("diff-loading").is_none());
-        reply(
-            &mut rt,
-            &refresh,
-            json!({"sources":[{"id":"branch-range","kind":"branch-range","title":"Changes vs develop","diff":""}]}),
-        );
         open_details(&mut rt);
         let git = checkout_read(&rx, "/worktree");
         receive(
             &mut rt,
             Data::from_json(&json!({"id":git["id"],"error":{"message":"Checkout unavailable"}})),
         );
-        assert!(shows(&rt, "Checkout unavailable") && rt.find("details-changes").is_none());
+        assert!(shows(&rt, "Checkout unavailable") && rt.find("details-branch").is_none());
         rt.click("thread-details");
         rt.frame(0.3);
-        rt.click("panel-new");
-        rt.frame(0.3);
-        rt.click("surface-folder");
-        rt.frame(0.5);
+        open_surface(&mut rt, "surface-folder");
         assert_eq!(
             rx.try_recv().unwrap()["params"],
             json!({"id":"projects.listEntries","input":{"cwd":"/worktree"}})
@@ -9567,10 +9526,15 @@ diff --git a/unresolved "b/\377"
         };
         deliver(&mut rt, &agents, limits(38));
         open_details(&mut rt);
-        for text in ["Session", "62%", "Weekly", "39%", "Context", "16%"] {
+        for text in ["Session", "62%", "Weekly", "39%", "Context", "32K/200K"] {
             assert!(shows(&rt, text), "missing {text}");
         }
         assert!(!shows(&rt, "Weekly other") && !shows(&rt, "Weekly past"));
+        let mut ring = |key: &str| {
+            let pixels = rt.capture_subtree_pixels(key).unwrap();
+            pixels.to_rgba().unwrap().2
+        };
+        assert!(ring("details-context-ring") == ring("context-ring"));
         let opening = rect(&rt, "thread-details-menu");
         deliver(&mut rt, &agents, limits(95));
         assert!(shows(&rt, "5%") && !shows(&rt, "62%"));
@@ -9665,7 +9629,7 @@ diff --git a/unresolved "b/\377"
     }
 
     #[test]
-    fn live_details_ignores_old_replies_and_hides_changes_on_a_clean_checkout() {
+    fn live_details_ignores_old_replies() {
         let (mut rt, rx) = live_header();
         open_details(&mut rt);
         let old_git = checkout_read(&rx, "/repo");
@@ -9690,7 +9654,7 @@ diff --git a/unresolved "b/\377"
             json!({"isRepo":true,"refName":"old","branchChanges":{"baseRef":"main","insertions":1,"deletions":0}}),
         );
         assert!(shows(&rt, "Studio") && shows(&rt, "main"));
-        assert!(rt.find("details-changes").is_none() && !shows(&rt, "old"));
+        assert!(!shows(&rt, "old"));
         sidebar_change(
             &mut rt,
             json!({"kind":"row.updated","row":{"threadId":"t","projectId":"p","worktreePath":"/other","title":"Live","section":"active","orderKey":"a","updatedAt":"2026-12-15T10:10:00Z"}}),
@@ -10487,12 +10451,12 @@ diff --git a/unresolved "b/\377"
 
         rt.click("thread-details");
         rt.frame(0.3);
-        assert!(rt.find("details-commit").is_some());
+        assert!(rt.find("thread-details-menu").is_some());
         let before = rt.find("selection-thread-001");
         rt.pointer_down(700., 600.);
         rt.pointer_up(700., 600.);
         rt.frame(0.3);
-        assert!(rt.find("details-commit").is_none());
+        assert!(rt.find("thread-details-menu").is_none());
         assert_eq!(rt.find("selection-thread-001"), before);
 
         rt.click("thread-003");

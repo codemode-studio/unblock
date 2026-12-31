@@ -147,7 +147,7 @@ function activate(panel, target) {
   if (kind === "code") Object.assign(tab, { line: null, side: null });
   if (kind === "subagents") Object.assign(tab, { side: null, title: info.title });
   if (kind === "files") tab.reveal = null;
-  if (kind === "diff") Object.assign(tab, { branchRange: false, uncommitted: false });
+  if (kind === "diff") tab.branchRange = false;
   if (kind === "pull-request" && tab.link && !tab.link.viaIssue && request.link?.viaIssue)
     Object.assign(tab, request, { serial, link: tab.link });
   else Object.assign(tab, request, { serial });

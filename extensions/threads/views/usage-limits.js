@@ -157,7 +157,14 @@ function formatResetTime(iso, nowMs = Date.now()) {
 }
 
 function tokens(count) {
-  return count >= 1000 ? (count / 1000).toFixed(1).replace(/\.0$/, "") + "K" : String(count);
+  const units = ["", "K", "M", "B", "T"];
+  let size = count;
+  let unit = 0;
+  while (size >= (unit ? 999.95 : 1000) && unit < units.length - 1) {
+    size /= 1000;
+    unit++;
+  }
+  return size.toFixed(1).replace(/\.0$/, "") + units[unit];
 }
 
 module.exports = {
