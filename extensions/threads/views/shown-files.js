@@ -147,7 +147,8 @@ module.exports = function createShownFiles({ call, machineOf, isDraft, changed }
       shown.image = true;
       const { file, error } = shown;
       if (!file) return file === null ? { failed: error } : undefined;
-      return { path: file.path, held: file.held, revision: file.modifiedAt };
+      const { held, modifiedAt, without } = file;
+      return { path: file.path, held, revision: modifiedAt, without };
     },
     /** `entry`, a 3D model the person opened, as `file`, or the `node` to show until then. */
     bringModel: (threadId, entry) => bring(threadId, entry, "grid", "model"),

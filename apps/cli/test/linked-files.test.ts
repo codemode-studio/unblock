@@ -17,6 +17,7 @@ import {
 import { computer, link, SLOW } from "./sync-kernels.ts";
 
 interface Place {
+  readonly without?: ReadonlyArray<string>;
   readonly path: string;
   readonly sizeBytes: number;
   readonly head?: string;
@@ -157,6 +158,19 @@ const buffers = (uri: string) => JSON.stringify({ buffers: [{ uri }], images: []
 const data = (type: string, text: string) =>
   `data:${type};base64,${Buffer.from(text).toString("base64")}`;
 
+const glb = (model: object, binary: string) => {
+  const chunk = (type: string, text: string, pad: string) => {
+    const body = text.padEnd(Math.ceil(text.length / 4) * 4, pad);
+    const size = Buffer.alloc(4);
+    size.writeUInt32LE(body.length);
+    return size.toString("latin1") + type + body;
+  };
+  const chunks = chunk("JSON", JSON.stringify(model), " ") + chunk("BIN\0", binary, "\0");
+  const start = Buffer.from("glTF\u0002\0\0\0\0\0\0\0", "latin1");
+  start.writeUInt32LE(12 + chunks.length, 8);
+  return Buffer.concat([start, Buffer.from(chunks, "latin1")]);
+};
+
 it(
   "makes a 3D model one file with its parts inside, here and on a linked machine, takes no part from outside, and exports Blender's",
   SLOW,
@@ -166,8 +180,15 @@ it(
     const exporter = `#!/bin/sh
 case "$*" in *broken.blend*) exit 1;; esac
 for last; do :; done
-to=$(printf %s "$last" | sed 's/.*filepath="\\([^"]*\\)".*/\\1/')
-printf 'exported ' > "$to"
+folder=$(dirname "$4")
+case "$last" in
+*blend_paths*)
+  to=$(printf %s "$last" | sed -n 's/^open("\\([^"]*\\)".*/\\1/p')
+  printf '["%s/skin.png", "%s/gone.png"]' "$folder" "$folder" > "$to" ;;
+*)
+  to=$(printf %s "$last" | sed 's/.*filepath="\\([^"]*\\)".*/\\1/')
+  { printf 'exported with '; cat "$folder/skin.png"; } > "$to" ;;
+esac
 `;
     NodeFS.writeFileSync(blender, exporter, { mode: 0o755 });
     vi.stubEnv("UNBLOCK_BLENDER", blender);
@@ -175,7 +196,7 @@ printf 'exported ' > "$to"
       const [here, studio] = await Promise.all([computer("macbook"), computer("studio")]);
       await link(here, studio, "studio", "full-access");
       const folder = repository(NodePath.join(studio.home, "monodrive"));
-      const write = (name: string, text: string) => {
+      const write = (name: string, text: string | Buffer) => {
         const path = NodePath.join(folder, name);
         NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
         NodeFS.writeFileSync(path, text);
@@ -192,11 +213,18 @@ printf 'exported ' > "$to"
       );
       write("outside.gltf", buffers("../outside.bin"));
       write("secret.gltf", buffers("../.env"));
-      write("crate.obj", "mtllib crate.mtl\nv 0 0 0\n");
+      write("crate.obj", "mtllib crate.mtl\nmtllib looks/wood.mtl\nv 0 0 0\n");
       write(
         "crate.mtl",
         "newmtl a\nmap_Kd -s 2 2 2 -clamp on C:\\art\\skin.png\nmap_Bump no.png\n",
       );
+      write("looks/wood.mtl", "newmtl b\nmap_Kd images/wood.png\n");
+      write("looks/images/wood.png", "wood");
+      write(
+        "crate.glb",
+        glb({ buffers: [{ byteLength: 4 }, { uri: "the%20parts/crate.bin" }] }, "1234"),
+      );
+      write("alone.glb", glb({ buffers: [{ byteLength: 4 }] }, "1234"));
       write("crate.blend", "blend");
       write("broken.blend", "blend");
       const { threadId } = await studio.run(
@@ -218,6 +246,7 @@ printf 'exported ' > "$to"
       expect(whole.images[0]).toEqual({ uri: data("image/png", "skin") });
       expect(whole.images[1].uri).toMatch(/^data:image\/png/);
       expect(whole.images[2]).toEqual({ bufferView: 0 });
+      expect(gltf.without).toEqual(["gone.png"]);
 
       write("the parts/crate.bin", "other geometry");
       const again = await here.run(far("crate.gltf"));
@@ -225,16 +254,40 @@ printf 'exported ' > "$to"
         data("application/octet-stream", "other geometry"),
       );
 
-      const obj = NodeFS.readFileSync((await here.run(far("crate.obj"))).path, "utf8");
+      const binary = await here.run(far("crate.glb"));
+      expect(NodeFS.readFileSync(binary.path)).toEqual(
+        glb(
+          {
+            buffers: [
+              { byteLength: 4 },
+              { uri: data("application/octet-stream", "other geometry") },
+            ],
+          },
+          "1234",
+        ),
+      );
+      expect((await studio.run(invoke<Place>("threads.file", model("alone.glb")))).path).toBe(
+        NodePath.join(NodeFS.realpathSync(folder), "alone.glb"),
+      );
+
+      const crate = await here.run(far("crate.obj"));
+      expect(crate.without).toEqual(["no.png"]);
+      const obj = NodeFS.readFileSync(crate.path, "utf8");
       const [, library = ""] = obj.match(/^mtllib data:text\/plain;base64,(\S+)$/m) ?? [];
       expect(Buffer.from(library, "base64").toString()).toBe(
-        `newmtl a\nmap_Kd -s 2 2 2 ${data("image/png", "skin")}\n\n`,
+        `newmtl a\nmap_Kd -s 2 2 2 ${data("image/png", "skin")}\n\n\nnewmtl b\nmap_Kd ${data("image/png", "wood")}\n`,
       );
 
       const blend = await here.run(far("crate.blend"));
       expect(NodePath.basename(blend.path)).toBe("crate.glb");
-      expect(NodeFS.readFileSync(blend.path, "utf8")).toBe("exported ");
-      expect(await here.run(why(far("broken.blend")))).toContain("couldn't export broken.blend");
+      expect(NodeFS.readFileSync(blend.path, "utf8")).toBe("exported with skin");
+      expect(blend.without).toEqual(["gone.png"]);
+      write("skin.png", "new skin");
+      const painted = await here.run(far("crate.blend"));
+      expect(NodeFS.readFileSync(painted.path, "utf8")).toBe("exported with new skin");
+      expect(await here.run(why(far("broken.blend")))).toBe(
+        "threads.file failed: Blender couldn't export broken.blend.",
+      );
 
       const limited = { who: "person", level: "read-only" } as const;
       expect(

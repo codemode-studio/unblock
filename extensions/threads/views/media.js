@@ -12,6 +12,7 @@ const {
   row,
   icon,
   label,
+  lacks,
   radius,
 } = require("./view");
 
@@ -238,6 +239,7 @@ const model = (file, width, height, open) =>
       ]),
     ]),
     label(file.title, "meta", { w: "full", truncate: true, textAlign: "center" }),
+    file.at?.without?.length ? row({ w: "full", center: true }, [lacks(file.at.without)]) : null,
   ]);
 
 /** Models two beside each other, the first of an odd number across the whole width. */

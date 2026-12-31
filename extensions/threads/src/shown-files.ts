@@ -76,6 +76,9 @@ const File = Command.make("threads.file", {
       description: "How a text or a table starts.",
     }),
     data: Schema.optional(Schema.String),
+    without: Schema.optional(Schema.Array(Schema.String)).annotate({
+      description: "The images and materials a model names that aren't there.",
+    }),
   }),
 });
 type Input = typeof File.input.Type;
@@ -216,19 +219,31 @@ export const register = Effect.fnUntraced(function* (
           "Blender opens whatever files a scene names, so it needs a link with full access.",
         );
       }
-      const whole = yield* forModel(() =>
-        Models.wholeOf(file, (part) => found(part, reached, Models.isPart), MODEL_MOST),
-      );
-      if (whole === null) return file;
-      const path = yield* making.withPermit(
-        Effect.suspend(() =>
-          copies.keep(whole.key, whole.name, (_, to) =>
-            forModel((signal) => whole.write(to, signal)),
+      if (file.sizeBytes > MODEL_MOST) {
+        return yield* refuse(`${NodePath.basename(file.path)} is too large to show here.`);
+      }
+      const made = ({ key, name, write }: Models.Whole) =>
+        making.withPermit(
+          Effect.suspend(() =>
+            copies.keep(key, name, (_, to) => forModel((signal) => write(to, signal))),
           ),
-        ),
-      );
+        );
+      const whole = Models.isBlend(file.path)
+        ? yield* made(Models.usedBy(file)).pipe(
+            Effect.flatMap((used) => forModel(() => Models.scene(file, used))),
+          )
+        : yield* forModel(() =>
+            Models.wholeOf(file, (part) => found(part, reached, Models.isPart), MODEL_MOST),
+          );
+      if (whole === null) return file;
+      const path = yield* made(whole);
       const { size } = yield* forModel(() => NodeFS.promises.stat(path));
-      return { path, sizeBytes: size, modifiedAt: whole.modifiedAt };
+      return {
+        path,
+        sizeBytes: size,
+        modifiedAt: whole.modifiedAt,
+        ...(whole.without.length > 0 && { without: whole.without }),
+      };
     });
 
   const folderOf = Effect.fnUntraced(function* (threadId: ThreadId) {
@@ -284,7 +299,14 @@ export const register = Effect.fnUntraced(function* (
             },
             caller,
           })
-          .pipe(Effect.flatMap(Schema.decodeUnknownEffect(File.output)), Effect.mapError(failure));
+          .pipe(
+            Effect.flatMap(Schema.decodeUnknownEffect(File.output)),
+            Effect.mapError((error) =>
+              error._tag === "CallFailed"
+                ? new Command.Failure({ reason: error.detail })
+                : failure(error),
+            ),
+          );
       const file = yield* ask();
       const name = NodePath.basename(file.path);
       const kind = kindOf(name);

@@ -41,10 +41,12 @@ export interface Whole {
   readonly key: ReadonlyArray<string | number>;
   readonly modifiedAt: number;
   readonly name: string;
+  /** The names of the images and materials it is shown without. */
+  readonly without: ReadonlyArray<string>;
   readonly write: (to: string, signal: AbortSignal) => Promise<void>;
 }
 
-const nameOf = (path: string) => NodePath.basename(path);
+const nameOf = (path: string) => NodePath.basename(path.replaceAll("\\", "/"));
 
 const decoded = (uri: string) => {
   try {
@@ -61,12 +63,17 @@ const partsOf = (file: Found, find: Find, most: number) => {
   const folder = NodePath.dirname(file.path);
   return {
     all: () => [...parts.values()].filter((part) => part !== null),
-    /** The part written as `name`, there or beside the model, as when it came from another machine. */
-    async at(name: string) {
+    /**
+     * The part written as `name` in a file of the folder `from`, there or beside that file or the
+     * model, as when it came from another machine.
+     */
+    async at(name: string, from = folder) {
       const written = name.replaceAll("\\", "/");
       if (!isPart(written)) return null;
       for (const path of new Set([
+        NodePath.resolve(from, written),
         NodePath.resolve(folder, written),
+        NodePath.join(from, NodePath.basename(written)),
         NodePath.join(folder, NodePath.basename(written)),
       ])) {
         const known = parts.get(path);
@@ -92,10 +99,57 @@ interface Named {
 const isExternal = (part: Named): part is { uri: string } =>
   typeof part.uri === "string" && !part.uri.startsWith("data:");
 
+interface Gltf {
+  buffers?: Array<Named>;
+  images?: Array<Named>;
+}
+
+const GLB_START = 20;
+const GLB_MAGIC = 0x46546c67;
+const GLB_JSON = 0x4e4f534a;
+
+/** The glTF in a binary one and where the rest of it starts, or null when it isn't one. */
+const inGlb = async (path: string) => {
+  const file = await NodeFS.promises.open(path);
+  try {
+    const start = Buffer.alloc(GLB_START);
+    const { bytesRead } = await file.read(start, 0, GLB_START, 0);
+    if (
+      bytesRead < GLB_START ||
+      start.readUInt32LE(0) !== GLB_MAGIC ||
+      start.readUInt32LE(4) !== 2 ||
+      start.readUInt32LE(16) !== GLB_JSON
+    )
+      return null;
+    const size = start.readUInt32LE(12);
+    if (GLB_START + size > (await file.stat()).size) return null;
+    const json = Buffer.alloc(size);
+    await file.read(json, 0, size, GLB_START);
+    return { json: json.toString("utf8"), rest: GLB_START + size };
+  } finally {
+    await file.close();
+  }
+};
+
+const asGlb = (json: string, rest: Buffer) => {
+  const size = Buffer.byteLength(json);
+  const padded = Math.ceil(size / 4) * 4;
+  const start = Buffer.alloc(GLB_START + padded, " ");
+  start.writeUInt32LE(GLB_MAGIC, 0);
+  start.writeUInt32LE(2, 4);
+  start.writeUInt32LE(start.length + rest.length, 8);
+  start.writeUInt32LE(padded, 12);
+  start.writeUInt32LE(GLB_JSON, 16);
+  start.write(json, GLB_START);
+  return Buffer.concat([start, rest]);
+};
+
 const gltf = async (file: Found, find: Find, most: number): Promise<Whole | null> => {
   const name = nameOf(file.path);
-  const text = await NodeFS.promises.readFile(file.path, "utf8");
-  let model: { buffers?: Array<Named>; images?: Array<Named> };
+  const binary = /\.glb$/i.test(name) ? await inGlb(file.path) : undefined;
+  if (binary === null) return null;
+  const text = binary?.json ?? (await NodeFS.promises.readFile(file.path, "utf8"));
+  let model: Gltf;
   try {
     model = JSON.parse(text.replace(/^\uFEFF/, ""));
   } catch {
@@ -106,15 +160,23 @@ const gltf = async (file: Found, find: Find, most: number): Promise<Whole | null
   if (buffers.length + images.length === 0) return null;
   const parts = partsOf(file, find, most);
   const inlined: Array<readonly [Named, Found | null]> = [];
+  const without: Array<string> = [];
   for (const buffer of buffers) {
     const part = await parts.at(decoded(buffer.uri));
     if (part === null) throw new Unshowable(`${name} needs ${buffer.uri}, which isn't there.`);
     inlined.push([buffer, part]);
   }
-  for (const image of images) inlined.push([image, await parts.at(decoded(image.uri))]);
-  return whole(file, parts.all(), name, async () => {
+  for (const image of images) {
+    const written = decoded(image.uri);
+    const part = await parts.at(written);
+    if (part === null) without.push(written);
+    inlined.push([image, part]);
+  }
+  return whole(file, parts.all(), name, without, async () => {
     for (const [named, part] of inlined) named.uri = part === null ? BLANK : await dataOf(part);
-    return JSON.stringify(model);
+    const json = JSON.stringify(model);
+    if (binary === undefined) return json;
+    return asGlb(json, (await NodeFS.promises.readFile(file.path)).subarray(binary.rest));
   });
 };
 
@@ -128,33 +190,53 @@ const TEXTURE =
 /** The options of a texture the viewer reads. */
 const KEPT_OPTION = /-(?:[os](?:[ \t]+-?[\d.]+){3}|bm[ \t]+\S+)[ \t]+/g;
 
+interface Library {
+  readonly text: string;
+  readonly textures: ReadonlyMap<string, Found | null>;
+}
+
+const alone = async ({ text, textures }: Library) => {
+  const data = new Map<string, string>();
+  for (const [path, part] of textures) if (part) data.set(path, await dataOf(part));
+  return text.replace(TEXTURE, (_, map: string, options: string, path: string) => {
+    const image = data.get(path);
+    return image ? map + (options.match(KEPT_OPTION) ?? []).join("") + image : "";
+  });
+};
+
 const obj = async (file: Found, find: Find, most: number): Promise<Whole | null> => {
   const text = await NodeFS.promises.readFile(file.path, "utf8");
-  const libraries = [...text.matchAll(LIBRARY)].map(([, names = ""]) => names);
-  if (libraries.length === 0) return null;
+  const named = [...text.matchAll(LIBRARY)].map(([, names = ""]) => names);
+  if (named.length === 0) return null;
   const parts = partsOf(file, find, most);
-  const written: Array<string> = [];
-  for (const names of new Set(libraries)) {
+  const without: Array<string> = [];
+  const found = new Map<string, Found>();
+  for (const names of new Set(named)) {
     const one = await parts.at(names);
-    const found = one === null ? await Promise.all(names.split(/\s+/).map(parts.at)) : [one];
-    for (const library of new Set(found)) {
-      if (library !== null) written.push(await NodeFS.promises.readFile(library.path, "utf8"));
+    for (const name of one ? [names] : names.split(/\s+/)) {
+      const library = one ?? (await parts.at(name));
+      if (library) found.set(library.path, library);
+      else without.push(name);
     }
   }
-  const materials = written.join("\n").replaceAll("\r\n", "\n");
-  const textures = new Map<string, Found | null>();
-  for (const [, , , path = ""] of materials.matchAll(TEXTURE)) {
-    if (!textures.has(path)) textures.set(path, await parts.at(path));
+  const libraries: Array<Library> = [];
+  for (const { path } of found.values()) {
+    const written = (await NodeFS.promises.readFile(path, "utf8")).replaceAll("\r\n", "\n");
+    const textures = new Map<string, Found | null>();
+    for (const [, , , texture = ""] of written.matchAll(TEXTURE)) {
+      if (textures.has(texture)) continue;
+      const part = await parts.at(texture, NodePath.dirname(path));
+      textures.set(texture, part);
+      if (part === null) without.push(texture);
+    }
+    libraries.push({ text: written, textures });
   }
-  return whole(file, parts.all(), nameOf(file.path), async () => {
-    const data = new Map<string, string>();
-    for (const [path, part] of textures) if (part) data.set(path, await dataOf(part));
-    const alone = materials.replace(TEXTURE, (_, map: string, options: string, path: string) => {
-      const image = data.get(path);
-      return image ? map + (options.match(KEPT_OPTION) ?? []).join("") + image : "";
-    });
-    const library = `mtllib data:text/plain;base64,${Buffer.from(alone).toString("base64")}\n`;
-    return (written.length > 0 ? library : "") + text.replace(LIBRARY, "");
+  return whole(file, parts.all(), nameOf(file.path), without, async () => {
+    const written: Array<string> = [];
+    for (const library of libraries) written.push(await alone(library));
+    const inside = Buffer.from(written.join("\n")).toString("base64");
+    const library = written.length > 0 ? `mtllib data:text/plain;base64,${inside}\n` : "";
+    return library + text.replace(LIBRARY, "");
   });
 };
 
@@ -162,13 +244,15 @@ const whole = (
   file: Found,
   parts: ReadonlyArray<Found>,
   name: string,
-  written: () => Promise<string>,
+  without: ReadonlyArray<string>,
+  written: () => Promise<string | Buffer>,
 ): Whole => {
   const from = [file, ...parts];
   return {
     key: from.flatMap(({ path, sizeBytes, modifiedAt }) => [path, sizeBytes, modifiedAt]),
     modifiedAt: Math.max(...from.map(({ modifiedAt }) => modifiedAt)),
     name,
+    without: [...new Set(without.map(nameOf))],
     write: async (to) => NodeFS.promises.writeFile(to, await written(), { mode: 0o600 }),
   };
 };
@@ -191,11 +275,11 @@ const findBlender = async () => {
   return null;
 };
 
-const exported = async (from: string, to: string, signal: AbortSignal) => {
+/** Has Blender open the scene at `from` and run `script`, which writes `to`. */
+const inBlender = async (from: string, to: string, script: string, signal: AbortSignal) => {
   const name = nameOf(from);
   const blender = await findBlender();
   if (blender === null) throw new Unshowable(`Install Blender to see ${name}.`);
-  const script = `import bpy; bpy.ops.export_scene.gltf(filepath=${JSON.stringify(to)}, export_format='GLB')`;
   const args = [
     "--background",
     "--factory-startup",
@@ -219,24 +303,61 @@ const exported = async (from: string, to: string, signal: AbortSignal) => {
 
 export const isBlend = (path: string) => /\.blend$/i.test(path);
 
-const blend = (file: Found): Whole => ({
-  key: ["blend", file.path, file.sizeBytes, file.modifiedAt],
+/** Which files the scene `file` uses beside itself, as JSON that {@link scene} reads. */
+export const usedBy = (file: Found): Whole => ({
+  key: ["used", file.path, file.sizeBytes, file.modifiedAt],
   modifiedAt: file.modifiedAt,
-  name: `${NodePath.parse(file.path).name}.glb`,
-  write: (to, signal) => exported(file.path, to, signal),
+  name: "used.json",
+  without: [],
+  write: (to, signal) =>
+    inBlender(
+      file.path,
+      to,
+      `import bpy, glob, json
+used = set()
+for path in bpy.utils.blend_paths(absolute=True):
+    used.update(glob.glob(glob.escape(path).replace("<UDIM>", "[0-9]*")) or [path])
+open(${JSON.stringify(to)}, "w").write(json.dumps(sorted(used)))`,
+      signal,
+    ),
 });
+
+/** The Blender scene `file` with the files `used` lists, so that it is new when one of them is. */
+export const scene = async (file: Found, used: string): Promise<Whole> => {
+  const paths: ReadonlyArray<string> = JSON.parse(await NodeFS.promises.readFile(used, "utf8"));
+  const parts = await Promise.all(
+    paths.map(async (path) => {
+      const stat = await NodeFS.promises.stat(path).catch(() => null);
+      return { path, sizeBytes: stat?.size ?? -1, modifiedAt: Math.trunc(stat?.mtimeMs ?? -1) };
+    }),
+  );
+  return {
+    key: [file, ...parts].flatMap(({ path, sizeBytes, modifiedAt }) => [
+      path,
+      sizeBytes,
+      modifiedAt,
+    ]),
+    modifiedAt: Math.max(file.modifiedAt, ...parts.map(({ modifiedAt }) => modifiedAt)),
+    name: `${NodePath.parse(file.path).name}.glb`,
+    without: parts.filter(({ sizeBytes }) => sizeBytes < 0).map(({ path }) => nameOf(path)),
+    write: (to, signal) =>
+      inBlender(
+        file.path,
+        to,
+        `import bpy; bpy.ops.export_scene.gltf(filepath=${JSON.stringify(to)}, export_format='GLB')`,
+        signal,
+      ),
+  };
+};
 
 /** How to make the model `file` one file the viewer can read, or null when it already is. */
 export const wholeOf = async (file: Found, find: Find, most: number): Promise<Whole | null> => {
-  if (file.sizeBytes > most)
-    throw new Unshowable(`${nameOf(file.path)} is too large to show here.`);
   switch (NodePath.extname(file.path).toLowerCase()) {
+    case ".glb":
     case ".gltf":
       return gltf(file, find, most);
     case ".obj":
       return obj(file, find, most);
-    case ".blend":
-      return blend(file);
     default:
       return null;
   }

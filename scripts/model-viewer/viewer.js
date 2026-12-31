@@ -15,7 +15,6 @@ const NEAREST = 0.12;
 const FARTHEST = 4;
 const TURNS_FOR = 420;
 const SETTLES_FOR = 500;
-const KEPT = "view";
 
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const manager = new THREE.LoadingManager();
@@ -113,13 +112,7 @@ function shadowOf(size) {
   return shadow;
 }
 
-const kept = () => {
-  try {
-    return JSON.parse(sessionStorage.getItem(KEPT));
-  } catch {
-    return null;
-  }
-};
+const keeps = (view) => dispatchEvent(new CustomEvent("unblock-view", { detail: view }));
 
 async function show() {
   const answer = await fetch("/model");
@@ -194,7 +187,7 @@ async function show() {
   };
   const keep = () => {
     const seen = [offset().divideScalar(away), controls.target.clone().divideScalar(radius)];
-    sessionStorage.setItem(KEPT, JSON.stringify(seen.map((each) => each.toArray())));
+    keeps(seen.map((each) => each.toArray()));
   };
 
   const fit = () => {
@@ -213,9 +206,9 @@ async function show() {
 
   camera.position.copy(HOME).multiplyScalar(away);
   fit();
-  const before = kept();
-  if (before) {
-    const [from, target] = before.map((each) => new THREE.Vector3().fromArray(each));
+  const { view } = document.body.dataset;
+  if (view) {
+    const [from, target] = JSON.parse(view).map((each) => new THREE.Vector3().fromArray(each));
     stand(from.multiplyScalar(away), target.multiplyScalar(radius));
   }
 
@@ -226,7 +219,7 @@ async function show() {
   controls.addEventListener("change", stir);
   controls.addEventListener("end", keep);
   canvas.addEventListener("dblclick", () => {
-    sessionStorage.removeItem(KEPT);
+    keeps(null);
     turn = calm.matches
       ? null
       : { at: performance.now(), from: offset().normalize(), away: offset().length() };

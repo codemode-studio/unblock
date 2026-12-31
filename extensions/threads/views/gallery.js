@@ -266,14 +266,12 @@ function content(input, entry, width, height) {
   if (entry.kind === "model") {
     const { file, node } = input.modelAt(entry);
     if (!file) return node;
-    return ui.htmlPage({
+    return ui.modelPage({
       id: "gallery-" + input.threadId + "-" + entry.path,
       title: entry.name,
-      model: file.path,
-      revision: file.modifiedAt,
+      file,
       width,
       height,
-      wheelZooms: true,
       dialog: input.dialog,
     });
   }

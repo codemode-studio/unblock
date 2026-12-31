@@ -692,7 +692,7 @@ function pageIn(id, spec, links, width) {
       label("Unable to load " + title, "body", { color: "text-weak" }),
     ]);
   return box({ ...place, hoverGroup: true, hoverTransition: 0.15 }, [
-    htmlPage({ id, title, ...source, width, height }),
+    htmlPage({ id, title, ...source, width, height, onOpenHere: links?.openHere }),
     links?.threadId
       ? box({ pin: { top: 8, right: 8 }, revealOnHover: true, hoverTransition: 0.15 }, [
           iconButton({
@@ -703,7 +703,14 @@ function pageIn(id, spec, links, width) {
             border: "border-base",
             borderWidth: 0.5,
             onPress: () => {
-              stateOf(links.threadId).fullPage = { id, title, source, height, zoom: 1 };
+              stateOf(links.threadId).fullPage = {
+                id,
+                title,
+                source,
+                height,
+                zoom: 1,
+                openHere: links.openHere,
+              };
             },
           }),
         ])
@@ -764,6 +771,7 @@ function fullPage(threadId, room) {
           maxHeight: Math.round(Math.min(room.height * 0.86, room.height - 160)),
           zoom: open.zoom,
           dialog: true,
+          onOpenHere: open.openHere,
         }),
       ]),
     ],
@@ -2088,10 +2096,14 @@ function renderProse(
 ) {
   const previews = extractMarkdownPreviews(content);
   const embeds = streaming ? previews.filter(({ kind }) => mediaCards[kind]) : previews;
+  const isDrawn = ({ kind, src }) => mediaCards[kind] && !isUrl(src);
   const text = previews.reduce(
-    (rest, { embed }) => (embed ? rest.replace(embed, "") : rest),
+    (rest, { embed, title, ...preview }) =>
+      embed ? rest.replace(embed, () => (isDrawn(preview) ? title : "")) : rest,
     content ?? "",
   );
+  const inside = embeds.filter(isDrawn).map(({ src, ...embed }) => ({ ...embed, path: src }));
+  const files = placed(id + "~in", inside, links);
   const mdNode = markdown({
     id,
     text,
@@ -2151,6 +2163,9 @@ function renderProse(
   const surfaceW = Math.max(280, Math.min(maxWidth, column));
   return col({ w: "full", gap: 12 }, [
     mdNode,
+    files.length
+      ? media.group({ id: id + "~in", files, width: maxWidth, open: openShown(files, links) })
+      : null,
     htmlPreview
       ? pageIn(
           "fence-" + id + "-" + htmlPreview.index,
@@ -2160,9 +2175,11 @@ function renderProse(
         )
       : null,
     ...embeds.map((embed, idx) =>
-      embed.kind === "html" && !isUrl(embed.src)
-        ? pageIn("embed-" + id + "-" + idx, embed, links, surfaceW)
-        : renderMediaChip(embed, "media-" + id + "-" + idx, links),
+      isDrawn(embed)
+        ? null
+        : embed.kind === "html" && !isUrl(embed.src)
+          ? pageIn("embed-" + id + "-" + idx, embed, links, surfaceW)
+          : renderMediaChip(embed, "media-" + id + "-" + idx, links),
     ),
   ]);
 }

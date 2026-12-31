@@ -67,9 +67,17 @@ fn a_reply_plays_its_videos_in_place_one_at_a_time_and_larger_from_the_same_mome
     };
     assert_eq!(label(&rt, "media-a-0"), "Play Before");
     rt.click("media-a-0");
-    until(&mut rt, "the first one playing", says("media-a-0", "Pause Before"));
+    until(
+        &mut rt,
+        "the first one playing",
+        says("media-a-0", "Pause Before"),
+    );
     rt.click("media-a-1");
-    until(&mut rt, "the second one playing", says("media-a-1", "Pause After"));
+    until(
+        &mut rt,
+        "the second one playing",
+        says("media-a-1", "Pause After"),
+    );
     assert_eq!(label(&rt, "media-a-0"), "Play Before");
 
     rt.click("player-larger");
@@ -90,7 +98,10 @@ fn a_reply_shows_the_files_on_lines_of_their_own_and_leaves_the_rest_as_links() 
     let tone = recording("reply-tone.wav", 20);
     let plan = temp_file("reply-plan.pdf", black_pages(3));
     let times = temp_file("reply-times.csv", "Frame,\"Time, ms\"\nfirst,5.8\n");
-    let notes = temp_file("reply-notes.md", "# Why it waits\n\nThe **queue** is `full`.\n");
+    let notes = temp_file(
+        "reply-notes.md",
+        "# Why it waits\n\nThe **queue** is `full`.\n",
+    );
     let text = format!(
         "The notes are in [the folder]({notes}).\n\n```md\n![Not this]({plan})\n```\n\n\
          [Tone]({tone})\n\n![Plan]({plan})\n[Times]({times})\n\n[Notes]({notes})",
@@ -121,10 +132,12 @@ fn a_reply_shows_the_files_on_lines_of_their_own_and_leaves_the_rest_as_links() 
         .try_iter()
         .find(|call| call["params"]["id"] == "projects.readFile")
         .expect("a document opens over the thread");
-    assert!(read["params"]["input"]["relativePath"]
-        .as_str()
-        .unwrap()
-        .ends_with("reply-times.csv"));
+    assert!(
+        read["params"]["input"]["relativePath"]
+            .as_str()
+            .unwrap()
+            .ends_with("reply-times.csv")
+    );
     press(&mut rt, rune::Key::Right);
     rt.frame(0.3);
     assert_eq!(label(&rt, "file-preview"), "Notes");
@@ -164,19 +177,24 @@ fn a_message_with_many_files_shows_six_and_opens_the_rest_from_the_last() {
 fn models_stand_beside_each_other_and_one_that_cannot_be_shown_says_why() {
     let (mut rt, rx) = live_runtime();
     let stream = connect(&mut rt, &rx);
-    let text =
-        "![Crate](/tmp/crate.gltf)\n![Scene](/tmp/scene.blend)\n\nOr [this](/tmp/other.stl).";
+    let text = "![Crate](/tmp/crate.gltf)\n![Scene](/tmp/scene.blend)\n\n\
+        - Or [this](/tmp/other.stl).\n- The boat: ![Boat](/tmp/boat.stl)";
     replied(&mut rt, &stream, text, false);
     let calls = asked(&rx);
-    assert_eq!(calls.len(), 2, "a model named in a sentence stays a link");
+    assert_eq!(calls.len(), 3, "a model a sentence links to stays a link");
     assert!(
         calls
             .iter()
             .all(|call| call["params"]["input"]["model"] == true)
     );
-    let model = json!({"path":"/tmp/kept/crate.gltf","sizeBytes":9,"modifiedAt":1});
+    let model = json!({"path":"/tmp/kept/crate.gltf","sizeBytes":9,"modifiedAt":1,
+        "without":["wood.png","sail.png","mast.png"]});
     reply(&mut rt, &calls[0], model);
+    let boat = json!({"path":"/tmp/boat.stl","sizeBytes":9,"modifiedAt":1});
+    reply(&mut rt, &calls[2], boat);
     rt.frame(0.3);
+    assert!(rt.find("html-page-frame-media-a~1~in-0").is_some());
+    assert!(shows(&rt, "Shown without wood.png and 2 more"));
     let [x, _, width, _] = rect(&rt, "html-page-frame-media-a-0");
     let beside = rect(&rt, "model-media-a-1");
     assert_eq!(beside[0], x + width + 4.);

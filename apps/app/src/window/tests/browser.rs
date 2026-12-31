@@ -594,22 +594,7 @@ fn a_threads_pages_open_by_themselves_near_the_screen_and_close_when_it_leaves()
             "runs":[{"id":"r","status":"completed"}],"visibleTurnItems":pages}}),
     );
     let open = engine.hears(&mut rt, "open_tab");
-    let proxy = &open["context"]["proxy"];
-    let address = open["url"].as_str().unwrap();
-    let sign_in = STANDARD.encode(format!(
-        "{}:{}",
-        proxy["username"].as_str().unwrap(),
-        proxy["password"].as_str().unwrap()
-    ));
-    let port = proxy["port"].as_u64().unwrap() as u16;
-    let mut near = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
-    write!(
-        near,
-        "GET {address} HTTP/1.1\r\nProxy-Authorization: Basic {sign_in}\r\n\r\n"
-    )
-    .unwrap();
-    let mut page = String::new();
-    near.read_to_string(&mut page).unwrap();
+    let page = document(&open);
     assert!(page.contains("<p>98 ms</p>") && page.contains("--background:"));
     engine.points(&mut rt, json!({"height": 300, "drawn": true}));
     until(&mut rt, "a page as tall as it says it is", |rt| {
@@ -685,4 +670,140 @@ fn a_reply_of_many_models_draws_only_those_on_the_screen() {
         let open = open_pages(rt);
         !open.is_empty() && open.iter().all(|tab| !last.contains(tab))
     });
+}
+
+/// A thread whose reply is `text` and the engine of the pages it shows.
+fn reading(text: &str, turn: Value) -> (Shell, Runtime<Window>, Receiver<Value>, Engine) {
+    let kernel = Shell::new();
+    let (mut rt, rx) = kernel.runtime();
+    let thread = connect_thread(&mut rt, &rx);
+    rt.frame(0.016);
+    let pages = rt.state.browser.shown_pages.host();
+    let engine = Engine::listen_at(pages.engine_socket().unwrap());
+    let reply = json!({"item":{"id":"a","type":"assistant_message","messageId":"m","text":text}});
+    let items: Vec<_> = [reply, turn]
+        .into_iter()
+        .filter(|item| item.is_object())
+        .collect();
+    deliver(
+        &mut rt,
+        &thread,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},
+            "runs":[{"id":"r","status":"completed"}],"visibleTurnItems":items}}),
+    );
+    rt.frame(0.3);
+    (kernel, rt, rx, engine)
+}
+
+/// What the engine's page at `address` is, as the engine gets it.
+fn document(open: &Value) -> String {
+    let proxy = &open["context"]["proxy"];
+    let sign_in = STANDARD.encode(format!(
+        "{}:{}",
+        proxy["username"].as_str().unwrap(),
+        proxy["password"].as_str().unwrap()
+    ));
+    let port = proxy["port"].as_u64().unwrap() as u16;
+    let address = open["url"].as_str().unwrap();
+    let mut near = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(
+        near,
+        "GET {address} HTTP/1.1\r\nProxy-Authorization: Basic {sign_in}\r\n\r\n"
+    )
+    .unwrap();
+    let mut page = String::new();
+    near.read_to_string(&mut page).unwrap();
+    page
+}
+
+#[test]
+fn a_right_click_in_a_page_offers_what_can_be_done_there() {
+    let page = json!({"item": {"id": "page", "type": "dynamic_tool", "runId": "r",
+        "status": "completed", "toolName": "mcp__un__threads_renderHtml",
+        "output": {"html": "<p>98 ms</p>",
+            "htmlRender": {"attachmentId": "a", "title": "Latency", "height": 240}}}});
+    let (_kernel, mut rt, _rx, engine) = reading("Here it is.", page);
+    let tab = engine.hears(&mut rt, "open_tab")["tab_id"].clone();
+    engine.points(&mut rt, json!({"height": 240, "drawn": true}));
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let asks = |id: u64, menu: Value| {
+        let mut said = json!({"type": "context_menu", "tab_id": tab,
+            "menu": {"id": id, "x": 12, "y": 30}});
+        said["menu"]
+            .as_object_mut()
+            .unwrap()
+            .extend(menu.as_object().unwrap().clone());
+        engine.says(said);
+    };
+
+    asks(1, json!({"selection_text": "98 ms", "can_copy": true}));
+    until(&mut rt, "the menu of the selected text", |rt| {
+        rt.popup_menu().is_some()
+    });
+    let menu = format!("{:?}", rt.popup_menu().unwrap());
+    assert!(menu.contains("Copy") && menu.contains("Select all") && !menu.contains("Paste"));
+    rt.resolve_popup(Some("copy-text")).unwrap();
+    let ran = engine.hears(&mut rt, "context_menu_action");
+    assert_eq!(ran["action"]["kind"], "copy_to_host");
+
+    asks(2, json!({"link_url": "https://unblock.dev/docs"}));
+    until(&mut rt, "the menu of the link", |rt| {
+        rt.popup_menu().is_some()
+    });
+    rt.resolve_popup(Some("copy")).unwrap();
+    let copied = clipboard.content().map(|content| content.text().to_owned());
+    assert_eq!(copied.as_deref(), Some("https://unblock.dev/docs"));
+    assert_eq!(
+        engine.hears(&mut rt, "context_menu_action")["action"],
+        Value::Null
+    );
+
+    asks(3, json!({}));
+    assert_eq!(engine.hears(&mut rt, "context_menu_action")["id"], 3);
+    assert!(rt.popup_menu().is_none(), "there is nothing to do there");
+}
+
+#[test]
+fn a_model_that_closed_off_screen_comes_back_as_it_was_turned() {
+    let below = (0..80)
+        .map(|at| format!("Line {at}\n\n"))
+        .collect::<String>();
+    let text = format!("![Crate](/tmp/crate.glb)\n\n{below}![Boat](/tmp/boat.glb)");
+    let (_kernel, mut rt, rx, engine) = reading(&text, Value::Null);
+    for call in rx
+        .try_iter()
+        .filter(|call| call["params"]["id"] == "threads.file")
+    {
+        let path = call["params"]["input"]["path"].clone();
+        let file = json!({"path":path,"sizeBytes":9,"modifiedAt":1});
+        reply(&mut rt, &call, file);
+    }
+    engine.hears(&mut rt, "open_tab");
+    until(&mut rt, "the last model listened to", |_| {
+        engine.waits.lock().unwrap().take().is_some()
+    });
+    let top = |rt: &mut Runtime<Window>| {
+        rt.update(|_, tx| tx.scroll_to_instant("transcript-t-viewport", 0., 0.));
+    };
+    top(&mut rt);
+    let open = engine.hears(&mut rt, "open_tab");
+    assert!(!document(&open).contains("data-view"));
+    engine.points(
+        &mut rt,
+        json!({"view": [[0.5, 0.25, 1.0], [0.0, 0.1, 0.0]]}),
+    );
+    until(&mut rt, "the page heard", |_| {
+        engine.waits.lock().unwrap().is_some()
+    });
+
+    rt.update(|_, tx| tx.scroll_to_instant("transcript-t-viewport", 0., 1e6));
+    until(&mut rt, "the model closed", |rt| {
+        rt.frame(1.);
+        let mut tabs = rt.state.browser.shown_pages.host().tabs().iter();
+        tabs.all(|tab| tab.id != open["tab_id"])
+    });
+    top(&mut rt);
+    let again = engine.hears(&mut rt, "open_tab");
+    assert!(document(&again).contains("data-view=\"[[0.5, 0.25, 1.0], [0.0, 0.1, 0.0]]\""));
 }

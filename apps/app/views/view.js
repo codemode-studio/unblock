@@ -113,6 +113,26 @@ function setExtensionIcons(icons) {
 /** An HTML page, live in place and drawn with the theme. */
 const htmlPage = (props) => ui.htmlPage({ ...fonts, ...props });
 
+/** Says which images and materials a 3D model is shown `without`, or null when it has them all. */
+function lacks(without) {
+  if (!without?.length) return null;
+  const [first, second] = without;
+  const others = without.length > 2 ? without.length - 1 + " more" : second;
+  return label("Shown without " + first + (others ? " and " + others : ""), "meta", {
+    truncate: true,
+    color: "text-weaker",
+  });
+}
+
+/** The 3D model `file`, filling a panel or a dialog. */
+const modelPage = ({ file, ...props }) =>
+  ui.box({ w: "full", h: props.height }, [
+    htmlPage({ ...props, model: file.path, revision: file.modifiedAt, wheelZooms: true }),
+    file.without?.length
+      ? ui.row({ pin: { left: 16, right: 16, bottom: 12 }, center: true }, [lacks(file.without)])
+      : null,
+  ]);
+
 function icon(name, color = "icon-base", size = 16, fallback = "grid", hoverGroupColor, active) {
   const src = extensionIcons.get(name);
   const glyph = ui.icon({
@@ -3055,6 +3075,8 @@ module.exports = {
   citedPassage: ui.citedPassage,
   webSurface: ui.webSurface,
   htmlPage,
+  modelPage,
+  lacks,
   videoSurface: ui.videoSurface,
   terminalSurface: ui.terminalSurface,
   browserSurface: ui.browserSurface,

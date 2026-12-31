@@ -5,18 +5,20 @@
 use crate::{
     browser_surface::tunnel::{self, Proxy},
     images,
-    markdown::LightboxImage,
+    markdown::{LightboxImage, link_menu, pick_link},
     surface_link::lock,
     theme::{Colors, Palette},
     web_surface,
     window::Window,
 };
-use browser_pane::{BrowserHost, ContextKind, EngineStatus};
+use browser_pane::{BrowserHost, ContextKind, ContextMenuCommand, EngineStatus, PageContextMenu};
 use rune::{
-    Color, El, IntersectionSpec, Key, KeyEvent, MagnifyEvent, PointerButton, RegionToken,
-    RetainedRegion, TextStyle, Tx, WheelEvent, col, el, text, time::Instant,
+    Color, El, IntersectionSpec, Key, KeyEvent, Live, MagnifyEvent, PointerButton, PopupItem,
+    PopupMenu, RegionToken, RetainedRegion, TextStyle, Tx, WheelEvent, col, el, text,
+    time::Instant,
 };
-use rune_psychoscript::{HostNode, NodeArgs};
+use rune_psychoscript::{HostNode, NodeArgs, Press};
+use serde::Deserialize as _;
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
@@ -90,6 +92,7 @@ const LEAST_HEIGHT: f32 = 80.;
 /// The engine draws no larger side than this, in the display's own pixels.
 const LARGEST_SIDE: f32 = 8192.;
 const HEIGHTS_KEPT: usize = 400;
+const VIEWS_KEPT: usize = 400;
 const LARGEST_FILE: u64 = 16 * 1024 * 1024;
 const LARGEST_MODEL: u64 = 256 * 1024 * 1024;
 
@@ -110,6 +113,7 @@ enum Wish {
 struct Document {
     title: String,
     source: Source,
+    view: Option<View>,
     theme: Arc<Value>,
     /// The theme it was last sent with.
     sent: Arc<Value>,
@@ -128,8 +132,14 @@ pub(crate) struct Pages {
     documents: Documents,
 }
 
+/// Where a model is seen from and what is in the middle, as its viewer counts it.
+type View = [[f64; 3]; 2];
+
 struct Page {
     title: String,
+    open_here: Option<Press>,
+    /// Where it is drawn in the window.
+    place: Live<[f32; 4]>,
     source: Source,
     reload: bool,
     size: (f32, f32),
@@ -160,8 +170,21 @@ struct Page {
 thread_local! {
     static PAGES: RefCell<HashMap<String, Rc<RefCell<Page>>>> = RefCell::default();
     static HEIGHTS: RefCell<HashMap<String, f32>> = RefCell::default();
+    static VIEWS: RefCell<HashMap<String, View>> = RefCell::default();
     static SCALE: Cell<f32> = const { Cell::new(1.) };
     static THREAD_SCROLLED: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+fn view_of(id: &str) -> Option<View> {
+    VIEWS.with_borrow(|views| views.get(id).copied())
+}
+
+/// Keeps what `map` knows of the page `id`, and forgets the others when it knows too many.
+fn know<T>(map: &mut HashMap<String, T>, most: usize, id: &str, value: T) -> Option<T> {
+    if map.len() >= most && !map.contains_key(id) {
+        map.clear();
+    }
+    map.insert(id.to_owned(), value)
 }
 
 fn pages() -> Vec<(String, Rc<RefCell<Page>>)> {
@@ -252,7 +275,7 @@ impl Page {
         self.told_zoom = 1.;
     }
 
-    fn open(&mut self, pages: &mut Pages) -> std::io::Result<()> {
+    fn open(&mut self, id: &str, pages: &mut Pages) -> std::io::Result<()> {
         // A name under localhost makes it a page Chromium trusts, as one served with https is.
         self.name = format!("{}.localhost", tunnel::secret()?);
         self.sends = 0;
@@ -260,6 +283,7 @@ impl Page {
         let document = Document {
             title: self.title.clone(),
             source: self.source.clone(),
+            view: view_of(id),
             theme: self.theme.clone(),
             sent: self.theme.clone(),
             sends: 0,
@@ -278,12 +302,13 @@ impl Page {
     }
 
     /// Gives the engine what the page is now, and takes note when it loaded again.
-    fn sync(&mut self, documents: &Documents) {
+    fn sync(&mut self, id: &str, documents: &Documents) {
         let mut documents = lock(documents);
         let Some(document) = documents.get_mut(&self.name) else {
             return;
         };
         document.source = self.source.clone();
+        document.view = view_of(id);
         document.theme = self.theme.clone();
         if document.sends != self.sends {
             self.sends = document.sends;
@@ -317,6 +342,61 @@ impl Page {
     /// for as long as its reply is there, with its height and what a person typed in it.
     fn on_screen(&self) -> bool {
         self.region.is_mounted() && (self.in_view || !self.is_model())
+    }
+
+    /// Opens the menu of a right-click in the page, if there is something to do there.
+    fn offer(&self, tab: u64, asked: &PageContextMenu, tx: &mut Tx) -> bool {
+        // The right button moves a model.
+        if self.is_model() {
+            return false;
+        }
+        let open_here = self.open_here.clone();
+        let link = (asked.link_url.clone())
+            .and_then(|url| Some((link_menu(&url, open_here.is_some())?, url)));
+        let edits = [
+            ("cut", "Cut", asked.can_cut),
+            ("copy-text", "Copy", asked.can_copy),
+            ("paste", "Paste", asked.can_paste),
+            (
+                "all",
+                "Select all",
+                asked.is_editable || !asked.selection_text.is_empty(),
+            ),
+        ];
+        let edits: Vec<_> = (edits.into_iter())
+            .filter_map(|(id, title, can)| can.then(|| PopupItem::new(id, title)))
+            .collect();
+        let (menu, link) = match link {
+            Some(((menu, copied), url)) => (menu, Some((url, copied))),
+            None if edits.is_empty() => return false,
+            None => (PopupMenu::new(), None),
+        };
+        let menu = match link.is_some() && !edits.is_empty() {
+            true => menu.separator(),
+            false => menu,
+        };
+        let [x, y, ..] = self.place.get();
+        let at = (x + asked.x as f32, y + asked.y as f32);
+        let asked = asked.id;
+        tx.popup_menu(
+            menu.items(edits),
+            at,
+            move |window: &mut Window, picked, tx| {
+                let run = match picked {
+                    Some("cut") => Some(ContextMenuCommand::CutToHost),
+                    Some("copy-text") => Some(ContextMenuCommand::CopyToHost),
+                    Some("paste") => Some(ContextMenuCommand::Paste),
+                    Some("all") => Some(ContextMenuCommand::SelectAll),
+                    _ => None,
+                };
+                let host = &mut window.browser.shown_pages.host;
+                host.run_context_menu_action(tab, asked, run);
+                if let (Some(picked), Some((url, copied))) = (picked, link) {
+                    pick_link(window, picked, url, copied, open_here, tx);
+                }
+            },
+        );
+        true
     }
 
     fn is_model(&self) -> bool {
@@ -386,10 +466,13 @@ impl Page {
         if let Some(height) = height.filter(|_| !self.is_model()) {
             let height = height as f32;
             HEIGHTS.with_borrow_mut(|heights| {
-                if heights.len() >= HEIGHTS_KEPT && !heights.contains_key(id) {
-                    heights.clear();
-                }
-                news.resized |= heights.insert(id.to_owned(), height) != Some(height);
+                news.resized |= know(heights, HEIGHTS_KEPT, id, height) != Some(height);
+            });
+        }
+        if let Some(view) = said.get("view").filter(|_| self.is_model()) {
+            VIEWS.with_borrow_mut(|views| match View::deserialize(view) {
+                Ok(view) => know(views, VIEWS_KEPT, id, view),
+                Err(_) => views.remove(id),
             });
         }
         if let Some(can) = said["scrolls"].as_array().filter(|can| can.len() == 4) {
@@ -481,14 +564,14 @@ pub(crate) fn poll(window: &mut Window, tx: &mut Tx) -> Polled {
         if page.tab.is_none() && opens {
             match now >= first_seen + OPENS_AFTER {
                 true => {
-                    if let Err(error) = page.open(engine) {
+                    if let Err(error) = page.open(id, engine) {
                         eprintln!("page: {error}");
                     }
                 }
                 false => due(first_seen + OPENS_AFTER),
             }
         }
-        page.sync(&engine.documents);
+        page.sync(id, &engine.documents);
         let host = &mut engine.host;
         if let Some(tab) = page.tab {
             seen.push(tab);
@@ -535,7 +618,10 @@ pub(crate) fn poll(window: &mut Window, tx: &mut Tx) -> Polled {
     }
     let menus: Vec<_> = host.drain_context_menus().collect();
     for (tab, menu) in menus {
-        host.run_context_menu_action(tab, menu.id, None);
+        let page = all.iter().find(|(_, page)| page.borrow().tab == Some(tab));
+        if !page.is_some_and(|(_, page)| page.borrow().offer(tab, &menu, tx)) {
+            host.run_context_menu_action(tab, menu.id, None);
+        }
     }
     for region in news.redraw {
         tx.invalidate_region(region);
@@ -584,7 +670,11 @@ fn answer(documents: &Documents, host: &str, path: &str) -> Option<Vec<u8>> {
     let path = path.split('?').next().unwrap_or_default();
     let mut documents = lock(documents);
     let document = documents.get_mut(host)?;
-    let (title, source) = (document.title.clone(), document.source.clone());
+    let (title, source, view) = (
+        document.title.clone(),
+        document.source.clone(),
+        document.view,
+    );
     if path != "/" {
         drop(documents);
         return Some(match source {
@@ -599,7 +689,7 @@ fn answer(documents: &Documents, host: &str, path: &str) -> Option<Vec<u8>> {
     let (html, rules) = match source {
         Source::Html(html) => (Some(html.to_string()), RULES),
         Source::File { path, .. } => (read_file(&path), RULES),
-        Source::Model { path, .. } => (Some(model_page(&title, &path)), MODEL_RULES),
+        Source::Model { path, .. } => (Some(model_page(&title, &path, view)), MODEL_RULES),
     };
     let Some(html) = html else {
         return Some(Vec::new());
@@ -624,16 +714,17 @@ fn missing() -> Vec<u8> {
     b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec()
 }
 
-fn model_page(title: &str, path: &Path) -> String {
+fn model_page(title: &str, path: &Path, view: Option<View>) -> String {
     let title = title.replace('&', "&amp;").replace('<', "&lt;");
     let format = path.extension().and_then(|name| name.to_str());
     let format: String = (format.unwrap_or_default().chars())
         .filter(char::is_ascii_alphanumeric)
         .collect::<String>()
         .to_ascii_lowercase();
+    let view = view.map_or_else(String::new, |view| format!(" data-view=\"{view:?}\""));
     format!(
         "<!doctype html><title>{title}</title><style>{MODEL_STYLE}</style>\
-        <body data-format=\"{format}\"><script type=\"module\" src=\"/viewer.js\"></script>"
+        <body data-format=\"{format}\"{view}><script type=\"module\" src=\"/viewer.js\"></script>"
     )
 }
 
@@ -812,6 +903,8 @@ fn mount(args: &NodeArgs, colors: &Colors) -> Result<(String, Rc<RefCell<Page>>)
             .or_insert_with(|| {
                 Rc::new(RefCell::new(Page {
                     title: String::new(),
+                    open_here: None,
+                    place: Live::new([0.; 4]),
                     source: source.clone(),
                     reload: false,
                     size: (width, height),
@@ -840,6 +933,7 @@ fn mount(args: &NodeArgs, colors: &Colors) -> Result<(String, Rc<RefCell<Page>>)
     {
         let mut page = page.borrow_mut();
         page.title = named("title").unwrap_or("this page").to_owned();
+        page.open_here = args.press_later("onOpenHere");
         page.size = (width, height);
         page.zoom = args.number("zoom").unwrap_or(1.);
         page.wheel_zooms = args.flag("wheelZooms");
@@ -922,6 +1016,7 @@ pub(crate) fn node(colors: Colors) -> HostNode {
             .w_full()
             .max_w(w)
             .h(h)
+            .drawn_rect_into(&page.place)
             .on_intersection_any(IntersectionSpec::new(), move |entry, tx| {
                 if let Some(page) = seen.upgrade() {
                     page.borrow_mut().in_view = entry.is_intersecting;
@@ -1012,6 +1107,7 @@ pub(crate) fn node(colors: Colors) -> HostNode {
                 | "sans"
                 | "mono"
                 | "dialog"
+                | "onOpenHere"
         )
     })
 }

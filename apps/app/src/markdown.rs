@@ -1,11 +1,11 @@
 use crate::{icons, images, reference, theme, view::Motion, window::Window};
-use rune::{Color, Cursor, El, Image, PopupItem, PopupMenu, TextStyle, col, el, row, text};
+use rune::{Color, Cursor, El, Image, PopupItem, PopupMenu, TextStyle, Tx, col, el, row, text};
 use rune_kit::{
     InputEdit, InputTransform, Markdown, MarkdownStyle,
     markdown::{Case, Highlight, MissingImage, StreamSourceKey, TableShrink},
     syntax::{Syntax, SyntaxTheme},
 };
-use rune_psychoscript::{Data, HostNode};
+use rune_psychoscript::{Data, HostNode, Press};
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeSet, HashMap, HashSet},
@@ -570,7 +570,7 @@ fn is_web(url: &str) -> bool {
 }
 
 /// What a right-click on the link to `url` offers, and what its copy item copies.
-fn link_menu(url: &str, here: bool) -> Option<(PopupMenu, String)> {
+pub(crate) fn link_menu(url: &str, here: bool) -> Option<(PopupMenu, String)> {
     let menu = PopupMenu::new();
     let copy = |title: &str| PopupItem::new("copy", title);
     if is_web(url) {
@@ -589,6 +589,29 @@ fn link_menu(url: &str, here: bool) -> Option<(PopupMenu, String)> {
     }
     let path = reference::path(strip_line_suffix(url))?;
     Some((menu.item(copy("Copy path")), path))
+}
+
+/// Does what was `picked` of [`link_menu`] with the link to `url`.
+pub(crate) fn pick_link(
+    window: &mut Window,
+    picked: &str,
+    url: String,
+    copied: String,
+    open_here: Option<Press>,
+    tx: &mut Tx,
+) {
+    match picked {
+        "here" => {
+            if let Some(open) = open_here {
+                open.run(window, tx, vec![("href", Data::String(url))]);
+            }
+        }
+        "browser" => {
+            let _ = tx.open_url(&url);
+        }
+        "copy" => tx.copy(copied),
+        _ => {}
+    }
 }
 
 fn is_pill(url: &str) -> bool {
@@ -860,22 +883,11 @@ pub fn node(
                 return;
             };
             let href = url.trim().to_owned();
-            tx.popup_menu(
-                menu,
-                point,
-                move |window: &mut Window, picked, tx| match picked {
-                    Some("here") => {
-                        if let Some(open) = open_here {
-                            open.run(window, tx, vec![("href", Data::String(href))]);
-                        }
-                    }
-                    Some("browser") => {
-                        let _ = tx.open_url(&href);
-                    }
-                    Some("copy") => tx.copy(copied),
-                    _ => {}
-                },
-            );
+            tx.popup_menu(menu, point, move |window: &mut Window, picked, tx| {
+                if let Some(picked) = picked {
+                    pick_link(window, picked, href, copied, open_here, tx);
+                }
+            });
         });
 
         let link_cwd = cwd.clone();

@@ -69,6 +69,7 @@ export async function checkPages(tools) {
     modelSelection,
     accessMode: "auto-accept-edits",
   });
+  await nap(1000);
   await tap(threadId);
   await wait({ key: "composer-" + threadId });
   await type(threadId, "Chart the latency by day");
@@ -137,6 +138,25 @@ export async function checkPages(tools) {
   await recolor("dark");
   await nap(500);
   passed("A theme change recolors the open page and keeps what was typed");
+
+  // On a Mac the menu is the system's own, which the inspector can't press.
+  if (process.platform !== "darwin") {
+    const pick = async (choice, picture) => {
+      const press = { button: "secondary", ...field };
+      await input({ type: "move", ...field }, { type: "down", ...press }, { type: "up", ...press });
+      await wait({ key: "popup-" + choice });
+      await nap(300);
+      if (picture) await capture(picture);
+      await tap("popup-" + choice);
+      await gone("popup-menu");
+    };
+    await pick("all");
+    await pick("cut", "pages-right-click");
+    await until("Cut never emptied the field", async () =>
+      (await shown()).find((e) => Math.abs(e.rect[3] - full) < 2),
+    );
+    passed("A right-click in a page offers what can be done there and does it");
+  }
 
   await tap("page-full-" + page.key.replace("html-page-", ""));
   await wait({ key: "full-page" });

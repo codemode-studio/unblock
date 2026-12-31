@@ -299,14 +299,12 @@ function content(input, doc, file, line, find) {
     const { file: model, node: waiting } = input.modelAt({ path: modelPath(input, file) });
     if (!model) return waiting;
     return box({ key: "binary-preview", w: "full", grow: 1, minH: 0, clip: true }, [
-      ui.htmlPage({
+      ui.modelPage({
         id: "code-3d-" + doc.key,
         title: nameOf(named),
-        model: model.path,
-        revision: model.modifiedAt,
+        file: model,
         width: panelW,
         height: panelH,
-        wheelZooms: true,
       }),
     ]);
   }

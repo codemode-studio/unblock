@@ -91,6 +91,8 @@
     }
   });
 
+  addEventListener("unblock-view", ({ detail }) => say({ view: detail }));
+
   addEventListener("message", ({ data }) => {
     if (data?.method !== "ui/notifications/host-context-changed") return;
     const { theme, styles } = data.params;
