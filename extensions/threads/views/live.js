@@ -1,6 +1,16 @@
 const remote = require("./remote");
 const rpc = require("./rpc");
-const { box, button, col, feedback, keymap, motion, noProject, emptyState } = require("./view");
+const {
+  box,
+  button,
+  col,
+  emptyState,
+  feedback,
+  fileKind,
+  keymap,
+  motion,
+  noProject,
+} = require("./view");
 const timeline = require("./thread");
 const checkpoints = require("./checkpoints");
 const queue = require("./queue");
@@ -27,6 +37,7 @@ const subagentsView = require("./subagents");
 const events = require("./events");
 const galleryView = require("./gallery");
 const galleryLists = require("./gallery-lists");
+const contextView = require("./context-tab");
 const edits = new Map();
 const references = require("./references");
 const attachments = require("./attachments");
@@ -58,6 +69,8 @@ let browser;
 let device;
 let linked;
 let media = null;
+/** What the Context tab read of what fills the thread's context, while the thread is open. */
+let filling = null;
 let previewed = null;
 let room = { width: 820, height: 480 };
 let jump = null;
@@ -133,6 +146,8 @@ const FOLLOWED_MOST = 4;
 const MISSED_MOST = 1000;
 /** How long after a thread reopens its first updates are what it missed, not something new. */
 const CATCH_UP_MS = 1000;
+/** How often the tab counts down to when the prompt cache expires. */
+const CONTEXT_TICK_MS = 30_000;
 let reopenedAt = 0;
 let sequence;
 const fallbackDismissed = new Set();
@@ -441,6 +456,8 @@ function resetThread(threadId) {
   deletion = null;
   header.reset();
   media = resume && media ? { ...newMedia(), files: media.files } : null;
+  leaveContext();
+  filling = resume && filling ? { ...filling, key: null, open: false } : null;
   jump = null;
   modelChoice = null;
   awaitingRun = null;
@@ -1606,6 +1623,60 @@ function gallery(input) {
   });
 }
 
+function readContext() {
+  filling.stale = filling.key != null;
+  if (!filling.stale) filling.key = call("command.invoke", "threads.context", { threadId: active });
+}
+
+function contextRead({ result, error }) {
+  filling.key = null;
+  if (error) filling.error = rpc.reason(error, "Could not read what fills the context.");
+  else Object.assign(filling, { held: result, error: null });
+  if (filling.stale && filling.open) readContext();
+}
+
+function leaveContext() {
+  if (!filling) return;
+  clearTimeout(filling.ticking);
+  Object.assign(filling, { open: false, ticking: null });
+}
+
+function contextTab(input) {
+  if (!loaded || active !== input.threadId) return null;
+  filling ??= { held: null, error: null, key: null };
+  if (!filling.open) {
+    filling.open = true;
+    readContext();
+  }
+  const tab = filling;
+  tab.ticking ??= setTimeout(() => (tab.ticking = null), CONTEXT_TICK_MS);
+  const provider = agentsOf(active).find(
+    ({ id }) => id === selectedThread?.modelSelection?.instanceId,
+  );
+  const idle = !activeRun() && !awaitingRun && !pendings.has(active) && !filling.held?.compacted;
+  return contextView({
+    ...input,
+    now: Date.now(),
+    use: meter?.usage ?? null,
+    held: filling.held,
+    error: filling.error,
+    retry: readContext,
+    compact: provider?.compactsContext
+      ? { run: idle ? () => compactContext(input.threadId) : undefined }
+      : null,
+    jumpTo,
+    openFile(path, focusReturn) {
+      const name = path.slice(path.lastIndexOf("/") + 1);
+      const shows = { page: "html", pdf: "file", [null]: "file" };
+      const kind = fileKind(path);
+      previewFile(
+        { path, name, kind: shows[kind] ?? kind, sizeBytes: 0, modifiedAt: null },
+        focusReturn,
+      );
+    },
+  });
+}
+
 /**
  * The composer of the thread for its browser to put comments on pages in, or null without one: a
  * request stands in its place, or the thread went on elsewhere.
@@ -1628,6 +1699,7 @@ function composerBeside(threadId) {
 function panel(view, input) {
   const { threadId, cwd: folder, connected } = input;
   if (media && input.tab.kind !== "gallery") media.open = false;
+  if (input.tab.kind !== "context") leaveContext();
   if (
     issue &&
     (!connected ||
@@ -1751,6 +1823,14 @@ function panel(view, input) {
     comparison = null;
     linked = null;
     return motion({ w: "full", grow: 1, minH: 0 }, [gallery(input)]);
+  }
+  if (input.tab.kind === "context") {
+    pullRequest?.detach();
+    pullRequest = null;
+    terminal?.detach();
+    terminal = null;
+    comparison = reader = linked = null;
+    return motion({ w: "full", grow: 1, minH: 0 }, [contextTab(input)]);
   }
   if (!folder && !(input.tab.kind === "pull-request" && input.tab.link?.projectId)) {
     comparison = null;
@@ -2370,6 +2450,7 @@ function receive(answer) {
     return;
   if (reader?.receive(frame) || previewed?.reader?.receive(frame)) return;
   if (media?.lists.receive(frame)) return;
+  if (filling?.key && frame.id === filling.key) return contextRead(frame);
   if (media?.locating.has(frame.id)) return locatedAttachments(frame);
   for (const thread of kept.values())
     if (thread.stream === frame.id) {
@@ -2434,6 +2515,7 @@ function receive(answer) {
       return;
     }
     const caughtUp = Date.now() - reopenedAt < CATCH_UP_MS;
+    const used = meter?.usage;
     reopenedAt = 0;
     if (caughtUp) timeline.reopen(active);
     let full = false;
@@ -2476,6 +2558,7 @@ function receive(answer) {
         sameStructure = false;
     }
     if (media?.stale && media.open) listMedia();
+    if (filling?.open && meter?.usage !== used) readContext();
     if (full || deltas) streamRevision++;
     if (rewinding?.threadId === active && rewound(rewinding)) {
       const restore = finishRewind();
@@ -2627,6 +2710,8 @@ function offline() {
     media.locating.clear();
     Object.assign(media, { stale: true, asked: new Set() });
   }
+  if (filling) filling.key = null;
+  leaveContext();
   comparison?.offline();
   issue?.detach();
   issue = null;
@@ -4070,6 +4155,7 @@ module.exports = {
     )
       linked = null;
     if (media && input.panel !== "gallery") media.open = false;
+    if (input.panel !== "context") leaveContext();
     if (input.panel !== "diff" || comparison?.threadId !== thread?.threadId) comparison = null;
     if (
       (input.panel !== "files" && input.panel !== "code" && input.panel !== "gallery") ||

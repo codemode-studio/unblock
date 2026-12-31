@@ -117,7 +117,7 @@ export const make = Effect.gen(function* () {
   let usage = new Map<string, NonNullable<Provider.Implementation["usageLimits"]>>();
   let usageChanges: ReadonlyArray<NonNullable<Provider.Implementation["usageChanges"]>> = [];
   let authControllers = new Map<string, Auth>();
-  let offers = new Map<string, NonNullable<Provider.Implementation["offered"]>>();
+  let implementations = new Map<string, Provider.Implementation>();
   const checkPeers = (instanceId: ProviderInstanceId, auth: Auth) =>
     Effect.gen(function* () {
       const binding = auth.credentialBinding;
@@ -191,7 +191,13 @@ export const make = Effect.gen(function* () {
         Effect.andThen(Effect.sync(() => authControllers.get(id))),
       ),
     offeredBy: (id: string) =>
-      Effect.suspend(() => catchUp).pipe(Effect.andThen(Effect.sync(() => offers.get(id)))),
+      Effect.suspend(() => catchUp).pipe(
+        Effect.andThen(Effect.sync(() => implementations.get(id)?.offered)),
+      ),
+    contextBy: (id: string) =>
+      Effect.suspend(() => catchUp).pipe(
+        Effect.andThen(Effect.sync(() => implementations.get(id)?.context)),
+      ),
     authChanges: (id: string) =>
       Stream.unwrap(
         Effect.as(
@@ -339,11 +345,8 @@ export const make = Effect.gen(function* () {
               return controller === undefined ? [] : [[id, controller] as const];
             }),
           );
-          offers = new Map(
-            [...owners].flatMap(([id, owner]) => {
-              const read = owner.contribution.implementation.offered;
-              return read === undefined ? [] : [[id, read] as const];
-            }),
+          implementations = new Map(
+            [...owners].map(([id, owner]) => [id, owner.contribution.implementation]),
           );
           yield* SubscriptionRef.set(shownRef, shown);
         });

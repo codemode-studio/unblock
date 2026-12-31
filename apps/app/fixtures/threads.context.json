@@ -1,0 +1,191 @@
+{
+  "thread-007": {
+    "usedTokens": 101140,
+    "maxTokens": 200000,
+    "cacheExpiresAt": "2026-12-11T15:41:00.000Z",
+    "turns": [
+      {
+        "runId": "run-0",
+        "itemId": "item-0",
+        "text": "Resume an upload that was cut off",
+        "usedTokens": 22296,
+        "addedTokens": 20665,
+        "inputTokens": 1289868,
+        "cachedTokens": 1186678
+      },
+      {
+        "runId": "run-1",
+        "itemId": "item-1",
+        "text": "Try it on a slow connection",
+        "usedTokens": 36975,
+        "addedTokens": 14683,
+        "inputTokens": 2139293,
+        "cachedTokens": 2010935
+      },
+      {
+        "runId": "run-2",
+        "itemId": "item-2",
+        "text": "Why did the second part start over?",
+        "usedTokens": 65797,
+        "addedTokens": 28818,
+        "inputTokens": 3806682,
+        "cachedTokens": 3654415
+      },
+      {
+        "runId": "run-3",
+        "itemId": "item-3",
+        "text": "Keep the parts that already landed",
+        "usedTokens": 79388,
+        "addedTokens": 13595,
+        "inputTokens": 4593187,
+        "cachedTokens": 4455391
+      },
+      {
+        "runId": "run-4",
+        "itemId": "item-4",
+        "text": "Show how far it got",
+        "usedTokens": 92983,
+        "addedTokens": 13595,
+        "inputTokens": 5379692,
+        "cachedTokens": 5218301
+      },
+      {
+        "runId": "run-5",
+        "itemId": "item-5",
+        "text": "Read the retry code again",
+        "usedTokens": 52201,
+        "addedTokens": 18490,
+        "inputTokens": 3020178,
+        "cachedTokens": 2144326,
+        "compacted": true
+      },
+      {
+        "runId": "run-6",
+        "itemId": "item-6",
+        "text": "Run it against a file that changes",
+        "usedTokens": 75042,
+        "addedTokens": 22840,
+        "inputTokens": 4341506,
+        "cachedTokens": 4124430
+      },
+      {
+        "runId": "run-7",
+        "itemId": "item-7",
+        "text": "Write the test",
+        "usedTokens": 87545,
+        "addedTokens": 12508,
+        "inputTokens": 5065090,
+        "cachedTokens": 4913137
+      },
+      {
+        "runId": "run-8",
+        "itemId": "item-8",
+        "text": "Fix the last failing case",
+        "usedTokens": 101140,
+        "addedTokens": 13595,
+        "inputTokens": 5851594,
+        "cachedTokens": 5734562
+      }
+    ],
+    "parts": [
+      {
+        "id": "tool:Bash",
+        "group": "tools",
+        "name": "Bash",
+        "tokens": 31056,
+        "items": [
+          { "name": "vp test run upload", "tokens": 12229 },
+          { "name": "git diff main", "tokens": 9285 },
+          { "name": "rg \"resume\" src", "tokens": 4768 }
+        ],
+        "more": 9
+      },
+      {
+        "id": "tool:Read",
+        "group": "tools",
+        "name": "Read",
+        "tokens": 19487,
+        "items": [
+          {
+            "name": "src/upload/resume.ts",
+            "tokens": 8930,
+            "path": "/home/ada/Work/monodrive/src/upload/resume.ts"
+          },
+          {
+            "name": "src/upload/parts.ts",
+            "tokens": 6193,
+            "path": "/home/ada/Work/monodrive/src/upload/parts.ts"
+          },
+          { "name": "README.md", "tokens": 4364, "path": "/home/ada/Work/monodrive/README.md" }
+        ]
+      },
+      {
+        "id": "tool:Edit",
+        "group": "tools",
+        "name": "Edit",
+        "tokens": 6445,
+        "items": [
+          {
+            "name": "src/upload/resume.ts",
+            "tokens": 6445,
+            "path": "/home/ada/Work/monodrive/src/upload/resume.ts"
+          }
+        ]
+      },
+      {
+        "id": "tool:un",
+        "group": "tools",
+        "name": "un",
+        "tokens": 3501,
+        "items": [
+          { "name": "browser_snapshot", "tokens": 2638 },
+          { "name": "threads_read", "tokens": 863 }
+        ]
+      },
+      { "id": "tool:Agent", "group": "tools", "name": "Agent", "tokens": 2589 },
+      { "id": "replies", "group": "conversation", "name": "Replies", "tokens": 7258 },
+      { "id": "thinking", "group": "conversation", "name": "Thinking", "tokens": 4975 },
+      { "id": "messages", "group": "conversation", "name": "Your messages", "tokens": 1573 },
+      { "id": "summary", "group": "conversation", "name": "Summary", "tokens": 3757 },
+      {
+        "id": "skills",
+        "group": "setup",
+        "name": "Skills",
+        "tokens": 6849,
+        "items": [
+          {
+            "name": "verify",
+            "tokens": 3097,
+            "path": "/home/ada/Work/monodrive/.claude/skills/verify/SKILL.md"
+          },
+          {
+            "name": "file-pr",
+            "tokens": 1879,
+            "path": "/home/ada/.claude/skills/file-pr/SKILL.md"
+          },
+          { "name": "Names and descriptions", "tokens": 1879 }
+        ]
+      },
+      {
+        "id": "memory",
+        "group": "setup",
+        "name": "Memory files",
+        "tokens": 5685,
+        "items": [
+          { "name": "~/.claude/CLAUDE.md", "tokens": 3195, "path": "/home/ada/.claude/CLAUDE.md" },
+          { "name": "AGENTS.md", "tokens": 2485, "path": "/home/ada/Work/monodrive/AGENTS.md" }
+        ]
+      },
+      { "id": "tools", "group": "setup", "name": "System tools", "tokens": 4620 },
+      {
+        "id": "mcp",
+        "group": "setup",
+        "name": "MCP servers",
+        "tokens": 1321,
+        "items": [{ "name": "un", "tokens": 1321 }]
+      },
+      { "id": "prompt", "group": "setup", "name": "System prompt", "tokens": 1622 },
+      { "id": "agents", "group": "setup", "name": "Agents", "tokens": 404 }
+    ]
+  }
+}

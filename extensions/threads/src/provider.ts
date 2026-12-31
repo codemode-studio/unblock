@@ -29,6 +29,8 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import type * as ContextParts from "./context-parts.ts";
+
 export const InstanceEntry = Schema.Struct({
   id: Schema.String.check(Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/)),
   name: Schema.String,
@@ -272,6 +274,10 @@ export interface Implementation {
   readonly auth?: ProviderAuthController;
   /** The skills and commands it takes from a person, for work in `folder`. */
   readonly offered?: (folder: string | undefined) => Effect.Effect<Offered, unknown>;
+  /** What fills a session's context, read from its transcript; undefined when there is none. */
+  readonly context?: (
+    session: ContextParts.Session,
+  ) => Effect.Effect<ReadonlyArray<ContextParts.Part> | undefined, unknown>;
   readonly textGeneration?: Effect.Effect<
     OrchestrationRuntime.TextWriter,
     unknown,

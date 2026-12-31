@@ -13,6 +13,7 @@ const surfaces = {
   terminal: (input) => terminal(snapshots.terminals, input),
   files: require("./files"),
   gallery: require("./gallery"),
+  context: require("./context-tab"),
   code: require("./code"),
   diff: review.render,
 };
@@ -23,6 +24,17 @@ const header = require("./header");
 const threadView = require("./thread");
 const { setDefaultPresets } = require("./pickers");
 let session;
+
+function heldContext(threadId) {
+  return {
+    now: Date.parse(session.now),
+    use: threadView.usage(threadId),
+    held: snapshots.contexts[threadId] ?? { turns: [], parts: null },
+    compact: { run() {} },
+    jumpTo: () => threadView.patch(threadId, { openPanel: { uncoverThread: true } }),
+    openFile() {},
+  };
+}
 
 module.exports = {
   shortcuts: keymap.receive,
@@ -59,6 +71,7 @@ module.exports = {
       git,
       comments: threadView.comments(threadId),
       lists: galleryLists.fixed(snapshots.media[threadId] ?? []),
+      ...(tab.kind === "context" ? heldContext(threadId) : {}),
       show: () => threadView.patch(threadId, { openPanel: { uncoverThread: true } }),
       buildIssue(project, issue) {
         const title = issue.displayKey + " · " + issue.title;

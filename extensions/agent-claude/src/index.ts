@@ -262,6 +262,11 @@ export default Extension.make({
                 Effect.flatMap((loaded) => loaded.offeredBy(settings, folder)),
                 Effect.provideContext(context),
               ),
+            context: (session) =>
+              Effect.promise(() => import("./context.ts")).pipe(
+                Effect.flatMap((loaded) => loaded.contextOf(settings, session)),
+                Effect.provideContext(context),
+              ),
           },
         }).pipe(Scope.provide(scope));
         return descriptor;

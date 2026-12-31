@@ -255,7 +255,7 @@ function usageItem(window) {
   return reset ? tooltip({ text: "Resets " + reset, side: "left" }, [item]) : item;
 }
 
-function contextItem(use, compactContext) {
+function contextItem(threadId, use, compactContext) {
   const item = menuItem({
     key: "details-context",
     leading: row({ w: menuLayout.lead, justify: "center" }, [
@@ -266,7 +266,7 @@ function contextItem(use, compactContext) {
       label("Context", "control", { color: "text-strong", shrink: false }),
       meterBar({ percent: use.percent, fill: "text-weak", grow: 1 }),
     ]),
-    readOnly: true,
+    onPress: act(() => patch(threadId, { openPanel: "context" })),
     height: 34,
     trailing: [
       label(tokens(use.usedTokens) + "/" + tokens(use.maxTokens), "control", {
@@ -289,10 +289,10 @@ function contextItem(use, compactContext) {
   ]);
 }
 
-function usageSection(provider, model, context, compactContext) {
+function usageSection(threadId, provider, model, context, compactContext) {
   const use = contextUse(context);
   const items = usageWindowsFor(provider, model).map(usageItem);
-  if (use) items.push(contextItem(use, compactContext));
+  if (use) items.push(contextItem(threadId, use, compactContext));
   return items.length ? col({ key: "details-usage", w: "full" }, items) : null;
 }
 
@@ -406,6 +406,7 @@ function detailsMenu({
   const named = machine?.name || machine?.error;
   const checkout = !live || live.folder;
   const footer = usageSection(
+    threadId,
     provider,
     thread.modelSelection?.model,
     context,
@@ -976,15 +977,22 @@ function contextRing({ fraction }, key) {
   return progressRing({ key, fraction, w: 14, h: 14, shrink: false });
 }
 
-function contextMeter(context) {
+function contextMeter(threadId, context, shown) {
   const use = contextUse(context);
   if (!use) return null;
   return tooltip({ text: use.text, side: "bottom" }, [
     row(
       {
         key: "context",
-        role: "meter",
+        role: "button",
         label: "Context used: " + use.usedTokens + " of " + use.maxTokens + " tokens",
+        focusable: true,
+        onPress: act(() => patch(threadId, { openPanel: "context" })),
+        radius: radius.lg,
+        fill: shown ? "surface-press" : undefined,
+        hover: "surface-hover",
+        press: "surface-press",
+        pressScale: 0.98,
         h: 28,
         px: 6,
         gap: 6,
@@ -1071,7 +1079,7 @@ module.exports = function header(
     ]),
     notice ?? box({ grow: 1 }),
     toolbarActions([
-      compact ? null : contextMeter(contextUsage),
+      compact ? null : contextMeter(thread.threadId, contextUsage, panel === "context"),
       turnChanges({ checkpoint: changes, onOpenDiff }),
       row({ key: "details-anchor", shrink: false }, [
         iconButton({

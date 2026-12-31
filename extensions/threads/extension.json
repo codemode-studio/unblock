@@ -12,6 +12,7 @@
     "@unblock/extension-threads/issues",
     "@unblock/extension-threads/workspaces",
     "@unblock/extension-threads/moving",
+    "@unblock/extension-threads/context-parts",
     "@unblock/extension-threads/writer",
     "@unblock/orchestration-contracts",
     "@unblock/provider-core",

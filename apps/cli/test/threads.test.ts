@@ -1168,6 +1168,7 @@ describe("the threads extension", IN_ORDER, () => {
             "threads_checkSend",
             "threads_clone",
             "threads_cloneCancel",
+            "threads_context",
             "threads_create",
             "threads_delegate",
             "threads_delete",
@@ -1695,7 +1696,7 @@ describe("the threads extension", IN_ORDER, () => {
           ),
         },
       }).toEqual({
-        tools: { threads: 73, search: [] },
+        tools: { threads: 74, search: [] },
         shortTools: [
           "callTool",
           "mcp-servers_tools",

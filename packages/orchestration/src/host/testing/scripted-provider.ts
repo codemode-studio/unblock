@@ -5,6 +5,7 @@ import {
   type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
   type OrchestrationV2TurnItem,
   type ProviderDriverKind,
   type ProviderInstanceId,
@@ -51,6 +52,8 @@ export type ItemBody = OrchestrationV2TurnItem extends infer Item
     : never
   : never;
 
+export type ReportedTokens = Pick<OrchestrationV2ProviderTurn, "tokenUsage" | "turnTokenUsage">;
+
 export interface ScriptedTurn {
   readonly input: TurnInput;
   /** The folder the turn works in, as a real agent would be started in it. */
@@ -92,6 +95,8 @@ export interface ScriptedTurn {
   readonly background: (
     tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
   ) => Effect.Effect<void>;
+  /** How full the turn's context is and what it spent, which its later updates repeat. */
+  readonly reportTokens: (tokens: ReportedTokens) => Effect.Effect<void>;
   readonly complete: Effect.Effect<void>;
   /** From now on an interrupt returns without ending the turn, as when its terminal is lost. */
   readonly ignoreInterrupts: Effect.Effect<void>;
@@ -147,6 +152,7 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
           });
         const sessionNow = yield* DateTime.now;
         const running = new Map<ProviderTurnId, TurnInput>();
+        const tokens = new Map<ProviderTurnId, ReportedTokens>();
         const ignoringInterrupts = new Set<ProviderTurnId>();
         const background = new Map<
           ProviderThreadId,
@@ -185,6 +191,7 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
                 status,
                 startedAt: now,
                 completedAt: status === "running" ? null : now,
+                ...tokens.get(providerTurnIdOf(turn)),
               },
             });
           });
@@ -404,6 +411,11 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
                 return requestId;
               }),
             background: (tasks) => setBackground(turn.providerThread, tasks),
+            reportTokens: (reported) =>
+              Effect.suspend(() => {
+                tokens.set(providerTurnId, reported);
+                return turnUpdated(turn, "running");
+              }),
             complete: finish(turn, "completed"),
             ignoreInterrupts: Effect.sync(() => {
               ignoringInterrupts.add(providerTurnId);

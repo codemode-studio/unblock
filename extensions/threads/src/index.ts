@@ -58,6 +58,7 @@ import * as Environment from "./environment.ts";
 import * as Fork from "./fork.ts";
 import * as Clone from "./clone.ts";
 import * as Composer from "./composer.ts";
+import * as Context from "./context.ts";
 import * as CreatedLinks from "./created-links.ts";
 import * as GitFolders from "./git-folders.ts";
 import * as Handoff from "./handoff.ts";
@@ -851,6 +852,7 @@ export default Extension.make({
     );
     const folders = yield* GitFolders.register(isPrivate).pipe(Effect.provideContext(services));
     yield* Media.register(drive, folders).pipe(Effect.provideContext(services));
+    yield* Context.register(drive, agents.contextBy).pipe(Effect.provideContext(services));
     yield* ShownFiles.register(drive, folders).pipe(Effect.provideContext(services));
     yield* Pages.register(drive).pipe(Effect.provideContext(services));
     yield* Offered.register(folders, agents.offeredBy).pipe(Effect.provideContext(services));

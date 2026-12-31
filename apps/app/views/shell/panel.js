@@ -26,6 +26,7 @@ const surfaces = [
   { kind: "device", title: "Device", symbol: "phone", key: "M" },
   { kind: "side-chat", title: "Side chat", symbol: "comment", key: "S" },
   { kind: "subagents", title: "Subagents", symbol: "agent", key: "A" },
+  { kind: "context", title: "Context", symbol: "context", key: "C" },
 ];
 const liveSurfaces = surfaces.filter(
   ({ kind }) =>
@@ -36,6 +37,7 @@ const liveSurfaces = surfaces.filter(
     kind === "device" ||
     kind === "side-chat" ||
     kind === "subagents" ||
+    kind === "context" ||
     kind === "diff" ||
     kind === "linked" ||
     kind === "pull-request",
@@ -350,7 +352,7 @@ function picker(threadId, entries, height, live) {
         scrollY: true,
         align: "center",
         px: 16,
-        pt: Math.min(96, Math.max(16, (height - 390) / 2)),
+        pt: Math.min(96, Math.max(16, (height - 420) / 2)),
         pb: 16,
       },
       [list],
@@ -574,6 +576,7 @@ function layout(
   const sourceItem =
     active?.kind === "linked" || active?.kind === "issue" || active?.kind === "pull-request";
   const gallery = active?.kind === "gallery";
+  const context = active?.kind === "context";
   const codeNeedsSize =
     active?.kind === "code" &&
     (ui.fileKind(active.path ?? "") !== null || /\.md$/i.test(active.path ?? ""));
@@ -613,6 +616,7 @@ function layout(
           active.kind === "terminal" ||
           sourceItem ||
           gallery ||
+          context ||
           codeNeedsSize ||
           (active.kind === "code" && panelWidth < 128)
             ? { width: panelWidth }

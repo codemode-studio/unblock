@@ -320,6 +320,38 @@ await there.verify(async () => {
             await shot("2-page-there");
             await kernel.run("scripted.complete", { turn: agent.turn });
           };
+          const showsContext = async (kernel, threadId) => {
+            const skill = join(kernel.home, "..", "shots", "SKILL.md");
+            writeFileSync(skill, "Kept on studio.");
+            const items = [{ name: "verify", tokens: 9_000, path: skill }];
+            await kernel.run("scripted.context", {
+              parts: [{ id: "skills", group: "setup", name: "Skills", tokens: 9_000, items }],
+            });
+            await tap("composer-" + threadId);
+            await input({ type: "type", text: "Use the skill", every: 0 });
+            await tap("send");
+            const { turn } = await kernel.nextTurn(threadId);
+            await kernel.run("scripted.tokens", {
+              turn,
+              tokenUsage: {
+                usedTokens: 9_000,
+                maxTokens: 200_000,
+                updatedAt: new Date().toISOString(),
+              },
+            });
+            await kernel.run("scripted.complete", { turn });
+            await tap("context");
+            await wait({ key: "context-tile-skills" });
+            await shot("2-context-there");
+            await tap("context-part-skills-0");
+            await wait({ text: "Kept on studio." });
+            await input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
+            await gone("file-preview");
+            await tap("panel-close-context");
+            await gone("context-view");
+            await tap("right-panel");
+            await gone("panel-tabs");
+          };
           await tap(nearby.threadId);
           await showsPictures(here, nearby.threadId, "0-pictures-here");
           const { link } = await there.run("machines.pair", { kind: "link", level: "full-access" });
@@ -368,6 +400,7 @@ await there.verify(async () => {
           );
           await timed("files from there", () => opensFiles(there, old.threadId));
           await timed("page from there", () => showsPage(there, old.threadId));
+          await timed("context from there", () => showsContext(there, old.threadId));
 
           await tap("composer-" + old.threadId);
           await input(

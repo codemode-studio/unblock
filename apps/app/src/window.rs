@@ -690,6 +690,10 @@ fn thread_sources(entry: Source) -> ViewSources {
             "gallery-lists.js",
             extension_view!("threads/views/gallery-lists.js"),
         )
+        .with(
+            "context-tab.js",
+            extension_view!("threads/views/context-tab.js"),
+        )
         .with("media.js", extension_view!("threads/views/media.js"))
         .with(
             "shown-files.js",
@@ -1055,6 +1059,10 @@ impl Window {
             ("reviews", include_str!("../fixtures/source-control.json")),
             ("projects", include_str!("../fixtures/projects.files.json")),
             ("media", include_str!("../fixtures/threads.media.json")),
+            (
+                "contexts",
+                include_str!("../fixtures/threads.context.json"),
+            ),
             (
                 "revisions",
                 include_str!("../fixtures/git.fileContents.json"),
@@ -3168,6 +3176,7 @@ mod tests {
     mod changes;
     mod commit;
     mod composer_motion;
+    mod context;
     mod conversation;
     mod design;
     mod dock;
@@ -9374,7 +9383,7 @@ diff --git a/unresolved "b/\377"
         deliver(&mut rt, &stream, snapshot.clone());
         menu_check(&rx, "t");
         let meter = element(&rt, "context");
-        assert!(!meter.focusable && shows(&rt, "20.2K"));
+        assert!(meter.focusable && shows(&rt, "20.2K"));
         assert_eq!(
             meter.label.as_deref(),
             Some("Context used: 20224 of 258400 tokens")

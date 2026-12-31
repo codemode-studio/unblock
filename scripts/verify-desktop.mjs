@@ -451,6 +451,36 @@ const check = async (socket) => {
       assert.ok(!live.some((e) => e.text === partial));
       passed("The provider received the desktop message and the window merged a live text update");
 
+      const skills = join(home, "skills/verify");
+      const skill = join(skills, "SKILL.md");
+      mkdirSync(skills, { recursive: true });
+      writeFileSync(skill, "Drive the real window.");
+      await run("scripted.context", {
+        parts: [
+          { id: "tool:Bash", group: "tools", name: "Bash", tokens: 24_000 },
+          {
+            id: "skills",
+            group: "setup",
+            name: "Skills",
+            tokens: 9_000,
+            items: [{ name: "verify", tokens: 9_000, path: skill }],
+          },
+          { id: "replies", group: "conversation", name: "Replies", tokens: 7_000 },
+        ],
+      });
+      await run("scripted.tokens", {
+        turn: agent.turn,
+        tokenUsage: { usedTokens: 40_000, maxTokens: 200_000, updatedAt: new Date().toISOString() },
+        turnTokenUsage: {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          hasSubagents: false,
+          inputTokens: 100_000,
+          outputTokens: 1_000,
+          cachedInputTokens: 93_000,
+        },
+      });
+
       const approved = await decide(agent, "inspect-edits", "git diff --check", "accept");
       await finish(agent, item.itemId, answer);
       await wait({ text: answer, key: "worked-" + agent.runId });
@@ -477,6 +507,19 @@ const check = async (socket) => {
       passed(
         "The approval reached the provider and the kernel and desktop each kept one final reply",
       );
+
+      await tap("context");
+      await wait({ key: "context-tile-tool:Bash" });
+      const filled = await capture("context");
+      for (const text of ["20%", "93%", "24K", "Replies"])
+        assert.ok(filled.some((e) => e.text === text));
+      await tap("context-part-skills-0");
+      await wait({ text: "Drive the real window." });
+      await capture("context-skill");
+      await input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
+      await tap("panel-close-context");
+      await gone("context-view");
+      passed("The context meter opened what fills the context, and a skill there opened its file");
 
       const followUp = "Start a full comparison.";
       const interrupted = await send(threadId, followUp, agentFolder);

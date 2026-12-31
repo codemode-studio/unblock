@@ -226,6 +226,11 @@ export default Extension.make({
               Effect.flatMap(skills, (read) => read(settings, folder)).pipe(
                 Effect.provideContext(context),
               ),
+            context: (session) =>
+              Effect.promise(() => import("./context.ts")).pipe(
+                Effect.flatMap((loaded) => loaded.contextOf(settings, session)),
+                Effect.provideContext(context),
+              ),
           },
         }).pipe(Scope.provide(scope));
         return descriptor;

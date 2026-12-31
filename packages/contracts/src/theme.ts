@@ -136,6 +136,12 @@ export const ThemeColors = Schema.Struct({
   "avatar-sheen": color,
   /** The shade at the bottom of a colored tile, painted over its color. Unblock's. */
   "avatar-shade": color,
+  /** The first group of a chart, which tells groups apart by color. Unblock's, as the next two. */
+  "chart-blue": color,
+  /** The second group of a chart. */
+  "chart-orange": color,
+  /** The third group of a chart. */
+  "chart-teal": color,
   /** Markdown heading text color. */
   "markdown-heading": color,
   /** Markdown bold/strong text color. */

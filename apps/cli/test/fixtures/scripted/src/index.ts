@@ -2,6 +2,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import * as ContextParts from "@unblock/extension-threads/context-parts";
 import * as ThreadIssues from "@unblock/extension-threads/issues";
 import * as Provider from "@unblock/extension-threads/provider";
 import { CodexProviderCapabilities } from "@unblock/orchestration/orchestration/Adapters/CodexAdapterSupport";
@@ -10,6 +11,7 @@ import * as ScriptedProvider from "@unblock/orchestration/host/testing/scripted-
 import {
   IssueTrackerKind,
   NodeId,
+  OrchestrationV2ProviderTurn,
   ProviderDriverKind,
   ProviderInstanceId,
   TextGenerationError,
@@ -24,6 +26,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as Struct from "effect/Struct";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Scope from "effect/Scope";
 
@@ -70,6 +73,11 @@ const ItemSpec = Schema.Union([
     additions: Schema.Int,
     deletions: Schema.Int,
     diff: Schema.String,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("compaction"),
+    ...Titled,
+    afterTokenCount: Schema.Int,
   }),
 ]);
 type ItemSpec = typeof ItemSpec.Type;
@@ -141,6 +149,7 @@ export default Extension.make({
     });
     const outer = yield* Effect.scope;
     let held = false;
+    let parts: ReadonlyArray<ContextParts.Part> | undefined;
     const titles = yield* Queue.unbounded<{
       readonly prompt: string;
       readonly answer: Deferred.Deferred<string, TextGenerationError>;
@@ -190,6 +199,12 @@ export default Extension.make({
             adapter: provider.adapter,
             usageLimits: usage.usageLimits,
             usageChanges: usage.usageChanges,
+            context: ({ usedTokens }) =>
+              parts === undefined
+                ? Effect.undefined
+                : usedTokens > 900_000
+                  ? Effect.fail("The transcript is broken.")
+                  : Effect.succeed(parts),
             textGeneration: Effect.succeed(
               TextWriter.withDefaultModel(writer, { instanceId: id, model: "scripted-model" }),
             ),
@@ -527,6 +542,8 @@ export default Extension.make({
               prompt: spec.prompt,
               result: spec.result,
             };
+          case "compaction":
+            return { type: "compaction", driver, afterTokenCount: spec.afterTokenCount };
           case "file":
             return {
               type: "file_change",
@@ -620,6 +637,31 @@ export default Extension.make({
             }
             return {};
           });
+        }),
+    );
+    yield* Command.handle(
+      command(
+        "tokens",
+        Schema.Struct({
+          ...Turn.fields,
+          ...OrchestrationV2ProviderTurn.mapFields(Struct.pick(["tokenUsage", "turnTokenUsage"]))
+            .fields,
+        }),
+        Schema.Struct({}),
+      ),
+      ({ turn, ...tokens }) =>
+        Effect.flatMap(turnOf({ turn }), (found) => found.reportTokens(tokens)).pipe(Effect.as({})),
+    );
+    yield* Command.handle(
+      command(
+        "context",
+        Schema.Struct({ parts: Schema.optional(Schema.Array(ContextParts.Part)) }),
+        Schema.Struct({}),
+      ),
+      (input) =>
+        Effect.sync(() => {
+          parts = input.parts;
+          return {};
         }),
     );
     yield* Command.handle(command("complete", Turn, Schema.Struct({})), (input) =>

@@ -963,6 +963,15 @@ function contextActions(runCommand, openSubmenu, confirm) {
           ctx.openPanel("gallery");
         },
       });
+      actions.push({
+        id: "panel.context",
+        title: "Open context",
+        symbol: "context",
+        run() {
+          close();
+          ctx.openPanel("context");
+        },
+      });
       if (enabled("browser")) {
         actions.push({
           id: "panel.browser",
