@@ -497,45 +497,154 @@ fn a_subagent_is_stopped_from_its_row_or_its_own_line() {
 }
 
 #[test]
-fn the_end_of_a_thread_says_which_subagents_it_waits_on() {
-    let (mut rt, rx, stream) = delegated();
-    assert!(shows(&rt, "Waiting · Audit the parser"));
-    assert!(rt.find("subagent-item-audit").is_some(), "its row stays");
-
+fn a_thread_that_waits_keeps_its_subagents_in_reach_at_its_end() {
+    let (mut rt, rx, stream, family) = delegated_with_family();
     let audit = task("audit", "Audit the parser", AUDIT, "running");
     let lexer = task("lexer", "Check the lexer", "thread:lexer", "running");
-    let mut shown = answered("t", "Live");
-    shown["projection"]["subagents"] = json!([audit, lexer]);
-    shown["projection"]["providerThreads"] = json!([{"id":"p","pendingBackgroundTasks":[
-        {"taskId":"server","kind":"command","command":"vp run dev","description":"Dev server"}]}]);
-    let items = shown["projection"]["visibleTurnItems"]
-        .as_array_mut()
-        .unwrap();
-    items.extend([item(&audit), item(&lexer)]);
-    deliver(&mut rt, &stream, shown.clone());
-    rt.frame(0.3);
-    assert!(shows(&rt, "Waiting on 2 subagents"));
-    rt.click("background-toggle");
-    rt.frame(0.3);
+    let snapshot = |later: Value, status: &str| {
+        let mut shown = answered("t", "Live");
+        let projection = &mut shown["projection"];
+        projection["subagents"] = json!([audit, lexer]);
+        projection["runs"].as_array_mut().unwrap().push(
+            json!({"id":"later","ordinal":2,"status":status,"startedAt":START,
+                "completedAt":if status == "running" { Value::Null } else { json!(START) }}),
+        );
+        projection["providerThreads"] = json!([{"id":"p","pendingBackgroundTasks":[
+            {"taskId":"server","kind":"command","command":"vp run dev","description":"Dev server"}]}]);
+        let items = projection["visibleTurnItems"].as_array_mut().unwrap();
+        items.insert(1, item(&audit));
+        items.insert(2, item(&lexer));
+        items.extend(later.as_array().unwrap().clone());
+        shown
+    };
+    let asked = message("ask", "user_message", "later", "Meanwhile");
+    let reply = message("reply", "assistant_message", "later", "Here you go.");
+    let top = |rt: &Runtime<Window>, key: &str| rect(rt, key)[1];
+    let said = |rt: &Runtime<Window>, text: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.text.as_deref() == Some(text))
+            .unwrap_or_else(|| panic!("{text} is not shown"))
+            .rect[1]
+    };
+    deliver(
+        &mut rt,
+        &family,
+        json!({"subagents":[stoppable(audit.clone()), stoppable(lexer.clone())]}),
+    );
+
+    deliver(&mut rt, &stream, snapshot(json!([asked]), "running"));
+    rt.frame(0.5);
+    assert!(rt.find("background-work").is_none());
+    assert!(said(&rt, "The answer of Live.") < top(&rt, "subagent-item-audit"));
+    assert!(top(&rt, "subagent-item-lexer") < said(&rt, "Meanwhile"));
+
+    let mut resumed = snapshot(json!([asked]), "running");
+    resumed["projection"]["visibleTurnItems"][2]["item"]["runId"] = json!("later");
+    deliver(&mut rt, &stream, resumed);
+    rt.frame(0.5);
+    let answer = said(&rt, "The answer of Live.");
+    assert!(answer < top(&rt, "subagent-item-audit"));
+    assert!(answer < top(&rt, "subagent-item-lexer"));
+    unique_keys(&rt);
+
+    deliver(
+        &mut rt,
+        &stream,
+        snapshot(json!([asked, reply]), "completed"),
+    );
+    rt.frame(0.5);
+    assert!(said(&rt, "Here you go.") < top(&rt, "subagent-item-audit"));
+    assert!(shows(&rt, "Waiting on 2 subagents") && !shows(&rt, "Done"));
+    unique_keys(&rt);
+
+    rt.click("island-toggle");
+    rt.frame(0.5);
     assert!(rt.find("background-server-row").is_some());
-    rt.click("background-lexer-row");
+    assert!(
+        rt.find("background-lexer-row").is_none(),
+        "its row is in the thread"
+    );
+    rt.click("island-toggle");
     rt.frame(0.5);
-    stream_of(&sent(&rx), "thread:lexer");
-    rt.click("background-toggle");
 
-    shown["projection"]["runs"][0]["status"] = json!("running");
-    shown["projection"]["runs"][0]["completedAt"] = Value::Null;
-    deliver(&mut rt, &stream, shown.clone());
+    sent(&rx);
+    rt.click("subagent-item-lexer-stop");
+    rt.frame(0.3);
+    let stop = command(&sent(&rx), "threads.stopBackground");
+    assert_eq!(
+        stop["params"]["input"],
+        json!({"threadId":"t","taskId":"lexer"})
+    );
+    let stopping = |key: &str| element(&rt, key).label.unwrap();
+    assert_eq!(stopping("subagent-item-lexer-stop"), "Stopping");
+    assert_eq!(stopping("subagent-item-audit-stop"), "Stop");
+    assert!(rt.find("subagent-back").is_none(), "the row didn't open");
+
+    let mut ended = snapshot(json!([asked, reply]), "completed");
+    ended["projection"]["visibleTurnItems"][2]["item"]["status"] = json!("interrupted");
+    deliver(&mut rt, &stream, ended);
     rt.frame(0.5);
-    assert!(rt.find("background-line").is_none());
-    assert!(shows(&rt, "Waiting on 2 subagents") && !shows(&rt, "Working"));
+    assert!(shows(&rt, "Waiting on 1 subagent"));
+    assert!(top(&rt, "subagent-item-lexer") < said(&rt, "The answer of Live."));
+    assert!(said(&rt, "Here you go.") < top(&rt, "subagent-item-audit"));
+}
 
-    shown["projection"]["runs"][0]["status"] = json!("completed");
-    shown["projection"]["runs"][0]["completedAt"] = json!(START);
-    deliver(&mut rt, &stream, shown);
-    rt.frame(0.1);
-    assert!(rt.find("background-line").is_some());
-    assert!(!shows(&rt, "Done"), "the thread isn't done while it waits");
+#[test]
+fn the_text_being_read_stays_put_when_a_run_leaves_a_subagent_at_work() {
+    let (mut rt, _rx, stream, family) = delegated_with_family();
+    let audit = task("audit", "Audit the parser", AUDIT, "running");
+    deliver(
+        &mut rt,
+        &family,
+        json!({"subagents":[stoppable(audit.clone())]}),
+    );
+    let snapshot = |status: &str| {
+        let mut shown = answered("t", "Live");
+        let projection = &mut shown["projection"];
+        let run = &mut projection["runs"][0];
+        run["status"] = json!(status);
+        run["completedAt"] = if status == "running" {
+            Value::Null
+        } else {
+            json!(START)
+        };
+        let id = run["id"].as_str().unwrap().to_owned();
+        let lines: Vec<_> = (0..80).map(|line| format!("Line {line}")).collect();
+        let mut answer = message("long", "assistant_message", &id, &lines.join("\n\n"));
+        answer["item"]["status"] = json!(status);
+        let items = projection["visibleTurnItems"].as_array_mut().unwrap();
+        items.push(item(&audit));
+        items.push(answer);
+        shown
+    };
+    let read = |rt: &Runtime<Window>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.text.as_deref() == Some("Line 40"))
+            .map(|e| e.rect[1])
+    };
+    deliver(&mut rt, &stream, snapshot("running"));
+    for _ in 0..30 {
+        rt.frame(1. / 60.);
+    }
+    for _ in 0..40 {
+        if read(&rt).is_some_and(|y| y > 200.) {
+            break;
+        }
+        rt.wheel(800., 400., 60.);
+        rt.frame(1. / 60.);
+    }
+    let before = read(&rt).expect("scrolled up to line 40");
+    deliver(&mut rt, &stream, snapshot("completed"));
+    for _ in 0..30 {
+        rt.frame(1. / 60.);
+    }
+    let after = read(&rt);
+    assert!(
+        after.is_some_and(|after| (after - before).abs() < 1.),
+        "line 40 went from {before} to {after:?}"
+    );
 }
 
 #[test]

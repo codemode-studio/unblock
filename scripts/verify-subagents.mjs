@@ -116,17 +116,20 @@ export async function checkSubagents(tools) {
   await wait({ text: "Waiting on 2 subagents" });
   await answer(turn, "waiting", "Waiting for both checks.");
   await run("threads.wait", { threadId, timeoutSeconds: 15 });
-  await wait({ key: "background-line" });
-  await capture("subagents-waited-on");
-  await tap("background-toggle");
-  await wait({ key: "background-" + spec.taskId + "-row" });
-  await capture("subagents-waited-on-open");
-  await tap("background-toggle");
+  await wait({ key: "background-work", text: "Waiting on 2 subagents" });
+  const specRow = "subagent-" + (await subagentItems(run, threadId)).at(-1);
+  await wait({ key: specRow + "-stop" });
+  const waiting = await capture("subagents-waited-on");
+  const top = (found) => waiting.find(found).rect[1];
+  const said = top(({ text }) => text === "Waiting for both checks.");
+  assert.ok(said < top(({ key }) => key === queueRow));
+  assert.ok(top(({ key }) => key === queueRow) < top(({ key }) => key === specRow));
+  passed("The island says what the thread waits on, over a row with Stop for each subagent");
   await answer(queueTurn, "found", "Batch the queue's writes: src/queue.ts:42.");
   const woken = await nextTurn(threadId);
   await answer(woken, "sum", "Batching the queue's writes fixes it.");
   await wait({ text: "Batching the queue's writes fixes it." });
-  await wait({ text: "Waiting · Read the spec" });
+  await wait({ key: "background-work", text: "Waiting on 1 subagent" });
   await capture("subagent-reported-back-first");
   passed("The first subagent to finish woke its thread while the other was still at work");
 
@@ -134,7 +137,7 @@ export async function checkSubagents(tools) {
   const again = await nextTurn(threadId);
   await answer(again, "both", "The spec agrees with the merge.");
   await wait({ text: "The spec agrees with the merge." });
-  await gone("background-line");
+  await gone("background-work");
   await capture("subagents-reported-back");
   await tap("event-" + (await itemsOf(run, threadId, "notification"))[0] + "-" + queue.taskId);
   await wait({ key: "subagent-strip" });

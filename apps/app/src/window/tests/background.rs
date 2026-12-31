@@ -62,7 +62,7 @@ fn opening_a_task_in_the_list_keeps_the_pill_in_place() {
         task["needsUserAction"] = json!(true);
     }
     let (mut rt, _rx, _) = left_running(tasks);
-    assert!(shows(&rt, "Waiting on you") && rt.find("background-line").is_none());
+    assert!(shows(&rt, "Waiting on you"));
     rt.click("island-toggle");
     rt.frame(0.5);
     rt.frame(0.5);
@@ -111,7 +111,7 @@ fn a_task_shows_what_it_prints_only_while_it_is_open() {
     let (mut rt, rx, _) = left_running(three());
     let _ = rx.try_iter().count();
     assert!(shows(&rt, "Running 3 commands") && rt.find("background-check-row").is_none());
-    rt.click("background-toggle");
+    rt.click("island-toggle");
     rt.frame(0.5);
     assert!(
         rx.try_iter()
@@ -140,7 +140,7 @@ fn a_task_shows_what_it_prints_only_while_it_is_open() {
 #[test]
 fn stop_ends_one_task_or_all_of_them() {
     let (mut rt, rx, stream) = left_running(three());
-    rt.click("background-toggle");
+    rt.click("island-toggle");
     rt.frame(0.5);
     rt.frame(0.5);
     let _ = rx.try_iter().count();
@@ -157,23 +157,84 @@ fn stop_ends_one_task_or_all_of_them() {
         json!({"kind":"event","event":{"type":"provider-thread.updated","payload":{"id":"p","pendingBackgroundTasks":left}}}),
     );
     rt.frame(0.5);
-    assert!(shows(&rt, "Running · Run the full check"));
+    assert!(shows(&rt, "Running") && shows(&rt, "Run the full check"));
     rt.click("background-stop");
     let all = asked(&rx, "threads.interrupt");
     assert_eq!(all["params"]["input"], json!({"threadId": "t"}));
 }
 
 #[test]
-fn a_thread_its_agent_holds_open_says_waiting() {
-    let mut waits = task("check", "Run the full check", "vp run check");
-    waits["awaited"] = json!(true);
-    let server = task("server", "Dev server", "vp run dev");
-    let (rt, _rx, _) = left_running(json!([waits, server]));
-    assert!(shows(&rt, "Waiting on 1 command"));
-    let (rt, _rx, _) = left_running(json!([waits]));
-    assert!(shows(&rt, "Waiting · Run the full check"));
-    let (line, composer) = (rect(&rt, "background-line"), rect(&rt, "composer"));
-    assert!(line[1] + line[3] <= composer[1]);
+fn a_thread_its_agent_holds_open_says_waiting_on_the_island() {
+    let waits = |id: &str, name: &str| {
+        let mut task = task(id, name, "vp run check");
+        task["awaited"] = json!(true);
+        task
+    };
+    let server = || task("server", "Dev server", "vp run dev");
+    let pill = |rt: &Runtime<Window>| element(rt, "background-work").label;
+    let named = Some("Waiting. Run the full check".to_owned());
+    let check = || waits("check", "Run the full check");
+    let (rt, _rx, _) = left_running(json!([check()]));
+    assert_eq!(pill(&rt), named);
+    let (rt, _rx, _) = left_running(json!([check(), server()]));
+    assert_eq!(
+        pill(&rt),
+        named,
+        "what runs beside the wait doesn't name it"
+    );
+    let (rt, _rx, _) = left_running(json!([
+        check(),
+        waits("types", "Check the types"),
+        server()
+    ]));
+    assert_eq!(pill(&rt).as_deref(), Some("Waiting on 2 commands"));
+}
+
+#[test]
+fn a_long_command_opens_whole_over_the_pill() {
+    let name = "Run the full check on every file this change touches and the ones that read them";
+    let mut check = task("check", name, &"vp run check && ".repeat(120));
+    check["awaited"] = json!(true);
+    let (mut rt, _rx, _) = left_running(json!([check]));
+    rt.click("island-toggle");
+    rt.frame(0.5);
+    rt.frame(0.5);
+    let [_, top, _, height] = rect(&rt, "background-check-details");
+    let (island, pill) = (rect(&rt, "island"), rect(&rt, "background-work"));
+    assert!(height > 160., "the command shows");
+    assert!(
+        island[1] <= top && top + height <= pill[1],
+        "{top}+{height} leaves the card between {island:?} and {pill:?}"
+    );
+    let card = rect(&rt, "island-body");
+    assert!(
+        pill[2] <= card[2],
+        "its name draws {pill:?} wider than {card:?}"
+    );
+}
+
+#[test]
+fn a_thread_that_moved_away_still_stops_what_it_left_running_here() {
+    let (mut rt, rx, _) = left_running(json!([task("server", "Dev server", "vp run dev")]));
+    let sidebar = chunk(
+        "1",
+        json!({
+            "kind": "snapshot",
+            "rows": [{
+                "threadId": "t", "projectId": "p", "title": "Live",
+                "section": "active", "orderKey": "a", "updatedAt": START,
+                "move": {"state": "departed", "machine": "studio"}
+            }],
+            "projects": [{"id": "p", "workspaceRoot": "/repo", "title": "Project"}],
+            "olderSettled": []
+        }),
+    );
+    rt.update(|s, _| s.thread_frame(sidebar).unwrap());
+    rt.frame(0.5);
+    rt.frame(0.5);
+    assert!(shows(&rt, "This thread continues on studio") && shows(&rt, "Dev server"));
+    rt.click("background-stop");
+    asked(&rx, "threads.interrupt");
 }
 
 #[test]
@@ -191,13 +252,13 @@ fn a_command_shows_as_left_running_until_it_or_its_run_is_stopped() {
         "type":"command_execution","status":"completed","runId":"r","input":"vp test"}}});
     deliver(&mut rt, &stream, snapshot("completed"));
     rt.frame(0.5);
-    assert!(rt.find("background-line").is_some());
+    assert!(rt.find("background-work").is_some());
     deliver(&mut rt, &stream, ended);
     rt.frame(0.5);
-    assert!(rt.find("background-line").is_none());
+    assert!(rt.find("background-work").is_none());
     deliver(&mut rt, &stream, snapshot("interrupted"));
     rt.frame(0.5);
-    assert!(rt.find("background-line").is_none());
+    assert!(rt.find("background-work").is_none());
 }
 
 #[test]

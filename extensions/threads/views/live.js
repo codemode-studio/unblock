@@ -3086,8 +3086,9 @@ function content(view, input, drawing) {
     fallbackNotice: bot
       ? null
       : liveFallback(threadId, modelSelection, input.defaultModel, input.fallbackModel, pickModel),
-    background: (opened) =>
-      backgroundWork.shown(threadId, running || unavailable || bot ? [] : leftRunning(), opened),
+    background: () =>
+      backgroundWork.state(threadId, running || unavailable || bot ? [] : leftRunning()),
+    stopSubagent: unavailable ? null : backgroundWork.stopSubagent(threadId),
     failedRun: run?.status === "failed" && !submission ? run.id : null,
     limited: !run?.modelSelection || run.modelSelection.instanceId === modelSelection?.instanceId,
     limitRecovery:

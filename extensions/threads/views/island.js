@@ -37,7 +37,7 @@ function leading({ lead, symbol, tone }) {
   return lead ? lead() : icon(symbol, tones[tone], 15);
 }
 
-function cap(state, { asks, open, toggle, alerts, queued, wide }) {
+function cap(state, { asks, open, toggle, alerts, queued, wide, most }) {
   const { key, tone, message, detail, time, dismiss } = state;
   const actions = (state.actions ?? []).filter(Boolean);
   const trailing = actions.length > 0 || !!dismiss;
@@ -47,8 +47,10 @@ function cap(state, { asks, open, toggle, alerts, queued, wide }) {
       role: asks || tone === "neutral" ? "status" : "alert",
       label: shownText(state),
       ...(wide ? { w: listW } : {}),
+      ...(most ? { maxW: most } : {}),
       h: pillH,
       minW: 0,
+      shrink: true,
       pr: trailing ? 5 : 0,
       gap: 4,
       align: "center",
@@ -177,21 +179,9 @@ function wayBack(top) {
 /**
  * The most urgent of `states`, which come most urgent first, as one pill over the composer. It opens
  * into its own details with the other states above them, then the messages in `queue`. A `request` is
- * always on top, opens itself and only counts them. `below` is what the end of the conversation says
- * while the reader is scrolled up and no state is on the island.
+ * always on top, opens itself and only counts them. A state's `follow` hears whether its details show.
  */
-function island({
-  threadId,
-  states,
-  request,
-  queue,
-  opened,
-  reopens = 0,
-  list,
-  maxW,
-  room,
-  below,
-}) {
+function island({ threadId, states, request, queue, opened, reopens = 0, list, maxW, room }) {
   const queued = queue?.count ? queue.count + " queued" : null;
   const [top, ...rest] = [
     request,
@@ -209,28 +199,33 @@ function island({
   const groups = lists ? ["queue", group] : [group];
   const toggled = groups.some((each) => opened.has(each));
   const others = rest.filter((state) => !asks || state.tone !== "neutral");
-  const long = top && !asks && shownText(top).length > longLine;
+  const long = top && !asks && !top.children?.length && shownText(top).length > longLine;
   const own = [
     ...(top?.children ?? []),
     long ? label(shownText(top), "control", { color: "text-weak", wrap: true }) : null,
   ].filter(Boolean);
   const expandable = !!top && (asks || lists || own.length > 0 || others.length > 0);
   const open = expandable && ([top, ...rest].some((state) => state.open) || toggled !== asks);
+  const shown = open ? [top, ...others] : [];
+  for (const state of [top, ...rest]) state?.follow?.(shown.includes(state));
   const drawn = top
     ? [
-        cap(top, {
-          asks,
-          open,
-          toggle: expandable
-            ? () => {
-                if (toggled) for (const each of groups) opened.delete(each);
-                else opened.add(groups[0]);
-              }
-            : undefined,
-          queued: top.key === "queue-tray" ? null : queued,
-          wide: open && lists,
-          alerts: others.filter((state) => state.tone !== "neutral").length,
-        }),
+        row({ key: "island-line", minW: 0 }, [
+          cap(top, {
+            asks,
+            open,
+            toggle: expandable
+              ? () => {
+                  if (toggled) for (const each of groups) opened.delete(each);
+                  else opened.add(groups[0]);
+                }
+              : undefined,
+            queued: top.key === "queue-tray" ? null : queued,
+            wide: open && lists,
+            most: open && !asks ? listW : null,
+            alerts: others.filter((state) => state.tone !== "neutral").length,
+          }),
+        ]),
       ]
     : [];
   if (open)
@@ -258,11 +253,7 @@ function island({
       body: open ? (lists ? "queue" : top.key) + "-" + others.map(({ key }) => key) : undefined,
       list: list ?? undefined,
     },
-    [
-      box({ radius: corner(), shadow: "floating" }),
-      ...drawn,
-      ...(list ? [wayBack(top ?? below)] : []),
-    ],
+    [box({ radius: corner(), shadow: "floating" }), ...drawn, ...(list ? [wayBack(top)] : [])],
   );
 }
 

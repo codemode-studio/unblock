@@ -157,14 +157,29 @@ function leftAtWork(items, runId) {
   return count;
 }
 
+const idOf = ({ subagentId, id }) => subagentId ?? id;
+
 /** A turn item of a subagent with what its record knows besides, such as its model. */
 function joined(item, records) {
   const known = records?.get(item.subagentId);
-  return { ...known, ...item, title: item.title || known?.title, id: item.subagentId ?? item.id };
+  return { ...known, ...item, title: item.title || known?.title, id: idOf(item) };
 }
 
+function stopButton(key, subagent, stop, size) {
+  const busy = stop.busy(subagent);
+  return iconButton({
+    key: key + "-stop",
+    title: busy ? "Stopping" : "Stop",
+    ...(busy ? { symbol: "spinner", spinning: true } : { drawn: stopMark("icon-base") }),
+    ...(size && { size }),
+    onPress: busy ? undefined : () => stop.run(subagent),
+  });
+}
+
+const canStop = (subagent, stop) => !!stop && isLive(subagent) && !!subagent.stoppable;
+
 /** A subagent in the transcript of the thread that started it. */
-function rowOf(item, { providers, records, open, onHover }) {
+function rowOf(item, { providers, records, open, stop, onHover }) {
   const subagent = joined(item, records);
   const title = titleOf(subagent);
   const key = "subagent-" + item.id;
@@ -194,6 +209,7 @@ function rowOf(item, { providers, records, open, onHover }) {
           : null,
       ]),
       trailing(key, subagent),
+      canStop(subagent, stop) ? stopButton(key, subagent, stop, 22) : null,
     ],
   );
   return hoverIntent({ id: key, onHover }, [drawn]);
@@ -263,19 +279,6 @@ function tree(records) {
 /** The records of the subagents a thread still has after a rewind. */
 const remaining = (records) =>
   new Map(tree(records).map(({ subagent }) => [subagent.id, subagent]));
-
-function stopButton(key, subagent, stop, size) {
-  const busy = stop.busy(subagent);
-  return iconButton({
-    key: key + "-stop",
-    title: busy ? "Stopping" : "Stop",
-    ...(busy ? { symbol: "spinner", spinning: true } : { drawn: stopMark("icon-base") }),
-    ...(size && { size }),
-    onPress: busy ? undefined : () => stop.run(subagent),
-  });
-}
-
-const canStop = (subagent, stop) => !!stop && isLive(subagent) && !!subagent.stoppable;
 
 function listed({ subagent, depth }, { providers, open, stop }) {
   const key = "subagents-" + subagent.id;
@@ -435,6 +438,7 @@ function menuItems(records, { providers, open, openList }) {
 module.exports = {
   bar,
   card,
+  idOf,
   isLive,
   leftAtWork,
   list,

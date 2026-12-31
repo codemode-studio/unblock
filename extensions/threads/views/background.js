@@ -1,5 +1,4 @@
 const {
-  agentIcon,
   col,
   elapsed,
   icon,
@@ -43,25 +42,24 @@ function counted(tasks) {
   return [parts.slice(0, -1).join(", "), parts.at(-1)].filter(Boolean).join(" and ");
 }
 
-/** The tasks its agent waits on name the line. What only runs beside them is in the list. */
-function sentence(tasks) {
-  if (tasks.length === 1) {
-    const [{ kind, waits, name }] = tasks;
-    return kind === "watch" ? name : (waits ? "Waiting · " : "Running · ") + name;
-  }
+/** What the pill says of `tasks`. Those the agent waits on name it, not what only runs beside them. */
+function saying(tasks) {
   const waits = tasks.filter((task) => task.waits);
-  if (waits.length) return "Waiting on " + counted(waits);
   const runs = tasks.filter(({ kind }) => kind !== "watch");
-  return runs.length ? "Running " + counted(runs) : "Watching " + tasks.length + " pull requests";
-}
-
-/** What the subagent heard from last is doing, or else what each task is. */
-function doing(tasks) {
-  if (tasks.length === 1) return tasks[0].doing;
-  const newest = tasks
-    .filter((task) => task.doing)
-    .toSorted((a, b) => b.updatedAt - a.updatedAt)[0];
-  return newest ? newest.name + ": " + newest.doing : tasks.map(({ name }) => name).join(", ");
+  const named = waits.length ? waits : runs.length ? runs : tasks;
+  const [{ kind, name, since, leftAt }] = named;
+  if (named.length > 1)
+    return {
+      message: waits.length
+        ? "Waiting on " + counted(waits)
+        : runs.length
+          ? "Running " + counted(runs)
+          : "Watching " + named.length + " pull requests",
+      since: waits.length ? leftAt : null,
+    };
+  if (kind === "watch") return { message: name, since };
+  if (kind === "subagent") return { message: "Waiting on 1 subagent", since };
+  return { message: waits.length ? "Waiting" : "Running", detail: name, since };
 }
 
 /** Items an agent listed as background work. Once it lists one no more, the work has ended. */
@@ -82,10 +80,12 @@ function running({ thread, agents, items, runs, since }) {
   const add = (task, item) => {
     const command = task.command ?? (item?.type === "command_execution" ? item.input : undefined);
     const name = task.description || item?.title || command || item?.prompt || item?.toolName;
+    const hasRow = item?.type === "subagent";
+    const kind = hasRow ? "subagent" : task.kind;
     found.set(task.taskId, {
       id: task.taskId,
-      kind: task.kind,
-      waits: holds(task),
+      kind,
+      waits: holds({ ...task, kind }),
       forUser: !!task.needsUserAction,
       name: line(name ?? "Background task"),
       command,
@@ -93,9 +93,7 @@ function running({ thread, agents, items, runs, since }) {
         item?.type === "command_execution"
           ? { threadId: task.sourceThreadId ?? item.threadId ?? thread?.id, itemId: item.id }
           : null,
-      doing: item?.type === "subagent" ? line(item.progress ?? "") : "",
-      updatedAt: Date.parse(item?.updatedAt) || 0,
-      agent: item?.type === "subagent" ? item : null,
+      hasRow,
       child: task.childThreadId ?? item?.childThreadId ?? null,
       since: item?.startedAt ?? since,
       leftAt: since,
@@ -149,7 +147,6 @@ function output(text) {
 /** The background work of one open thread at a time, with the output of the command it shows. */
 module.exports = function background({ call, callFor, interrupt, failed, openSubagent }) {
   const opened = new Map();
-  const unfolded = new Set();
   const stopping = new Set();
   let printed = null;
 
@@ -173,11 +170,13 @@ module.exports = function background({ call, callFor, interrupt, failed, openSub
     setTimeout(() => stopping.delete(asked), STOPPING_MOST_MS);
   };
 
-  const details = ({ command, output: source }) => {
+  const details = ({ id, command, output: source }) => {
     const text = source && printed?.itemId === source.itemId ? printed.text : "";
     return col(
       {
+        key: "background-" + id + "-details",
         w: "full",
+        shrink: false,
         px: 10,
         py: 8,
         gap: 6,
@@ -197,11 +196,11 @@ module.exports = function background({ call, callFor, interrupt, failed, openSub
     );
   };
 
-  const taskRow = (threadId, task, { alone, open, busy, atOnce }) => {
+  const taskRow = (threadId, task, { folds, open, busy }) => {
     const { id, kind, name, since, child } = task;
     const press = child
       ? () => openSubagent({ title: name, childThreadId: child })
-      : task.command && !alone
+      : task.command && folds
         ? () => opened.set(threadId, open ? null : id)
         : null;
     const shown =
@@ -234,118 +233,35 @@ module.exports = function background({ call, callFor, interrupt, failed, openSub
         },
         [
           row({ w: 16, h: 16, center: true, shrink: false }, [
-            task.agent
-              ? agentIcon(task.agent.driver, 16, task.agent.providerInstanceId)
-              : icon(SYMBOLS[kind] ?? "terminal", "icon-weaker", 14),
+            icon(SYMBOLS[kind] ?? "terminal", "icon-weaker", 14),
           ]),
           label(name, "control", { color: "text-strong", minW: 0, truncate: true }),
-          alone ? null : elapsed(key + "-time", since, "control", { color: "text-weaker" }),
+          elapsed(key + "-time", since, "control", { color: "text-weaker" }),
           row({ grow: 1 }, []),
-          alone
-            ? null
-            : row({ shrink: false, ...(open || busy ? {} : { revealOnHover: true }) }, [
-                iconButton({
-                  key: key + "-stop",
-                  title: busy ? "Stopping" : "Stop",
-                  ...(busy
-                    ? { symbol: "spinner", spinning: true }
-                    : { drawn: stopMark("icon-base") }),
-                  size: 26,
-                  corner: Math.max(0, radius.lg - stopInset),
-                  onPress: busy ? undefined : () => stop(threadId, id),
-                }),
-              ]),
+          row({ shrink: false, ...(open || busy ? {} : { revealOnHover: true }) }, [
+            iconButton({
+              key: key + "-stop",
+              title: busy ? "Stopping" : "Stop",
+              ...(busy ? { symbol: "spinner", spinning: true } : { drawn: stopMark("icon-base") }),
+              size: 26,
+              corner: Math.max(0, radius.lg - stopInset),
+              onPress: busy ? undefined : () => stop(threadId, id),
+            }),
+          ]),
         ],
       ),
-      atOnce ? shown : swap({ id: threadId + key, state: shown ? "open" : "closed" }, [shown]),
+      swap({ id: threadId + key, state: shown ? "open" : "closed" }, [shown]),
     ]);
-  };
-
-  const lineOf = (threadId, tasks, { open, all, asked, stopAll, list }) => {
-    const alone = tasks.length === 1;
-    const waits = tasks.some((task) => task.waits);
-    const symbol = waits ? "waiting" : (alone && SYMBOLS[tasks[0].kind]) || "terminal";
-    const message = sentence(tasks);
-    const detail = doing(tasks);
-    const since = alone ? tasks[0].since : waits ? tasks[0].leftAt : null;
-    const opens = !alone || !!tasks[0].command || !!tasks[0].child;
-    return {
-      symbol,
-      waits,
-      version: JSON.stringify([
-        tasks,
-        open,
-        opened.get(threadId),
-        open && printed?.text,
-        all,
-        asked,
-      ]),
-      draw: () =>
-        col({ key: "background-line", w: "full", gap: 2 }, [
-          row({ w: "full", h: 28, gap: 8, align: "center" }, [
-            row(
-              {
-                key: "background-toggle",
-                ...(opens
-                  ? {
-                      role: "button",
-                      label: (open ? "Hide " : "Show ") + "details",
-                      focusable: true,
-                      onPress() {
-                        if (open) unfolded.delete(threadId);
-                        else unfolded.add(threadId);
-                      },
-                    }
-                  : {}),
-                grow: 1,
-                minW: 0,
-                h: "full",
-                gap: 8,
-                align: "center",
-              },
-              [
-                row({ w: 16, h: 16, center: true, shrink: false }, [
-                  icon(symbol, "text-weaker", 14),
-                ]),
-                label(message, "control", {
-                  key: "background-message",
-                  color: "text-weak",
-                  ...(alone ? { minW: 0, truncate: true } : { shrink: false }),
-                }),
-                since
-                  ? elapsed("background-time", since, "control", { color: "text-weaker" })
-                  : null,
-                detail && !open
-                  ? label(detail, "control", {
-                      key: "background-detail",
-                      color: "text-weaker",
-                      minW: 0,
-                      truncate: true,
-                    })
-                  : null,
-                opens
-                  ? row({ w: 11, h: 11, center: true, shrink: false, rotate: open ? 90 : 0 }, [
-                      icon("right", "text-weaker", 11),
-                    ])
-                  : null,
-              ],
-            ),
-            row({ mr: -10, shrink: false }, [stopAll()]),
-          ]),
-          open
-            ? alone && tasks[0].command
-              ? details(tasks[0])
-              : col({ key: "background-list", gap: 2, mx: -8 }, list(tasks, true))
-            : null,
-        ]),
-    };
   };
 
   return {
     running,
     /** How a subagent under `threadId` is stopped, and whether that was just asked. */
     stopSubagent: (threadId) => ({
-      busy: ({ id }) => [...stopping].some(({ taskId }) => taskId === id),
+      busy: ({ id }) =>
+        [...stopping].some(
+          (asked) => asked.threadId === threadId && (!asked.taskId || asked.taskId === id),
+        ),
       run: ({ id, threadId: owner }) => stop(threadId, id, owner),
     }),
     close: () => watch(null),
@@ -368,53 +284,63 @@ module.exports = function background({ call, callFor, interrupt, failed, openSub
       return true;
     },
     /**
-     * What `tasks` show: on the island what only the user can finish, and as the last row of the
-     * conversation the rest. `islandOpen` says which cards are open.
+     * What the island says of `tasks`, whose card lists those without a row of their own in the
+     * conversation, or shows the command of the only one.
      */
-    shown(threadId, tasks, islandOpen) {
+    state(threadId, tasks) {
+      if (!tasks.length) {
+        watch(null);
+        return null;
+      }
       const forUser = tasks.filter((task) => task.forUser);
-      const rest = tasks.filter((task) => !task.forUser);
+      const rowless = tasks.filter(({ hasRow }) => !hasRow);
+      const alone = tasks.length === 1;
+      const folds = rowless.length > 1;
+      const chosen = folds ? rowless.find(({ id }) => id === opened.get(threadId)) : rowless[0];
       const asked = [...stopping].filter((each) => each.threadId === threadId);
       const all = asked.some(({ taskId }) => !taskId);
-      const chosenOf = (group) =>
-        group.length === 1 ? group[0] : group.find(({ id }) => id === opened.get(threadId));
-      const alertOpen = forUser.length > 0 && islandOpen.has("background-work");
-      const lineOpen = rest.length > 0 && unfolded.has(threadId);
-      const reading = (lineOpen && chosenOf(rest)) || (alertOpen && chosenOf(forUser));
-      watch(reading ? reading.output : null);
-      const stopAll = () =>
-        dock.action({
-          key: "background-stop",
-          title: all ? "Stopping" : tasks.length > 1 ? "Stop all" : "Stop",
-          disabled: all,
-          onPress: () => stop(threadId, null),
-        });
-      const list = (group, atOnce) =>
-        group.map((task) =>
-          taskRow(threadId, task, {
-            alone: group.length === 1,
-            open: task === chosenOf(group),
-            busy: all || asked.some(({ taskId }) => taskId === task.id),
-            atOnce,
-          }),
-        );
+      const { message, detail, since } = forUser.length
+        ? { message: "Waiting on you", detail: forUser.map(({ name }) => name).join(", ") }
+        : saying(tasks);
+      const waits = tasks.some((task) => task.waits);
       return {
-        alert: forUser.length
-          ? {
-              key: "background-work",
-              tone: "warning",
-              symbol: "attention",
-              message: "Waiting on you",
-              detail: forUser.map(({ name }) => name).join(", "),
-              actions: rest.length ? [] : [stopAll()],
-              children: [
-                col({ key: "background-list", gap: 2, mx: -6, shrink: false }, list(forUser)),
-              ],
-            }
-          : null,
-        line: rest.length
-          ? lineOf(threadId, rest, { open: lineOpen, all, asked, stopAll, list })
-          : null,
+        key: "background-work",
+        tone: forUser.length ? "warning" : "neutral",
+        symbol: forUser.length
+          ? "attention"
+          : waits
+            ? "waiting"
+            : (alone && SYMBOLS[tasks[0].kind]) || "terminal",
+        message,
+        detail,
+        time: since ? elapsed("background-time", since, "control", { color: "text-weaker" }) : null,
+        waits,
+        follow: (open) => watch(open ? chosen?.output : null),
+        actions: [
+          dock.action({
+            key: "background-stop",
+            title: all ? "Stopping" : alone ? "Stop" : "Stop all",
+            disabled: all,
+            onPress: () => stop(threadId, null),
+          }),
+        ],
+        children:
+          alone && !tasks[0].child
+            ? rowless.filter(({ command }) => command).map(details)
+            : rowless.length
+              ? [
+                  col(
+                    { key: "background-list", gap: 2, mx: -6, shrink: false },
+                    rowless.map((task) =>
+                      taskRow(threadId, task, {
+                        folds,
+                        open: task === chosen,
+                        busy: all || asked.some(({ taskId }) => taskId === task.id),
+                      }),
+                    ),
+                  ),
+                ]
+              : [],
       };
     },
   };
