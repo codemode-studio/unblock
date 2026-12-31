@@ -132,7 +132,7 @@ it("recovers a stopped space, including SQLite WAL commits, bot notes, threads a
 it.each([true, false])(
   "keeps user settings and moves restored routines with automations initially enabled = %s",
   async (enabled) => {
-    const source = await start("backup-source-");
+    const [source, target] = await Promise.all([start("backup-source-"), start("backup-target-")]);
     try {
       const { home, run } = source;
       const setting = "automations.maxRunning";
@@ -177,54 +177,49 @@ it.each([true, false])(
       expect(un(home, ["stop"]).status).toBe(0);
       const snapshot = un(home, ["backup", directory]);
       expect(snapshot.status, snapshot.stderr).toBe(0);
-      const target = await start("backup-target-");
-      try {
-        await target.run(invoke("settings.set", { id: setting, layer: "user", value: 9 }));
-        expect(un(target.home, ["stop"]).status).toBe(0);
-        NodeFS.renameSync(
-          NodePath.join(target.home, "spaces/default"),
-          NodePath.join(target.home, "previous"),
-        );
-        const restored = un(target.home, ["restore", directory]);
-        expect(restored.status, restored.stderr).toBe(0);
+      await target.run(invoke("settings.set", { id: setting, layer: "user", value: 9 }));
+      expect(un(target.home, ["stop"]).status).toBe(0);
+      NodeFS.renameSync(
+        NodePath.join(target.home, "spaces/default"),
+        NodePath.join(target.home, "previous"),
+      );
+      const restored = un(target.home, ["restore", directory]);
+      expect(restored.status, restored.stderr).toBe(0);
+      await target.restart();
+      if (!enabled) {
+        await target.run(invoke("extensions.setEnabled", { id: "automations", enabled: true }));
         await target.restart();
-        if (!enabled) {
-          await target.run(invoke("extensions.setEnabled", { id: "automations", enabled: true }));
-          await target.restart();
-        }
-        expect(await target.run(invoke("settings.get", { id: setting }))).toMatchObject({
-          value: 9,
-        });
-        expect(
-          await target.run(invoke("settings.get", { id: "threads.autoSettleAfterDays" })),
-        ).toMatchObject({ value: 14 });
-        const { bot } = await target.run(
-          invoke<{ bot: { memoryPath: string } }>("bots.get", { bot: "Notes" }),
-        );
-        const { automation } = await target.run(
-          invoke<{ automation: { projectId: string } }>("automations.get", { automationId }),
-        );
-        expect(
-          await target.run(invoke("projects.get", { projectId: automation.projectId })),
-        ).toMatchObject({ project: { workspaceRoot: bot.memoryPath } });
-        expect(
-          await target.run(invoke("automations.get", { automationId: other.automationId })),
-        ).toMatchObject({
-          automation: { projectId: project.id },
-        });
-        expect(
-          await target.run(invoke("threads.list", { owner: { extension: "bots" } })),
-        ).toMatchObject({
-          threads: [{ threadId: history }],
-        });
-        expect(JSON.parse(snapshot.stdout)).toMatchObject({
-          excluded: ["userSettings", "userSecrets"],
-        });
-      } finally {
-        await target.stop();
       }
+      expect(await target.run(invoke("settings.get", { id: setting }))).toMatchObject({
+        value: 9,
+      });
+      expect(
+        await target.run(invoke("settings.get", { id: "threads.autoSettleAfterDays" })),
+      ).toMatchObject({ value: 14 });
+      const { bot } = await target.run(
+        invoke<{ bot: { memoryPath: string } }>("bots.get", { bot: "Notes" }),
+      );
+      const { automation } = await target.run(
+        invoke<{ automation: { projectId: string } }>("automations.get", { automationId }),
+      );
+      expect(
+        await target.run(invoke("projects.get", { projectId: automation.projectId })),
+      ).toMatchObject({ project: { workspaceRoot: bot.memoryPath } });
+      expect(
+        await target.run(invoke("automations.get", { automationId: other.automationId })),
+      ).toMatchObject({
+        automation: { projectId: project.id },
+      });
+      expect(
+        await target.run(invoke("threads.list", { owner: { extension: "bots" } })),
+      ).toMatchObject({
+        threads: [{ threadId: history }],
+      });
+      expect(JSON.parse(snapshot.stdout)).toMatchObject({
+        excluded: ["userSettings", "userSecrets"],
+      });
     } finally {
-      await source.stop();
+      await Promise.all([source.stop(), target.stop()]);
     }
   },
 );
