@@ -107,4 +107,4 @@ Most changes need no documentation. Agents can read the code. Rewrite cross-pack
 
 ## Design
 
-Use Unblock's Components page in Paper, tokens from `extensions/themes/` and real icons from `assets/`. Keep the [native catalog](apps/app/examples/components/) on the same helpers as the app. Regenerate app icon PNGs from their Icon Composer projects with `scripts/icons` on a Mac.
+[DESIGN.md](DESIGN.md) is the source of truth. Paper is only a reference. Use tokens from `extensions/themes/` and real icons from `assets/`. Keep the [native catalog](apps/app/examples/components/) on the same helpers as the app. Regenerate app icon PNGs from their Icon Composer projects with `scripts/icons` on a Mac.

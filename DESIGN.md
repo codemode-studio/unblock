@@ -1,13 +1,13 @@
 # Designing Unblock
 
-Read this before you draw anything that is Unblock's window or shows it: a view in an extension, a feature crate in the app, a screen in the Paper file "Unblock", or an HTML prototype of a screen. It holds the judgment and the decisions already made. Exact measurements live in Paper and token values live in code; this file says where, and what to do when they are silent.
+Read this before you draw anything that is Unblock's window or shows it: a view in an extension, a feature crate in the app, or an HTML prototype of a screen. It is the source of truth for the design: the judgment, the measurements and the decisions already made. Token values live in code; this file says where, and what to do when it is silent.
 
 Write rules a screenshot or a short recording can prove. “A thread row is one line” and “Opening its menu keeps the title in place” both pass that test.
 
 ## Scope
 
-- **Covered:** the desktop and web app's window, every view an extension draws in it, the Paper screens, and prototypes of them.
-- **Not covered:** the phone app, which has its own screens (the tokens, icons and words below still apply to it); the app icon, which has its own projects and script in `assets/app-icons/`; the Cover and Showcase pages in Paper, which are announcements; documents and reports about the project.
+- **Covered:** the desktop and web app's window, every view an extension draws in it, and prototypes of them.
+- **Not covered:** the phone app, which has its own screens (the tokens, icons and words below still apply to it); the app icon, which has its own projects and script in `assets/app-icons/`; documents and reports about the project.
 - **Each built-in theme pairs light and dark palettes.** Unblock is the default for both appearances. Choosing a theme in System sets both variants. Light and Dark change only their respective theme. Changing the scheme alone preserves both choices. Resolve colors through tokens across the whole window.
 - **Omarchy is a theme only on a machine that runs it.** It takes the desktop’s colors, its one font for both faces and its window corners, and follows each switch while the window is open. Background, sidebar and accent are Omarchy’s own. Links take the accent, or Omarchy’s blue when the accent is the color of text. Text and status colors move toward the foreground only until they read at 4.5:1, status colors on their own tint too.
 
@@ -21,23 +21,21 @@ A person who works through coding agents, with several threads running at once a
 
 ## Where the truth lives
 
-| What                                | Where                                                                                                                                                                                                                |
-| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Token names, fallbacks and types    | `packages/contracts/src/theme.ts`                                                                                                                                                                                    |
-| The colors                          | `themes.unblock` in `extensions/themes/src/palettes.ts`, its dark side equal to the Paper file's tokens; `dark.ts` beside it fills in what a theme leaves out                                                        |
-| Components and exact measurements   | Paper, Components page                                                                                                                                                                                               |
-| Screens                             | Paper pages Setup, Spaces, Threads, Bots, Inbox, Automations, Machines, Extensions, Settings and Project entry points                                                                                                |
-| Icons                               | MynaUI (`@mynaui/icons` synced via `scripts/mynaui-icons.ts` into `apps/app/icons/`); brand files in `assets/brands/`; agent files in `assets/providers/`; our own glyphs, for what MynaUI lacks, in `assets/icons/` |
-| How views, slots and themes work    | `ARCHITECTURE.md`, Views and Themes                                                                                                                                                                                  |
-| Judgment, decisions, what to refuse | this file                                                                                                                                                                                                            |
+| What                                              | Where                                                                                                                                                                                                                |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Token names, fallbacks and types                  | `packages/contracts/src/theme.ts`                                                                                                                                                                                    |
+| The colors                                        | `themes.unblock` in `extensions/themes/src/palettes.ts`; `dark.ts` beside it fills in what a theme leaves out                                                                                                        |
+| Components                                        | `apps/app/views/view.js` and the owning extension, shown in the [native catalog](apps/app/examples/components/)                                                                                                      |
+| Icons                                             | MynaUI (`@mynaui/icons` synced via `scripts/mynaui-icons.ts` into `apps/app/icons/`); brand files in `assets/brands/`; agent files in `assets/providers/`; our own glyphs, for what MynaUI lacks, in `assets/icons/` |
+| How views, slots and themes work                  | `ARCHITECTURE.md`, Views and Themes                                                                                                                                                                                  |
+| Judgment, measurements, decisions, what to refuse | this file                                                                                                                                                                                                            |
 
 When two of them disagree:
 
-1. A decision in this file wins over an older artboard. Say which artboard is stale.
-2. Paper wins over this file on a measurement.
-3. The code's tokens and Paper's tokens must be equal. When they are not, stop and report it; never pick one.
+1. This file wins over a component, a screen or a test. Fix the one that differs.
+2. The color table below and `themes.unblock` must be equal. When they are not, stop and report it; never pick one.
 
-Paper also holds parts the app doesn't draw yet. A rule for one is marked **Paper only**.
+A rule for a part the app doesn't draw yet is marked **Not built yet**.
 
 When all of them are silent, follow the references in this order: T3 Code for how threads, the composer, pickers, trackers and machines behave; OpenCode's desktop app for the raised component style and the quiet sidebar beside a raised panel; Monocode for the look of pages. Then show options before building, and wait for the pick.
 
@@ -45,7 +43,7 @@ When all of them are silent, follow the references in this order: T3 Code for ho
 
 ### Color
 
-A view names a token and never a literal color. A token is a string such as `"surface-1"`; Paper's name for it adds a `--color-` prefix (`--color-surface-1`). Most names are opencode-rune's, so a drawing made for its plugins names the same colors here.
+A view names a token and never a literal color. A token is a string such as `"surface-1"`. Most names are opencode-rune's, so a view made for its plugins names the same colors here.
 
 The table shows Unblock, the default theme. The other built-in themes are beside it in `palettes.ts`, and `omarchy.ts` makes one from an Omarchy desktop's colors.
 
@@ -91,9 +89,9 @@ The table shows Unblock, the default theme. The other built-in themes are beside
 - **More names fall back to one of these**, listed in `themeFallbacks`: `icon-base` is `text-weak`, `text-muted` is `text-weak`, `surface-selected` is `surface-press`, the `markdown-*` names follow the text scale. Use the name that says what the thing is (`icon-base` for an icon at rest), so a theme that sets it reaches your view.
 - A theme may leave any token out and holds a dark variant, a light variant or both. A view draws with the resolved theme, which has a value for every token (`themes.resolve`).
 - Color carries state or an action and nothing else. The only decorative color is the tile of a project, a bot or a space.
-- **A tile's color is chosen, or follows the name.** A project's is the color of the icon its owner chose (`projectIcon`). With none chosen it comes from the name, by the rule T3 Code uses (`projectColor` in `refs/src/t3code/apps/web/src/projectIdentity.ts`), so a project keeps its color when it comes from there. A stored color maps to a token: gray to `avatar-gray`; red and rose to `avatar-red`; orange and amber to `avatar-orange`; yellow and lime to `avatar-yellow`; green and emerald to `avatar-green`; teal, cyan and sky to `avatar-cyan`; blue and indigo to `avatar-blue`; violet and purple to `avatar-purple`; fuchsia and pink to `avatar-pink`. Paper's tiles show chosen colors. A bot and a space follow the same rule.
+- **A tile's color is chosen, or follows the name.** A project's is the color of the icon its owner chose (`projectIcon`). With none chosen it comes from the name, by the rule T3 Code uses (`projectColor` in `refs/src/t3code/apps/web/src/projectIdentity.ts`), so a project keeps its color when it comes from there. A stored color maps to a token: gray to `avatar-gray`; red and rose to `avatar-red`; orange and amber to `avatar-orange`; yellow and lime to `avatar-yellow`; green and emerald to `avatar-green`; teal, cyan and sky to `avatar-cyan`; blue and indigo to `avatar-blue`; violet and purple to `avatar-purple`; fuchsia and pink to `avatar-pink`. A bot and a space follow the same rule.
 - `status-warning` on a row means the user must act. Never use it for emphasis.
-- Paper holds tokens the contract does not have: `--color-agent-*`, `--color-brand`, the text sizes and weights, the spacing steps and `--container-session`. A view that needs one adds it to the contract and the default theme first. Never write its value into a view.
+- The contract has no tokens for the agent and brand colors, the text sizes and weights, the spacing steps or the width of a session. A view that needs one adds it to the contract and the default theme first. Never write its value into a view.
 
 ### Type
 
@@ -214,7 +212,7 @@ Keep the gap when space runs out. Move actions to a second row before they clip.
 
 ### Right panel
 
-- The right panel holds surfaces: Browser, Terminal, Files, Review, Pull request, Linked items, Gallery, Device, Subagents and Side chat. **Paper only:** Computer. Code changes are read there, never as a card in the thread.
+- The right panel holds surfaces: Browser, Terminal, Files, Review, Pull request, Linked items, Gallery, Device, Subagents and Side chat. **Not built yet:** Computer. Code changes are read there, never as a card in the thread.
 - Let a preview or player fill the pane. Keep it on the panel background and align the first toolbar target with the tabs above. Play supported media in place.
 - Panel tabs keep their width and scroll horizontally with a wheel or trackpad. Fade the clipped edges and hide the scrollbar. Keep the new tab, expand and collapse buttons fixed. Reveal the active tab and its close button on selection and resize. With no tab open, the panel lists the surfaces. After that the new tab button opens them as a menu, with the same letters.
 - A terminal's tab is its shell: closing the tab ends it, after asking when a command still runs. The bar over it holds only Find.
@@ -228,7 +226,7 @@ Keep the gap when space runs out. Move actions to a second row before they clip.
 
 ## Sidebar
 
-Copy the artboard "Sidebar · one line" on the Components page, then mark the open thread, bot or page as selected. Every screen shows the same sidebar.
+Every screen shows the same sidebar, with the open thread, bot or page marked as selected.
 
 - **Titlebar:** traffic lights, the sidebar toggle, then Search and New thread on the right. Both are 28px icon buttons with no fill at rest. New thread uses the square-and-pen icon.
 - With the sidebar hidden, its toggle shows at the left of the page header, after the traffic lights.
@@ -240,7 +238,6 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
   - The **outer edge**, 10 in from the sidebar's side. Rows' hover shapes, cards, the selected row and the titlebar's last button end on it.
   - The **inner edge**, 8 in from the outer one. Section labels, project tiles, bot avatars and the space tile start on it. Counts, ages and other trailing text end on it, inside a card or out of one.
   - The **icon lines**, 19 in from the outer edge on the left and 14 on the right. The sidebar toggle, navigation icons and tiles center on the left one, except on macOS, where the toggle follows the traffic lights. New thread, a section’s "+", a status icon that ends a row and Update center on the right one. Search and Developer tools share the next line, 32 further in.
-  - The artboard "Sidebar · one line" and the Threads screens still show the older insets; they are stale there.
 - **Containers.** The sidebar is built from four parts, and each one owns its height, padding, radius and slots, so a screen composes them and never sets a padding or an offset of its own: the titlebar (48 high), the row (32, or 30 for navigation, with 8 of padding on each side), the section header (26, the label on the inner edge and its chevron right after it, so the right side holds only a count or a "+"), and the card (padding 2, radius 10, its rows padded so their content stays on the inner edge).
 - **Gaps.** Rows, cards and headers in a section are 2 apart, and under Projects 4 apart, whatever their kind. A closed project keeps the place and shape of an open one's header row; only the card around it goes.
 - **Every row leads with a 22-wide slot**, then a gap of 8 that matches the row’s left padding, so titles share one line down the sidebar. Project tiles, bot avatars and the space tile fill the slot. A 16 navigation icon, a 14 agent icon and the Snoozed and Settled icons sit centered in it.
@@ -269,7 +266,7 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 - Custom opens the Custom snooze dialog. Date and time is a calendar and a time field. Duration is a number with minus and plus, and Minutes, Hours or Days. Edit snooze options, left of Cancel and Snooze, opens Settings at the options. A time that has passed, or that clocks skip, is refused on pressing Snooze.
 - A group's menu snoozes and wakes all its threads at once, and can't snooze while one of them waits on you.
 - Delete asks first, in place of the menu, naming the thread and what goes with it; Cancel and Delete are its only actions.
-- **Paper only:** Move to project is a submenu of the projects, the current one checked.
+- **Not built yet:** Move to project is a submenu of the projects, the current one checked.
 - Move to group is a submenu of the groups on the thread's machine, the current one checked, then No group, and New group below a rule. A new group is named in its row in the sidebar.
 - Continue on another machine replaces the menu like Delete: the linked machines, one that can't take the thread greyed with the reason under its name, what moving sends, and Cancel and Move to <machine>. A moved thread's composer becomes one line naming where it continues.
 - Mark a menu or dropdown selection once, with a check on the right in `text-interactive`. Omit “Current” buttons and leading dots. A recommendation is separate. In Effort, “Default” stays beside the provider’s recommendation when the check moves.
@@ -332,7 +329,7 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 - **Files an agent shows** are drawn where it puts them: an embed, or a link alone on its line. A path in a sentence stays a link. One image or video is as large as fits in the column and 480px of height, with its name beneath. Two stand side by side, each named. Three or more are one block with 4px gaps and 12px corners, at most six, the last covered with “+N”, named on hover. A video plays in place and only one plays at a time. A recording is its player. A PDF, table or text is a 240 by 132 picture of how it starts, named beneath, three to a row. An image Unblock can’t draw is a 240px tile with its icon, and opens in its own app from there. A deleted file is one line with “Unavailable”. Pressing one opens it over the thread, where the arrow keys go through that message’s files. A playing video goes on there from the same moment. Nothing in the thread moves.
 - **A 3D model an agent shows** is live in the thread, on the thread's own background, with a soft shadow and its name beneath. It has no card, border or tools. One is as wide as a reply and 420px high. Two stand side by side at 270px, 4px apart. Dragging turns it, the right or middle button or Shift moves it, a pinch or Ctrl and the wheel zooms, and a double-click puts it back. The wheel alone scrolls the thread. Full screen is a button in its corner on hover, and there the wheel zooms.
 - **A page an agent shows** is live in the thread at once, on the thread's own background, as wide as a reply and as tall as its content. It has no card, header, border or fill. It uses the thread's colors, fonts and radii, and follows a theme change while open. Full screen is a button in its corner on hover.
-- **A change to Unblock itself** is asked for in an ordinary thread. Each change its agent records shows as a card after the run that made it: the extension's name, lines added and removed, its state (Live, Failed or Off, as colored text), View code, and Undo and Keep. The change is already live while the user decides. View code opens that change in Changes, so the thread never draws a diff. Keeping it leaves the card without its buttons, and undoing it removes the card. **Paper only:** Before and After of the real part, which waits until an older version of a view can be drawn. There is no "Change with agent" menu anywhere.
+- **A change to Unblock itself** is asked for in an ordinary thread. Each change its agent records shows as a card after the run that made it: the extension's name, lines added and removed, its state (Live, Failed or Off, as colored text), View code, and Undo and Keep. The change is already live while the user decides. View code opens that change in Changes, so the thread never draws a diff. Keeping it leaves the card without its buttons, and undoing it removes the card. **Not built yet:** Before and After of the real part, which waits until an older version of a view can be drawn. There is no "Change with agent" menu anywhere.
 - **A bot's chat** is a chat, not a coding transcript: images and pages rendered, no thoughts, tool calls or terminal output. Its column is the composer's 640. Your bubbles are `surface-3` on the right, the bot's `surface-1` on the left, up to 460 and 480 wide, with no border. A message's time and actions show under its bubble on hover, in a row that keeps its space at rest. While the bot works, its 28px avatar and “Thinking”, or “Starting {agent}” the first time, sit 4px above the composer with the highlight sweeping across the text. They move with the composer on Send, go away once the bot answers, return only if it starts more work, and stand in for “Working”. Another bot it messaged shows as a small note, and a thread it started as a card that opens the thread. Its composer is the thread's in one 44px line: “+” (Attach files, Mention a bot, routine or thread, Use a skill), the text, then the one action. It grows with the text while both buttons stay on the last line, and has no pickers.
 
 ## Pages
@@ -400,14 +397,13 @@ Each was tried and rejected. When a design reaches for one, rework the part so i
 
 ## How to work
 
-- **In Paper:** use the file's tokens as CSS variables, put a new component on the Components artboard for the place it lives, and copy an existing part before drawing one. Screens are 1440 by 900.
-- **In a prototype:** keep the surrounding app recognizable by building on the real sidebar and frame. Show labelled options side by side when the direction is not settled here.
+- **In a prototype:** keep the surrounding app recognizable by building on the real sidebar and frame, at 1440 by 900. Show labelled options side by side when the direction is not settled here.
 - **In the native catalog:** run `cargo run --locked --example components` from `apps/app`. Add each implemented component and its variants to [the standalone example](apps/app/examples/components/) using the same helpers as the app.
-- **In a view:** start with the component in `apps/app/views/view.js` or the owning extension. Give it content and actions. Let it own spacing, shape, focus and interaction. Add variants there and check for hand-built copies in other extensions. A missing primitive belongs in `packages/contracts`. Add new tokens to the theme and Paper too.
+- **In a view:** start with the component in `apps/app/views/view.js` or the owning extension. Give it content and actions. Let it own spacing, shape, focus and interaction. Add variants there and check for hand-built copies in other extensions. A missing primitive belongs in `packages/contracts`. Add new tokens to the contract and the theme.
 - **Before handing back:** compare the affected screens at full size and minimum width, in light and dark. Use a long title and enough rows to scroll to both ends. Check all four edges, the first and last rings, icon columns and trailing actions. Try hover, keyboard focus, open, dismiss and reopen. Remove unnecessary copy and check “Refuse these”.
-- **Measure, don't eyeball.** Read the artboard's numbers from Paper (padding, gap, radius, size), draw the outer and inner edges over a snapshot of the app at 2x, and compare it with the artboard part by part. An edge, gap or radius that differs from Paper is a bug unless this file decided it. Something that opens, closes or moves is checked frame by frame, not only where it lands.
-- **A visual bug becomes a rule.** When a review finds one, the fix adds the rule here or on the Components page, and to the app's geometry test, so the same kind of bug fails a test next time.
+- **Measure, don't eyeball.** Take the padding, gap, radius and size from this file, or from the shared component where it is silent. Draw the outer and inner edges over a snapshot of the app at 2x and compare them part by part. An edge, gap or radius that differs is a bug. Something that opens, closes or moves is checked frame by frame, not only where it lands.
+- **A visual bug becomes a rule.** When a review finds one, the fix adds the rule here and to the app's geometry test, so the same kind of bug fails a test next time.
 
 ## Changing this file
 
-A correction goes to the narrowest place that can enforce it: a value becomes a token in the contract, the theme and Paper; the shape of a part goes on the Components page; a judgment goes here, as a statement a screenshot can confirm or refute. Rewrite the rule that changed and delete what it replaced. This file holds what is decided, not how it was decided.
+A correction goes to the narrowest place that can enforce it: a value becomes a token in the contract and the theme; the shape of a part goes in its shared component and the native catalog; a judgment goes here, as a statement a screenshot can confirm or refute. Rewrite the rule that changed and delete what it replaced. This file holds what is decided, not how it was decided.

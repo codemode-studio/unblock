@@ -264,11 +264,11 @@ fn recovery_toasts_stack_without_occluding_composer_or_shifting_transcript_and_s
         assert!(toast.label.is_some(), "{key} missing accessible label");
         assert_eq!(
             toast.rect[2], 356.,
-            "{key} width should match Paper RecoveryToast"
+            "{key} width should match the other recovery toasts"
         );
         assert_eq!(
             toast.radius, 12.,
-            "{key} radius should match Paper RecoveryToast"
+            "{key} radius should match the other recovery toasts"
         );
     }
 

@@ -46,7 +46,7 @@ fn setup_only_advances_after_saves_and_only_offers_optional_extensions() {
     );
     assert!(
         shows(&rt, "Studio"),
-        "Setup should display the local machine name plainly per Paper"
+        "Setup should display the local machine name plainly"
     );
     let title = rt
         .elements()
