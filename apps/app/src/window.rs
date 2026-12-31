@@ -320,6 +320,8 @@ pub struct Window {
     has_retained_slots: bool,
     system_dark: std::cell::Cell<Option<bool>>,
     window_focused: std::cell::Cell<bool>,
+    focused_at: std::cell::Cell<Option<std::time::Instant>>,
+    watched: std::cell::Cell<bool>,
     notifications: Rc<dyn crate::notifications::NotificationSink>,
     pending_fonts: Option<(String, String)>,
     quit_requested: bool,
@@ -428,6 +430,7 @@ struct Hints {
 
 /// How long modifiers are held before their shortcuts show, so a quick shortcut never flashes them.
 const HINT_DELAY: f64 = 0.2;
+const WATCHED_AFTER_USE: std::time::Duration = std::time::Duration::from_secs(60);
 
 const HINT_WAKE: rune::WakeKey = rune::WakeKey::new(0x6869_6e74);
 const SWITCH_WAKE: rune::WakeKey = rune::WakeKey::new(0x7377_6974);
@@ -1174,6 +1177,8 @@ impl Window {
             has_retained_slots: false,
             system_dark: Default::default(),
             window_focused: std::cell::Cell::new(true),
+            focused_at: std::cell::Cell::new(Some(std::time::Instant::now())),
+            watched: std::cell::Cell::new(true),
             #[cfg(test)]
             notifications: Rc::new(crate::notifications::RecordingSink::default()),
             #[cfg(not(test))]
@@ -1505,6 +1510,34 @@ impl Window {
         }
         tx.focus_window("main");
         tx.wake_at(tx.clock());
+    }
+
+    fn focus_changed(&self, focused: bool) {
+        if self.kernel.is_none() {
+            return;
+        }
+        let changed = self.window_focused.replace(focused) != focused;
+        if changed {
+            self.focused_at.set(focused.then(std::time::Instant::now));
+        }
+        self.tell_watched();
+        if changed && !focused {
+            self.remember();
+        }
+    }
+
+    /// Tells the shell whether someone is at this window. A computer left with it in front has nobody
+    /// to see what it shows, so a notification has to reach them.
+    fn tell_watched(&self) {
+        let used_at = self.focused_at.get().max(rune::last_input());
+        let watched = self.window_focused.get()
+            && used_at.is_some_and(|at| at.elapsed() < WATCHED_AFTER_USE);
+        if self.watched.replace(watched) != watched {
+            let _ = self
+                .shell
+                .script
+                .call("windowWatched", [Data::Bool(watched)]);
+        }
     }
 
     fn drain_notifications(&self) {
@@ -1967,6 +2000,7 @@ impl Window {
                 || id.starts_with("devtools:")
         }) {
             self.shell.structure();
+            self.tell_watched();
             let result = self.shell.script.query("receive", [frame])?;
             if matches!(result.get("sameStructure"), Data::Bool(true)) {
                 self.shell.keep_structure();
@@ -2631,16 +2665,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
             .script
             .call("systemAppearance", [Data::String(appearance.into())]);
     }
-    let focused = cx.window_focused();
-    if state.kernel.is_some() && state.window_focused.replace(focused) != focused {
-        let _ = state
-            .shell
-            .script
-            .call("windowFocused", [Data::Bool(focused)]);
-        if !focused {
-            state.remember();
-        }
-    }
+    state.focus_changed(cx.window_focused());
     state.list_drafts();
     state.patch_sidebar();
     let mut rebuilt = false;
@@ -2883,6 +2908,7 @@ pub fn app(launch: Launch, checkout: Option<PathBuf>) -> rune::App<Window> {
             .prewarm_effects(true)
             .blur_policy(rune::BlurPolicy::Auto)
             .on_modifiers(modifiers)
+            .on_focus(|window: &mut Window, focused, _| window.focus_changed(focused))
             .on_popup_menu(crate::popup::opened)
             .on_quit(|window: &mut Window, _| {
                 window.remember();

@@ -140,7 +140,7 @@ const machines = new Map();
 const placed = new Map();
 /** The worktree of each subagent shown beside its thread. */
 const worktrees = new Map();
-let windowFocused = true;
+let windowWatched = true;
 const notificationQueue = [];
 const ALERTS = {
   approval: "threads.notifyApprovals",
@@ -394,7 +394,7 @@ function notified(frame, name) {
     if (!alert) continue;
     const { id, threadId, title, body, urgency, onlyWhenUnfocused } = alert;
     const sound = alert.sound ? (alert.tone ?? "felt") : null;
-    if (windowFocused && (onlyWhenUnfocused || selection === threadId)) continue;
+    if (windowWatched && (onlyWhenUnfocused || selection === threadId)) continue;
     notificationQueue.push({ kind: "post", id, threadId, title, body, urgency, sound });
   }
 }
@@ -1060,7 +1060,7 @@ function reopen(saved) {
 }
 
 function select(id, project, member, machine) {
-  if (windowFocused && id && id !== "new" && !id.startsWith("draft:")) {
+  if (windowWatched && id && id !== "new" && !id.startsWith("draft:")) {
     notificationQueue.push({ kind: "dismissGroup", threadId: id });
   }
   if (openBotOfChat(id)) return;
@@ -1239,9 +1239,9 @@ module.exports = {
       select(decodeURIComponent(thread));
     } else if (url.startsWith("unblock://pair?")) pages.openInvitation(url);
   },
-  windowFocused(focused) {
-    windowFocused = Boolean(focused);
-    if (windowFocused && selection && selection !== "new") {
+  windowWatched(watched) {
+    windowWatched = Boolean(watched);
+    if (windowWatched && selection && selection !== "new") {
       notificationQueue.push({ kind: "dismissGroup", threadId: selection });
     }
   },

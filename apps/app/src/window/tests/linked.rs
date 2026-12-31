@@ -1092,6 +1092,32 @@ fn a_thread_elsewhere_alerts_here_and_opens_from_its_alert() {
 }
 
 #[test]
+fn a_window_left_in_front_alerts_once_nobody_uses_it() {
+    let sink = Rc::new(crate::notifications::RecordingSink::default());
+    let (mut rt, rx, _) = linked();
+    rt.state.notifications = sink.clone();
+    let alerts = there(&rx, "threads.notifications");
+    let alerts = alerts["id"].as_str().unwrap();
+    let finished = |run: &str| {
+        json!({"item":{"kind":"notify","id":run,"category":"completed",
+            "threadId":"far","title":"Far away","body":"Finished working",
+            "urgency":"normal","sound":true,"tone":"felt","onlyWhenUnfocused":true}})
+    };
+    rt.window_focus(true);
+    rt.frame(0.1);
+    deliver(&mut rt, alerts, finished("run:1"));
+    rt.frame(0.1);
+    assert!(sink.posted.borrow().is_empty(), "someone is at this window");
+
+    let long_ago = std::time::Instant::now() - 2 * crate::window::WATCHED_AFTER_USE;
+    rt.state.focused_at.set(Some(long_ago));
+    deliver(&mut rt, alerts, finished("run:2"));
+    rt.frame(0.1);
+    assert_eq!(sink.posted.borrow().len(), 1);
+    assert_eq!(sink.posted.borrow()[0].id, "run:2");
+}
+
+#[test]
 fn a_skill_outside_the_project_of_a_linked_thread_is_brought_over_to_read() {
     let (mut rt, rx, _) = linked();
     let stream = open_far(&mut rt, &rx);
