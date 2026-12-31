@@ -120,6 +120,11 @@ export const Row = Schema.Struct({
     }),
   ),
   issues: Schema.optional(Schema.Array(RowIssue)),
+  titling: Schema.optional(
+    Schema.Literal(true).annotate({
+      description: "Present while an agent writes the thread's title.",
+    }),
+  ),
   titleFailure: Schema.optional(
     Schema.Struct({ requestId: CommandId, reason: Schema.String }).annotate({
       description: "Why no new title was written when one was last asked for.",
@@ -453,6 +458,7 @@ const rowOf = (
     ...(fork === undefined ? {} : { forkOf: fork }),
     ...(sideChats === undefined ? {} : { sideChats }),
     ...(issues === undefined ? {} : { issues }),
+    ...(thread.source.titleRegeneration == null ? {} : { titling: true as const }),
     ...(title?.status === "failed"
       ? {
           titleFailure: {

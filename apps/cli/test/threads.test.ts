@@ -2375,6 +2375,11 @@ const titled = (threadId: string, title: string) => (item: Item) =>
 const rowTitled = (threadId: string, title: string) => (item: Item) =>
   item.kind === "row.updated" && item.row?.threadId === threadId && item.row.title === title;
 
+const rowTitling = (threadId: string, titling: boolean) => (item: Item) =>
+  item.kind === "row.updated" &&
+  item.row?.threadId === threadId &&
+  (item.row.titling === true) === titling;
+
 const titleSettled = (threadId: string) => (item: Item) =>
   item.kind === "thread.updated" &&
   item.thread?.id === threadId &&
@@ -2834,10 +2839,10 @@ describe("a thread's title", IN_ORDER, () => {
           yield* send(threadId, "Tidy up the README\n\nand fix the broken links");
           const seed = "Tidy up the README and fix the broken links";
           yield* shell.waitFor(titled(threadId, seed));
-          yield* sidebar.waitFor(rowTitled(threadId, seed));
+          const { item: seeded } = yield* sidebar.waitFor(rowTitled(threadId, seed));
           const { prompt } = yield* answerTitle({ title: "README cleanup" });
           yield* shell.waitFor(titled(threadId, "README cleanup"));
-          yield* sidebar.waitFor(rowTitled(threadId, "README cleanup"));
+          const { item: named } = yield* sidebar.waitFor(rowTitled(threadId, "README cleanup"));
           yield* endTurn(threadId);
           const page = yield* invoke<{
             threads: ReadonlyArray<{ threadId: string; title: string }>;
@@ -2845,12 +2850,18 @@ describe("a thread's title", IN_ORDER, () => {
           const detail = yield* invoke<{ thread: { title: string } }>("threads.read", { threadId });
           return {
             asked: prompt.includes("Tidy up the README"),
+            titling: [seeded.row?.titling, named.row?.titling],
             listed: page.threads.find((thread) => thread.threadId === threadId)?.title,
             read: detail.thread.title,
           };
         }).pipe(Effect.ensuring(Effect.ignore(holdTitles(false)))),
       );
-      expect(result).toEqual({ asked: true, listed: "README cleanup", read: "README cleanup" });
+      expect(result).toEqual({
+        asked: true,
+        titling: [true, undefined],
+        listed: "README cleanup",
+        read: "README cleanup",
+      });
     },
   );
 
@@ -2895,8 +2906,12 @@ describe("a thread's title", IN_ORDER, () => {
             return rows.find((row) => row.threadId === threadId)?.titleFailure?.reason;
           });
           const failed = yield* failure;
+          const sidebar = yield* follow("threads.sidebar", {});
+          yield* sidebar.waitFor((item) => item.kind === "snapshot");
           yield* invoke("threads.rename", { threadId, regenerate: true });
+          yield* sidebar.waitFor(rowTitling(threadId, true));
           yield* answerTitle({ title: "Config loader rename" });
+          yield* sidebar.waitFor(rowTitling(threadId, false));
           yield* shell.waitFor(titled(threadId, "Config loader rename"));
           const written = yield* failure;
           const neither = yield* refusalOf(invoke("threads.rename", { threadId }));

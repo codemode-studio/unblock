@@ -8,6 +8,7 @@ const {
   trail,
   providerIcon,
   hideOnHover,
+  shimmer,
   threadState,
   tooltip,
 } = require("./view");
@@ -24,6 +25,14 @@ module.exports = function render(
   const leadGlyph = byProject
     ? providerIcon(thread, driver, 14)
     : tile(project, sidebarLayout.lead);
+  const title = label(thread.title, "body", {
+    key: "title-" + thread.threadId,
+    minW: 0,
+    ...(thread.titling ? {} : { grow: 1 }),
+    truncate: true,
+    color: selected ? "text-strong" : "text-weak",
+    hoverGroupColor: "text-strong",
+  });
   return row(
     {
       key: "content-" + thread.threadId,
@@ -34,12 +43,9 @@ module.exports = function render(
     },
     [
       lead(leadTip ? tooltip({ text: leadTip, side: "right" }, [leadGlyph]) : leadGlyph),
-      label(thread.title, "body", {
-        grow: 1,
-        truncate: true,
-        color: selected ? "text-strong" : "text-weak",
-        hoverGroupColor: "text-strong",
-      }),
+      thread.titling
+        ? row({ grow: 1, minW: 0 }, [shimmer({ minW: 0, shrink: true }, [title])])
+        : title,
       thread.machine && !byProject && !actionsOpen
         ? hideOnHover([
             tooltip({ text: thread.machineLabel ?? thread.machine, side: "right" }, [

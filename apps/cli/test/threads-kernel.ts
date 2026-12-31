@@ -198,6 +198,7 @@ export interface SidebarRow {
   readonly working: boolean;
   readonly workingSince: string | null;
   readonly waitingSince?: string;
+  readonly titling?: true;
   readonly wakesAt: string | null;
   readonly settledAt: string | null;
 }
