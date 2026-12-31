@@ -768,6 +768,7 @@ const stamp = (caller: Caller) =>
 
 interface Agents {
   readonly list: Effect.Effect<ReadonlyArray<Provider.Descriptor>>;
+  readonly checked: (id: string) => Effect.Effect<void>;
   readonly changes: Stream.Stream<ReadonlyArray<Provider.Descriptor>>;
   readonly reasonFor: (id: string) => string | undefined;
 }
@@ -927,7 +928,7 @@ export const register = Effect.fnUntraced(function* (
     });
   /** The agent a model choice names, when threads.providers lists it as available with that model. */
   const checkModel = (selection: ModelSelection) =>
-    Effect.flatMap(agents.list, (listed) => {
+    Effect.flatMap(Effect.andThen(agents.checked(selection.instanceId), agents.list), (listed) => {
       const agent = listed.find(
         (descriptor) => descriptor.id === selection.instanceId && descriptor.available,
       );
@@ -1349,12 +1350,13 @@ export const register = Effect.fnUntraced(function* (
   /** Sends to a thread the caller was already found to drive. */
   const deliver = (
     caller: Caller,
-    thread: Pick<OrchestrationV2AppThread, "id" | "projectId">,
+    thread: Pick<OrchestrationV2AppThread, "id" | "projectId" | "modelSelection">,
     input: Omit<typeof Send.input.Type, "threadId">,
   ) =>
     Effect.gen(function* () {
       const threadId = thread.id;
       if (input.modelSelection !== undefined) yield* checkModel(input.modelSelection);
+      else yield* agents.checked(thread.modelSelection.instanceId);
       const { messageId, commandId } =
         input.messageId === undefined
           ? {

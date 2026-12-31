@@ -1,10 +1,6 @@
 import { type ClaudeSettings, type ServerProviderAuth } from "@unblock/orchestration-contracts";
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
-import { hasClaudeSdk } from "@unblock/orchestration/host/claude-sdk";
-import {
-  type ClaudeScopedLimitNames,
-  makeClaudeScopedLimitNames,
-} from "@unblock/orchestration/provider/claudeUsageLimits";
+import type { ClaudeScopedLimitNames } from "@unblock/orchestration/provider/claudeUsageLimits";
 import {
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
@@ -19,7 +15,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
-import * as Ref from "effect/Ref";
+import type * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
@@ -95,10 +91,7 @@ const authOf = (status: typeof AuthStatus.Type | undefined): ServerProviderAuth 
   };
 };
 
-export const probe = Effect.fn("agent-claude.probe")(function* (
-  settings: ClaudeSettings,
-  scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>,
-) {
+export const probe = Effect.fn("agent-claude.probe")(function* (settings: ClaudeSettings) {
   const { environment: hostEnvironment, homePath } = yield* claudeHostEnvironment(
     settings.homePath,
   );
@@ -163,18 +156,21 @@ export const probe = Effect.fn("agent-claude.probe")(function* (
   }
   const normalizedMethod = status?.authMethod?.toLowerCase().replaceAll(/[\s_-]/g, "");
   const skipsUsageProbe = normalizedMethod === "apikey" || normalizedMethod === "thirdparty";
-  const usageLimits =
-    status?.loggedIn === true && !skipsUsageProbe && hasClaudeSdk()
-      ? yield* (yield* claudeUsage).probeClaudeUsageLimits(
-          { ...resolvedSettings, binaryPath: program },
-          providerProbeEnvironment(base),
-          scopedLimitNames ?? (yield* makeClaudeScopedLimitNames),
-        )
-      : undefined;
   return {
     version: parsed,
     installed: true,
     auth,
-    ...(usageLimits === undefined ? {} : { usageLimits }),
+    ...(status?.loggedIn === true && !skipsUsageProbe
+      ? {
+          readUsageLimits: (scopedLimitNames: Ref.Ref<ClaudeScopedLimitNames>) =>
+            Effect.flatMap(claudeUsage, (loaded) =>
+              loaded.probeClaudeUsageLimits(
+                { ...resolvedSettings, binaryPath: program },
+                providerProbeEnvironment(base),
+                scopedLimitNames,
+              ),
+            ),
+        }
+      : {}),
   } satisfies Probed;
 });

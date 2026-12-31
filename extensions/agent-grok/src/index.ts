@@ -105,15 +105,13 @@ const Refresh = Command.make("agent-grok.refresh", {
   output: Provider.Descriptor,
 });
 
-const placeholder = (identity: Identity) =>
-  descriptorFor(
-    {
-      version: null,
-      models: [],
-      reason: `Checking whether ${identity.name} can run.`,
-    },
+const placeholder = (identity: Identity): Provider.Descriptor => ({
+  ...descriptorFor(
+    { version: null, models: [], reason: `Checking whether ${identity.name} can run.` },
     identity,
-  );
+  ),
+  checking: true,
+});
 
 export default Extension.make({
   activate: Effect.gen(function* () {

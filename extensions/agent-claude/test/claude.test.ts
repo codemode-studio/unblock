@@ -109,7 +109,9 @@ describe("the availability probe", () => {
   auth) echo '{"loggedIn": true, "email": "me@monodrive.invalid", "subscriptionType": "max"}' ;;
 esac`),
       );
-      assert.deepStrictEqual(probed, {
+      const { readUsageLimits, ...known } = probed;
+      assert.isDefined(readUsageLimits);
+      assert.deepStrictEqual(known, {
         version: "2.1.337",
         installed: true,
         auth: { status: "authenticated", label: "Claude Max", email: "me@monodrive.invalid" },
@@ -157,7 +159,9 @@ esac
         Effect.provideService(HostProcess.HomeDirectory, home),
         Effect.provide(NodeServices.layer),
       );
-      assert.deepStrictEqual(probed, {
+      const { readUsageLimits, ...known } = probed;
+      assert.isDefined(readUsageLimits);
+      assert.deepStrictEqual(known, {
         version: "2.1.400",
         installed: true,
         auth: { status: "authenticated", label: "Claude Pro", email: "tilde@monodrive.invalid" },

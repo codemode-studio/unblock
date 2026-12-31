@@ -23,6 +23,7 @@ import {
 } from "@unblock/orchestration/provider/ModelManifest";
 import type { ProviderUsageLimitsReport } from "@unblock/provider-core/server/snapshot";
 import * as Effect from "effect/Effect";
+import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 export interface Chosen {
@@ -42,7 +43,10 @@ export interface Probed {
   readonly version: string | null;
   readonly installed?: boolean;
   readonly auth?: ServerProviderAuth;
-  readonly usageLimits?: ServerProviderUsageLimits;
+  /** Reads the subscription limits through a session of its own, which takes far longer than the rest. */
+  readonly readUsageLimits?: (
+    scopedLimitNames: Ref.Ref<ClaudeScopedLimitNames>,
+  ) => Effect.Effect<ServerProviderUsageLimits | undefined, never, Path.Path>;
   readonly reason?: string;
 }
 
@@ -214,12 +218,9 @@ export const descriptorFor = (
 
 const runtime = Effect.promise(() => import("./runtime.ts"));
 
-export const probe = (
-  settings: ClaudeSettings,
-  scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>,
-) =>
+export const probe = (settings: ClaudeSettings) =>
   Effect.promise(() => import("./probe.ts")).pipe(
-    Effect.flatMap((loaded) => loaded.probe(settings, scopedLimitNames)),
+    Effect.flatMap((loaded) => loaded.probe(settings)),
     Effect.map((result): Probed => result),
   );
 

@@ -104,15 +104,16 @@ const Refresh = Command.make("agent-codex.refresh", {
   output: Provider.Descriptor,
 });
 
-const placeholder = (identity: Identity, models: ReadonlyArray<ServerProviderModel>) =>
-  descriptorFor(
-    {
-      version: null,
-      models,
-      reason: `Checking whether ${identity.name} can run.`,
-    },
+const placeholder = (
+  identity: Identity,
+  models: ReadonlyArray<ServerProviderModel>,
+): Provider.Descriptor => ({
+  ...descriptorFor(
+    { version: null, models, reason: `Checking whether ${identity.name} can run.` },
     identity,
-  );
+  ),
+  checking: true,
+});
 
 export default Extension.make({
   activate: Effect.gen(function* () {

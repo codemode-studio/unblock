@@ -156,6 +156,22 @@ export default Extension.make({
       );
     }).pipe(Effect.provideContext(context));
 
+    /** Offers each agent that is on and not offered yet, so what needs it waits for its check. */
+    const announce = (agents: ReadonlyArray<Chosen>) =>
+      Effect.gen(function* () {
+        const unseen = agents.filter((agent) => agent.on && !offered.has(agent.id));
+        if (unseen.length === 0) return;
+        const acp = yield* Effect.promise(loadAcp);
+        for (const agent of unseen) {
+          const descriptor = {
+            ...acp.descriptorFor(agent, undefined),
+            reason: `Checking whether ${agent.name} can run.`,
+            checking: true,
+          };
+          yield* offer(agent, descriptor, false);
+        }
+      });
+
     const refresher = yield* Provider.makeRefresh({
       read: readAgents,
       signatureOf: (agents) => JSON.stringify(agents),
@@ -165,19 +181,8 @@ export default Extension.make({
             if (!agents.some((agent) => agent.id === id)) yield* withdraw(id);
           }
           if (agents.length === 0) return [];
+          yield* announce(agents);
           const acp = yield* Effect.promise(loadAcp);
-          for (const agent of agents) {
-            if (!offered.has(agent.id) && agent.on) {
-              yield* offer(
-                agent,
-                {
-                  ...acp.descriptorFor(agent, undefined),
-                  reason: `Checking whether ${agent.name} can run.`,
-                },
-                false,
-              );
-            }
-          }
           return yield* Effect.forEach(
             agents,
             (agent) => {
@@ -226,6 +231,7 @@ export default Extension.make({
         }).pipe(Effect.provideContext(context)),
     });
 
+    yield* announce(yield* readAgents);
     const { started } = yield* Extensions.Extensions;
     yield* Effect.andThen(started, refresher.all).pipe(Effect.ignore, Effect.forkScoped);
     yield* Command.handle(Refresh, (input, caller) =>

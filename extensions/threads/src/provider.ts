@@ -142,6 +142,8 @@ export const Descriptor = Schema.Struct({
   accentColor: Schema.optional(Schema.String),
   /** Why the agent cannot run, and what to do about it, when it is not available. */
   reason: Schema.optional(Schema.String),
+  /** Whether its extension is still finding out if it can run. A message sent to it meanwhile waits. */
+  checking: Schema.optional(Schema.Boolean),
   /** Whether the agent's program was found, once it has been checked. */
   installed: Schema.optional(Schema.Boolean),
   /** The version its program reports. */

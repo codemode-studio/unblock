@@ -81,6 +81,7 @@ interface Listed {
   readonly id: string;
   readonly available: boolean;
   readonly reason?: string;
+  readonly checking?: boolean;
 }
 
 const claudeIn = (all: ReadonlyArray<Listed>) => all.find((agent) => agent.id === "claudeAgent");
@@ -2165,50 +2166,73 @@ describe("the threads extension", IN_ORDER, () => {
     },
   );
 
-  it("activates Claude Code at once while its program is still being checked", SLOW, async () => {
-    const override = NodePath.join(extensions(), "agent-claude");
-    const result = await run(
-      Effect.gen(function* () {
-        NodeFS.symlinkSync(CLAUDE_OFF, override, "dir");
-        yield* until((all) => all.get("agent-claude")?.source === "space");
-        const release = holdClaude();
-        NodeFS.rmSync(override);
-        yield* until(
-          (all) =>
-            all.get("agent-claude")?.source === "builtin" &&
-            all.get("agent-claude")?.state === "active",
-        );
-        const checking = yield* listedClaude;
-        const client = yield* KernelClient.KernelClient;
-        const offers = yield* Queue.unbounded<Listed | undefined>();
-        yield* client["stream.subscribe"]({ id: "threads.providerChanges", input: {} }).pipe(
-          Stream.runForEach(({ item }) =>
-            // `threads.providerChanges` declares its item as threads.providers' list.
-            Queue.offer(offers, claudeIn(item as ReadonlyArray<Listed>)),
-          ),
-          Effect.forkScoped,
-        );
-        const firstOffer = yield* Queue.take(offers);
-        release();
-        let offered = firstOffer;
-        while (offered?.available !== true) offered = yield* Queue.take(offers);
-        const checked = yield* listedClaude;
-        return {
-          checking: checking?.reason,
-          firstOffer: firstOffer?.reason,
-          offered: offered.available,
-          checked: checked?.available,
-        };
-      }),
-    );
+  it(
+    "activates Claude Code at once while its program is still being checked, and holds what is sent to it until then",
+    SLOW,
+    async () => {
+      const override = NodePath.join(extensions(), "agent-claude");
+      const createOnClaude = invoke<{ threadId: string }>("threads.create", {
+        folder: null,
+        modelSelection: { instanceId: "claudeAgent", model: "claude-haiku-5-5" },
+        accessMode: "approval-required",
+      });
+      const result = await run(
+        Effect.gen(function* () {
+          const { threadId } = yield* createOnClaude;
+          NodeFS.symlinkSync(CLAUDE_OFF, override, "dir");
+          yield* until((all) => all.get("agent-claude")?.source === "space");
+          const release = holdClaude();
+          NodeFS.rmSync(override);
+          yield* until(
+            (all) =>
+              all.get("agent-claude")?.source === "builtin" &&
+              all.get("agent-claude")?.state === "active",
+          );
+          const checking = yield* listedClaude;
+          const client = yield* KernelClient.KernelClient;
+          const offers = yield* Queue.unbounded<Listed | undefined>();
+          yield* client["stream.subscribe"]({ id: "threads.providerChanges", input: {} }).pipe(
+            Stream.runForEach(({ item }) =>
+              // `threads.providerChanges` declares its item as threads.providers' list.
+              Queue.offer(offers, claudeIn(item as ReadonlyArray<Listed>)),
+            ),
+            Effect.forkScoped,
+          );
+          const firstOffer = yield* Queue.take(offers);
+          const created = yield* Effect.forkChild(createOnClaude);
+          const sent = yield* Effect.forkChild(
+            invoke<{ delivery: string }>("threads.send", { threadId, text: "While it is checked" }),
+          );
+          const stillChecking = yield* listedClaude;
+          release();
+          let offered = firstOffer;
+          while (offered?.available !== true) offered = yield* Queue.take(offers);
+          const checked = yield* listedClaude;
+          return {
+            checking: checking?.reason,
+            firstOffer: firstOffer?.reason,
+            stillChecking: stillChecking?.checking,
+            created: typeof (yield* Fiber.join(created)).threadId,
+            sent: (yield* Fiber.join(sent)).delivery,
+            offered: offered.available,
+            checked: checked?.available,
+            checkedAgain: checked?.checking,
+          };
+        }),
+      );
 
-    expect(result).toEqual({
-      checking: "Checking whether Claude Code can run.",
-      firstOffer: "Checking whether Claude Code can run.",
-      offered: true,
-      checked: true,
-    });
-  });
+      expect(result).toEqual({
+        checking: "Checking whether Claude Code can run.",
+        firstOffer: "Checking whether Claude Code can run.",
+        stillChecking: true,
+        created: "string",
+        sent: "started",
+        offered: true,
+        checked: true,
+        checkedAgain: undefined,
+      });
+    },
+  );
 
   it(
     "offers Codex with the models its program lists, follows the program a person sets, and leaves nothing once the extension is off",

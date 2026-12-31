@@ -125,8 +125,13 @@ const Refresh = Command.make("agent-claude.refresh", {
   output: Provider.Descriptor,
 });
 
-const placeholder = (identity: Identity) =>
-  descriptorFor({ version: null, reason: `Checking whether ${identity.name} can run.` }, identity);
+const placeholder = (identity: Identity): Provider.Descriptor => ({
+  ...descriptorFor(
+    { version: null, reason: `Checking whether ${identity.name} can run.` },
+    identity,
+  ),
+  checking: true,
+});
 
 export default Extension.make({
   activate: Effect.gen(function* () {
@@ -301,8 +306,7 @@ export default Extension.make({
                     { probed: true, keepUsage: true },
                   );
                 }
-                const names = yield* makeClaudeScopedLimitNames;
-                let probed = yield* probe(settings, names);
+                const probed = yield* probe(settings);
                 if (probed.reason === undefined && !hasClaudeSdk()) {
                   const waiting = (reason: string) =>
                     descriptorFor({ ...probed, reason }, identity, catalog);
@@ -318,11 +322,15 @@ export default Extension.make({
                       probed: true,
                     });
                   }
-                  probed = yield* probe(settings, names);
                 }
-                return yield* offer(descriptorFor(probed, identity, catalog), settings, identity, {
+                const descriptor = descriptorFor(probed, identity, catalog);
+                yield* offer(descriptor, settings, identity, { probed: true, keepUsage: true });
+                const names = yield* makeClaudeScopedLimitNames;
+                return yield* offer(descriptor, settings, identity, {
                   scopedLimitNames: names,
-                  initialUsageLimits: probed.usageLimits,
+                  initialUsageLimits: yield* (
+                    probed.readUsageLimits?.(names) ?? Effect.succeed(undefined)
+                  ),
                   probed: true,
                 });
               }),

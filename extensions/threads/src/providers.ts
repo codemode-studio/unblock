@@ -25,6 +25,8 @@ type Auth = NonNullable<Provider.Implementation["auth"]>;
 const isSetupError = Schema.is(ProviderSetupError);
 const isDescriptor = Schema.is(Provider.Descriptor);
 const BUILD_TIMEOUT = "30 seconds";
+/** Longer than any agent takes to find out whether it can run. */
+const CHECK_TIMEOUT = "30 seconds";
 
 const endingSessionsWhenGone = (
   contribution: Contribution,
@@ -152,6 +154,18 @@ export const make = Effect.gen(function* () {
     list: Effect.suspend(() => catchUp).pipe(
       Effect.andThen(Effect.suspend(() => Effect.forEach(listed, withUsage))),
     ),
+    /** Waits while the agent with this id is still finding out whether it can run. */
+    checked: (id: string) =>
+      Effect.suspend(() => catchUp).pipe(
+        Effect.andThen(
+          SubscriptionRef.changes(shownRef).pipe(
+            Stream.filter((shown) => !shown.some((agent) => agent.id === id && agent.checking)),
+            Stream.runHead,
+            Effect.timeoutOption(CHECK_TIMEOUT),
+          ),
+        ),
+        Effect.asVoid,
+      ),
     /** The agents now, then again each time one is offered, changes or is withdrawn. */
     changes: Stream.unwrap(
       Effect.as(
