@@ -158,14 +158,15 @@ const buffers = (uri: string) => JSON.stringify({ buffers: [{ uri }], images: []
 const data = (type: string, text: string) =>
   `data:${type};base64,${Buffer.from(text).toString("base64")}`;
 
+const glbChunk = (type: string, text: string, pad: string) => {
+  const body = text.padEnd(Math.ceil(text.length / 4) * 4, pad);
+  const size = Buffer.alloc(4);
+  size.writeUInt32LE(body.length);
+  return size.toString("latin1") + type + body;
+};
+
 const glb = (model: object, binary: string) => {
-  const chunk = (type: string, text: string, pad: string) => {
-    const body = text.padEnd(Math.ceil(text.length / 4) * 4, pad);
-    const size = Buffer.alloc(4);
-    size.writeUInt32LE(body.length);
-    return size.toString("latin1") + type + body;
-  };
-  const chunks = chunk("JSON", JSON.stringify(model), " ") + chunk("BIN\0", binary, "\0");
+  const chunks = glbChunk("JSON", JSON.stringify(model), " ") + glbChunk("BIN\0", binary, "\0");
   const start = Buffer.from("glTF\u0002\0\0\0\0\0\0\0", "latin1");
   start.writeUInt32LE(12 + chunks.length, 8);
   return Buffer.concat([start, Buffer.from(chunks, "latin1")]);

@@ -600,6 +600,9 @@ const cards = {
 
 const symbolOf = (name) => mediaCards[mediaKind(name)]?.symbol ?? "file";
 
+/** Whether a file named in a sentence or a list is drawn under it, as those on their own lines are. */
+const isDrawn = ({ kind, src }) => mediaCards[kind] && !isUrl(src);
+
 function renderMediaChip(preview, key, links) {
   const cwd = links?.cwd;
   const onWeb = isUrl(preview.src);
@@ -2096,7 +2099,6 @@ function renderProse(
 ) {
   const previews = extractMarkdownPreviews(content);
   const embeds = streaming ? previews.filter(({ kind }) => mediaCards[kind]) : previews;
-  const isDrawn = ({ kind, src }) => mediaCards[kind] && !isUrl(src);
   const text = previews.reduce(
     (rest, { embed, title, ...preview }) =>
       embed ? rest.replace(embed, () => (isDrawn(preview) ? title : "")) : rest,
