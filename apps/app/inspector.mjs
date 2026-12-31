@@ -7,6 +7,12 @@ import { join, resolve, relative } from "node:path";
 import { connect } from "node:net";
 import { createInterface } from "node:readline";
 
+const findMods = process.platform === "darwin" ? { cmd: true } : { cmd: true, shift: true };
+export const FIND_IN_TERMINAL = [
+  { type: "key", name: "f", ...findMods },
+  { type: "key-up", name: "f", ...findMods },
+];
+
 export async function settledFrame(call, moving, remaining = 60) {
   await call("clock", { mode: "virtual", advance: 1 / 30 });
   const { tree } = await call("tree");

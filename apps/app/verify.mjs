@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { headlessDisplay, withApp } from "./inspector.mjs";
+import { FIND_IN_TERMINAL, headlessDisplay, withApp } from "./inspector.mjs";
 import theme from "./fixtures/themes.resolve.json" with { type: "json" };
 
 const find = (elements, key) => elements.find((element) => element.key === key);
@@ -197,7 +197,7 @@ await withApp(
     await tap("script-dev");
     const session = await capture("terminal");
     const printed = async (text) => {
-      await tap("terminal-find");
+      await input(...FIND_IN_TERMINAL);
       await type(text);
       const count = (await screen()).find((e) => e.key?.endsWith("match-count")).text;
       await press("Escape");
@@ -231,7 +231,7 @@ await withApp(
     assert.equal(await printed("Preview http://localhost:5173/ is ready"), 2);
     await tap("panel-close-terminal-2");
     assert(!find(await screen(), "panel-tab-terminal-2"));
-    await tap("terminal-find");
+    await input(...FIND_IN_TERMINAL);
     await type("localhost:5173");
     const [left, top, wide, high] = find(await screen(), "terminal-hit-0").rect;
     await press("Escape");

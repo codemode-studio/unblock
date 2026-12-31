@@ -187,7 +187,7 @@ module.exports = function session(
         error = null;
         opening = invoke("open", {
           cols: Math.min(1000, Math.max(2, Math.floor((input.width - 28) / 8))),
-          rows: Math.min(500, Math.max(1, Math.floor((input.height - 64) / 18))),
+          rows: Math.min(500, Math.max(1, Math.floor((input.height - 20) / 18))),
         });
       };
       if (pendingScript && !opening && !current && !error) create();

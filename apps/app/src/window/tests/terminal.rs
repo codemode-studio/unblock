@@ -382,6 +382,29 @@ fn output_draws_scrolls_back_and_is_found_and_copied() {
     assert!(copied.contains("line 1\n") && copied.contains("line 300"));
 }
 
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn ctrl_c_copies_a_selection_and_ctrl_v_pastes_and_otherwise_both_reach_the_shell() {
+    let (mut rt, _rx, shell) = started();
+    shell.prints("copy me");
+    let copied = screen(&mut rt);
+    assert!(copied.contains("$ copy me"));
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    stroke(&mut rt, ctrl('c', false));
+    shell.silent(&mut rt);
+    assert_eq!(clipboard.content().unwrap().text(), copied);
+    stroke(&mut rt, ctrl('c', false));
+    shell.hears(&mut rt, "\u{3}");
+
+    rt.update(|_, tx| tx.copy("echo pasted"));
+    stroke(&mut rt, ctrl('v', false));
+    shell.hears(&mut rt, "echo pasted");
+    rt.use_clipboard(&rune::clipboard::memory());
+    stroke(&mut rt, ctrl('v', false));
+    shell.hears(&mut rt, "\u{16}");
+}
+
 #[test]
 fn a_watcher_types_only_after_taking_control_and_stops_when_it_loses_it() {
     let shell = Shell::new();

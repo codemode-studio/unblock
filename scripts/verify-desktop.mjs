@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { headlessDisplay, settledFrame, withApp } from "../apps/app/inspector.mjs";
+import {
+  FIND_IN_TERMINAL,
+  headlessDisplay,
+  settledFrame,
+  withApp,
+} from "../apps/app/inspector.mjs";
 import { publish } from "../apps/cli/test/fake-git-server.ts";
 import { credentialHelper, privateGitServer } from "../apps/cli/test/private-git-server.ts";
 import { SCRATCH, gitEnvWith } from "./git-isolation.ts";
@@ -892,7 +897,7 @@ const check = async (socket) => {
           { type: "key-up", name: "Enter" },
         );
       const showsOnce = async (text) => {
-        await tap("terminal-find");
+        await input(...FIND_IN_TERMINAL);
         await input({ type: "type", text, every: 0 });
         await wait({ key: "terminal-find-bar", text: "1 / 1" });
         await escape();

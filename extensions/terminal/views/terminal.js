@@ -1,9 +1,8 @@
 const act = require("@unblock/terminal");
 const ui = require("./view");
-const { col, row, box, label, iconButton, button } = ui;
+const { col, row, box, label, button } = ui;
 const { mac } = require("./platform");
 
-const TOOLBAR = 44;
 const KEEPS = ["terminal.toggle"];
 const shown = new Map();
 
@@ -186,80 +185,71 @@ function notice(state, input) {
   return null;
 }
 
-function tools(state, input) {
-  const finding = state.find;
-  return [
-    box({ key: "terminal-spacer", grow: 1 }),
-    ui.shortcuts(
-      {
-        keys: mac ? ["mod+w"] : ["mod+shift+w"],
-        within: "terminal-view",
-        onPress: input.close,
-      },
-      [
-        ui.shortcuts(
-          {
-            commands: ["chat.find"],
-            context: { terminalFocus: "terminal-screen-" + state.id },
-            onPress: () => startFind(state),
-          },
-          [
-            iconButton({
-              key: "terminal-find",
-              title: "Find in terminal",
-              symbol: "find",
-              pressed: !!finding,
-              onPress: () => (finding ? endFind(state) : startFind(state)),
-            }),
-          ],
-        ),
-      ],
-    ),
-  ];
+function withShortcuts(state, input, screen) {
+  return ui.shortcuts(
+    {
+      keys: mac ? ["mod+w"] : ["mod+shift+w"],
+      within: "terminal-view",
+      onPress: input.close,
+    },
+    [
+      ui.shortcuts(
+        {
+          commands: ["chat.find"],
+          context: { terminalFocus: "terminal-screen-" + state.id },
+          onPress: () => startFind(state),
+        },
+        [screen],
+      ),
+    ],
+  );
 }
 
 /**
- * A terminal and the bar over it. `source` is what the surface shows: the calls of a live one, or
- * the text of a recorded one.
+ * A terminal. `source` is what the surface shows: the calls of a live one, or the text of a
+ * recorded one.
  */
 function view(input) {
   const state = around(input.id);
   const { told } = state;
-  const height = Math.max(1, input.height - TOOLBAR);
+  const height = Math.max(1, input.height);
   const frame = { w: "full", minH: 0, grow: 1, fill: "bg-base", enter: "none", exit: "none" };
   return col({ key: "terminal-view", ...frame }, [
-    ui.toolbar(tools(state, input)),
+    withShortcuts(
+      state,
+      input,
+      col({ key: "terminal-body", w: "full", h: height, shrink: false }, [
+        ui.terminalSurface({
+          ...input.source,
+          id: input.id,
+          cwd: input.cwd ?? "",
+          browser: input.browser !== false,
+          keeps: KEEPS,
+          autoFocus: input.typing !== false,
+          label: input.name || "Terminal",
+          width: input.width,
+          height,
+          onState: (next) => {
+            state.told = next;
+            input.onState?.(next);
+          },
+          onLink: input.follow,
+          onFind: () => startFind(state),
+          onMenu: ({ x, y }) => {
+            state.menuAt = { x, y };
+          },
+        }),
+        state.find
+          ? col({ key: "terminal-find-bar", pin: { right: 12, top: 8 } }, [
+              ui.findBar(state.id, findState(state), null, () => endFind(state)),
+            ])
+          : null,
+        ...(state.menuAt ? contextMenu(state) : []),
+        notice(state, input),
+      ]),
+    ),
     input.ending && told.status !== "exited" ? endDialog(state, input) : null,
     told.paste ? pasteDialog(state) : null,
-    col({ key: "terminal-body", w: "full", h: height, shrink: false }, [
-      ui.terminalSurface({
-        ...input.source,
-        id: input.id,
-        cwd: input.cwd ?? "",
-        browser: input.browser !== false,
-        keeps: KEEPS,
-        autoFocus: input.typing !== false,
-        label: input.name || "Terminal",
-        width: input.width,
-        height,
-        onState: (next) => {
-          state.told = next;
-          input.onState?.(next);
-        },
-        onLink: input.follow,
-        onFind: () => startFind(state),
-        onMenu: ({ x, y }) => {
-          state.menuAt = { x, y };
-        },
-      }),
-      state.find
-        ? col({ key: "terminal-find-bar", pin: { right: 12, top: 8 } }, [
-            ui.findBar(state.id, findState(state), null, () => endFind(state)),
-          ])
-        : null,
-      ...(state.menuAt ? contextMenu(state) : []),
-      notice(state, input),
-    ]),
   ]);
 }
 

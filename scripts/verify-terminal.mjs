@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { FIND_IN_TERMINAL } from "../apps/app/inspector.mjs";
+
 const MAC = process.platform === "darwin";
 
 const KEYS = `import sys, termios, tty
@@ -145,10 +147,40 @@ export async function checkTerminal(tools) {
   await says(/^400$/m);
   await press("PageUp", "shift");
   await capture("terminal-scrolled");
-  await (MAC ? press("f", "cmd") : press("f", "ctrl", "shift"));
+  await input(...FIND_IN_TERMINAL);
   await type("137");
   await capture("terminal-find");
   await press("Escape");
   passed("Scrolled back and searched the scrollback");
+
+  if (!MAC) {
+    await type("PS1='$ '; clear; echo copied-word");
+    await press("Enter");
+    await says(/^copied-word$/m);
+    const screen = (await capture("terminal-word")).find((e) => e.key === "terminal-grid");
+    const line = (await run("terminal.read", { threadId, rows: Number(lines) })).text
+      .split("\n")
+      .indexOf("copied-word");
+    const word = {
+      x: screen.rect[0] + 20,
+      y: screen.rect[1] + (line + 0.5) * (screen.rect[3] / Number(lines)),
+    };
+    await input(
+      { type: "move", ...word },
+      { type: "down", ...word },
+      { type: "up", ...word },
+      { type: "down", ...word },
+      { type: "up", ...word },
+    );
+    await capture("terminal-selected");
+    await press("c", "ctrl");
+    await type("echo pasted-");
+    await press("v", "ctrl");
+    await says(/echo pasted-copied-word$/m);
+    await press("Enter");
+    await says(/^pasted-copied-word$/m);
+    await capture("terminal-pasted");
+    passed("Ctrl+C copied the selected word and Ctrl+V pasted it");
+  }
   return { threadId, says, type, press };
 }

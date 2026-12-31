@@ -45,7 +45,7 @@ use terminal::{
 };
 
 const PAD_X: f32 = 14.;
-const PAD_TOP: f32 = 4.;
+const PAD_TOP: f32 = 10.;
 const PAD_BOTTOM: f32 = 10.;
 const SCROLLBAR: f32 = 10.;
 const BLINK: f64 = 0.53;
@@ -570,12 +570,23 @@ impl Surface {
             };
             held && !mods.alt && event.is_command(letter)
         };
-        if clipboard('c') {
+        let ctrl_insert = event.key == Key::Insert && mods.ctrl && !mods.shift && !mods.alt;
+        if clipboard('c') || (!mac && ctrl_insert) {
             self.copy(tx);
             return true;
         }
+        if input::belongs_to_shell(event) {
+            if event.is_command('c') && (tx.key_repeat() || self.copy(tx)) {
+                self.session.select(SelectionOp::Clear);
+                return true;
+            }
+            if event.is_command('v') {
+                self.paste_clipboard(input::key_input(event), tx);
+                return true;
+            }
+        }
         if clipboard('v') || (event.key == Key::Insert && mods.shift && !mods.ctrl && !mods.alt) {
-            self.paste_clipboard(tx);
+            self.paste_clipboard(None, tx);
             return true;
         }
         if clipboard('f') {
@@ -654,26 +665,32 @@ impl Surface {
         }
     }
 
-    fn copy(&self, tx: &mut Tx) {
+    /// Whether there was a selection to copy.
+    fn copy(&self, tx: &mut Tx) -> bool {
         let Some(text) = self.session.selected_text() else {
-            return;
+            return false;
         };
         match self.session.selected_html() {
             Some(html) => tx.copy_rich(rune::ClipboardContent::new(text).with_html(html)),
             None => tx.copy(text),
         }
+        true
     }
 
-    fn paste_clipboard(&self, tx: &mut Tx) {
+    /// Pastes the clipboard's text. Without any, such as with an image, the program gets
+    /// `otherwise`.
+    fn paste_clipboard(&self, otherwise: Option<KeyInput>, tx: &mut Tx) {
         let key = self.key.clone();
         tx.read_clipboard(move |_: &mut Window, content, tx| {
-            let text = content.text();
-            if let Some(surface) = by_key(&key)
-                && !text.is_empty()
-            {
-                surface.paste(text);
-                tx.request_poll();
+            let Some(surface) = by_key(&key) else {
+                return;
+            };
+            match (content.text(), otherwise) {
+                ("", None) => return,
+                ("", Some(key)) => surface.send(key),
+                (text, _) => surface.paste(text),
             }
+            tx.request_poll();
         });
     }
 
@@ -745,9 +762,11 @@ impl Surface {
                 }
                 tx.focus(self.key.clone(), false);
             }
-            Action::Copy => self.copy(tx),
+            Action::Copy => {
+                self.copy(tx);
+            }
             Action::Paste => {
-                self.paste_clipboard(tx);
+                self.paste_clipboard(None, tx);
                 tx.focus(self.key.clone(), false);
             }
             Action::SelectAll => self.session.select(SelectionOp::All),
