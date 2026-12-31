@@ -620,7 +620,25 @@ fn a_threads_pages_open_by_themselves_near_the_screen_and_close_when_it_leaves()
     assert!(!shared, "a page opened where the Browser's sign-ins are");
 
     rt.click("new-thread");
-    for _ in 0..70 {
+    for _ in 0..30 {
+        rt.frame(1.);
+    }
+    let tabs = |rt: &mut Runtime<Window>| -> Vec<u64> {
+        let host = rt.state.browser.shown_pages.host();
+        host.tabs().iter().map(|tab| tab.id).collect()
+    };
+    let kept = tabs(&mut rt);
+    assert!(kept.len() > 1, "only {kept:?} wait for the person");
+    rt.click("t");
+    rt.frame(0.5);
+    let back = tabs(&mut rt);
+    assert!(
+        kept.iter().all(|tab| back.contains(tab)),
+        "a page that was kept opened again"
+    );
+
+    rt.click("new-thread");
+    for _ in 0..310 {
         rt.frame(1.);
     }
     assert_eq!(open_pages(&mut rt), 0);

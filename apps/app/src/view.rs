@@ -1042,6 +1042,7 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
                         p.source,
                         rune::ScrollSource::Programmatic | rune::ScrollSource::None
                     ) {
+                        crate::html_page::rows_moved(tx.clock());
                         returning.set(None);
                     }
                     if let Some(target_max) = returning.get() {

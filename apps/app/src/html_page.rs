@@ -53,8 +53,10 @@ const THEME_TAG: &str = "<style id=\"un-theme\">";
 /// A row that only passes by while the thread scrolls opens nothing.
 const OPENS_AFTER: f64 = 0.12;
 const CLOSES_AFTER: f64 = 4.;
+/// How many pages that left the screen stay as they were, for a person who comes back.
+const KEPT: usize = 6;
 /// The engine ends with its last page, and takes a while to start again.
-const LAST_CLOSES_AFTER: f64 = 60.;
+const KEPT_CLOSE_AFTER: f64 = 300.;
 const ASKS_AGAIN: f64 = 0.3;
 /// A scroll of the thread goes on over a page that has something to scroll too.
 const SCROLL_GOES_ON: Duration = Duration::from_millis(200);
@@ -189,6 +191,7 @@ thread_local! {
     static VIEWS: RefCell<HashMap<String, View>> = RefCell::default();
     static SCALE: Cell<f32> = const { Cell::new(1.) };
     static THREAD_SCROLLED: Cell<Option<Instant>> = const { Cell::new(None) };
+    static ROWS_MOVED: Cell<f64> = const { Cell::new(f64::NEG_INFINITY) };
 }
 
 fn view_of(id: &str) -> Option<View> {
@@ -210,6 +213,25 @@ fn pages() -> Vec<(String, Rc<RefCell<Page>>)> {
             .map(|(id, page)| (id.clone(), page.clone()))
             .collect()
     })
+}
+
+/// Takes note that a person is scrolling a list.
+pub(crate) fn rows_moved(now: f64) {
+    ROWS_MOVED.set(now);
+}
+
+/// The pages that left the screen last, which stay open for a person who comes back.
+fn kept(all: &[(String, Rc<RefCell<Page>>)]) -> Vec<String> {
+    let mut left: Vec<_> = (all.iter())
+        .filter_map(|(id, page)| {
+            let page = page.borrow();
+            let left_at = page.left_at.filter(|_| page.tab.is_some())?;
+            (!page.is_model()).then_some((left_at, id))
+        })
+        .collect();
+    left.sort_by(|(a, _), (b, _)| b.total_cmp(a));
+    left.truncate(KEPT);
+    left.into_iter().map(|(_, id)| id.clone()).collect()
 }
 
 pub(crate) fn any() -> bool {
@@ -551,6 +573,12 @@ pub(crate) fn poll(window: &mut Window, tx: &mut Tx) -> Polled {
     let progress = engine_note(&engine.host.status());
     let mut due = |at: f64| polled.due = Some(polled.due.map_or(at, |due| due.min(at)));
     let all = pages();
+    let kept = kept(&all);
+    let waits = if now < ROWS_MOVED.get() + OPENS_AFTER {
+        OPENS_AFTER
+    } else {
+        0.
+    };
     for (id, page) in &all {
         let page = &mut *page.borrow_mut();
         if !page.on_screen() {
@@ -562,8 +590,8 @@ pub(crate) fn poll(window: &mut Window, tx: &mut Tx) -> Polled {
             let last = engine.host.tabs().len() == 1;
             let left_at = *page.left_at.get_or_insert(now);
             let closes_at = left_at
-                + if last {
-                    LAST_CLOSES_AFTER
+                + if last || kept.contains(id) {
+                    KEPT_CLOSE_AFTER
                 } else {
                     CLOSES_AFTER
                 };
@@ -585,13 +613,13 @@ pub(crate) fn poll(window: &mut Window, tx: &mut Tx) -> Polled {
         page.left_at = None;
         let first_seen = *page.first_seen.get_or_insert(now);
         if page.tab.is_none() && opens {
-            match now >= first_seen + OPENS_AFTER {
+            match now >= first_seen + waits {
                 true => {
                     if let Err(error) = page.open(id, engine) {
                         eprintln!("page: {error}");
                     }
                 }
-                false => due(first_seen + OPENS_AFTER),
+                false => due(first_seen + waits),
             }
         }
         page.sync(id, &engine.documents);
