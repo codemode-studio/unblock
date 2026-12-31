@@ -364,7 +364,8 @@ impl Page {
             ),
         ];
         let edits: Vec<_> = (edits.into_iter())
-            .filter_map(|(id, title, can)| can.then(|| PopupItem::new(id, title)))
+            .filter(|&(_, _, can)| can)
+            .map(|(id, title, _)| PopupItem::new(id, title))
             .collect();
         let (menu, link) = match link {
             Some(((menu, copied), url)) => (menu, Some((url, copied))),
