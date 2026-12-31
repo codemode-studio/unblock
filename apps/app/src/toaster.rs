@@ -452,6 +452,7 @@ pub(crate) fn node(motion: Rc<Motion>) -> HostNode {
             .role("region")
             .label("Notifications")
             .raise()
+            .modal_exempt(true)
             .pin(Some(x), top, None, bottom)
             .size(width, reach)
             .animated_changes()

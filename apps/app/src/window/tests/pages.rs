@@ -1540,9 +1540,13 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
             );
         }
     }
-    rt.frame(9.);
+    toasts::swipe_away(&mut rt, "bot-memory-toast");
+    rt.frame(1.);
     assert!(rt.find("bot-memory-toast").is_none());
-    assert!(rt.find("modal-bot-memory").is_some());
+    assert!(
+        rt.find("modal-bot-memory").is_some(),
+        "swiping a toast must not close the dialog under it"
+    );
     rt.click("bot-memory-note-1");
     rt.frame(0.2);
     let read_note = next_page_rpc(&rx, "bots.memoryRead");
