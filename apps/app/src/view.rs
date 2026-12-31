@@ -156,6 +156,7 @@ pub(crate) fn toolbar_actions() -> El {
 fn ring_canvas(fraction: f32, track: rune::Color, arc: rune::Color) -> El {
     rune::canvas_with(move |[w, h], _| {
         let size = w.min(h);
+        let line = (size / 8.).min(2.);
         let points = |part: f32| {
             let segments = (part * 32.).ceil().max(1.);
             (0..=segments as u32)
@@ -168,13 +169,15 @@ fn ring_canvas(fraction: f32, track: rune::Color, arc: rune::Color) -> El {
                 })
                 .collect::<Vec<_>>()
         };
-        let ring = rune::Shape::new().stroke(points(1.), size / 8., track);
+        let ring = rune::Shape::new().stroke(points(1.), line, track);
         if fraction > 0. {
-            ring.stroke(points(fraction), size / 8., arc)
+            ring.stroke(points(fraction), line, arc)
         } else {
             ring
         }
     })
+    .w_full()
+    .h_full()
 }
 
 fn dot_grid() -> HostNode {

@@ -23,8 +23,14 @@ interface Their {
   readonly error?: string;
 }
 
-/** Two linked machines and this one, each with 0.2.0 to go to. `broken` can't download it. */
-const world = (stored: Map<string, unknown>, broken?: string) =>
+/**
+ * Two linked machines and this one, each with 0.2.0 to go to. `broken` can't download it, and those
+ * `behind` haven't looked for it yet.
+ */
+const world = (
+  stored: Map<string, unknown>,
+  { broken, behind = [] }: { broken?: string; behind?: ReadonlyArray<string> } = {},
+) =>
   Effect.gen(function* () {
     const did: Array<string> = [];
     const names = ["studio", "laptop"];
@@ -35,7 +41,7 @@ const world = (stored: Map<string, unknown>, broken?: string) =>
         yield* SubscriptionRef.make<Their | "away">({
           phase: "idle",
           current: { version: "0.1.0" },
-          available: NEXT,
+          ...(!behind.includes(name) && { available: NEXT }),
         }),
       );
     }
@@ -53,6 +59,9 @@ const world = (stored: Map<string, unknown>, broken?: string) =>
           const their = theirs.get(name)!;
           if (command !== "updater.check") did.push(`${name} ${command}`);
           const from = { current: { version: "0.1.0" }, available: NEXT };
+          if (command === "updater.check" && behind.includes(name)) {
+            yield* SubscriptionRef.set(their, { ...from, phase: "idle" });
+          }
           if (command === "updater.prepare") {
             yield* SubscriptionRef.set(
               their,
@@ -74,17 +83,17 @@ const world = (stored: Map<string, unknown>, broken?: string) =>
         }),
     } as unknown as Machine.Links["Service"];
     const state = yield* SubscriptionRef.make<State>({
-      phase: "ready",
+      phase: behind.includes("desk") ? "idle" : "ready",
       track: "stable",
       current: { version: "0.1.0", commit: "a" },
-      available: NEXT,
+      ...(!behind.includes("desk") && { available: NEXT }),
     });
     const everything = yield* Everywhere.make(
       {
         name: Effect.succeed("desk"),
         running: "0.1.0",
         state,
-        check: Effect.void,
+        check: SubscriptionRef.update(state, (now): State => ({ ...now, available: NEXT })),
         prepare: Effect.void,
         restart: Effect.gen(function* () {
           did.push("restart here");
@@ -108,6 +117,20 @@ const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) =>
 const THERE = ["updater.prepare", "updater.restart"];
 
 describe("updating every machine", () => {
+  it("has the others look once one of them finds a release", () =>
+    run(
+      Effect.gen(function* () {
+        const { state, everything } = yield* world(new Map(), { behind: ["desk", "laptop"] });
+        yield* everything.changes.pipe(Stream.runDrain, Effect.forkScoped);
+        yield* TestClock.adjust("1 second");
+        expect((yield* SubscriptionRef.get(state)).available).toEqual(NEXT);
+        expect((yield* everything.view).machines).toMatchObject([
+          { name: "studio", version: "0.2.0" },
+          { name: "laptop", version: "0.2.0" },
+        ]);
+      }),
+    ));
+
   it("restarts this one last, after its countdown, and says how it went once it is back", () =>
     run(
       Effect.gen(function* () {
@@ -165,7 +188,7 @@ describe("updating every machine", () => {
   it("goes on without a machine that can’t update, and tries only that one again", () =>
     run(
       Effect.gen(function* () {
-        const { did, everything } = yield* world(new Map(), "studio");
+        const { did, everything } = yield* world(new Map(), { broken: "studio" });
         yield* everything.update(undefined, person);
         yield* TestClock.adjust("4 seconds");
         expect((yield* everything.view).run?.machines).toMatchObject([

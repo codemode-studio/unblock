@@ -34,6 +34,7 @@ export interface Here {
   /** The version this copy came as, when its files say. */
   readonly running: string | undefined;
   readonly state: SubscriptionRef.SubscriptionRef<State>;
+  /** Looks for a release without showing that it does. */
   readonly check: Effect.Effect<unknown>;
   readonly prepare: Effect.Effect<unknown, Command.Failure>;
   readonly restart: Effect.Effect<unknown, Command.Failure>;
@@ -60,6 +61,15 @@ interface Model {
 
 const offered = ({ phase, available }: Theirs | State) =>
   phase === "unsupported" || phase === "restarting" ? undefined : available?.version;
+
+/** How much of its download a machine has. Unpacking comes after it and reports none. */
+const downloaded = ({ step, percent }: Theirs) => (step === "unpack" ? 100 : percent);
+
+const missing = ({ phase, current, available }: Theirs | State, release: string) =>
+  (phase === "idle" || phase === "ready") &&
+  current !== undefined &&
+  current.version !== release &&
+  available?.version !== release;
 
 const isObject = (said: Said | undefined): said is Theirs => typeof said === "object";
 
@@ -141,6 +151,28 @@ export const make = Effect.fnUntraced(function* (here: Here, links: Machine.Link
       Effect.repeat(Schedule.spaced("1 minute")),
     );
 
+  const told = new Set<string>();
+  /** Has each machine look for a release that another one found, as it looks by itself only hourly. */
+  const tell = Effect.gen(function* () {
+    const { theirs } = yield* SubscriptionRef.get(model);
+    const mine = yield* SubscriptionRef.get(here.state);
+    const all = [
+      { name: "", said: mine, check: here.check },
+      ...[...theirs].flatMap(([name, said]) =>
+        isObject(said) ? [{ name, said, check: call(name, "updater.check", KERNEL) }] : [],
+      ),
+    ];
+    for (const release of new Set(all.map(({ said }) => offered(said)))) {
+      if (release === undefined) continue;
+      for (const { name, said, check } of all) {
+        const key = `${name} ${release}`;
+        if (told.has(key) || !missing(said, release)) continue;
+        told.add(key);
+        yield* Effect.forkIn(Effect.ignore(check), scope, { startImmediately: true });
+      }
+    }
+  });
+
   /** Linked machines are followed only while someone looks or a run needs them. */
   const following = yield* RcRef.make({
     acquire: Effect.gen(function* () {
@@ -168,6 +200,10 @@ export const make = Effect.fnUntraced(function* (here: Here, links: Machine.Link
         Effect.catch(() => change((now) => ({ ...now, links: [] }))),
         Effect.forkScoped,
       );
+      yield* Stream.merge(SubscriptionRef.changes(model), SubscriptionRef.changes(here.state)).pipe(
+        Stream.runForEach(() => tell),
+        Effect.forkScoped,
+      );
     }),
   });
 
@@ -190,8 +226,9 @@ export const make = Effect.fnUntraced(function* (here: Here, links: Machine.Link
         ...run,
         machines: run.machines.map((each) => {
           const said = theirs.get(each.name);
-          return each.status === "downloading" && isObject(said) && said.percent !== undefined
-            ? { ...each, percent: said.percent }
+          const percent = isObject(said) ? downloaded(said) : undefined;
+          return each.status === "downloading" && percent !== undefined
+            ? { ...each, percent }
             : each;
         }),
       },

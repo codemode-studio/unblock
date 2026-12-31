@@ -8,6 +8,7 @@ const { anchored, box, button, col, dialog, divider, hoverIntent, icon, iconButt
 const { label, openUrl, popover, progressRing, radius, rich, row, spin, toolbarLayout } = view;
 
 const SIZE = toolbarLayout.size;
+const CARD_OPENS = 300;
 const CARD_CLOSES = 150;
 const SLOW_AFTER = 3 * 60 * 1000;
 const RELEASES = "https://github.com/codemode-studio/unblock/releases";
@@ -16,8 +17,8 @@ const ended = ({ status }) => status === "done" || status === "failed";
 const plural = (count, word) => count + " " + word + (count === 1 ? "" : "s");
 
 function elapsed(since) {
-  const seconds = Math.max(0, Math.floor((Date.now() - since) / 1000));
-  return seconds < 60 ? seconds + "s" : Math.floor(seconds / 60) + "m";
+  const minutes = Math.floor((Date.now() - since) / 60_000);
+  return minutes < 1 ? null : minutes + "m";
 }
 
 function link(key, url, title) {
@@ -120,10 +121,18 @@ const readyIcon = () =>
 
 const ringed = (percent) =>
   box({ w: SIZE, h: SIZE }, [
-    box({ pin: { top: 0, right: 0, bottom: 0, left: 0 } }, [
+    box({ pin: { top: 0, left: 0 }, w: SIZE, h: SIZE }, [
       progressRing({ fraction: Math.min(1, Math.max(0, (percent ?? 0) / 100)) }),
     ]),
     row({ w: SIZE, h: SIZE, center: true }, [icon("update", "icon-strong", 16)]),
+  ]);
+
+/** How much of its download a machine has. Unpacking comes after it and reports none. */
+const downloaded = ({ step, percent }) => (step === "unpack" ? 100 : percent);
+
+const turning = () =>
+  row({ w: SIZE, h: SIZE, center: true, shrink: false }, [
+    spin({ id: "update-turning", active: true }, [icon("reload", "icon-strong", 16)]),
   ]);
 
 const secondsLeft = ({ restartAt }) =>
@@ -196,12 +205,12 @@ module.exports = function updates({ subscribe, unsubscribe, invoke, active, open
     if (inside) card.over.add(part);
     else card.over.delete(part);
     clearTimeout(card.timer);
-    if (inside) card.open = true;
-    else {
-      card.timer = setTimeout(() => {
+    card.timer = setTimeout(
+      () => {
         card.open = card.over.size > 0;
-      }, CARD_CLOSES);
-    }
+      },
+      inside ? CARD_OPENS : CARD_CLOSES,
+    );
   }
 
   function take(next) {
@@ -261,10 +270,10 @@ module.exports = function updates({ subscribe, unsubscribe, invoke, active, open
 
   function tip() {
     if (state.phase === "checking") return "Checking for updates…";
-    if (state.phase === "preparing")
-      return state.percent == null
-        ? "Downloading update"
-        : "Downloading update (" + state.percent + "%)";
+    if (state.phase === "preparing") {
+      const percent = downloaded(state);
+      return percent == null ? "Downloading update" : "Downloading update (" + percent + "%)";
+    }
     if (state.error) return state.error + " Click to retry.";
     return step()?.title;
   }
@@ -290,7 +299,7 @@ module.exports = function updates({ subscribe, unsubscribe, invoke, active, open
     }
     const glyph =
       phase === "preparing"
-        ? ringed(state.percent)
+        ? ringed(downloaded(state))
         : several
           ? icon("update-all", "icon-strong", 16)
           : checking
@@ -334,23 +343,48 @@ module.exports = function updates({ subscribe, unsubscribe, invoke, active, open
     ]);
   }
 
+  const gettingHere = (now) =>
+    !!now.version && !state?.error && !["ready", "restarting"].includes(state?.phase);
+
+  /** How much of every download of the run arrived, or null once none is left. */
+  function downloading(now) {
+    const local = gettingHere(now);
+    if (!local && !now.machines.some(({ status }) => status === "downloading")) return null;
+    const parts = now.machines.map(({ status, percent }) =>
+      status === "downloading" ? (percent ?? 0) : 100,
+    );
+    if (now.version) parts.push(local ? (downloaded(state ?? {}) ?? 0) : 100);
+    return Math.floor(parts.reduce((sum, part) => sum + part, 0) / parts.length);
+  }
+
   function capsuleOf(now) {
     const seconds = secondsLeft(now);
-    if (state?.phase === "restarting") return { text: "Restarting…" };
+    if (state?.phase === "restarting") return { text: "Restarting…", glyph: turning() };
     if (now.active && seconds !== null)
-      return { text: "Restart in " + seconds + "s", act: "Later", run: dismiss };
+      return { text: "Restart in", figure: seconds + "s", act: "Later", run: dismiss };
     const busy = now.machines.filter((machine) => !ended(machine));
     const slowest = busy.toSorted((a, b) => a.startedAt - b.startedAt)[0];
+    const percent = now.active ? downloading(now) : null;
     if (slowest && Date.now() - slowest.startedAt >= SLOW_AFTER)
       return {
-        text: slowest.label + " " + elapsed(slowest.startedAt),
+        text: slowest.label,
+        figure: elapsed(slowest.startedAt),
         color: "status-warning",
+        glyph: percent === null ? turning() : ringed(percent),
       };
-    const done = now.machines.filter(({ status }) => status === "done").length;
-    if (busy.length || (now.active && state?.phase !== "preparing"))
-      return { text: done + " of " + now.machines.length + " updated" };
+    if (percent !== null)
+      return {
+        text: "Downloading",
+        figure: percent ? percent + "%" : null,
+        glyph: ringed(percent),
+      };
     if (now.active)
-      return { text: "Downloading" + (state.percent == null ? "" : " " + state.percent + "%") };
+      return {
+        text: busy.length
+          ? "Restarting " + (busy.length === 1 ? busy[0].label : plural(busy.length, "machine"))
+          : "Updating…",
+        glyph: turning(),
+      };
     const failed = now.machines.filter(({ status }) => status === "failed");
     return {
       text: failed.length === 1 ? failed[0].label + " failed" : failed.length + " failed",
@@ -364,19 +398,21 @@ module.exports = function updates({ subscribe, unsubscribe, invoke, active, open
     const seconds = secondsLeft(now);
     if (state?.phase === "restarting") return "restarting";
     if (seconds !== null) return "restarts in " + seconds + "s";
-    if (state?.phase === "preparing")
-      return "downloading" + (state.percent == null ? "" : " " + state.percent + "%");
+    if (gettingHere(now)) {
+      const percent = downloaded(state ?? {});
+      return "downloading" + (percent == null ? "" : " " + percent + "%");
+    }
     return "restarts last";
   }
 
   function capsule(now) {
-    const { text, color = "text-strong", act, run: press } = capsuleOf(now);
+    const { text, figure, color = "text-strong", glyph, act, run: press } = capsuleOf(now);
     const failed = !now.active;
     return row(
       {
         key: "update",
-        grow: 1,
         minW: 0,
+        shrink: true,
         h: SIZE,
         align: "center",
         radius: SIZE / 2,
@@ -387,21 +423,26 @@ module.exports = function updates({ subscribe, unsubscribe, invoke, active, open
           {
             key: "update-details",
             role: "button",
-            label: text,
+            label: figure ? text + " " + figure : text,
             focusable: true,
             onPress: () => {
               details = !details;
             },
-            grow: 1,
             minW: 0,
+            shrink: true,
             h: "full",
-            pl: 12,
+            pl: glyph ? 0 : 12,
+            gap: 2,
             pr: act ? 4 : 12,
             align: "center",
             radius: SIZE / 2,
             hover: "surface-hover",
           },
-          [label(text, "meta", { truncate: true, tabular: true, color })],
+          [
+            glyph,
+            label(text, "meta", { minW: 0, shrink: true, truncate: true, color }),
+            figure ? label(figure, "meta", { pl: 2, shrink: false, tabular: true, color }) : null,
+          ],
         ),
         act
           ? row(
@@ -449,7 +490,9 @@ module.exports = function updates({ subscribe, unsubscribe, invoke, active, open
                     name,
                     ended({ status })
                       ? status
-                      : status + " " + (percent == null ? elapsed(startedAt) : percent + "%"),
+                      : [status, percent == null ? elapsed(startedAt) : percent + "%"]
+                          .filter(Boolean)
+                          .join(" "),
                     status === "failed" ? "status-danger" : undefined,
                     error,
                   ),
@@ -550,7 +593,7 @@ module.exports = function updates({ subscribe, unsubscribe, invoke, active, open
       return asked;
     },
     step,
-    /** The progress of a run, which takes the room left in the footer. */
+    /** The progress of a run, in place of the button. */
     capsule: () => (run() ? capsule(run()) : null),
     button: () => [control(), hoverCard()],
     dialog({ height }, { threads, close }) {
@@ -590,12 +633,6 @@ module.exports = function updates({ subscribe, unsubscribe, invoke, active, open
             : missed.length
               ? "Nothing to update"
               : "Up to date";
-      const subtitle = [
-        version && !alone ? "Unblock " + version : null,
-        rows.length && checking ? "Checking for more…" : null,
-      ]
-        .filter(Boolean)
-        .join(" · ");
       const noted = version && state.notes?.length > 0;
       const body = [
         rows.length && !alone ? table(rows) : null,
@@ -614,7 +651,7 @@ module.exports = function updates({ subscribe, unsubscribe, invoke, active, open
         {
           key: "update-dialog",
           title,
-          subtitle: subtitle || undefined,
+          subtitle: version && !alone ? "Unblock " + version : undefined,
           width: 560,
           maxH: Math.min(720, height - 80),
           scrollY: true,

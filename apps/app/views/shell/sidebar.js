@@ -834,7 +834,9 @@ function footer(workspace, layout, setLayout, live, devtools) {
             }
           : undefined,
       }),
-      ...(capsule ? [tools, capsule] : [box({ grow: 1 }), tools, ...(updates?.button() ?? [])]),
+      box({ grow: 1 }),
+      tools,
+      ...(capsule ? [capsule] : (updates?.button() ?? [])),
       footerPopup({ spaces, selected }, layout, setLayout, live, devtools),
     ],
   );

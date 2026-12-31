@@ -2035,7 +2035,10 @@ fn the_update_button_downloads_and_restarts_in_place() {
     assert_eq!(rt.take_shell_request(), None);
     let [x, y, w, h] = rect(&rt, "update");
     rt.pointer_move(x + w / 2., y + h / 2.);
+    rt.frame(0.1);
+    assert!(!shows(&rt, "Update ready to install"), "passing over it opens nothing");
     rt.frame(0.6);
+    rt.frame(0.1);
     assert!(shows(&rt, "Update ready to install"));
     assert!(shows(&rt, "76 changes from 24 contributors"));
     assert!(shows(&rt, "0.2.0-nightly.0"), "the card goes on to the releases before it");
@@ -2108,14 +2111,23 @@ fn updating_every_machine_counts_down_in_the_footer() {
         {"name":"studio","label":"Studio Mac","status":"downloading","startedAt":now_ms(),"percent":40}
     ]});
     deliver(&mut rt, &machines, every.clone());
-    assert!(shows(&rt, "0 of 1 updated"));
+    let says = |rt: &Runtime<Window>| element(rt, "update-details").label.unwrap();
+    assert_eq!(says(&rt), "Downloading 70%", "this machine has its download, and the other 40% of its own");
+    let [x, _, w, _] = rect(&rt, "update");
+    let [track_x, _, track_w, _] = rect(&rt, "footer");
+    assert!((x + w - track_x - track_w).abs() < 1., "it ends where the button did");
+    let [usage_x, _, usage_w, _] = rect(&rt, "usage");
+    assert!(x > usage_x + usage_w + 8., "it is as wide as what it says");
     rt.click("update-details");
     rt.frame(0.3);
     assert!(shows(&rt, "downloading 40%") && shows(&rt, "This app"));
+    every["run"]["machines"][0]["status"] = json!("restarting");
+    deliver(&mut rt, &machines, every.clone());
+    assert_eq!(says(&rt), "Restarting Studio Mac");
     every["run"]["machines"][0]["status"] = json!("done");
     every["run"]["restartAt"] = json!(now_ms() + 60_000);
     deliver(&mut rt, &machines, every.clone());
-    assert!(rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| t.starts_with("Restart in "))));
+    assert!(says(&rt).starts_with("Restart in "));
     rt.click("update-action");
     rt.frame(0.2);
     let _ = next_page_rpc(&rx, "updater.dismiss");

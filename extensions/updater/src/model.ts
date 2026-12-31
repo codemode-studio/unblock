@@ -73,6 +73,7 @@ export const Theirs = Schema.Struct({
   reason: Schema.optional(Schema.String),
   current: Schema.optional(Schema.Struct({ version: Schema.NullOr(Schema.String) })),
   available: Schema.optional(Schema.Struct({ version: Schema.String })),
+  step: Schema.optional(Schema.String),
   percent: Schema.optional(Schema.Int),
   error: Schema.optional(Schema.String),
   failed: Schema.optional(Schema.Struct({ version: Schema.String, reason: Schema.String })),

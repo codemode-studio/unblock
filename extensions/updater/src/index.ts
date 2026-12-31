@@ -321,9 +321,9 @@ export default Extension.make({
       return settledFrom({ ...asPackaged, available });
     });
 
-    const check = owner
-      ? lookHere
-      : Effect.when(busy.withPermit(Effect.when(checkNow, settled)), settled);
+    const whenSettled = (look: Effect.Effect<void>) =>
+      owner ? lookHere : Effect.when(busy.withPermit(Effect.when(look, settled)), settled);
+    const check = whenSettled(checkNow);
 
     const prepareNow = Effect.gen(function* () {
       let output = "";
@@ -443,7 +443,7 @@ export default Extension.make({
         ),
         running: running?.version,
         state,
-        check,
+        check: whenSettled(Effect.catch(askNow, failWith)),
         prepare,
         restart: restart(),
       },
