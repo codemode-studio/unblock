@@ -440,6 +440,14 @@ fn a_stopped_cloud_machine_starts_from_the_bot_that_lives_on_it() {
     reply(&mut desk.rt, &look, resources("stopped"));
     desk.rt.frame(0.3);
     desk.rt.click("machine-start");
+    desk.rt.frame(0.3);
+    assert!(shows(&desk.rt, "This starts compute charges."));
+    desk.rt.click("machine-start-dialog-cancel");
+    desk.rt.frame(0.3);
+    assert!(desk.rx.try_iter().all(|call| call["params"]["id"] != "ssh.cloud"));
+    desk.rt.click("machine-start");
+    desk.rt.frame(0.3);
+    desk.rt.click("machine-start-dialog-confirm");
     let resume = next_call(&desk.rx, "ssh.cloud");
     assert_eq!(
         resume["params"]["input"],

@@ -3285,7 +3285,7 @@ function botAway(bot, connected) {
       key: "machine-start",
       title: offer.isStarting ? "Starting…" : "Start",
       disabled: offer.isStarting,
-      onPress: offer.start,
+      onPress: offer.ask,
     },
   };
 }
@@ -3963,6 +3963,7 @@ module.exports = {
       content(view, input, drawing),
       filePreview(),
       timeline.fullPage(active, room),
+      cloudStart.dialog(),
     ]);
   },
 };

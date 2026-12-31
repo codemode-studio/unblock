@@ -1,4 +1,5 @@
 const rpc = require("./rpc");
+const { confirmDialog } = require("./view");
 
 const LOOK_AGAIN_MS = 30_000;
 const STARTING_MS = 3_000;
@@ -12,6 +13,7 @@ module.exports = function createCloudStart({ call }) {
   /** What is known of each cloud machine asked about, by its link. */
   const machines = new Map();
   let shown = null;
+  let isAsking = false;
 
   const recordOf = (link) => hosts.values().find(({ name, provider }) => name === link && provider);
   const command = (id, input) => call("command.invoke", id, input);
@@ -70,6 +72,7 @@ module.exports = function createCloudStart({ call }) {
     /** How to start the machine linked as `link`, which is away, or null when that can't be done. */
     offer(link) {
       const isNew = shown !== link;
+      if (isNew) isAsking = false;
       shown = link;
       hostsKey ??= call("stream.subscribe", "ssh.hosts", {});
       if (!recordOf(link)) return null;
@@ -80,13 +83,32 @@ module.exports = function createCloudStart({ call }) {
       if (!machine.starting && !machine.canStart) return null;
       return {
         isStarting: machine.starting,
-        start() {
-          if (machine.starting) return;
-          machine.starting = true;
-          machine.error = null;
-          control(link, "resume");
+        ask() {
+          isAsking = true;
         },
       };
+    },
+    /** Asks before starting the machine on screen, since that costs money. */
+    dialog() {
+      const machine = machines.get(shown);
+      if (!isAsking || !machine?.canStart || machine.starting) return null;
+      return confirmDialog({
+        key: "machine-start-dialog",
+        title: "Start " + shown + "?",
+        message: "This starts compute charges.",
+        confirmTitle: "Start",
+        danger: false,
+        focusReturn: "machine-start",
+        onCancel: () => {
+          isAsking = false;
+        },
+        onConfirm: () => {
+          isAsking = false;
+          machine.starting = true;
+          machine.error = null;
+          control(shown, "resume");
+        },
+      });
     },
     error: (link) => machines.get(link)?.error ?? null,
     dismiss(link) {
@@ -94,6 +116,7 @@ module.exports = function createCloudStart({ call }) {
     },
     leave() {
       shown = null;
+      isAsking = false;
     },
     receive(frame) {
       if (hostsKey && frame.id === hostsKey) {
@@ -116,6 +139,7 @@ module.exports = function createCloudStart({ call }) {
       hostsKey = providersKey = null;
       machines.clear();
       shown = null;
+      isAsking = false;
     },
   };
 };
