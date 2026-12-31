@@ -68,7 +68,7 @@ const Missing = Schema.Struct({
 const List = Command.make("device.list", {
   title: "List devices",
   description:
-    "iOS Simulators, Android Emulators and connected Android phones on this machine, in the pools it borrows from and on the machines linked to it, and why a machine's can't be used.",
+    "iOS Simulators, Android Emulators and connected Android phones on this machine, its pools and the machines linked to it, and why a machine's can't be used.",
   access: "read",
   expose: ["palette", "cli", "agent", "link"],
   input: Schema.Struct({}),
@@ -171,7 +171,7 @@ const Open = Command.make("device.open", {
 const Close = Command.make("device.close", {
   title: "Close a device",
   description:
-    "Gives up a device your thread opened. It keeps running, but a pool's goes back once nobody watches it.",
+    "Gives up a device your thread opened. It keeps running, but a pool's goes back unless it is watched.",
   access: "write",
   expose: ["agent"],
   input: Anywhere,
