@@ -6757,7 +6757,7 @@ mod tests {
                     serde_json::json!({
                         "id": format!("project-{name}"),
                         "title": title.as_deref().unwrap_or(name),
-                        "workspaceRoot": format!("/home/donnes/Work/donnes/{name}"),
+                        "workspaceRoot": format!("/home/ada/Work/{name}"),
                         "faviconPath": discovered.then(|| format!("fixture-icon://{name}")),
                         "projectIcon": icon,
                     })

@@ -1007,7 +1007,7 @@ fn a_skill_outside_the_project_of_a_linked_thread_is_brought_over_to_read() {
         }}]}}}),
     );
     rt.frame(0.3);
-    let path = "/home/donnes/.claude/skills/release/SKILL.md";
+    let path = "/home/ada/.claude/skills/release/SKILL.md";
     reply(
         &mut rt,
         &there(&rx, "threads.skills"),

@@ -115,11 +115,11 @@ fn add_project_local_folder_keyboard_browse_arrows_enter_backspace_and_primary_e
         &mut rt,
         &first_browse,
         json!({
-            "path": "/home/donnes",
+            "path": "/home/ada",
             "parent": "/home",
             "entries": [
-                {"name": "Work", "path": "/home/donnes/Work", "isRepository": false},
-                {"name": "monodrive", "path": "/home/donnes/monodrive", "isRepository": true}
+                {"name": "Work", "path": "/home/ada/Work", "isRepository": false},
+                {"name": "monodrive", "path": "/home/ada/monodrive", "isRepository": true}
             ],
             "truncated": false,
             "recent": []
@@ -138,16 +138,16 @@ fn add_project_local_folder_keyboard_browse_arrows_enter_backspace_and_primary_e
     let sub_browse = rx.try_recv().expect("subfolder threads.browse");
     assert_eq!(
         sub_browse["params"],
-        json!({"id": "threads.browse", "input": {"path": "/home/donnes/monodrive"}})
+        json!({"id": "threads.browse", "input": {"path": "/home/ada/monodrive"}})
     );
     reply(
         &mut rt,
         &sub_browse,
         json!({
-            "path": "/home/donnes/monodrive",
-            "parent": "/home/donnes",
+            "path": "/home/ada/monodrive",
+            "parent": "/home/ada",
             "entries": [
-                {"name": "packages", "path": "/home/donnes/monodrive/packages", "isRepository": false}
+                {"name": "packages", "path": "/home/ada/monodrive/packages", "isRepository": false}
             ],
             "truncated": false,
             "recent": []
@@ -161,17 +161,17 @@ fn add_project_local_folder_keyboard_browse_arrows_enter_backspace_and_primary_e
     let up_browse = rx.try_recv().expect("parent threads.browse");
     assert_eq!(
         up_browse["params"],
-        json!({"id": "threads.browse", "input": {"path": "/home/donnes"}})
+        json!({"id": "threads.browse", "input": {"path": "/home/ada"}})
     );
     reply(
         &mut rt,
         &up_browse,
         json!({
-            "path": "/home/donnes",
+            "path": "/home/ada",
             "parent": "/home",
             "entries": [
-                {"name": "Work", "path": "/home/donnes/Work", "isRepository": false},
-                {"name": "monodrive", "path": "/home/donnes/monodrive", "isRepository": true}
+                {"name": "Work", "path": "/home/ada/Work", "isRepository": false},
+                {"name": "monodrive", "path": "/home/ada/monodrive", "isRepository": true}
             ],
             "truncated": false,
             "recent": []
@@ -199,16 +199,16 @@ fn add_project_local_folder_keyboard_browse_arrows_enter_backspace_and_primary_e
     let work_browse = rx.try_recv().expect("Work threads.browse");
     assert_eq!(
         work_browse["params"],
-        json!({"id": "threads.browse", "input": {"path": "/home/donnes/Work"}})
+        json!({"id": "threads.browse", "input": {"path": "/home/ada/Work"}})
     );
     reply(
         &mut rt,
         &work_browse,
         json!({
-            "path": "/home/donnes/Work",
-            "parent": "/home/donnes",
+            "path": "/home/ada/Work",
+            "parent": "/home/ada",
             "entries": [
-                {"name": "unblock", "path": "/home/donnes/Work/unblock", "isRepository": true}
+                {"name": "unblock", "path": "/home/ada/Work/unblock", "isRepository": true}
             ],
             "truncated": false,
             "recent": []
@@ -222,7 +222,7 @@ fn add_project_local_folder_keyboard_browse_arrows_enter_backspace_and_primary_e
     let add = rx.try_recv().expect("projects.add from Ctrl/Cmd+Enter");
     assert_eq!(
         add["params"],
-        json!({"id": "projects.add", "input": {"folder": "/home/donnes/Work"}})
+        json!({"id": "projects.add", "input": {"folder": "/home/ada/Work"}})
     );
 
     let (mut rt, rx) = picker_runtime();
@@ -231,8 +231,8 @@ fn add_project_local_folder_keyboard_browse_arrows_enter_backspace_and_primary_e
         &mut rt,
         &leaf_browse,
         json!({
-            "path": "/home/donnes/leaf",
-            "parent": "/home/donnes",
+            "path": "/home/ada/leaf",
+            "parent": "/home/ada",
             "entries": [],
             "truncated": false,
             "recent": []
@@ -247,7 +247,7 @@ fn add_project_local_folder_keyboard_browse_arrows_enter_backspace_and_primary_e
         .expect("projects.add from plain Enter on leaf");
     assert_eq!(
         leaf_add["params"],
-        json!({"id": "projects.add", "input": {"folder": "/home/donnes/leaf"}})
+        json!({"id": "projects.add", "input": {"folder": "/home/ada/leaf"}})
     );
 }
 
@@ -291,7 +291,7 @@ fn add_project_local_folder_preserves_duplicates_selection_and_open_in_files() {
         &mut rt,
         &browse2,
         json!({
-            "path": "/home/donnes",
+            "path": "/home/ada",
             "parent": "/home",
             "entries": [],
             "truncated": false,
@@ -380,7 +380,7 @@ fn add_project_ignores_stale_browse_replies_and_handles_new_project_and_git_url(
         &mut rt,
         &home_browse,
         json!({
-            "path": "/home/donnes",
+            "path": "/home/ada",
             "parent": "/home",
             "entries": [],
             "truncated": false,
@@ -407,7 +407,7 @@ fn add_project_ignores_stale_browse_replies_and_handles_new_project_and_git_url(
     );
     assert_eq!(
         create["params"],
-        json!({"id": "projects.create", "input": {"folder": "/home/donnes/vorea"}})
+        json!({"id": "projects.create", "input": {"folder": "/home/ada/vorea"}})
     );
     assert_no_loading_copy(&rt);
 
@@ -431,7 +431,7 @@ fn add_project_ignores_stale_browse_replies_and_handles_new_project_and_git_url(
             "project": {
                 "id": "vorea-id",
                 "title": "vorea",
-                "workspaceRoot": "/home/donnes/vorea"
+                "workspaceRoot": "/home/ada/vorea"
             }
         }),
     );
@@ -445,7 +445,7 @@ fn add_project_ignores_stale_browse_replies_and_handles_new_project_and_git_url(
     reply(
         &mut rt,
         &refresh,
-        json!({"projects":[{"id":"vorea-id","title":"vorea","workspaceRoot":"/home/donnes/vorea"}]}),
+        json!({"projects":[{"id":"vorea-id","title":"vorea","workspaceRoot":"/home/ada/vorea"}]}),
     );
     rt.frame(0.3);
     assert!(rt.find("vorea-id").is_some());
@@ -477,7 +477,7 @@ fn add_project_ignores_stale_browse_replies_and_handles_new_project_and_git_url(
         &clone1,
         json!({
             "clone": {
-                "path": "/home/donnes/unblock",
+                "path": "/home/ada/unblock",
                 "url": "https://github.com/donnes/unblock.git",
                 "state": "cloning",
                 "progress": {"stage": "receiving", "percent": 50}
@@ -495,7 +495,7 @@ fn add_project_ignores_stale_browse_replies_and_handles_new_project_and_git_url(
             "id": "threads.clone",
             "input": {
                 "url": "https://github.com/donnes/unblock.git",
-                "folder": "/home/donnes/unblock"
+                "folder": "/home/ada/unblock"
             }
         })
     );
@@ -504,7 +504,7 @@ fn add_project_ignores_stale_browse_replies_and_handles_new_project_and_git_url(
         &clone2,
         json!({
             "clone": {
-                "path": "/home/donnes/unblock",
+                "path": "/home/ada/unblock",
                 "url": "https://github.com/donnes/unblock.git",
                 "state": "done"
             },
@@ -517,7 +517,7 @@ fn add_project_ignores_stale_browse_replies_and_handles_new_project_and_git_url(
     let cloned_add = rx.try_recv().expect("shell addProject after clone");
     assert_eq!(
         cloned_add["params"],
-        json!({"id": "projects.add", "input": {"folder": "/home/donnes/unblock"}})
+        json!({"id": "projects.add", "input": {"folder": "/home/ada/unblock"}})
     );
 
     let (mut rt, rx) = picker_runtime();
@@ -535,7 +535,7 @@ fn add_project_ignores_stale_browse_replies_and_handles_new_project_and_git_url(
         &cancel_clone,
         json!({
             "clone": {
-                "path": "/home/donnes/monodrive",
+                "path": "/home/ada/monodrive",
                 "url": "https://github.com/donnes/monodrive.git",
                 "state": "cloning",
                 "progress": {"stage": "receiving", "percent": 20}
@@ -551,7 +551,7 @@ fn add_project_ignores_stale_browse_replies_and_handles_new_project_and_git_url(
     let cancel_rpc = rx.try_recv().expect("threads.cloneCancel RPC");
     assert_eq!(
         cancel_rpc["params"],
-        json!({"id": "threads.cloneCancel", "input": {"folder": "/home/donnes/monodrive"}})
+        json!({"id": "threads.cloneCancel", "input": {"folder": "/home/ada/monodrive"}})
     );
     reply(
         &mut rt,
@@ -571,7 +571,7 @@ fn add_project_ignores_stale_browse_replies_and_handles_new_project_and_git_url(
     reply(
         &mut rt,
         &cloning,
-        json!({"clone": {"path":"/home/donnes/monodrive", "state":"done"}}),
+        json!({"clone": {"path":"/home/ada/monodrive", "state":"done"}}),
     );
     assert!(
         rx.try_recv().is_err(),
@@ -590,11 +590,11 @@ fn add_project_disconnect_discards_inflight_answers_and_fits_small_viewport() {
         &mut rt,
         &browse,
         json!({
-            "path": "/home/donnes",
+            "path": "/home/ada",
             "parent": "/home",
             "entries": (0..25).map(|i| json!({
                 "name": format!("folder-{i:02}"),
-                "path": format!("/home/donnes/folder-{i:02}"),
+                "path": format!("/home/ada/folder-{i:02}"),
                 "isRepository": i % 2 == 0
             })).collect::<Vec<_>>(),
             "truncated": false,

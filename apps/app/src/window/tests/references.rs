@@ -296,7 +296,7 @@ fn a_skill_with_a_file_opens_it_and_a_command_stays_text() {
         &asked,
         json!({"commands":[{"name":"goal"}],"skills":[
             {"name":"verify","path":"/repo/.claude/skills/verify/SKILL.md"},
-            {"name":"release","path":"/home/donnes/.claude/skills/release/SKILL.md"},
+            {"name":"release","path":"/home/ada/.claude/skills/release/SKILL.md"},
             {"name":"unread"}]}),
     );
     rt.frame(0.3);
@@ -314,7 +314,7 @@ fn a_skill_with_a_file_opens_it_and_a_command_stays_text() {
     let read = next_call(&rx, "projects.readFile");
     assert_eq!(
         read["params"]["input"]["cwd"],
-        "/home/donnes/.claude/skills/release"
+        "/home/ada/.claude/skills/release"
     );
     assert_eq!(read["params"]["input"]["relativePath"], "SKILL.md");
 }

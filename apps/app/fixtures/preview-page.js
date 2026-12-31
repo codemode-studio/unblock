@@ -174,7 +174,7 @@ function monodrive({ url, go, width }) {
   if (url !== root && !updates) return;
   return col({ w: "full", grow: 1, minH: 0, fill: "bg-base", scrollY: true }, [
     row({ w: "full", shrink: false, align: "center", h: 62, px: 20, gap: 8 }, [
-      ui.image({ src: "/home/donnes/Work/donnes/monodrive/public/favicon.png", size: 24 }),
+      ui.image({ src: "fixture-icon://monodrive", size: 24 }),
       link("home", "Monodrive", () => go(root), [ui.label("Monodrive", "card")]),
       box({ grow: 1 }),
       link("releases", "Release notes", () => go(root + "releases"), [
@@ -183,7 +183,7 @@ function monodrive({ url, go, width }) {
     ]),
     box({ w: "full", h: 1, fill: "border-base" }),
     col({ w: "full", align: "center", py: 44, px: 20, gap: 17 }, [
-      ui.image({ src: "/home/donnes/Work/donnes/monodrive/public/favicon.png", size: 64 }),
+      ui.image({ src: "fixture-icon://monodrive", size: 64 }),
       text(updates ? "Release notes" : "One place for your files.", {
         size: width < 500 ? 24 : 30,
         lineHeight: 36,

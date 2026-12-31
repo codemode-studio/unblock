@@ -16,7 +16,7 @@
       "wakesAt": null,
       "settledAt": null,
       "branch": "un/001c41e2a9",
-      "worktreePath": "/home/donnes/Work/donnes/vorea/.un/worktrees/thread-001",
+      "worktreePath": "/home/ada/Work/vorea/.un/worktrees/thread-001",
       "modelSelection": {
         "instanceId": "claudeAgent",
         "model": "claude-opus-5-5",
@@ -46,7 +46,7 @@
       "wakesAt": null,
       "settledAt": null,
       "branch": "un/002c41e2a9",
-      "worktreePath": "/home/donnes/Work/donnes/unblock/.un/worktrees/thread-002",
+      "worktreePath": "/home/ada/Work/unblock/.un/worktrees/thread-002",
       "modelSelection": {
         "instanceId": "claudeAgent",
         "model": "claude-opus-5-5",
@@ -79,7 +79,7 @@
       "wakesAt": null,
       "settledAt": null,
       "branch": "un/003c41e2a9",
-      "worktreePath": "/home/donnes/Work/donnes/monodrive/.un/worktrees/thread-003",
+      "worktreePath": "/home/ada/Work/monodrive/.un/worktrees/thread-003",
       "modelSelection": {
         "instanceId": "claudeAgent",
         "model": "claude-opus-5-5",
@@ -109,7 +109,7 @@
       "wakesAt": null,
       "settledAt": null,
       "branch": "un/004c41e2a9",
-      "worktreePath": "/home/donnes/Work/donnes/vorea/.un/worktrees/thread-004",
+      "worktreePath": "/home/ada/Work/vorea/.un/worktrees/thread-004",
       "modelSelection": {
         "instanceId": "claudeAgent",
         "model": "claude-opus-5-5",
@@ -142,7 +142,7 @@
       "wakesAt": null,
       "settledAt": null,
       "branch": "un/005c41e2a9",
-      "worktreePath": "/home/donnes/Work/donnes/unblock/.un/worktrees/thread-005",
+      "worktreePath": "/home/ada/Work/unblock/.un/worktrees/thread-005",
       "modelSelection": {
         "instanceId": "claudeAgent",
         "model": "claude-opus-5-5",
@@ -175,7 +175,7 @@
       "wakesAt": null,
       "settledAt": null,
       "branch": "un/006c41e2a9",
-      "worktreePath": "/home/donnes/Work/donnes/unblock/.un/worktrees/thread-006",
+      "worktreePath": "/home/ada/Work/unblock/.un/worktrees/thread-006",
       "modelSelection": {
         "instanceId": "claudeAgent",
         "model": "claude-opus-5-5",
@@ -208,7 +208,7 @@
       "wakesAt": null,
       "settledAt": null,
       "branch": "un/007c41e2a9",
-      "worktreePath": "/home/donnes/Work/donnes/monodrive/.un/worktrees/thread-007",
+      "worktreePath": "/home/ada/Work/monodrive/.un/worktrees/thread-007",
       "modelSelection": {
         "instanceId": "claudeAgent",
         "model": "claude-opus-5-5",
@@ -238,7 +238,7 @@
       "wakesAt": "2026-12-12T09:00:00.000Z",
       "settledAt": null,
       "branch": "un/008c41e2a9",
-      "worktreePath": "/home/donnes/Work/donnes/fsearch/.un/worktrees/thread-008",
+      "worktreePath": "/home/ada/Work/fsearch/.un/worktrees/thread-008",
       "modelSelection": {
         "instanceId": "claudeAgent",
         "model": "claude-opus-5-5",
@@ -268,7 +268,7 @@
       "wakesAt": "2026-12-13T07:00:00.000Z",
       "settledAt": null,
       "branch": "un/009c41e2a9",
-      "worktreePath": "/home/donnes/Work/donnes/configs/.un/worktrees/thread-009",
+      "worktreePath": "/home/ada/Work/configs/.un/worktrees/thread-009",
       "modelSelection": {
         "instanceId": "claudeAgent",
         "model": "claude-opus-5-5",
@@ -298,7 +298,7 @@
       "wakesAt": "2026-12-14T13:00:00.000Z",
       "settledAt": null,
       "branch": "un/010c41e2a9",
-      "worktreePath": "/home/donnes/Work/donnes/bot-box/.un/worktrees/thread-010",
+      "worktreePath": "/home/ada/Work/bot-box/.un/worktrees/thread-010",
       "modelSelection": {
         "instanceId": "claudeAgent",
         "model": "claude-sonnet-5-5"
@@ -322,7 +322,7 @@
       "wakesAt": "2026-12-17T15:00:00.000Z",
       "settledAt": null,
       "branch": "un/011c41e2a9",
-      "worktreePath": "/home/donnes/Work/donnes/vorea/.un/worktrees/thread-011",
+      "worktreePath": "/home/ada/Work/vorea/.un/worktrees/thread-011",
       "modelSelection": {
         "instanceId": "claudeAgent",
         "model": "claude-opus-5-5",
@@ -532,7 +532,7 @@
       "wakesAt": null,
       "settledAt": null,
       "branch": "un/018c41e2a9",
-      "worktreePath": "/home/donnes/Work/donnes/vorea/.un/worktrees/thread-018",
+      "worktreePath": "/home/ada/Work/vorea/.un/worktrees/thread-018",
       "modelSelection": {
         "instanceId": "claudeAgent",
         "model": "claude-opus-5-5",
@@ -555,42 +555,42 @@
     {
       "id": "project-unblock",
       "title": "unblock",
-      "workspaceRoot": "/home/donnes/Work/donnes/unblock",
+      "workspaceRoot": "/home/ada/Work/unblock",
       "faviconPath": "fixture-icon://unblock",
       "projectIcon": null
     },
     {
       "id": "project-monodrive",
       "title": "monodrive",
-      "workspaceRoot": "/home/donnes/Work/donnes/monodrive",
+      "workspaceRoot": "/home/ada/Work/monodrive",
       "faviconPath": "fixture-icon://monodrive",
       "projectIcon": null
     },
     {
       "id": "project-vorea",
       "title": "vorea",
-      "workspaceRoot": "/home/donnes/Work/donnes/vorea",
+      "workspaceRoot": "/home/ada/Work/vorea",
       "faviconPath": "fixture-icon://vorea",
       "projectIcon": null
     },
     {
       "id": "project-fsearch",
       "title": "fsearch",
-      "workspaceRoot": "/home/donnes/Work/donnes/fsearch",
+      "workspaceRoot": "/home/ada/Work/fsearch",
       "faviconPath": null,
       "projectIcon": { "kind": "lucide", "name": "search", "color": "sky" }
     },
     {
       "id": "project-bot-box",
       "title": "bot-box",
-      "workspaceRoot": "/home/donnes/Work/donnes/bot-box",
+      "workspaceRoot": "/home/ada/Work/bot-box",
       "faviconPath": null,
       "projectIcon": null
     },
     {
       "id": "project-configs",
       "title": "configs",
-      "workspaceRoot": "/home/donnes/Work/donnes/configs",
+      "workspaceRoot": "/home/ada/Work/configs",
       "faviconPath": null,
       "projectIcon": {
         "kind": "emoji",

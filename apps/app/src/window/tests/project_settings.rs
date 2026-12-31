@@ -705,7 +705,7 @@ fn project_settings_back_remote_failure_local_folders_late_reply_and_space_switc
         "title": "unblock",
         "workspaceRoot": "/remote/unblock",
         "repositoryIdentity": {"canonicalKey": "github.com/donnes/unblock"},
-        "trackedFolders": [{"name":"mac-only","path":"/Users/donnes/mac-only"}],
+        "trackedFolders": [{"name":"mac-only","path":"/Users/ada/mac-only"}],
         "scripts": []
     });
     reply(&mut rt, &local_projects, json!({"projects":[local_project.clone()]}));
