@@ -182,7 +182,7 @@ const compiled = (resolved: ResolvedRule): Compiled => ({
 
 const EXTRA_DEFAULTS: ReadonlyArray<StoredRule> = [
   { key: "mod+i", command: "inbox.toggle", when: "!terminalFocus" },
-  { key: "mod+alt+a", command: "automations.toggle", when: "!terminalFocus" },
+  { key: "mod+u", command: "automations.toggle", when: "!terminalFocus" },
   { key: "mod+alt+m", command: "machines.toggle", when: "!terminalFocus" },
 ];
 

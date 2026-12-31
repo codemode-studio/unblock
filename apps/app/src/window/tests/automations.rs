@@ -276,12 +276,8 @@ fn a_new_automation_gets_full_access_only_when_someone_picks_it() {
     let shortcuts =
         serde_json::from_str(include_str!("../../../fixtures/shortcuts.bindings.json")).unwrap();
     rt.update(|window, _| window.set_shortcuts(&shortcuts));
-    let alt = rune::Mods {
-        alt: true,
-        ..Default::default()
-    };
     for open in [false, true] {
-        chord(&mut rt, 'a', alt);
+        chord(&mut rt, 'u', rune::Mods::default());
         settle(&mut rt);
         assert!(rt.find("automation-scratch").is_none(), "nothing until the tasks are read");
         if open {

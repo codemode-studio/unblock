@@ -992,15 +992,15 @@
       "conflicts": []
     },
     {
-      "key": "mod+alt+a",
+      "key": "mod+u",
       "command": "automations.toggle",
       "when": "!terminalFocus",
       "shortcut": {
-        "key": "a",
+        "key": "u",
         "metaKey": false,
         "ctrlKey": false,
         "shiftKey": false,
-        "altKey": true,
+        "altKey": false,
         "modKey": true
       },
       "whenAst": {

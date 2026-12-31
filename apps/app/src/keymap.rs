@@ -116,6 +116,41 @@ impl Keymap {
             .find(|binding| binding.when.as_ref().is_none_or(|when| when.holds(context)))
             .map(|binding| binding.command.as_str())
     }
+
+    /// The commands a further key press would reach while exactly `mods` are held.
+    pub(crate) fn within_reach(
+        &self,
+        mods: rune::Mods,
+        context: &dyn Fn(&str) -> bool,
+    ) -> Vec<String> {
+        let held = held_mods(mods);
+        if held.is_empty() {
+            return Vec::new();
+        }
+        self.bindings
+            .iter()
+            .filter(|binding| binding.chord.mods_on(rune::KeyPlatform::current()) == held)
+            .filter(|binding| binding.when.as_ref().is_none_or(|when| when.holds(context)))
+            .map(|binding| binding.command.clone())
+            .collect()
+    }
+}
+
+/// The held modifiers in the order `Chord::mods_on` lists a chord's.
+fn held_mods(mods: rune::Mods) -> Vec<rune::ChordMod> {
+    use rune::ChordMod;
+    let mac = cfg!(target_os = "macos");
+    [
+        (mods.ctrl && mac, ChordMod::Ctrl),
+        (mods.cmd && !mac, ChordMod::Primary),
+        (mods.alt, ChordMod::Alt),
+        (mods.shift, ChordMod::Shift),
+        (mods.cmd && mac, ChordMod::Primary),
+        (mods.logo && !mac, ChordMod::Super),
+    ]
+    .into_iter()
+    .filter_map(|(on, name)| on.then_some(name))
+    .collect()
 }
 
 /// The key a person pressed, as a rule spells it (`mod+shift+k`), or `None` for a key that

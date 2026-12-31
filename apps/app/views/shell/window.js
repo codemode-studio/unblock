@@ -169,6 +169,7 @@ module.exports = {
       };
     }
     snapshot.activePanel = panel.active;
+    snapshot.hints = chrome.hints;
     const sidebar = sidebarView.render(
       snapshot,
       panel.sidebar,

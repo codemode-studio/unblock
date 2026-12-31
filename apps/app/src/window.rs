@@ -303,6 +303,7 @@ pub struct Window {
     rows: Rc<View>,
     hover: Hover,
     menu_hover: Option<MenuHover>,
+    hints: Hints,
     deferred_frames: Vec<(u8, rune_psychoscript::Press)>,
     focused_row: Option<String>,
     pub(crate) primary: bool,
@@ -418,6 +419,17 @@ struct MenuHover {
     press: rune_psychoscript::Press,
 }
 
+/// The commands whose shortcuts show while their modifiers are held.
+#[derive(Default)]
+struct Hints {
+    commands: Vec<String>,
+    next: Option<(f64, rune::Mods)>,
+}
+
+/// How long modifiers are held before their shortcuts show, so a quick shortcut never flashes them.
+const HINT_DELAY: f64 = 0.2;
+
+const HINT_WAKE: rune::WakeKey = rune::WakeKey::new(0x6869_6e74);
 const SWITCH_WAKE: rune::WakeKey = rune::WakeKey::new(0x7377_6974);
 const MENU_WAKE: rune::WakeKey = rune::WakeKey::new(0x6d65_6e75);
 
@@ -467,6 +479,38 @@ impl Window {
         if self.menu_hover.take().is_some() {
             tx.cancel_wake(MENU_WAKE);
         }
+    }
+
+    fn hold_modifiers(&mut self, mods: rune::Mods, tx: &mut rune::Tx) {
+        let released = mods == rune::Mods::NONE;
+        let delay = if released || !self.hints.commands.is_empty() {
+            0.
+        } else {
+            HINT_DELAY
+        };
+        let due = tx.clock() + delay;
+        self.hints.next = Some((due, mods));
+        tx.wake_at_key(HINT_WAKE, due);
+    }
+
+    /// Shows the shortcuts of modifiers held long enough. Answers whether that changed any.
+    fn show_hints(&mut self, t: f64, tx: &rune::Tx) -> bool {
+        let Some((_, mods)) = self.hints.next.take_if(|(due, _)| t >= *due) else {
+            return false;
+        };
+        let context = |name: &str| self.shortcut_condition(name, tx);
+        let commands = if self.behind_modal() || context("terminalFocus") {
+            Vec::new()
+        } else {
+            self.keymap.within_reach(mods, &context)
+        };
+        let changed = self.hints.commands != commands;
+        self.hints.commands = commands;
+        changed
+    }
+
+    fn behind_modal(&self) -> bool {
+        self.lightbox.is_some() || self.views().any(View::modal_open)
     }
 
     pub(crate) fn defer_to_next_frame(
@@ -1114,6 +1158,7 @@ impl Window {
             rows,
             hover: Hover::default(),
             menu_hover: None,
+            hints: Hints::default(),
             deferred_frames: Vec::new(),
             focused_row: None,
             primary: false,
@@ -2617,6 +2662,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
             height.to_bits(),
             state.shell.motion.revision(),
             menu_rev,
+            &state.hints.commands,
         ),
         || {
             rebuilt = true;
@@ -2628,6 +2674,18 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
             let mut chrome_map = std::collections::BTreeMap::from([
                 ("aroundPage".to_owned(), Data::String(around_page)),
                 ("height".to_owned(), Data::Number(f64::from(height))),
+                (
+                    "hints".to_owned(),
+                    Data::List(
+                        state
+                            .hints
+                            .commands
+                            .iter()
+                            .cloned()
+                            .map(Data::String)
+                            .collect(),
+                    ),
+                ),
                 (
                     "mediaRevision".to_owned(),
                     Data::Number(state.shell.motion.media_revision() as f64),
@@ -2701,7 +2759,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
         })
         .on_paste_content(
             |window: &mut Window, content: &rune::ClipboardContent, tx| {
-                if window.lightbox.is_some() || window.views().any(View::modal_open) {
+                if window.behind_modal() {
                     return;
                 }
                 let target = window
@@ -2789,6 +2847,7 @@ pub const CHROME: Chrome = Chrome {
 };
 
 pub fn modifiers(window: &mut Window, mods: rune::Mods, tx: &mut rune::Tx) {
+    window.hold_modifiers(mods, tx);
     if window.primary != mods.primary() {
         window.primary = mods.primary();
         let mut refreshed = false;
@@ -2875,6 +2934,7 @@ pub fn spec() -> AppSpec<Window> {
             s.hover.shown = s.hover.target.clone();
             s.hover.due = None;
         }
+        let hinted = s.show_hints(t, tx);
         let rested = s.menu_hover.take_if(|hover| t >= hover.due);
         if let Some(rest) = &rested {
             rest.press.run(s, tx, vec![]);
@@ -2992,6 +3052,7 @@ pub fn spec() -> AppSpec<Window> {
             | clicked_notification
             | s.run_requested(tx)
             | due
+            | hinted
             | rested.is_some()
             | fired_deferred
             | moved
@@ -3009,6 +3070,7 @@ pub fn spec() -> AppSpec<Window> {
         let changed = other_changed | hud_changed;
         if (waiting_for_workspace && s.session.is_some())
             || swapping
+            || hinted
             || reloaded
             || switched
             || (hud_changed && !other_changed)
@@ -3026,8 +3088,7 @@ pub fn spec() -> AppSpec<Window> {
         if tx.key_repeat() {
             return false;
         }
-        let behind_modal = s.lightbox.is_some() || s.views().any(View::modal_open);
-        let reach = if behind_modal {
+        let reach = if s.behind_modal() {
             Reach::Focus
         } else {
             Reach::Screen

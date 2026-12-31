@@ -1370,11 +1370,34 @@ const navigationPages = ["Inbox", "Automations"];
 
 const threadJumps = Array.from({ length: 9 }, (_, index) => "thread.jump." + (index + 1));
 
-function navigation(snapshot, selection, select) {
+function listedThreads(snapshot, list = snapshot.list) {
   const drafts = new Set(snapshot.drafts?.map(({ key }) => key));
-  const threads = (snapshot.list?.focusOrder ?? [])
+  return (list?.focusOrder ?? [])
     .map((entry) => entry.id)
     .filter((id) => drafts.has(id) || snapshot.threads.has(id));
+}
+
+/** The keycaps on each row a numbered shortcut opens, while its modifiers are held. */
+function jumpHints(snapshot, list) {
+  const hints = new Map();
+  if (!threadJumps.some((command) => snapshot.hints.includes(command))) return hints;
+  const threads = listedThreads(snapshot, list);
+  threadJumps.forEach((command, index) => {
+    if (threads[index] && snapshot.hints.includes(command))
+      hints.set(threads[index], keymap.caps(command));
+  });
+  return hints;
+}
+
+function shortcutKeys(key, caps, options) {
+  return row(
+    { key, gap: 3, align: "center", shrink: false, ...options },
+    caps.map((text) => keycap(text, 20)),
+  );
+}
+
+function navigation(snapshot, selection, select) {
+  const threads = listedThreads(snapshot);
   const open = (id) => id && select(id);
   const step = (by) =>
     threads.includes(selection) && open(threads[threads.indexOf(selection) + by]);
@@ -1442,8 +1465,12 @@ function rowVersion(model, index, selection, live) {
   const busy =
     live?.threadEdits?.size && entry.thread && live.threadEdits.get(entry.key)?.key ? "b" : "";
   const hovered = hoveredThread && model.keyIndex.get(hoveredThread) === index ? hoveredThread : "";
-  if (!sel && !openMenu && !rename && !busy && !hovered) return model.base[index];
-  return model.base[index] + "|" + sel + "|" + openMenu + "|" + rename + "|" + busy + "|" + hovered;
+  const hints = [...model.hints]
+    .filter(([key]) => model.keyIndex.get(key) === index)
+    .map(([key, caps]) => key + "=" + caps.join("+"))
+    .join();
+  if (!sel && !openMenu && !rename && !busy && !hovered && !hints) return model.base[index];
+  return [model.base[index], sel, openMenu, rename, busy, hovered, hints].join("|");
 }
 
 function render(
@@ -1560,6 +1587,7 @@ function render(
   if (renamingThread && (!snapshot.threads.has(renamingThread) || (live && !live.connected))) {
     renamingThread = null;
   }
+  model.hints = jumpHints(snapshot, model);
   if (model.selection !== selection) {
     const previous = model.positions.get(model.selection);
     const next = model.positions.get(selection);
@@ -1583,6 +1611,7 @@ function render(
     threadMenu?.threadId ?? "",
     renamingThread ?? "",
     ...busyThreads,
+    ...model.hints.keys(),
   ].join("|");
   if (model.touched !== touched) {
     for (const key of new Set([...(model.touched ?? "").split("|"), ...touched.split("|")])) {
@@ -1649,21 +1678,23 @@ function render(
             color: selected ? "text-strong" : "text-weak",
             hoverGroupColor: "text-strong",
           }),
-          hoverActions(
-            [icon("compose", "status-warning", 14)],
-            () => [
-              discardDraft({ id }, [
-                iconButton({
-                  key: "discard-" + key,
-                  title: "Discard draft",
-                  symbol: "close",
-                  size: 22,
-                  onPress: () => live.discardDraft(id),
-                }),
-              ]),
-            ],
-            false,
-          ),
+          model.hints.has(key)
+            ? shortcutKeys("thread-shortcut-" + key, model.hints.get(key))
+            : hoverActions(
+                [icon("compose", "status-warning", 14)],
+                () => [
+                  discardDraft({ id }, [
+                    iconButton({
+                      key: "discard-" + key,
+                      title: "Discard draft",
+                      symbol: "close",
+                      size: 22,
+                      onPress: () => live.discardDraft(id),
+                    }),
+                  ]),
+                ],
+                false,
+              ),
         ],
         { ...options, hoverTransition: 0 },
       );
@@ -1713,7 +1744,8 @@ function render(
       }
       const held = rowSnoozeMenu === key;
       const menuOpen = threadMenu?.threadId === key;
-      const showActions = held || (hoveredThread === key && !waitsOnYou(thread));
+      const caps = held ? undefined : model.hints.get(key);
+      const showActions = !caps && (held || (hoveredThread === key && !waitsOnYou(thread)));
       const input = {
         thread,
         project: projectInfo,
@@ -1723,7 +1755,7 @@ function render(
         age: threadAge(thread, snapshot.now),
         unsent: !!snapshot.unsent?.has(key),
         byProject,
-        actionsOpen: showActions,
+        actionsOpen: showActions || !!caps,
       };
       return item(
         key,
@@ -1732,6 +1764,7 @@ function render(
         () => select(key),
         [
           slot({ name: "sidebar.thread-row", id: key, input }),
+          caps ? shortcutKeys("thread-shortcut-" + key, caps) : null,
           showActions ? threadQuickActions(thread, live, edit, held) : null,
         ],
         {
@@ -1917,21 +1950,17 @@ function render(
     const id = name.toLowerCase();
     const selected = live ? activePage === id : selection === name;
     const open = () => (live ? live.pages.toggle(id) : select(name));
-    const caps = keymap.caps(id + ".toggle");
-    const unread = counts[id] > 0 ? row({ key: id + "-count" }, [badge(counts[id])]) : null;
+    const command = id + ".toggle";
+    const caps = keymap.caps(command);
+    const hinted = snapshot.hints.includes(command);
+    const unread =
+      counts[id] > 0 && !hinted ? row({ key: id + "-count" }, [badge(counts[id])]) : null;
     const shortcutCaps = caps.length
-      ? row(
-          {
-            key: "nav-shortcut-" + id,
-            ...(unread ? { pin: { right: 0, top: 0, bottom: 0 } } : {}),
-            gap: 3,
-            align: "center",
-            shrink: false,
-            revealOnHover: true,
-            hoverTransition: 0.075,
-          },
-          caps.map((text) => keycap(text, 20)),
-        )
+      ? shortcutKeys("nav-shortcut-" + id, caps, {
+          ...(unread ? { pin: { right: 0, top: 0, bottom: 0 } } : {}),
+          revealOnHover: !hinted,
+          hoverTransition: 0.075,
+        })
       : null;
     const trailing =
       unread && shortcutCaps

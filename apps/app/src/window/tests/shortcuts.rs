@@ -44,6 +44,82 @@ fn a_rebound_key_runs_its_command_and_the_old_key_stops() {
     assert_eq!(sidebar_width(&mut rt), 8., "the new key does");
 }
 
+/// The rows whose shortcut shows without a hover, from top to bottom.
+fn hinted(rt: &Runtime<Window>) -> Vec<String> {
+    let mut shown: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.opacity > 0.99)
+        .filter_map(|e| {
+            let key = e.key.as_deref()?;
+            let row = key
+                .strip_prefix("nav-shortcut-")
+                .or_else(|| key.strip_prefix("thread-shortcut-"))?;
+            Some((e.rect[1], row.to_owned()))
+        })
+        .collect();
+    shown.sort_by(|a, b| a.0.total_cmp(&b.0));
+    shown.into_iter().map(|(_, row)| row).collect()
+}
+
+fn hold(rt: &mut Runtime<Window>, mods: rune::Mods) {
+    rt.update(|window, tx| modifiers(window, mods, tx));
+    rt.frame(0.016);
+}
+
+#[test]
+fn holding_the_modifier_shows_where_its_shortcuts_lead() {
+    let mut rt = desktop_runtime();
+    hold(&mut rt, rune::Mods::CMD);
+    rt.frame(0.1);
+    assert_eq!(hinted(&rt), [""; 0], "a quick shortcut never flashes them");
+    rt.frame(0.1);
+    rt.frame(0.016);
+    let rows = hinted(&rt);
+    assert_eq!(rows[..2], ["inbox", "automations"]);
+    let threads = &rows[2..];
+    assert_eq!(threads.len(), 6, "every thread on the list, and nothing else: {rows:?}");
+    assert!(rt.find("inbox-count").is_none(), "the keys take the count's place");
+
+    chord(&mut rt, '3', rune::Mods::default());
+    rt.frame(0.1);
+    let third = format!("selection-{}", threads[2]);
+    assert!(rt.find(&third).is_some(), "the third row is the one its key opens");
+
+    hold(&mut rt, rune::Mods::CMD | rune::Mods::SHIFT);
+    assert_eq!(hinted(&rt), [""; 0], "another chord's modifiers lead elsewhere");
+    hold(&mut rt, rune::Mods::CMD);
+    assert_eq!(hinted(&rt), rows);
+    hold(&mut rt, rune::Mods::NONE);
+    assert_eq!(hinted(&rt), [""; 0]);
+    assert!(rt.find("inbox-count").is_some());
+}
+
+#[test]
+fn a_live_sidebar_follows_the_held_modifier() {
+    let (mut rt, _rx, _) = active_thread();
+    hold(&mut rt, rune::Mods::CMD);
+    rt.frame(0.3);
+    rt.frame(0.016);
+    assert!(hinted(&rt).contains(&"t".to_owned()), "{:?}", hinted(&rt));
+    hold(&mut rt, rune::Mods::NONE);
+    assert_eq!(hinted(&rt), [""; 0]);
+}
+
+#[test]
+fn holding_the_modifier_in_a_terminal_shows_no_shortcuts() {
+    let mut rt = desktop_runtime();
+    rt.click("thread-003");
+    rt.frame(0.5);
+    chord(&mut rt, 'j', rune::Mods::default());
+    rt.frame(0.1);
+    assert!(focused(&rt).is_some_and(|key| key.starts_with("terminal-screen-")));
+    hold(&mut rt, rune::Mods::CMD);
+    rt.frame(0.3);
+    rt.frame(0.016);
+    assert_eq!(hinted(&rt), [""; 0]);
+}
+
 #[test]
 fn a_condition_keeps_find_out_of_a_focused_terminal() {
     let mut rt = desktop_runtime();

@@ -1672,6 +1672,7 @@ module.exports = {
     const target = !projectsList && panel.sidebar && layout === "by-project" ? revealProject : null;
     if (target) revealProject = null;
     snapshot.activePanel = panel.active;
+    snapshot.hints = chrome.hints;
     snapshot.machineIcon = pages.machineIcons.here();
     snapshot.snoozePresets = preferences["threads.snoozePresets"];
     snapshot.spaces = pages.spaceManager.switcher();
@@ -1770,6 +1771,7 @@ module.exports = {
       "sidebar-around-page",
       [
         chrome.aroundPage,
+        chrome.hints.join(),
         chrome.width,
         chrome.height,
         panel.sidebar,

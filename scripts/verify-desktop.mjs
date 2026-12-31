@@ -381,6 +381,13 @@ const check = async (socket) => {
       const firstDuration = duration(opened, initialRun);
       passed("Opened the saved project and read the CLI conversation in the desktop");
 
+      await input({ hold: "cmd" });
+      await wait({ key: "thread-shortcut-" + threadId });
+      await capture("held-shortcuts");
+      await input({ hold: "" });
+      await gone("thread-shortcut-" + threadId);
+      passed("Holding Ctrl or ⌘ shows the sidebar's shortcuts until it is released");
+
       await tap("spaces");
       await tap("open-settings");
       await tap("settings-nav-projects");
