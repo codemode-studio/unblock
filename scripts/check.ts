@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { parseArgs } from "node:util";
@@ -141,11 +141,39 @@ const inOrder = async (steps: ReadonlyArray<Step>, root: string, env: NodeJS.Pro
   return passed;
 };
 
+const lockCopy = (slot: string) => tryAcquireExclusive(path.join(COPIES, `${slot}.lock.db`));
+
 const claim = () => {
   for (let slot = 1; ; slot++) {
-    const lock = tryAcquireExclusive(path.join(COPIES, `${slot}.lock.db`));
+    const lock = lockCopy(String(slot));
     if (lock !== "busy") return { copy: path.join(COPIES, String(slot)), lock };
   }
+};
+
+/** Deletes the gigabytes that finished and killed checks built, in every copy no check is using. */
+const clearIdleCopies = () => {
+  for (const slot of fs.readdirSync(COPIES).filter((name) => /^\d+$/.test(name))) {
+    const lock = lockCopy(slot);
+    if (lock === "busy") continue;
+    for (const made of [".scratch/target", ".scratch/tmp"]) {
+      fs.rmSync(path.join(COPIES, slot, made), { recursive: true, force: true });
+    }
+    lock.close();
+  }
+};
+
+const DELETE_UNTOUCHED_FOR_A_DAY = `
+for built in incremental/* build/unblock-app/*; do
+  [ -n "$(find "$built" -maxdepth 1 -mmin -1440 -print -quit)" ] || rm -rf "$built"
+done`;
+
+/** Deletes what this checkout's builds of the app left over a day ago, unless Cargo is building. */
+const clearOldBuilds = () => {
+  const debug = path.join(ROOT, ".scratch/target/app/debug");
+  if (MAC || !fs.existsSync(debug)) return;
+  spawnSync("flock", ["--nonblock", ".cargo-lock", "bash", "-c", DELETE_UNTOUCHED_FOR_A_DAY], {
+    cwd: debug,
+  });
 };
 
 /** Cargo's builds of what the desktop app depends on, which take minutes to make again. */
@@ -159,7 +187,7 @@ const shareCargoBuilds = (copy: string) => {
   execFileSync("cp", [...clone, ...dependencies, path.join(copy, builds)], { cwd: from });
 };
 
-/** HEAD with only `changed` on top. It is kept between runs, so installs, builds and results are too. */
+/** HEAD with only `changed` on top. It is kept between runs, so installs and results are too. */
 const cleanCopy = (copy: string, changed: ReadonlyArray<string>) => {
   const git = (...args: ReadonlyArray<string>) =>
     execFileSync("git", ["-C", copy, ...args], { stdio: ["ignore", "ignore", "inherit"] });
@@ -225,7 +253,11 @@ const main = async () => {
   const passed =
     early.every(Boolean) &&
     (await Promise.all(lanes.map((steps) => inOrder(steps, root, env)))).every(Boolean);
-  claimed?.lock.close();
+  if (claimed) {
+    claimed.lock.close();
+    clearIdleCopies();
+    clearOldBuilds();
+  }
   if (!passed) process.exitCode = 1;
   else if (touches(changed, DESKTOP_FILES)) {
     say("No window was opened. vp run verify:desktop <journey> drives the part you changed.");
