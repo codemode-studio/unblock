@@ -34,6 +34,9 @@ pub mod views;
 mod waker;
 pub mod window;
 
+/// The app's bundle id on macOS and the name of its launcher entry on Linux.
+pub const APP_ID: &str = "studio.codemode.unblock";
+
 pub use icons::icon_names;
 pub use persistent::is_installed;
 

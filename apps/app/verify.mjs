@@ -138,8 +138,8 @@ await withApp(
     assert(shows(renamed, "header-thread-003", "Review the upgrade"));
     assert(shows(renamed, "thread-003", "Review the upgrade"));
 
-    await tap("thread-details");
-    await tap("details-folder");
+    await tap("right-panel");
+    await tap("surface-folder");
     const files = await capture("files");
     toolbarSpacing(files, "files-ignored", "files-collapse");
     const file = "website/scripts/fetch-releases.ts";

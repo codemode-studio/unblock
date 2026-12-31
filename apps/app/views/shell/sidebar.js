@@ -1908,6 +1908,7 @@ function render(
   }
 
   const activePage = live?.pages?.active?.() ?? null;
+  const choosingProject = !!live?.pages?.choosingProject?.();
   const counts = {
     inbox: live ? live.pages?.inboxUnread?.() : 3,
     automations: live?.pages?.workflowsWaiting?.(),
@@ -2014,7 +2015,7 @@ function render(
           key: "search",
           title: "Search",
           symbol: "search",
-          pressed: activePage === "palette",
+          pressed: activePage === "palette" && !choosingProject,
           onPress: live.connected ? () => keymap.run("commandPalette.toggle") : undefined,
         })
       : null
@@ -2027,6 +2028,7 @@ function render(
         key: "new-thread",
         title: "New thread",
         symbol: "compose",
+        pressed: choosingProject,
         onPress: live ? () => keymap.run("chat.new") : () => select("new"),
       }),
     ]),

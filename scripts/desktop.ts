@@ -35,6 +35,7 @@ Name=Unblock
 Exec=${program(binary)} %u
 Icon=${icon}
 Terminal=false
+StartupWMClass=unblock
 Categories=Development;
 MimeType=x-scheme-handler/unblock;
 `;

@@ -94,14 +94,19 @@ function around(at, size, least, room) {
 }
 
 /**
- * The element with what is around it, in the shape of the card a sent message shows it on. It is
- * measured from where the document starts.
+ * The element with what is around it, in the shape of the card a sent message shows it on. Each
+ * side is a share of the window, so it fits a picture of the page at any zoom.
  */
 function clipOf({ x, y, width, height }) {
   const wanted = Math.max(CARD.width, width + 48, ((height + 48) * CARD.width) / CARD.height);
   const [left, wide] = around(x, width, wanted, innerWidth);
   const [top, tall] = around(y, height, (wide * CARD.height) / CARD.width, innerHeight);
-  return { x: left + scrollX, y: top + scrollY, width: wide, height: tall };
+  return {
+    x: left / innerWidth,
+    y: top / innerHeight,
+    width: wide / innerWidth,
+    height: tall / innerHeight,
+  };
 }
 
 const child = (tag, name, parent) => {

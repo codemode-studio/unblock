@@ -12,6 +12,7 @@ const {
   dialog,
   confirmDialog,
   input: textInput,
+  menuHeading,
   menuItem,
   pickFolder,
   openFolder,
@@ -634,14 +635,10 @@ function renderSourcesBody() {
   const sources = visibleSources();
   const others = visibleOffers();
   const active = Math.max(0, Math.min(sources.length + others.length - 1, highlight));
-  const section = (title) =>
-    row({ w: "full", h: 24, px: menuLayout.rowPad, align: "center", shrink: false }, [
-      label(title, "section"),
-    ]);
   return col({ w: "full", grow: 1, minH: 0, gap: 8 }, [
     renderInput("Choose a source"),
     col({ w: "full", gap: 2, minH: 0, shrink: true, scrollY: true, key: "add-project-list" }, [
-      sources.length || !others.length ? section("Sources") : null,
+      sources.length || !others.length ? menuHeading("Sources") : null,
       ...(sources.length || others.length
         ? sources.map((source, index) =>
             menuItem({
@@ -659,7 +656,7 @@ function renderSourcesBody() {
               label("No matching sources", "meta"),
             ]),
           ]),
-      others.length ? section("On other machines") : null,
+      others.length ? menuHeading("On other machines") : null,
       ...others.map((each, index) =>
         menuItem({
           key: "add-project-offer-" + each.key,

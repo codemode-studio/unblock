@@ -5,6 +5,7 @@ const {
   backdrop,
   box,
   button,
+  chevron,
   citedPassage,
   commentBox,
   col,
@@ -1170,11 +1171,7 @@ function toolRow(item, links, onToggle) {
       }),
       approved ? label(approved, "meta", { shrink: false }) : null,
       changes ?? (meta ? label(meta, "reference", { shrink: false }) : toolTime(item)),
-      expandable
-        ? row({ w: 12, h: 12, center: true, shrink: false, rotate: isExpanded ? 90 : 0 }, [
-            icon("right", "text-weaker", 11),
-          ])
-        : null,
+      expandable ? chevron(isExpanded) : null,
     ],
   );
   const inlineViewed =
@@ -1401,11 +1398,7 @@ function workLine(props, symbol, children, expanded) {
   return row({ w: "full", h: 22, gap: 6, align: "center", shrink: false, ...props }, [
     icon(symbol, "text-weaker", 14),
     ...children,
-    expanded === undefined
-      ? null
-      : row({ w: 12, h: 12, center: true, shrink: false, rotate: expanded ? 90 : 0 }, [
-          icon("right", "text-weaker", 11),
-        ]),
+    expanded === undefined ? null : chevron(expanded),
   ]);
 }
 
@@ -1470,12 +1463,7 @@ function instructionsFold(message, id, onToggle) {
           onToggle();
         },
       },
-      [
-        label("Instructions", "meta", { color: "text-weaker" }),
-        row({ w: 12, h: 12, center: true, shrink: false, rotate: open ? 90 : 0 }, [
-          icon("right", "text-weaker", 11),
-        ]),
-      ],
+      [label("Instructions", "meta", { color: "text-weaker" }), chevron(open)],
     ),
     open
       ? col(
@@ -1525,9 +1513,7 @@ function promptToggle(key, text, open, onToggle) {
             minW: 0,
             truncate: true,
           }),
-      row({ w: 12, h: 12, center: true, shrink: false, rotate: open ? 90 : 0 }, [
-        icon("right", "text-weaker", 11),
-      ]),
+      chevron(open),
     ],
   );
 }
@@ -1638,9 +1624,8 @@ function planCard(item, links, onToggle) {
             iconButton({
               key: "plan-toggle-" + item.id,
               title: collapsed ? "Expand plan" : "Collapse plan",
-              symbol: "down",
+              symbol: collapsed ? "right" : "down",
               size: 24,
-              rotate: collapsed ? -90 : 0,
               color: "icon-weak",
               onPress: () => {
                 if (collapsed) collapsedPlans.delete(item.id);
@@ -3442,9 +3427,7 @@ function drawRow(entry, first, last, threadId, links) {
           ? toolsLine(entry.tools ?? entry.fold, open, undefined, summaryOf(entry))
           : row({ gap: 4, h: 24, align: "center", shrink: false }, [
               label(title, "control", { color: "text-weaker" }),
-              row({ w: 12, h: 12, center: true, rotate: open ? 90 : 0 }, [
-                icon("right", "text-weaker", 12),
-              ]),
+              chevron(open),
             ]),
         { key: entry.key, role: "button", focusable: true, label: title },
       ),

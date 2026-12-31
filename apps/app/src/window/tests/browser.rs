@@ -430,7 +430,7 @@ fn comments_on_a_page_go_into_the_message_and_only_those_left_in_it_are_sent() {
     let pick = |name: &str| {
         json!({"type": "pick", "name": name, "selector": "main > button",
             "rect": {"x": 40, "y": 60, "width": 120, "height": 30},
-            "clip": {"x": 0, "y": 5, "width": 320, "height": 140}})
+            "clip": {"x": 0, "y": 0, "width": 1, "height": 1}})
     };
     let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
     for (name, id) in [("Upgrade button", "one"), ("Pricing heading", "two")] {
@@ -447,7 +447,10 @@ fn comments_on_a_page_go_into_the_message_and_only_those_left_in_it_are_sent() {
             asked = engine.told.try_iter().find(pictures).unwrap_or_default();
             !asked.is_null()
         });
-        assert_eq!(asked["params"]["clip"]["y"], 5.);
+        assert!(
+            asked["params"]["clip"].is_null(),
+            "the engine moves the page on screen to picture a part of it"
+        );
         press(&mut rt, rune::Key::Enter);
         until(&mut rt, "the box gone", |rt| {
             rt.find("page-comment-editor").is_none()

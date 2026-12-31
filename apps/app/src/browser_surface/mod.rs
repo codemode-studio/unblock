@@ -18,7 +18,7 @@ use browser_pane::{
     BrowserHost, ContextKind, ContextMenuCommand, EngineStatus, PermissionDecision, installer,
 };
 use link::{Link, News, Spec, What};
-use page::{Calls, LEAVES, Name, Page, Place, Surface, Waits};
+use page::{Calls, LEAVES, Name, Page, Picture, PictureStep, Place, Surface, Waits};
 use rune::{Drag, El, Ime, Key, KeyEvent, Phase, PointerButton, Tx, el, time::Instant};
 use rune_psychoscript::{Data, Host, HostNode, NodeArgs, Press, Val};
 use serde_json::{Map, Value, json};
@@ -905,11 +905,14 @@ impl Browser {
                 self.host.dismiss_blocked_popup(id);
             }
             "picture" => {
-                let zoom = self.host.tab(id).map_or(1., |tab| tab.zoom);
-                let take = page::picture(&value["clip"], zoom);
+                let take = json!({"format": "png"});
                 let taken = self.host.send_cdp(id, "Page.captureScreenshot", take, None);
                 if let (Ok(call), Some(page)) = (taken, self.pages.get_mut(&name)) {
-                    page.point.pictures.push((call, text(&value["id"])));
+                    page.point.pictures.push(Picture {
+                        note: text(&value["id"]),
+                        clip: value["clip"].clone(),
+                        step: PictureStep::Asked(call),
+                    });
                 }
             }
             "menu" => {
@@ -930,12 +933,28 @@ impl Browser {
         let (id, rests) = (page.id, page.left_at + LEAVES);
         let point = &mut page.point;
         let host = &mut self.host;
-        point.pictures.retain(|(call, note)| {
-            let Some(answer) = host.take_cdp_response(*call) else {
-                return true;
+        point.pictures.retain_mut(|picture| {
+            let data = match &picture.step {
+                PictureStep::Asked(call) => {
+                    let Some(answer) = host.take_cdp_response(*call) else {
+                        return true;
+                    };
+                    let (done, cutting) = mpsc::channel();
+                    let clip = picture.clip.clone();
+                    std::thread::spawn(move || {
+                        let whole = answer.ok().map(|answer| text(&answer["data"]));
+                        let _ = done.send(whole.and_then(|whole| page::cut(&whole, &clip)));
+                        wake();
+                    });
+                    picture.step = PictureStep::Cutting(cutting);
+                    return true;
+                }
+                PictureStep::Cutting(cutting) => match cutting.try_recv() {
+                    Err(mpsc::TryRecvError::Empty) => return true,
+                    cut => cut.ok().flatten(),
+                },
             };
-            let data = answer.ok().map(|answer| answer["data"].clone());
-            events.push(json!({"type": "picture", "id": note, "data": data}));
+            events.push(json!({"type": "picture", "id": picture.note, "data": data}));
             false
         });
         let loaded = host

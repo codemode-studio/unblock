@@ -1,12 +1,14 @@
 //! One tab's page in this window: where the kernel wants it, what the engine says of it, and what
 //! the kernel waits to hear.
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use browser_pane::{BrowserTab, DialogKind};
 use rune::{RetainedRegion, time::Instant};
 use rune_psychoscript::Press;
 use serde_json::{Map, Value, json};
 use std::{
     collections::{HashMap, VecDeque},
+    sync::mpsc::Receiver,
     time::Duration,
 };
 
@@ -72,8 +74,21 @@ pub(super) struct Point {
     /// The call that ends once a person points at something.
     pub(super) listening: Option<u64>,
     pub(super) again_at: Option<Instant>,
-    /// Pictures being taken, each by its call, for the note with that id.
-    pub(super) pictures: Vec<(u64, String)>,
+    pub(super) pictures: Vec<Picture>,
+}
+
+/// The picture being taken for a note.
+pub(super) struct Picture {
+    pub(super) note: String,
+    pub(super) clip: Value,
+    pub(super) step: PictureStep,
+}
+
+pub(super) enum PictureStep {
+    /// The engine takes one of all the page shows.
+    Asked(u64),
+    /// A thread cuts the clip out of it.
+    Cutting(Receiver<Option<String>>),
 }
 
 impl Page {
@@ -159,16 +174,38 @@ pub(super) fn pick(x: f32, y: f32, zoom: f64) -> Value {
     json!({"expression": format!("globalThis.__unblockPoint?.pick({}, {})", at(x), at(y))})
 }
 
-/// A picture of the part `clip` of the document, which the engine wants as large as it is drawn.
-pub(super) fn picture(clip: &Value, zoom: f64) -> Value {
-    let drawn = |side: &str| json!(clip[side].as_f64().unwrap_or_default() * zoom);
-    json!({"format": "png", "clip": {
-        "x": drawn("x"),
-        "y": drawn("y"),
-        "width": drawn("width"),
-        "height": drawn("height"),
-        "scale": 1,
-    }})
+/// The part `clip` of a page's picture, each side a share of it. The engine can cut it out itself,
+/// but moves the page on screen to do it.
+pub(super) fn cut(picture: &str, clip: &Value) -> Option<String> {
+    let picture = STANDARD.decode(picture).ok()?;
+    let mut reader = png::Decoder::new(std::io::Cursor::new(picture))
+        .read_info()
+        .ok()?;
+    let mut pixels = vec![0; reader.output_buffer_size()?];
+    let frame = reader.next_frame(&mut pixels).ok()?;
+    let span = |at: &str, size: &str, whole: u32| {
+        let share = |side: &str| clip[side].as_f64().unwrap_or_default();
+        let edge = |share: f64| (share * f64::from(whole)).round().clamp(0., whole.into()) as usize;
+        edge(share(at))..edge(share(at) + share(size))
+    };
+    let (across, down) = (
+        span("x", "width", frame.width),
+        span("y", "height", frame.height),
+    );
+    let pixel = frame.line_size / frame.width as usize;
+    let part: Vec<u8> = pixels
+        .chunks_exact(frame.line_size)
+        .skip(down.start)
+        .take(down.len())
+        .flat_map(|line| &line[across.start * pixel..across.end * pixel])
+        .copied()
+        .collect();
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, across.len() as u32, down.len() as u32);
+    encoder.set_color(frame.color_type);
+    encoder.set_depth(frame.bit_depth);
+    encoder.write_header().ok()?.write_image_data(&part).ok()?;
+    Some(STANDARD.encode(png))
 }
 
 /// Why the page shows no document.
@@ -270,3 +307,30 @@ pub(super) fn questions(tab: &BrowserTab, told: &mut Map<String, Value>) {
 
 /// Requests of the engine and the page and ask each is for.
 pub(super) type Calls = HashMap<u64, (Name, i64)>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_comment_keeps_the_part_of_the_picture_it_is_about() {
+        let whole: Vec<u8> = (0..4 * 6 * 3).collect();
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, 4, 6);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&whole).unwrap();
+        writer.finish().unwrap();
+        let clip = json!({"x": 0.5, "y": 0.5, "width": 0.25, "height": 0.5});
+        let part = STANDARD
+            .decode(cut(&STANDARD.encode(png), &clip).unwrap())
+            .unwrap();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(part))
+            .read_info()
+            .unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let frame = reader.next_frame(&mut pixels).unwrap();
+        assert_eq!((frame.width, frame.height), (1, 3));
+        assert_eq!(pixels, [42, 43, 44, 54, 55, 56, 66, 67, 68]);
+    }
+}

@@ -737,6 +737,7 @@ const check = async (socket) => {
       assert.equal(details.find((e) => e.key === "details-branch")?.label, refName);
       assert.equal(details.find((e) => e.key === "details-changes")?.label, "Changes");
       assert.ok(details.find((e) => e.key === "details-changes")?.focusable);
+      assert.ok(!details.find((e) => e.key === "details-folder")?.focusable);
       await tap("details-changes");
       await wait({ key: "diff-line-0-new-1", text: scope });
       const comparison = await capture("branch-diff");
@@ -752,12 +753,7 @@ const check = async (socket) => {
       await tap("entry-" + relativePath);
       await wait(firstLine);
       passed("The changed line and the file browser both opened the edited worktree file");
-      await tap("thread-details");
-      await tap("details-folder");
-      await wait({ key: "entry-" + relativePath });
-      passed(
-        "Thread details showed the real machine and branch and opened their comparison and files",
-      );
+      passed("Thread details showed the real machine and branch and opened their comparison");
 
       const branchMenu = async () => {
         await tap("thread-details");
@@ -1280,7 +1276,6 @@ const check = async (socket) => {
       await tap(own.threadId);
       await tap("right-panel");
       await wait({ key: "panel-tabs" });
-      await tap("panel-new");
       await tap("surface-view:standup.panel");
       await wait({ key: "panel-tab-view:standup.panel" });
       await wait({ text: "2 notes" });

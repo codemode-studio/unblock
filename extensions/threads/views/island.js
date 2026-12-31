@@ -109,11 +109,7 @@ function cap(state, { asks, open, toggle, alerts, queued, wide, most }) {
                 tabular: true,
               })
             : null,
-          toggle
-            ? row({ w: 12, h: 12, center: true, shrink: false, rotate: open ? 180 : 0 }, [
-                icon("up", "icon-weak", 12),
-              ])
-            : null,
+          toggle ? icon(open ? "down" : "up", "icon-weak", 12) : null,
         ],
       ),
       ...actions,

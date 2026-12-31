@@ -3766,6 +3766,7 @@ module.exports = {
   showThread,
   sync,
   active,
+  choosingProject: () => currentDialog === "palette" && paletteView.choosingProject(),
   dialog,
   session: () => ({
     lastBotStyle,

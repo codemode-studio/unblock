@@ -58,6 +58,15 @@ fn pending() -> &'static Mutex<PendingState> {
     PENDING.get_or_init(|| Mutex::new(PendingState::default()))
 }
 
+static WINDOW: Mutex<Option<rune::AppHandle<crate::window::Window>>> = Mutex::new(None);
+
+/// Lets a click raise the window with the token some Linux desktops send with it.
+pub(crate) fn raise_through(handle: rune::AppHandle<crate::window::Window>) {
+    if let Ok(mut window) = WINDOW.lock() {
+        *window = Some(handle);
+    }
+}
+
 pub fn set_waker(next: rune::Waker) {
     if let Ok(mut guard) = waker().lock() {
         *guard = Some(next);
@@ -135,10 +144,16 @@ static REGISTERED: OnceLock<()> = OnceLock::new();
 
 pub fn register() {
     let _ = REGISTERED.set(());
-    let _ = rune_notify::register(&Identity::new("unblock", "Unblock"));
+    let _ = rune_notify::register(&Identity::new(crate::APP_ID, "Unblock"));
     rune_notify::on_click(|click| {
         if let Some(thread_id) = click.get("threadId") {
             push_click(thread_id);
+        }
+        if let Some(token) = click.activation_token()
+            && let Ok(window) = WINDOW.lock()
+            && let Some(window) = window.as_ref()
+        {
+            window.activate(token);
         }
     });
     rune_notify::on_permission_change(handle_readiness);

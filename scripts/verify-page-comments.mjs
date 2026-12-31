@@ -51,10 +51,10 @@ export async function checkPageComments(tools) {
     const page = (await capture("page-comments")).find((e) => e.key === surface).rect;
     /** Where something of the page is in the window. */
     const at = async (selector, side = "center") => {
-      const [zoom, ...rect] = await value(
+      const [density, ...rect] = await value(
         `(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return [devicePixelRatio, r.x, r.y, r.width, r.height]; })()`,
       );
-      const [x, y, w, h] = rect.map((each) => each * zoom);
+      const [x, y, w, h] = rect.map((each) => (each * density) / unzoomed);
       // The pencil of a mark is at its corner.
       return side === "mark"
         ? { x: page[0] + x + w + 2, y: page[1] + y - 2 }
@@ -64,6 +64,7 @@ export async function checkPageComments(tools) {
       input({ type: "move", ...where }, { type: "down", ...where }, { type: "up", ...where });
     const shows = () => value("!!globalThis.__unblockPoint");
     await until("The page never loaded", () => value("document.title === 'Pricing'"));
+    const unzoomed = await value("devicePixelRatio");
 
     await type(threadId, "Two things:");
     await tap("browser-comment");
@@ -134,7 +135,7 @@ export async function checkPageComments(tools) {
     await tap("browser-comment");
     const zoomIn = { name: "=", cmd: true };
     await input({ type: "key", ...zoomIn }, { type: "key-up", ...zoomIn });
-    await until("The page never zoomed", () => value("devicePixelRatio > 1"));
+    await until("The page never zoomed", () => value(`devicePixelRatio > ${unzoomed}`));
     await value("document.querySelector('#terms').scrollIntoView()");
     await press(await at("#terms"));
     await wait({ key: "page-comment-editor" });

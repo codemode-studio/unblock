@@ -14,6 +14,14 @@ const type = {
   section: { size: 12, lineHeight: 16, weight: 500, color: "text-weaker" },
   meta: { size: 12, lineHeight: 16, weight: 400, color: "text-weaker" },
   count: { size: 11, lineHeight: 14, weight: 400, color: "text-weaker" },
+  shortcut: {
+    size: 11,
+    lineHeight: 14,
+    weight: 400,
+    mono: true,
+    tracking: platform.mac ? 1.5 : 0,
+    color: "text-weaker",
+  },
   shortCode: { size: 40, lineHeight: 48, weight: 600, mono: true, color: "text-strong" },
   code: { size: 13, lineHeight: 21, weight: 400, mono: true, color: "text-strong" },
   setting: { size: 14, lineHeight: 20, weight: 400, color: "text-strong" },
@@ -433,6 +441,8 @@ function menuItem({
           icon(symbol, tone ?? (marked ? "text-strong" : muted ? "text-weaker" : "text-weak"), 15),
         ])
       : null);
+  const slot = glyph && ui.row({ minW: leadWidth, shrink: false }, [glyph]);
+  const titleLine = type[titleStyle].lineHeight;
   const menuEntry = ui.row(
     {
       key,
@@ -460,11 +470,14 @@ function menuItem({
             active ? "surface-hover" : false,
             false,
           )),
-      glyph && ui.row({ minW: leadWidth, shrink: false }, [glyph]),
+      detail ? null : slot,
       detail
-        ? ui.col({ grow: 1, minW: 0, gap: 2 }, [
-            label(title, titleStyle, { truncate: true, color: ink, weight: marked ? 500 : 400 }),
-            label(detail, "meta", wrapDetail ? { wrap: true } : { truncate: true }),
+        ? ui.row({ grow: 1, minW: 0, gap: menuLayout.gap, align: "start" }, [
+            slot && ui.row({ h: titleLine, align: "center", shrink: false }, [slot]),
+            ui.col({ grow: 1, minW: 0, gap: 2 }, [
+              label(title, titleStyle, { truncate: true, color: ink, weight: marked ? 500 : 400 }),
+              label(detail, "meta", wrapDetail ? { wrap: true } : { truncate: true }),
+            ]),
           ])
         : titleNode
           ? ui.row({ grow: 1, minW: 0, align: "center" }, [titleNode])
@@ -515,6 +528,23 @@ function meterBar({ percent, fill, ...props }) {
     percent > 0 ? ui.box({ grow: percent, h: 4, radius: 2, fill }) : null,
     percent < 100 ? ui.box({ grow: 100 - percent, h: 4 }) : null,
   ]);
+}
+
+function menuHeading(title, key = "section-" + title) {
+  return ui.row(
+    {
+      key,
+      w: "full",
+      h: 28,
+      pt: 6,
+      px: menuLayout.rowPad,
+      align: "center",
+      shrink: false,
+      enter: "none",
+      exit: "none",
+    },
+    [label(title, "section")],
+  );
 }
 
 function menuDivider() {
@@ -724,7 +754,6 @@ function iconButton({
   color = pressed ? "icon-strong" : "icon-base",
   size = toolbarLayout.size,
   iconSize = size < 28 ? 14 : 16,
-  rotate,
   spinning,
   corner = radius.lg,
   fill,
@@ -750,7 +779,6 @@ function iconButton({
       center: true,
       shrink: false,
       radius: corner,
-      rotate,
       fill: pressed ? "surface-press" : fill,
       hover,
       press: "surface-press",
@@ -2276,11 +2304,11 @@ function toolbar(children, key = "surface-toolbar") {
   );
 }
 
-function searchField(field, clear, inline = false, compact = false) {
+function searchField({ leading, ...field }, clear, inline = false, compact = false) {
   return ui.row(
     {
       ...(inline
-        ? { gap: 8, align: "center" }
+        ? { gap: leading ? menuLayout.gap : 8, align: "center" }
         : {
             ...control,
             ...(compact ? { h: toolbarLayout.size } : {}),
@@ -2294,7 +2322,7 @@ function searchField(field, clear, inline = false, compact = false) {
       minW: 0,
     },
     [
-      icon("find", "icon-weak", 14),
+      leading ?? icon("find", "icon-weak", 14),
       ui.col({ grow: 1, minW: 0 }, [ui.textField({ transient: true, maxLines: 1, ...field })]),
       clear
         ? iconButton({
@@ -2433,14 +2461,19 @@ function findBar(key, find, lines, dismiss) {
   ]);
 }
 
+/** The mark of what opens in place. Rune blurs a rotated icon, so each side has its own. */
+function chevron(open, { size = 12, color = "text-weaker", hoverGroupColor } = {}) {
+  return ui.row({ w: size, h: size, center: true, shrink: false }, [
+    icon(open ? "down" : "right", color, size, "grid", hoverGroupColor),
+  ]);
+}
+
 function disclosureTitle(title, open) {
   return ui.row({ grow: 1, minW: 0, align: "center", gap: toolbarLayout.gap }, [
     title,
     open === undefined
       ? null
-      : ui.row({ w: 10, h: 10, center: true, shrink: false, rotate: open ? 90 : 0 }, [
-          icon("right", "icon-weak", 10, "grid", "text-strong"),
-        ]),
+      : chevron(open, { size: 10, color: "icon-weak", hoverGroupColor: "text-strong" }),
   ]);
 }
 
@@ -3106,6 +3139,7 @@ module.exports = {
   icon,
   item,
   disclosure,
+  chevron,
   disclosureTitle,
   sidebarHeading,
   trail,
@@ -3213,6 +3247,7 @@ module.exports = {
   popupMenu,
   menuItems,
   menuDivider,
+  menuHeading,
   meterBar,
   dotGrid: ui.dotGrid,
   panZoom: ui.panZoom,

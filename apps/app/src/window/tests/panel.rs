@@ -334,9 +334,9 @@ fn live_project_script_runs_in_a_new_terminal_tab_and_claims_control_when_done()
     assert_eq!(claim["params"]["input"]["attachmentId"], "obs-1");
 
     // Switching to another tab and back must reattach to terminal 41 without re-running the script.
-    rt.click("thread-details");
-    rt.frame(0.2);
-    rt.click("details-folder");
+    rt.click("panel-new");
+    rt.frame(0.3);
+    rt.click("surface-folder");
     rt.frame(0.3);
     assert!(rt.find("panel-tab-files").is_some());
     rt.click("panel-tab-terminal-1");
@@ -1820,19 +1820,17 @@ fn panel_strips_picker_on_direct_open_expands_on_narrow_window_and_persists_tabs
     );
     rt.frame(0.2);
 
-    // Open the empty picker, then open Files via Thread Details — picker tab must be stripped.
+    // Open the empty picker, then toggle the diff directly — picker tab must be stripped.
     rt.click("right-panel");
     rt.frame(0.3);
     assert!(rt.find("panel-tab-picker").is_some());
-    rt.click("thread-details");
-    rt.frame(0.2);
-    rt.click("details-folder");
+    chord(&mut rt, 'd', rune::Mods::default());
     rt.frame(0.3);
     assert!(
         rt.find("panel-tab-picker").is_none(),
         "opening a surface directly must not leave a stale picker tab behind"
     );
-    assert!(rt.find("panel-tab-files").is_some());
+    assert!(rt.find("panel-tab-diff").is_some());
 
     // Resize below 756px split threshold: panel expands cleanly instead of crushing below 340px.
     rt.set_viewport((640., 800.), 1.);
@@ -1851,8 +1849,8 @@ fn panel_strips_picker_on_direct_open_expands_on_narrow_window_and_persists_tabs
     };
     let saved: Value = serde_json::from_str(&saved_json).unwrap();
     assert_eq!(saved["panels"]["t"]["visible"], true);
-    assert_eq!(saved["panels"]["t"]["activeId"], "files");
-    assert_eq!(saved["panels"]["t"]["tabs"][0]["kind"], "files");
+    assert_eq!(saved["panels"]["t"]["activeId"], "diff");
+    assert_eq!(saved["panels"]["t"]["tabs"][0]["kind"], "diff");
 
     let (mut restored, rx2) = live_runtime();
     restored
@@ -1869,7 +1867,7 @@ fn panel_strips_picker_on_direct_open_expands_on_narrow_window_and_persists_tabs
     );
     restored.frame(0.3);
     assert!(
-        restored.find("panel-tab-files").is_some(),
+        restored.find("panel-tab-diff").is_some(),
         "restoring a desktop session must reopen the thread's saved panel tabs"
     );
 

@@ -2846,7 +2846,10 @@ pub fn app(launch: Launch, checkout: Option<PathBuf>) -> rune::App<Window> {
         }),
     };
     let handle = app.handle();
-    app.on_ready(move |_| crate::browser_surface::wake_through(handle.clone()))
+    app.on_ready(move |_| {
+        crate::browser_surface::wake_through(handle.clone());
+        crate::notifications::raise_through(handle.clone());
+    })
 }
 
 pub fn spec() -> AppSpec<Window> {
@@ -5545,10 +5548,19 @@ mod tests {
             .unwrap_or_else(|| panic!("missing {key}"))
     }
 
+    /// A start whose timer now reads `seconds` after its hours and minutes.
+    fn start_showing(seconds: f64) -> String {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64();
+        format!("2026-01-01T00:00:{:06.3}Z", (now - seconds) % 60.)
+    }
+
     fn active_thread() -> (Runtime<Window>, Receiver<Value>, String) {
         let (mut rt, rx) = live_runtime();
         let stream = connect(&mut rt, &rx);
-        let start = "2026-01-01T00:00:00.000Z";
+        let start = start_showing(20.);
         rt.update(|s, _| s.shell.script.call("sidebar", [chunk("1", json!({
             "kind":"row.updated","row":{"threadId":"t","projectId":"p","title":"Live",
             "modelSelection":{"instanceId":"agent","model":"demo"},"working":true,"workingSince":start,"section":"working","orderKey":"a","updatedAt":start}
@@ -9435,7 +9447,11 @@ diff --git a/unresolved "b/\377"
             Data::from_json(&json!({"id":git["id"],"error":{"message":"Checkout unavailable"}})),
         );
         assert!(shows(&rt, "Checkout unavailable") && rt.find("details-changes").is_none());
-        rt.click("details-folder");
+        rt.click("thread-details");
+        rt.frame(0.3);
+        rt.click("panel-new");
+        rt.frame(0.3);
+        rt.click("surface-folder");
         rt.frame(0.5);
         assert_eq!(
             rx.try_recv().unwrap()["params"],
@@ -9579,7 +9595,7 @@ diff --git a/unresolved "b/\377"
         menu_check(&rx, "t");
         let git = checkout_read(&rx, "/new");
         open_details(&mut rt);
-        assert!(shows(&rt, "Studio") && element(&rt, "details-folder").focusable);
+        assert!(shows(&rt, "Studio") && !element(&rt, "details-folder").focusable);
         assert!(rx.try_recv().is_err(), "reopened during the first read");
         reply(
             &mut rt,

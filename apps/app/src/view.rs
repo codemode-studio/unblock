@@ -1610,6 +1610,14 @@ fn plain(event: &rune::KeyEvent) -> bool {
     event.mods == rune::Mods::default()
 }
 
+fn plain_shift(event: &rune::KeyEvent) -> bool {
+    event.mods
+        == rune::Mods {
+            shift: true,
+            ..Default::default()
+        }
+}
+
 fn menu_row() -> HostNode {
     HostNode::new("menuRow", |args| {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
@@ -3993,6 +4001,12 @@ fn edit_code_block(
         edit.set_caret(0);
         return true;
     }
+    if key.key == rune::Key::Tab {
+        return block.is_none()
+            && (plain(key) || plain_shift(key))
+            && !cursor_in_unclosed_fence(&edit.text, edit.focus)
+            && nest_items(edit, key.mods.shift);
+    }
     if key.key != rune::Key::Enter {
         return false;
     }
@@ -4006,7 +4020,7 @@ fn edit_code_block(
         }
         return inside;
     }
-    if !key.mods.shift || key.mods.primary() || key.mods.alt || edit.anchor != edit.focus {
+    if !plain_shift(key) || edit.anchor != edit.focus {
         return false;
     }
     if block.is_none() && !cursor_in_unclosed_fence(&edit.text, edit.focus) && continue_block(edit)
@@ -4043,20 +4057,16 @@ fn continue_block(edit: &mut rune::TextEdit) -> bool {
     let (content, next) = if let Some((_, content)) = parse_quote_marker(line.as_bytes()) {
         (content, format!("{} ", line[..content].trim_end()))
     } else {
-        let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
-        let Some((marker, content)) = parse_list_marker(&line.as_bytes()[indent..]) else {
+        let Some(item) = ListItem::on(line) else {
             return false;
         };
-        let task = parse_task(&line[indent + content..]).is_some();
-        let (number, sign) = line[indent..indent + marker].split_at(marker - 1);
-        let number = number
-            .parse::<u32>()
-            .map_or(String::new(), |number| (number + 1).to_string());
+        let task = parse_task(&line[item.content..]).is_some();
         (
-            indent + content + if task { 4 } else { 0 },
+            item.content + if task { 4 } else { 0 },
             format!(
-                "{}{number}{sign} {}",
-                &line[..indent],
+                "{}{} {}",
+                &line[..item.indent],
+                item.next().marker(),
                 if task { "[ ] " } else { "" }
             ),
         )
@@ -4065,11 +4075,140 @@ fn continue_block(edit: &mut rune::TextEdit) -> bool {
         return false;
     }
     if line[content..].trim().is_empty() {
+        let inner = ListItem::on(line).is_some_and(|item| {
+            items_above(&edit.text[..start]).any(|above| above.indent < item.indent)
+        });
+        if inner {
+            return nest_items(edit, true);
+        }
         edit.set_selection(start, end);
         edit.insert("");
     } else {
         edit.insert(&format!("\n{next}"));
     }
+    true
+}
+
+#[derive(Clone, Copy)]
+struct ListItem {
+    indent: usize,
+    number: Option<u32>,
+    /// The bullet, or the `.` or `)` after a number.
+    sign: char,
+    content: usize,
+}
+
+impl ListItem {
+    fn on(line: &str) -> Option<Self> {
+        let indent = indent_of(line);
+        let (marker, content) = parse_list_marker(&line.as_bytes()[indent..])?;
+        let sign = indent + marker - 1;
+        Some(Self {
+            indent,
+            number: line[indent..sign].parse().ok(),
+            sign: line[sign..].chars().next()?,
+            content: indent + content,
+        })
+    }
+
+    fn next(self) -> Self {
+        let number = self.number.map(|number| number + 1);
+        Self { number, ..self }
+    }
+
+    fn marker(self) -> String {
+        let number = self.number.map_or(String::new(), |n| n.to_string());
+        format!("{number}{}", self.sign)
+    }
+}
+
+fn indent_of(line: &str) -> usize {
+    line.len() - line.trim_start_matches([' ', '\t']).len()
+}
+
+/// The items of the list `text` ends in, last first.
+fn items_above(text: &str) -> impl Iterator<Item = ListItem> {
+    text.lines()
+        .rev()
+        .map(|line| (ListItem::on(line), line))
+        .take_while(|(item, line)| item.is_some() || indent_of(line) > 0 || line.is_empty())
+        .filter_map(|(item, _)| item)
+}
+
+/// Moves the selected items and what is inside them under the item above, or `out` to their
+/// parent's level. They take the markers of the list they join.
+fn nest_items(edit: &mut rune::TextEdit, out: bool) -> bool {
+    let (from, to) = (edit.anchor.min(edit.focus), edit.anchor.max(edit.focus));
+    let to = to - usize::from(to > from && edit.text[..to].ends_with('\n'));
+    let start = edit.text[..from].rfind('\n').map_or(0, |at| at + 1);
+    let Some(item) = edit.text[start..].lines().next().and_then(ListItem::on) else {
+        return false;
+    };
+    let above = || items_above(&edit.text[..start]);
+    let indent = if out {
+        above()
+            .find(|above| above.indent < item.indent)
+            .map_or(0, |parent| parent.indent)
+    } else {
+        above()
+            .find(|above| above.indent <= item.indent)
+            .filter(|above| item.indent < above.content)
+            .map_or(item.indent, |parent| parent.content)
+    };
+    if indent == item.indent {
+        return true;
+    }
+    let mut joined = above()
+        .find(|above| above.indent <= indent)
+        .filter(|sibling| sibling.indent == indent)
+        .map_or(
+            ListItem {
+                number: item.number.map(|_| 1),
+                ..item
+            },
+            ListItem::next,
+        );
+
+    let shift = indent as isize - item.indent as isize;
+    let mut inside = shift;
+    let mut edits = Vec::new();
+    let mut at = start;
+    for line in edit.text[start..].split('\n') {
+        let old = indent_of(line);
+        let deeper = old > item.indent;
+        if at > to && !deeper {
+            break;
+        }
+        let new = " ".repeat(old.saturating_add_signed(if deeper { inside } else { shift }));
+        match ListItem::on(line).filter(|_| old == item.indent) {
+            Some(each) => {
+                let marked = new + &joined.marker();
+                let end = each.content - 1;
+                inside = marked.len() as isize - end as isize;
+                edits.push((at..at + end, marked));
+                joined = joined.next();
+            }
+            None if line.len() > old => edits.push((at..at + old, new)),
+            None => {}
+        }
+        at += line.len() + 1;
+    }
+
+    edit.undo_group(|edit| {
+        let (mut anchor, mut focus) = (edit.anchor, edit.focus);
+        for (range, prefix) in edits.into_iter().rev() {
+            for caret in [&mut anchor, &mut focus] {
+                if *caret >= range.end {
+                    *caret = *caret - range.len() + prefix.len();
+                } else if *caret >= range.start {
+                    *caret = range.start + prefix.len().saturating_sub(range.end - *caret);
+                }
+            }
+            edit.set_selection(range.start, range.end);
+            edit.insert(&prefix);
+        }
+        edit.set_selection(anchor, focus);
+    });
     true
 }
 
@@ -4420,7 +4559,10 @@ fn text_field(
                         }
                         if markdown
                             && max_lines != Some(1)
-                            && matches!(key.key, rune::Key::Enter | rune::Key::Backspace)
+                            && matches!(
+                                key.key,
+                                rune::Key::Enter | rune::Key::Backspace | rune::Key::Tab
+                            )
                             && let Some(edit) = window.text_fields.get_mut(&escaping)
                             && edit_code_block(edit, key, current_block.as_ref())
                         {
@@ -5868,11 +6010,63 @@ mod tests {
             ("1. a\n2. |\nb", "1. a\n|\nb"),
             ("> said|", "> said\n> |"),
             ("> said\n> |", "> said\n|"),
+            ("1. a\n   - b\n   - |", "1. a\n   - b\n2. |"),
         ] {
             assert_eq!(after(before).as_deref(), Some(expected), "{before}");
         }
         for plain in ["milk|", "-milk|", "2.5|", "|- milk", "```\n- a|"] {
             assert_eq!(after(plain), None, "{plain}");
+        }
+    }
+
+    #[test]
+    fn tab_moves_list_items_in_and_shift_tab_back_out() {
+        let after = |text: &str, shift: bool| {
+            let mut edit = rune::TextEdit::default();
+            let anchor = text.find('|').unwrap();
+            edit.insert(&text.replace('|', ""));
+            let focus = text.rfind('|').unwrap();
+            edit.set_selection(anchor, focus - usize::from(focus > anchor));
+            let key = rune::KeyEvent {
+                key: rune::Key::Tab,
+                mods: rune::Mods {
+                    shift,
+                    ..Default::default()
+                },
+            };
+            edit_code_block(&mut edit, &key, None).then(|| {
+                let mut text = edit.text.clone();
+                text.insert(edit.focus, '|');
+                if edit.anchor != edit.focus {
+                    text.insert(edit.anchor, '|');
+                }
+                text
+            })
+        };
+        for (outer, inner) in [
+            ("- a\n- b|", "- a\n  - b|"),
+            ("- a\n- |", "- a\n  - |"),
+            ("- a\n|- b", "- a\n  |- b"),
+            ("1. a\n2. b|\n3. c", "1. a\n   1. b|\n3. c"),
+            ("- a\n  1. x\n- b|", "- a\n  1. x\n  2. b|"),
+            ("1. a\n   1. x\n2. b|", "1. a\n   1. x\n   2. b|"),
+            ("- [ ] a\n- [x] b|", "- [ ] a\n  - [x] b|"),
+            ("- a\n- b|\n  - c\n- d", "- a\n  - b|\n    - c\n- d"),
+            ("- a\n- |b\n- c|\n- d", "- a\n  - |b\n  - c|\n- d"),
+            ("- a\n  - b\n  - c|", "- a\n  - b\n    - c|"),
+        ] {
+            assert_eq!(after(outer, false).as_deref(), Some(inner), "{outer}");
+            assert_eq!(after(inner, true).as_deref(), Some(outer), "{inner}");
+        }
+        assert_eq!(
+            after("9. a\n   10. b|\n       - c", true).as_deref(),
+            Some("9. a\n10. b|\n    - c")
+        );
+        for (still, shift) in [("- a|", false), ("- a\n  - b|", false), ("- a|", true)] {
+            assert_eq!(after(still, shift).as_deref(), Some(still), "{still}");
+        }
+        for plain in ["milk|", "- a\nmilk|", "```\n- a\n- b|"] {
+            assert_eq!(after(plain, false), None, "{plain}");
         }
     }
 

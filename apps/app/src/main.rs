@@ -1,7 +1,6 @@
 use std::path::PathBuf;
-use unblock_app::window::Launch;
+use unblock_app::{APP_ID, window::Launch};
 
-const APP_ID: &str = "studio.codemode.unblock";
 const EXPECTED: &str = "Expected --kernel-socket PATH, --session FILE or --space ID.";
 
 fn options(args: impl Iterator<Item = String>) -> Result<(Launch, Vec<String>), &'static str> {
@@ -53,6 +52,10 @@ fn checkout() -> Option<PathBuf> {
     cfg!(debug_assertions).then(|| PathBuf::from(folder))
 }
 
+/// The class of the app's windows on Linux, which its launcher entry names too. Omarchy raises the
+/// window a clicked notification came from only when this is the app's name.
+const WINDOW_CLASS: &str = "unblock";
+
 /// Whether a test drives this window, which then keeps its notifications and sounds to itself.
 fn is_inspected(args: &[String]) -> bool {
     args.iter().any(|arg| arg.starts_with("--inspect-socket"))
@@ -63,6 +66,7 @@ fn main() {
         eprintln!("{reason}");
         std::process::exit(2);
     });
+    rune::set_app_id(WINDOW_CLASS);
     rune::url_schemes(["unblock"]);
     if matches!(launch, Launch::Persistent(None))
         && unblock_app::is_installed()

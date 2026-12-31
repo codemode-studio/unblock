@@ -42,7 +42,8 @@ export const orders = async () => {
 
 /**
  * The window's surroundings for someone whose Firefox is signed in to two sites, so the check never
- * reads the browsers of whoever runs it. The engine stays where it is.
+ * reads the browsers of whoever runs it. The engine stays where it is. On a Mac it saves cookies
+ * only when the home has a keychain, so this one gets its own.
  */
 export const withFirefox = (env, folder) => {
   const mac = process.platform === "darwin";
@@ -86,12 +87,19 @@ export const withFirefox = (env, folder) => {
     link.run(i, i);
   }
   favicons.close();
-  return {
+  const surroundings = {
     ...env,
     HOME: folder,
     XDG_CONFIG_HOME: join(folder, ".config"),
     XDG_STATE_HOME: env.XDG_STATE_HOME ?? join(homedir(), ".local/state"),
   };
+  if (mac) {
+    mkdirSync(join(folder, "Library/Keychains"), { recursive: true });
+    const security = (...args) => execFileSync("security", args, { env: surroundings });
+    security("create-keychain", "-p", "", "login.keychain-db");
+    security("set-keychain-settings", "login.keychain-db");
+  }
+  return surroundings;
 };
 
 /** Where a window that was given a kernel's socket keeps its browser. */

@@ -3,6 +3,7 @@ const { draftOf, serverForm } = require("./mcp-server-form");
 const {
   anchored,
   button,
+  chevron,
   col,
   confirmDialog,
   control,
@@ -302,11 +303,7 @@ module.exports = function createMcpServersSettingsViews(host) {
       },
       [
         label(title, "hint", { hoverGroupColor: count ? "text-strong" : undefined }),
-        count
-          ? row({ w: 13, h: 13, center: true, shrink: false, rotate: isOpen ? 90 : 0 }, [
-              icon("right", "icon-base", 13, "grid", "text-strong"),
-            ])
-          : null,
+        count ? chevron(isOpen, { color: "icon-base", hoverGroupColor: "text-strong" }) : null,
       ],
     );
   }

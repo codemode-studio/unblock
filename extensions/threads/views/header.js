@@ -444,9 +444,10 @@ function detailsMenu({
       ? menuItem({
           key: "details-folder",
           symbol: "folder",
-          title: thread.noProject ? "Files" : thread.worktreePath ? "Worktree" : "Current checkout",
           height: 34,
-          onPress: act(() => patch(threadId, { openPanel: "files" })),
+          ...(thread.noProject
+            ? { title: "Files", onPress: act(() => patch(threadId, { openPanel: "files" })) }
+            : { title: thread.worktreePath ? "Worktree" : "Current checkout", readOnly: true }),
         })
       : null,
     live?.gitError
@@ -558,9 +559,7 @@ function options(thread, groups, invoke, find, panelSearch, autoSettle, canDelet
       onPress: find ? run(find) : undefined,
       symbol: "find",
       title: "Find in thread",
-      trailing: panelSearch
-        ? undefined
-        : [label(keymap.label("chat.find"), "count", { mono: true })],
+      trailing: panelSearch ? undefined : [label(keymap.label("chat.find"), "shortcut")],
     }),
     item(
       "pin",

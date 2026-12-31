@@ -804,6 +804,17 @@ fn new_thread_asks_which_project_once_there_is_a_choice() {
     );
     assert!(shows(&rt, "Current · /work/unblock") && rt.find("draft-toolbar").is_none());
     assert_eq!(focused(&rt).as_deref(), Some("palette-query"));
+    rt.pointer_down(4., 4.);
+    rt.pointer_up(4., 4.);
+    rt.frame(0.3);
+    assert!(rt.find("page-palette").is_none());
+    assert_eq!(
+        focused(&rt).as_deref(),
+        Some("new-thread"),
+        "leaving the list goes back to the button that opened it"
+    );
+    rt.click("new-thread");
+    rt.frame(0.3);
 
     rt.click("palette-new-thread-b-pin");
     rt.frame(0.1);

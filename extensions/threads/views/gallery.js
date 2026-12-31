@@ -202,8 +202,7 @@ function steps(entries, entry, go, name) {
     return iconButton({
       key,
       title,
-      symbol: "left",
-      rotate: by > 0 ? 180 : undefined,
+      symbol: by > 0 ? "right" : "left",
       color: next ? "icon-base" : "icon-weaker",
       onPress: next ? () => go(next) : undefined,
     });

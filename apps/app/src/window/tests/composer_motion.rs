@@ -248,14 +248,7 @@ fn changing_questions_never_blanks_the_card_or_the_composer() {
 #[test]
 fn a_timer_gaining_a_digit_lets_the_island_finish_moving() {
     for shown in [8.2, 8.25, 8.3] {
-        let started = || {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_secs_f64();
-            format!("2026-01-01T00:00:{:06.3}Z", (now - shown) % 60.)
-        };
-        let (mut rt, stream) = working_since(started, false);
+        let (mut rt, stream) = working_since(|| start_showing(shown), false);
         change(&mut rt, "asking", Some("island-body"), false, |rt| {
             event(rt, &stream, "turn-item.updated", approval("waiting"))
         });

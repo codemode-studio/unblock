@@ -19,6 +19,7 @@ const {
   menu,
   menuLayout,
   menuDivider,
+  menuHeading,
   menuItem,
   menuRow,
   onLeave,
@@ -429,13 +430,6 @@ function shortcutLabel(index) {
   return index < limit ? keymap.label("modelPicker.jump." + (index + 1)) : "";
 }
 
-function section(title) {
-  const props = { w: "full", h: 28, pt: 6, px: menuLayout.rowPad, align: "center", shrink: false };
-  return row({ ...props, key: "section-" + title, enter: "none", exit: "none" }, [
-    label(title, "section"),
-  ]);
-}
-
 function chevron() {
   return icon("down", "text-weaker", 12);
 }
@@ -493,7 +487,7 @@ function presetRow(chosen, index, pick, providers, change, dismiss = close) {
       label(title, "control", { color: "text-strong", weight: selected ? 500 : 400 }),
       meta ? label(meta, "meta", { truncate: true }) : null,
     ],
-    trailing: [label(shortcutLabel(index), "count", { mono: true })],
+    trailing: [label(shortcutLabel(index), "shortcut")],
   });
 }
 
@@ -846,11 +840,11 @@ function modelMenu(pick, providers, change, actions, dismiss = close, presetStor
       ? found[0].chosen.id
       : models[0] && keys.keyOf(models[0].provider, models[0].model);
     list = [
-      found.length ? section("Presets") : null,
+      found.length ? menuHeading("Presets") : null,
       ...found.map(({ chosen, index }) =>
         presetRow(chosen, index, pick, presetProviders, change, dismiss),
       ),
-      models.length ? section("Models") : null,
+      models.length ? menuHeading("Models") : null,
       ...models.map((entry) =>
         modelRow(entry, pick, choose, true, keys.keyOf(entry.provider, entry.model)),
       ),
@@ -1244,7 +1238,7 @@ function editPresetRow({
         pitch: editPitch,
         onMove: disabled ? undefined : (gesture) => onMove(chosen.id, gesture),
       }),
-      row({ w: 44, shrink: false }, [label(shortcutLabel(index), "count", { mono: true })]),
+      row({ w: 44, shrink: false }, [label(shortcutLabel(index), "shortcut")]),
       select(
         keys.model,
         "Model: " + name,

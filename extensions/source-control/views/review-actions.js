@@ -257,7 +257,7 @@ module.exports = (input, state, issue) => {
               key: prefix + "-copy-" + id,
               symbol: id === "link" ? "link" : "copy",
               title: name,
-              trailing: [label(keymap.label(command), "reference")],
+              trailing: [label(keymap.label(command), "shortcut")],
               onPress: dismiss,
             }),
           ]),
