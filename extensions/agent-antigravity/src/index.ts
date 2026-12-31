@@ -2,6 +2,7 @@ import * as NodeFS from "node:fs";
 
 import * as ModelManifest from "@unblock/extension-threads/model-manifest";
 import * as Provider from "@unblock/extension-threads/provider";
+import * as History from "@unblock/extension-usage/history";
 import type {
   ServerProviderModel,
   ServerProviderUsageLimits,
@@ -31,6 +32,7 @@ import {
   probe,
   DEFAULT_IDENTITY,
 } from "./antigravity.ts";
+import { historyFolders } from "./environment.ts";
 
 const Program = Setting.make("agent-antigravity.program", {
   title: "Antigravity program",
@@ -187,6 +189,16 @@ export default Extension.make({
         if (current && !reusable) yield* Scope.close(current.authScope, Exit.void);
         const scope = yield* Scope.fork(outer);
         const authScope = reusable?.authScope ?? (yield* Scope.fork(outer));
+        if (!reusable) {
+          yield* ExtensionPoint.contribute(History.point, {
+            descriptor: {
+              agent: identity.id,
+              format: "antigravity",
+              folders: yield* historyFolders(chosen),
+            },
+            implementation: null,
+          }).pipe(Scope.provide(authScope));
+        }
         const auth =
           reusable?.auth ??
           Provider.lazyAuthController(

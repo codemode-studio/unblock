@@ -359,6 +359,9 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   let copied;
   let checkedAccount;
 
+  /** The agents that saved sessions on the machine shown, and whether Usage may count them. */
+  const history = { stream: null, agents: [], answer: null };
+
   let authSub = null;
   const authStates = new Map();
   const authErrors = new Map();
@@ -526,6 +529,47 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       if (entry.action === "cancel" || !retiredFlowIds.has(entry.flowId)) return entry;
     }
     return null;
+  }
+
+  function followHistory() {
+    const everySpace = ctx.machineDefaults && !ctx.target?.remote;
+    if (!ctx.countsHistory) return stopHistory();
+    if (!ctx.connected || everySpace || history.stream) return;
+    history.stream = subscribe(
+      "usage.agents",
+      {},
+      ctx.target?.remote ? ctx.target.machine : undefined,
+    );
+  }
+
+  function stopHistory() {
+    if (history.stream) unsubscribe(history.stream);
+    Object.assign(history, { stream: null, agents: [] });
+  }
+
+  function historyRow(p) {
+    const entry = history.agents.find(({ agent }) => agent === p.id);
+    if (!entry) return null;
+    const title = "Count its history in Usage";
+    return row({ key: "provider-history", w: "full", h: 48, gap: 12, align: "center" }, [
+      col({ grow: 1, minW: 0 }, [
+        label(title, "setting", { truncate: true }),
+        label(entry.folders.join(", "), "reference", { truncate: true }),
+      ]),
+      settingsSwitch({
+        key: "provider-history-toggle",
+        title,
+        checked: entry.allowed === true,
+        disabled: offline() || !!history.answer,
+        onPress() {
+          error = null;
+          history.answer = invoke("usage.allow", {
+            agents: [p.id],
+            allowed: entry.allowed !== true,
+          });
+        },
+      }),
+    ]);
   }
 
   function stopAuthSub() {
@@ -851,6 +895,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     presetDrag = null;
     modelDrag = null;
     stopAuthSub();
+    stopHistory();
     clearAuthInputs();
   }
 
@@ -1050,6 +1095,15 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
 
   function receive(frame) {
     if (receiveSignIns(frame)) return true;
+    if (history.stream && frame.id === history.stream) {
+      if (frame.chunk) history.agents = frame.result.at(-1)?.item.agents ?? history.agents;
+      return true;
+    }
+    if (history.answer && frame.id === history.answer) {
+      history.answer = null;
+      if (frame.error) error = rpc.reason(frame.error, "The answer couldn’t be saved.");
+      return true;
+    }
     if (authSub && frame.id === authSub.key) {
       const subInstanceId = authSub.instanceId;
       if (frame.chunk && Array.isArray(frame.result)) {
@@ -1217,6 +1271,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     if (saving || hiddenCall) error = "Connection lost. Check the setting before trying again.";
     pendingSelectId = null;
     request = signInsCall = spacesCall = null;
+    history.stream = history.answer = null;
     catalogEpoch++;
     pendingRefresh = false;
     pendingProbes.clear();
@@ -2697,7 +2752,9 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     const compact = width < 380;
     const accentRow = compact ? col : row;
     const info = runtimeFor(p);
-    const usage = ready(p) ? usageRows(p.usageLimits, "provider-usage-") : [];
+    const usage =
+      ready(p) && !ctx.machineDefaults ? usageRows(p.usageLimits, "provider-usage-") : [];
+    const shownUsage = [...usage, historyRow(p)].filter(Boolean);
     const isAcp = acp(p);
     const customCfg = instanceConfigFor(p);
     const isCustomInstance = (info && !info.defaultInstance) || (isAcp && !!customCfg);
@@ -2822,10 +2879,10 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
               ),
             ])
           : null,
-        !ctx.machineDefaults && usage.length
+        shownUsage.length
           ? col({ key: "provider-usage", w: "full", gap: 6, py: 4, shrink: false }, [
               heading("Usage", 28),
-              ...usage,
+              ...shownUsage,
             ])
           : null,
         runtimeRows.length ? heading("Runtime", 28) : null,
@@ -3360,6 +3417,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     start,
     refresh,
     resumeAuth,
+    followHistory,
     runtimeChanged,
     receive,
     disconnect,
@@ -3385,7 +3443,11 @@ function catalogSource(state) {
   return state.otherSpace ? "space:" + state.spaceId : "here";
 }
 
-module.exports.usageRows = usageRows;
+/** The command that checks the agent `provider` and its limits again. */
+module.exports.refreshCommand = (provider) => {
+  const extension = runtimeFor(provider)?.extension ?? (acp(provider) ? "agent-acp" : null);
+  return extension && extension + ".refresh";
+};
 module.exports.catalogSource = catalogSource;
 
 module.exports.settings = function providerSettings(host) {
@@ -3438,6 +3500,7 @@ module.exports.settings = function providerSettings(host) {
       ctx.spaceId = state.spaceId ?? null;
       ctx.target = state.target ?? null;
       ctx.byId = state.byId;
+      ctx.countsHistory = ["active", "warning"].includes(state.extensionStates?.get("usage"));
       ctx.preferences = Object.fromEntries(state.settings.map(({ id, value }) => [id, value]));
       let reloaded = false;
       if (page && ctx.connected && !ctx.machineDefaults) {
@@ -3472,6 +3535,7 @@ module.exports.settings = function providerSettings(host) {
         if (!wasConnected) page.refresh();
         else page.resumeAuth();
       }
+      page?.followHistory();
     },
     receive(frame, unwrap) {
       if (!page) return false;

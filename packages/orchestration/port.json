@@ -2062,6 +2062,38 @@
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
+      "upstream": "apps/server/src/provider/Drivers/antigravityUsageReader.test.ts",
+      "local": "src/provider/Drivers/antigravityUsageReader.test.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
+    },
+    {
+      "upstream": "apps/server/src/provider/Drivers/antigravityUsageReader.ts",
+      "local": "src/provider/Drivers/antigravityUsageReader.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
+    },
+    {
+      "upstream": "apps/server/src/provider/Drivers/claudeUsage.test.ts",
+      "local": "src/provider/Drivers/claudeUsage.test.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
+    },
+    {
+      "upstream": "apps/server/src/provider/Drivers/claudeUsage.ts",
+      "local": "src/provider/Drivers/claudeUsage.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
+      "patch": "Only the transcript format: each agent's extension says where its folders are."
+    },
+    {
+      "upstream": "apps/server/src/provider/Drivers/codexUsage.test.ts",
+      "local": "src/provider/Drivers/codexUsage.test.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
+    },
+    {
+      "upstream": "apps/server/src/provider/Drivers/codexUsage.ts",
+      "local": "src/provider/Drivers/codexUsage.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
+      "patch": "Only the transcript format: each agent's extension says where its folders are."
+    },
+    {
       "upstream": "apps/server/src/provider/Drivers/skillFrontmatter.ts",
       "local": "src/provider/Drivers/skillFrontmatter.ts",
       "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
@@ -2170,6 +2202,49 @@
       "upstream": "apps/server/src/usage/CodexSampleUsage.ts",
       "local": "src/usage/CodexSampleUsage.ts",
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
+    },
+    {
+      "upstream": "apps/server/src/usage/grokTranscriptUsage.test.ts",
+      "local": "src/usage/grokTranscriptUsage.test.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
+    },
+    {
+      "upstream": "apps/server/src/usage/grokTranscriptUsage.ts",
+      "local": "src/usage/grokTranscriptUsage.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
+    },
+    {
+      "upstream": "apps/server/src/usage/usageAggregation.test.ts",
+      "local": "src/usage/usageAggregation.test.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
+    },
+    {
+      "upstream": "apps/server/src/usage/usageAggregation.ts",
+      "local": "src/usage/usageAggregation.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
+      "patch": "Holds the one helper it uses from usageFormat, which brings T3 Code's own usage page with it."
+    },
+    {
+      "upstream": "apps/server/src/usage/usagePricing.test.ts",
+      "local": "src/usage/usagePricing.test.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
+    },
+    {
+      "upstream": "apps/server/src/usage/usagePricing.ts",
+      "local": "src/usage/usagePricing.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
+    },
+    {
+      "upstream": "apps/server/src/usage/usageTranscriptReader.test.ts",
+      "local": "src/usage/usageTranscriptReader.test.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
+      "patch": "Reads transcripts for the usage extension: no Windows and WSL source ids, and no streaming JSON parser, which would add two dependencies for single lines over 8 MB."
+    },
+    {
+      "upstream": "apps/server/src/usage/usageTranscriptReader.ts",
+      "local": "src/usage/usageTranscriptReader.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
+      "patch": "Reads transcripts for the usage extension: no Windows and WSL source ids, and no streaming JSON parser, which would add two dependencies for single lines over 8 MB."
     },
     {
       "upstream": "apps/server/src/vcs/CheckoutCloner.ts",

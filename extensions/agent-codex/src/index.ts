@@ -1,5 +1,6 @@
 import * as ModelManifest from "@unblock/extension-threads/model-manifest";
 import * as Provider from "@unblock/extension-threads/provider";
+import * as History from "@unblock/extension-usage/history";
 import {
   type CodexSettings,
   type ServerProviderModel,
@@ -24,6 +25,7 @@ import {
   settingsFor,
   textGenerationFor,
 } from "./codex.ts";
+import { historyFolders } from "./environment.ts";
 
 const Program = Setting.make("agent-codex.program", {
   title: "Codex program",
@@ -187,6 +189,16 @@ export default Extension.make({
         if (current && !reusable) yield* Scope.close(current.authScope, Exit.void);
         const scope = yield* Scope.fork(outer);
         const authScope = reusable?.authScope ?? (yield* Scope.fork(outer));
+        if (!reusable) {
+          yield* ExtensionPoint.contribute(History.point, {
+            descriptor: {
+              agent: identity.id,
+              format: "codex",
+              folders: yield* historyFolders(settings.homePath),
+            },
+            implementation: null,
+          }).pipe(Scope.provide(authScope));
+        }
         const auth =
           reusable?.auth ??
           Provider.lazyAuthController(

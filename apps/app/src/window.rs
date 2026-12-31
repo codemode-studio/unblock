@@ -1422,6 +1422,9 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
             extension_view!("workflows/views/templates.js"),
         )
         .with("spaces.js", extension_view!("spaces/views/spaces.js"))
+        .with("usage.js", extension_view!("usage/views/usage.js"))
+        .with("usage-parts.js", extension_view!("usage/views/usage-parts.js"))
+        .with("usage-model.js", extension_view!("usage/views/usage-model.js"))
         .with(
             "avatar-picker.js",
             extension_view!("bots/views/avatar-picker.js"),
@@ -3213,6 +3216,7 @@ mod tests {
     mod terminal;
     mod thread_order;
     mod toasts;
+    mod usage;
     mod references;
     mod secrets;
     mod side_chats;

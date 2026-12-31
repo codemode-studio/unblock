@@ -111,3 +111,20 @@ export const hostEnvironment = (explicitHome: string) =>
       ...(caBundle ? { SSL_CERT_FILE: caBundle } : {}),
     } satisfies NodeJS.ProcessEnv;
   });
+
+const HISTORY_FOLDERS = [
+  "antigravity",
+  "antigravity-cli",
+  "antigravity-ide",
+  "antigravity-acp",
+  "antigravity-backup",
+];
+
+/** Where Antigravity's apps and its CLI save their conversations. */
+export const historyFolders = (chosen: Chosen) =>
+  Effect.gen(function* () {
+    const userHome = yield* HostProcess.HomeDirectory;
+    const { effectiveHome, explicitHome } = resolveProfile(chosen, userHome);
+    const inHome = HISTORY_FOLDERS.map((name) => NodePath.join(effectiveHome, name));
+    return explicitHome ? inHome : [...inHome, NodePath.join(userHome, ".config", "antigravity")];
+  });

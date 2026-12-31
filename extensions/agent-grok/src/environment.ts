@@ -66,3 +66,14 @@ export const hostEnvironment = (chosen: Chosen) =>
       GROK_DISABLE_AUTOUPDATER: "1",
     } satisfies NodeJS.ProcessEnv;
   });
+
+/** Where Grok Build saves its sessions. */
+export const historyFolders = (chosen: Chosen) =>
+  Effect.gen(function* () {
+    const home = effectiveHome(
+      chosen,
+      yield* HostProcess.HomeDirectory,
+      yield* HostProcess.Environment,
+    );
+    return [NodePath.join(home, "sessions")];
+  });

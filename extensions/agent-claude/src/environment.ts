@@ -38,6 +38,15 @@ export const resolveHome = (rawHome: string, userHome: string): string => {
   return trimmed ? NodePath.resolve(expandHomePath(trimmed, userHome)) : "";
 };
 
+/** Where Claude Code saves its sessions. */
+export const historyFolders = (rawHome: string) =>
+  Effect.map(claudeHostEnvironment(rawHome), ({ environment, homePath, userHome }) => [
+    NodePath.resolve(
+      homePath || environment.CLAUDE_CONFIG_DIR?.trim() || NodePath.join(userHome, ".claude"),
+      "projects",
+    ),
+  ]);
+
 export const claudeHostEnvironment = (rawHome: string) =>
   Effect.gen(function* () {
     const {
@@ -46,11 +55,12 @@ export const claudeHostEnvironment = (rawHome: string) =>
       [THREAD_SOCKET_ENV]: _socket,
       ...base
     } = yield* HostProcess.Environment;
-    const homePath = resolveHome(rawHome, yield* HostProcess.HomeDirectory);
+    const userHome = yield* HostProcess.HomeDirectory;
+    const homePath = resolveHome(rawHome, userHome);
     if (homePath) {
       for (const existing of Object.keys(base)) {
         if (ISOLATED_ENV_KEYS.has(existing.toUpperCase())) delete base[existing];
       }
     }
-    return { environment: base, homePath };
+    return { environment: base, homePath, userHome };
   });

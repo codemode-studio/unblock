@@ -1869,6 +1869,42 @@ function commentBox({ key, field, label: name, width = 320, text, onText, cancel
   );
 }
 
+/** A place in the rail of a dialog. */
+function railItem({ key, title, symbol, leading, trailing, active, onPress }) {
+  return ui.row(
+    {
+      key,
+      role: "button",
+      label: title,
+      selected: active,
+      onPress,
+      focusable: true,
+      hoverTransition: 0.075,
+      w: "full",
+      h: 32,
+      px: 9,
+      gap: 10,
+      align: "center",
+      shrink: false,
+      radius: radius.lg,
+      fill: active ? "surface-2" : undefined,
+      hover: active ? undefined : "surface-hover",
+      press: "surface-press",
+    },
+    [
+      leading ?? icon(symbol, active ? "text-strong" : "icon-base", 16, "grid", undefined, active),
+      label(title, "settingGroup", {
+        weight: active ? 500 : 400,
+        color: active ? "text-strong" : "text-weak",
+        grow: 1,
+        minW: 0,
+        truncate: true,
+      }),
+      trailing,
+    ],
+  );
+}
+
 function dialogActions(children, { key } = {}) {
   return ui.row(
     { ...(key ? { key } : {}), w: "full", align: "center", justify: "end", gap: toolbarLayout.gap },
@@ -3250,6 +3286,7 @@ module.exports = {
   settingsControlGap,
   settingsControls,
   dialog,
+  railItem,
   commentBox,
   dialogActions,
   confirmDialog,

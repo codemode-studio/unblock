@@ -10,6 +10,7 @@
     "@effect/platform-node": "catalog:",
     "@unblock/contracts": "workspace:*",
     "@unblock/extension-threads": "workspace:*",
+    "@unblock/extension-usage": "workspace:*",
     "@unblock/orchestration": "workspace:*",
     "@unblock/orchestration-contracts": "workspace:*",
     "@unblock/orchestration-shared": "workspace:*",

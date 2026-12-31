@@ -707,6 +707,65 @@ fn the_only_space_edits_the_shared_values_without_a_space_to_pick() {
 }
 
 #[test]
+fn an_agents_settings_say_whether_usage_counts_its_history() {
+    let (mut rt, rx) = live_runtime();
+    sidebar_change(
+        &mut rt,
+        json!({"kind":"snapshot","rows":[],"projects":[],"olderSettled":[]}),
+    );
+    let next = |name: &str| {
+        rx.try_iter()
+            .find(|call| call["method"] == name || call["params"]["id"] == name)
+            .unwrap_or_else(|| panic!("no {name}"))
+    };
+    let mut settings = standard_settings_ui();
+    settings["_tag"] = json!("Snapshot");
+    settings["settings"] = json!([
+        {"id":"threads.defaultModel","extensionId":"threads","title":"Default model","value":null,"layer":"default","ui":{"page":"providers","scopes":["user","space"]}}
+    ]);
+    deliver(&mut rt, next("settings.changes")["id"].as_str().unwrap(), settings);
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":next("extension.watch")["id"],"chunk":true,"result":[
+            {"_tag":"Snapshot","extensions":[{"id":"usage","state":"active"}]}
+        ]})),
+    );
+    workspace_action(&mut rt, "open-settings");
+    reply(
+        &mut rt,
+        &next("spaces.current"),
+        json!({"space":{"id":"personal","name":"Personal"}}),
+    );
+    setup_click(&mut rt, "settings-nav-providers");
+    let calls: Vec<Value> = rx.try_iter().collect();
+    let asked = |name: &str| calls.iter().find(|call| call["params"]["id"] == name).unwrap();
+    reply(&mut rt, asked("threads.providers"), setup_catalog());
+    let stream = asked("usage.agents");
+    let id = stream["id"].as_str().unwrap();
+    let saved = |allowed: Value| {
+        json!({"timeZone":"UTC","agents":[
+            {"agent":"claudeAgent","folders":["~/.claude/projects"],"allowed":allowed}
+        ]})
+    };
+    deliver(&mut rt, id, saved(json!(false)));
+    setup_click(&mut rt, "provider-codex");
+    assert!(rt.find("provider-history").is_none(), "Codex saved no sessions here");
+    setup_click(&mut rt, "provider-claudeAgent");
+    assert!(shows(&rt, "~/.claude/projects"));
+
+    setup_click(&mut rt, "provider-history-toggle");
+    let allow = next_page_rpc(&rx, "usage.allow");
+    assert_eq!(
+        allow["params"]["input"],
+        json!({"agents":["claudeAgent"],"allowed":true})
+    );
+    reply(&mut rt, &allow, json!({}));
+    deliver(&mut rt, id, saved(json!(true)));
+    setup_click(&mut rt, "provider-history-toggle");
+    assert_eq!(next_page_rpc(&rx, "usage.allow")["params"]["input"]["allowed"], false);
+}
+
+#[test]
 fn provider_accounts_require_a_specific_space() {
     let (mut rt, rx) = open_provider_settings();
     assert!(rt.find("provider-reveal-account").is_some());

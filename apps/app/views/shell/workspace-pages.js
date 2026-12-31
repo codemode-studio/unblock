@@ -15,12 +15,9 @@ function inboxItemStatus(entry) {
 function inboxItemUnseenActive(entry) {
   return !entry.seenAt && !entry.doneAt && !entry.snoozedUntil;
 }
-const { usageRows } = require("./providers");
 const references = require("./references");
 const drafts = require("./drafts");
-const { readyProvider } = require("./usage-limits");
 const {
-  agentIcon,
   anchored,
   menuLayout,
   botPortrait,
@@ -32,7 +29,6 @@ const {
   slot,
   windowDrag,
   menu,
-  menuDivider,
   feedback,
   icon,
   setExtensionIcons,
@@ -118,7 +114,6 @@ let preferences = { from: null, values: {} };
 let providers = null;
 let providersKey = null;
 let providersError = null;
-const usage = { key: null, providers: null, error: null };
 
 const inbox = {
   source: "all",
@@ -271,6 +266,7 @@ const loaders = {
   machines: () => require("./machines"),
   automations: () => require("./automations"),
   extensions: () => require("./extensions"),
+  usage: () => require("./usage"),
 };
 const spaceManager = require("./spaces")({ ctx, invoke, open });
 const extensionViews = require("./extension-views")({ ctx, invoke, subscribe, unsubscribe });
@@ -429,7 +425,10 @@ function extensionChanges(events) {
   ) {
     fetchInbox();
   }
-  if (!enabled(currentDialog)) currentDialog = null;
+  if (!enabled(currentDialog)) {
+    leaveDialog();
+    currentDialog = null;
+  }
   if (!enabled(currentPage)) {
     hidePage(currentPage);
     currentPage = null;
@@ -497,7 +496,7 @@ const updates = require("./updates")({
   active: () => extensionStates.get("updater") === "active",
   openAbout: () => openSettings("about"),
   confirm() {
-    if (currentDialog === "settings") clearSettingsScope();
+    leaveDialog();
     currentDialog = "update";
   },
 });
@@ -597,16 +596,21 @@ function invoke(id, input, space, machine) {
 
 function close(result) {
   if (currentDialog) {
-    if (currentDialog === "settings") {
-      clearSettingsScope();
-      if (currentPage === "machines") pages.get("machines")?.refresh();
-    }
+    leaveDialog();
+    if (currentDialog === "settings" && currentPage === "machines")
+      pages.get("machines")?.refresh();
     if (currentDialog === "setup" && result?.completed) completeSetup();
     if (currentDialog === "palette") paletteView.closed();
     currentDialog = null;
     return;
   }
   showThread();
+}
+
+/** Lets go of what the open dialog follows, before another takes its place. */
+function leaveDialog() {
+  if (currentDialog === "settings") clearSettingsScope();
+  else pages.get(currentDialog)?.hide?.();
 }
 
 function hidePage(page) {
@@ -621,7 +625,7 @@ function hidePage(page) {
 }
 
 function showThread() {
-  if (currentDialog === "settings") clearSettingsScope();
+  leaveDialog();
   if (currentDialog === "palette") paletteView.closed();
   currentDialog = null;
   setupCheck = null;
@@ -733,6 +737,7 @@ function pageActions() {
     pageAction("extensions", "Open extensions", "extensions"),
     pageAction("automations", "Open automations", "automations"),
     pageAction("machines", "Open machines", "machines"),
+    pageAction("usage", "Open usage", "usage"),
     ...extensionViews.list("page").map((view) => ({
       id: VIEW + view.id,
       title: "Open " + view.title,
@@ -1171,65 +1176,6 @@ function readProviders() {
   if (!ctx.connected || providersKey) return;
   providersError = null;
   providersKey = invoke("threads.providers", {});
-}
-
-function readUsage() {
-  usage.providers = null;
-  usage.error = null;
-  usage.key = ctx.connected ? invoke("threads.providers", {}) : null;
-}
-
-function providerUsage(provider) {
-  const limits = usage.providers ? provider.usageLimits : null;
-  const windows = usageRows(limits, "usage-" + provider.id + "-");
-  const problem = limits?.needsUsageAccess ? "Usage access required" : limits?.unavailable?.message;
-  return col({ key: "usage-" + provider.id, w: "full", gap: 8, px: 6, py: 6, shrink: false }, [
-    row({ w: "full", h: 20, align: "center", gap: 10 }, [
-      agentIcon(provider.driver, 16, provider.id, provider.accentColor),
-      label(provider.name ?? provider.id, "control", {
-        color: "text-strong",
-        grow: 1,
-        truncate: true,
-      }),
-      usage.providers && !windows.length && !problem
-        ? label("No usage reported", "meta", { color: "text-weaker", shrink: false })
-        : null,
-    ]),
-    problem ? label(problem, "meta", { color: "status-warning", wrap: true }) : null,
-    ...windows,
-  ]);
-}
-
-function usageMenu(closeMenu) {
-  const error = ctx.connected ? usage.error : "Connection lost";
-  const ready = (usage.providers ?? providers ?? []).filter(readyProvider);
-  const body = error
-    ? [
-        row({ key: "usage-error", w: "full", px: 6, py: 6, shrink: false }, [
-          label(error, "meta", { color: "status-danger", wrap: true }),
-        ]),
-      ]
-    : usage.providers && !ready.length
-      ? [
-          row({ key: "usage-empty", w: "full", px: 6, py: 6, shrink: false }, [
-            label("No usage reported", "meta", { color: "text-weaker" }),
-          ]),
-        ]
-      : ready.map(providerUsage);
-  return menu({ key: "usage-menu", width: 280, label: "Usage" }, [
-    ...body,
-    body.length ? menuDivider() : null,
-    menuItem({
-      key: "usage-provider-settings",
-      title: "Provider settings",
-      symbol: "settings",
-      disabled: !ctx.connected,
-      onPress: () => {
-        closeMenu();
-        open("providers");
-      },
-    }),
-  ]);
 }
 
 function waitsOnYou(thread) {
@@ -1962,7 +1908,7 @@ function pageOf(page) {
 function open(page, target) {
   if (!enabled(page)) return;
   const arriving = currentPage !== page;
-  if (currentDialog === "settings") clearSettingsScope();
+  leaveDialog();
   setupCheck = null;
   if (inlinePages.has(page) || isView(page)) {
     if (currentPage !== page) hidePage(currentPage);
@@ -2040,7 +1986,7 @@ function newThread(available) {
 }
 
 function openPalette(available) {
-  if (currentDialog === "settings") clearSettingsScope();
+  leaveDialog();
   setupCheck = null;
   currentDialog = "palette";
   paletteView.open(available);
@@ -2125,12 +2071,6 @@ function receive(frame) {
   if (spaceResult) return spaceResult;
   for (const [id, page] of pages) if (page.receive(frame)) return pageChanged(id);
   if (inboxController.receive(frame)) return pageChanged("inbox");
-  if (frame.id === usage.key) {
-    usage.key = null;
-    if (frame.error) usage.error = rpc.reason(frame.error, "Unable to read usage.");
-    else if (Array.isArray(frame.result)) providers = usage.providers = frame.result;
-    return true;
-  }
   if (frame.id === providersKey) {
     providersKey = null;
     if (frame.error) providersError = rpc.reason(frame.error, "Couldn’t read the models.");
@@ -2706,8 +2646,6 @@ function disconnect() {
   ctx.connected = false;
   outgoing.length = 0;
   providersKey = null;
-  usage.key = usage.providers = null;
-  usage.error = null;
 
   paletteView.disconnect();
 
@@ -3659,7 +3597,7 @@ function dialog(chrome) {
   return null;
 }
 
-function sync(snapshot, usageOpen) {
+function sync(snapshot) {
   ctx.projects = snapshot?.live?.projects ?? snapshot?.projectById ?? new Map();
   ctx.projectById = snapshot?.projectById ?? new Map();
   ctx.projectsReady = snapshot?.live?.projectsReady !== false;
@@ -3670,7 +3608,6 @@ function sync(snapshot, usageOpen) {
   ctx.invokeThread = snapshot?.live?.invokeThread;
   ctx.connected = !!snapshot?.live?.connected;
   if (reconnecting) {
-    if (usageOpen) readUsage();
     if (currentPage && !pages.has(currentPage)) {
       const previousDialog = currentDialog;
       open(currentPage);
@@ -3828,8 +3765,6 @@ module.exports = {
     ctx.sync?.machines.length
       ? ctx.sync.choices.length + ctx.sync.held.filter(({ approval }) => approval).length
       : 0,
-  readUsage,
-  usageMenu,
   updates,
   chooseBot,
   newBot,
@@ -3848,7 +3783,11 @@ module.exports = {
   /** The bot whose chat that thread is. */
   botOfChat: (threadId) =>
     threadId ? homes.list().find((bot) => bot.threadId === threadId) : undefined,
-  linksChanged: homes.linksChanged,
+  linksChanged(links) {
+    ctx.links = links;
+    homes.linksChanged(links);
+    pages.get("usage")?.linksChanged();
+  },
   botState,
   selectedBot,
   botActivity: homes.setActivity,

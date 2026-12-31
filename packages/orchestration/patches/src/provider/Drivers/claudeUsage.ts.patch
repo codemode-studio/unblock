@@ -1,0 +1,43 @@
+--- a/src/provider/Drivers/claudeUsage.ts
++++ b/src/provider/Drivers/claudeUsage.ts
+@@ -2,20 +2,14 @@
+ // at commit b8dbec2cb908aaee156880c5237606370132cce8.
+ // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
+ 
+-import type { ClaudeSettings } from "@unblock/orchestration-contracts/settings";
+-import * as Effect from "effect/Effect";
+-import * as Path from "effect/Path";
+ import * as Schema from "effect/Schema";
+ 
+-import { expandHomePath } from "@unblock/provider-core/server/pathExpansion";
+ import {
+   parseTimestampMs,
+   tokenCount,
+-  type ProviderUsageReader,
+   type TranscriptUsageFormat,
+   type UsageRecord,
+ } from "@unblock/provider-core/server/usage";
+-import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
+ 
+ // Claude Code uses this model for local placeholders that never reached the API.
+ export const CLAUDE_SYNTHETIC_MODEL = "<synthetic>";
+@@ -141,19 +135,3 @@ export const claudeUsageFormat: TranscriptUsageFormat<void> = {
+   parseLine: (line) => parseClaudeLine(line),
+   parseProjected: (projected) => parseClaudeRecord(projected),
+ };
+-
+-export const claudeUsageReader: ProviderUsageReader<ClaudeSettings, Path.Path> = {
+-  kind: "transcripts",
+-  provider: "claude",
+-  format: claudeUsageFormat,
+-  directories: Effect.fn("claudeUsageReader.directories")(function* ({ config, environment }) {
+-    if (config === undefined) return [];
+-    const path = yield* Path.Path;
+-    const homeDirectory = yield* HostProcess.HomeDirectory;
+-    const configured = config.homePath.trim();
+-    const home = configured
+-      ? expandHomePath(configured, homeDirectory)
+-      : environment.CLAUDE_CONFIG_DIR?.trim() || path.join(homeDirectory, ".claude");
+-    return [{ dir: path.resolve(home, "projects") }];
+-  }),
+-};

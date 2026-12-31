@@ -23,6 +23,7 @@ const {
   row,
   settingsControlGap,
   selection,
+  railItem,
   selectTrigger: settingsSelectTrigger,
   settingsSwitch,
   spaceTile,
@@ -345,40 +346,6 @@ function settingsTabs({ key, options, value, disabled = false, onChange }) {
       );
       return selected ? layer(-1, tab) : tab;
     }),
-  );
-}
-
-function settingsNavItem({ key, title, symbol, active, onPress }) {
-  return row(
-    {
-      key,
-      role: "button",
-      label: title,
-      selected: active,
-      onPress,
-      focusable: true,
-      hoverTransition: 0.075,
-      w: "full",
-      h: 32,
-      px: 9,
-      gap: 10,
-      align: "center",
-      shrink: false,
-      radius: radius.lg,
-      fill: active ? "surface-2" : undefined,
-      hover: active ? undefined : "surface-hover",
-      press: "surface-press",
-    },
-    [
-      icon(symbol, active ? "text-strong" : "icon-base", 16, "grid", undefined, active),
-      label(title, "settingGroup", {
-        weight: active ? 500 : 400,
-        color: active ? "text-strong" : "text-weak",
-        grow: 1,
-        minW: 0,
-        truncate: true,
-      }),
-    ],
   );
 }
 
@@ -1880,7 +1847,7 @@ module.exports = function createView({
       for (const page of groupPages) {
         const dest = registeredViews.get(page.view)?.appOnly ? appNav : navChildren;
         dest.push(
-          settingsNavItem({
+          railItem({
             key: "settings-nav-" + page.id,
             title: page.title,
             symbol: page.symbol,

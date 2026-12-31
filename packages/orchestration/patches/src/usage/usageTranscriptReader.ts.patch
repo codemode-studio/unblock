@@ -1,0 +1,244 @@
+--- a/src/usage/usageTranscriptReader.ts
++++ b/src/usage/usageTranscriptReader.ts
+@@ -4,30 +4,20 @@
+ 
+ // oxlint-disable effecttsgo/node-builtin-import -- node:fs buffer streaming over ~1.4 GB of transcripts is ~10x cheaper than materializing files
+ // Cold windows span ~1.4 GB/1,500 files; node:fs buffer streaming is ~10x cheaper than materializing files.
+-import * as NodeCrypto from "node:crypto";
+ import * as NodeFS from "node:fs";
+ import * as NodeFSP from "node:fs/promises";
+ import * as NodePath from "node:path";
+ import * as NodeStreamPromises from "node:stream/promises";
+-import * as NodeStringDecoder from "node:string_decoder";
+ import * as NodeUtil from "node:util";
+ import * as NodeZlib from "node:zlib";
+ 
+ import type {
+-  SelectedFields,
+   TranscriptUsageFormat,
+   UsageRecord,
+ } from "@unblock/provider-core/server/usage";
+ import * as Option from "effect/Option";
+ import * as Schema from "effect/Schema";
+ 
+-import { createTranscriptJsonReader } from "../project/AgentSessionJson.ts";
+-import { normalizeWindowsPath, windowsMountFor } from "../workspace/windowsDriveMount.ts";
+-
+-export function hashCacheDiscriminator(value: string): string {
+-  return NodeCrypto.createHash("sha256").update(value).digest("hex");
+-}
+-
+ export interface TranscriptFile {
+   readonly path: string;
+   readonly size: number;
+@@ -55,7 +45,6 @@ export interface TranscriptParseResult {
+ }
+ 
+ export const GUARD_LENGTH = 64;
+-const STREAMING_THRESHOLD_BYTES = 8 * 1024 * 1024;
+ const READ_CHUNK_BYTES = 256 * 1024;
+ const NEWLINE = 0x0a;
+ const STAT_CONCURRENCY = 32;
+@@ -64,18 +53,6 @@ const WALK_CONCURRENCY = 16;
+ const statFile = NodeUtil.promisify(NodeFS.stat);
+ const CARRIAGE_RETURN = 0x0d;
+ 
+-function selectUsageFields(fields: SelectedFields) {
+-  return (path: ReadonlyArray<string | number | null>): boolean => {
+-    let selected: true | SelectedFields = fields;
+-    for (const key of path) {
+-      if (selected === true) return true;
+-      if (typeof key !== "string" || !Object.hasOwn(selected, key)) return false;
+-      selected = selected[key]!;
+-    }
+-    return true;
+-  };
+-}
+-
+ function fnv1a(buffer: Buffer): number {
+   let hash = 0x811c9dc5;
+   for (let index = 0; index < buffer.length; index += 1) {
+@@ -193,90 +170,6 @@ export async function listTranscriptFiles(
+   return { files: found.filter((file) => file !== undefined), walked: candidates, failedPaths };
+ }
+ 
+-export async function readDirectoryVolumeId(path: string): Promise<string> {
+-  try {
+-    const stats = await NodeFSP.stat(path);
+-    return `${stats.dev}:${stats.ino}`;
+-  } catch {
+-    return "";
+-  }
+-}
+-
+-/**
+- * Set by the desktop app, from a value it persists, on its Windows server and
+- * the WSL server it manages, so both can name one Windows directory alike
+- * without merging separate machines that share a hostname and path.
+- */
+-export const DESKTOP_HOST_SCOPE_ENV = "UNBLOCK_DESKTOP_HOST_SCOPE";
+-
+-/**
+- * drvfs keeps the casing a path was typed with, while Windows reports the
+- * on-disk names. Read those names rather than folding case, which would join
+- * distinct entries of a case-sensitive directory.
+- */
+-async function onDiskNames(
+-  mountPoint: string,
+-  parts: readonly string[],
+-): Promise<string[] | undefined> {
+-  const names: string[] = [];
+-  let current = mountPoint;
+-  for (const part of parts) {
+-    let entries: string[];
+-    try {
+-      entries = await NodeFSP.readdir(current);
+-    } catch {
+-      return undefined;
+-    }
+-    const folded = part.toUpperCase();
+-    const [name, ...others] = entries.includes(part)
+-      ? [part]
+-      : entries.filter((entry) => entry.toUpperCase() === folded);
+-    if (name === undefined || others.length > 0) return undefined;
+-    names.push(name);
+-    current = NodePath.posix.join(current, name);
+-  }
+-  return names;
+-}
+-
+-export function physicalSourceIdOf(scope: string, windowsPath: string): string {
+-  return NodeCrypto.createHash("sha256")
+-    .update(`${scope}\0${windowsPath}`)
+-    .digest("hex")
+-    .slice(0, 32);
+-}
+-
+-/**
+- * Identifies a Windows directory the same way from the Windows server and from
+- * a WSL server reading it through drvfs. Directories that are not Windows
+- * backed, and servers the desktop app did not start, get none.
+- */
+-export async function readPhysicalSourceId(
+-  dir: string,
+-  scope: string | undefined,
+-  platform: NodeJS.Platform,
+-  mountInfoPath = "/proc/self/mountinfo",
+-): Promise<string | undefined> {
+-  if (scope === undefined || scope.length === 0) return undefined;
+-  try {
+-    if (platform === "win32") {
+-      // The native realpath reports on-disk casing; the JS one keeps the input's.
+-      return physicalSourceIdOf(scope, normalizeWindowsPath(await NodeFSP.realpath(dir)));
+-    }
+-    if (platform !== "linux") return undefined;
+-    const mount = windowsMountFor(await NodeFSP.readFile(mountInfoPath, "utf8"), dir);
+-    if (mount === undefined) return undefined;
+-    const names = await onDiskNames(
+-      mount.mountPoint,
+-      dir.slice(mount.mountPoint.length).split("/").filter(Boolean),
+-    );
+-    return names === undefined
+-      ? undefined
+-      : physicalSourceIdOf(scope, [mount.windowsRoot, ...names].join("\\"));
+-  } catch {
+-    return undefined;
+-  }
+-}
+-
+ async function guardMatches(
+   handle: NodeFSP.FileHandle,
+   position: TranscriptParsePosition,
+@@ -475,7 +368,6 @@ interface CompiledFormatHelpers<State = unknown> {
+   readonly decodeState: ((input: unknown) => Option.Option<State>) | undefined;
+   readonly encodeState: ((input: State) => unknown) | undefined;
+   readonly mightCarryUsage: (line: Buffer) => boolean;
+-  readonly selectPath: (path: ReadonlyArray<string | number | null>) => boolean;
+ }
+ 
+ const formatHelpersCache = new WeakMap<object, CompiledFormatHelpers<never>>();
+@@ -491,7 +383,6 @@ function formatHelpersFor<State>(
+     decodeState: codec === undefined ? undefined : Schema.decodeUnknownOption(codec.schema),
+     encodeState: encodeState === undefined ? undefined : (value) => encodeState(value),
+     mightCarryUsage: transcriptLineGate(format.usageMarkers),
+-    selectPath: selectUsageFields(format.selectFields),
+   };
+   formatHelpersCache.set(format, created as unknown as CompiledFormatHelpers<never>);
+   return created;
+@@ -502,11 +393,10 @@ export async function readTranscriptRecords<State>(
+   filePath: string,
+   format: TranscriptUsageFormat<State>,
+   resumeFrom?: TranscriptParsePosition,
+-  options?: { readonly streamingThresholdBytes?: number; readonly signal?: AbortSignal },
++  options?: { readonly signal?: AbortSignal },
+ ): Promise<TranscriptParseResult | null> {
+   const signal = options?.signal;
+   if (signal?.aborted) return null;
+-  const streamingThresholdBytes = options?.streamingThresholdBytes ?? STREAMING_THRESHOLD_BYTES;
+   const compressed = filePath.endsWith(".jsonl.zst");
+   let handle: NodeFSP.FileHandle;
+   try {
+@@ -517,7 +407,7 @@ export async function readTranscriptRecords<State>(
+ 
+   try {
+     const codec = format.state;
+-    const { decodeState, encodeState, mightCarryUsage, selectPath } = formatHelpersFor(format);
++    const { decodeState, encodeState, mightCarryUsage } = formatHelpersFor(format);
+     let state = codec === undefined ? (undefined as State) : codec.initial();
+     const stats = await handle.stat({ bigint: true });
+     const fileId = `${stats.dev}:${stats.ino}`;
+@@ -558,32 +448,14 @@ export async function readTranscriptRecords<State>(
+     let scanOffset = start;
+     let pendingChunks: Buffer[] = [];
+     let pendingBytes = 0;
+-    let streaming: ReturnType<typeof createTranscriptJsonReader> | undefined;
+-    let decoder: NodeStringDecoder.StringDecoder | undefined;
+ 
+     const append = (segment: Buffer) => {
+-      if (!streaming && pendingBytes + segment.length <= streamingThresholdBytes) {
+-        // Copy: the next read overwrites the chunk this segment points into.
+-        if (segment.length > 0) pendingChunks.push(Buffer.from(segment));
+-        pendingBytes += segment.length;
+-        return;
+-      }
+-      if (!streaming) {
+-        // Usage has no import-history budget; retain selected fields regardless of surrounding tool payload size.
+-        streaming = createTranscriptJsonReader(() => {}, selectPath, { maxDepth: Infinity });
+-        decoder = new NodeStringDecoder.StringDecoder("utf8");
+-        for (const pending of pendingChunks) streaming.write(decoder.write(pending));
+-        pendingChunks = [];
+-        pendingBytes = 0;
+-      }
+-      streaming.write(decoder!.write(segment));
++      // Copy: the next read overwrites the chunk this segment points into.
++      if (segment.length > 0) pendingChunks.push(Buffer.from(segment));
++      pendingBytes += segment.length;
+     };
+     const finish = (lineState: State, out: UsageRecord[]) => {
+-      if (streaming) {
+-        streaming.write(decoder!.end());
+-        const projected = streaming.finish();
+-        for (const record of format.parseProjected(projected, lineState)) out.push(record);
+-      } else if (pendingBytes > 0) {
++      if (pendingBytes > 0) {
+         const line =
+           pendingChunks.length === 1
+             ? pendingChunks[0]!
+@@ -592,8 +464,6 @@ export async function readTranscriptRecords<State>(
+       }
+       pendingChunks = [];
+       pendingBytes = 0;
+-      streaming = undefined;
+-      decoder = undefined;
+     };
+     const consume = (chunk: Buffer) => {
+       signal?.throwIfAborted();
+@@ -604,7 +474,7 @@ export async function readTranscriptRecords<State>(
+           append(chunk.subarray(lineStart));
+           break;
+         }
+-        if (!streaming && pendingBytes === 0) {
++        if (pendingBytes === 0) {
+           parseLine(chunk.subarray(lineStart, newlineIndex), state, records);
+         } else {
+           append(chunk.subarray(lineStart, newlineIndex));

@@ -1,0 +1,7 @@
+{
+  "icon": "usage",
+  "name": "Usage",
+  "version": "0.1.0",
+  "description": "What your agents have used, from the sessions they saved.",
+  "offers": ["@unblock/extension-usage/history"]
+}

@@ -55,3 +55,14 @@ export const codexHostEnvironment = (rawHome: string) =>
     }
     return { environment: base, homePath };
   });
+
+/** Where Codex saves its sessions, and those a person archived. */
+export const historyFolders = (rawHome: string) =>
+  Effect.gen(function* () {
+    const home = effectiveHome(
+      rawHome,
+      yield* HostProcess.HomeDirectory,
+      yield* HostProcess.Environment,
+    );
+    return ["sessions", "archived_sessions"].map((name) => NodePath.join(home, name));
+  });

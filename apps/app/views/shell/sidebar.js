@@ -757,14 +757,11 @@ function spacesMenu({ spaces, selected }, layout, setLayout, live) {
 
 function footerPopup(workspace, layout, setLayout, live, devtools) {
   if (footerMenu === "developer" && !devtools) closeFooter();
-  if (footerMenu === "usage" && !live?.pages) closeFooter();
   if (!footerMenu) return null;
   const content =
     footerMenu === "spaces"
       ? spacesMenu(workspace, layout, setLayout, live)
-      : footerMenu === "usage"
-        ? live.pages.usageMenu(closeFooter)
-        : developer.menu(live, devtools);
+      : developer.menu(live, devtools);
   return anchored(
     {
       anchor: footerMenu,
@@ -829,18 +826,15 @@ function footer(workspace, layout, setLayout, live, devtools) {
     },
     [
       tooltip({ text: selected ? selected.name : "Workspace" }, [switcher]),
-      iconButton({
-        key: "usage",
-        title: "Usage",
-        symbol: "usage",
-        pressed: footerMenu === "usage",
-        onPress: live?.pages
-          ? () => {
-              toggleFooter("usage");
-              if (footerMenu === "usage") live.pages.readUsage();
-            }
-          : undefined,
-      }),
+      !live?.pages || live.pages.enabled("usage")
+        ? iconButton({
+            key: "usage",
+            title: "Usage",
+            symbol: "usage",
+            pressed: live?.pages?.active() === "usage",
+            onPress: live?.pages ? () => live.pages.toggle("usage") : undefined,
+          })
+        : null,
       box({ grow: 1 }),
       tools,
       ...(capsule ? [capsule] : (updates?.button() ?? [])),
@@ -1596,7 +1590,7 @@ function render(
   width = 280,
 ) {
   snapshot.sidebarVisible = visible;
-  snapshot.live?.pages?.sync?.(snapshot, visible && footerMenu === "usage");
+  snapshot.live?.pages?.sync?.(snapshot);
   if (!visible) {
     closeFooter();
     closeGroup();
