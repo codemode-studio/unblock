@@ -265,12 +265,6 @@ when `scripts/engine/` changes. It builds and signs the engine, and with a tag s
 from its `SHA256SUMS` in `apps/app/crates/browser-pane/src/source.rs`: the app takes no
 other engine.
 
-The [AUR workflow](.github/workflows/aur.yml) then brings `unblock-nightly-bin`, and
-`unblock-bin` once there is a stable release, up to the newest one. It does nothing
-until the repository variable `PUBLISH_AUR` is `true`, and needs `AUR_SSH_KEY` as a
-secret of the environment `aur`, which only `main` may use.
-`scripts/aur/try.sh <file>` installs, upgrades and removes the package on a clean Arch.
-
 ## Back up and recover a space
 
 Close its windows, finish any runs and stop editing the space. From a local
