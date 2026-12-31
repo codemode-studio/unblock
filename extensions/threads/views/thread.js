@@ -3478,20 +3478,30 @@ function composerFrame(
   launch = null,
   status = null,
 ) {
-  const card = cover(
-    { key: "composer", field, w: "full", maxW, fill: "surface-1", radius: radius.panel },
+  const card = backdrop(
+    {
+      key: "composer",
+      w: "full",
+      maxW,
+      tint: "surface-1",
+      tintOpacity: 0.78,
+      sigma: 12,
+      radius: radius.panel,
+    },
     [
-      swap({ id: "composer-" + threadId, state, size: String(size), room }, [
-        col(
-          {
-            key,
-            w: "full",
-            minH: 0,
-            shrink: true,
-            ...(slim ? { pad: 8, gap: 8 } : { pt: 14, pl: 16, pr: 10, pb, gap: 12 }),
-          },
-          children,
-        ),
+      cover({ field, w: "full", minH: 0 }, [
+        swap({ id: "composer-" + threadId, state, size: String(size), room }, [
+          col(
+            {
+              key,
+              w: "full",
+              minH: 0,
+              shrink: true,
+              ...(slim ? { pad: 8, gap: 8 } : { pt: 14, pl: 16, pr: 10, pb, gap: 12 }),
+            },
+            children,
+          ),
+        ]),
       ]),
     ],
   );
@@ -3508,34 +3518,24 @@ function composerFrame(
     [
       status,
       dockNode,
-      col({ w: "full", minH: 0, align: "center" }, [
-        isCentered
-          ? null
-          : cover(
-              {
-                key: "composer-cover",
-                pin: { top: radius.panel, right: -12, bottom: 0, left: -12 },
-                fill: "bg-base",
-              },
-              [],
-            ),
-        flight(
-          launch && "composer-" + launch,
-          {
-            w: "full",
-            minH: 0,
-            maxW,
-            radius: radius.panel,
-            shadow: "raised",
-          },
-          card,
-        ),
-        below,
-        isCentered ? null : box({ w: "full", h: 16, shrink: false }),
-      ]),
+      flight(
+        launch && "composer-" + launch,
+        {
+          w: "full",
+          minH: 0,
+          maxW,
+          radius: radius.panel,
+          shadow: "raised",
+        },
+        card,
+      ),
+      below,
     ],
   );
-  return col({ key: "composer-area", w: "full", minH: 0, shrink: false, align: "center" }, [inner]);
+  return col({ key: "composer-area", w: "full", minH: 0, shrink: false, align: "center" }, [
+    inner,
+    isCentered ? null : box({ w: "full", h: 16, shrink: false }),
+  ]);
 }
 
 function botStatus(bot, launch, isCentered, working) {

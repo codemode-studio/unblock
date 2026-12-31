@@ -852,6 +852,23 @@ fn cross_app_elevation_geometry_and_composer_spacing() {
         let composer = rect(&rt, "composer");
         let bottom = composer[1] + composer[3] - stage[1];
         assert_eq!(stage[3] - bottom, 16.);
+        let (w, h, pixels) = rt
+            .capture_subtree_pixels("transcript-t-stage")
+            .unwrap()
+            .to_rgba()
+            .unwrap();
+        let x = (composer[0] - stage[0]) as usize;
+        let text_visible = (bottom as usize..h as usize).any(|y| {
+            let start = (y * w as usize + x) * 4;
+            pixels[start..start + composer[2] as usize * 4]
+                .iter()
+                .step_by(4)
+                .any(|&red| red > 100)
+        });
+        assert!(
+            text_visible,
+            "the gap below the composer hides transcript text"
+        );
     }
 
     // Bot delete confirmation & modal geometry invariants:
