@@ -9,6 +9,7 @@ const {
   citedPassage,
   commentBox,
   col,
+  cover,
   copyText,
   dropFiles,
   elapsed,
@@ -3441,7 +3442,7 @@ function drawRow(entry, first, last, threadId, links) {
 
 function composerFrame(
   threadId,
-  { key, state = key, size = "", room, maxW = column, pb = 10, slim = false },
+  { key, field, state = key, size = "", room, maxW = column, pb = 10, slim = false },
   children,
   below = null,
   dockNode = null,
@@ -3449,16 +3450,8 @@ function composerFrame(
   launch = null,
   status = null,
 ) {
-  const card = backdrop(
-    {
-      key: "composer",
-      w: "full",
-      maxW,
-      tint: "surface-1",
-      tintOpacity: 0.78,
-      sigma: 12,
-      radius: radius.panel,
-    },
+  const card = cover(
+    { key: "composer", field, w: "full", maxW, fill: "surface-1", radius: radius.panel },
     [
       swap({ id: "composer-" + threadId, state, size: String(size), room }, [
         col(
@@ -3487,24 +3480,34 @@ function composerFrame(
     [
       status,
       dockNode,
-      flight(
-        launch && "composer-" + launch,
-        {
-          w: "full",
-          minH: 0,
-          maxW,
-          radius: radius.panel,
-          shadow: "raised",
-        },
-        card,
-      ),
-      below,
+      col({ w: "full", minH: 0, align: "center" }, [
+        isCentered
+          ? null
+          : cover(
+              {
+                key: "composer-cover",
+                pin: { top: radius.panel, right: -12, bottom: 0, left: -12 },
+                fill: "bg-base",
+              },
+              [],
+            ),
+        flight(
+          launch && "composer-" + launch,
+          {
+            w: "full",
+            minH: 0,
+            maxW,
+            radius: radius.panel,
+            shadow: "raised",
+          },
+          card,
+        ),
+        below,
+        isCentered ? null : box({ w: "full", h: 16, shrink: false }),
+      ]),
     ],
   );
-  return col({ key: "composer-area", w: "full", minH: 0, shrink: false, align: "center" }, [
-    inner,
-    isCentered ? null : box({ w: "full", h: 16, shrink: false }),
-  ]);
+  return col({ key: "composer-area", w: "full", minH: 0, shrink: false, align: "center" }, [inner]);
 }
 
 function botStatus(bot, launch, isCentered, working) {
@@ -3855,7 +3858,11 @@ function requestComposer(
     notResumable && actions?.running ? [...card.actions, stopButton(actions.stop)] : card.actions;
   return composerFrame(
     threadId,
-    { key: "request-field-" + request.requestId, size: card.step },
+    {
+      key: "request-field-" + request.requestId,
+      field: card.showField ? card.fieldId : undefined,
+      size: card.step,
+    },
     [
       commentChips(threadId),
       card.showField
@@ -5204,6 +5211,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
     threadId,
     {
       key: "composer-body",
+      field,
       size: [state.comments.length, actions?.attachments.length, field],
       maxW,
       slim,

@@ -3296,6 +3296,8 @@ module.exports = {
   slideOf,
   col: ui.col,
   backdrop: ui.backdrop,
+  /** Keeps presses off what it is drawn over, and gives them to `field`. The wheel still scrolls. */
+  cover: ui.cover,
   box: ui.box,
   slot: ui.slot,
   anchored: ui.anchored,

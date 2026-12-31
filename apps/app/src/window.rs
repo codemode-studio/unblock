@@ -5926,7 +5926,7 @@ mod tests {
     }
 
     #[test]
-    fn live_composer_glass_blurs_only_scrolled_content_and_reserves_its_height() {
+    fn live_composer_hides_the_scrolled_content_behind_it_and_reserves_its_height() {
         let (mut rt, rx) = live_runtime();
         let stream = connect(&mut rt, &rx);
         let text = ("M".repeat(30) + "  \n").repeat(66);
@@ -5974,41 +5974,38 @@ mod tests {
         rt.frame(0.3);
         assert_eq!(focused(&rt).as_deref(), Some("composer-t"));
         assert_eq!(answer_y(&rt), position);
-        assert!(element(&rt, "composer").backdrop_blur > 0.);
-        assert_eq!(element(&rt, "composer-t").backdrop_blur, 0.);
-        let sample = |rt: &mut Runtime<Window>| {
-            let (width, _, rgba) = rt
-                .capture_subtree_pixels("transcript-t-stage")
-                .unwrap()
-                .to_rgba()
-                .unwrap();
-            let x = (composer[0] - viewport[0]) as usize;
-            let y = (composer[1] - viewport[1] + composer[3] - 44.) as usize;
-            (x + 80..x + 570)
-                .map(|i| rgba[(y * width as usize + i) * 4])
-                .collect::<Vec<_>>()
+        let (width, height, rgba) = rt
+            .capture_subtree_pixels("transcript-t-stage")
+            .unwrap()
+            .to_rgba()
+            .unwrap();
+        let left = (composer[0] - viewport[0]) as usize;
+        let across = left + 80..left + 570;
+        let shades = |y: usize| {
+            let line = across.clone().map(|x| &rgba[(y * width as usize + x) * 4..][..3]);
+            line.collect::<std::collections::HashSet<_>>().len()
         };
-        let line = sample(&mut rt);
+        let top = (composer[1] - viewport[1]) as usize;
+        let bottom = top + composer[3] as usize;
+        assert!((top - 60..top).any(|y| shades(y) > 1), "no text above");
+        assert_eq!(shades(bottom - 44), 1, "text shows through the composer");
         assert!(
-            line[0] > line[480] && line.windows(2).all(|pair| pair[0].abs_diff(pair[1]) < 4),
-            "expected a softened edge, got {:?}..{:?}",
-            line.iter().min(),
-            line.iter().max()
+            (bottom + 4..height as usize).all(|y| shades(y) == 1),
+            "text shows under the composer"
         );
-        rt.set_system_reduced_transparency(true);
-        rt.frame(0.3);
-        rt.frame(0.3);
-        assert_eq!(element(&rt, "composer").backdrop_blur, 0.);
-        let solid = sample(&mut rt);
-        assert!(solid.iter().all(|pixel| *pixel == solid[0]));
-        assert_eq!(rect(&rt, "composer"), composer);
-        rt.set_system_reduced_transparency(false);
-        rt.frame(0.3);
-        assert!(element(&rt, "composer").backdrop_blur > 0.);
-        rt.set_blur_policy(rune::BlurPolicy::Disabled);
-        rt.frame(0.3);
-        rt.frame(0.3);
-        assert_eq!(sample(&mut rt), solid, "glass without blur stays readable");
+        let edge = composer[0] + 8.;
+        for y in [composer[1] + composer[3] + 6., composer[1] + 4.] {
+            rt.pointer_move(edge, y);
+            rt.frame(0.016);
+            assert_ne!(rt.cursor(), rune::Cursor::Text, "hidden text takes the pointer");
+            rt.pointer_down(edge, y);
+            rt.pointer_up(edge, y);
+            rt.frame(0.016);
+        }
+        assert_eq!(focused(&rt).as_deref(), Some("composer-t"));
+        rt.wheel(edge, composer[1] + 4., 120.);
+        rt.frame(0.4);
+        assert_ne!(answer_y(&rt), position, "the thread stops scrolling over the composer");
     }
 
     #[test]

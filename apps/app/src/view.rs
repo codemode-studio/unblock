@@ -960,6 +960,26 @@ fn backdrop(motion: Rc<Motion>) -> HostNode {
     .props(|p| matches!(p, "tint" | "tintOpacity" | "sigma"))
 }
 
+fn cover(fields: TextFields) -> HostNode {
+    HostNode::new("cover", move |args| {
+        let field = args.string("field").map(str::to_owned);
+        let fields = fields.clone();
+        Ok(rune::col()
+            .children(std::mem::take(&mut args.children))
+            .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
+                tx.live_only();
+                if let Some(id) = &field {
+                    let focus = fields.borrow().get(id).and_then(|f| f.focus_id.clone());
+                    tx.focus(focus.unwrap_or_else(|| id.clone()), false);
+                }
+            })
+            .press_on_down()
+            .focusable(false)
+            .wheel_passes_below())
+    })
+    .props(|p| p == "field")
+}
+
 const LARGEST_ROW_ESTIMATE: f32 = 0.5;
 
 fn virtual_rows(motion: Rc<Motion>) -> HostNode {
@@ -5280,6 +5300,7 @@ impl View {
             .node(spin(animations.clone()))
             .node(redacted())
             .node(backdrop(animations.clone()))
+            .node(cover(fields.clone()))
             .node(virtual_rows(animations.clone()))
             .node(measured_row(animations.clone()))
             .node(row_with_calls())

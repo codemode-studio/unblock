@@ -5136,7 +5136,7 @@ fn a_reopened_thread_lands_on_its_latest_state_at_once() {
 
 #[test]
 fn a_reopened_thread_is_whole_and_in_place_from_its_first_frame() {
-    let start = "2026-01-01T00:00:00.000Z";
+    let start = "2099-01-01T00:00:00.000Z";
     let (mut rt, rx) = live_runtime();
     let stream = connect(&mut rt, &rx);
     other_thread(&mut rt);
