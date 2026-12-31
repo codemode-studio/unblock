@@ -8,6 +8,7 @@ import { Caller } from "./caller.ts";
 import {
   CommandEntry,
   CommandError,
+  CommandExposure,
   CommandFenced,
   CommandInvocation,
   LinkGone,
@@ -29,17 +30,20 @@ import { StreamEntry, StreamError, StreamItem, StreamSubscription } from "./stre
 export const ListedSchemas = Schema.Literals(["input", "all"]);
 export type ListedSchemas = typeof ListedSchemas.Type;
 
-const Listing = Schema.Union([
-  Schema.Struct({
-    caller: Schema.optional(Caller),
-    /**
-     * Which JSON Schemas each entry carries: `input` its input's, `all` also
-     * a command's output or a stream's item. Without it, none.
-     */
-    schemas: Schema.optional(ListedSchemas),
-  }),
-  Schema.Void,
-]);
+const Listing = Schema.Struct({
+  caller: Schema.optional(Caller),
+  /**
+   * Which JSON Schemas each entry carries: `input` its input's, `all` also
+   * a command's output or a stream's item. Without it, none.
+   */
+  schemas: Schema.optional(ListedSchemas),
+});
+
+const CommandListing = Schema.Struct({
+  ...Listing.fields,
+  /** Lists only the commands exposed there. A kernel from before it lists them all. */
+  expose: Schema.optional(CommandExposure),
+});
 
 export class KernelRpcs extends RpcGroup.make(
   Rpc.make("kernel.hello", {
@@ -48,7 +52,7 @@ export class KernelRpcs extends RpcGroup.make(
     error: Schema.Union([ProtocolUnsupported, LinkGone, CredentialInvalid]),
   }),
   Rpc.make("command.list", {
-    payload: Listing,
+    payload: Schema.Union([CommandListing, Schema.Void]),
     success: Schema.Array(CommandEntry),
     error: Schema.Union([CredentialInvalid, ConnectionBusy, KernelStopping]),
   }),
@@ -58,7 +62,7 @@ export class KernelRpcs extends RpcGroup.make(
     error: Schema.Union([CommandError, ConnectionBusy, CredentialInvalid, KernelStopping]),
   }),
   Rpc.make("stream.list", {
-    payload: Listing,
+    payload: Schema.Union([Listing, Schema.Void]),
     success: Schema.Array(StreamEntry),
     error: Schema.Union([CredentialInvalid, ConnectionBusy, KernelStopping]),
   }),

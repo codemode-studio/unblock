@@ -756,6 +756,20 @@ describe("Remote", () => {
     });
   });
 
+  it("lists only the commands exposed where the caller asks", async () => {
+    const listed = await run(
+      Effect.gen(function* () {
+        const client = yield* (yield* redeemAt("full-access")).client;
+        return {
+          agent: yield* client["command.list"]({ expose: "agent" }),
+          palette: yield* client["command.list"]({ expose: "palette" }),
+        };
+      }),
+    );
+    expect(listed.agent.map(({ id }) => id)).toEqual(["echo.caller"]);
+    expect(listed.palette).toEqual([]);
+  });
+
   it("lists the streams a caller may subscribe to, held to what command.list shows it", async () => {
     const result = await run(
       Effect.gen(function* () {

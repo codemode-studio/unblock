@@ -287,9 +287,15 @@ const handlersFor = (transport: Caller, limits?: Limits) =>
           start.gate(
             limits ?? client,
             Effect.flatMap(ceilingOf(headers), (ceiling) =>
-              commands
-                .listFor(narrowed(ceiling, listing?.caller))
-                .pipe(Effect.map((all) => projectCommands(all, listing?.schemas))),
+              commands.listFor(narrowed(ceiling, listing?.caller)).pipe(
+                Effect.map((all) => {
+                  const listed = projectCommands(all, listing?.schemas);
+                  const expose = listing?.expose;
+                  return expose === undefined
+                    ? listed
+                    : listed.filter((command) => command.expose.includes(expose));
+                }),
+              ),
             ),
           ),
         "command.invoke": ({ id, input, caller }, { headers, client }) => {

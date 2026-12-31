@@ -333,7 +333,7 @@ module.exports = function createPalette({
     setQuery("");
     state.revision++;
     if (!ctx.connected || state.listKey) return;
-    state.listKey = request("command.list", { schemas: "input" });
+    state.listKey = request("command.list", { schemas: "input", expose: "palette" });
   }
 
   function receive(frame) {

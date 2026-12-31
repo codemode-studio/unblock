@@ -98,6 +98,7 @@ fn the_palette_lists_what_can_run_now_filters_and_runs_it() {
     assert!(unfiltered <= 460.);
     let listing = rx.try_recv().expect("list the kernel's commands");
     assert_eq!(listing["method"], "command.list");
+    assert_eq!(listing["params"], json!({"schemas": "input", "expose": "palette"}));
     let entry = |id: &str, title: &str, access: &str, required: Value| {
         json!({
             "id": id, "extensionId": "x", "title": title, "access": access,

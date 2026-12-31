@@ -902,6 +902,13 @@ const check = async (socket) => {
       };
       await chord("k");
       await wait({ key: "page-palette" });
+      await input({ type: "type", text: "mark all inbox", every: 0 });
+      await wait({ key: "palette-inbox.markAllSeen" });
+      await capture("command-palette-kernel");
+      await chord("k");
+      await gone("page-palette");
+      await chord("k");
+      await wait({ key: "page-palette" });
       await input({ type: "type", text: "sidebar", every: 0 });
       await wait({ key: "palette-sidebar.toggle" });
       const palette = await capture("command-palette");
