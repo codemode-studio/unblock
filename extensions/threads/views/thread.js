@@ -2804,15 +2804,15 @@ function renderBotArtifacts(artifacts, threadId) {
   );
 }
 
-/** Whether an attachment is an image, and its `source` once it is on this machine. */
+/** Whether an attachment is an image, and its `source`: undefined while it is on its way, null when it is gone. */
 function attachedImage(file, threadId, detail, isElsewhere) {
   const stored = detail?.files?.get(file.id);
   const here =
     stored && isElsewhere ? detail.shownFiles.image(threadId, stored.entry.path) : stored;
-  const src = file.dataUrl ?? file.url ?? file.path ?? file.filePath ?? here?.src ?? null;
+  const src = file.dataUrl ?? file.url ?? file.path ?? file.filePath ?? here?.src;
   return {
     image: file.type === "image" || isImagePath(src ?? file.name, file.mimeType ?? file.type),
-    source: src && { src, cwd: here?.cwd },
+    source: src ? { src, cwd: here?.cwd } : here === null || !file.id ? null : undefined,
   };
 }
 
@@ -2974,24 +2974,25 @@ function drawRow(entry, first, last, threadId, links) {
     const imageAttachments = [];
     const fileAttachments = [];
     const storedAt = (id) => links.detail?.files?.get(id)?.entry;
-    const isVideo = ({ id, name }) => mediaKind(name) === "video" && !!storedAt(id);
+    const isVideo = ({ id, name }) =>
+      mediaKind(name) === "video" && !!id && links.detail?.files?.get(id) !== null;
     for (const a of userAttachments) {
       const { image: isImg, source } = attachedImage(a, threadId, links.detail, elsewhere(links));
       const shown = source && { imgSrc: source.src, cwd: source.cwd };
       if (noted.has(a.name)) notePictures.set(a.name, shown);
-      else if (isImg && shown) imageAttachments.push({ ...a, ...shown });
+      else if (isImg && shown !== null) imageAttachments.push({ ...a, ...shown });
       else if (!isVideo(a)) fileAttachments.push({ ...a, isImg });
     }
     const sentMedia = userAttachments.flatMap((a, index) => {
       const key = "user-att-img-" + msgKey + "-" + index;
       const picture = imageAttachments.find(({ id, name }) => id === a.id && name === a.name);
-      const { path = "", sizeBytes, modifiedAt } = storedAt(a.id) ?? {};
+      const { path = "", modifiedAt } = storedAt(a.id) ?? {};
       const file = { key, title: a.name ?? "Attachment", path };
       if (picture)
         return {
           ...file,
           kind: "image",
-          at: {
+          at: picture.imgSrc && {
             path,
             src: picture.imgSrc,
             cwd: picture.cwd ?? links.cwd,
@@ -2999,11 +3000,11 @@ function drawRow(entry, first, last, threadId, links) {
           },
         };
       if (!isVideo(a)) return [];
-      const at = elsewhere(links)
-        ? links.detail.shownFiles.file(threadId, path)
-        : sizeBytes == null
-          ? null
-          : { path, revision: modifiedAt };
+      const at =
+        path &&
+        (elsewhere(links)
+          ? links.detail.shownFiles.file(threadId, path)
+          : { path, revision: modifiedAt });
       return { ...file, kind: "video", at };
     });
     const imageGrid = sentMedia.length
@@ -4460,13 +4461,16 @@ function attachmentTile(file, index, { remove, retry, links, previewFile }) {
         : named,
     ],
   );
+  const video = opens && mediaKind(name) === "video";
+  const copy = video && elsewhere(links) && links.detail?.shownFiles?.file(links.threadId, path);
+  const at = copy ? !copy.held && copy.path : !elsewhere(links) && path;
   const face =
-    opens && !elsewhere(links) && mediaKind(name) === "video"
+    video && at
       ? videoStill(
           {
             key: key + "-play",
             id: file.id,
-            path,
+            path: at,
             name,
             width: thumbnail,
             minWidth: thumbnail,
@@ -4497,18 +4501,28 @@ function attachmentTile(file, index, { remove, retry, links, previewFile }) {
   ]);
 }
 
+/** What `draw` answers, sent for at once when it asked for files of the thread. */
+function drawnWithFiles(detail, draw) {
+  const shown = detail?.shownFiles;
+  const asked = shown?.asked;
+  const drawn = draw();
+  return shown?.asked === asked ? drawn : rowWithCalls({}, [drawn]);
+}
+
 function attachmentTiles(attachments, options) {
   if (!attachments?.length) return null;
-  return row(
-    {
-      key: "composer-attachments",
-      w: "full",
-      maxH: 2 * thumbnail + 8,
-      scrollY: true,
-      wrap: true,
-      gap: 8,
-    },
-    attachments.map((file, index) => attachmentTile(file, index, options)),
+  return drawnWithFiles(options.links.detail, () =>
+    row(
+      {
+        key: "composer-attachments",
+        w: "full",
+        maxH: 2 * thumbnail + 8,
+        scrollY: true,
+        wrap: true,
+        gap: 8,
+      },
+      attachments.map((file, index) => attachmentTile(file, index, options)),
+    ),
   );
 }
 
@@ -4902,14 +4916,10 @@ function aboveComposer(threadId, actions, failure, { list = null, request = null
       queue: queued?.count
         ? {
             count: queued.count,
-            list: () => {
-              const shown = detail?.shownFiles;
-              const asked = shown?.asked;
-              const drawn = queued.list((file) =>
-                attachedImage(file, threadId, detail, !!actions.elsewhere),
-              );
-              return shown?.asked === asked ? drawn : rowWithCalls({}, [drawn]);
-            },
+            list: () =>
+              drawnWithFiles(detail, () =>
+                queued.list((file) => attachedImage(file, threadId, detail, !!actions.elsewhere)),
+              ),
           }
         : null,
       opened: state.islandOpened,

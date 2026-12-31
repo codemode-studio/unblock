@@ -3829,21 +3829,13 @@ fn switching_away_from_a_following_thread_and_returning_stays_at_the_bottom() {
     );
     rt.frame(0.1);
 
-    // Return to t, which now has 10 more turns that arrived while away.
-    rt.click("t");
-    rt.frame(0.1);
-    let stream1_again = rx
-        .try_iter()
-        .find(|f| f["method"] == "stream.subscribe" && f["params"]["input"]["threadId"] == "t")
-        .expect("resubscribe t")["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    // Return to t, which got 10 more turns while away.
     deliver(
         &mut rt,
-        &stream1_again,
+        &stream1,
         json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":make_items(30)}}),
     );
+    rt.click("t");
     rt.frame(0.3);
     assert!(
         shows(&rt, "Answer 29."),
@@ -3865,19 +3857,6 @@ fn switching_away_from_a_following_thread_and_returning_stays_at_the_bottom() {
     rt.frame(0.1);
     rt.frame(0.1);
     motion_audit::tap(&mut rt, "t");
-    rt.frame(0.1);
-    let stream1_third = rx
-        .try_iter()
-        .find(|f| f["method"] == "stream.subscribe" && f["params"]["input"]["threadId"] == "t")
-        .expect("third subscribe t")["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    deliver(
-        &mut rt,
-        &stream1_third,
-        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":make_items(30)}}),
-    );
     rt.frame(0.3);
     let restored_y = element(&rt, "transcript-t").scrolled[1];
     assert!(
@@ -5045,6 +5024,10 @@ fn returning_to_a_thread_shows_it_at_once_and_resumes_after_its_last_event() {
     let other = subscription(&mut rt, "other");
     assert!(other["params"]["after"].is_null());
     assert!(!shows(&rt, "Second answer"));
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":stream,"error":{"message":"gone"}})),
+    );
     let resumed = subscription(&mut rt, "t");
     assert_eq!(resumed["params"]["after"], 9);
     assert!(shows(&rt, "Second answer"));
@@ -5104,6 +5087,10 @@ fn a_reopened_thread_lands_on_its_latest_state_at_once() {
     );
     rt.click("other");
     rt.frame(0.5);
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":stream,"error":{"message":"gone"}})),
+    );
     rx.try_iter().for_each(drop);
     rt.click("t");
     rt.frame(0.01);
@@ -5142,8 +5129,81 @@ fn a_reopened_thread_lands_on_its_latest_state_at_once() {
         ));
     }
     assert!(
-        drawn[2..].iter().all(|frame| *frame == drawn[29]),
+        drawn[1..].iter().all(|frame| *frame == drawn[29]),
         "{drawn:?}"
+    );
+}
+
+#[test]
+fn a_reopened_thread_is_whole_and_in_place_from_its_first_frame() {
+    let start = "2026-01-01T00:00:00.000Z";
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    other_thread(&mut rt);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{
+            "runs":[{"id":"run","ordinal":1,"status":"running","startedAt":start}],
+            "visibleTurnItems":[
+                {"item":{"id":"a","runId":"run","type":"assistant_message","text":"What it said. ".repeat(400)}},
+                {"item":{"id":"u","runId":"run","type":"user_message","messageId":"m","text":"Look",
+                    "attachments":[{"id":"shot","type":"image","name":"shot.png","mimeType":"image/png","sizeBytes":12}]}}
+            ]
+        }}),
+    );
+    let located = rx
+        .try_iter()
+        .find(|call| call["params"]["id"] == "threads.media")
+        .expect("the picture is located");
+    let shot = json!({"name":"shot.png","kind":"image","path":"/files/shot.png","attachmentId":"shot",
+        "from":"user","itemId":"u","at":start,"sizeBytes":12,"modifiedAt":1});
+    reply(&mut rt, &located, json!({"hasMore":false,"media":[shot]}));
+    rt.frame(1.);
+    let drawn = |rt: &Runtime<Window>| {
+        let look = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.text.as_deref() == Some("Look"));
+        (
+            look.map(|e| e.rect[1]),
+            rt.find("island").map(|_| (rect(rt, "island"), element(rt, "island").opacity)),
+            rt.find("user-att-file-u-0").is_none(),
+        )
+    };
+    let reopened = |rt: &mut Runtime<Window>| {
+        motion_audit::tap(rt, "t");
+        let mut frames = Vec::new();
+        for _ in 0..20 {
+            rt.frame(1. / 60.);
+            frames.push(drawn(rt));
+        }
+        assert!(frames.iter().all(|frame| *frame == frames[19]), "{frames:?}");
+        frames[19]
+    };
+    let before = drawn(&rt);
+    rt.click("other");
+    rt.frame(1.);
+    assert_eq!(reopened(&mut rt), before);
+
+    rt.click("other");
+    rt.frame(1.);
+    let live = |offset: usize, chunk: &str| json!({"kind":"text-delta","target":"turn-item","id":"b","offset":offset,"chunk":chunk,"live":true});
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"event","event":{"type":"turn-item.updated","payload":{
+            "id":"b","runId":"run","type":"assistant_message","text":"What ","streaming":true}}}),
+    );
+    deliver(&mut rt, &stream, live(5, "you "));
+    deliver(&mut rt, &stream, live(9, "missed"));
+    reopened(&mut rt);
+    assert!(shows(&rt, "What you missed"));
+    assert!(
+        rx.try_iter()
+            .filter(|call| call["params"]["id"] == "threads.thread")
+            .all(|call| call["params"]["input"]["threadId"] != "t"),
+        "it was followed all along"
     );
 }
 

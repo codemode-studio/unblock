@@ -750,6 +750,60 @@ fn the_gallery_of_a_thread_elsewhere_draws_copies_of_its_images() {
 }
 
 #[test]
+fn a_video_attached_to_a_thread_elsewhere_shows_a_still_from_its_copy() {
+    let (mut rt, rx, _) = linked();
+    open_far(&mut rt, &rx);
+    let _ = rx.try_iter().count();
+    let (wake, ready) = channel();
+    rt.update(|s, _| {
+        s.rows.script.set_waker(std::sync::Arc::new(move || {
+            let _ = wake.send(());
+        }))
+    });
+    let video = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/film/turned.mp4");
+    rt.click("attach");
+    rt.frame(0.1);
+    rt.resolve_file_dialog_files(Some(vec![video.clone()]))
+        .unwrap();
+    rt.frame(0.1);
+    loop {
+        let Ok(call) = rx.try_recv() else {
+            ready
+                .recv_timeout(std::time::Duration::from_secs(3))
+                .expect("the file worker did not wake Rune");
+            rt.frame(0.1);
+            continue;
+        };
+        let output = match call["params"]["input"]["command"].as_str() {
+            Some("threads.attachmentBegin") => json!({"attachmentId":"demo","missing":[]}),
+            Some("threads.attachmentFinish") => json!({"path":"/files/attached.mp4",
+                "attachment":{"id":"demo","name":"attached.mp4","type":"file","mimeType":"video/mp4"}}),
+            _ => continue,
+        };
+        reply(&mut rt, &call, json!({"machine":"key","output":output}));
+        if call["params"]["input"]["command"] == "threads.attachmentFinish" {
+            break;
+        }
+        rt.frame(0.1);
+    }
+    rt.frame(0.1);
+    let asked = files_asked(&rx);
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(
+        asked[0]["params"]["input"],
+        json!({"threadId":"far","path":"/files/attached.mp4","machine":"studio","glance":true})
+    );
+    assert!(rt.find("attachment-preview-0-play").is_none());
+    reply(
+        &mut rt,
+        &asked[0],
+        json!({"path":video,"sizeBytes":9,"modifiedAt":1}),
+    );
+    rt.frame(0.1);
+    assert!(rt.find("attachment-preview-0-play").is_some());
+}
+
+#[test]
 fn a_file_attached_to_a_thread_elsewhere_is_uploaded_there() {
     let (mut rt, rx, _) = linked();
     open_far(&mut rt, &rx);

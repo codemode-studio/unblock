@@ -128,6 +128,9 @@ const KEPT_THREADS_MOST = 8;
 const REMEMBERED_MOST = 200_000;
 /** The thread the last window had open, until this one draws it. */
 let recalled = null;
+/** How many of them the kernel still sends, so each opens as it is now, and how much of one waits. */
+const FOLLOWED_MOST = 4;
+const MISSED_MOST = 1000;
 /** How long after a thread reopens its first updates are what it missed, not something new. */
 const CATCH_UP_MS = 1000;
 let reopenedAt = 0;
@@ -326,9 +329,48 @@ function keepThread() {
     runs: [...runs],
     checkpointScopes: [...checkpointStore.scopes.values()],
     checkpoints: [...checkpointStore.checkpoints.values()],
+    files: media?.files,
+    stream,
+    missed: [],
   });
+  stream = null;
+  for (const thread of [...kept.values()].slice(0, -FOLLOWED_MOST)) unfollow(thread);
   if (kept.size > KEPT_THREADS_MOST) kept.delete(kept.keys().next().value);
 }
+
+function unfollow(thread) {
+  if (thread.stream) interrupt(thread.stream);
+  thread.stream = null;
+  thread.missed = [];
+}
+
+function forget(threadId) {
+  if (kept.has(threadId)) unfollow(kept.get(threadId));
+  kept.delete(threadId);
+}
+
+/** Holds what `thread` misses while another is shown. */
+function miss(thread, { chunk, result }) {
+  if (!chunk) thread.stream = null;
+  for (const entry of chunk ? result : []) {
+    const last = thread.missed.at(-1);
+    const { item } = entry;
+    if (item.kind === "text-delta" && continues(last?.item, item)) {
+      const joined = { ...item, offset: last.item.offset, chunk: last.item.chunk + item.chunk };
+      thread.missed[thread.missed.length - 1] = { ...entry, item: joined };
+    } else thread.missed.push(entry);
+  }
+  const deleted = thread.missed.some(({ item }) => item.event?.type === "thread.deleted");
+  if (!chunk || deleted || thread.missed.length > MISSED_MOST) unfollow(thread);
+}
+
+const continues = (last, next) =>
+  last?.kind === "text-delta" &&
+  last.target === next.target &&
+  last.id === next.id &&
+  !last.live === !next.live &&
+  !last.done &&
+  last.offset + last.chunk.length === next.offset;
 
 function restoreThread(threadId) {
   const thread = kept.get(threadId);
@@ -349,7 +391,17 @@ function restoreThread(threadId) {
   checkpointStore.loadSnapshot(thread);
   ({ sequence, items, older, run, meter, selectedThread } = thread);
   if (older) older.key = null;
+  if (thread.files) {
+    const located = [...thread.files].filter(([, file]) => file);
+    media = { ...newMedia(), files: new Map(located), asked: new Set(located.map(([id]) => id)) };
+  }
   loaded = true;
+  stream = thread.stream;
+  for (const { item, sequence: at } of thread.missed) {
+    if (stream !== thread.stream) return null;
+    if (at != null) sequence = at;
+    apply(item);
+  }
   announceThread();
   refresh();
   return sequence;
@@ -382,12 +434,13 @@ function resetThread(threadId) {
     if (older) older.key = null;
     if (family) family.key = null;
   }
+  if (stream) interrupt(stream);
   stream = null;
   sequence = null;
   active = threadId;
   deletion = null;
   header.reset();
-  media = null;
+  media = resume && media ? { ...newMedia(), files: media.files } : null;
   jump = null;
   modelChoice = null;
   awaitingRun = null;
@@ -432,13 +485,14 @@ const backgroundWork = require("./background")({
 });
 
 function subscribe(threadId) {
-  for (const followed of [stream, family?.key]) if (followed) interrupt(followed);
+  if (family?.key) interrupt(family.key);
   resetThread(threadId);
-  if (!threadId) return;
+  if (!threadId) return void kept.values().forEach(unfollow);
   shownFiles.again(threadId);
   const after = restoreThread(threadId);
   if (family || hasFamily()) followFamily(threadId);
-  reopenedAt = after == null ? 0 : Date.now();
+  reopenedAt = after == null || stream ? 0 : Date.now();
+  if (stream) return;
   stream = call(
     "stream.subscribe",
     "threads.thread",
@@ -1185,7 +1239,7 @@ function botThreadStarted(bot, threadId, from = bot) {
 function followBot({ threadId, machine: link }) {
   if ((placed.get(threadId) ?? null) === (link ?? null)) return;
   if (active === threadId) subscribe(undefined);
-  kept.delete(threadId);
+  forget(threadId);
   if (link) placed.set(threadId, link);
   else placed.delete(threadId);
 }
@@ -1391,14 +1445,14 @@ function askMedia(input) {
   return call("command.invoke", "threads.media", { threadId: active, ...input });
 }
 
-/** The gallery's lists, and in `files` where the attachments the thread shows are, by their id. */
+/** The gallery's lists, and in `files` where the attachments the thread shows are, by their id: null when one is gone. */
 const newMedia = () => ({
   lists: galleryLists(askMedia),
   open: false,
   stale: false,
   files: new Map(),
   asked: new Set(),
-  locating: new Set(),
+  locating: new Map(),
 });
 
 function listMedia() {
@@ -1416,22 +1470,23 @@ function locateAttachments() {
     if (status === "queued") note(messages.get(userMessageId)?.attachments);
   if (attached.values().every((id) => media?.asked.has(id))) return;
   media ??= newMedia();
-  const missing = [...attached].filter((id) => !media.files.has(id));
+  const missing = [...attached].filter((id) => !media.files.get(id));
   for (let next = 0; next < missing.length; next += LOCATED_MOST) {
     const ids = missing.slice(next, next + LOCATED_MOST);
-    media.locating.add(askMedia({ attachments: ids, limit: LOCATED_MOST }));
+    media.locating.set(askMedia({ attachments: ids, limit: LOCATED_MOST }), ids);
   }
   media.asked = attached;
 }
 
-function locatedAttachments({ id, result, error }) {
+function locatedAttachments({ id, result }) {
+  const asked = media.locating.get(id);
   media.locating.delete(id);
-  if (error) return;
-  const there = [...result.media, ...(result.queued ?? [])].filter(
+  const there = [...(result?.media ?? []), ...(result?.queued ?? [])].filter(
     (entry) => entry.attachmentId && entry.sizeBytes != null,
   );
   media.files = new Map([
     ...media.files,
+    ...asked.map((each) => [each, null]),
     ...there.map((entry) => [entry.attachmentId, { ...galleryView.sourceOf(entry), entry }]),
   ]);
   if (loaded) return refresh();
@@ -2311,6 +2366,11 @@ function receive(answer) {
   if (reader?.receive(frame) || previewed?.reader?.receive(frame)) return;
   if (media?.lists.receive(frame)) return;
   if (media?.locating.has(frame.id)) return locatedAttachments(frame);
+  for (const thread of kept.values())
+    if (thread.stream === frame.id) {
+      miss(thread, frame);
+      return { sameStructure: true };
+    }
   if (pullRequestSession.receivePost(frame) || pullRequest?.receive(frame)) return;
   if (comparison?.receive(frame)) return;
   if (commits.receive(frame) || attachments.receive(frame) || references.receive(frame)) return;
@@ -2609,6 +2669,8 @@ function offline() {
   presetCalls.clear();
   pendingPresets = null;
   seenModelPresets = null;
+  stream = null;
+  for (const thread of kept.values()) unfollow(thread);
   outgoing.length = 0;
   resetThread(active);
   return restore;
@@ -3088,7 +3150,7 @@ function content(view, input, drawing) {
   };
   const canCenterEmpty =
     !occupiedThreads.has(threadId) &&
-    (loaded || emptyThreads.has(threadId)) &&
+    (loaded || emptyThreads.has(threadId) || !!thread?.empty) &&
     !submission &&
     !recovery?.preview;
   const orderedProviders = orderProviders(agents, input.modelOrder);

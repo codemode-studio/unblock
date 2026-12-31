@@ -12,6 +12,8 @@ const {
   radius,
   row,
   slideRow,
+  toolbarActions,
+  toolbarLayout,
 } = require("./view");
 const citations = require("./citations");
 const botMessage = require("./bot-message");
@@ -218,6 +220,7 @@ function slideOf(drag, index) {
 }
 
 function sendNow(entry, first, onPress) {
+  const caps = first ? keymap.keycaps({ modKey: true, key: "enter" }) : [];
   return row(
     {
       key: "queue-send-" + entry.runId,
@@ -225,8 +228,9 @@ function sendNow(entry, first, onPress) {
       label: "Send now",
       ...(onPress ? { focusable: true, onPress } : { disabled: true }),
       h: 26,
-      px: 6,
-      gap: 4,
+      pl: 8,
+      pr: caps.length ? 4 : 8,
+      gap: 8,
       align: "center",
       shrink: false,
       radius: radius.lg,
@@ -234,11 +238,11 @@ function sendNow(entry, first, onPress) {
       press: "surface-press",
     },
     [
-      icon("send", "icon-weak", 13),
-      label("Send now", "meta", { color: "text-weak" }),
-      ...(first
-        ? keymap.keycaps({ modKey: true, key: "enter" }).map((text) => keycap(text, 18))
-        : []),
+      row({ gap: 6, align: "center" }, [
+        icon("send", "icon-weak", 13),
+        label("Send now", "meta", { color: "text-weak" }),
+      ]),
+      caps.length ? toolbarActions(caps.map((text) => keycap(text, 18))) : null,
     ],
   );
 }
@@ -349,31 +353,33 @@ function waitingRow(
           })
         : null,
       ...files(entry, pictureOf),
-      row({ grow: 1, minW: 0, h: "full", gap: 8, align: "center" }, [
-        label(entry.title, "control", {
-          color: entry.automatic ? "text-weak" : "text-strong",
-          minW: 0,
-          truncate: true,
-        }),
-        entry.automatic || editing
-          ? label(editing ? "Editing" : "Auto", "meta", { color: "text-weaker", shrink: false })
-          : null,
-        more.length && !held
-          ? row(
-              {
-                pin: { right: 0, top: 0, bottom: 0 },
-                pl: 8,
-                gap: 2,
-                align: "center",
-                fill: "surface-2",
-                revealOnHover: true,
-                hoverTransition: 0,
-              },
-              more,
-            )
-          : null,
+      row({ grow: 1, minW: 0, h: "full", gap: toolbarLayout.gap, align: "center" }, [
+        row({ grow: 1, minW: 0, h: "full", pr: 4, gap: 8, align: "center" }, [
+          label(entry.title, "control", {
+            color: entry.automatic ? "text-weak" : "text-strong",
+            minW: 0,
+            truncate: true,
+          }),
+          entry.automatic || editing
+            ? label(editing ? "Editing" : "Auto", "meta", { color: "text-weaker", shrink: false })
+            : null,
+          more.length && !held
+            ? row(
+                {
+                  pin: { right: 0, top: 0, bottom: 0 },
+                  pl: 8,
+                  gap: toolbarLayout.gap,
+                  align: "center",
+                  fill: "surface-2",
+                  revealOnHover: true,
+                  hoverTransition: 0,
+                },
+                more,
+              )
+            : null,
+        ]),
+        first && !held ? send : null,
       ]),
-      first && !held ? send : null,
     ],
   );
 }

@@ -81,6 +81,11 @@ export const Row = Schema.Struct({
   threadId: ThreadId,
   projectId: ProjectId,
   noProject: Schema.optional(Schema.Literal(true)),
+  empty: Schema.optional(
+    Schema.Literal(true).annotate({
+      description: "Present until the thread has anything to show.",
+    }),
+  ),
   title: Schema.String,
   section: Section,
   orderKey: Schema.String.annotate({
@@ -423,6 +428,7 @@ const rowOf = (
     threadId: thread.id,
     projectId: thread.projectId,
     ...(thread.projectId === scratchProjectId ? { noProject: true as const } : {}),
+    ...(thread.visibleItemCount === 0 && !thread.latestRun ? { empty: true as const } : {}),
     title: thread.title,
     section,
     orderKey,

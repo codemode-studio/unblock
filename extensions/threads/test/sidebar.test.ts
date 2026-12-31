@@ -134,6 +134,18 @@ describe("sections, from upstream's getThreadListV2OrderedSection case", () => {
   });
 });
 
+it("says a thread is empty until it shows an item or runs, a fork's inherited items included", () => {
+  const all = placed([
+    shell("untouched"),
+    shell("forked", { visibleItemCount: 3 }),
+    shell("ran", completedRun(NOW)),
+  ]);
+  assert.deepStrictEqual(
+    [...all.values()].filter((row) => row.empty).map((row) => row.threadId as string),
+    ["untouched"],
+  );
+});
+
 describe("filterVisibleThreadListThreads, from upstream's case in one environment", () => {
   it("lists a moved thread once, where it continues, and keeps the copy when its continuation is not listed", () => {
     const departed = (id: string, continuesAs: string) =>

@@ -1000,6 +1000,7 @@ fn working_sidebar_updated_at_ticks_skip_shell_and_thread_redraws() {
     );
     rt.update(|s, _| s.thread_frame(sidebar).unwrap());
     rt.frame(0.2);
+    rt.frame(0.2);
     let _ = rx.try_iter().count();
 
     let shell_before = rt.state.shell.drawn();
@@ -1294,6 +1295,35 @@ fn an_empty_thread_centers_its_composer_on_load_without_a_flight() {
     }
     assert!(flights.is_empty(), "{flights:?}");
     assert!(rect(&rt, "composer")[1] + 200. < loading);
+}
+
+#[test]
+fn a_thread_listed_as_empty_opens_with_its_composer_already_centered() {
+    let (mut rt, rx) = live_runtime();
+    connect(&mut rt, &rx);
+    sidebar_change(
+        &mut rt,
+        json!({"kind":"row.updated","row":{
+            "threadId":"untouched","projectId":"p","title":"Not sent yet","empty":true,
+            "section":"active","orderKey":"b","updatedAt":"2026-12-15T10:10:00Z",
+            "providerInstanceId":"scripted","modelSelection":{"instanceId":"scripted","model":"scripted-model"}
+        }}),
+    );
+    let _ = rx.try_iter().count();
+    tap(&mut rt, "untouched");
+    rt.frame(1. / 60.);
+    let opened = rect(&rt, "composer");
+    let stream = rx
+        .try_iter()
+        .find(|call| call["params"]["input"]["threadId"] == "untouched")
+        .expect("the thread is followed");
+    deliver(
+        &mut rt,
+        stream["id"].as_str().unwrap(),
+        json!({"kind":"snapshot","projection":{"thread":{"id":"untouched"},"runs":[],"visibleTurnItems":[]}}),
+    );
+    rt.frame(1. / 60.);
+    assert_eq!(rect(&rt, "composer"), opened);
 }
 
 #[test]

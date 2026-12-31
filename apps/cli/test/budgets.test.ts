@@ -43,8 +43,8 @@ const LONG_THREAD_TURNS = [30, 60] as const;
 const INBOX_CAP = 500;
 
 const CEILINGS = {
-  "sidebar cold": { bytes: 21_500 },
-  "sidebar one change": { bytes: 530 },
+  "sidebar cold": { bytes: 21_700 },
+  "sidebar one change": { bytes: 540 },
   "sidebar one change, a thread at its issue cap": { bytes: 4_900 },
   "sidebar one change, a grouped thread at its tag cap": { bytes: 1_300 },
   "sidebar, nothing changed": { bytes: 19, rows: 0 },

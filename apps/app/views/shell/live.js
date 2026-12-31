@@ -1601,6 +1601,7 @@ module.exports = {
           threadId: thread.threadId,
           projectId: thread.projectId,
           noProject: thread.noProject,
+          empty: thread.empty,
           title: thread.title,
           machine: thread.machine,
           machineIcon: thread.machine

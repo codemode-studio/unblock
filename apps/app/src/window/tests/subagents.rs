@@ -173,7 +173,7 @@ fn in_the_main_view(source: &str) -> (Runtime<Window>, Receiver<Value>) {
 
 #[test]
 fn a_subagent_in_the_main_view_leads_back_to_its_parent() {
-    let (mut rt, rx) = in_the_main_view("mcp");
+    let (mut rt, _rx) = in_the_main_view("mcp");
     let header = rect(&rt, "header-parent");
     let title = rect(&rt, "header-title");
     assert!(header[0] + header[2] <= title[0], "{header:?} {title:?}");
@@ -191,7 +191,6 @@ fn a_subagent_in_the_main_view_leads_back_to_its_parent() {
     );
     rt.click("header-parent");
     rt.frame(0.5);
-    stream_of(&sent(&rx), "t");
     assert!(rt.find("header-parent").is_none());
     assert!(shows(&rt, "The answer of Live."));
 }
@@ -887,7 +886,6 @@ fn a_thread_its_provider_runs_says_what_it_is_and_leads_to_its_parent() {
     );
     rt.click("subagent-bar-parent");
     rt.frame(0.5);
-    stream_of(&sent(&rx), "t");
     assert!(shows(&rt, "The answer of Live."));
 }
 

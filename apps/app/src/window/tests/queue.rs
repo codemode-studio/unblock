@@ -144,6 +144,12 @@ fn a_row_shows_its_actions_wherever_the_pointer_is() {
             "pointer at {at} of the row"
         );
     }
+    for run in ["r2", "r3"] {
+        let [edit, cancel, send] =
+            ["edit", "cancel", "send"].map(|action| rect(&rt, &format!("queue-{action}-{run}")));
+        let gaps = [cancel[0] - edit[0] - edit[2], send[0] - cancel[0] - cancel[2]];
+        assert_eq!(gaps, [4., 4.], "the actions of {run}");
+    }
 }
 
 pub(super) fn alt_arrow(rt: &mut Runtime<Window>, key: &str, arrow: rune::Key) {

@@ -2898,7 +2898,10 @@ fn an_attached_image_shows_in_its_message_once_the_kernel_says_where_it_is() {
                 "id":"u","type":"user_message","messageId":"m","text":"Look","ordinal":1,
                 "attachments":[{"type":"image","id":"t-1-png","name":"screen.png","mimeType":"image/png","sizeBytes":9}]}}]}}),
     );
-    assert!(shows(&rt, "screen.png"));
+    assert!(
+        rect(&rt, "media-user-att-u")[3] > 100.,
+        "it has its place before it is here"
+    );
     let call = media_call(&rx).expect("an attached image asks where its file is");
     reply(
         &mut rt,

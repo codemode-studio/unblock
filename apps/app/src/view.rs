@@ -521,6 +521,8 @@ struct ListState {
     offset: Rc<Cell<f32>>,
     at_bottom: Rc<Cell<bool>>,
     footer_h: rune::Live<f32>,
+    /// It isn't in the window yet, so nothing in it has been measured.
+    opening: bool,
     revealing: bool,
     count: usize,
     key: JsFn,
@@ -812,7 +814,10 @@ impl Motion {
         let footer_h = previous
             .as_ref()
             .map(|s| s.footer_h.clone())
-            .unwrap_or_else(|| rune::Live::new(102.));
+            .unwrap_or_else(|| rune::Live::new(0.));
+        let opening = previous
+            .as_ref()
+            .is_none_or(|s| s.mounted.strong_count() == 0);
         let mut reveal = None;
         if !switching
             && !self.reduced.get()
@@ -839,6 +844,7 @@ impl Motion {
                 offset,
                 at_bottom,
                 footer_h,
+                opening,
                 revealing: ctx
                     .obj_get_str(list, "scrollToIndex")
                     .and_then(|v| v.as_f64())
@@ -988,6 +994,7 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
         let mut overscan = 0.35;
         let mut footer_reserve_el: Option<El> = None;
         let mut stage_key: Option<String> = None;
+        let mut opening = false;
         if let Some(id) = args.string("list")
             && let Some(state) = motion.lists.borrow_mut().get_mut(id)
         {
@@ -998,11 +1005,19 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
                 if state.revealing {
                     viewport = viewport.scroll_margin(reserve_h);
                 }
-                footer_reserve_el = Some(rune::el().w_full().live_height(&state.footer_h));
+                opening = state.opening;
+                if !opening {
+                    footer_reserve_el = Some(rune::el().w_full().live_height(&state.footer_h));
+                }
                 let footer_h = state.footer_h.clone();
+                let redraw = motion.clone();
                 footer = Some(node.on_layout_tx(move |_: &mut Window, [_, _, _, h], tx| {
                     footer_h.set(h);
-                    tx.live_only();
+                    if opening {
+                        redraw.invalidate();
+                    } else {
+                        tx.live_only();
+                    }
                 }));
             }
             let offset = state.offset.clone();
@@ -1158,11 +1173,14 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
             if let Some(key) = stage_key {
                 stage = stage.key(&key);
             }
-            Ok(stage.child(with_bar(viewport.children(children))).child(
-                footer
-                    .pin(Some(0.), None, Some(0.), Some(0.))
-                    .frame_motion(Anim::INSTANT),
-            ))
+            let footer = if opening {
+                footer.w_full().shrink_by(0.)
+            } else {
+                footer.pin(Some(0.), None, Some(0.), Some(0.))
+            };
+            Ok(stage
+                .child(with_bar(viewport.children(children)))
+                .child(footer.frame_motion(Anim::INSTANT)))
         } else {
             children.push(list);
             Ok(with_bar(viewport.children(children)))
@@ -2119,6 +2137,7 @@ fn island(motion: Rc<Motion>) -> HostNode {
             .remove(&id)
             .and_then(|island| Some((island.mounted.upgrade()?, island)));
         let eases = previous.is_some() && !reduced;
+        let lands = previous.is_none() && !scrolled_up;
         let (mounted, mut island) = previous
             .unwrap_or_else(|| {
                 let mounted = Arc::new(());
@@ -2157,7 +2176,7 @@ fn island(motion: Rc<Motion>) -> HostNode {
             island.room.snap(line + gap);
         }
         if entering {
-            island.shown.snap(ISLAND_FADE);
+            island.shown.snap(if lands { 1. } else { ISLAND_FADE });
         }
         if !showing {
             island.room.set(0.);
@@ -2220,13 +2239,17 @@ fn island(motion: Rc<Motion>) -> HostNode {
         });
         let clipped = rune::row()
             .key("island-clip")
-            .live_width(island.width.smooth(ISLAND_WIDTH_SPRING))
             .justify_center()
             .items_end()
             .instant_changes()
             .clip_rounded(radius)
             .children(content);
-        let clipped = if now < island.until {
+        let clipped = if lands {
+            clipped
+        } else {
+            clipped.live_width(island.width.smooth(ISLAND_WIDTH_SPRING))
+        };
+        let clipped = if now < island.until && !lands {
             clipped.live_height(island.height.smooth(SWAP_SPRING))
         } else {
             clipped
@@ -2248,9 +2271,20 @@ fn island(motion: Rc<Motion>) -> HostNode {
         let widest = island.widest.clone();
         let width = island.width.clone();
         let redraw = motion.clone();
-        let frame = rune::row()
-            .w_full()
-            .live_height(island.room.smooth(SWAP_SPRING))
+        let frame = rune::row().w_full();
+        let frame = if lands {
+            frame
+        } else {
+            frame.live_height(island.room.smooth(SWAP_SPRING))
+        };
+        let seat = rune::row();
+        let seat = if lands && showing {
+            seat.w_full().pb(gap).instant_changes()
+        } else {
+            seat.pin(Some(0.), None, Some(0.), Some(gap))
+                .animated_changes()
+        };
+        let frame = frame
             .instant_changes()
             .data(mounted)
             .on_layout_tx(move |_: &mut Window, [_, _, w, _], tx| {
@@ -2263,10 +2297,7 @@ fn island(motion: Rc<Motion>) -> HostNode {
                 }
             })
             .child(
-                rune::row()
-                    .pin(Some(0.), None, Some(0.), Some(gap))
-                    .justify_center()
-                    .animated_changes()
+                seat.justify_center()
                     .child_exit(Transition::opacity())
                     .child_exit_motion(if reduced {
                         Anim::INSTANT
@@ -4139,12 +4170,13 @@ fn items_above(text: &str) -> impl Iterator<Item = ListItem> {
 /// parent's level. They take the markers of the list they join.
 fn nest_items(edit: &mut rune::TextEdit, out: bool) -> bool {
     let (from, to) = (edit.anchor.min(edit.focus), edit.anchor.max(edit.focus));
-    let to = to - usize::from(to > from && edit.text[..to].ends_with('\n'));
-    let start = edit.text[..from].rfind('\n').map_or(0, |at| at + 1);
-    let Some(item) = edit.text[start..].lines().next().and_then(ListItem::on) else {
+    let text = citation::without_labels(edit);
+    let to = to - usize::from(to > from && text[..to].ends_with('\n'));
+    let start = text[..from].rfind('\n').map_or(0, |at| at + 1);
+    let Some(item) = text[start..].lines().next().and_then(ListItem::on) else {
         return false;
     };
-    let above = || items_above(&edit.text[..start]);
+    let above = || items_above(&text[..start]);
     let indent = if out {
         above()
             .find(|above| above.indent < item.indent)
@@ -4173,7 +4205,7 @@ fn nest_items(edit: &mut rune::TextEdit, out: bool) -> bool {
     let mut inside = shift;
     let mut edits = Vec::new();
     let mut at = start;
-    for line in edit.text[start..].split('\n') {
+    for line in text[start..].split('\n') {
         let old = indent_of(line);
         let deeper = old > item.indent;
         if at > to && !deeper {
@@ -6058,6 +6090,13 @@ mod tests {
             assert_eq!(after(outer, false).as_deref(), Some(inner), "{outer}");
             assert_eq!(after(inner, true).as_deref(), Some(outer), "{inner}");
         }
+        let quote = "[Quote](un-citation://v1/here/t/m?text=-%20b&start=0&end=3&prefix=&suffix=)";
+        let mut edit = rune::TextEdit::new("- a\n");
+        edit.set_caret(4);
+        citation::cite(&mut edit, quote, None);
+        assert!(!nest_items(&mut edit, false));
+        assert_eq!(edit.pills().count(), 1);
+
         assert_eq!(
             after("9. a\n   10. b|\n       - c", true).as_deref(),
             Some("9. a\n10. b|\n    - c")

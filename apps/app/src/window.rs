@@ -5796,7 +5796,7 @@ mod tests {
 
     #[test]
     fn live_steering_drafts_follow_their_own_thread() {
-        let (mut rt, rx, _) = active_thread();
+        let (mut rt, rx, stream) = active_thread();
         rt.click("composer-t");
         rt.paste("focus");
         rt.update(|s, _| {
@@ -5809,14 +5809,10 @@ mod tests {
         for id in ["other", "t"] {
             rt.click(id);
             rt.frame(0.2);
-            let sub = rx
-                .try_iter()
-                .find(|v| v["method"] == "stream.subscribe")
-                .unwrap();
-            assert_eq!(sub["params"]["input"]["threadId"], id);
+            let opened = rx.try_iter().find(|v| v["method"] == "stream.subscribe");
             deliver(
                 &mut rt,
-                sub["id"].as_str().unwrap(),
+                opened.as_ref().map_or(&stream, |v| v["id"].as_str().unwrap()),
                 json!({"kind":"snapshot","projection":{
                     "runs":[{"id":"run","status":"running"}],"visibleTurnItems":[]
                 }}),
@@ -7459,7 +7455,6 @@ mod tests {
 
         rt.click("other");
         rt.frame(0.5);
-        assert_eq!(rx.try_recv().unwrap()["method"], "@effect/rpc/Interrupt");
         assert_eq!(
             rx.try_recv().unwrap()["params"]["input"]["threadId"],
             "other"
@@ -9812,7 +9807,6 @@ diff --git a/unresolved "b/\377"
         );
         rt.click("other");
         rt.frame(0.3);
-        assert_eq!(rx.try_recv().unwrap()["method"], "@effect/rpc/Interrupt");
         let other = rx.try_recv().unwrap();
         checkout_read(&rx, "/repo");
         deliver(
@@ -10315,11 +10309,13 @@ diff --git a/unresolved "b/\377"
         assert!(element(&rt, "thread-options").focusable);
         rt.click("t");
         rt.frame(0.3);
-        for id in ["other", "t"] {
-            assert_eq!(rx.try_recv().unwrap()["method"], "@effect/rpc/Interrupt");
-            assert_eq!(rx.try_recv().unwrap()["params"]["input"]["threadId"], id);
-            checkout_read(&rx, "/repo");
-        }
+        assert_eq!(
+            rx.try_recv().unwrap()["params"]["input"]["threadId"],
+            "other"
+        );
+        checkout_read(&rx, "/repo");
+        assert_eq!(rx.try_recv().unwrap()["method"], "@effect/rpc/Interrupt");
+        checkout_read(&rx, "/repo");
         assert_local_feedback(&rt, "header-t", "A message is queued");
         assert_eq!(
             element(&rt, "thread-options").label.as_deref(),
