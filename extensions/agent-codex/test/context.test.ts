@@ -29,11 +29,8 @@ it("names what a Codex rollout still sends, from its last compaction and without
       type: "compacted",
       payload: {
         replacement_history: [
-          said(
-            "user",
-            `# AGENTS.md instructions for ${FOLDER}/AGENTS.md\n${words(300)}`,
-            "agents_md.project",
-          ).payload,
+          said("user", `# AGENTS.md instructions for ${FOLDER}\n${words(300)}`, "agents_md.project")
+            .payload,
           { type: "compaction", encrypted_content: words(200) },
         ],
       },
@@ -52,7 +49,9 @@ it("names what a Codex rollout still sends, from its last compaction and without
   expect(Math.abs(parts.reduce((sum, { tokens }) => sum + tokens, 0) - 3_000)).toBeLessThan(
     parts.length,
   );
-  expect(byName.get("Memory files")?.items).toMatchObject([{ name: "AGENTS.md" }]);
+  expect(byName.get("Memory files")?.items).toMatchObject([
+    { name: "AGENTS.md", path: `${FOLDER}/AGENTS.md` },
+  ]);
   expect(byName.get("Skills")?.items).toEqual([
     { name: "verify", path: "/skills/verify/SKILL.md", tokens: expect.any(Number) },
   ]);

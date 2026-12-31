@@ -110,7 +110,8 @@ export const partsOf = (entries: ReadonlyArray<Entry>, folder: string | null, me
         tally.add("skills", size, { name: /<name>(.+?)<\/name>/.exec(words)?.[1] ?? "" });
       else if (kind.startsWith("host_skills.")) tally.skillList(words);
       else if (kind.startsWith("agents_md.") || MEMORY_FILE.test(words.slice(0, 400))) {
-        const path = MEMORY_FILE.exec(words)?.[1]?.trim();
+        const named = MEMORY_FILE.exec(words)?.[1]?.trim();
+        const path = named?.endsWith(".md") === false ? NodePath.join(named, "AGENTS.md") : named;
         tally.add(
           "memory",
           size,
