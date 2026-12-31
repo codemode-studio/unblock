@@ -123,7 +123,7 @@ const world = async () => {
       NodeFS.mkdirSync(NodePath.dirname(NodePath.join(tree, name)), { recursive: true });
       NodeFS.writeFileSync(NodePath.join(tree, name), text, { mode });
     };
-    write("apps/cli/src/main.ts", main);
+    write("dist/main.js", main);
     write("release.json", JSON.stringify({ version, commit: "0".repeat(40), updates }));
     write("bin/unblock", "#!/bin/sh\n", 0o755);
     write(
@@ -134,10 +134,8 @@ const world = async () => {
     write("sigstore-root.json", NodeFS.readFileSync(sigstore.trust.root, "utf8"));
     NodeFS.symlinkSync(process.execPath, NodePath.join(tree, "bin/node"));
     for (const name of ["crash.ts", "file-lock.ts", "home-pure.ts"]) {
-      NodeFS.copyFileSync(
-        NodePath.join(REPO, "apps/cli/src", name),
-        NodePath.join(tree, "apps/cli/src", name),
-      );
+      const file = NodePath.join("apps/cli/src", name);
+      write(file, NodeFS.readFileSync(NodePath.join(REPO, file), "utf8"));
     }
     NodeFS.mkdirSync(NodePath.join(tree, "scripts"));
     for (const name of [

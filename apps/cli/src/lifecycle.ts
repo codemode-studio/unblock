@@ -2,7 +2,6 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
-import * as NodeURL from "node:url";
 
 import * as KernelClient from "@unblock/client";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
@@ -16,6 +15,7 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as Bundled from "./bundled.ts";
 import { thrownIn } from "./crash.ts";
 import { launchLockPath } from "./file-lock.ts";
 import { DEFAULT_SPACE, InvalidSpaceId, isSpaceId, SPACE_ENV } from "./home.ts";
@@ -38,8 +38,6 @@ export const NOT_RUNNING = 3;
 /** How long `serve --detach` waits for the kernel to answer, and `un stop` for it to go: a little past the kernel's own limit. */
 const STARTUP_MS = 60_000;
 const STOP_LIMIT = `${(STOP_LIMIT_MS + 5_000) / 1000} seconds` as const;
-
-const MAIN = NodeURL.fileURLToPath(new URL("./main.ts", import.meta.url));
 
 export class KernelDidNotStart extends Schema.TaggedError<KernelDidNotStart>()(
   "KernelDidNotStart",
@@ -193,7 +191,15 @@ export const detach = (options: LaunchOptions) =>
     const pid = yield* Effect.callback<number, KernelDidNotStart>((resume) => {
       const child = NodeChildProcess.spawn(
         process.execPath,
-        [...process.execArgv, MAIN, "serve", "--log-level", options.level, "--space", paths.space],
+        [
+          ...process.execArgv,
+          Bundled.main,
+          "serve",
+          "--log-level",
+          options.level,
+          "--space",
+          paths.space,
+        ],
         {
           detached: true,
           stdio: ["ignore", fd, fd, "ipc"],

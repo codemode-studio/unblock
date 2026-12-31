@@ -10,6 +10,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as Bundled from "./bundled.ts";
 import { addRoot, ATTEMPT, HOST_PACKAGES, installHooks } from "./extension-modules.ts";
 
 const LINKED_PACKAGES = [...HOST_PACKAGES, "@types/node"];
@@ -121,6 +122,11 @@ export const layer = (builtinDirectory: string) =>
         }
         return Effect.tryPromise({
           try: () => {
+            const bundled =
+              NodePath.dirname(root) === builtinDirectory
+                ? Bundled.extensions.get(NodePath.basename(root))
+                : undefined;
+            if (bundled !== undefined) return bundled();
             const realRoot = NodeFS.realpathSync(root);
             addRoot(realRoot);
             const url = NodeURL.pathToFileURL(

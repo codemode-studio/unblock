@@ -2,6 +2,8 @@ import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
+import * as Bundled from "./bundled.ts";
+
 // An extension must share its process's copy of these packages: service keys
 // and Schema classes only match within one module instance.
 export const HOST_PACKAGES = ["effect", "@unblock/sdk", "@unblock/contracts"];
@@ -44,6 +46,8 @@ export const installHooks = (modules: ReadonlyMap<string, string>) => {
       const parent = context.parentURL;
       const root = parent === undefined ? undefined : rootOf(parent);
       if (parent === undefined || root === undefined) return nextResolve(specifier, context);
+      const bundled = Bundled.moduleUrl(specifier);
+      if (bundled !== undefined) return { url: bundled, format: "module", shortCircuit: true };
       if (isHostPackage(specifier)) {
         return nextResolve(specifier, { ...context, parentURL: import.meta.url });
       }

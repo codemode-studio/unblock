@@ -397,28 +397,36 @@ const build = async (commit: string, version: string, out: string) => {
     target.pnpm,
   );
   run("tar", ["-xzf", pnpm, "-C", unpacked, "package/pnpm"]);
-  run(
-    path.join(unpacked, "package/pnpm"),
-    [
-      "install",
-      "--frozen-lockfile",
-      "--prod",
-      "--config.ignore-scripts=true",
-      "--package-import-method=copy",
-      `--store-dir=${path.join(CACHE, "pnpm")}`,
-      "--reporter=silent",
-    ],
-    {
-      cwd: tree,
-      env: {
-        PATH: `${path.join(node, "bin")}:${process.env.PATH}`,
-        npm_config_cache: path.join(CACHE, "npm"),
-        npm_config_update_notifier: "false",
+  const install = (cwd: string, ...only: ReadonlyArray<string>) =>
+    run(
+      path.join(unpacked, "package/pnpm"),
+      [
+        "install",
+        "--frozen-lockfile",
+        ...only,
+        "--config.ignore-scripts=true",
+        "--package-import-method=copy",
+        `--store-dir=${path.join(CACHE, "pnpm")}`,
+        "--reporter=silent",
+      ],
+      {
+        cwd,
+        env: {
+          PATH: `${path.join(node, "bin")}:${process.env.PATH}`,
+          npm_config_cache: path.join(CACHE, "npm"),
+          npm_config_update_notifier: "false",
+        },
       },
-    },
-  );
+    );
+  install(tree, "--prod");
   for (const file of FOR_INSTALL) fs.rmSync(path.join(tree, file));
   prune(tree);
+  install(source, "--filter=@unblock/monorepo");
+  run(path.join(node, "bin/node"), [
+    path.join(source, "scripts/download/bundle.ts"),
+    tree,
+    path.join(tree, "dist"),
+  ]);
 
   fs.mkdirSync(path.join(tree, "bin"));
   executable(path.join(node, "bin/node"), path.join(tree, "bin/node"));

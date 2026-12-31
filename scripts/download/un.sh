@@ -30,4 +30,4 @@ if [ "${1:-} ${2:-}" = "serve --ensure" ]; then
   # Where this put `un`, which macOS leaves out until a person adds it.
   case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$PATH:$HOME/.local/bin" ;; esac
 fi
-exec "$here/node" "$tree/apps/cli/src/main.ts" "$@"
+exec "$here/node" "$tree/dist/main.js" "$@"

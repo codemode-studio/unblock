@@ -8,6 +8,8 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as Bundled from "./bundled.ts";
+
 export const STALL_LIMIT_ENV = "UNBLOCK_STALL_LIMIT";
 export const DEFAULT_STALL_LIMIT_SECONDS = 30;
 
@@ -68,6 +70,7 @@ interface WorkerData {
   readonly logFile: string | undefined;
   readonly spaceExtensionsDir: string;
   readonly builtinExtensionsDir: string;
+  readonly bundleDir: string | undefined;
 }
 
 const watchdogInWorker = () => {
@@ -130,8 +133,26 @@ const watchdogInWorker = () => {
     return undefined;
   };
 
+  const bundles = new Map<string, ReadonlyArray<string>>();
+  /** The file a line of the bundle came from, which the bundler names above its code. */
+  const sourceAt = (file: string, line: number) => {
+    if (path.dirname(file) !== data.bundleDir) return file;
+    try {
+      const lines = bundles.get(file) ?? fs.readFileSync(file, "utf8").split("\n");
+      bundles.set(file, lines);
+      const named = lines
+        .slice(0, line)
+        .findLast((each) => /^\/\/ \S+\/\S+\.[cm]?[jt]s$/.test(each));
+      if (named === undefined) return file;
+      return path.join(path.dirname(data.builtinExtensionsDir), named.slice(3));
+    } catch {
+      return file;
+    }
+  };
+
   const blameFromUrl = (
     urlStr: string,
+    line: number,
   ): { readonly extension: string; readonly source: "space" | "builtin" } | undefined => {
     if (!urlStr) return undefined;
     let filePath = urlStr;
@@ -142,6 +163,7 @@ const watchdogInWorker = () => {
         return undefined;
       }
     }
+    filePath = sourceAt(filePath, line);
     const sources: ReadonlyArray<readonly ["space" | "builtin", string]> = [
       ["space", data.spaceExtensionsDir],
       ["builtin", data.builtinExtensionsDir],
@@ -248,7 +270,8 @@ const watchdogInWorker = () => {
         if (enableError !== null) return settle(undefined);
         session?.once("Debugger.paused", (paused) => {
           const onStack = paused.params.callFrames.flatMap((frame) => {
-            const found = blameFromUrl(frame.url || scripts.get(frame.location.scriptId) || "");
+            const { scriptId, lineNumber } = frame.location;
+            const found = blameFromUrl(frame.url || scripts.get(scriptId) || "", lineNumber);
             return found === undefined ? [] : [found];
           });
           const found = onStack.find(({ source }) => source === "space") ?? onStack[0];
@@ -354,6 +377,7 @@ export const start = (options: {
           logFile: options.logFile,
           spaceExtensionsDir: realPathOf(options.spaceExtensionsDir),
           builtinExtensionsDir: realPathOf(options.builtinExtensionsDir),
+          bundleDir: Bundled.folder,
         };
         const worker = new Worker(workerSource, { eval: true, workerData });
         worker.unref();
