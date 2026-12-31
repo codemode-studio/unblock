@@ -662,6 +662,9 @@ function familyChanged({ chunk, result, error }) {
 
 const isSubagent = (thread) => thread?.lineage?.relationshipToParent === "subagent";
 
+/** Whether `thread` is a subagent its provider runs, which takes no messages. */
+const runsOnItsOwn = (thread) => isSubagent(thread) && thread.creationSource === "provider";
+
 function hasFamily() {
   if (isSubagent(selectedThread) || subagents.size) return true;
   for (const page of [items, older?.items])
@@ -1682,7 +1685,7 @@ function contextTab(input) {
  * quotes in, or null without one: a request stands in its place, or the thread went on elsewhere.
  */
 function composerBeside(threadId) {
-  if (selectedThread?.id !== threadId || isSubagent(selectedThread)) return null;
+  if (selectedThread?.id !== threadId || runsOnItsOwn(selectedThread)) return null;
   if (selectedThread.handoff?.state === "departed") return null;
   if (requestCard.pending([...items.values()], decisions, runtimeRequests)) return null;
   const { put, ...held } = timeline.pageNotes(threadId);
@@ -3418,24 +3421,22 @@ function content(view, input, drawing) {
           }
         : null,
     mostAccess: input.mostAccess,
-    readOnly:
-      isSubagent(selectedThread) && selectedThread.creationSource === "provider"
-        ? {
-            subagent: subagentsView.ordered(worksAs)[0] ?? {
-              driver: agentsOf(threadId).find(
-                ({ id }) => id === selectedThread.modelSelection.instanceId,
-              )?.driver,
-              providerInstanceId: selectedThread.modelSelection.instanceId,
-              modelSelection: selectedThread.modelSelection,
-            },
-            providers: agentsOf(threadId),
-            openParent: input.sideChatOf
-              ? undefined
-              : () =>
-                  timeline.patch(threadId, { openThread: selectedThread.lineage.parentThreadId }),
-            stop: backgroundWork.stopSubagent(threadId),
-          }
-        : null,
+    readOnly: runsOnItsOwn(selectedThread)
+      ? {
+          subagent: subagentsView.ordered(worksAs)[0] ?? {
+            driver: agentsOf(threadId).find(
+              ({ id }) => id === selectedThread.modelSelection.instanceId,
+            )?.driver,
+            providerInstanceId: selectedThread.modelSelection.instanceId,
+            modelSelection: selectedThread.modelSelection,
+          },
+          providers: agentsOf(threadId),
+          openParent: input.sideChatOf
+            ? undefined
+            : () => timeline.patch(threadId, { openThread: selectedThread.lineage.parentThreadId }),
+          stop: backgroundWork.stopSubagent(threadId),
+        }
+      : null,
     fork: bot
       ? null
       : (runId) => {

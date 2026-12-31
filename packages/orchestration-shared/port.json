@@ -176,7 +176,7 @@
       "upstream": "packages/shared/src/assistantCitations.ts",
       "local": "src/assistantCitations.ts",
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
-      "patch": "A page note, a terminal quote and a secret are said in plain words wherever a citation is"
+      "patch": "A page note, a terminal quote and a secret are said in plain words wherever a citation is, and a quote can't call a skill"
     },
     {
       "upstream": "packages/shared/src/assistantInsights.ts",

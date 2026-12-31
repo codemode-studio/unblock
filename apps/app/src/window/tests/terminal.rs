@@ -500,6 +500,33 @@ fn what_the_shell_printed_is_quoted_in_the_message() {
 }
 
 #[test]
+fn a_subagents_terminal_offers_quote_only_when_it_takes_messages() {
+    for (source, takes_messages) in [("mcp", true), ("provider", false)] {
+        let shell = Shell::new();
+        let (mut rt, rx) = shell.runtime();
+        let thread = connect(&mut rt, &rx);
+        let subagent = json!({"id": "t", "creationSource": source,
+            "modelSelection": {"instanceId": "agent", "model": "demo"},
+            "lineage": {"parentThreadId": "parent", "relationshipToParent": "subagent"}});
+        deliver(
+            &mut rt,
+            &thread,
+            json!({"kind": "snapshot", "projection": {"thread": subagent, "runs": [], "visibleTurnItems": []}}),
+        );
+        open_surface(&mut rt, "surface-terminal");
+        let list = next_call(&rx, "terminal.list");
+        reply(&mut rt, &list, json!({"terminals": [session(17)]}));
+        menu(&mut rt);
+        assert_eq!(rt.find("composer-t").is_some(), takes_messages, "{source}");
+        assert_eq!(
+            rt.find("terminal-quote").is_some(),
+            takes_messages,
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn quote_is_gone_while_the_terminal_covers_the_message() {
     let (mut rt, _rx, shell) = started();
     shell.prints("copy me");
