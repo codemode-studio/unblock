@@ -376,6 +376,8 @@ function stateOf(threadId) {
       ran: null,
       done: null,
       replyFocus: 0,
+      recalled: null,
+      recalls: 0,
       focusNext: false,
       passage: null,
       peek: null,
@@ -4994,6 +4996,24 @@ function addMenu(state, actions) {
   ];
 }
 
+/** Puts the message sent before the one shown, or after it, in the composer. Its draft waits. */
+function recall(state, { messages, more }, step, text) {
+  const { id, written, edits } = state.recalled?.id
+    ? state.recalled
+    : { written: text, edits: new Map() };
+  const at = id && text.trim() ? messages.findIndex((message) => message.id === id) : -1;
+  if (at >= 0) edits.set(id, text);
+  const next = Math.max(at - step, -1);
+  if (next === at && !id) return;
+  if (next >= messages.length - 1) more();
+  if (next >= messages.length) return;
+  const message = messages[next];
+  state.recalled = message
+    ? { id: message.id, written, edits, text: edits.get(message.id) ?? message.text }
+    : { text: written };
+  state.recalls++;
+}
+
 function composer(thread, request, providers, actions, draftControls, failure, isCentered = false) {
   const threadId = thread.threadId;
   if (thread.move?.state === "departed") return movedNotice(thread, actions);
@@ -5042,6 +5062,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
 
   const submit = ({ text: given, primary, caret }) => {
     references.leave();
+    if (!editing) state.recalled = null;
     const typed = actions?.nameSecrets?.(given, caret) ?? given;
     const asked = actions?.sideChat && !draftControls && !editing ? sideQuestion(typed) : null;
     if (asked === "") return actions.sideChat({});
@@ -5116,6 +5137,13 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       ? {
           onTrigger: (word) => references.follow(refer, word),
           onChoose: pointing?.onChoose,
+        }
+      : {}),
+    ...(actions?.sent && !editing
+      ? {
+          onHistory: ({ step, text: written }) => recall(state, actions.sent(), step, written),
+          recallRequest: state.recalls,
+          ...(state.recalled ? { recalled: state.recalled.text } : {}),
         }
       : {}),
     ...(state.referred

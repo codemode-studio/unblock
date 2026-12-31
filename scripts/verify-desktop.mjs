@@ -612,6 +612,28 @@ const check = async (socket) => {
       await tap("thread-find-dismiss");
       passed("Find scrolled to the first matching message and advanced to the latest one");
 
+      await tap("composer-" + threadId);
+      const arrow = (key) => input({ type: "key", name: key }, { type: "key-up", name: key });
+      const composed = (text) =>
+        until(
+          (shown) => (shown.find((e) => e.key === "composer-" + threadId)?.text ?? "") === text,
+          `The composer does not hold “${text}”`,
+        );
+      const [latest, earlier] = messages
+        .filter(([role]) => role === "user")
+        .map(([, text]) => text)
+        .toReversed();
+      await arrow("ArrowUp");
+      await composed(latest);
+      await arrow("ArrowUp");
+      await composed(earlier);
+      await capture("recalled");
+      await arrow("ArrowDown");
+      await composed(latest);
+      await arrow("ArrowDown");
+      await composed("");
+      passed("The arrows brought back what was sent and returned to the empty composer");
+
       const other = join(repo, "..", "unblock");
       const { project: empty } = await run("projects.create", {
         folder: other,

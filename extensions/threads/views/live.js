@@ -1315,6 +1315,20 @@ function begin(threadId, text, queued) {
   return submission;
 }
 
+/** What the user sent in the open thread, latest first, and what brings the messages before it. */
+function sentMessages() {
+  const sent = [];
+  const add = ({ id, messageId = id, createdBy = "user", scheduledTaskId, text }) => {
+    if (createdBy === "user" && !scheduledTaskId && text?.trim() && text !== sent.at(-1)?.text)
+      sent.push({ id: messageId, text });
+  };
+  for (const list of [older?.items, items])
+    for (const item of list?.values() ?? []) if (item.type === "user_message") add(item);
+  for (const { status, userMessageId } of runs.values())
+    if (status === "queued" && messages.has(userMessageId)) add(messages.get(userMessageId));
+  return { messages: sent.toReversed(), more: () => older?.load() };
+}
+
 /** Gives the composer back to the thread's own draft, which takes the edit's comments if `keepNotes`. */
 function closeQueuedEdit(threadId, keepNotes = false) {
   queuedEdit.end(threadId);
@@ -3283,6 +3297,7 @@ function content(view, input, drawing) {
     elsewhere: !!current.machine,
     canCenterEmpty: !bot?.isCard && !bot?.hasRoutines && (!thread || canCenterEmpty),
     send: (text, primary, reply) => sendNew(text, primary, reply),
+    sent: sentMessages,
     stop: pending ? undefined : () => command("threads.interrupt", { threadId, runId: running.id }),
     drawChange: changeCards.draw,
     sideChat:

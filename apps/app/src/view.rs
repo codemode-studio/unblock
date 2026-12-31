@@ -3849,6 +3849,7 @@ struct TextField {
     /// The last of each that was done, since the view can be drawn again before it is.
     referred: Rc<Cell<Option<f64>>>,
     cited: Rc<Cell<Option<f64>>>,
+    recalled: Rc<Cell<Option<f64>>>,
     submitted: Rc<Cell<Option<f64>>>,
     focus_id: Option<String>,
     value_version: Option<f64>,
@@ -3908,6 +3909,20 @@ fn submit(fields: &TextFields, id: &str, primary: bool, window: &mut Window, tx:
 }
 
 /// Tells the view which word at the caret now names something, or that none does any more.
+/// Whether an arrow in `edit` steps past its text rather than moving the caret in it: up from its
+/// start, down from its end once something was `recalled`, and either one while that is untouched.
+fn leaves_text(edit: &rune::TextEdit, up: bool, recalled: Option<&str>) -> bool {
+    if edit.anchor != edit.focus || edit.preedit().is_some() {
+        return false;
+    }
+    let at_end = edit.focus == edit.text.len();
+    if up {
+        edit.focus == 0 || at_end && recalled.is_some_and(|text| citation::message(edit) == text)
+    } else {
+        at_end && recalled.is_some()
+    }
+}
+
 fn follow_trigger(fields: &TextFields, id: &str, window: &mut Window, tx: &mut rune::Tx) {
     let now = window.text_fields.get(id).and_then(reference::trigger);
     tell_trigger(fields, id, now, window, tx);
@@ -4447,12 +4462,15 @@ fn text_field(
         let reference_request = args.number("referenceRequest");
         let submit_request = args.number("submitRequest");
         let citation_request = args.number("citationRequest");
+        let recall_request = args.number("recallRequest");
         let referred = field.referred.clone();
         let cited = field.cited.clone();
+        let filled = field.recalled.clone();
         let submitted = field.submitted.clone();
         if !field.region.is_mounted() {
             referred.set(reference_request);
             cited.set(citation_request);
+            filled.set(recall_request);
             submitted.set(submit_request);
         }
         let referring = args.string("reference").map(str::to_owned);
@@ -4464,6 +4482,7 @@ fn text_field(
         let refocus = field.region.is_mounted() && field.focus_request != request;
         field.focus_request = request;
         let citation = args.string("citation").map(str::to_owned);
+        let recalled = args.string("recalled").map(str::to_owned);
         let cited_at = args.number("citationAt").map(|at| at as usize);
         field.focus_id = args.string("focusId").map(str::to_owned);
         let focus_id = field.focus_id.clone().unwrap_or_else(|| id.clone());
@@ -4524,6 +4543,8 @@ fn text_field(
                 let [fields, watched, escapes] = [fields.clone(), fields.clone(), fields.clone()];
                 let down = down.clone();
                 let next_value = next_value.clone();
+                let recalled = recalled.clone();
+                let recalling = recalled.clone();
                 let mut cache = md_cache.borrow_mut();
                 let decorations =
                     markdown.then(|| cache.resolve(&citation::without_labels(edit), &md_theme));
@@ -4649,8 +4670,13 @@ fn text_field(
                             && (key.mods.shift || step_on_return)
                             && !key.mods.primary()
                             && !key.mods.alt;
+                        let edit = window.text_fields.get(&escaping);
                         if (enter
                             || matches!(key.key, rune::Key::Up | rune::Key::Down) && plain(key))
+                            && (single_line
+                                || edit.is_none_or(|edit| {
+                                    leaves_text(edit, key.key == rune::Key::Up, recalled.as_deref())
+                                }))
                             && let Some(handler) = escapes
                                 .borrow()
                                 .get(&escaping)
@@ -4661,7 +4687,12 @@ fn text_field(
                             } else {
                                 1.
                             };
-                            handler.run(window, tx, vec![("step", Data::Number(step))]);
+                            let text = edit
+                                .map(|edit| citation::message(edit).into_owned())
+                                .unwrap_or_default();
+                            let told =
+                                vec![("step", Data::Number(step)), ("text", Data::String(text))];
+                            handler.run(window, tx, told);
                             return true;
                         }
                         if key.key != rune::Key::Escape || tx.key_repeat() {
@@ -4898,6 +4929,28 @@ fn text_field(
                             }),
                     );
                 }
+                if let (Some(request), Some(text)) = (recall_request, &recalling)
+                    && filled.get() != recall_request
+                {
+                    let filled = filled.clone();
+                    let target = id.clone();
+                    let fields = editor_fields.clone();
+                    let text = text.clone();
+                    let token = region_token.clone();
+                    field = field.child(
+                        el().key(format!("{id}-recall-{request}"))
+                            .pin(Some(0.), Some(0.), None, None)
+                            .size(0., 0.)
+                            .on_mount(move |window: &mut Window, tx| {
+                                filled.set(Some(request));
+                                let edit = window.text_fields.entry(target.clone()).or_default();
+                                citation::fill(edit, &text);
+                                tx.invalidate_region(token.clone());
+                                changed(&fields, &target, window, tx);
+                                tell_trigger(&fields, &target, None, window, tx);
+                            }),
+                    );
+                }
                 if let (Some(request), Some(source)) = (reference_request, &referring)
                     && referred.get() != reference_request
                 {
@@ -4957,6 +5010,8 @@ fn text_field(
                 | "citation"
                 | "citationRequest"
                 | "citationAt"
+                | "recalled"
+                | "recallRequest"
                 | "onTrigger"
                 | "onChoose"
                 | "reference"

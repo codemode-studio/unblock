@@ -394,3 +394,73 @@ fn a_skill_with_a_file_opens_it_and_a_command_stays_text() {
     );
     assert_eq!(read["params"]["input"]["relativePath"], "SKILL.md");
 }
+
+#[test]
+fn up_brings_back_what_was_sent_latest_first_and_down_returns_to_the_draft() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let sent = |n: u32, by: &str, text: &str| {
+        json!({"position":n,"item":{"id":format!("i{n}"),"messageId":format!("m{n}"),"runId":format!("r{n}"),
+            "type":"user_message","createdBy":by,"status":"completed","text":text}})
+    };
+    let linked = "Look at [src/main.rs](src/main.rs)";
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","hasMoreHistory":true,"historyCursor":"c1",
+            "projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":[
+                sent(2, "user", linked), sent(3, "user", "/review\nboth files"),
+                sent(4, "agent", "A task ended"), sent(5, "user", "/review")]}}),
+    );
+    rt.frame(0.3);
+    rt.click("composer-t");
+    types(&mut rt, "a draft");
+
+    press(&mut rt, rune::Key::Up);
+    assert_eq!(message(&rt), "a draft", "the caret goes to the start first");
+    press(&mut rt, rune::Key::Up);
+    assert_eq!(message(&rt), "/review");
+    assert!(rt.find("references").is_none(), "no menu takes the arrows");
+    press(&mut rt, rune::Key::Up);
+    assert_eq!(
+        message(&rt),
+        "/review\nboth files",
+        "an agent's message is not mine"
+    );
+    types(&mut rt, " again");
+    press(&mut rt, rune::Key::Up);
+    assert_eq!(
+        message(&rt),
+        "/review\nboth files again",
+        "an edited one is text to move in"
+    );
+    press(&mut rt, rune::Key::Up);
+    press(&mut rt, rune::Key::Up);
+    assert_eq!(message(&rt), linked);
+
+    let calls: Vec<_> = rx.try_iter().collect();
+    let earlier = calls
+        .iter()
+        .find(|call| call["params"]["id"] == "threads.history")
+        .expect("the messages before the loaded ones are asked for");
+    reply(
+        &mut rt,
+        earlier,
+        json!({"items":[sent(1, "user", "The first one")],"hasMoreHistory":false,"nextCursor":null}),
+    );
+    press(&mut rt, rune::Key::Up);
+    assert_eq!(message(&rt), "The first one");
+    press(&mut rt, rune::Key::Up);
+    assert_eq!(message(&rt), "The first one");
+
+    for text in [
+        linked,
+        "/review\nboth files again",
+        "/review",
+        "a draft",
+        "a draft",
+    ] {
+        press(&mut rt, rune::Key::Down);
+        assert_eq!(message(&rt), text);
+    }
+}
