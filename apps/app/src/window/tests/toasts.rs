@@ -158,4 +158,70 @@ fn the_undo_key_takes_back_what_was_done_last() {
     undo_key(&mut rt);
     rt.update(|s, _| assert_eq!(s.text_fields["composer-t"].text, ""));
     assert!(rt.find(&format!("undo-{third}")).is_some());
+
+    discard(&mut rt, &rx, "Fourth idea");
+    rt.click("composer-t");
+    rt.paste("Written before the fourth");
+    rt.frame(0.1);
+    discard(&mut rt, &rx, "Fifth idea");
+    rt.click("composer-t");
+    rt.frame(0.1);
+    undo_key(&mut rt);
+    assert_eq!(rows(&rt).len(), 3);
+    rt.click("composer-t");
+    rt.frame(0.1);
+    undo_key(&mut rt);
+    rt.update(|s, _| assert_eq!(s.text_fields["composer-t"].text, ""));
+    assert_eq!(rows(&rt).len(), 3, "an older toast took the key");
+}
+
+#[test]
+fn the_undo_key_stays_with_a_new_draft_written_since() {
+    let (mut rt, rx) = live_header();
+    let first = discard(&mut rt, &rx, "First idea");
+    write_draft(&mut rt, &rx, "Second idea");
+    undo_key(&mut rt);
+    assert!(rt.find(&format!("discarded-{first}")).is_some());
+    rt.update(|s, _| {
+        let kept = |edit: &rune::TextEdit| edit.text == "Second idea";
+        assert!(!s.text_fields.values().any(kept), "the text was not undone");
+    });
+}
+
+fn tab(rt: &mut Runtime<Window>) -> Option<String> {
+    press(rt, rune::Key::Tab);
+    rt.frame(0.1);
+    let mut focused = None;
+    rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+    focused
+}
+
+#[test]
+fn toasts_stay_open_until_both_the_pointer_and_the_keyboard_leave() {
+    let (mut rt, rx) = live_header();
+    let first = discard(&mut rt, &rx, "First idea");
+    let second = discard(&mut rt, &rx, "Second idea");
+    let waits = |rt: &mut Runtime<Window>, why: &str| {
+        rt.frame(9.);
+        rt.frame(0.1);
+        for id in [&first, &second] {
+            assert!(rt.find(&format!("discarded-{id}")).is_some(), "{why}");
+        }
+    };
+    let undo =
+        |focused: &Option<String>| focused.as_ref().is_some_and(|key| key.starts_with("undo-"));
+    hover(&mut rt, &format!("discarded-{second}"));
+    while !undo(&tab(&mut rt)) {}
+    rt.pointer_move(400., 60.);
+    waits(&mut rt, "they closed under the keyboard");
+
+    hover(&mut rt, &format!("discarded-{second}"));
+    while undo(&tab(&mut rt)) {}
+    waits(&mut rt, "they closed under the pointer");
+
+    rt.pointer_move(400., 60.);
+    rt.frame(0.1);
+    rt.frame(9.);
+    rt.frame(0.1);
+    assert!(rt.find(&format!("discarded-{first}")).is_none());
 }

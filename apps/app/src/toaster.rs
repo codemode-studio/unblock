@@ -29,8 +29,10 @@ pub(crate) struct Toaster {
     on_close: Option<Press>,
     undos: Vec<Undo>,
     on_undo: Option<Press>,
-    /// Whether the person wrote something since the last toast with an Undo showed.
-    pub(crate) typed: bool,
+    /// The text fields written in since each toast showed.
+    written: HashMap<String, HashSet<String>>,
+    pointed: bool,
+    focused: bool,
 }
 
 /// What a listed toast can take back, and the discarded draft it brings back, if it is one.
@@ -119,15 +121,19 @@ impl Toaster {
             if self.closed.contains(key) || self.id(key).is_some() {
                 continue;
             }
-            if self.undos.iter().any(|undo| undo.toast == *key) {
-                self.typed = false;
-            }
             self.stack.step(ToastEvent::Shown {
                 key: key.clone(),
                 options: (),
                 secs: *seconds,
                 now,
             });
+        }
+    }
+
+    pub(crate) fn wrote(&mut self, field: &str) {
+        for entry in self.stack.entries() {
+            let written = self.written.entry(entry.key.clone()).or_default();
+            written.insert(field.to_owned());
         }
     }
 
@@ -152,6 +158,7 @@ impl Toaster {
         }
         self.heights.remove(key);
         self.swipes.remove(key);
+        self.written.remove(key);
     }
 
     fn close(&mut self, key: &str, now: f64) {
@@ -215,7 +222,10 @@ pub(crate) fn undo_key(window: &mut Window, event: &rune::KeyEvent, tx: &mut run
     let Some((undo, press)) = toaster.newest_undo() else {
         return false;
     };
-    let writing = toaster.typed && tx.text_focused();
+    let written = toaster.written.get(&undo.toast);
+    let writing = tx
+        .focused()
+        .is_some_and(|field| written.is_some_and(|fields| fields.contains(field)));
     drop(toaster);
     let pressed = rune::Chord::parse("mod+z").is_ok_and(|chord| chord.matches_tx(event, tx));
     if !pressed || writing || tx.key_repeat() || window.shortcut_condition("terminalFocus", tx) {
@@ -241,13 +251,17 @@ fn step(motion: &Motion, event: ToastEvent<()>, tx: &mut rune::Tx) {
     }
 }
 
-fn hovered(motion: &Motion, inside: bool, tx: &mut rune::Tx) {
+/// Keeps the stack open while the pointer or the keyboard is in it.
+fn attend(motion: &Motion, tx: &mut rune::Tx, change: impl FnOnce(&mut Toaster)) {
     let now = motion.now();
-    let event = if inside {
+    let mut toaster = motion.toaster.borrow_mut();
+    change(&mut toaster);
+    let event = if toaster.pointed || toaster.focused {
         ToastEvent::PointerOver { now }
     } else {
         ToastEvent::PointerLeft { now }
     };
+    drop(toaster);
     step(motion, event, tx);
 }
 
@@ -456,8 +470,13 @@ pub(crate) fn node(motion: Rc<Motion>) -> HostNode {
             .pin(Some(x), top, None, bottom)
             .size(width, reach)
             .animated_changes()
-            .on_hover_change(move |_: &mut Window, inside, tx| hovered(&over, inside, tx))
-            .on_focus_within_change(move |_: &mut Window, inside, tx| hovered(&within, inside, tx))
+            .on_hover_change(move |_: &mut Window, inside, tx| {
+                attend(&over, tx, |toaster| toaster.pointed = inside);
+            })
+            .on_focus_within_change(move |_: &mut Window, inside, tx| {
+                let by_keyboard = inside && tx.focus_visible();
+                attend(&within, tx, |toaster| toaster.focused = by_keyboard);
+            })
             .children(stacked);
         Ok(match thrown {
             Some(edge) => region
