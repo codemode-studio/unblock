@@ -1,11 +1,10 @@
 #!/usr/bin/env node
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
-import * as NodePath from "node:path";
 
 import { tryFastRun } from "./fast-run.ts";
 import { tryFastServe } from "./fast-serve.ts";
-import { homeFolder, isSpaceId, SPACE_ENV } from "./home-pure.ts";
+import { compileCache, homeFolder, isSpaceId, SPACE_ENV } from "./home-pure.ts";
 
 if (process.env.UNBLOCK_HOME === "") {
   process.stderr.write(
@@ -39,7 +38,7 @@ if (process.env[SPACE_ENV] !== undefined) {
 }
 
 if (process.env.NODE_COMPILE_CACHE === undefined) {
-  const cache = NodePath.join(homeFolder(), "cache", "compile");
+  const cache = compileCache(homeFolder());
   NodeFS.mkdirSync(cache, { recursive: true, mode: 0o700 });
   NodeModule.enableCompileCache(cache);
 }

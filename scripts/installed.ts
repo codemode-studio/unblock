@@ -9,7 +9,7 @@ import { parseArgs } from "node:util";
 import type { Bundle } from "sigstore";
 
 import { thisComputer, turnOffAll } from "../extensions/machines/src/boot.ts";
-import { attestedDigest, type Trust } from "./attested.ts";
+import type { Trust } from "./attested.ts";
 import { copiesOf } from "./copies.ts";
 import { addToLauncher, APP_ID, notify, openSwitchedWindow, registerApp } from "./desktop.ts";
 import { type ReleaseNote, readNotes } from "./release-notes.ts";
@@ -499,6 +499,7 @@ const unpack = async (track: Track, staging: string) => {
       `${available.version} says nothing about where it was built, so it wasn’t downloaded.`,
     );
   }
+  const { attestedDigest } = await import("./attested.ts");
   const attested = await attestedDigest(
     bundle,
     name,
@@ -582,8 +583,8 @@ const switchTo = async (opening: boolean, space: string | undefined) => {
     throw new InstallError(`${version} didn’t start, so Unblock went back to ${from}: ${reason}`);
   }
   writeJson(REPORT, { updated: { from, to: version } });
-  keepOnly(from, version);
   if (opening) await openSwitchedWindow(window, space);
+  keepOnly(from, version);
   console.log(JSON.stringify({ from, to: version }));
 };
 

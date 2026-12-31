@@ -7,7 +7,12 @@ import { setTimeout } from "node:timers/promises";
 
 import { thrownIn } from "../apps/cli/src/crash.ts";
 import { launchLockPath, spaceLockPath, tryAcquireExclusive } from "../apps/cli/src/file-lock.ts";
-import { DEFAULT_SPACE, isSpaceId, SPACE_DATABASES } from "../apps/cli/src/home-pure.ts";
+import {
+  compileCache,
+  DEFAULT_SPACE,
+  isSpaceId,
+  SPACE_DATABASES,
+} from "../apps/cli/src/home-pure.ts";
 
 /** `un status` exits with this when no kernel runs. */
 const NOT_RUNNING = 3;
@@ -247,6 +252,7 @@ const switchAlone = async (
     throw new SwitchRefused(reasonOf(refused));
   }
 
+  await problemIn(() => fs.rmSync(compileCache(home), { recursive: true, force: true }));
   let copied: Set<string> | undefined;
   const problem = await problemIn(async () => {
     await withoutKernels(() => {

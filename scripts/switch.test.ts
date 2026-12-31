@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it } from "vite-plus/test";
 
 import { launchLockPath, spaceLockPath, tryAcquireExclusive } from "../apps/cli/src/file-lock.ts";
+import { compileCache } from "../apps/cli/src/home-pure.ts";
 import { type Ran, switchVersion } from "./switch.ts";
 
 const SCRATCH = path.join(import.meta.dirname, "../.scratch/tmp");
@@ -84,7 +85,7 @@ const world = (starting: (version: string, space: string) => Partial<Ran> | void
   };
 };
 
-it("puts every running space’s data back, and removes what only the new version made", async () => {
+it("puts every running space’s data back, and removes what only one version made", async () => {
   const { write, notes, file, running, versions, home } = world((version, space) => {
     if (version === "old") return;
     write(space, "data.db", "new");
@@ -96,8 +97,10 @@ it("puts every running space’s data back, and removes what only the new versio
   write("two", "data.db", "old");
   write("stopped", "data.db", "old");
   running.set("one", "old").set("two", "old");
+  fs.mkdirSync(compileCache(home), { recursive: true });
 
   expect(await switchVersion(versions)).toEqual({ reason: "broken", recovered: true });
+  expect(fs.existsSync(compileCache(home))).toBe(false);
   expect(Object.fromEntries(running)).toEqual({ one: "old", two: "old" });
   expect(notes("one", "data.db")).toEqual(["old"]);
   expect(notes("one", THREADS)).toEqual(["old"]);
