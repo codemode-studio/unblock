@@ -162,7 +162,7 @@ fn dismissed_delete_refusals_stay_dismissed_when_the_sidebar_changes() {
         }
         rt.frame(0.3);
         assert!(
-            !shows(&rt, "Still dirty.") && rt.find("delete-error").is_none(),
+            !shows(&rt, "Still dirty.") && rt.find("delete-error-t").is_none(),
             "{change}"
         );
     }
@@ -245,10 +245,10 @@ fn toasts_stack_without_covering_the_composer_or_moving_the_transcript() {
     refuse_shell_command(&mut rt, &add_call, "Missing folder");
 
     rt.frame(0.5);
-    let keys = ["group-error", "projects-error", "project-error"];
-    let [_, front, width, height] = rect(&rt, "project-error");
+    let keys = ["group-error-g", "projects-error", "project-error-add"];
+    let [_, front, width, height] = rect(&rt, "project-error-add");
     assert_eq!(width, 356.);
-    for (behind, key) in ["projects-error", "group-error"].iter().enumerate() {
+    for (behind, key) in ["projects-error", "group-error-g"].iter().enumerate() {
         let toast = element(&rt, key);
         assert_eq!(toast.role, "alert");
         assert!(toast.label.is_some(), "{key} missing accessible label");
@@ -265,7 +265,7 @@ fn toasts_stack_without_covering_the_composer_or_moving_the_transcript() {
     assert_eq!(transcript(&rt), transcript_before);
     assert!(front + height <= composer_before[1], "covered the composer");
 
-    toasts::hover(&mut rt, "project-error");
+    toasts::hover(&mut rt, "project-error-add");
     rt.frame(0.5);
     let tops = keys.map(|key| rect(&rt, key));
     for pair in tops.windows(2) {
@@ -283,11 +283,11 @@ fn toasts_stack_without_covering_the_composer_or_moving_the_transcript() {
     );
     rt.frame(0.3);
     assert!(rt.find("projects-error").is_none());
-    assert!(rt.find("group-error").is_some());
+    assert!(rt.find("group-error-g").is_some());
 
     rt.click("toggle");
     rt.frame(0.5);
-    assert!(rt.find("group-error").is_some());
+    assert!(rt.find("group-error-g").is_some());
     assert!(rt.find("header-t").is_some());
 
     rt.set_viewport((820., 480.), 1.);
@@ -299,12 +299,12 @@ fn toasts_stack_without_covering_the_composer_or_moving_the_transcript() {
         "toasts covered the composer at 820x480"
     );
 
-    rt.click("project-error-dismiss");
+    toasts::swipe_away(&mut rt, "project-error-add");
     rt.frame(0.5);
-    assert!(rt.find("project-error").is_none() && rt.find("group-error").is_some());
-    rt.click("group-error-dismiss");
+    assert!(rt.find("project-error-add").is_none() && rt.find("group-error-g").is_some());
+    toasts::swipe_away(&mut rt, "group-error-g");
     rt.frame(0.5);
-    assert!(rt.find("group-error").is_none());
+    assert!(rt.find("group-error-g").is_none());
 
     offline(&mut rt);
     assert!(rt.find("kernel-error").is_none());
@@ -405,7 +405,7 @@ fn cleanup_toasts_survive_reconnect_and_open_their_own_folder() {
             "error": {"data": [{"_tag": "Fail", "error": {"_tag": "CommandFailed", "reason": reason}}]}
         })),
     );
-    assert!(rt.find("delete-error").is_some() && rt.find("delete-open-folder").is_some());
+    assert!(rt.find("delete-error-t").is_some() && rt.find("delete-open-folder-t").is_some());
 
     assert!(rt.find("composer-new").is_some());
     assert!(rx.try_iter().all(|r| r["method"] == "@effect/rpc/Interrupt"
@@ -419,7 +419,7 @@ fn cleanup_toasts_survive_reconnect_and_open_their_own_folder() {
         json!({"kind":"snapshot","rows":[],"projects":[],"olderSettled":[]}),
     );
     assert!(
-        rt.find("delete-error").is_some() && rt.find("delete-open-folder").is_some(),
+        rt.find("delete-error-t").is_some() && rt.find("delete-open-folder-t").is_some(),
         "needed worktree cleanup recovery toast must survive transient disconnect/reconnect"
     );
 
@@ -437,7 +437,7 @@ fn cleanup_toasts_survive_reconnect_and_open_their_own_folder() {
         rt.find("header-new").is_some(),
         "kernel-error toast must not wipe out the draft header when sidebar is collapsed"
     );
-    rt.click("kernel-error-dismiss");
+    toasts::swipe_away(&mut rt, "kernel-error");
     rt.frame(0.3);
     assert!(rt.find("kernel-error").is_none());
 
@@ -460,16 +460,16 @@ fn cleanup_toasts_survive_reconnect_and_open_their_own_folder() {
             .unwrap();
     });
     rt.frame(0.3);
-    assert!(rt.find("delete-error").is_some() && rt.find("delete-error-gone-2").is_some());
+    assert!(rt.find("delete-error-t").is_some() && rt.find("delete-error-gone-2").is_some());
     assert!(
-        rt.find("delete-open-folder").is_some() && rt.find("delete-open-folder-gone-2").is_some()
+        rt.find("delete-open-folder-t").is_some() && rt.find("delete-open-folder-gone-2").is_some()
     );
     rt.click("delete-open-folder-gone-2");
     rt.frame(0.2);
     let open = rt.take_path_requests();
     assert_eq!(open.len(), 1);
     assert_eq!(open[0].path, std::path::Path::new("/repo/wt-second"));
-    rt.click("delete-error-dismiss");
+    toasts::swipe_away(&mut rt, "delete-error-t");
     rt.frame(0.3);
     assert!(shows(&rt, "Couldn’t remove worktree un/second."));
 }
@@ -487,7 +487,7 @@ fn cleanup_before_removal_survives_disconnect_and_fullscreen() {
     );
     rt.frame(0.3);
     assert!(
-        rt.find("delete-open-folder").is_some(),
+        rt.find("delete-open-folder-t").is_some(),
         "lost recovery on reconnect"
     );
     restore_sidebar(&mut rt);
@@ -495,7 +495,7 @@ fn cleanup_before_removal_survives_disconnect_and_fullscreen() {
     rt.click("panel-expand");
     rt.frame(0.5);
     assert!(
-        rt.find("page").is_none() && rt.find("delete-open-folder").is_some(),
+        rt.find("page").is_none() && rt.find("delete-open-folder-t").is_some(),
         "hidden recovery in fullscreen"
     );
 }
@@ -1013,12 +1013,12 @@ fn deleting_from_the_sidebar_hides_the_row_at_once_and_a_refusal_brings_it_back_
             refuse_shell_command(&mut rt, &request, "Still dirty.");
             rt.frame(0.5);
             assert!(rt.find("other").is_some() && rt.find("thread-options-menu").is_none());
-            assert!(rt.find("delete-error").is_some() && shows(&rt, "Still dirty."));
+            assert!(rt.find("delete-error-other").is_some() && shows(&rt, "Still dirty."));
         } else {
             reply(&mut rt, &request, json!({"threadId":"other"}));
             assert!(rt.find("other").is_none());
             sidebar_change(&mut rt, json!({"kind":"row.removed","threadId":"other"}));
-            assert!(rt.find("other").is_none() && rt.find("delete-error").is_none());
+            assert!(rt.find("other").is_none() && rt.find("delete-error-other").is_none());
         }
     }
 }

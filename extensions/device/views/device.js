@@ -308,16 +308,18 @@ function screen(input, device) {
 /** What went wrong with the last thing asked of the device, unless the screen already says so. */
 function problem({ device: session, width }, device) {
   const told = device.state === "on" && (session.status === "away" || session.status === "failed");
-  if (!session.error || told) return null;
-  return box({ pin: { left: 12, right: 12, bottom: 12 } }, [
-    ui.toast({
-      key: "device-error",
-      tone: "error",
-      message: session.error,
-      dismiss: session.clearError,
-      width: Math.min(356, width - 24),
-    }),
-  ]);
+  const toasts =
+    session.error && !told
+      ? [
+          {
+            key: "device-error",
+            tone: "error",
+            message: session.error,
+            dismiss: session.clearError,
+          },
+        ]
+      : [];
+  return ui.toaster(toasts, { page: { x: 0, width } });
 }
 
 function off(input, device) {

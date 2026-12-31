@@ -11,7 +11,6 @@ const {
   toaster,
   undoToast,
   openFolder,
-  discardDraft: withDiscard,
   motion,
   noProject,
   pageHeader,
@@ -1127,57 +1126,47 @@ function toasts(draft, chrome, panel) {
     });
   }
   for (const id of drafts.discarded()) {
-    const undo = toastAction({
-      key: "undo-" + id,
-      title: "Undo",
-      onPress: () => drafts.undo(id),
-    });
     items.push(
       undoToast({
         key: "discarded-" + id,
         title: "Draft discarded",
-        undo: withDiscard({ id, undo: true }, [undo]),
+        undo: { key: "undo-" + id, draft: id, onPress: () => drafts.undo(id) },
         dismiss: () => drafts.forget(id),
       }),
     );
   }
-  let deleteIndex = 0;
   for (const [id, failure] of deleteErrors) {
     if (!failure.active || (!failure.folder && !failure.refused && snapshot.threads.has(id)))
       continue;
     const { branch, folder } = failure;
-    const key = deleteIndex === 0 ? "delete-error" : "delete-error-" + id;
-    const openKey = deleteIndex === 0 ? "delete-open-folder" : "delete-open-folder-" + id;
-    deleteIndex++;
     items.push({
-      key,
+      key: "delete-error-" + id,
       tone: "error",
       title: folder ? "Thread deleted" : "Delete “" + failure.title + "”",
       message: folder ? "Couldn’t remove worktree " + (branch || folder) + "." : failure.error,
       action: folder
         ? openFolder({ folder }, [
-            toastAction({ key: openKey, title: "Open folder", onPress() {} }),
+            toastAction({ key: "delete-open-folder-" + id, title: "Open folder", onPress() {} }),
           ])
         : null,
       dismiss: () => deleteErrors.delete(id),
     });
   }
-  function appendErrors(edits, prefix, firstAvailable = true) {
+  function appendErrors(edits, prefix) {
     for (const [id, failure] of edits) {
       if (!failure.error) continue;
       items.push({
-        key: firstAvailable ? prefix : prefix + "-" + (id ?? "add"),
+        key: prefix + "-" + (id ?? "add"),
         tone: "error",
         title: failure.title,
         message: failure.error,
         dismiss: () => edits.delete(id),
       });
-      firstAvailable = false;
     }
   }
   appendErrors(threadEdits, "thread-error");
   appendErrors(groupEdits, "group-error");
-  appendErrors(projectEdits, "project-error", !projectValidation);
+  appendErrors(projectEdits, "project-error");
   if (!draft && layout === "by-project" && listError) {
     items.push({
       key: "projects-error",
@@ -1199,6 +1188,7 @@ function toasts(draft, chrome, panel) {
     toaster(items, {
       position: preferences["threads.toastPosition"],
       page: { x: panel.sidebarSize, width: chrome.width - panel.sidebarSize - 8 },
+      above: ["composer", "island"],
     }),
   ]);
 }

@@ -1254,7 +1254,6 @@ function undoHide(hidden) {
     title: hidden.label,
     undo: {
       key: "undo-" + hidden.key,
-      title: "Undo",
       disabled: !ctx.connected || !!inbox.actionKey,
       onPress() {
         forget();

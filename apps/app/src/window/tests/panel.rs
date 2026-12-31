@@ -663,6 +663,32 @@ fn an_agent_opening_a_device_shows_its_tab_and_who_is_in_control() {
 }
 
 #[test]
+fn what_a_device_refused_is_swiped_away_and_the_next_refusal_shows() {
+    let (mut rt, rx) = live_header();
+    open_surface(&mut rt, "surface-phone");
+    let follow = next_call(&rx, "device.changes");
+    let follow = follow["id"].as_str().unwrap();
+    deliver(&mut rt, follow, devices("off", false, Some(1)));
+    rt.frame(0.2);
+    let mut refused = |why: &str| {
+        rt.click("device-start");
+        rt.frame(0.1);
+        let start = next_call(&rx, "device.start");
+        receive(
+            &mut rt,
+            Data::from_json(&json!({"id":start["id"],"error":{"message":why}})),
+        );
+        rt.frame(0.1);
+        rt.frame(0.5);
+        assert!(shows(&rt, why));
+        toasts::swipe_away(&mut rt, "device-error");
+        assert!(!shows(&rt, why));
+    };
+    refused("The emulator is busy.");
+    refused("The emulator is gone.");
+}
+
+#[test]
 fn a_decoder_that_did_not_download_says_why_and_is_asked_for_again_only_by_the_person() {
     let (mut rt, rx) = live_header();
     open_surface(&mut rt, "surface-phone");

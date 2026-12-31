@@ -299,7 +299,7 @@ fn read_rss_kb() -> Option<u64> {
 pub struct Window {
     session: Option<crate::persistent::Session>,
     pub(crate) kernel: Option<Kernel>,
-    shell: View,
+    pub(crate) shell: View,
     rows: Rc<View>,
     hover: Hover,
     menu_hover: Option<MenuHover>,
@@ -1166,7 +1166,7 @@ impl Window {
         }
     }
 
-    fn shortcut_condition(&self, name: &str, tx: &rune::Tx) -> bool {
+    pub(crate) fn shortcut_condition(&self, name: &str, tx: &rune::Tx) -> bool {
         match name {
             "isMac" => cfg!(target_os = "macos"),
             "isDesktop" => true,
@@ -2618,6 +2618,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
                 rune::el()
             },
         ))
+        .chain_on_key_preview(crate::toaster::undo_key)
         .on_any_press(|window: &mut Window, button, _, tx| {
             window.cancel_menu_hover(tx);
             window.hover.due = None;
@@ -2945,6 +2946,9 @@ pub fn spec() -> AppSpec<Window> {
         changed
     });
     spec.on_key = Some(|s, event, tx| {
+        if crate::toaster::undo_key(s, event, tx) {
+            return true;
+        }
         if tx.key_repeat() {
             return false;
         }
@@ -3820,7 +3824,7 @@ mod tests {
         offline(&mut rt);
         connect(&mut rt, &rx);
         reply(&mut rt, &add, json!({"project":{"id":"next"}}));
-        assert!(rt.find("project-error").is_some() && rt.find("header-t").is_some());
+        assert!(rt.find("project-error-add").is_some() && rt.find("header-t").is_some());
         assert!(rx.try_recv().is_err());
     }
 
@@ -3907,7 +3911,7 @@ mod tests {
             Data::from_json(&json!({"id":unpin["id"],"error":{"message":"Pin refused"}})),
         );
         assert!(shows(&rt, "Pin refused") && rect(&rt, "p")[1] > rect(&rt, "empty")[1]);
-        tap(&mut rt, "project-error-dismiss");
+        toasts::swipe_away(&mut rt, "project-error-empty");
         assert!(rx.try_recv().is_err());
         tap(&mut rt, "options-empty");
         tap(&mut rt, "project-pin");
@@ -6527,12 +6531,12 @@ mod tests {
             &mut rt,
             Data::from_json(&json!({"id":first["id"],"error":{"message":"Permission denied"}})),
         );
-        assert_local_feedback(&rt, "group-error", "Permission denied");
+        assert_local_feedback(&rt, "group-error-g", "Permission denied");
         assert!(rt.find("active-group-g").is_some());
         let lost = ungroup(&mut rt);
-        assert!(rt.find("group-error").is_none());
+        assert!(rt.find("group-error-g").is_none());
         offline(&mut rt);
-        assert!(rt.find("group-error").is_some());
+        assert!(rt.find("group-error-g").is_some());
         assert!(rt.find("options-active-group-g").is_none());
         connect(&mut rt, &rx);
         sidebar_change(&mut rt, grouped);
@@ -6544,7 +6548,7 @@ mod tests {
         );
         assert!(!shows(&rt, "Old failure"));
         reply(&mut rt, &fresh, json!({"threadIds":["t"]}));
-        assert!(rt.find("group-error").is_none() && rx.try_recv().is_err());
+        assert!(rt.find("group-error-g").is_none() && rx.try_recv().is_err());
     }
 
     #[test]
@@ -10114,7 +10118,7 @@ diff --git a/unresolved "b/\377"
         let request = remove(&mut rt);
         receive(&mut rt, fail(&request, "Commit your changes first."));
         assert!(rt.find("t").is_some() && shows(&rt, "Commit your changes first."));
-        assert!(rt.find("delete-confirm").is_some() && rt.find("delete-error").is_none());
+        assert!(rt.find("delete-confirm").is_some() && rt.find("delete-error-t").is_none());
         assert!(rt.find("delete-confirmed").is_none() && rt.find("kernel-error").is_none());
         rt.click("delete-cancel");
         rt.frame(0.2);
@@ -10136,11 +10140,11 @@ diff --git a/unresolved "b/\377"
         assert!(rt.find("t").is_some() && shows(&rt, "Cleanup failed."));
         sidebar_change(&mut rt, json!({"kind":"row.removed","threadId":"t"}));
         assert!(shows(&rt, "Cleanup failed.") && rt.find("kernel-error").is_none());
-        assert!(element(&rt, "delete-error").label.unwrap().contains("Live"));
+        assert!(element(&rt, "delete-error-t").label.unwrap().contains("Live"));
         assert!(rt.find("header-other").is_some());
         assert_eq!(rect(&rt, "composer"), composer);
-        assert!(rect(&rt, "delete-error")[2] <= 356. && rt.find("delete-open-folder").is_none());
-        rt.click("delete-error-dismiss");
+        assert!(rect(&rt, "delete-error-t")[2] <= 356. && rt.find("delete-open-folder-t").is_none());
+        toasts::swipe_away(&mut rt, "delete-error-t");
         rt.frame(0.3);
         assert!(!shows(&rt, "Cleanup failed."));
     }
@@ -10165,7 +10169,7 @@ diff --git a/unresolved "b/\377"
         rt.frame(0.3);
         let request = rx.try_recv().unwrap();
         sidebar_change(&mut rt, json!({"kind":"row.removed","threadId":"t"}));
-        assert!(rt.find("composer-t").is_some() && rt.find("delete-error").is_none());
+        assert!(rt.find("composer-t").is_some() && rt.find("delete-error-t").is_none());
         let probe = rx.try_recv().unwrap();
         assert_eq!(probe["params"]["id"], "threads.exists");
         let reason =
@@ -10177,12 +10181,12 @@ diff --git a/unresolved "b/\377"
                 "error":{"data":[{"_tag":"Fail","error":{"_tag":"CommandFailed","reason":reason}}]}
             })),
         );
-        assert!(shows(&rt, "Thread deleted") && rt.find("delete-error-dismiss").is_some());
+        assert!(shows(&rt, "Thread deleted"));
         assert!(rt.find("composer-new").is_some());
         reply(&mut rt, &probe, json!({"exists":false}));
         assert!(shows(&rt, "Couldn’t remove worktree un/616cbc1d."));
-        let [x, _, width, _] = rect(&rt, "delete-error");
-        let [left, _, button_width, height] = rect(&rt, "delete-open-folder");
+        let [x, _, width, _] = rect(&rt, "delete-error-t");
+        let [left, _, button_width, height] = rect(&rt, "delete-open-folder-t");
         let end = x + width - left - button_width;
         assert_eq!((width, end, height), (356., 16., 24.));
         assert!(
@@ -10190,7 +10194,7 @@ diff --git a/unresolved "b/\377"
             "Open folder should fit its label"
         );
         assert!(rt.take_path_requests().is_empty());
-        rt.click("delete-open-folder");
+        rt.click("delete-open-folder-t");
         rt.frame(0.2);
         let requests = rt.take_path_requests();
         assert_eq!(requests.len(), 1);

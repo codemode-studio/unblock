@@ -16,8 +16,6 @@ const MOVE: Anim = Anim::new(Curve::tween(0.4, Easing::EASE));
 const LEAVE: Anim = Anim::new(Curve::tween(0.2, Easing::EASE_OUT));
 const SWIPE_DISTANCE: f32 = 45.;
 const SWIPE_SPEED: f32 = 110.;
-/// What the toasts at the foot of the window rise above when they would cover it.
-const KEPT_CLEAR: [&str; 2] = ["composer", "island"];
 const CLEARANCE: f32 = 8.;
 
 #[derive(Default)]
@@ -29,6 +27,17 @@ pub(crate) struct Toaster {
     closed: HashSet<String>,
     thrown: Option<Edge>,
     on_close: Option<Press>,
+    undos: Vec<Undo>,
+    on_undo: Option<Press>,
+    /// Whether the person wrote something since the last toast with an Undo showed.
+    pub(crate) typed: bool,
+}
+
+/// What a listed toast can take back, and the discarded draft it brings back, if it is one.
+#[derive(Clone)]
+struct Undo {
+    toast: String,
+    draft: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -110,6 +119,9 @@ impl Toaster {
             if self.closed.contains(key) || self.id(key).is_some() {
                 continue;
             }
+            if self.undos.iter().any(|undo| undo.toast == *key) {
+                self.typed = false;
+            }
             self.stack.step(ToastEvent::Shown {
                 key: key.clone(),
                 options: (),
@@ -117,6 +129,16 @@ impl Toaster {
                 now,
             });
         }
+    }
+
+    fn newest_undo(&self) -> Option<(Undo, Press)> {
+        let undo = self
+            .stack
+            .entries()
+            .iter()
+            .rev()
+            .find_map(|entry| self.undos.iter().find(|undo| undo.toast == entry.key))?;
+        Some((undo.clone(), self.on_undo.clone()?))
     }
 
     fn id(&self, key: &str) -> Option<u64> {
@@ -186,6 +208,26 @@ pub(crate) fn told(key: String) -> Vec<(&'static str, Data)> {
     vec![("key", Data::String(key))]
 }
 
+/// Takes the undo key for the newest toast with an Undo. What was written since comes back first, so
+/// a field written in keeps the key, and a terminal always does.
+pub(crate) fn undo_key(window: &mut Window, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
+    let toaster = window.shell.motion.toaster.borrow();
+    let Some((undo, press)) = toaster.newest_undo() else {
+        return false;
+    };
+    let writing = toaster.typed && tx.text_focused();
+    drop(toaster);
+    let pressed = rune::Chord::parse("mod+z").is_ok_and(|chord| chord.matches_tx(event, tx));
+    if !pressed || writing || tx.key_repeat() || window.shortcut_condition("terminalFocus", tx) {
+        return false;
+    }
+    if let Some(draft) = &undo.draft {
+        window.undo_discard(draft);
+    }
+    press.run(window, tx, told(undo.toast));
+    true
+}
+
 /// Steps the stack, and draws again only when it opened or closed.
 fn step(motion: &Motion, event: ToastEvent<()>, tx: &mut rune::Tx) {
     let mut toaster = motion.toaster.borrow_mut();
@@ -232,13 +274,14 @@ fn on_swipe(card: El, motion: Rc<Motion>, key: String, place: Place, on_close: P
                     Some(Edge::Bottom) => drag.velocity[1],
                     None => 0.,
                 };
-                step(&motion, ToastEvent::Released { now }, tx);
                 let far = distance >= SWIPE_DISTANCE || speed > SWIPE_SPEED;
                 if edge.is_none() || drag.cancelled() || !far {
+                    step(&motion, ToastEvent::Released { now }, tx);
                     live.set([0., 0.]);
                     return;
                 }
                 let mut toaster = motion.toaster.borrow_mut();
+                toaster.stack.step(ToastEvent::Released { now });
                 toaster.close(&key, now);
                 toaster.thrown = edge;
                 drop(toaster);
@@ -249,10 +292,9 @@ fn on_swipe(card: El, motion: Rc<Motion>, key: String, place: Place, on_close: P
     })
 }
 
-/// `inset` from the foot of the window, or above what is kept clear when the toasts would cover it.
-fn foot(inset: f32, x: f32, width: f32, reach: f32, window: f32) -> f32 {
-    KEPT_CLEAR
-        .iter()
+/// `inset` from the foot of the window, or above each of `keys` that the toasts would cover.
+fn foot(keys: &[String], inset: f32, x: f32, width: f32, reach: f32, window: f32) -> f32 {
+    keys.iter()
         .filter_map(|key| {
             rune::memo::layout_with(key, move |[left, top, w, h]| {
                 let beside = left >= x + width || left + w <= x;
@@ -279,6 +321,13 @@ pub(crate) fn node(motion: Rc<Motion>) -> HostNode {
         let Some(Data::List(toasts)) = args.data("toasts") else {
             return Err("Missing toasts".into());
         };
+        let above: Vec<String> = match args.data("above") {
+            Some(Data::List(keys)) => keys
+                .iter()
+                .filter_map(|key| Some(key.as_str()?.to_owned()))
+                .collect(),
+            _ => return Err("Missing above".into()),
+        };
         let listed: Vec<(String, Option<f64>)> = toasts
             .iter()
             .filter_map(|toast| {
@@ -286,6 +335,17 @@ pub(crate) fn node(motion: Rc<Motion>) -> HostNode {
                 Some((key, toast.get("seconds").as_f64()))
             })
             .collect();
+        let undos = toasts
+            .iter()
+            .filter(|toast| matches!(toast.get("undo"), Data::Bool(true)))
+            .filter_map(|toast| {
+                Some(Undo {
+                    toast: toast.get("key").as_str()?.to_owned(),
+                    draft: toast.get("draft").as_str().map(str::to_owned),
+                })
+            })
+            .collect();
+        let on_undo = args.press_later("onUndo");
         let mut children = std::mem::take(&mut args.children).into_iter();
         let mut parts: HashMap<_, _> = listed
             .iter()
@@ -293,6 +353,8 @@ pub(crate) fn node(motion: Rc<Motion>) -> HostNode {
             .collect();
 
         let mut toaster = motion.toaster.borrow_mut();
+        toaster.undos = undos;
+        toaster.on_undo = on_undo;
         toaster.list(&listed, motion.now());
         toaster.on_close = Some(on_close.clone());
         let thrown = toaster.thrown.take();
@@ -377,7 +439,7 @@ pub(crate) fn node(motion: Rc<Motion>) -> HostNode {
             let bottom = if stacked.is_empty() {
                 inset
             } else {
-                foot(inset, x, width, reach, window)
+                foot(&above, inset, x, width, reach, window)
             };
             (None, Some(bottom))
         } else {
@@ -406,7 +468,7 @@ pub(crate) fn node(motion: Rc<Motion>) -> HostNode {
     .props(|p| {
         matches!(
             p,
-            "position" | "x" | "inset" | "width" | "toasts" | "onClose"
+            "position" | "x" | "inset" | "width" | "above" | "toasts" | "onClose" | "onUndo"
         )
     })
 }

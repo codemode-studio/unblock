@@ -982,8 +982,10 @@ const check = async (socket) => {
       assert.ok(blocked.find((e) => e.key === "delete-cancel")?.focused);
       assert.ok(blocked.find((e) => e.key === "delete-anyway")?.focusable);
       assert.ok(
-        !blocked.some((e) =>
-          ["delete-description", "delete-confirmed", "delete-error"].includes(e.key),
+        !blocked.some(
+          (e) =>
+            ["delete-description", "delete-confirmed"].includes(e.key) ||
+            e.key?.startsWith("delete-error-"),
         ),
       );
       await tap("delete-cancel");

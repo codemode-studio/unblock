@@ -8,6 +8,30 @@ pub(super) fn hover(rt: &mut Runtime<Window>, key: &str) {
     rt.frame(0.5);
 }
 
+/// Drags `toast` sideways by `dx` and returns where it was held before letting go.
+fn swipe(rt: &mut Runtime<Window>, toast: &str, dx: f32) -> f32 {
+    let [x, y, _, h] = rect(rt, toast);
+    let (x, y) = (x + 40., y + h / 2.);
+    rt.pointer_move(x, y);
+    rt.frame(0.1);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + dx / 2., y);
+    rt.frame(0.1);
+    rt.pointer_move(x + dx, y);
+    rt.frame(0.1);
+    let held = rect(rt, toast)[0];
+    rt.pointer_up(x + dx, y);
+    rt.frame(0.1);
+    rt.frame(0.5);
+    held
+}
+
+/// Opens the stack and swipes `toast` out of it.
+pub(super) fn swipe_away(rt: &mut Runtime<Window>, toast: &str) {
+    hover(rt, toast);
+    swipe(rt, toast, 60.);
+}
+
 /// Discards a draft and returns what its toast ends its keys with.
 fn discard(rt: &mut Runtime<Window>, rx: &Receiver<Value>, text: &str) -> String {
     write_draft(rt, rx, text);
@@ -66,27 +90,11 @@ fn a_toast_leaves_with_a_swipe_out_and_returns_from_one_inward() {
     let (mut rt, rx) = live_header();
     let id = discard(&mut rt, &rx, "Worth keeping");
     let toast = format!("discarded-{id}");
-    let swipe = |rt: &mut Runtime<Window>, dx: f32| {
-        let [x, y, _, h] = rect(rt, &toast);
-        let (x, y) = (x + 40., y + h / 2.);
-        rt.pointer_move(x, y);
-        rt.frame(0.1);
-        rt.pointer_down(x, y);
-        rt.pointer_move(x + dx / 2., y);
-        rt.frame(0.1);
-        rt.pointer_move(x + dx, y);
-        rt.frame(0.1);
-        let held = rect(rt, &toast)[0];
-        rt.pointer_up(x + dx, y);
-        rt.frame(0.1);
-        rt.frame(0.5);
-        held
-    };
     let at = rect(&rt, &toast)[0];
-    let held = swipe(&mut rt, -120.);
+    let held = swipe(&mut rt, &toast, -120.);
     assert!(held < at && held > at - 20., "pulled from {at} to {held}");
     assert_eq!(rect(&rt, &toast)[0], at, "it did not return");
-    let held = swipe(&mut rt, 60.);
+    let held = swipe(&mut rt, &toast, 60.);
     assert!((held - at - 60.).abs() < 1., "it left the pointer: {held}");
     assert!(rt.find(&toast).is_none());
 }
@@ -116,4 +124,38 @@ fn toasts_move_when_their_position_changes() {
     assert_eq!(top, 61.);
     assert!(left < center && center < right && bottom > top);
     assert_eq!(center - left, right - center);
+}
+
+fn undo_key(rt: &mut Runtime<Window>) {
+    projects::press_primary(rt, rune::Key::Command('z'));
+    rt.frame(0.1);
+    rt.frame(0.5);
+}
+
+#[test]
+fn the_undo_key_takes_back_what_was_done_last() {
+    let (mut rt, rx) = live_header();
+    let first = discard(&mut rt, &rx, "First idea");
+    let second = discard(&mut rt, &rx, "Second idea");
+    undo_key(&mut rt);
+    assert_eq!(rows(&rt), ["Second idea"]);
+    assert!(rt.find(&format!("discarded-{second}")).is_none());
+    assert!(rt.find(&format!("discarded-{first}")).is_some());
+    rt.update(|s, _| {
+        let field = &s.text_fields[&format!("composer-{second}")];
+        assert_eq!(field.text, "Second idea");
+    });
+
+    rt.click("composer-t");
+    rt.frame(0.1);
+    undo_key(&mut rt);
+    assert_eq!(rows(&rt).len(), 2, "an untouched field kept the key");
+
+    let third = discard(&mut rt, &rx, "Third idea");
+    rt.click("composer-t");
+    rt.paste("Written since");
+    rt.frame(0.1);
+    undo_key(&mut rt);
+    rt.update(|s, _| assert_eq!(s.text_fields["composer-t"].text, ""));
+    assert!(rt.find(&format!("undo-{third}")).is_some());
 }

@@ -182,10 +182,10 @@ Keep the gap when space runs out. Move actions to a second row before they clip.
 
 ### Toasts
 
-- Toasts behave like Sonner's: 356 wide, stacked at the position picked in Settings › Notifications, bottom right by default, with up to three showing. The newest is in front. Hovering or focusing the stack opens it and holds its timers. A swipe toward the nearest edge closes one.
+- Toasts behave like Sonner's: 356 wide, stacked at the position picked in Settings › Notifications, bottom right by default, with up to three showing. The newest is in front. Hovering or focusing the stack opens it and holds its timers. A swipe toward the nearest edge closes one, so a toast has no close button.
 - At the bottom they rise above the composer and the island instead of covering them.
-- Say what happened in a few words, with one 24px inverse action at the end. Undo is always that action, and its toast closes after 8 seconds. Each thing that can be undone has its own toast.
-- An error stays until it is closed, with a round close button on its top left corner. A toast that closes by itself has no close button.
+- Say what happened in a few words, with one 24px inverse action at the end. Undo is always that action, with the undo key in keycaps on its fill, and its toast closes after 8 seconds. That key takes back the newest one, unless something was typed since. Each thing that can be undone has its own toast.
+- An error stays until it is swiped away. The icon lines up with the title, and the action is centered on the toast.
 
 ### Dialogs
 

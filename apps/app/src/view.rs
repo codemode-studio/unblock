@@ -3900,6 +3900,7 @@ fn tell_trigger(
 }
 
 fn changed(fields: &TextFields, id: &str, window: &mut Window, tx: &mut rune::Tx) {
+    window.shell.motion.toaster.borrow_mut().typed = true;
     window.draft_changed(id);
     follow_trigger(fields, id, window, tx);
     let (on_change, quiet) = {
