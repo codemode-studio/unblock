@@ -267,10 +267,11 @@ fn screen(rt: &mut Runtime<Window>) -> String {
 }
 
 fn menu(rt: &mut Runtime<Window>) {
-    let [x, y, ..] = rect(rt, "terminal-body");
-    rt.pointer_move(x + 60., y + 60.);
-    rt.secondary_down(x + 60., y + 60.);
-    rt.secondary_up(x + 60., y + 60.);
+    let [left, top, _, h] = rect(rt, "terminal-body");
+    let (x, below_quote_bar) = (left + 60., top + h / 2.);
+    rt.pointer_move(x, below_quote_bar);
+    rt.secondary_down(x, below_quote_bar);
+    rt.secondary_up(x, below_quote_bar);
     until(rt, "the terminal's menu", |rt| {
         rt.find("terminal-copy").is_some()
     });
@@ -387,6 +388,13 @@ fn output_draws_scrolls_back_and_is_found_and_copied() {
 fn ctrl_c_copies_a_selection_and_ctrl_v_pastes_and_otherwise_both_reach_the_shell() {
     let (mut rt, _rx, shell) = started();
     shell.prints("copy me");
+    until(&mut rt, "what the shell printed", |rt| {
+        rt.find("terminal-cursor").is_some() && {
+            let [left, ..] = rect(rt, "terminal-grid");
+            let [cursor, _, cell, _] = rect(rt, "terminal-cursor");
+            cursor > left + 8.5 * cell
+        }
+    });
     let copied = screen(&mut rt);
     assert!(copied.contains("$ copy me"));
     let clipboard = rune::clipboard::memory();
