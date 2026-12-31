@@ -1170,3 +1170,77 @@ fn the_menu_at_the_caret_of_a_thread_elsewhere_lists_the_threads_there() {
             .any(|e| e.label.as_deref() == Some("Other work, Waiting on background work"))
     });
 }
+
+#[test]
+fn settled_threads_of_a_linked_machine_count_and_page_with_the_ones_here() {
+    let (mut rt, rx, sidebar) = linked();
+    let settled = |id: &str, at: &str| {
+        json!({"threadId":id,"projectId":"p","title":id,"section":"settled","orderKey":id,
+            "settledAt":at,"updatedAt":at,"providerInstanceId":"scripted"})
+    };
+    let counts = |count: u32| json!([{"projectId":"p","count":count}]);
+    let there_shows = |rows: Value, count: u32| {
+        json!({"item":{"kind":"snapshot","projects":[
+            {"id":"p","title":"Project","workspaceRoot":"/there/repo"}
+        ],"rows":rows,"olderSettled":counts(count)}})
+    };
+    let recent = settled("recent", "2026-12-14T10:00:00Z");
+    deliver(&mut rt, &sidebar, there_shows(json!([recent]), 40));
+    sidebar_change(
+        &mut rt,
+        json!({"kind":"olderSettled","olderSettled":counts(3)}),
+    );
+    rt.frame(0.3);
+    assert!(
+        shows(&rt, "44"),
+        "one listed, 40 older there and 3 older here"
+    );
+    deliver(
+        &mut rt,
+        &sidebar,
+        json!({"item":{"kind":"olderSettled","olderSettled":counts(41)}}),
+    );
+    sidebar_change(&mut rt, json!({"kind":"olderSettled","olderSettled":[]}));
+    rt.frame(0.3);
+    assert!(shows(&rt, "42"), "the count follows the other machine");
+
+    rt.click("settled");
+    rt.frame(0.5);
+    let _ = rx.try_iter().count();
+    rt.click("settled-more");
+    rt.frame(0.2);
+    let next = there(&rx, "threads.sidebar");
+    assert_eq!(
+        next["params"]["input"],
+        json!({"machine":"studio","stream":"threads.sidebar","input":{
+            "activityFor":"bots","olderSettledLimit":25,"settledSince":"2026-12-14T10:00:00Z"
+        }})
+    );
+    let earlier = settled("earlier", "2026-11-01T10:00:00Z");
+    let next = next["id"].as_str().unwrap();
+    deliver(&mut rt, next, there_shows(json!([recent, earlier]), 0));
+    rt.frame(0.5);
+    assert!(rt.find("recent").is_some() && rt.find("earlier").is_some());
+    assert!(rt.find("settled-more").is_none());
+    assert!(
+        rx.try_iter()
+            .any(|f| f["method"] == "@effect/rpc/Interrupt" && f["params"]["requestId"] == *sidebar),
+        "the shorter list is let go"
+    );
+}
+
+#[test]
+fn older_threads_of_a_machine_that_is_away_count_without_offering_them() {
+    let (mut rt, _rx, sidebar) = linked();
+    deliver(
+        &mut rt,
+        &sidebar,
+        json!({"item":{"kind":"olderSettled","olderSettled":[{"projectId":"p","count":7}]}}),
+    );
+    rt.click("settled");
+    rt.frame(0.5);
+    assert!(rt.find("settled-more").is_some());
+    deliver(&mut rt, &sidebar, json!({"away":"offline"}));
+    rt.frame(0.5);
+    assert!(shows(&rt, "7") && rt.find("settled-more").is_none());
+}

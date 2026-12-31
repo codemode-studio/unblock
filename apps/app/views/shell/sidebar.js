@@ -1154,7 +1154,7 @@ function buildList(snapshot, layout, height, shelved, liveBots = null, selection
     const extra = key === "settled" ? snapshot.olderSettled.reduce((n, p) => n + p.count, 0) : 0;
     if (!rows.length && !extra) return;
     const open = shelfOpen(key);
-    const more = snapshot.live && extra > 0;
+    const more = extra > 0 && snapshot.live?.hasOlder;
     push({
       key,
       section: true,

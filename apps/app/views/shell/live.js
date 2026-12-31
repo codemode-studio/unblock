@@ -454,24 +454,36 @@ function terminalEnding(key, ending, { error: failed, result }) {
   endings.set(closes, { ...ending, closing: true });
 }
 
+function watchThere(name, streamId, input = {}) {
+  const id = "shell:" + ++serial;
+  const params = { id: streamId, input };
+  outgoing.push(remote.to(name, { id, method: "stream.subscribe", params }));
+  return id;
+}
+
+function watchSidebar(name, machine, limit) {
+  return watchThere(name, "threads.sidebar", sidebarInput(limit, machine.rows));
+}
+
 function follow(name) {
-  const watch = (each, input = {}) => {
-    const id = "shell:" + ++serial;
-    const params = { id: each, input };
-    outgoing.push(remote.to(name, { id, method: "stream.subscribe", params }));
-    return id;
+  const machine = {
+    rows: [],
+    projects: [],
+    olderSettled: [],
+    settledLimit: 0,
+    images: new Map(),
+    ...machines.get(name),
   };
-  const machine = { rows: [], projects: [], images: new Map(), ...machines.get(name) };
-  machine.key = watch("threads.sidebar", { activityFor: "bots" });
-  machine.alerts ??= watch("threads.notifications");
+  machine.key = watchSidebar(name, machine, machine.settledLimit);
+  machine.alerts ??= watchThere(name, "threads.notifications");
   machines.set(name, machine);
 }
 
 function unfollow(name) {
-  const { key, alerts } = machines.get(name);
+  const { key, alerts, paging: next } = machines.get(name);
   machines.delete(name);
   icons.forget(name);
-  for (const requestId of [key, alerts])
+  for (const requestId of [key, alerts, next?.id])
     if (requestId) outgoing.push({ method: "@effect/rpc/Interrupt", params: { requestId } });
 }
 
@@ -579,9 +591,26 @@ function dressProjects() {
     project.look = icons.lookOf(project, groups.get(repositories.get(project.id)) ?? []);
 }
 
+/** Goes on with the stream that lists more settled threads once it has sent them. */
+function linkedPage(name, machine, frame) {
+  if (!frame.chunk) {
+    machine.paging = null;
+    settledError = rpc.reason(frame.error, "Couldn’t load older threads.");
+    return true;
+  }
+  if (frame.result[0]?.item.kind !== "snapshot") return true;
+  outgoing.push({ method: "@effect/rpc/Interrupt", params: { requestId: machine.key } });
+  machine.key = machine.paging.id;
+  machine.settledLimit = machine.paging.limit;
+  machine.paging = null;
+  return linkedSidebar(name, machine, frame);
+}
+
 function linkedSidebar(name, machine, frame) {
   if (!frame.chunk) {
     machine.key = null;
+    machine.paging = null;
+    machine.olderSettled = [];
     machine.away = undefined;
     machine.rows = [];
     machine.projects = [];
@@ -595,10 +624,14 @@ function linkedSidebar(name, machine, frame) {
       case "snapshot":
         machine.rows = item.rows.map((each) => fromMachine(name, each));
         machine.projects = item.projects.map((each) => projectFrom(name, each));
+        machine.olderSettled = item.olderSettled;
         for (const each of machine.rows) placed.delete(each.threadId);
         rereadProjectsOf(name, machine);
         pages.machineIcons.answers(name);
         pages.botActivity(name, item.activity);
+        break;
+      case "olderSettled":
+        machine.olderSettled = item.olderSettled;
         break;
       case "activity":
         pages.botActivity(name, item.activity);
@@ -642,6 +675,7 @@ function receive(answer) {
   if (linkedWatch && frame.id === linkedWatch) return linksChanged(frame);
   for (const [name, machine] of machines)
     if (machine.key === frame.id) return linkedSidebar(name, machine, frame);
+    else if (machine.paging?.id === frame.id) return linkedPage(name, machine, frame);
     else if (machine.alerts === frame.id) {
       if (frame.chunk) notified(frame, name);
       else machine.alerts = null;
@@ -768,23 +802,38 @@ function receive(answer) {
   return false;
 }
 
-function subscribe(id = "1", limit = settledLimit) {
+function sidebarInput(limit, rows) {
   const input = { activityFor: "bots" };
   if (limit) {
     input.olderSettledLimit = limit;
-    for (const { settledAt } of snapshot.bySection.get("settled") ?? []) {
-      if (settledAt && (!input.settledSince || settledAt < input.settledSince))
-        input.settledSince = settledAt;
+    for (const { section, settledAt } of rows) {
+      if (section !== "settled" || !settledAt) continue;
+      if (!input.settledSince || settledAt < input.settledSince) input.settledSince = settledAt;
     }
   }
+  return input;
+}
+
+function subscribe(id = "1", limit = settledLimit) {
+  const input = sidebarInput(limit, data.rows);
   return { id, method: "stream.subscribe", params: { id: "threads.sidebar", input } };
 }
 
+const hasOlder = ({ olderSettled }) => olderSettled.some((entry) => entry.count > 0);
+const reachable = () => [...machines].filter(([, machine]) => !machine.away);
+
 function moreSettled() {
-  if (!connected || paging || !data.olderSettled.some((entry) => entry.count > 0)) return;
+  if (!connected) return;
   settledError = null;
-  paging = subscribe("sidebar:" + ++serial, settledLimit + 25);
-  outgoing.push(paging);
+  if (!paging && hasOlder(data)) {
+    paging = subscribe("sidebar:" + ++serial, settledLimit + 25);
+    outgoing.push(paging);
+  }
+  for (const [name, machine] of reachable()) {
+    if (!machine.key || machine.paging || !hasOlder(machine)) continue;
+    const limit = machine.settledLimit + 25;
+    machine.paging = { id: watchSidebar(name, machine, limit), limit };
+  }
 }
 
 function everyRow() {
@@ -812,6 +861,9 @@ function reindex() {
       ...data,
       rows: staying,
       projects: data.projects.concat(...machines.values().map((machine) => machine.projects)),
+      olderSettled: data.olderSettled.concat(
+        ...machines.values().map((machine) => machine.olderSettled),
+      ),
     },
     [],
     null,
@@ -1013,7 +1065,7 @@ function disconnect() {
   notificationsWatch = null;
   linkedWatch = null;
   endings.clear();
-  for (const machine of machines.values()) machine.key = machine.alerts = null;
+  for (const machine of machines.values()) machine.key = machine.alerts = machine.paging = null;
   remote.clear();
   linkedSurfaces.clear();
   for (const edits of [projectEdits, groupEdits, threadEdits]) {
@@ -1281,13 +1333,16 @@ module.exports = {
       layout,
       offPage,
       listed: projects && [...projects.values()],
-      machines: [...machines].map(([name, { label: called, icon, rows, projects: theirs }]) => ({
-        name,
-        label: called,
-        icon,
-        rows,
-        projects: theirs,
-      })),
+      machines: [...machines].map(
+        ([name, { label: called, icon, rows, projects: theirs, olderSettled }]) => ({
+          name,
+          label: called,
+          icon,
+          rows,
+          projects: theirs,
+          olderSettled,
+        }),
+      ),
       pages: pages.remember(),
     });
   },
@@ -1303,7 +1358,7 @@ module.exports = {
     data = rest;
     layout = grouped;
     for (const { name, ...machine } of linked)
-      machines.set(name, { ...machine, images: new Map() });
+      machines.set(name, { olderSettled: [], settledLimit: 0, ...machine, images: new Map() });
     pages.recall(around);
     preferences = valuesOf(pages.preferences());
     if (known) keepProjects(known);
@@ -1732,7 +1787,8 @@ module.exports = {
       invokeThread,
       threadEdits,
       moreSettled,
-      paging: !!paging,
+      hasOlder: [data, ...reachable().map(([, machine]) => machine)].some(hasOlder),
+      paging: !!paging || reachable().some(([, machine]) => machine.paging),
       settledError,
       listed,
       canPin,
