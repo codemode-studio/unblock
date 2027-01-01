@@ -2,6 +2,10 @@ const ui = require("./view");
 const { box, col, row, icon, iconButton, label, radius } = ui;
 
 const GAP = 16;
+const LIST_PAD = 8;
+const ROW_PAD = GAP - LIST_PAD;
+/** What the phone fills of its 16px icon, so its edge is under the heading's first letter. */
+const PHONE_WIDTH = 9;
 
 const keyOf = (device) => (device.machine ?? "") + "/" + device.deviceId;
 
@@ -44,6 +48,17 @@ function howToAdd({ called, here, missing, problems, away, limited }) {
   ];
 }
 
+function startButton(key, onPress) {
+  return ui.iconTextButton({
+    key,
+    title: "Start",
+    symbol: "play",
+    primary: true,
+    compact: true,
+    onPress,
+  });
+}
+
 function deviceRow(input, device) {
   const { device: session } = input;
   const busy = device.state === "starting";
@@ -52,21 +67,25 @@ function deviceRow(input, device) {
   return row(
     {
       key: "device-row-" + keyOf(device),
-      role: "button",
-      label: (on ? "Open " : busy ? "Starting " : "Start ") + device.name,
-      focusable: !busy,
-      disabled: busy,
+      label: (on ? "Open " : busy ? "Starting " : "") + device.name,
+      ...(on && {
+        role: "button",
+        focusable: true,
+        hover: "surface-hover",
+        press: "surface-press",
+        onPress: open,
+      }),
       w: "full",
       h: 40,
-      px: 10,
+      px: ROW_PAD,
       gap: 10,
       align: "center",
       radius: radius.lg,
-      hover: "surface-hover",
-      onPress: busy ? undefined : open,
     },
     [
-      icon("phone", on ? "icon-strong" : "icon-base", 16),
+      row({ w: PHONE_WIDTH, center: true, shrink: false }, [
+        icon("phone", on ? "icon-strong" : "icon-base", 16),
+      ]),
       row({ grow: 1, minW: 0, gap: 8, align: "center" }, [
         label(device.name, "control", { minW: 0, truncate: true, color: "text-strong" }),
         device.source && !device.source.pool
@@ -77,7 +96,7 @@ function deviceRow(input, device) {
         ? ui.elapsed("device-elapsed-" + keyOf(device), session.startedAt(device), "meta")
         : on
           ? box({ w: 7, h: 7, radius: 3.5, fill: "status-success", shrink: false })
-          : label("Start", "control", { color: "text-weak" }),
+          : startButton("device-start-" + keyOf(device), open),
     ],
   );
 }
@@ -108,19 +127,21 @@ function chooser(input) {
       grow: 1,
       minH: 0,
       scrollY: true,
-      pad: 8,
+      pad: LIST_PAD,
       gap: 16,
     },
     [
       ...byPlace(listed).map(({ key, title, devices }) =>
         col({ key: "device-place-" + key, w: "full", gap: 2 }, [
-          row({ px: 10, h: 28, align: "center" }, [
+          row({ px: ROW_PAD, h: 28, align: "center" }, [
             label(title, "control", { grow: 1, minW: 0, truncate: true, color: "text-weak" }),
           ]),
           ...devices.map((device) => deviceRow(input, device)),
         ]),
       ),
-      notes ? label(notes, "meta", { w: "full", px: 10, wrap: true, color: "text-weak" }) : null,
+      notes
+        ? label(notes, "meta", { w: "full", px: ROW_PAD, wrap: true, color: "text-weak" })
+        : null,
     ],
   );
 }
@@ -340,11 +361,7 @@ function off(input, device) {
   return ui.emptyState({
     symbol: "phone",
     title: device.name + " is off",
-    action: ui.button({
-      key: "device-start",
-      title: "Start",
-      onPress: () => input.device.open(device),
-    }),
+    action: startButton("device-start", () => input.device.open(device)),
   });
 }
 

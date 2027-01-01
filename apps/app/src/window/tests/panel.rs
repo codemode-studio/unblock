@@ -639,6 +639,11 @@ fn devices_are_listed_under_their_machine_or_their_pool() {
     assert!(top("device-place-/simlock") < top("device-row-/simlock:1"));
     assert!(shows(&rt, "desk") && shows(&rt, "Simlock"));
     assert!(shows(&rt, "x86sim"), "it says what runs it");
+
+    rt.click("device-start-/a64");
+    rt.frame(0.1);
+    let start = next_call(&rx, "device.start");
+    assert_eq!(start["params"]["input"]["deviceId"], "a64");
 }
 
 #[test]
