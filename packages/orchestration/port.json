@@ -500,7 +500,7 @@
       "upstream": "apps/server/src/orchestration-v2/ProjectionStore.ts",
       "local": "src/orchestration/ProjectionStore.ts",
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
-      "patch": "Settlement candidates leave out a thread whose handoff is departing, so auto-settle cannot settle a thread while it moves to another machine; threads.settle is refused then too. The threads read for pull request lookups, sync and settlement carry the link they came from, which the host needs to refuse a read for one from a link below full access."
+      "patch": "Settlement candidates leave out a thread whose handoff is departing, so auto-settle cannot settle a thread while it moves to another machine; threads.settle is refused then too. The threads read for pull request lookups, sync and settlement carry the link they came from, which the host needs to refuse a read for one from a link below full access. The thread shell carries the latest run's workStartedAt, so the sidebar counts a wait on from the start of the work after an agent wakes."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ProviderAdapterRegistry.ts",

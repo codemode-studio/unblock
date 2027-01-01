@@ -48,6 +48,7 @@ import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
 } from "@unblock/orchestration-client-runtime/state/threadStatus";
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 import {
@@ -418,9 +419,16 @@ const woke = (thread: EnvironmentThreadShell, now: string) => {
   return !Number.isNaN(wokeAtMs) && (Number.isNaN(lastVisitedAtMs) || lastVisitedAtMs < wokeAtMs);
 };
 
-/** A wait is part of the work, so it counts from when the run that waits started. */
-const waitingSince = (thread: EnvironmentThreadShell) =>
-  resolveThreadWorkingStartedAt(thread) ?? thread.latestRun?.startedAt ?? thread.updatedAt;
+/** A wait is part of the work, so it counts from when that started, through each wake. */
+const waitingSince = (thread: EnvironmentThreadShell) => {
+  const { latestRunWorkStartedAt } = thread.source;
+  return (
+    resolveThreadWorkingStartedAt(thread) ??
+    (latestRunWorkStartedAt && DateTime.formatIso(latestRunWorkStartedAt)) ??
+    thread.latestRun?.startedAt ??
+    thread.updatedAt
+  );
+};
 
 const rowOf = (
   thread: EnvironmentThreadShell,

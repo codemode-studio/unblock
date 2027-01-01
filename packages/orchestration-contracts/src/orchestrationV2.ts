@@ -2879,6 +2879,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   latestRunId: Schema.NullOr(RunId),
   latestRunRequestedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   latestRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  /** When the work a wake continues started. Absent when the latest run began its own work. */
+  latestRunWorkStartedAt: Schema.optional(Schema.DateTimeUtc),
   latestRunCompletedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   latestRunStopRequested: Schema.optional(Schema.Boolean),
   /** The latest run answers a background-work progress wake, like a Monitor line, not a terminal one. Absent from older servers. */
@@ -2993,6 +2995,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   latestRunId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.latestRunId),
   latestRunRequestedAt: OrchestrationV2ThreadShell.fields.latestRunRequestedAt,
   latestRunStartedAt: OrchestrationV2ThreadShell.fields.latestRunStartedAt,
+  latestRunWorkStartedAt: OrchestrationV2ThreadShell.fields.latestRunWorkStartedAt,
   latestRunCompletedAt: OrchestrationV2ThreadShell.fields.latestRunCompletedAt,
   latestRunStopRequested: OrchestrationV2ThreadShell.fields.latestRunStopRequested,
   latestRunBackgroundWake: OrchestrationV2ThreadShell.fields.latestRunBackgroundWake,
@@ -3491,6 +3494,7 @@ export const OrchestrationV2ThreadShellJson = OrchestrationV2ThreadShell.mapFiel
   ...fields,
   latestRunRequestedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   latestRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
+  latestRunWorkStartedAt: Schema.optional(Schema.DateTimeUtcFromString),
   latestRunCompletedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   activityRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   pendingRuntimeRequest: Schema.NullOr(OrchestrationV2PendingRuntimeRequestSummaryJson),

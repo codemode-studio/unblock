@@ -1,0 +1,10 @@
+--- a/src/orchestrationV2ShellWire.ts
++++ b/src/orchestrationV2ShellWire.ts
+@@ -83,6 +83,7 @@ export const THREAD_SHELL_WIRE_POLICY = {
+   latestRunId: "null",
+   latestRunRequestedAt: "null",
+   latestRunStartedAt: "null",
++  latestRunWorkStartedAt: "keep",
+   latestRunCompletedAt: "null",
+   latestRunStopRequested: { default: false },
+   latestRunBackgroundWake: { default: false },

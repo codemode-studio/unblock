@@ -530,7 +530,7 @@ describe("a row", () => {
     assert.isFalse(all.get("never-visited")?.unread);
   });
 
-  it("waits in the Working section since its run started, unless nothing it runs is waited on", () => {
+  it("waits in the Working section since its work started, unless nothing it runs is waited on", () => {
     const run = {
       ...completedRun("2026-06-01T10:00:00.000Z"),
       latestRunStartedAt: at("2026-06-01T09:55:00.000Z"),
@@ -539,7 +539,13 @@ describe("a row", () => {
     const all = placed([
       shell("waits", { ...run, pendingBackgroundTasks: [{ ...suite, awaited: true }] }),
       shell("serves", { ...run, pendingBackgroundTasks: [suite] }),
+      shell("woke", {
+        ...run,
+        latestRunWorkStartedAt: at("2026-06-01T09:40:00.000Z"),
+        pendingBackgroundTasks: [{ ...suite, awaited: true }],
+      }),
     ]);
+    assert.strictEqual(all.get("woke")?.waitingSince, "2026-06-01T09:40:00.000Z");
     const { section, working, waitingSince } = all.get("waits")!;
     assert.deepStrictEqual(
       { section, working, waitingSince },

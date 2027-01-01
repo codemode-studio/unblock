@@ -1,6 +1,31 @@
 --- a/src/orchestrationV2.ts
 +++ b/src/orchestrationV2.ts
-@@ -3962,6 +3962,10 @@ export const OrchestrationV2Command = Schema.Union([
+@@ -2879,6 +2879,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
+   latestRunId: Schema.NullOr(RunId),
+   latestRunRequestedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+   latestRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
++  /** When the work a wake continues started. Absent when the latest run began its own work. */
++  latestRunWorkStartedAt: Schema.optional(Schema.DateTimeUtc),
+   latestRunCompletedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+   latestRunStopRequested: Schema.optional(Schema.Boolean),
+   /** The latest run answers a background-work progress wake, like a Monitor line, not a terminal one. Absent from older servers. */
+@@ -2993,6 +2995,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
+   latestRunId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.latestRunId),
+   latestRunRequestedAt: OrchestrationV2ThreadShell.fields.latestRunRequestedAt,
+   latestRunStartedAt: OrchestrationV2ThreadShell.fields.latestRunStartedAt,
++  latestRunWorkStartedAt: OrchestrationV2ThreadShell.fields.latestRunWorkStartedAt,
+   latestRunCompletedAt: OrchestrationV2ThreadShell.fields.latestRunCompletedAt,
+   latestRunStopRequested: OrchestrationV2ThreadShell.fields.latestRunStopRequested,
+   latestRunBackgroundWake: OrchestrationV2ThreadShell.fields.latestRunBackgroundWake,
+@@ -3491,6 +3494,7 @@ export const OrchestrationV2ThreadShellJson = OrchestrationV2ThreadShell.mapFiel
+   ...fields,
+   latestRunRequestedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
+   latestRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
++  latestRunWorkStartedAt: Schema.optional(Schema.DateTimeUtcFromString),
+   latestRunCompletedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
+   activityRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
+   pendingRuntimeRequest: Schema.NullOr(OrchestrationV2PendingRuntimeRequestSummaryJson),
+@@ -4217,6 +4221,10 @@ export const OrchestrationV2Command = Schema.Union([
      sourcePoint: OrchestrationV2ThreadForkSourcePoint,
      title: Schema.optional(TrimmedNonEmptyString),
      sideChat: Schema.optional(Schema.Boolean),
@@ -11,7 +36,7 @@
      createdAt: Schema.optional(Schema.DateTimeUtc),
    }),
    Schema.Struct({
-@@ -4670,6 +4674,8 @@ export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
+@@ -4937,6 +4945,8 @@ export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
    acceptCompactIds: Schema.optionalKey(Schema.Boolean),
    /** The client applies incremental text-delta items for streaming text, reasoning, and plans. */
    acceptTextDeltas: Schema.optionalKey(Schema.Boolean),
@@ -20,7 +45,7 @@
    /** The client accepts preview-only collapsed reasoning, settled subagent, and checkpoint turn items and fetches full bodies via `getTurnItem`. */
    acceptCompactItemBodies: Schema.optionalKey(Schema.Boolean),
    /** The client accepts bounded snapshots that omit off-window completed assistant messages. */
-@@ -4792,6 +4798,8 @@ const OrchestrationV2ThreadTextDelta = Schema.Union([
+@@ -5070,6 +5080,8 @@ const OrchestrationV2ThreadTextDelta = Schema.Union([
      updatedAt: Schema.optionalKey(Schema.DateTimeUtc),
      mirrorUpdatedAt: Schema.optionalKey(Schema.DateTimeUtc),
      done: Schema.optionalKey(Schema.Literal(true)),
@@ -29,7 +54,7 @@
    }),
    Schema.Struct({
      kind: Schema.Literal("text-delta"),
-@@ -4803,6 +4811,7 @@ const OrchestrationV2ThreadTextDelta = Schema.Union([
+@@ -5081,6 +5093,7 @@ const OrchestrationV2ThreadTextDelta = Schema.Union([
      occurredAt: Schema.DateTimeUtc,
      updatedAt: Schema.optionalKey(Schema.DateTimeUtc),
      done: Schema.optionalKey(Schema.Literal(true)),

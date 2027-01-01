@@ -2458,6 +2458,37 @@ describe("work an agent leaves in the background", () => {
     },
   );
 
+  it("counts a wait on from the start of the work after its agent wakes", SLOW, async () => {
+    const { threadId, turn, mcp } = await turnWith("Check it");
+    if (mcp === undefined) throw new Error("No MCP session.");
+    const agent = await connect(mcp.url, mcp.authorization);
+    const task = await agent.call("threads_delegate", { task: "Read the log" });
+    const { childThreadId } = JSON.parse(task.text) as { childThreadId: string };
+    const result = await run(
+      Effect.gen(function* () {
+        const child = yield* nextTurn(childThreadId);
+        const sidebar = yield* follow("threads.sidebar", {});
+        const row = (is: (row: SidebarRow) => boolean) =>
+          sidebar
+            .waitFor((item) => item.row?.threadId === threadId && is(item.row))
+            .pipe(Effect.map(({ item }) => item.row));
+        const waits = row(({ waitingSince }) => waitingSince !== undefined);
+        yield* complete(turn);
+        const first = yield* waits;
+        yield* complete(child.turn);
+        const woken = yield* nextTurn(threadId);
+        yield* row(({ working }) => working);
+        yield* invoke("scripted.background", { turn: woken.turn, tasks: [SUITE] });
+        yield* Effect.promise(() => agent.call("threads_awaitBackground", { taskIds: ["suite"] }));
+        yield* complete(woken.turn);
+        const again = yield* waits;
+        return { first: first?.waitingSince, again: again?.waitingSince };
+      }),
+    );
+
+    expect(result).toEqual({ first: expect.any(String), again: result.first });
+  });
+
   it("ends one task and leaves the rest running", SLOW, async () => {
     const { threadId, turn } = await turnWith("Check it");
     const left = await run(

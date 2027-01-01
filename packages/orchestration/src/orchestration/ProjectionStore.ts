@@ -1906,6 +1906,7 @@ type ShellThreadRow = {
   readonly latest_run_status: string | null;
   readonly latest_run_requested_at: string | null;
   readonly latest_run_started_at: string | null;
+  readonly latest_run_work_started_at: string | null;
   readonly latest_run_completed_at: string | null;
   readonly latest_run_stop_requested: number;
   readonly latest_run_background_wake: number;
@@ -2740,6 +2741,9 @@ export function threadShellFromProjection(
     latestRunId: latestRun?.id ?? null,
     latestRunRequestedAt: latestRun?.requestedAt ?? null,
     latestRunStartedAt: latestRun?.startedAt ?? null,
+    ...(latestRun?.workStartedAt === undefined
+      ? {}
+      : { latestRunWorkStartedAt: latestRun.workStartedAt }),
     latestRunCompletedAt: latestRun?.completedAt ?? null,
     latestRunStopRequested:
       latestRun != null &&
@@ -2959,6 +2963,7 @@ type ShellThreadState = {
   readonly latestRunStatus: OrchestrationV2ShellThreadStatus;
   readonly latestRunRequestedAt: DateTime.Utc | null;
   readonly latestRunStartedAt: DateTime.Utc | null;
+  readonly latestRunWorkStartedAt: DateTime.Utc | null;
   readonly latestRunCompletedAt: DateTime.Utc | null;
   readonly latestRunStopRequested: boolean;
   readonly latestRunBackgroundWake: boolean;
@@ -3057,6 +3062,9 @@ function shellFromState(input: {
     latestRunId: input.state.latestRunId,
     latestRunRequestedAt: input.state.latestRunRequestedAt,
     latestRunStartedAt: input.state.latestRunStartedAt,
+    ...(input.state.latestRunWorkStartedAt === null
+      ? {}
+      : { latestRunWorkStartedAt: input.state.latestRunWorkStartedAt }),
     latestRunCompletedAt: input.state.latestRunCompletedAt,
     latestRunStopRequested: input.state.latestRunStopRequested,
     latestRunBackgroundWake: input.state.latestRunBackgroundWake,
@@ -13490,6 +13498,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               presented.status AS latest_run_status,
               presented.requested_at AS latest_run_requested_at,
               json_extract(presented.payload_json, '$.startedAt') AS latest_run_started_at,
+              json_extract(presented.payload_json, '$.workStartedAt') AS latest_run_work_started_at,
               presented.completed_at AS latest_run_completed_at,
               EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_turn_items stop_request
@@ -14346,6 +14355,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           row.latest_run_started_at === null
             ? null
             : DateTime.makeUnsafe(row.latest_run_started_at);
+        let latestRunWorkStartedAt =
+          row.latest_run_work_started_at === null
+            ? null
+            : DateTime.makeUnsafe(row.latest_run_work_started_at);
         let latestRunCompletedAt =
           row.latest_run_completed_at === null
             ? null
@@ -14379,6 +14392,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               row.blocking_run_started_at === null
                 ? null
                 : DateTime.makeUnsafe(row.blocking_run_started_at);
+            latestRunWorkStartedAt = null;
             latestRunCompletedAt =
               row.blocking_run_completed_at === null
                 ? null
@@ -14417,6 +14431,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           latestRunStatus,
           latestRunRequestedAt,
           latestRunStartedAt,
+          latestRunWorkStartedAt,
           latestRunCompletedAt,
           latestRunStopRequested,
           latestRunBackgroundWake,
