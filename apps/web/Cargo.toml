@@ -1,0 +1,16 @@
+[package]
+name = "unblock-web"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+workspace = "../app"
+
+[lib]
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+unblock-app = { path = "../app" }
+wasm-bindgen = "0.2"

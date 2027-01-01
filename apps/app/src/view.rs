@@ -420,8 +420,8 @@ fn elapsed(motion: Rc<Motion>) -> HostNode {
             / 1000.;
         let now = motion.now.get();
         let epoch = *motion.epoch.get_or_init(|| {
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
+            rune::time::SystemTime::now()
+                .duration_since(rune::time::UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_secs_f64()
                 - now
@@ -5869,7 +5869,7 @@ impl View {
     pub fn draw(&self, entry: &str, key: &str, args: &[Data]) -> El {
         if let Some(render) = self.export_fn(entry) {
             self.drawn.set(self.drawn.get().wrapping_add(1));
-            let start = std::time::Instant::now();
+            let start = rune::time::Instant::now();
             let rendered = self.script.try_render_fn::<Window>(true, &render, args);
             let elapsed_us = start.elapsed().as_micros() as u64;
             self.last_draw_us.set(elapsed_us);

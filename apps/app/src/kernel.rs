@@ -1,10 +1,10 @@
 use crate::persistent::Workspace;
+use rune::time::Instant;
 use rune_psychoscript::Data;
 use serde_json::{Value, json};
 use std::{
     io::{self, BufRead, BufReader, Write},
     net::Shutdown,
-    os::unix::net::UnixStream,
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -12,8 +12,13 @@ use std::{
         mpsc::{self, Receiver, Sender},
     },
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
+
+#[cfg(target_arch = "wasm32")]
+use crate::web::net::UnixStream;
+#[cfg(unix)]
+use std::os::unix::net::UnixStream;
 
 const PROTOCOL: i64 = 1;
 pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -151,6 +156,7 @@ impl Kernel {
     }
 
     /// Where another space's kernel listens, and the folder a window of it keeps its browser in.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn other_browser(
         &self,
         current: &str,

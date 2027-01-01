@@ -27,7 +27,7 @@ struct StreamStat {
 
 struct InFlightStat {
     command: String,
-    started_at: std::time::Instant,
+    started_at: rune::time::Instant,
 }
 
 struct RpcLogStat {
@@ -43,21 +43,21 @@ struct DevTelemetry {
     frame_count: u64,
     skipped_frames: u64,
     frame_ms: std::collections::VecDeque<f64>,
-    frame_times: std::collections::VecDeque<std::time::Instant>,
-    present_times: std::collections::VecDeque<std::time::Instant>,
+    frame_times: std::collections::VecDeque<rune::time::Instant>,
+    present_times: std::collections::VecDeque<rune::time::Instant>,
     last_poll_t: Option<f64>,
     hud_visible: bool,
     menu_perf_visible: bool,
     hud_rev: u64,
     menu_rev: u64,
-    last_hud_push: Option<std::time::Instant>,
+    last_hud_push: Option<rune::time::Instant>,
     hud_settle_pending: bool,
     self_hud_tick: bool,
     last_frame_ms: f64,
     max_frame_ms: f64,
     shell_draw_ms: f64,
     thread_draw_ms: f64,
-    last_rss: Option<(std::time::Instant, Option<u64>)>,
+    last_rss: Option<(rune::time::Instant, Option<u64>)>,
     streams: std::collections::BTreeMap<String, StreamStat>,
     in_flight: std::collections::HashMap<String, InFlightStat>,
     recent: std::collections::VecDeque<RpcLogStat>,
@@ -66,7 +66,7 @@ struct DevTelemetry {
 }
 
 impl DevTelemetry {
-    fn record_present(&mut self, t: f64, now: std::time::Instant) -> bool {
+    fn record_present(&mut self, t: f64, now: rune::time::Instant) -> bool {
         if self.self_hud_tick {
             self.self_hud_tick = false;
             self.last_poll_t = Some(t);
@@ -83,7 +83,7 @@ impl DevTelemetry {
         true
     }
 
-    fn record_frame(&mut self, elapsed_ms: f64, rebuilt: bool, now: std::time::Instant) {
+    fn record_frame(&mut self, elapsed_ms: f64, rebuilt: bool, now: rune::time::Instant) {
         self.frame_count = self.frame_count.wrapping_add(1);
         if !rebuilt {
             self.skipped_frames = self.skipped_frames.wrapping_add(1);
@@ -114,7 +114,7 @@ impl DevTelemetry {
         sorted[idx]
     }
 
-    fn fps(&self, now: std::time::Instant) -> (f64, bool) {
+    fn fps(&self, now: rune::time::Instant) -> (f64, bool) {
         let samples = if !self.present_times.is_empty() {
             &self.present_times
         } else {
@@ -129,7 +129,7 @@ impl DevTelemetry {
         let cutoff = now
             .checked_sub(std::time::Duration::from_secs(1))
             .unwrap_or(now);
-        let recent: Vec<std::time::Instant> =
+        let recent: Vec<rune::time::Instant> =
             samples.iter().copied().filter(|t| *t >= cutoff).collect();
         if recent.len() < 2 {
             return (0., true);
@@ -146,7 +146,7 @@ impl DevTelemetry {
         }
     }
 
-    fn rss_mb(&mut self, now: std::time::Instant) -> Option<f64> {
+    fn rss_mb(&mut self, now: rune::time::Instant) -> Option<f64> {
         if let Some((at, cached)) = self.last_rss
             && now.saturating_duration_since(at) < std::time::Duration::from_millis(500)
         {
@@ -201,7 +201,7 @@ impl DevTelemetry {
             id.to_owned(),
             InFlightStat {
                 command,
-                started_at: std::time::Instant::now(),
+                started_at: rune::time::Instant::now(),
             },
         );
     }
@@ -320,7 +320,7 @@ pub struct Window {
     has_retained_slots: bool,
     system_dark: std::cell::Cell<Option<bool>>,
     window_focused: std::cell::Cell<bool>,
-    focused_at: std::cell::Cell<Option<std::time::Instant>>,
+    focused_at: std::cell::Cell<Option<rune::time::Instant>>,
     watched: std::cell::Cell<bool>,
     notifications: Rc<dyn crate::notifications::NotificationSink>,
     pending_fonts: Option<(String, String)>,
@@ -383,7 +383,7 @@ enum SpaceSnapshot {
 struct PendingSwitch {
     target_id: String,
     next: Box<Window>,
-    deadline: Option<std::time::Instant>,
+    deadline: Option<rune::time::Instant>,
 }
 
 /// What a fixture window gave its views at launch, kept to give again to a view reloaded from its checkout.
@@ -1198,7 +1198,7 @@ impl Window {
             has_retained_slots: false,
             system_dark: Default::default(),
             window_focused: std::cell::Cell::new(true),
-            focused_at: std::cell::Cell::new(Some(std::time::Instant::now())),
+            focused_at: std::cell::Cell::new(Some(rune::time::Instant::now())),
             watched: std::cell::Cell::new(true),
             #[cfg(test)]
             notifications: Rc::new(crate::notifications::RecordingSink::default()),
@@ -1585,7 +1585,7 @@ impl Window {
         }
         let changed = self.window_focused.replace(focused) != focused;
         if changed {
-            self.focused_at.set(focused.then(std::time::Instant::now));
+            self.focused_at.set(focused.then(rune::time::Instant::now));
         }
         self.tell_watched();
         if changed && !focused {
@@ -2342,7 +2342,7 @@ impl Window {
                 Event::Connected(writer, hello) => {
                     next.connected(writer, hello)?;
                     pending.deadline =
-                        Some(std::time::Instant::now() + crate::kernel::HANDSHAKE_TIMEOUT);
+                        Some(rune::time::Instant::now() + crate::kernel::HANDSHAKE_TIMEOUT);
                 }
                 Event::Rejected(_) | Event::Offline => return Ok(false),
                 Event::Message(frame) => {
@@ -2360,7 +2360,7 @@ impl Window {
         }
         if !pending
             .deadline
-            .is_some_and(|deadline| std::time::Instant::now() >= deadline)
+            .is_some_and(|deadline| rune::time::Instant::now() >= deadline)
         {
             self.pending_switch = Some(pending);
         }
@@ -2498,7 +2498,7 @@ impl Window {
         if let Some(kernel) = &mut self.kernel {
             kernel.writer = Some(writer);
             kernel.hello = Some(hello);
-            kernel.connected_at = Some(std::time::Instant::now());
+            kernel.connected_at = Some(rune::time::Instant::now());
             kernel.dispatch_at.set([u64::MAX; 3]);
             kernel.dispatch_drawn.set([u64::MAX; 3]);
         }
@@ -2539,7 +2539,7 @@ impl Window {
 
     fn devtools_data(&self, width: f32, height: f32, scale: f32, renderer: &str) -> Data {
         use std::collections::BTreeMap;
-        let now = std::time::Instant::now();
+        let now = rune::time::Instant::now();
         let mut telemetry = self.telemetry.borrow_mut();
         let (fps, idle) = telemetry.fps(now);
         let p95 = telemetry.p95_frame_ms();
@@ -2701,7 +2701,7 @@ impl Window {
 fn view(state: &Window, cx: &mut Cx<Window>) -> El {
     let frame_start = state
         .developer_tools_enabled()
-        .then(std::time::Instant::now);
+        .then(rune::time::Instant::now);
     cx.press_on_return();
     cx.focus_ring(1.5, -1., state.lightbox_palette["border-focus"]);
     cx.help_look(crate::theme::help_look(&state.lightbox_palette));
@@ -2801,7 +2801,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
             }
             let chrome = Data::Map(chrome_map);
             let rows_us_before = state.rows.total_draw_us();
-            let draw_start = frame_start.map(|_| std::time::Instant::now());
+            let draw_start = frame_start.map(|_| rune::time::Instant::now());
             let rendered = state
                 .shell
                 .draw("render", "window", &[chrome])
@@ -2921,7 +2921,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
                 },
             ));
         }
-        let now = std::time::Instant::now();
+        let now = rune::time::Instant::now();
         let elapsed_ms = now.saturating_duration_since(frame_start).as_secs_f64() * 1000.;
         state
             .telemetry
@@ -3048,6 +3048,7 @@ pub fn spec() -> AppSpec<Window> {
         let mut moved = false;
         let mut polled = s.side.rest_unseen();
         if let Some(kernel) = &s.kernel {
+            #[cfg(not(target_arch = "wasm32"))]
             crate::surface_link::set_source(kernel.socket_path(), kernel.home());
             if let Some(folder) = kernel.browser_folder() {
                 s.browser.keep_in(&folder);
@@ -3083,7 +3084,7 @@ pub fn spec() -> AppSpec<Window> {
         }
         let mut hud_changed = false;
         if s.developer_tools_enabled() {
-            let now = std::time::Instant::now();
+            let now = rune::time::Instant::now();
             let mut telemetry = s.telemetry.borrow_mut();
             let presented = telemetry.record_present(t, now);
             if telemetry.hud_visible || telemetry.menu_perf_visible {
@@ -3138,7 +3139,7 @@ pub fn spec() -> AppSpec<Window> {
         } else if let Some(deadline) = s.pending_switch.as_ref().and_then(|p| p.deadline) {
             tx.wake_after_key(
                 SWITCH_WAKE,
-                deadline.saturating_duration_since(std::time::Instant::now()),
+                deadline.saturating_duration_since(rune::time::Instant::now()),
             );
         }
         let other_changed = received

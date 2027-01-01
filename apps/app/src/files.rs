@@ -1,6 +1,6 @@
 use crate::window::Window;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use rune::{DragOperations, DropFeedback, El, FileDialogOptions};
+use rune::{DragOperations, DropFeedback, El, FileDialogOptions, time::SystemTime};
 use rune_psychoscript::{Data, Host, HostNode, JsResult, Val, spawn_blocking};
 use sha2::{Digest, Sha256};
 use std::{
@@ -9,7 +9,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 
 pub fn open_folder() -> HostNode {
