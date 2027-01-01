@@ -363,6 +363,25 @@ const runSingle = async (
         await sleep(2_000);
       });
 
+      if (want.has("waiting")) {
+        await invoke("threads.send", { threadId, text: "Run the checks." });
+        const turn = await nextTurn(threadId);
+        const suite = { taskId: "suite", kind: "command", description: "Run the full check" };
+        await invoke("scripted.background", { turn: turn.turn, tasks: [suite] });
+        const awaited = JSON.stringify({ taskIds: [suite.taskId] });
+        await execute(
+          "apps/cli/src/main.ts",
+          ["run", "threads.awaitBackground", "--input", awaited],
+          turn.environment,
+        );
+        await invoke("scripted.complete", { turn: turn.turn });
+        await wait({ key: "background-work", text: suite.description });
+        await measure("waiting", async () => {
+          await sleep(2_000);
+        });
+        await invoke("threads.interrupt", { threadId });
+      }
+
       await measure("stream-burst", async () => {
         const sent = (await invoke("threads.send", {
           threadId,

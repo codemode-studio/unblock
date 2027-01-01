@@ -5,6 +5,7 @@ export const BUDGET_MS = 1000 / TARGET_HZ;
 
 export const FRAME_SCENARIOS = [
   "idle",
+  "waiting",
   "scroll",
   "stream-burst",
   "stream-paced",
