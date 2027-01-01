@@ -1,4 +1,8 @@
-use super::{panel::next_call, *};
+use super::{
+    pages::{next_page_rpc, standard_settings_ui},
+    panel::next_call,
+    *,
+};
 use std::{
     io::{BufRead, BufReader, Write},
     os::unix::net::{UnixListener, UnixStream},
@@ -829,4 +833,143 @@ fn a_recorded_terminal_answers_what_is_typed() {
         let text = screen(rt);
         text.contains("$ echo hallo\nhallo")
     });
+}
+
+#[test]
+fn an_agents_own_sign_in_runs_over_settings_and_rechecks_the_agent_once_it_succeeds() {
+    let shell = Shell::new();
+    let (mut rt, rx) = header_on(shell.runtime());
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "settings.list");
+    let ui = next_page_rpc(&rx, "settings.ui");
+    for (name, value) in [
+        (
+            "machines.status",
+            json!({"machine":"local","name":"Studio"}),
+        ),
+        ("spaces.current", json!({"space":{"name":"Personal"}})),
+        ("machines.links", json!({"links":[]})),
+    ] {
+        reply(&mut rt, &next_page_rpc(&rx, name), value);
+    }
+    reply(&mut rt, &list, json!([]));
+    reply(&mut rt, &ui, standard_settings_ui());
+    let click = |rt: &mut Runtime<Window>, key: &str| {
+        rt.click(key);
+        rt.frame(0.2);
+    };
+    click(&mut rt, "settings-nav-providers");
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "threads.providers"),
+        json!([{"id": "claudeAgent", "name": "Claude Code", "driver": "claudeAgent",
+            "installed": true, "available": false, "auth": {"status": "unauthenticated"},
+            "terminalSignIn": true, "canLogout": true, "models": [],
+            "authMethods": [
+                {"id": "claudeai", "name": "Claude subscription", "type": "agent"},
+                {"id": "console", "name": "Anthropic Console", "type": "agent"}]}]),
+    );
+    assert!(rt.find("provider-copy-command").is_none());
+
+    let sign_in = |rt: &mut Runtime<Window>, id: u32| {
+        let open = next_page_rpc(&rx, "terminal.openSignIn");
+        assert_eq!(input(&open)["instanceId"], "claudeAgent");
+        assert_eq!(input(&open)["methodId"], "claudeai");
+        let mut terminal = session(id);
+        terminal["threadId"] = json!("sign-in:claudeAgent");
+        reply(rt, &open, terminal.clone());
+        until(rt, "the sign-in's output", |rt| {
+            rt.frame(0.016);
+            shell
+                .calls
+                .try_recv()
+                .is_ok_and(|call| name(&call) == "terminal.output")
+        });
+        shell.says(snapshot(&terminal, Some("controller"), "Paste code here"));
+    };
+    click(&mut rt, "provider-sign-in");
+    sign_in(&mut rt, 5);
+    until(&mut rt, "the keyboard in the sign-in", |rt| on_terminal(rt));
+    shell.says(json!({"type": "exited", "exitCode": 1}));
+    until(&mut rt, "a way to try again", |rt| shows(rt, "Try again"));
+
+    click(&mut rt, "terminal-restart");
+    let close = next_page_rpc(&rx, "terminal.close");
+    assert_eq!(
+        *input(&close),
+        json!({"threadId": "sign-in:claudeAgent", "terminalId": 5})
+    );
+    sign_in(&mut rt, 6);
+    shell.says(json!({"type": "exited", "exitCode": 0}));
+    until(&mut rt, "the sign-in to close", |rt| {
+        rt.find("provider-sign-in-terminal").is_none()
+    });
+    next_page_rpc(&rx, "terminal.close");
+    assert_eq!(
+        *input(&next_page_rpc(&rx, "agent-claude.refresh")),
+        json!({}),
+        "no setting changed, so only a full check finds the new sign-in"
+    );
+}
+
+#[test]
+fn a_linked_machines_agent_signs_in_there() {
+    let (mut rt, rx) = live_header();
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "settings.list");
+    let ui = next_page_rpc(&rx, "settings.ui");
+    for (name, value) in [
+        (
+            "machines.status",
+            json!({"machine":"local","name":"Studio"}),
+        ),
+        ("spaces.current", json!({"space":{"name":"Personal"}})),
+        (
+            "machines.links",
+            json!({"links":[{"machine":"remote","name":"mini","label":"mini","level":"full-access"}]}),
+        ),
+    ] {
+        reply(&mut rt, &next_page_rpc(&rx, name), value);
+    }
+    reply(&mut rt, &list, json!([]));
+    reply(&mut rt, &ui, standard_settings_ui());
+    let there = |rt: &mut Runtime<Window>, command: &str, output: Value| {
+        let call = rx
+            .try_iter()
+            .find(|call| name(call) == command)
+            .unwrap_or_else(|| panic!("expected {command} there"));
+        reply(rt, &call, json!({"machine":"remote","output":output}));
+        input(&call).clone()
+    };
+    there(&mut rt, "settings.list", json!([]));
+    for key in [
+        "settings-nav-providers",
+        "settings-machine",
+        "settings-machine-1",
+    ] {
+        rt.click(key);
+        rt.frame(0.2);
+    }
+    there(&mut rt, "settings.ui", standard_settings_ui());
+    there(
+        &mut rt,
+        "threads.providers",
+        json!([{"id": "claudeAgent", "name": "Claude Code", "driver": "claudeAgent",
+            "installed": true, "available": true, "auth": {"status": "authenticated"},
+            "terminalSignIn": true, "canLogout": true, "models": []}]),
+    );
+    there(&mut rt, "threads.signIns", json!([]));
+    rt.frame(0.2);
+    assert!(
+        rt.find("provider-sign-out").is_none(),
+        "a link can't sign an account out"
+    );
+    rt.click("provider-change-account");
+    rt.frame(0.2);
+    assert_eq!(
+        there(&mut rt, "terminal.openSignIn", session(5))["instanceId"],
+        "claudeAgent"
+    );
 }

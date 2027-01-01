@@ -1595,9 +1595,14 @@ function controls(thread, providers, actions) {
   };
 }
 
+/** Whether automations and bots may use this agent: its terms can rule them out. */
+const worksUnattended = (provider) => provider?.unattended?.allowed !== false;
+
+/** `unattended` is for a model automations or bots run on. */
 function settingsModelPicker({
   key: customKey,
   writer,
+  unattended = false,
   inline,
   value,
   mixed = false,
@@ -1618,8 +1623,9 @@ function settingsModelPicker({
   error,
 }) {
   const ordered = orderProviders(providers, modelOrder);
-  const allOffered = (ordered ?? []).filter((p) => p.available !== false && p.models?.length);
-  const visibleOrdered = visibleProviders(ordered, hiddenModels);
+  const usable = unattended ? ordered?.filter(worksUnattended) : ordered;
+  const allOffered = (usable ?? []).filter((p) => p.available !== false && p.models?.length);
+  const visibleOrdered = visibleProviders(usable, hiddenModels);
   const offered = (visibleOrdered ?? []).filter((p) => p.available !== false && p.models?.length);
   const key = customKey ?? (writer ? "setting-writer" : "setting-model");
   const agentId = writer ? value.agent : value?.instanceId;
@@ -1739,7 +1745,15 @@ function settingsModelPicker({
       ],
     ),
   ]);
-  const shown = { name: display, detail, label: triggerLabel, onPress };
+  const terms = unattended && !mixed ? provider?.unattended : undefined;
+  const notice = terms
+    ? label(terms.notice, "meta", {
+        key: key + "-notice",
+        color: terms.allowed ? "text-weak" : "status-danger",
+        wrap: true,
+      })
+    : null;
+  const shown = { name: display, detail, label: triggerLabel, notice, onPress };
   if (!isOpen) return { trigger, shown, overlay: null };
 
   const available = writer
@@ -1872,6 +1886,7 @@ module.exports = {
   orderProviders,
   setDefaultPresets,
   settingsModelPicker,
+  worksUnattended,
   sortModels,
   speedOf,
   toKernelPreset,

@@ -205,7 +205,7 @@ export const descriptorFor = (
   ...(probed.installed === undefined ? {} : { installed: probed.installed }),
   ...(probed.version === null ? {} : { version: probed.version }),
   ...(probed.auth === undefined ? {} : { auth: probed.auth }),
-  canAuthenticate: true,
+  terminalSignIn: true,
   canLogout: true,
   authMethods: AUTH_METHODS,
   models: resolveClaudeModelsForVersion(catalog, probed.version),

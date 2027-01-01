@@ -150,12 +150,24 @@ const binary = async () => {
   return loaded.binaryPath;
 };
 
-const launch = (shell: string) => {
+/** Runs `command` without the variables in `unset`, or the daemon's own. */
+const launch = (command: ReadonlyArray<string>, unset: ReadonlyArray<string> = []) => {
   const own = process.env[SOCKET_DIR_ENV];
-  return own === undefined
-    ? { program: "/usr/bin/env", args: ["-u", SOCKET_DIR_ENV, shell], env: {} }
-    : { program: shell, args: [], env: { [SOCKET_DIR_ENV]: own } };
+  const names = own === undefined ? [...unset, SOCKET_DIR_ENV] : unset;
+  return {
+    program: "/usr/bin/env",
+    args: [...names.flatMap((name) => ["-u", name]), ...command],
+    env: own === undefined ? {} : { [SOCKET_DIR_ENV]: own },
+  };
 };
+
+const SIGN_IN = "sign-in:";
+const isSignIn = (group: string) => group.startsWith(SIGN_IN);
+
+const maySignIn = (caller: Caller) =>
+  caller.level === "full-access" &&
+  caller.thread === undefined &&
+  (linkConnection(caller) || (caller.who ?? "person") === "person");
 
 // The daemon reads a terminal's foreground process from /proc, so only on Linux.
 const DAEMON_KNOWS_FOREGROUND = process.platform === "linux";
@@ -202,11 +214,13 @@ const ownAgent = (caller: Caller, threadId: string) =>
   caller.who === "agent" && caller.thread === threadId;
 
 const reach = (caller: Caller, threadId: string) =>
-  caller.thread !== undefined && caller.thread !== threadId
-    ? fail(
-        `Thread ${caller.thread}'s agent can reach only its own thread's terminals, not thread ${threadId}'s.`,
-      )
-    : Effect.void;
+  isSignIn(threadId) && !maySignIn(caller)
+    ? fail("Only a person with full access can use the terminal an agent signs in from.")
+    : caller.thread !== undefined && caller.thread !== threadId
+      ? fail(
+          `Thread ${caller.thread}'s agent can reach only its own thread's terminals, not thread ${threadId}'s.`,
+        )
+      : Effect.void;
 
 const replayed = (attached: Daemon.Attached) =>
   attached.replay_base64 === ""
@@ -396,7 +410,7 @@ export const make = (options: {
               .pipe(Scope.provide(scope), Effect.orDie)
           : undefined;
         const shell = yield* options.shell;
-        const command = launch(shell);
+        const command = launch([shell]);
         const created = yield* daemon
           .request(
             {
@@ -440,6 +454,59 @@ export const make = (options: {
         opened.set(terminalId, terminal);
         const [offer] = yield* offers;
         if (offer !== undefined) yield* keepOut(offer.implementation, terminal);
+        return toTerminal(created.process);
+      });
+
+    const openSignIn = (
+      input: {
+        instanceId: string;
+        methodId?: string | undefined;
+        cols?: number | undefined;
+        rows?: number | undefined;
+      },
+      caller: Caller,
+    ) =>
+      Effect.gen(function* () {
+        const group = SIGN_IN + input.instanceId;
+        yield* reach(caller, group);
+        const [offer] = yield* offers;
+        if (!offer?.implementation.signIn) {
+          return yield* fail("Threads is turned off, so no agent can sign in.");
+        }
+        const signIn = yield* offer.implementation
+          .signIn(input.instanceId, input.methodId)
+          .pipe(Effect.mapError((reason) => new Command.Failure({ reason })));
+        const wanted = inherited(signIn.env);
+        const command = launch(
+          [signIn.program, ...signIn.args],
+          Object.keys(env).filter((name) => !(name in wanted)),
+        );
+        yield* closeThread(group);
+        const created = yield* daemon
+          .request(
+            {
+              op: "create_pty",
+              program: command.program,
+              args: command.args,
+              cwd: NodeOS.homedir(),
+              env: {
+                ...shellEnvironment(env),
+                ...Object.fromEntries(
+                  Object.entries(wanted).filter(([name, value]) => env[name] !== value),
+                ),
+                ...command.env,
+              },
+              group_id: group,
+              title: "Sign in",
+              cols: input.cols ?? DEFAULT_COLS,
+              rows: input.rows ?? DEFAULT_ROWS,
+            },
+            true,
+          )
+          .pipe(Effect.mapError(explain));
+        if (created.type !== "created") {
+          return yield* fail(`The terminal daemon answered ${created.type}.`);
+        }
         return toTerminal(created.process);
       });
 
@@ -504,7 +571,9 @@ export const make = (options: {
           : Stream.unwrap(
               Effect.map(running, (processes) =>
                 offer.implementation.removed([
-                  ...new Set(processes.map((process) => process.group_id)),
+                  ...new Set(
+                    processes.map(({ group_id }) => group_id).filter((group) => !isSignIn(group)),
+                  ),
                 ]),
               ),
             ),
@@ -996,6 +1065,7 @@ export const make = (options: {
     return {
       list,
       open,
+      openSignIn,
       close,
       write,
       resize,

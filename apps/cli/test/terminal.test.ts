@@ -83,7 +83,7 @@ const until = (predicate: (all: ReadonlyMap<string, ExtensionStatus>) => boolean
   });
 
 const ready = async (prefix: string) => {
-  const started = await start(prefix);
+  const started = await start(prefix, { ANTHROPIC_API_KEY: "sk-ant-ambient" });
   await started.run(until(activeTerminal));
   await started.run(invoke("settings.set", { id: "terminal.shell", value: SYSTEM_SHELL }));
   return started;
@@ -793,6 +793,52 @@ exec ${process.platform === "linux" ? "/bin/bash" : SYSTEM_SHELL} -c 'echo ready
     const after = await asShell();
 
     expect({ before, after }).toEqual({ before: 0, after: 1 });
+  });
+
+  it("runs an agent's own sign-in where only a person can reach it", SLOW, async () => {
+    const home = NodePath.join(kernel.home, "claude-work");
+    const agent: Caller = { level: "full-access", who: "agent" };
+    const input = { instanceId: "claudeAgent", methodId: "console" };
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        yield* invoke("settings.set", { id: "agent-claude.home", value: home });
+        yield* invoke("agent-claude.refresh", {});
+        const first = yield* invoke<Terminal>("terminal.openSignIn", input);
+        const again = yield* invoke<Terminal>("terminal.openSignIn", input);
+        const { threadId, terminalId } = again;
+        const key = { threadId, terminalId };
+        const listed = yield* invoke<{ terminals: ReadonlyArray<Terminal> }>("terminal.list", {
+          threadId,
+        });
+        const shown = yield* watch(key);
+        const refused = [
+          yield* why(invokeAs(agent, "terminal.openSignIn", input)),
+          yield* why(invokeAs(agent, "terminal.read", { threadId })),
+          yield* refusal(key, agent),
+          yield* why(invokeAs({ level: "auto" }, "terminal.write", { ...key, data: "x" })),
+        ];
+        yield* invoke("terminal.write", { ...key, data: "code\n" });
+        yield* shown.waitFor(({ item }) => item.type === "exited");
+        return {
+          first,
+          again,
+          listed: listed.terminals.map((terminal) => terminal.terminalId),
+          text: shown.text(),
+          refused,
+          unsupported: yield* why(invoke("terminal.openSignIn", { instanceId: "scripted" })),
+          inApp: yield* why(invoke("threads.providerAuthStart", { instanceId: "claudeAgent" })),
+        };
+      }),
+    );
+    expect(result.listed).toEqual([result.again.terminalId]);
+    expect(result.first.terminalId).not.toBe(result.again.terminalId);
+    expect(result.text.replaceAll(/\s+/g, " ")).toContain(
+      `auth login --console key=none home=${home}`,
+    );
+    for (const reason of result.refused) expect(reason).toBeTruthy();
+    expect(result.refused[1]).toContain("Only a person with full access");
+    expect(result.unsupported).toContain("does not sign in from a terminal");
+    expect(result.inApp).toContain("terminal.openSignIn");
   });
 
   it("starts the daemon with a runtime folder and socket folder of its own", SLOW, async () => {

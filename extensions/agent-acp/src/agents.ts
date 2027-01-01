@@ -2,6 +2,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import type * as Provider from "@unblock/extension-threads/provider";
 import { expandHomePath } from "@unblock/provider-core/server/pathExpansion";
 import * as Schema from "effect/Schema";
 
@@ -15,6 +16,8 @@ export interface Agent {
   readonly accentColor?: string;
   /** Upstream's own driver for this agent, when it has one. */
   readonly driver?: "kiro" | "fx";
+  /** What its maker's terms say about automations and bots, when they limit them. */
+  readonly unattended?: Provider.Unattended;
 }
 
 /**
@@ -64,6 +67,11 @@ export const KNOWN: ReadonlyArray<Agent> = [
     description: "Alibaba's Qwen coding agent with native ACP",
     program: "qwen",
     arguments: ["--acp", "--experimental-skills"],
+    unattended: {
+      allowed: true,
+      notice:
+        "Alibaba's Coding Plan and Token Plan don't allow automations or bots. Use an API key.",
+    },
   },
   {
     id: "kimi",
@@ -71,6 +79,10 @@ export const KNOWN: ReadonlyArray<Agent> = [
     description: "Moonshot AI's Kimi terminal agent over ACP",
     program: "kimi",
     arguments: ["acp"],
+    unattended: {
+      allowed: false,
+      notice: "Kimi's terms allow only interactive use, so automations and bots can't use it.",
+    },
   },
   {
     id: "mistral-vibe",
@@ -93,6 +105,10 @@ export const KNOWN: ReadonlyArray<Agent> = [
     program: "kiro-cli",
     arguments: ["acp", "--agent-engine=v3", "--auth-method=cli"],
     driver: "kiro",
+    unattended: {
+      allowed: true,
+      notice: "Kiro's terms don't allow automation tools other than its own.",
+    },
   },
   {
     id: "fx",
@@ -103,6 +119,13 @@ export const KNOWN: ReadonlyArray<Agent> = [
     driver: "fx",
   },
 ];
+
+/** The terms follow the program an agent runs, whatever id it has; its id tells when the program doesn't. */
+const limitOf = (id: string, program: string) =>
+  (
+    KNOWN.find((agent) => agent.program === NodePath.basename(program)) ??
+    KNOWN.find((agent) => agent.id === id)
+  )?.unattended;
 
 const AgentId = Schema.String.check(Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/));
 
@@ -141,6 +164,7 @@ export const chosen = (
     const description = agent.description ?? knownMatch?.description;
     const program =
       agent.program.trim() || (knownMatch ? programs[agent.id]?.trim() || knownMatch.program : "");
+    const unattended = limitOf(agent.id, program);
     own.push({
       id: agent.id,
       name: agent.name,
@@ -149,6 +173,7 @@ export const chosen = (
       ...(description !== undefined ? { description } : {}),
       ...(agent.accentColor !== undefined ? { accentColor: agent.accentColor } : {}),
       ...(knownMatch?.driver !== undefined ? { driver: knownMatch.driver } : {}),
+      ...(unattended === undefined ? {} : { unattended }),
       known: false,
       on: true,
     });

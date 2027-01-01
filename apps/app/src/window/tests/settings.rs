@@ -1,4 +1,4 @@
-fn standard_settings_ui() -> Value {
+pub(super) fn standard_settings_ui() -> Value {
     json!({
         "pages": [
             {"id":"general","extensionId":"settings","title":"General","icon":"settings","order":10},

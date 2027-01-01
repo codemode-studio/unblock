@@ -2,7 +2,7 @@ const rpc = require("./rpc");
 const { settingsModelPicker } = require("./pickers");
 const { catalogSource } = require("./providers");
 
-function makePickerView(host, settingId, { writer = false, fallback } = {}) {
+function makePickerView(host, settingId, { writer = false, fallback, unattended = false } = {}) {
   let catalog = null;
   let catalogError = null;
   let catalogKey = null;
@@ -87,6 +87,7 @@ function makePickerView(host, settingId, { writer = false, fallback } = {}) {
       const disabled = state.disabled;
       const picker = settingsModelPicker({
         writer,
+        unattended,
         mixed: !!setting.mixed,
         inherited: !!fallback && !setting.value,
         value: setting.value ?? state.byId.get(fallback)?.value,

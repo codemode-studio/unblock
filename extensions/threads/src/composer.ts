@@ -142,7 +142,7 @@ export const register = Effect.fnUntraced(function* (
     Effect.gen(function* () {
       const thread = yield* mayDrive(caller, threadId, "changing its model");
       yield* staysHere(thread, "changing its model");
-      yield* checkModel(modelSelection);
+      yield* checkModel(modelSelection, caller);
       return yield* dispatch({
         type: modelSelectionCommandType(thread.providerInstanceId, modelSelection),
         commandId: CommandId.make(newId("command")),

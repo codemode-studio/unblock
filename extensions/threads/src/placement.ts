@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 import * as Attachments from "./attachments.ts";
 import { ClientId, CreateInput, CreateOutput, type Drive, Message, refuse } from "./commands.ts";
 import { TargetsOutput } from "./handoff.ts";
+import * as Provider from "./provider.ts";
 
 /** Whether Auto may choose a machine: more often, as often as its free room says, or never. */
 const Weight = Schema.Literals(["prefer", "normal", "chosen"]);
@@ -124,8 +125,9 @@ const Placements = Collection.make("placements", { schema: Placement, key: "id" 
 
 type Model = typeof CreateInput.fields.modelSelection.Type;
 
-/** What a new thread needs of a machine. */
+/** What a new thread needs of a machine, and who asks for it. */
 interface Wanted {
+  readonly caller: Caller;
   readonly folder: string | null;
   readonly model: Model;
   readonly accessMode?: AccessLevel | undefined;
@@ -190,9 +192,9 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
   const placing = yield* KeyedLock.make<string>();
   const weights = Setting.get(Weights).pipe(Effect.orElseSucceed(() => ({})));
 
-  const here = (folder: string | null, model: Model) =>
+  const here = ({ caller, folder, model }: Wanted) =>
     Effect.gen(function* () {
-      const usable = yield* Effect.result(drive.checkModel(model));
+      const usable = yield* Effect.result(drive.checkModel(model, caller));
       const runs = yield* drive.runningCount.pipe(Effect.orElseSucceed(() => 0));
       const cpus = NodeOS.availableParallelism();
       return {
@@ -274,6 +276,8 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
         return no(answer.agent.reason ?? `${wanted.model.instanceId} isn't available there`);
       }
       if (!answer.agent.modelListed) return no(`no model ${wanted.model.model} there`);
+      const refused = Provider.refusesUnattended(wanted.caller, answer.agent);
+      if (refused !== undefined) return no(refused);
       const target = answer.targets[0];
       if (wanted.folder !== null && target === undefined) {
         return no(`no checkout of ${asked?.repository.split("/").at(-1) ?? "this repository"}`);
@@ -299,13 +303,13 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
    * asks none it may not choose; `only` asks just that one. A caller held to this one gets no other.
    */
   const survey = (
-    caller: Caller,
     wanted: Wanted,
     which: { auto: boolean; only?: string; machines?: readonly string[] | undefined },
   ) =>
     Effect.gen(function* () {
-      const own = yield* here(wanted.folder, wanted.model);
-      if (which.only === HERE || (yield* Machine.refusalOf(caller)) !== undefined) return [own];
+      const own = yield* here(wanted);
+      if (which.only === HERE || (yield* Machine.refusalOf(wanted.caller)) !== undefined)
+        return [own];
       const all = yield* weights;
       const linked = (yield* links.list.pipe(Effect.orElseSucceed(() => []))).filter(
         (link) =>
@@ -326,7 +330,7 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
 
   yield* Command.handle(Options, ({ folder, modelSelection, accessMode, machines }, caller) =>
     Effect.map(
-      survey(caller, { folder, model: modelSelection, accessMode }, { auto: false, machines }),
+      survey({ caller, folder, model: modelSelection, accessMode }, { auto: false, machines }),
       (found) => ({
         auto: ranked(found.map(({ candidate }) => candidate))[0]?.machine ?? null,
         candidates: found.map(({ candidate }) => candidate),
@@ -451,6 +455,7 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
         .finished(owner, attachmentIds)
         .pipe(Effect.catch(({ message }) => refuse(message)));
       const wanted = {
+        caller,
         folder: rest.folder,
         model: rest.modelSelection,
         accessMode: rest.accessMode,
@@ -503,16 +508,18 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
           return yield* answer(created, { machine, reason, attachments });
         });
       if (named !== undefined) {
-        const pick = (yield* survey(caller, wanted, { auto: false, only: named }))[0];
+        const pick = (yield* survey(wanted, { auto: false, only: named }))[0];
         if (pick === undefined) {
           return yield* refuse(`No machine named ${named} is linked here, so nothing was started.`);
         }
         if (!pick.candidate.eligible) {
-          return yield* refuse(`${named} can't take this thread: ${pick.candidate.reason}.`);
+          return yield* refuse(
+            `${named} can't take this thread: ${pick.candidate.reason.replace(/\.$/, "")}.`,
+          );
         }
         return yield* attempt(pick, "chosen by name").pipe(Effect.mapError(explain(named)));
       }
-      const found = yield* survey(caller, wanted, {
+      const found = yield* survey(wanted, {
         auto: true,
         ...(rest.groupId === undefined ? {} : { only: HERE }),
       });

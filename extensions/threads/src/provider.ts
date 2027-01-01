@@ -30,6 +30,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import type * as ContextParts from "./context-parts.ts";
+import type * as Workspaces from "./workspaces.ts";
 
 export const InstanceEntry = Schema.Struct({
   id: Schema.String.check(Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/)),
@@ -131,6 +132,10 @@ export const readInstances = (
       }),
   );
 
+/** A limit an agent's terms put on automations and bots, and how to say it. */
+export const Unattended = Schema.Struct({ allowed: Schema.Boolean, notice: Schema.String });
+export type Unattended = typeof Unattended.Type;
+
 /** An agent a thread can run, as a client lists it. */
 export const Descriptor = Schema.Struct({
   id: ProviderInstanceId,
@@ -155,9 +160,11 @@ export const Descriptor = Schema.Struct({
   signIn: Schema.optional(SignInFolder),
   /** Whether the agent supports in-app sign-in flows. */
   canAuthenticate: Schema.optional(Schema.Boolean),
+  /** Whether the agent signs in only through its own program, which terminal.openSignIn runs. */
+  terminalSignIn: Schema.optional(Schema.Boolean),
   /** Whether the agent supports in-app sign-out. */
   canLogout: Schema.optional(Schema.Boolean),
-  /** Sign-in methods advertised by the agent when in-app sign-in is supported. */
+  /** Sign-in methods the agent offers, in the app or in a terminal. */
   authMethods: Schema.optional(Schema.Array(ProviderAuthMethod)),
   /** The subscription limits the agent last reported, filled in by threads.providers. */
   usageLimits: Schema.optional(ServerProviderUsageLimits),
@@ -165,6 +172,8 @@ export const Descriptor = Schema.Struct({
   models: Schema.optional(Schema.Array(ServerProviderModel)),
   /** The access modes the agent can run in; a thread in another runs as approval-required. */
   supportedRuntimeModes: Schema.optional(Schema.Array(RuntimeMode)),
+  /** What its terms say about work nobody watches, such as an automation's or a bot's. */
+  unattended: Schema.optional(Unattended),
   /** Whether the agent shortens its own context when a thread sends /compact. */
   compactsContext: Schema.optional(Schema.Boolean),
   /** Whether the agent writes short text, such as a thread's title; its implementation then has textGeneration. */
@@ -240,6 +249,15 @@ const withoutAccount = ({ signIn: _signIn, ...descriptor }: Descriptor): Descrip
   return { ...descriptor, auth };
 };
 
+/** Why this caller may not put the agent to work, when its terms rule out automations and bots. */
+export const refusesUnattended = (
+  caller: Caller,
+  descriptor: Pick<Descriptor, "unattended"> | undefined,
+) =>
+  (caller.who === "automation" || caller.who === "bot") && descriptor?.unattended?.allowed === false
+    ? descriptor.unattended.notice
+    : undefined;
+
 export const descriptorFor = (caller: Caller) =>
   accountShownTo(caller) ? (descriptor: Descriptor) => descriptor : withoutAccount;
 
@@ -272,6 +290,10 @@ export interface Implementation {
   readonly usageChanges?: Stream.Stream<ServerProviderUsageLimits | undefined>;
   /** Interactive sign-in and sign-out controller, when supported by the provider. */
   readonly auth?: ProviderAuthController;
+  /** Its own sign-in program for one of its methods, when the descriptor says `terminalSignIn`. */
+  readonly terminalSignIn?: (
+    methodId: string | undefined,
+  ) => Effect.Effect<Workspaces.SignInProgram, string>;
   /** The skills and commands it takes from a person, for work in `folder`. */
   readonly offered?: (folder: string | undefined) => Effect.Effect<Offered, unknown>;
   /** What fills a session's context, read from its transcript; undefined when there is none. */

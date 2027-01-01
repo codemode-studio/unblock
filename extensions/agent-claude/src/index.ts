@@ -269,6 +269,11 @@ export default Extension.make({
             usageLimits: usage.usageLimits,
             usageChanges: usage.usageChanges,
             auth,
+            terminalSignIn: (methodId) =>
+              Effect.promise(() => import("./auth.ts")).pipe(
+                Effect.flatMap((loaded) => loaded.signInProgram(settings, methodId)),
+                Effect.provideContext(context),
+              ),
             offered: (folder) =>
               Effect.promise(() => import("./skills.ts")).pipe(
                 Effect.flatMap((loaded) => loaded.offeredBy(settings, folder)),

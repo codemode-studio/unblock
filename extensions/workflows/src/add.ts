@@ -104,6 +104,7 @@ const Provider = Schema.Struct({
   installed: Schema.optional(Schema.Boolean),
   auth: Schema.optional(Schema.Struct({ status: Schema.String })),
   models: Schema.optional(Schema.Array(Schema.Struct({ slug: Schema.String }))),
+  unattended: Schema.optional(Schema.Struct({ allowed: Schema.Boolean, notice: Schema.String })),
 });
 
 const Automation = Schema.Struct({
@@ -225,6 +226,10 @@ export const make = Effect.fnUntraced(function* ({ calls, defined, started }: Op
     Effect.gen(function* () {
       if (names.length === 0) return [];
       const providers = yield* call("threads.providers", {}, as, Schema.Array(Provider));
+      const barred = ({ instanceId }: typeof Model.Type) => {
+        const limit = providers.find((each) => each.id === instanceId)?.unattended;
+        return limit?.allowed === false ? limit.notice : undefined;
+      };
       const known = ({ instanceId, model }: typeof Model.Type) => {
         const provider = providers.find((each) => each.id === instanceId);
         const listed = provider?.models;
@@ -242,6 +247,8 @@ export const make = Effect.fnUntraced(function* ({ calls, defined, started }: Op
             `There is no model ${missing.model} of ${missing.instanceId}. threads.providers lists them.`,
           );
         }
+        const refused = given.map(barred).find((reason) => reason !== undefined);
+        if (refused !== undefined) return yield* refuse(refused);
         if (given.some((each, at) => given.findIndex((one) => sameModel(one, each)) !== at)) {
           return yield* refuse("Choose two different models.");
         }
@@ -258,13 +265,16 @@ export const make = Effect.fnUntraced(function* ({ calls, defined, started }: Op
       );
       const ready = providers.filter(
         (each) =>
-          each.available && each.installed !== false && each.auth?.status !== "unauthenticated",
+          each.available &&
+          each.installed !== false &&
+          each.auth?.status !== "unauthenticated" &&
+          each.unattended?.allowed !== false,
       );
       const all = ready.map(({ id, models = [] }) =>
         models.map(({ slug: model }) => ({ instanceId: id, model })),
       );
       const wished = [project.defaultModelSelection, setting].flatMap((each) =>
-        each && known(each) ? [each] : [],
+        each && known(each) && barred(each) === undefined ? [each] : [],
       );
       const [first = all.flat()[0]] = wished;
       if (first === undefined) {

@@ -373,7 +373,7 @@ export const register = Effect.fnUntraced(function* (
             Effect.flatMap((started) => remoteTasks.withQuestion(parentThreadId, started)),
           );
       }
-      const checked = yield* drive.checkModel(modelSelection);
+      const checked = yield* drive.checkModel(modelSelection, caller);
       const runtimeMode = yield* resolveRuntimeMode(ceiling, input.accessMode, {
         modelSelection,
         supportedRuntimeModes: checked.supportedRuntimeModes,

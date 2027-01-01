@@ -1,4 +1,5 @@
 const rpc = require("./rpc");
+const signInTerminal = require("./sign-in-terminal");
 const {
   editPresetRow,
   fit,
@@ -352,7 +353,8 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   let request;
   let catalogEpoch = 0;
   let pendingRefresh = false;
-  const pendingProbes = new Set();
+  /** The extensions to ask again, and whether only about agents whose settings changed. */
+  const pendingProbes = new Map();
   let saving;
   let error;
   let revealed;
@@ -590,6 +592,8 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   }
 
   function clearAuthState() {
+    if (ctx.connected) terminalSignIn.close();
+    else terminalSignIn.forget();
     stopAuthSub();
     authStates.clear();
     authErrors.clear();
@@ -751,8 +755,34 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     return true;
   }
 
+  const terminalSignIn = signInTerminal({
+    invoke: (target, command, input) =>
+      host ? host.invokeOnMachine(target, command, input) : invoke(command, input),
+    onEnd(p, problem) {
+      if (problem) {
+        authErrors.set(p.id, problem);
+        return;
+      }
+      if (connectingId === p.id) connectingId = null;
+      const extension = runtimeFor(p)?.extension;
+      if (extension) pendingProbes.set(extension, false);
+      refresh();
+    },
+  });
+
+  /** Another space's terminals are out of this window's reach, so its person runs the command. */
+  const fromTerminal = (p) => p.terminalSignIn === true && !catalogSource(ctx).startsWith("space:");
+
+  const signsIn = (p) => p.canAuthenticate === true || fromTerminal(p);
+
   function startSignIn(p, methodId) {
     if (!ctx.connected || !p || activeAuthCall(p.id)) return;
+    if (fromTerminal(p)) {
+      authErrors.delete(p.id);
+      authMethodOpen = false;
+      terminalSignIn.run(p, methodId ?? chosenAuthMethod(p)?.id, ctx.target ?? null);
+      return;
+    }
     const current = authStates.get(p.id);
     if (isAuthActive(current)) return;
     if (current) {
@@ -891,6 +921,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     writerPicker = false;
     copied = false;
     addModal = null;
+    terminalSignIn.close();
     presetSub = null;
     presetDrag = null;
     modelDrag = null;
@@ -975,7 +1006,8 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
         needsProbe.add("agent-acp");
       }
     }
-    for (const extension of needsProbe) pendingProbes.add(extension);
+    for (const extension of needsProbe)
+      pendingProbes.set(extension, pendingProbes.get(extension) ?? true);
     revealed = null;
     checkedAccount = false;
     if (Array.isArray(providers) && (changedIds.size || removedIds.size)) {
@@ -1018,9 +1050,9 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     const p = active();
     const extension =
       extensionOverride ?? runtimeFor(p)?.extension ?? (acp(p) ? "agent-acp" : null);
-    const pendingProbe = pendingProbes.values().next().value;
+    const [pendingProbe, pendingPartial] = pendingProbes.entries().next().value ?? [];
     const check = pendingProbe ?? (probe ? extension : null);
-    const partial = pendingProbe !== undefined || onlyChanged;
+    const partial = pendingPartial ?? onlyChanged;
     if (!check) pendingRefresh = false;
     request = {
       key: invoke(
@@ -1028,6 +1060,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
         check && partial ? { onlyChanged: true } : {},
       ),
       check,
+      partial,
       account: p?.id,
       epoch: catalogEpoch,
     };
@@ -1118,6 +1151,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       }
       return true;
     }
+    if (terminalSignIn.receive(frame)) return true;
     if (authCalls.has(frame.id)) {
       const { action, instanceId, flowId, completion } = authCalls.get(frame.id);
       authCalls.delete(frame.id);
@@ -1154,14 +1188,14 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       return true;
     }
     if (request && frame.id === request.key) {
-      const { check, account, epoch } = request;
+      const { check, partial, account, epoch } = request;
       request = null;
       if (frame.error) {
         if (check) pendingProbes.delete(check);
         error = "Couldn’t check providers. Try again.";
         if (pendingRefresh) refresh(false);
       } else if (check) {
-        pendingProbes.delete(check);
+        if (!partial || pendingProbes.get(check) !== false) pendingProbes.delete(check);
         checkedAccount = account === selectedId;
         refresh();
       } else if (epoch !== catalogEpoch) {
@@ -1574,7 +1608,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   }
 
   function authSection(p, { showRefresh = true, showRemove = false, compact = false } = {}) {
-    const canAuth = p.canAuthenticate === true && p.installed !== false;
+    const canAuth = signsIn(p) && p.installed !== false;
     const state = activeAuthFor(p);
     const activeFlow = isAuthActive(state);
     const methods = authMethodsFor(p);
@@ -1669,7 +1703,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     const pendingCall = activeAuthCall(p.id);
     const ext = runtimeFor(p)?.extension ?? (acp(p) ? "agent-acp" : null);
     const probing = !!p.pending || (!!ext && (pendingProbes.has(ext) || request?.check === ext));
-    if (ctx.machineDefaults) return remove;
+    if (ctx.machineDefaults && !(ctx.target?.remote && fromTerminal(p))) return remove;
     const controls = [];
     const credentialFields = interaction?.type === "credentials" ? interaction.fields : null;
     const cancel =
@@ -1681,7 +1715,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
             onPress: () => cancelSignIn(p),
           })
         : null;
-    if (canAuth) {
+    if (canAuth || (isSignedIn && p.canLogout)) {
       if (activeFlow) {
         if (url) {
           const openKey = (state.flowId ?? p.id) + "\0" + url;
@@ -1733,15 +1767,17 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
           );
         }
         if (isSignedIn) {
-          controls.push(
-            button({
-              key: "provider-change-account",
-              title: "Change account",
-              disabled: offline() || !!pendingCall || probing,
-              onPress: () => startSignIn(p),
-            }),
-          );
-          if (p.canLogout) {
+          if (canAuth) {
+            controls.push(
+              button({
+                key: "provider-change-account",
+                title: "Change account",
+                disabled: offline() || !!pendingCall || probing,
+                onPress: () => startSignIn(p),
+              }),
+            );
+          }
+          if (p.canLogout && !ctx.machineDefaults) {
             controls.push(
               button({
                 key: "provider-sign-out",
@@ -1977,7 +2013,11 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       );
     }
 
-    if (!canAuth && p.installed !== false && p.auth?.status === "unauthenticated") {
+    if (
+      p.installed !== false &&
+      p.auth?.status === "unauthenticated" &&
+      (!canAuth || (fromTerminal(p) && authErrorFor(p.id)))
+    ) {
       blocks.push(signIn(p));
     }
 
@@ -2366,7 +2406,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   function signInOpen(p) {
     if (!p || connectingId !== p.id || hasModels(p) || p.auth?.status !== "unauthenticated")
       return false;
-    if (p.canAuthenticate !== true) return true;
+    if (!signsIn(p)) return true;
     const state = activeAuthFor(p);
     return (
       authMethodsFor(p).length > 1 ||
@@ -2380,11 +2420,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   function connect(p) {
     select(p.id);
     connectingId = p.id;
-    if (
-      p.canAuthenticate === true &&
-      authMethodsFor(p).length <= 1 &&
-      !isAuthActive(activeAuthFor(p))
-    ) {
+    if (signsIn(p) && authMethodsFor(p).length <= 1 && !isAuthActive(activeAuthFor(p))) {
       startSignIn(p);
     }
   }
@@ -2395,9 +2431,9 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   }
 
   function connectAction(p) {
-    if (hasModels(p) || (signInOpen(p) && p.canAuthenticate === true)) return null;
+    if (hasModels(p) || (signInOpen(p) && signsIn(p))) return null;
     const signedOut = p.installed !== false && p.auth?.status === "unauthenticated";
-    const checking = signedOut && connectingId === p.id && p.canAuthenticate !== true;
+    const checking = signedOut && connectingId === p.id && !signsIn(p);
     return button({
       key: "setup-connect-" + p.id,
       title: !signedOut ? "Refresh" : checking ? "Check sign-in" : "Sign in",
@@ -2425,7 +2461,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       ...cards(featured, narrow, { actionOf: connectAction }),
       signInOpen(connecting)
         ? col({ key: "setup-sign-in", w: "full", gap: 6, shrink: false }, [
-            connecting.canAuthenticate === true
+            signsIn(connecting)
               ? authSection(connecting, { showRefresh: false, showRemove: false })
               : signIn(connecting),
           ])
@@ -2457,6 +2493,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       !featured.length && !acpList.length && providers
         ? label("No models available.", "control")
         : null,
+      terminalSignIn.render(),
     ]);
   }
 
@@ -3392,6 +3429,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       ...(remaining.length ? host.renderSections({ ...page, entries: remaining }, state) : []),
       presetFloating,
       renderAddModal(),
+      terminalSignIn.render(),
       confirmLogoutFor && p && confirmLogoutFor === p.id
         ? confirmDialog({
             key: "provider-logout-dialog",
@@ -3499,6 +3537,7 @@ module.exports.settings = function providerSettings(host) {
       ctx.spaceLayer = state.spaceLayer;
       ctx.spaceId = state.spaceId ?? null;
       ctx.target = state.target ?? null;
+      ctx.otherSpace = !!state.otherSpace;
       ctx.byId = state.byId;
       ctx.countsHistory = ["active", "warning"].includes(state.extensionStates?.get("usage"));
       ctx.preferences = Object.fromEntries(state.settings.map(({ id, value }) => [id, value]));
@@ -3551,6 +3590,7 @@ module.exports.settings = function providerSettings(host) {
       ctx.spaceLayer = state.spaceLayer;
       ctx.spaceId = state.spaceId ?? null;
       ctx.target = state.target ?? null;
+      ctx.otherSpace = !!state.otherSpace;
       ctx.byId = state.byId;
       ctx.preferences = Object.fromEntries(state.settings.map(({ id, value }) => [id, value]));
       return page.render(state);

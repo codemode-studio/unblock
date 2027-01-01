@@ -793,6 +793,16 @@ const ownerFor = (caller: Caller, owner: ThreadRead.ThreadOwner | undefined) =>
           "Only an extension running commands as an automation or a bot makes a thread a step of its run; a person, an agent or a linked machine starts a thread of its own.",
         );
 
+const unattendedRefusal = (
+  caller: Caller,
+  instanceId: string,
+  listed: ReadonlyArray<Provider.Descriptor>,
+) =>
+  Provider.refusesUnattended(
+    caller,
+    listed.find(({ id }) => id === instanceId),
+  );
+
 export const register = Effect.fnUntraced(function* (
   agents: Agents,
   linkFolders: Effect.Effect<ReadonlyArray<string>>,
@@ -928,8 +938,10 @@ export const register = Effect.fnUntraced(function* (
       };
     });
   /** The agent a model choice names, when threads.providers lists it as available with that model. */
-  const checkModel = (selection: ModelSelection) =>
+  const checkModel = (selection: ModelSelection, caller: Caller) =>
     Effect.flatMap(Effect.andThen(agents.checked(selection.instanceId), agents.list), (listed) => {
+      const refused = unattendedRefusal(caller, selection.instanceId, listed);
+      if (refused !== undefined) return refuse(refused);
       const agent = listed.find(
         (descriptor) => descriptor.id === selection.instanceId && descriptor.available,
       );
@@ -1201,7 +1213,7 @@ export const register = Effect.fnUntraced(function* (
     Effect.gen(function* () {
       yield* atLeast(caller, input.accessMode, `Starting a thread at ${input.accessMode}`);
       const owner = yield* ownerFor(caller, input.owner);
-      yield* checkModel(input.modelSelection);
+      yield* checkModel(input.modelSelection, caller);
       if (input.folder === null && fenced(caller)) {
         return yield* refuse("Work from a link needs a repository listed in threads.linkFolders.");
       }
@@ -1356,8 +1368,13 @@ export const register = Effect.fnUntraced(function* (
   ) =>
     Effect.gen(function* () {
       const threadId = thread.id;
-      if (input.modelSelection !== undefined) yield* checkModel(input.modelSelection);
-      else yield* agents.checked(thread.modelSelection.instanceId);
+      if (input.modelSelection !== undefined) yield* checkModel(input.modelSelection, caller);
+      else {
+        const { instanceId } = thread.modelSelection;
+        yield* agents.checked(instanceId);
+        const refused = unattendedRefusal(caller, instanceId, yield* agents.list);
+        if (refused !== undefined) return yield* refuse(refused);
+      }
       const { messageId, commandId } =
         input.messageId === undefined
           ? {

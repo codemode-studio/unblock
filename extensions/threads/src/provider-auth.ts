@@ -92,6 +92,7 @@ const toCommandFailure = (error: ProviderSetupError) =>
 
 export interface ProviderAuthLookup {
   readonly authFor: (id: string) => Effect.Effect<ProviderAuthController | undefined>;
+  readonly signsInFromTerminal: (id: string) => Effect.Effect<boolean>;
   readonly stopPeerSessions: (
     instanceId: ProviderInstanceId,
     controller: ProviderAuthController,
@@ -115,7 +116,16 @@ const requireController = (lookup: ProviderAuthLookup, instanceId: ProviderInsta
 export const register = (lookup: ProviderAuthLookup) =>
   Effect.gen(function* () {
     yield* Command.handle(Start, (input, caller) =>
-      requireController(lookup, input.instanceId).pipe(
+      lookup.signsInFromTerminal(input.instanceId).pipe(
+        Effect.flatMap((fromTerminal) =>
+          fromTerminal
+            ? Effect.fail(
+                new Command.Failure({
+                  reason: `Provider '${input.instanceId}' signs in through its own program. Open it with terminal.openSignIn.`,
+                }),
+              )
+            : requireController(lookup, input.instanceId),
+        ),
         Effect.flatMap((controller) =>
           controller
             .start(

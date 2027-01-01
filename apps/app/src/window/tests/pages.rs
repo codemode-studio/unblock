@@ -25,7 +25,7 @@ fn fail_page_rpc(rt: &mut Runtime<Window>, request: &Value, reason: &str) {
     );
 }
 
-fn next_page_rpc(rx: &Receiver<Value>, expected_command: &str) -> Value {
+pub(super) fn next_page_rpc(rx: &Receiver<Value>, expected_command: &str) -> Value {
     let call = rx
         .try_recv()
         .unwrap_or_else(|_| panic!("expected {expected_command} RPC"));

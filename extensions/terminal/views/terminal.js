@@ -197,7 +197,7 @@ function notice(state, input) {
       label(exitCode ? `Session ended with code ${exitCode}` : "Session ended", "control"),
       button({
         key: "terminal-restart",
-        title: "New terminal",
+        title: input.restartTitle ?? "New terminal",
         compact: true,
         onPress: input.restart,
       }),

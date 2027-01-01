@@ -76,6 +76,7 @@ export const agentCaller =
 export const register = (
   machine: EnvironmentId,
   keepOut: NonNullable<Workspaces.Implementation["keepOut"]>,
+  signIn: NonNullable<Workspaces.Implementation["signIn"]>,
 ) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -300,6 +301,7 @@ export const register = (
           }),
         ).pipe(Stream.orDie),
       keepOut,
+      signIn,
     };
     yield* ExtensionPoint.offer(Workspaces.point, {
       descriptor: { title: "Threads" },

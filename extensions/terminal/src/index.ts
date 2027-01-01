@@ -78,6 +78,23 @@ const Open = Command.make("terminal.open", {
   expose: ["cli", "link"],
 });
 
+const OpenSignIn = Command.make("terminal.openSignIn", {
+  title: "Sign in to an agent from a terminal",
+  description:
+    "Runs the agent's own sign-in program, with its configured program and login folder, in a terminal that only a person can use. Watch, type into and close it with the other terminal commands and the threadId this answers. Opening it again ends the one before, and it stops the agent's sessions on that account.",
+  input: Schema.Struct({
+    instanceId: Schema.String.annotate({ description: "An agent's `id` from threads.providers." }),
+    methodId: Schema.optional(
+      Schema.String.annotate({ description: "The `id` of one of that agent's `authMethods`." }),
+    ),
+    cols: Schema.optional(Cols),
+    rows: Schema.optional(Rows),
+  }),
+  output: Terminal,
+  access: "admin",
+  expose: ["cli", "link"],
+});
+
 const Write = Command.make("terminal.write", {
   title: "Type into a terminal",
   description:
@@ -229,6 +246,7 @@ export default Extension.make({
       Effect.map(terminals.list(input.threadId, caller), (all) => ({ terminals: all })),
     );
     yield* Command.handle(Open, terminals.open);
+    yield* Command.handle(OpenSignIn, terminals.openSignIn);
     yield* Command.handle(Write, (input, caller) => Effect.as(terminals.write(input, caller), {}));
     yield* Command.handle(Resize, (input, caller) =>
       Effect.as(terminals.resize(input, caller), {}),

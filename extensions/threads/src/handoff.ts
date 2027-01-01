@@ -42,7 +42,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { atLeast, type Drive, realFolder, refuse } from "./commands.ts";
-import type * as Provider from "./provider.ts";
+import * as Provider from "./provider.ts";
 
 const hex = (length: number) =>
   Schema.String.check(Schema.isPattern(new RegExp(`^[0-9a-f]{${length}}$`)));
@@ -82,6 +82,8 @@ export const TargetsOutput = Schema.Struct({
     available: Schema.Boolean,
     reason: Schema.optional(Schema.String),
     modelListed: Schema.Boolean,
+    /** A kernel from before it didn't say. */
+    unattended: Schema.optional(Provider.Unattended),
   }),
 });
 
@@ -528,6 +530,7 @@ export const register = Effect.fnUntraced(function* (options: {
               }
             : {
                 available: true,
+                ...(agent.unattended === undefined ? {} : { unattended: agent.unattended }),
                 modelListed:
                   agent.models === undefined ||
                   agent.models.some((model) => model.slug === input.model),

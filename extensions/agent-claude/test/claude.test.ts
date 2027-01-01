@@ -1,3 +1,4 @@
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
@@ -9,9 +10,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 
-import { makeClaudeAuth } from "../src/auth.ts";
+import { makeClaudeAuth, signInProgram } from "../src/auth.ts";
 import {
   DEFAULT_IDENTITY,
   descriptorFor,
@@ -321,36 +321,22 @@ describe("account isolation for configured Claude homes", () => {
             assert.strictEqual(authB.credentialBinding?.key, `claude:${spaceBHome}`);
             assert.strictEqual(authB.credentialBinding?.key, authBCanonical.credentialBinding?.key);
 
-            const started = yield* authB.start(
-              "local",
-              Effect.void,
-              "claudeai",
-              undefined,
-              "client",
+            const login = yield* signInProgram(
+              settingsFor({ program: spy, launchArguments: "", home: "~/.claude-space-b" }),
+              "console",
             );
-            const waiting = yield* Stream.runHead(
-              authB
-                .subscribe("local")
-                .pipe(Stream.filter((s) => s.phase === "waiting" || s.phase === "failed")),
-            );
-            assert.strictEqual(waiting._tag, "Some");
-            if (waiting._tag === "Some") {
-              assert.strictEqual(waiting.value.phase, "waiting");
-              yield* authB.complete("local", {
-                flowId: started.flowId!,
-                callbackUrl: "auth-code-space-b",
-              });
-            }
-            const done = yield* Stream.runHead(
-              authB
-                .subscribe("local")
-                .pipe(Stream.filter((s) => s.phase === "succeeded" || s.phase === "failed")),
-            );
-            assert.strictEqual(done._tag, "Some");
-            if (done._tag === "Some") assert.strictEqual(done.value.phase, "succeeded");
+            assert.deepStrictEqual(login.args, ["auth", "login", "--console"]);
+            NodeChildProcess.execFileSync(login.program, login.args, {
+              env: login.env,
+              input: "auth-code-space-b\n",
+            });
             assert.strictEqual(
               NodeFS.existsSync(NodePath.join(spaceBHome, ".credentials.json")),
               true,
+            );
+            assert.strictEqual(
+              yield* Effect.flip(signInProgram(settingsFor(defaults), "; rm")),
+              "Claude Code has no sign-in method ; rm.",
             );
 
             yield* authB.logout(Effect.void);

@@ -1,5 +1,5 @@
 const rpc = require("./rpc");
-const { settingsModelPicker } = require("./pickers");
+const { settingsModelPicker, worksUnattended } = require("./pickers");
 const {
   accessLevels,
   box,
@@ -36,16 +36,19 @@ const TIME_RE = /^([01]?\d|2[0-3]):([0-5]\d)$/;
 
 const isReady = ({ available, installed, auth }) =>
   available !== false && installed !== false && auth?.status !== "unauthenticated";
+const suits = (provider) => isReady(provider) && worksUnattended(provider);
+const allows = (providers, { instanceId }) =>
+  worksUnattended(providers?.find(({ id }) => id === instanceId));
 
 function firstReadyModel(providers) {
-  const ready = providers?.find((each) => isReady(each) && each.models?.[0]?.slug);
+  const ready = providers?.find((each) => suits(each) && each.models?.[0]?.slug);
   return ready ? { instanceId: ready.id, model: ready.models[0].slug } : null;
 }
 
 const offers = (providers, { instanceId, model }) =>
   providers?.some(
     (each) =>
-      each.id === instanceId && isReady(each) && each.models?.some(({ slug }) => slug === model),
+      each.id === instanceId && suits(each) && each.models?.some(({ slug }) => slug === model),
   );
 
 module.exports = function createNewBotModal({ homes, modelsAt, onCreated }) {
@@ -72,7 +75,8 @@ module.exports = function createNewBotModal({ homes, modelsAt, onCreated }) {
   /** The model picked, or else one that machine has. */
   function modelSelection() {
     const { providers } = modelsAt(home());
-    if (picked && (!home().link || offers(providers, picked))) return picked;
+    const fits = home().link ? offers : allows;
+    if (picked && fits(providers, picked)) return picked;
     return firstReadyModel(providers);
   }
 
@@ -179,6 +183,7 @@ module.exports = function createNewBotModal({ homes, modelsAt, onCreated }) {
     const { providers, error: modelsError } = modelsAt(home());
     const model = settingsModelPicker({
       key: "bot-create-model",
+      unattended: true,
       providers,
       hiddenModels,
       modelOrder,
@@ -229,7 +234,7 @@ module.exports = function createNewBotModal({ homes, modelsAt, onCreated }) {
       card({}, [
         col({ w: "full", radius: radius.panel, clip: true }, [
           row({ w: "full", px: 14, py: 12, gap: 12, align: "center", shrink: false }, [
-            col({ grow: 1, minW: 0, gap: 2 }, [label("Model", "card")]),
+            col({ grow: 1, minW: 0, gap: 2 }, [label("Model", "card"), model.shown.notice]),
             model.trigger,
             model.overlay,
             model.options,

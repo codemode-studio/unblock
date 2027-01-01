@@ -1,7 +1,13 @@
 const onlyPage = require("@unblock/onlyPage");
 const rpc = require("./rpc");
 const { ago } = require("./time");
-const { machineMenu, machineSymbol, machineTitle, settingsModelPicker } = require("./pickers");
+const {
+  machineMenu,
+  machineSymbol,
+  machineTitle,
+  settingsModelPicker,
+  worksUnattended,
+} = require("./pickers");
 const {
   choiceMenu,
   choiceRow,
@@ -449,7 +455,12 @@ module.exports = function createPage({
     const chosen = [
       projectOf(projectId)?.defaultModelSelection,
       ctx.preferences["threads.defaultModel"],
-    ].find((each) => each?.instanceId && each.model);
+    ].find(
+      (each) =>
+        each?.instanceId &&
+        each.model &&
+        worksUnattended(providers?.find(({ id }) => id === each.instanceId)),
+    );
     if (chosen) return chosen;
     const [provider] = readyProviders();
     return provider ? { instanceId: provider.id, model: provider.models[0].slug } : null;
@@ -945,7 +956,8 @@ module.exports = function createPage({
         each.available !== false &&
         each.installed !== false &&
         each.auth?.status !== "unauthenticated" &&
-        each.models?.length,
+        each.models?.length &&
+        worksUnattended(each),
     );
 
   const linkTo = (id) => links.find((each) => each.machine === id);
@@ -1059,6 +1071,7 @@ module.exports = function createPage({
       settingsModelPicker({
         key,
         labelPrefix: prefixed,
+        unattended: true,
         providers,
         hiddenModels: ctx.preferences["threads.hiddenModels"],
         modelOrder: ctx.preferences["threads.modelOrder"],
@@ -1075,7 +1088,8 @@ module.exports = function createPage({
         onChange,
       }),
     );
-    return row({ w: "full", px: 12, py: 8, gap: 8, align: "center", wrap: true }, [
+    const notices = pickers.map(({ shown }) => shown.notice).filter(Boolean);
+    const controls = row({ w: "full", px: 12, py: 8, gap: 8, align: "center", wrap: true }, [
       select({
         key: prefix + "-project",
         title: "Project",
@@ -1135,6 +1149,9 @@ module.exports = function createPage({
             ])
           : null,
     ]);
+    return notices.length
+      ? col({ w: "full" }, [controls, col({ w: "full", px: 12, pb: 10, gap: 4 }, notices)])
+      : controls;
   }
 
   const contextRow = (entry, values, busy) =>

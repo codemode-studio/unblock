@@ -62,6 +62,13 @@ export interface LocalImportResult {
   readonly appended: number;
 }
 
+/** An agent's own sign-in program and the whole environment it runs in. */
+export interface SignInProgram {
+  readonly program: string;
+  readonly args: ReadonlyArray<string>;
+  readonly env: Readonly<Record<string, string | undefined>>;
+}
+
 export interface ProjectScript {
   readonly id: string;
   readonly name: string;
@@ -98,6 +105,14 @@ export interface Implementation {
    * worktree goes with it.
    */
   readonly removed: (known: ReadonlyArray<string>) => Stream.Stream<string>;
+  /**
+   * What signs an agent in from a terminal, by its id and one of its sign-in methods. Stops the
+   * sessions on the account it replaces.
+   */
+  readonly signIn?: (
+    instanceId: string,
+    methodId: string | undefined,
+  ) => Effect.Effect<SignInProgram, string>;
   /** Keeps `secret`, such as a credential a thread's agent can print, out of every thread's history until the Scope closes. */
   readonly keepOut?: (secret: string) => Effect.Effect<void, never, Scope.Scope>;
 }

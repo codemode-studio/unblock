@@ -1402,6 +1402,11 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
             extension_view!("threads/views/references.js"),
         )
         .with("setup.js", extension_view!("threads/views/setup.js"))
+        .with("terminal.js", extension_view!("terminal/views/terminal.js"))
+        .with(
+            "sign-in-terminal.js",
+            extension_view!("threads/views/sign-in-terminal.js"),
+        )
         .with(
             "providers.js",
             extension_view!("threads/views/providers.js"),

@@ -1,5 +1,6 @@
 import { type Caller, linkConnection, mayGrant, rank } from "@unblock/contracts/caller";
 import { SettingState } from "@unblock/contracts/setting";
+import * as Agents from "@unblock/extension-automations/agents";
 import { Calls, Collection, Command, Machine, Setting, Store, Stream } from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -429,6 +430,7 @@ export const register = Effect.fnUntraced(function* (options: {
   const engine = Deferred.await(options.engine);
   const settings = yield* Setting.Settings;
   const calls = yield* Calls.Calls;
+  const checkAgent = yield* Agents.checker;
   const reordering = yield* Semaphore.make(1);
   const defaultModel = (caller: Caller) =>
     Effect.gen(function* () {
@@ -482,13 +484,15 @@ export const register = Effect.fnUntraced(function* (options: {
           `dailyMemory requires accessMode auto-accept-edits or higher so the daily consolidation routine can run bots.consolidate; this bot has ${input.accessMode}.`,
         );
       }
+      const modelSelection = input.modelSelection ?? (yield* defaultModel(caller));
+      yield* checkAgent(modelSelection);
       const ready = yield* engine;
       let bot = yield* ready
         .create({
           name: input.name,
           avatar: { ...avatarForName(input.name), ...input.avatar },
           instructions: input.instructions,
-          modelSelection: input.modelSelection ?? (yield* defaultModel(caller)),
+          modelSelection,
           accessMode: input.accessMode,
           threadsOn: input.threadsOn ?? "auto",
           machine: options.machine,
@@ -531,6 +535,7 @@ export const register = Effect.fnUntraced(function* (options: {
       if (change.accessMode !== undefined) {
         yield* within(caller, change.accessMode, "The change");
       }
+      yield* checkAgent(change.modelSelection);
       const { face } = before.avatar;
       const avatar = change.avatar && { ...(face && { face }), ...change.avatar };
       const bot = yield* ready

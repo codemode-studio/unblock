@@ -18,12 +18,12 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Struct from "effect/Struct";
 
+import * as Agents from "./agents.ts";
 import { byAgent } from "./command.ts";
 import { checkAction, settingsFields } from "./commands.ts";
 import * as Engine from "./engine.ts";
 import { actionBy, type Automation, AutomationId, runsBot, StoredTrigger } from "./model.ts";
 
-const Agent = ExtensionPoint.make<{ readonly id: string }, never>("threads/provider");
 const Workflow = ExtensionPoint.make<
   {
     readonly name: string;
@@ -129,6 +129,7 @@ const digest = (id: string, value: Value, dependency: unknown) =>
 
 export const make = Effect.fnUntraced(function* (calls: Calls.Calls["Service"]) {
   const registry = yield* Registry;
+  const refusalOf = yield* Agents.refusal;
   const commands = {
     named: (id: string) =>
       Effect.map(
@@ -261,10 +262,14 @@ export const make = Effect.fnUntraced(function* (calls: Calls.Calls["Service"]) 
       const agent = value.modelSelection?.instanceId;
       if (
         agent !== undefined &&
-        !(yield* registry.descriptors(Agent)).some(({ descriptor }) => descriptor.id === agent)
+        !(yield* registry.descriptors(Agents.point)).some(
+          ({ descriptor }) => descriptor.id === agent,
+        )
       ) {
         return Sync.hold(Sync.missingAgent(agent));
       }
+      const refused = agent === undefined || !value.enabled ? undefined : yield* refusalOf(agent);
+      if (refused !== undefined) return Sync.hold(refused);
       const project = (name: string) => {
         const found = projects.names.get(name);
         if (found === null)

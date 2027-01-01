@@ -5,6 +5,7 @@ import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
 
 import * as KernelClient from "@unblock/client";
+import type { Caller } from "@unblock/contracts/caller";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Effect from "effect/Effect";
@@ -82,12 +83,15 @@ const until = (predicate: (extensions: Extensions) => boolean) =>
     );
   });
 
-const invoke = <A>(id: string, input: object) =>
+const invoke = <A>(id: string, input: object, caller?: Caller) =>
   Effect.gen(function* () {
     const client = yield* KernelClient.KernelClient;
     // The command's output Schema decided this shape on the kernel's side.
-    return (yield* client["command.invoke"]({ id, input })) as A;
+    return (yield* client["command.invoke"]({ id, input, caller })) as A;
   });
+
+const outcome = <A, E extends { readonly message: string }, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.match(effect, { onFailure: ({ message }) => message, onSuccess: () => "done" });
 
 interface Agent {
   readonly id: string;
@@ -101,6 +105,7 @@ interface Agent {
   readonly installed?: boolean;
   readonly version?: string;
   readonly auth?: { readonly status: string };
+  readonly unattended?: { readonly allowed: boolean; readonly notice: string };
   readonly models?: ReadonlyArray<{ readonly slug: string }>;
 }
 
@@ -191,6 +196,32 @@ const thread = (instanceId: string, model = "fake-swift") =>
   );
 
 const send = (threadId: string, text: string) => invoke("threads.send", { threadId, text });
+
+const ownAgent = (id: string, program: string) => ({
+  id,
+  name: id,
+  program,
+  arguments: ["acp"],
+});
+
+const swift = (instanceId: string) => ({ instanceId, model: "fake-swift" });
+
+const setOwnAgents = (value: ReadonlyArray<ReturnType<typeof ownAgent>>) =>
+  Effect.andThen(invoke("settings.set", { id: "agent-acp.agents", value }), refresh);
+
+const botOn = (instanceId: string) =>
+  invoke("bots.create", {
+    name: `Bot on ${instanceId}`,
+    modelSelection: swift(instanceId),
+    accessMode: "approval-required",
+  });
+
+const startAs = (instanceId: string, who: Caller["who"]) =>
+  invoke(
+    "threads.create",
+    { folder: folder(), modelSelection: swift(instanceId), accessMode: "approval-required" },
+    { who, level: "full-access" },
+  );
 
 /** Waits until the thread's stream carries `text`, so the agent has the prompt. */
 const shows = (threadId: string, text: string) =>
@@ -529,6 +560,75 @@ describe("ACP agents", () => {
         starting: "interrupt_requested interrupted",
         unread: "interrupt_requested interrupted",
         prompting: "interrupt_requested interrupted",
+      });
+    },
+  );
+
+  it(
+    "keeps an agent whose terms allow only interactive use from automations and bots, under any id",
+    SLOW,
+    async () => {
+      const automation = (instanceId: string) =>
+        invoke<{ automation: { id: string } }>("automations.create", {
+          name: `On ${instanceId}`,
+          triggers: [{ kind: "schedule", timeOfDay: "03:00" }],
+          prompt: "hello",
+          modelSelection: swift(instanceId),
+          accessMode: "approval-required",
+          projectId,
+        });
+      let projectId = "";
+      const result = await run(
+        Effect.gen(function* () {
+          yield* setOwnAgents([ownAgent("goose", "kimi"), ownAgent("later", "goose")]);
+          const added = yield* invoke<{ project: { id: string } }>("projects.add", {
+            folder: folder(),
+          });
+          projectId = added.project.id;
+          const byPerson = yield* thread("kimi");
+          const made = yield* automation("later");
+          const { id: automationId } = made.automation;
+          yield* setOwnAgents([ownAgent("goose", "kimi"), ownAgent("later", "kimi")]);
+          return {
+            saved: {
+              automation: yield* outcome(automation("kimi")),
+              bot: yield* outcome(botOn("kimi")),
+              underAnotherId: yield* outcome(botOn("goose")),
+            },
+            started: {
+              automation: yield* outcome(startAs("kimi", "automation")),
+              bot: yield* outcome(startAs("goose", "bot")),
+            },
+            continued: yield* outcome(
+              invoke(
+                "threads.send",
+                { threadId: byPerson, text: "hello" },
+                { who: "automation", level: "full-access" },
+              ),
+            ),
+            existing: {
+              off: yield* outcome(invoke("automations.update", { automationId, enabled: false })),
+              on: yield* outcome(invoke("automations.update", { automationId, enabled: true })),
+              removed: yield* outcome(invoke("automations.remove", { automationId })),
+            },
+            warned: {
+              notice: (yield* listed("qwen"))?.unattended,
+              started: yield* outcome(startAs("qwen", "automation")),
+            },
+          };
+        }).pipe(Effect.ensuring(Effect.ignore(setOwnAgents([])))),
+      );
+
+      const refused = expect.stringContaining("Kimi's terms allow only interactive use");
+      expect(result).toEqual({
+        saved: { automation: refused, bot: refused, underAnotherId: refused },
+        started: { automation: refused, bot: refused },
+        continued: refused,
+        existing: { off: "done", on: refused, removed: "done" },
+        warned: {
+          notice: { allowed: true, notice: expect.stringContaining("Token Plan") },
+          started: "done",
+        },
       });
     },
   );

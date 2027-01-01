@@ -8,6 +8,7 @@ import { headlessDisplay, settledFrame, withApp } from "../apps/app/inspector.mj
 import { SCRATCH } from "./git-isolation.ts";
 import { verification } from "./verification.ts";
 import { checkLinkedBrowser } from "./verify-browser.mjs";
+import { checkSignIn } from "./verify-sign-in.mjs";
 
 const here = verification("linked-here");
 const there = verification("linked-there");
@@ -768,6 +769,18 @@ await there.verify(async () => {
             null,
           );
           await closeReview();
+          await checkSignIn({
+            run: there.run,
+            home: there.home,
+            passed: here.passed,
+            machine: "settings-machine-1",
+            wait,
+            gone,
+            tap,
+            input,
+            capture: (label) => shot("8i-" + label),
+          });
+          await openFromSpaces("open-machines");
           await tap("machines-map");
           await tap("machine-link-0-node");
           await wait({ key: review });

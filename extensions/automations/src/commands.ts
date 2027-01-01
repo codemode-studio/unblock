@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import * as EffectStream from "effect/Stream";
 import * as Struct from "effect/Struct";
 
+import * as Agents from "./agents.ts";
 import * as CommandAction from "./command.ts";
 import * as Engine from "./engine.ts";
 import {
@@ -358,6 +359,7 @@ export const register = Effect.fnUntraced(function* (options: {
 }) {
   const engine = Deferred.await(options.engine);
   const links = yield* Machine.Links;
+  const checkAgent = yield* Agents.checker;
 
   const machineNamed = (runsOn: string) =>
     Effect.gen(function* () {
@@ -454,6 +456,7 @@ export const register = Effect.fnUntraced(function* (options: {
         ...(input.action === undefined ? {} : { action: input.action }),
       };
       yield* checkAction(options, { ...settings, byAgent: isAgent(caller) });
+      yield* checkAgent(settings.modelSelection);
       yield* projectExists(input.projectId);
       const runsOn = yield* placeOf(caller, input.runsOn, settings);
       const automation = yield* (yield* engine)
@@ -489,6 +492,9 @@ export const register = Effect.fnUntraced(function* (options: {
         ...change,
         byAgent: isAgent(caller) || CommandAction.byAgent(before),
       });
+      if (change.enabled === true || change.modelSelection !== undefined) {
+        yield* checkAgent(change.modelSelection ?? before.modelSelection);
+      }
       yield* freshContext(change.threadMode);
       yield* mayStartRuns(caller, change.eventRunsPerHour, before.eventRunsPerHour);
       yield* projectExists(change.projectId);
@@ -511,6 +517,7 @@ export const register = Effect.fnUntraced(function* (options: {
         ...original,
         byAgent: isAgent(caller) || CommandAction.byAgent(original),
       });
+      yield* checkAgent(original.modelSelection);
       yield* mayStartRuns(caller, original.eventRunsPerHour);
       const runsOn = yield* placeOf(caller, undefined, original);
       const automation = yield* (yield* engine)

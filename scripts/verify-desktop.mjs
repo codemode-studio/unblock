@@ -26,6 +26,7 @@ import { checkPages } from "./verify-pages.mjs";
 import { checkPageSizes } from "./verify-page-sizes.mjs";
 import { checkPairing } from "./verify-pairing.mjs";
 import { checkSecrets } from "./verify-secrets.mjs";
+import { checkSignIn } from "./verify-sign-in.mjs";
 import { checkSideChats } from "./verify-side-chats.mjs";
 import { checkSnooze } from "./verify-snooze.mjs";
 import { checkSubagents } from "./verify-subagents.mjs";
@@ -51,6 +52,7 @@ const JOURNEYS = [
   "references",
   "secrets",
   "mcp-servers",
+  "sign-in",
   "side-chats",
   "subagents",
   "automations",
@@ -1471,6 +1473,7 @@ const check = async (socket) => {
       references: () => checkReferences({ ...page, repo, env, gone, until }),
       secrets: () => checkSecrets({ ...page, repo, gone, type }),
       "mcp-servers": () => checkMcpServers({ ...page, home, gone }),
+      "sign-in": () => checkSignIn({ ...page, home, gone }),
       "side-chats": () => checkSideChats({ ...page, repo, gone, type }),
       subagents: () => checkSubagents({ ...page, repo, gone }),
       automations: () => checkAutomations({ ...page, repo, project }),

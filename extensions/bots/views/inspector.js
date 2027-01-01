@@ -434,6 +434,7 @@ module.exports = function createBotInspector({
     const modelPicker = settingsModelPicker({
       ...models,
       key: "bot-inspector-model",
+      unattended: true,
       labelPrefix: "Model: ",
       value: model?.chosen ?? bot.modelSelection,
       open: modelOpen,
@@ -563,6 +564,7 @@ module.exports = function createBotInspector({
           }),
         ],
       ),
+      picked.notice ? col({ w: "full", px: 12, pb: 9 }, [picked.notice]) : null,
       divider(),
       setting({
         key: "bot-inspector-permissions",

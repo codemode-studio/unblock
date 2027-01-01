@@ -14,7 +14,7 @@ The log is also at `~/.un/logs/kernel.log`. If you share it, check it for privat
 
 ## An agent isn't signed in
 
-Sign in from your terminal, such as with `claude auth login`, then refresh the agent in **Settings → Providers**. If it isn't found at all, set the path to its program there. See [Agents and accounts](/unblock/docs/providers).
+Sign in from **Settings → Providers**, or from your terminal, such as with `claude auth login`, and then refresh the agent. If it isn't found at all, set the path to its program there. See [Agents and accounts](/unblock/docs/providers).
 
 ## A new worktree is missing files
 

@@ -149,6 +149,12 @@ export const make = Effect.gen(function* () {
           usageLimits === undefined ? descriptor : { ...descriptor, usageLimits },
         );
   };
+  const stopPeerSessions = (id: ProviderInstanceId, auth: Auth) =>
+    checkPeers(id, auth).pipe(
+      Effect.flatMap((peers) =>
+        Effect.forEach(peers, (peer) => peer.invalidate ?? Effect.void, { discard: true }),
+      ),
+    );
   return {
     /** Catches up with the point first, so a contribution made just before is listed as it is. */
     list: Effect.suspend(() => catchUp).pipe(
@@ -180,12 +186,26 @@ export const make = Effect.gen(function* () {
           : Stream.zipLatestAll(...usageChanges).pipe(Stream.mapEffect(() => snapshots));
       }),
     ),
-    stopPeerSessions: (id: ProviderInstanceId, auth: Auth) =>
-      checkPeers(id, auth).pipe(
-        Effect.flatMap((peers) =>
-          Effect.forEach(peers, (peer) => peer.invalidate ?? Effect.void, { discard: true }),
-        ),
+    stopPeerSessions,
+    signsInFromTerminal: (id: string) =>
+      Effect.suspend(() => catchUp).pipe(
+        Effect.andThen(Effect.sync(() => implementations.get(id)?.terminalSignIn !== undefined)),
       ),
+    /** An agent's own sign-in program. Stops the sessions on the account it replaces. */
+    signIn: Effect.fnUntraced(function* (id: string, methodId: string | undefined) {
+      yield* catchUp;
+      const agent = listed.find((descriptor) => descriptor.id === id);
+      const signIn = implementations.get(id)?.terminalSignIn;
+      if (!agent || !signIn)
+        return yield* Effect.fail(`${agent?.name ?? id} does not sign in from a terminal.`);
+      const program = yield* signIn(methodId);
+      const auth = authControllers.get(id);
+      if (auth) {
+        yield* stopPeerSessions(agent.id, auth).pipe(Effect.mapError((error) => error.detail));
+        yield* auth.invalidate ?? Effect.void;
+      }
+      return program;
+    }),
     authFor: (id: string) =>
       Effect.suspend(() => catchUp).pipe(
         Effect.andThen(Effect.sync(() => authControllers.get(id))),

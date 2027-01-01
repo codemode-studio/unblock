@@ -238,7 +238,9 @@ export const register = Effect.fnUntraced(function* ({
         doing: "editing its queue",
         notByOwnAgent: "edit the queue of",
       });
-      if (input.modelSelection !== undefined) yield* checkModel(input.modelSelection);
+      if (input.modelSelection !== undefined) {
+        yield* checkModel(input.modelSelection, caller);
+      }
       const command = {
         type: "queued-run.edit",
         commandId: commandId(),

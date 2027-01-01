@@ -861,7 +861,9 @@ export default Extension.make({
     yield* ShownFiles.register(drive, folders).pipe(Effect.provideContext(services));
     yield* Pages.register(drive).pipe(Effect.provideContext(services));
     yield* Offered.register(folders, agents.offeredBy).pipe(Effect.provideContext(services));
-    yield* offerWorkspaces(machine, secrets.keepOut).pipe(Effect.provideContext(services));
+    yield* offerWorkspaces(machine, secrets.keepOut, agents.signIn).pipe(
+      Effect.provideContext(services),
+    );
     yield* Projects.register(folders, isListedProject).pipe(Effect.provideContext(services));
     yield* Handoff.register({
       drive,

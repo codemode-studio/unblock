@@ -294,6 +294,44 @@ fn a_new_automation_gets_full_access_only_when_someone_picks_it() {
 }
 
 #[test]
+fn an_agent_whose_terms_rule_out_automations_is_never_offered_to_one() {
+    let (mut rt, rx) = live_runtime();
+    connect_thread(&mut rt, &rx);
+    let preferences = call(&rx, "settings.changes");
+    let kimi = json!({"instanceId": "kimi", "model": "k2"});
+    deliver(
+        &mut rt,
+        preferences["id"].as_str().unwrap(),
+        json!({"_tag": "Snapshot", "settings": [{"id": "threads.defaultModel", "value": kimi}]}),
+    );
+    let existing = automation("a1", "Nightly", json!({"modelSelection": kimi}));
+    open(&mut rt, &rx, json!([existing]));
+    let agent = |id: &str, slug: &str, allowed: bool, notice: &str| {
+        json!({"id": id, "name": id, "driver": "acpRegistry", "available": true,
+            "models": [{"slug": slug, "name": slug}],
+            "unattended": {"allowed": allowed, "notice": notice}})
+    };
+    reply(
+        &mut rt,
+        &call(&rx, "threads.providers"),
+        json!([
+            agent("kimi", "k2", false, "Only interactive use."),
+            agent("qwen", "coder", true, "Use an API key.")
+        ]),
+    );
+    settle(&mut rt);
+    assert!(shows(&rt, "Only interactive use."));
+    click(&mut rt, "automation-model");
+    assert!(rt.find("model-coder").is_some() && rt.find("model-k2").is_none());
+    press(&mut rt, rune::Key::Escape);
+    settle(&mut rt);
+
+    click(&mut rt, "automation-new");
+    click(&mut rt, "automation-scratch");
+    assert!(shows(&rt, "Use an API key.") && !shows(&rt, "Only interactive use."));
+}
+
+#[test]
 fn a_late_history_never_shows_under_another_automation() {
     let (mut rt, rx) = live_header();
     open(
