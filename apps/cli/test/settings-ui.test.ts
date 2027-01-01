@@ -144,6 +144,7 @@ const SYNCED = [
   "browser.searchEngine",
   "browser.zoom",
   "device.agents",
+  "device.showFrame",
   "inbox.pollInterval",
   "machines.icons",
   "settings.developerTools",

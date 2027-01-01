@@ -262,8 +262,11 @@ const scroll = (x: number, y: number, dx: number, dy: number, size: Size) => {
   return message;
 };
 
+/** Turns what is on the screen a quarter. */
+const rotate = Buffer.from([11]);
+
 /** What Android calls each key. */
-export const KEYS: Record<Key, number> = {
+export const KEYS: Record<Exclude<Key, "rotate">, number> = {
   enter: 66,
   backspace: 67,
   delete: 112,
@@ -276,6 +279,7 @@ export const KEYS: Record<Key, number> = {
   home: 3,
   back: 4,
   recents: 187,
+  lock: 26,
 };
 
 const messages = (event: Input, size: Size): ReadonlyArray<Buffer> => {
@@ -287,6 +291,7 @@ const messages = (event: Input, size: Size): ReadonlyArray<Buffer> => {
     case "text":
       return text(event.text);
     case "key":
+      if (event.key === "rotate") return [rotate];
       return [key("down", KEYS[event.key]), key("up", KEYS[event.key])];
   }
 };

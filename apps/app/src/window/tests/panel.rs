@@ -807,6 +807,166 @@ fn an_agent_opening_a_device_shows_its_tab_and_who_is_in_control() {
     assert_eq!(start["params"]["input"], json!({"deviceId":"Pixel_9","threadId":"t"}));
 }
 
+fn simulator(rest: Value) -> Value {
+    let mut device = json!({"deviceId":"A","name":"iPhone 18 Pro","platform":"ios",
+        "kind":"simulator","state":"on","agentActing":false,"system":"iOS 27.0"});
+    device
+        .as_object_mut()
+        .unwrap()
+        .extend(rest.as_object().unwrap().clone());
+    json!({"here":"desk","missing":[],"problems":[],"decoder":"getting","showFrame":true,
+        "opened":[{"threadId":"t","deviceId":"A","order":1}],"devices":[device]})
+}
+
+#[test]
+fn a_setting_shows_what_was_asked_until_the_device_answers_or_refuses() {
+    let (mut rt, rx) = live_header();
+    open_surface(&mut rt, "surface-phone");
+    let follow = next_call(&rx, "device.changes");
+    deliver(
+        &mut rt,
+        follow["id"].as_str().unwrap(),
+        simulator(json!({"can":["tools"]})),
+    );
+    rt.frame(0.2);
+    rt.click("device-tools");
+    rt.frame(0.4);
+    let tools = next_call(&rx, "device.tools");
+    assert!(element(&rt, "device-reduceMotion").disabled);
+
+    let tools = tools["id"].as_str().unwrap();
+    let item = |on: bool| {
+        json!({"app":"com.example.shop","settings":{"appearance":"light","reduceMotion":on},
+            "activity":[{"at":"2026-01-01T00:00:00.000Z","what":"Home"}]})
+    };
+    deliver(&mut rt, tools, item(false));
+    rt.frame(0.2);
+    assert!(shows(&rt, "com.example.shop") && shows(&rt, "Event log"));
+    assert!(
+        rt.find("device-voiceOver").is_none(),
+        "this device has no such setting"
+    );
+    let on = |rt: &Runtime<Window>| element(rt, "device-reduceMotion").item_selected;
+
+    rt.click("device-reduceMotion");
+    rt.frame(0.1);
+    let adjust = next_call(&rx, "device.adjust");
+    assert_eq!(
+        adjust["params"]["input"],
+        json!({"deviceId":"A","change":{"do":"set","settings":{"reduceMotion":true}}})
+    );
+    deliver(&mut rt, tools, item(false));
+    rt.frame(0.1);
+    assert!(on(&rt), "what was read before the answer is not news");
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":adjust["id"],"error":{"message":"The simulator is busy."}})),
+    );
+    rt.frame(0.1);
+    assert!(!on(&rt), "a refused change is not shown");
+    assert!(shows(&rt, "The simulator is busy."));
+
+    rt.key(rune::Key::Escape.into());
+    rt.frame(0.1);
+    rt.frame(0.6);
+    assert!(rt.find("device-tools-panel").is_none());
+}
+
+#[test]
+fn coordinates_typed_for_one_device_are_not_shown_for_the_next() {
+    let (mut rt, rx) = live_header();
+    open_surface(&mut rt, "surface-phone");
+    let follow = next_call(&rx, "device.changes");
+    let follow = follow["id"].as_str().unwrap();
+    let both = |opened: &str, order: u32| {
+        let mut all = simulator(json!({"can":["tools"]}));
+        let mut other = all["devices"][0].clone();
+        other["deviceId"] = json!("B");
+        all["devices"].as_array_mut().unwrap().push(other);
+        all["opened"] = json!([{"threadId":"t","deviceId":opened,"order":order}]);
+        all
+    };
+    deliver(&mut rt, follow, both("A", 1));
+    rt.frame(0.2);
+    rt.click("device-tools");
+    rt.frame(0.6);
+    rt.click("device-latitude");
+    rt.key(rune::Key::Text("12".into()).into());
+    rt.frame(0.1);
+    let latitude = |rt: &Runtime<Window>| rt.state.text_fields["device-latitude"].text.clone();
+    assert_eq!(latitude(&rt), "12");
+
+    deliver(&mut rt, follow, both("B", 2));
+    rt.frame(0.2);
+    assert_eq!(latitude(&rt), "");
+}
+
+#[test]
+fn a_turned_device_lies_down_in_its_frame_or_in_a_drawn_one() {
+    let (mut rt, rx) = live_header();
+    open_surface(&mut rt, "surface-phone");
+    let follow = next_call(&rx, "device.changes");
+    let follow = follow["id"].as_str().unwrap();
+    deliver(&mut rt, follow, simulator(json!({"can":["frame"]})));
+    rt.frame(0.1);
+    let ask = next_call(&rx, "device.frame");
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":ask["id"],"result":{"png":"","width":456,"height":910,
+            "screen":{"x":27,"y":18,"width":402,"height":874,"radius":62}}})),
+    );
+    rt.frame(0.1);
+    rt.frame(0.6);
+    let room = rect(&rt, "device-room");
+    assert!((room[3] / room[2] - 910. / 456.).abs() < 0.02, "{room:?}");
+    assert!(rt.find("device-drawn-frame").is_none());
+    let (scale, picture) = (room[2] / 456., rect(&rt, "device-frame"));
+    for (side, points) in [(0, 27.), (1, 18.)] {
+        let hole = room[side] + points * scale;
+        let end = hole + [402., 874.][side] * scale;
+        assert!(picture[side] < hole - 1., "{picture:?}");
+        assert!(picture[side] + picture[side + 2] > end + 1., "{picture:?}");
+    }
+
+    deliver(
+        &mut rt,
+        follow,
+        simulator(json!({"can":["frame"],"turned":true})),
+    );
+    rt.frame(0.1);
+    rt.frame(0.8);
+    let room = rect(&rt, "device-room");
+    assert!((room[2] / room[3] - 910. / 456.).abs() < 0.02, "{room:?}");
+
+    rt.click("device-show-frame");
+    rt.frame(0.1);
+    let save = next_call(&rx, "settings.set");
+    assert_eq!(
+        save["params"]["input"],
+        json!({"id":"device.showFrame","value":false})
+    );
+    assert!(rt.find("device-frame-art").is_none());
+
+    let mut set_by_space = simulator(json!({"can":["frame"]}));
+    set_by_space["showFrameLayer"] = json!("space");
+    set_by_space["showFrame"] = json!(false);
+    deliver(&mut rt, follow, set_by_space);
+    rt.click("device-show-frame");
+    rt.frame(0.1);
+    let save = next_call(&rx, "settings.set");
+    assert_eq!(
+        save["params"]["input"],
+        json!({"id":"device.showFrame","value":true,"layer":"space"})
+    );
+    rt.click("device-show-frame");
+    rt.frame(0.1);
+
+    deliver(&mut rt, follow, devices("on", false, Some(2)));
+    rt.click("device-show-frame");
+    rt.frame(0.2);
+    assert!(rt.find("device-drawn-frame").is_some());
+}
+
 #[test]
 fn what_a_device_refused_is_swiped_away_and_the_next_refusal_shows() {
     let (mut rt, rx) = live_header();

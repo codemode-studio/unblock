@@ -5,14 +5,18 @@ import * as NodeTimers from "node:timers/promises";
 import { parameters, units } from "./h264.ts";
 import type { Action, Input, Size, Snapshot } from "./host.ts";
 import { LEFT_SHIFT, strokesOf, USAGES } from "./keyboard.ts";
+import type { Area, Look } from "./tools.ts";
 
 export type Request =
   | { readonly do: "watch" }
-  | { readonly do: "input"; readonly event: Input; readonly size: Size }
+  | { readonly do: "input"; readonly event: Input; readonly size: Size; readonly turned: boolean }
   | {
       readonly do: "ask";
       readonly id: number;
-      readonly for: { readonly do: "snapshot" } | Exclude<Action, { readonly do: "open" }>;
+      readonly for:
+        | { readonly do: "snapshot" }
+        | { readonly do: "look"; readonly elements: boolean }
+        | Exclude<Action, { readonly do: "open" }>;
     };
 
 export type Event =
@@ -26,6 +30,8 @@ interface Native {
   readonly SimCapture: new (udid: string, mostBits: number | null) => Capture;
   readonly SimHID: new (udid: string, foldHelper: string) => Hid;
   readonly axDescribe: (udid: string, discovery: "agent") => Promise<string>;
+  /** Rejects while nothing is in front, as on a locked screen. */
+  readonly axFrontmost: (udid: string) => Promise<string>;
 }
 interface Capture {
   readonly start: () => Promise<void>;
@@ -54,7 +60,8 @@ interface Hid {
     height: number,
   ) => Promise<void>;
   readonly key: (phase: "down" | "up", usage: number) => Promise<void>;
-  readonly button: (name: "home" | "app_switcher") => Promise<unknown>;
+  readonly button: (name: "home" | "app_switcher" | "lock") => Promise<unknown>;
+  readonly orientation: (to: number) => Promise<unknown>;
 }
 
 const H264 = 1;
@@ -68,7 +75,9 @@ const FOCUS_MS = [400, 1_500, 4_000];
 /** A screen that hasn't changed for this long is done moving, and one that never rests isn't waited for. */
 const STILL_MS = 250;
 const MOVING_MOST_MS = 1_500;
-const EDGES = { none: 0, bottom: 3 };
+const EDGES = { none: 0, left: 1, bottom: 3 };
+/** Standing, and lying on its left side. */
+const ORIENTATIONS = { standing: 1, turned: 3 };
 const PHASES = { down: "begin", move: "move", up: "end" } as const;
 /** A drag from this low on the screen is the swipe that goes home. */
 const BOTTOM = 0.985;
@@ -166,25 +175,38 @@ const lift = async () => {
   await hid.touch("end", x, y, 1, 1, edge);
 };
 
-const input = async (event: Input, { width, height }: Size) => {
+/** The edge a finger that lands here swipes from: the one that is at the bottom now, or none. */
+const edgeAt = (x: number, y: number, turned: boolean) => {
+  if (turned) return x < 1 - BOTTOM ? EDGES.left : EDGES.none;
+  return y > BOTTOM ? EDGES.bottom : EDGES.none;
+};
+
+const input = async (event: Input, { width, height }: Size, turned: boolean) => {
   await ready;
   switch (event.type) {
     case "touch": {
       const { phase, x, y } = event;
-      const edge = phase === "down" ? (y > BOTTOM ? EDGES.bottom : EDGES.none) : finger?.edge;
+      const edge = phase === "down" ? edgeAt(x, y, turned) : finger?.edge;
       if (edge === undefined) return;
       finger = phase === "up" ? undefined : { x, y, edge };
       await hid.touch(PHASES[phase], x, y, width, height, edge);
       return;
     }
-    case "scroll":
-      return hid.scroll(-event.dx * width, -event.dy * height, event.x, event.y, width, height);
+    case "scroll": {
+      // The wheel is the person's own and doesn't turn with the phone.
+      const [across, down] = [-event.dx * width, -event.dy * height];
+      const [dx, dy] = turned ? [-down, across] : [across, down];
+      return hid.scroll(dx, dy, event.x, event.y, width, height);
+    }
     case "text":
       return type(event.text);
     case "key":
       if (event.key === "home") await hid.button("home");
       else if (event.key === "recents") await hid.button("app_switcher");
-      else if (event.key !== "back") await press(USAGES[event.key]);
+      else if (event.key === "lock") await hid.button("lock");
+      else if (event.key === "rotate") {
+        await hid.orientation(turned ? ORIENTATIONS.turned : ORIENTATIONS.standing);
+      } else if (event.key !== "back") await press(USAGES[event.key]);
   }
 };
 
@@ -202,43 +224,102 @@ interface Element {
 }
 
 const isEditable = ({ type: kind = "" }: Element) => /text ?(field|area|view)/i.test(kind);
-const read = async () =>
+const describe = async () =>
   JSON.parse(await native.axDescribe(udid, "agent")) as ReadonlyArray<Element>;
+let telling: Promise<unknown> | undefined;
+/** Apps say what they show only with this on, and a new simulator has it off. */
+const tellAll = () =>
+  (telling ??= new Promise<void>((resolve) => {
+    const on = ["defaults", "write", "com.apple.Accessibility", "ApplicationAccessibilityEnabled"];
+    NodeChildProcess.execFile(simctl, ["spawn", udid, ...on, "-bool", "true"], () => resolve());
+  }));
+const read = async () => {
+  const seen = await describe();
+  if (seen[0]?.frame?.width) return seen;
+  await tellAll();
+  return describe();
+};
 const fieldsIn = (elements: ReadonlyArray<Element>): ReadonlyArray<string> =>
   elements.flatMap((each) => [
     ...(isEditable(each) ? [each.AXValue ?? ""] : []),
     ...fieldsIn(each.children ?? []),
   ]);
 
-/** Where each element of the latest snapshot is, by its ref. */
-let places = new Map<string, { readonly x: number; readonly y: number }>();
+/** What iOS shows its home screen and its alerts with. */
+const SHELL = "com.apple.springboard";
+const front = () =>
+  native.axFrontmost(udid).then(
+    (found) => (JSON.parse(found) as { readonly bundleId?: string }).bundleId,
+    () => undefined,
+  );
 
-const snapshot = async (): Promise<Snapshot> => {
-  const seen = await read();
+/** Whether the app in front was drawn sideways when it was last read. */
+let sideways = false;
+/** Touches and pictures stay as on a standing phone, however it is turned. */
+const standing = ({ x, y, width, height }: Area): Area =>
+  sideways ? { x: 1 - y - height, y: x, width: height, height: width } : { x, y, width, height };
+
+/** What is on the screen that says something or takes text, and where. */
+const shown = async () => {
+  const [seen, app] = await Promise.all([read(), front()]);
   const [root] = seen;
-  const { width, height } = root?.frame ?? {};
-  if (!width || !height) throw new Error("The screen has nothing to read yet. Try again shortly.");
-  places = new Map();
-  const elements: Array<Snapshot["elements"][number]> = [];
+  const { width: across, height: down } = root?.frame ?? {};
+  if (!across || !down) throw new Error("The screen has nothing to read yet. Try again shortly.");
+  // iOS places its own alerts as if the phone stood, in a frame that is turned.
+  const isOwn = app === SHELL;
+  sideways = across > down && !isOwn;
+  const [width, height] = across > down && isOwn ? [down, across] : [across, down];
+  const elements: Array<Element & { readonly area: Area }> = [];
   const visit = (element: Element) => {
-    const { type: kind, AXLabel, AXValue, frame, children = [] } = element;
+    const { AXLabel, AXValue, frame, children = [] } = element;
     if (frame !== undefined && (AXLabel?.trim() || AXValue?.trim() || isEditable(element))) {
-      const ref = `e${elements.length + 1}`;
-      places.set(ref, {
-        x: (frame.x + frame.width / 2) / width,
-        y: (frame.y + frame.height / 2) / height,
+      const area = standing({
+        x: frame.x / width,
+        y: frame.y / height,
+        width: frame.width / width,
+        height: frame.height / height,
       });
-      elements.push({
-        ref,
-        role: (kind ?? "element").toLowerCase(),
-        ...(AXLabel?.trim() ? { label: AXLabel } : {}),
-        ...(AXValue?.trim() ? { value: AXValue } : {}),
-      });
+      elements.push({ ...element, area });
     }
     children.forEach(visit);
   };
   for (const top of seen) (top === root ? (top.children ?? []) : [top]).forEach(visit);
-  return { ...(root?.AXLabel?.trim() ? { app: root.AXLabel } : {}), elements };
+  return { app: root?.AXLabel, elements };
+};
+
+/** Where each element of the latest snapshot is, by its ref. */
+let places = new Map<string, { readonly x: number; readonly y: number }>();
+
+const snapshot = async (): Promise<Snapshot> => {
+  const { app, elements } = await shown();
+  places = new Map();
+  return {
+    ...(app?.trim() ? { app } : {}),
+    elements: elements.map(({ type: kind, AXLabel, AXValue, area }, at) => {
+      const ref = `e${at + 1}`;
+      places.set(ref, { x: area.x + area.width / 2, y: area.y + area.height / 2 });
+      return {
+        ref,
+        role: (kind ?? "element").toLowerCase(),
+        ...(AXLabel?.trim() ? { label: AXLabel } : {}),
+        ...(AXValue?.trim() ? { value: AXValue } : {}),
+      };
+    }),
+  };
+};
+
+const look = async (wantsElements: boolean): Promise<Look> => {
+  const app = await front();
+  const elements = wantsElements
+    ? await shown().then(
+        (all) => all.elements.map(({ area }) => area),
+        () => [],
+      )
+    : undefined;
+  return {
+    ...(app === undefined || app === SHELL ? {} : { app }),
+    ...(elements === undefined ? {} : { elements }),
+  };
 };
 
 const still = async () => {
@@ -297,13 +378,17 @@ const act = async (action: Exclude<Action, { readonly do: "open" }>) => {
       break;
     case "scroll": {
       const [from, to] = SWIPE[action.direction];
-      await hid.touch("begin", 0.5, from, 1, 1, EDGES.none);
+      const touch = (phase: "begin" | "move" | "end", y: number) => {
+        const at = standing({ x: 0.5, y, width: 0, height: 0 });
+        return hid.touch(phase, at.x, at.y, 1, 1, EDGES.none);
+      };
+      await touch("begin", from);
       for (let step = 1; step <= SWIPE_STEPS; step++) {
         await NodeTimers.setTimeout(KEY_MS);
         const y = from + ((to - from) * step) / SWIPE_STEPS;
-        await hid.touch("move", 0.5, y, 1, 1, EDGES.none);
+        await touch("move", y);
       }
-      await hid.touch("end", 0.5, to, 1, 1, EDGES.none);
+      await touch("end", to);
       break;
     }
     case "home":
@@ -313,6 +398,11 @@ const act = async (action: Exclude<Action, { readonly do: "open" }>) => {
       throw new Error("iOS has no back button. Tap the one on the screen.");
   }
   await still();
+};
+
+const answer = (wanted: Extract<Request, { readonly do: "ask" }>["for"]) => {
+  if (wanted.do === "snapshot") return snapshot();
+  return wanted.do === "look" ? look(wanted.elements) : act(wanted);
 };
 
 let queue: Promise<unknown> = Promise.resolve();
@@ -329,11 +419,11 @@ process.on("message", (request: Request) => {
       following = following.then(watch).catch((error: unknown) => tell({ ended: said(error) }));
       return;
     case "input":
-      void inTurn(() => input(request.event, request.size)).catch(() => {});
+      void inTurn(() => input(request.event, request.size, request.turned)).catch(() => {});
       return;
     case "ask": {
       const { id, for: wanted } = request;
-      void inTurn<unknown>(() => (wanted.do === "snapshot" ? snapshot() : act(wanted))).then(
+      void inTurn<unknown>(() => answer(wanted)).then(
         (result) => tell({ id, result }),
         (error: unknown) => tell({ id, error: said(error) }),
       );

@@ -34,7 +34,27 @@ else {
   if (verb === "shutdown") turn("Shutdown");
   if (verb === "io") fs.writeFileSync(args.at(-1), "a picture");
   if (verb === "launch" && args[2] !== "com.apple.Preferences") process.exit(4);
-  if (verb === "spawn") process.stdout.write(args[4] + (fs.existsSync(folder + "/hub") ? " 1" : " 0"));
+  if (verb === "spawn" && args[2] === "notifyutil") {
+    process.stdout.write(args[4] + (fs.existsSync(folder + "/hub") ? " 1" : " 0"));
+  }
+  if (verb === "spawn" && args[2] === "defaults") fs.writeFileSync(folder + "/tells", "");
+  const settings = JSON.parse(fs.readFileSync(folder + "/settings.json", "utf8"));
+  const set = (where, name, value) => {
+    settings[where][name] = value;
+    fs.writeFileSync(folder + "/settings.json", JSON.stringify(settings));
+  };
+  const [name, value] = verb === "ui" ? args.slice(2) : args.slice(4);
+  if (verb === "ui" && value === undefined) process.stdout.write(settings.outside[name] + "\\n");
+  else if (verb === "ui") set("outside", name, value);
+  if (args[2] === "ax-settings" && args[3] === "status") process.stdout.write(JSON.stringify(settings.inside));
+  else if (args[2] === "ax-settings") set("inside", name, value);
+  if (verb === "push") {
+    note(["pushed", fs.readFileSync(0, "utf8")]);
+    if (args[2] === "com.example.silent") {
+      console.error("Repository could not save notification. Source is not authorized.");
+      process.exit(211);
+    }
+  }
 }
 `;
 
@@ -56,6 +76,26 @@ export const SETTINGS = [
         ],
       },
     ],
+  },
+];
+
+/** An app drawn for a phone on its side. */
+const SIDEWAYS = [
+  {
+    type: "Application",
+    AXLabel: "Calendar",
+    frame: frame(0, 0, 800, 400),
+    children: [{ type: "Button", AXLabel: "Continue", frame: frame(400, 300, 200, 40) }],
+  },
+];
+
+/** What iOS itself asks over that app, which it places as if the phone stood. */
+const ASKS = [
+  {
+    type: "Application",
+    AXLabel: " ",
+    frame: frame(0, 0, 800, 400),
+    children: [{ type: "Button", AXLabel: "Allow", frame: frame(120, 440, 40, 160) }],
   },
 ];
 
@@ -95,9 +135,20 @@ exports.SimHID = class {
     if (usage === 0x19) pastes++;
   }
   async button(name) { note(["button", name]); }
+  async orientation(to) { note(["orientation", to]); }
+};
+exports.axFrontmost = async () => {
+  if (fs.existsSync(folder + "/locked")) throw new Error("noFrontmostApplication");
+  const bundleId = fs.existsSync(folder + "/asks") ? "com.apple.springboard" : "com.apple.Preferences";
+  return JSON.stringify({ pid: 1, bundleId });
 };
 /** Its field takes text only from the second time on, as one does just after a start. */
 exports.axDescribe = async () => {
+  if (fs.existsSync(folder + "/new") && !fs.existsSync(folder + "/tells")) {
+    return JSON.stringify([{ type: "Application", frame: { x: 0, y: 0, width: 0, height: 0 } }]);
+  }
+  if (fs.existsSync(folder + "/asks")) return JSON.stringify(${JSON.stringify(ASKS)});
+  if (fs.existsSync(folder + "/sideways")) return JSON.stringify(${JSON.stringify(SIDEWAYS)});
   const screen = ${JSON.stringify(SETTINGS)};
   if (pastes > 1) screen[0].children[0].children[1].AXValue = copied();
   return JSON.stringify(screen);
@@ -118,6 +169,7 @@ export class FakeXcode {
   readonly serveSim = async () => ({
     node: process.execPath,
     module: NodePath.join(this.folder, "native.cjs"),
+    settings: "ax-settings",
   });
 
   constructor() {
@@ -132,6 +184,13 @@ export class FakeXcode {
         ],
         [`${runtime}iOS-26-5`]: [simulator("C", "iPad Air")],
         [`${runtime}watchOS-27-0`]: [simulator("D", "Apple Watch")],
+      }),
+    );
+    this.write(
+      "settings.json",
+      JSON.stringify({
+        outside: { appearance: "light", content_size: "Large", increase_contrast: "disabled" },
+        inside: { "reduce-motion": "off", "color-filter": "none", voiceover: "unsupported" },
       }),
     );
     this.write("log", "");

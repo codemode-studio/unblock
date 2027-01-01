@@ -26,9 +26,11 @@ export interface Options {
   readonly module: string;
   readonly xcode: string;
   readonly env: NodeJS.ProcessEnv;
+  /** Whether the simulator lies on its side now. */
+  readonly isTurned: () => boolean;
 }
 
-export const launch = ({ udid, node, module, xcode, env }: Options): Simulator => {
+export const launch = ({ udid, node, module, xcode, env, isTurned }: Options): Simulator => {
   const child = NodeChildProcess.fork(PROCESS, [udid, module], {
     execPath: node,
     execArgv: [],
@@ -60,6 +62,15 @@ export const launch = ({ udid, node, module, xcode, env }: Options): Simulator =
   };
 
   let asked = 0;
+  let isOver = false;
+  const waiting = new Map<number, (error: string | undefined, result?: unknown) => void>();
+  child.on("message", (event: Event) => {
+    if ("id" in event) waiting.get(event.id)?.(event.error, event.result);
+  });
+  void gone.then(() => {
+    isOver = true;
+    for (const answer of waiting.values()) answer(why());
+  });
   let closing: Promise<void> | undefined;
   const close = () =>
     (closing ??= (async () => {
@@ -74,27 +85,22 @@ export const launch = ({ udid, node, module, xcode, env }: Options): Simulator =
     close,
     ask: (wanted) =>
       new Promise((resolve, reject) => {
+        if (isOver) return reject(new Error(why()));
         const id = ++asked;
-        const settle = (answer: () => void) => {
-          clearTimeout(timer);
-          child.off("message", hear);
-          answer();
-        };
-        const hear = (event: Event) => {
-          if (!("id" in event) || event.id !== id) return;
-          const { error, result } = event;
-          settle(() => (error === undefined ? resolve(result) : reject(new Error(error))));
-        };
         const timer = setTimeout(
-          () => settle(() => reject(new Error("The simulator didn't answer in time."))),
+          () => waiting.get(id)?.("The simulator didn't answer in time."),
           ANSWER_MOST,
         );
-        child.on("message", hear);
-        void gone.then(() => settle(() => reject(new Error(why()))));
+        waiting.set(id, (error, result) => {
+          clearTimeout(timer);
+          waiting.delete(id);
+          if (error === undefined) resolve(result);
+          else reject(new Error(error));
+        });
         send({ do: "ask", id, for: wanted });
       }),
     session: {
-      input: (event, size) => send({ do: "input", event, size }),
+      input: (event, size) => send({ do: "input", event, size, turned: isTurned() }),
       refresh: () => send({ do: "watch" }),
       run: async (on) => {
         const ended = new Promise<never>((_, reject) =>

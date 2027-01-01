@@ -245,6 +245,7 @@ export const make = ({
   };
 
   return {
+    buttons: ["lock", "rotate"],
     list,
     start,
     stop,

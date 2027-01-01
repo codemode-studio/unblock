@@ -1,4 +1,5 @@
 const ui = require("./view");
+const { tools, WIDTH: TOOLS_WIDTH } = require("./device-tools");
 const { box, col, row, icon, iconButton, label, radius } = ui;
 
 const GAP = 16;
@@ -146,6 +147,9 @@ function chooser(input) {
   );
 }
 
+/** The system fits beside the name only from this width. */
+const SYSTEM_FROM = 480;
+
 function picker(input, device) {
   const { device: session } = input;
   const all = session.listed?.devices ?? [];
@@ -154,13 +158,17 @@ function picker(input, device) {
     each.machine || each.source?.pool || clashes(each)
       ? each.name + " · " + placeOf(session.listed, each)
       : each.name;
+  const { system = "" } = device;
+  const name = clashes(device) ? full(device) : device.name;
+  const told = system && input.width >= SYSTEM_FROM && !name.includes(system);
   return ui.select({
     key: "device-select",
     menuKey: "device-menu",
     title: "Device",
     symbol: "phone",
-    valueText: clashes(device) ? full(device) : device.name,
+    valueText: told ? name + " · " + system : name,
     compact: true,
+    shrink: true,
     align: "start",
     width: 260,
     open: session.menu,
@@ -178,9 +186,9 @@ function picker(input, device) {
   });
 }
 
-function control(key, title, symbol, onPress) {
-  return row({ opacity: onPress ? 1 : 0.5 }, [
-    iconButton({ key: "device-" + key, title, symbol, onPress }),
+function control(key, title, symbol, onPress, pressed) {
+  return row({ opacity: onPress ? 1 : 0.5, shrink: false }, [
+    iconButton({ key: "device-" + key, title, symbol, onPress, pressed }),
   ]);
 }
 
@@ -192,21 +200,35 @@ function controls(input, device) {
   const stoppable = on || (reached && device.state === "starting" && device.source?.pool);
   const press = (key) =>
     on && session.status === "live" ? () => session.key(device, key) : undefined;
+  const can = (what) => device.can?.includes(what);
+  const canTurnOff = device.kind !== "phone" || device.source?.pool;
   return ui.toolbar([
-    picker(input, device),
-    box({ grow: 1 }),
+    row({ grow: 1, minW: 0 }, [picker(input, device)]),
     ui.toolbarActions([
       device.platform === "android" ? control("back", "Back", "left", press("back")) : null,
       control("home", "Home", "home", press("home")),
-      control("recents", "Recent apps", "recents", press("recents")),
-      device.kind === "phone" && !device.source?.pool
-        ? null
-        : control(
+      control("recents", "App switcher", "recents", press("recents")),
+      can("rotate") ? control("rotate", "Rotate", "rotate", press("rotate")) : null,
+      can("lock") ? control("lock", "Lock", "lock", press("lock")) : null,
+      control("show-frame", "Device frame", "frame", session.toggleFrame, session.showFrame),
+      can("tools")
+        ? control(
+            "tools",
+            "Tools",
+            "tools",
+            on ? session.toggleTools : undefined,
+            session.toolsOpen,
+          )
+        : null,
+      canTurnOff ? row({ h: 16, px: 4, shrink: false }, [ui.divider({ vertical: true })]) : null,
+      canTurnOff
+        ? control(
             "power",
             (device.source?.pool ? "Give back " : "Turn off ") + device.name,
             "power",
             stoppable ? () => session.stop(device) : undefined,
-          ),
+          )
+        : null,
     ]),
   ]);
 }
@@ -214,18 +236,123 @@ function controls(input, device) {
 /** The line above the screen, kept free so that nothing moves when it has something to say. */
 const LINE = 36;
 
-/** The largest size with the screen's proportions that fits the pane below that line. */
-function fitted(size, width, height) {
-  const scale = Math.min((width - 2 * GAP) / size.width, (height - LINE - GAP) / size.height);
-  return { width: Math.round(size.width * scale), height: Math.round(size.height * scale) };
+/** How wide a drawn frame is around the screen, and how round that screen, for its shorter side. */
+const DRAWN = { edge: 0.035, roundness: 0.11 };
+const BARE_ROUNDNESS = 0.06;
+/** How far the picture runs under Apple's frame, and how round it is there, so no edge shows. */
+const UNDER = { edge: 2, roundness: 0.8 };
+
+/** The device around a picture of `size`: its whole size, and where its screen is. */
+function bodyOf({ frame, showFrame }, size) {
+  if (frame) {
+    const { png: _art, ...body } = frame;
+    return {
+      ...body,
+      under: UNDER.edge,
+      screen: { ...body.screen, radius: body.screen.radius * UNDER.roundness },
+    };
+  }
+  const side = Math.min(size.width, size.height);
+  const edge = showFrame ? side * DRAWN.edge : 0;
+  return {
+    width: size.width + 2 * edge,
+    height: size.height + 2 * edge,
+    edge,
+    screen: {
+      x: edge,
+      y: edge,
+      ...size,
+      radius: side * (showFrame ? DRAWN.roundness : BARE_ROUNDNESS),
+    },
+  };
 }
+
+/** The device as large as fits the pane below that line, and the room it takes there. */
+function fitted(body, size, turned, width, height) {
+  const long = turned ? { width: body.height, height: body.width } : body;
+  const scale = Math.min((width - 2 * GAP) / long.width, (height - LINE - GAP) / long.height);
+  const at = (points) => Math.round(points * scale);
+  const { under = 0, screen: hole } = body;
+  const across = at(hole.x + hole.width) - at(hole.x) + 2 * under;
+  const down = (across * size.height) / size.width;
+  return {
+    room: { width: at(long.width), height: at(long.height) },
+    width: at(body.width),
+    height: at(body.height),
+    edge: at(body.edge ?? 0),
+    screen: {
+      x: at(hole.x) - under,
+      y: (hole.y + hole.height / 2) * scale - down / 2,
+      width: across,
+      height: down,
+      radius: at(hole.radius),
+    },
+  };
+}
+
+const FILLS = { left: 0, right: 0, top: 0, bottom: 0 };
+
+/** The device itself, with `picture` on its screen and `outlines` around what is in it. */
+function phone({ frame, showFrame }, shown, picture, outlines) {
+  const { width, height, edge, screen: hole } = shown;
+  return box({ key: "device-body", w: width, h: height, shrink: false }, [
+    showFrame && frame === false
+      ? box({
+          key: "device-drawn-frame",
+          pin: FILLS,
+          radius: hole.radius + edge,
+          fill: "surface-3",
+          border: "border-strong",
+          borderWidth: 1,
+          shadow: "raised",
+        })
+      : null,
+    box(
+      {
+        key: "device-frame",
+        pin: { left: hole.x, top: hole.y },
+        w: hole.width,
+        h: hole.height,
+        radius: hole.radius,
+        fill: "surface-1",
+        shadow: showFrame ? undefined : "raised",
+      },
+      picture,
+    ),
+    frame
+      ? box({ key: "device-frame-art", pin: FILLS }, [
+          ui.image(
+            { src: "data:image/png;base64," + frame.png, maxW: width, maxH: height, cover: true },
+            [box({ w: width, h: height })],
+          ),
+        ])
+      : null,
+    ...outlines.map((area, index) =>
+      box({
+        key: "device-element-" + index,
+        pin: { left: hole.x + area.x * hole.width, top: hole.y + area.y * hole.height },
+        w: area.width * hole.width,
+        h: area.height * hole.height,
+        border: "accent",
+        borderWidth: 1,
+      }),
+    ),
+  ]);
+}
+
+/** Tools slides over the device, or beside it when this much is left for that. */
+const BESIDE_FROM = 320;
 
 function screen(input, device) {
   const { device: session, width, height } = input;
-  const available = { width: Math.max(200, width), height: Math.max(200, height - 44 - 1) };
-  const size = session.size ?? { width: 1080, height: 2400 };
-  const shown = fitted(size, available.width, available.height);
-  const corner = Math.round(Math.min(shown.width, shown.height) * 0.06);
+  const beside = session.toolsOpen && width - TOOLS_WIDTH >= BESIDE_FROM ? TOOLS_WIDTH : 0;
+  const available = {
+    width: Math.max(200, width - beside),
+    height: Math.max(200, height - 44 - 1),
+  };
+  const size = session.size ?? session.frame?.screen ?? { width: 1080, height: 2400 };
+  const turned = !!device.turned;
+  const shown = fitted(bodyOf(session, size), size, turned, available.width, available.height);
   const target = { deviceId: device.deviceId };
   // The picture knows first that its machine is back.
   const unreachable =
@@ -234,7 +361,7 @@ function screen(input, device) {
   const starting = device.state !== "on";
   const { decoder, decoderError } = session;
   const card = (title, detail, action) =>
-    col({ pin: { left: 0, right: 0, top: 0, bottom: 0 }, center: true, px: 16 }, [
+    col({ pin: FILLS, center: true, px: 16 }, [
       col(
         {
           key: "device-notice",
@@ -256,28 +383,32 @@ function screen(input, device) {
       ),
     ]);
   const waiting = (title, since) =>
-    col({ pin: { left: 0, right: 0, top: 0, bottom: 0 }, center: true, gap: 8 }, [
+    col({ pin: FILLS, center: true, gap: 8 }, [
       label(title, "control", { color: "text-weak" }),
       since ? ui.elapsed("device-starting", since, "meta") : null,
     ]);
-  const picture = () => {
-    if (starting) return [waiting("Starting", session.startedAt(device))];
-    if (decoder === "off" || decoderError) return [];
-    if (decoder !== "ready") return [waiting("Downloading the video decoder")];
-    return [
-      session.size || away ? null : waiting("Starting", session.startedAt(device)),
-      ui.videoSurface({
-        id: session.surface,
-        label: device.name + " screen",
-        stream: session.at(device, "machines.watch", "stream", "device.screen", target),
-        send: session.at(device, "machines.call", "command", "device.input", target),
-        width: shown.width,
-        height: shown.height,
-        radius: corner,
-        onState: session.report,
-      }),
-    ];
+  const still = () => {
+    if (starting) return waiting("Starting", session.startedAt(device));
+    if (decoder === "off" || decoderError) return null;
+    if (decoder !== "ready") return waiting("Downloading the video decoder");
+    return session.size || away ? null : waiting("Starting", session.startedAt(device));
   };
+  const picture =
+    starting || decoderError || decoder !== "ready"
+      ? []
+      : [
+          ui.videoSurface({
+            id: session.surface,
+            label: device.name + " screen",
+            stream: session.at(device, "machines.watch", "stream", "device.screen", target),
+            send: session.at(device, "machines.call", "command", "device.input", target),
+            width: shown.screen.width,
+            height: shown.screen.height,
+            radius: shown.screen.radius,
+            onState: session.report,
+          }),
+        ];
+  const outlines = session.tools?.outlined ? (session.tools.item?.elements ?? []) : [];
   const notice = () => {
     if (starting) return null;
     if (decoder === "off")
@@ -305,13 +436,14 @@ function screen(input, device) {
     );
   };
   const lost = notice();
-  return col({ w: "full", grow: 1, minH: 0, align: "center", key: "device-stage" }, [
+  return col({ w: "full", grow: 1, minH: 0, align: "center", clip: true, key: "device-stage" }, [
     row(
       {
         key: "device-line",
         w: "full",
         h: LINE,
-        px: GAP,
+        pl: GAP,
+        pr: GAP + beside,
         gap: 6,
         shrink: false,
         align: "center",
@@ -324,19 +456,31 @@ function screen(input, device) {
           ]
         : [],
     ),
-    box(
-      {
-        key: "device-frame",
-        w: shown.width,
-        h: shown.height,
-        radius: corner,
-        fill: "surface-1",
-        shadow: "raised",
-        opacity: away ? 0.4 : 1,
-      },
-      picture(),
-    ),
+    col({ w: "full", grow: 1, minH: 0, pr: beside, pb: GAP, center: true }, [
+      box(
+        {
+          key: "device-room",
+          w: shown.room.width,
+          h: shown.room.height,
+          shrink: false,
+          opacity: away ? 0.4 : 1,
+        },
+        [
+          box(
+            {
+              pin: {
+                left: (shown.room.width - shown.width) / 2,
+                top: (shown.room.height - shown.height) / 2,
+              },
+            },
+            [ui.turn({ degrees: turned ? -90 : 0 }, [phone(session, shown, picture, outlines)])],
+          ),
+          still(),
+        ],
+      ),
+    ]),
     lost,
+    session.toolsOpen ? tools(session.tools, width) : null,
   ]);
 }
 

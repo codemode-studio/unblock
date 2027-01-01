@@ -18,14 +18,16 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as EffectStream from "effect/Stream";
 
+import * as Activity from "./activity.ts";
 import * as Android from "./android.ts";
 import * as Claims from "./claims.ts";
 import * as Decoder from "./decoder.ts";
 import * as Helpers from "./helpers.ts";
-import type { Found, Host } from "./host.ts";
+import type { Found, Host, Key } from "./host.ts";
 import * as Ios from "./ios.ts";
 import * as Screens from "./screens.ts";
 import * as Source from "./source.ts";
+import { Area, Change, Frame, Settings } from "./tools.ts";
 
 const CAPTURES_KEPT = 20;
 /** The most a whole picture from another machine may take. */
@@ -33,6 +35,9 @@ const PICTURE_MOST = 64 * 1024 * 1024;
 /** The most of a picture one answer takes, so that it fits what a link carries. */
 const PART_MOST = 2_900_000;
 const LIST_MOST = "5 seconds";
+const LOOK_EVERY = "1 second";
+/** Someone may change a setting on the device itself. */
+const SETTINGS_LAST = 10_000;
 
 const DeviceId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128));
 const Machine = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)).annotate({
@@ -150,6 +155,8 @@ const Input = Command.make("device.input", {
             "home",
             "back",
             "recents",
+            "lock",
+            "rotate",
           ]),
         }),
         Schema.Struct({
@@ -229,6 +236,25 @@ const Act = Command.make("device.act", {
   output: Done,
 });
 
+const Adjust = Command.make("device.adjust", {
+  title: "Change a device's settings",
+  description:
+    "On an iOS Simulator your thread opened: sets its appearance, text size and accessibility settings, pretends to be somewhere, grants an app a permission, or sends an app a notification.",
+  access: "write",
+  expose: ["cli", "agent", "link"],
+  input: Schema.Struct({ ...Anywhere.fields, change: Change }),
+  output: Done,
+});
+
+const GetFrame = Command.make("device.frame", {
+  title: "A device's frame",
+  description: "A picture of what is around a device's screen, with where the screen goes.",
+  access: "read",
+  expose: ["cli", "link"],
+  input: Here,
+  output: Frame,
+});
+
 const Screenshot = Command.make("device.screenshot", {
   title: "Screenshot a device",
   description:
@@ -262,6 +288,24 @@ const Screen = Stream.make("device.screen", {
   item: Schema.Struct({ key: Schema.Boolean, data: Schema.String }),
 });
 
+const Tools = Stream.make("device.tools", {
+  title: "A device's settings",
+  description:
+    "The app in front on a device of this machine, its settings and what was done to it lately, for a person, then all of them again after each change.",
+  access: "read",
+  input: Schema.Struct({
+    ...Here.fields,
+    /** Also says where each element on the screen is. */
+    elements: Schema.optional(Schema.Boolean),
+  }),
+  item: Schema.Struct({
+    app: Schema.optionalKey(Schema.String),
+    settings: Settings,
+    elements: Schema.optionalKey(Schema.Array(Area)),
+    activity: Schema.Array(Schema.Struct({ at: Schema.String, what: Schema.String })),
+  }),
+});
+
 /** The device each thread's agent here opened last, `order` rising with each. */
 const OpenedDevices = Schema.Array(
   Schema.Struct({
@@ -285,6 +329,12 @@ const Changes = Stream.make("device.changes", {
         ...deviceFields,
         /** An agent is using it, and no person has touched it since. */
         agentActing: Schema.Boolean,
+        /** What it can do besides what every device can. */
+        can: Schema.optional(Schema.Array(Schema.Literals(["lock", "rotate", "tools", "frame"]))),
+        /** The system it runs, such as "iOS 27.0". */
+        system: Schema.optional(Schema.String),
+        /** It lies on its left side, and its pictures still come as if it stood. */
+        turned: Schema.optional(Schema.Boolean),
       }),
     ),
     missing: Schema.Array(Missing),
@@ -293,6 +343,10 @@ const Changes = Stream.make("device.changes", {
     /** Whether a window here can show a screen: only one on Linux needs a decoder of its own. */
     decoder: Schema.optional(Schema.Literals(["off", "needed", "getting", "ready"])),
     opened: OpenedDevices,
+    /** Whether the person here wants the device drawn around its screen. */
+    showFrame: Schema.optional(Schema.Boolean),
+    /** Where that is saved, so a change to it takes effect there. */
+    showFrameLayer: Schema.optional(Schema.Literal("space")),
   }),
 });
 
@@ -350,6 +404,15 @@ const OpenH264 = Setting.make("device.openh264", {
   },
 });
 
+const ShowFrame = Setting.make("device.showFrame", {
+  title: "Show the device's frame",
+  description: "Draws the device around its screen. The Device frame button saves it here.",
+  sync: true,
+  schema: Schema.Boolean,
+  default: true,
+  ui: { page: "devices", scopes: ["user", "space"], hidden: true },
+});
+
 const GetDecoder = Command.make("device.getDecoder", {
   title: "Get the video decoder",
   description:
@@ -401,6 +464,42 @@ const plain = ({ id, name, platform, kind, state, from }: Found & { from: Contri
         },
       }),
 });
+
+const canOf = ({ buttons = [], tools, frame }: Host) => [
+  ...buttons,
+  ...(tools === undefined ? [] : (["tools"] as const)),
+  ...(frame === undefined ? [] : (["frame"] as const)),
+];
+
+const PRESSED: Partial<Record<Key, string>> = {
+  home: "Home",
+  back: "Back",
+  recents: "App switcher",
+  lock: "Lock",
+  rotate: "Rotate",
+};
+const GIVEN = { grant: "Granted", revoke: "Revoked", reset: "Reset" } as const;
+const wordsOf = (name: string) =>
+  name.charAt(0).toUpperCase() + name.slice(1).replaceAll(/[A-Z]/g, (at) => ` ${at.toLowerCase()}`);
+const noteOf = (change: Change): string => {
+  switch (change.do) {
+    case "set":
+      return Object.entries(change.settings)
+        .map(([name, value]) => {
+          const word = typeof value === "boolean" ? (value ? "on" : "off") : value;
+          return `${wordsOf(name)}: ${word.replaceAll("-", " ")}`;
+        })
+        .join(", ");
+    case "locate":
+      return change.at === null
+        ? "Location cleared"
+        : `Location: ${change.at.latitude}, ${change.at.longitude}`;
+    case "permit":
+      return `${GIVEN[change.access]} ${change.permission.replaceAll("-", " ")} for ${change.app}`;
+    case "notify":
+      return `Notification to ${change.app}`;
+  }
+};
 
 /** What each platform needs before this machine has devices of it. */
 const missingOf = (sources: ReadonlyArray<Contributed>): Listed["missing"] =>
@@ -481,6 +580,7 @@ export default Extension.make({
       Effect.provideContext(yield* Effect.context<Extension.Services>()),
     );
     const claims = Claims.make(Date.now);
+    const activity = Activity.make(Date.now);
     const screens = Screens.make();
     const { path: home } = yield* KernelHome;
     const decoder = process.platform === "linux" ? Decoder.make(home) : undefined;
@@ -538,16 +638,21 @@ export default Extension.make({
       Effect.forkScoped,
     );
 
-    if (decoder !== undefined) {
-      yield* Setting.declare(OpenH264);
-      yield* EffectStream.unwrap(Setting.changes()).pipe(
-        EffectStream.filter(
-          ({ item }) => item._tag === "Changed" && item.setting.id === OpenH264.id,
-        ),
-        EffectStream.runForEach(() => Effect.sync(changed)),
-        Effect.forkScoped,
-      );
-    }
+    yield* Setting.declare(ShowFrame);
+    if (decoder !== undefined) yield* Setting.declare(OpenH264);
+    const drawnBy = new Set<string>([OpenH264.id, ShowFrame.id]);
+    yield* EffectStream.unwrap(Setting.changes()).pipe(
+      EffectStream.filter(({ item }) => item._tag === "Changed" && drawnBy.has(item.setting.id)),
+      EffectStream.runForEach(() => Effect.sync(changed)),
+      Effect.forkScoped,
+    );
+    const frameState = Effect.all([Setting.get(ShowFrame), Setting.inspect(ShowFrame.id)]).pipe(
+      Effect.map(([showFrame, { layer }]) => ({
+        showFrame,
+        ...(layer === "space" ? { showFrameLayer: layer } : {}),
+      })),
+      Effect.orElseSucceed(() => ({ showFrame: true })),
+    );
     const shows = Setting.get(OpenH264).pipe(Effect.orElseSucceed(() => true));
     const decoderState =
       decoder === undefined
@@ -759,6 +864,7 @@ export default Extension.make({
           return yield* fail(`${one.name} is a phone. Turn it off there.`);
         if (serial === undefined) return {};
         claims.forget(deviceId);
+        activity.forget(deviceId);
         yield* attempt(() => one.host.release(serial)).pipe(Effect.ignore);
         yield* attempt(() => one.host.stop(deviceId, serial));
         changed();
@@ -772,6 +878,11 @@ export default Extension.make({
         claims.touched(deviceId);
         if (wasAgents) changed();
         yield* attempt(() => screens.input(deviceId, events, watcher));
+        for (const event of events) {
+          const pressed = event.type === "key" ? PRESSED[event.key] : undefined;
+          if (pressed !== undefined) activity.note(deviceId, pressed);
+        }
+        if (events.some((event) => event.type === "key" && event.key === "rotate")) changed();
         return {};
       }),
     );
@@ -831,22 +942,51 @@ export default Extension.make({
         return yield* attempt(() => host.snapshot(serial));
       }),
     );
+    /** Refuses whoever doesn't hold the device now, and shows who acts on it. */
+    const acting = (deviceId: string, name: string, caller: Caller) =>
+      Effect.gen(function* () {
+        const refused = claims.act(deviceId, name, caller);
+        if (refused !== undefined) return yield* fail(refused);
+        changed();
+        setTimeout(changed, Claims.AGENT_ACTS + 100).unref();
+      });
     yield* Command.handle(Act, ({ deviceId, machine, action }, caller) =>
       Effect.gen(function* () {
         yield* mayUse(caller);
         if (machine !== undefined) return yield* there(Act, machine, { deviceId, action }, caller);
         const { serial, name, host } = yield* running(deviceId);
-        const refused = claims.act(deviceId, name, caller);
-        if (refused !== undefined) return yield* fail(refused);
-        changed();
-        setTimeout(changed, Claims.AGENT_ACTS + 100).unref();
+        yield* acting(deviceId, name, caller);
         yield* attempt(() =>
           host.act(
             serial,
             "ref" in action ? { ...action, ref: action.ref.replace(/^@/, "") } : action,
           ),
         );
+        if (action.do === "open") activity.note(deviceId, `Opened ${action.app}`);
         return {};
+      }),
+    );
+    yield* Command.handle(Adjust, ({ deviceId, machine, change }, caller) =>
+      Effect.gen(function* () {
+        yield* mayUse(caller);
+        if (machine !== undefined)
+          return yield* there(Adjust, machine, { deviceId, change }, caller);
+        const { serial, name, host } = yield* running(deviceId);
+        const { tools } = host;
+        if (tools === undefined) return yield* fail(`${name} has no settings to change from here.`);
+        yield* acting(deviceId, name, caller);
+        yield* attempt(() => tools.change(serial, change));
+        activity.note(deviceId, noteOf(change));
+        return {};
+      }),
+    );
+    yield* Command.handle(GetFrame, ({ deviceId }, caller) =>
+      Effect.gen(function* () {
+        yield* byPerson(caller);
+        const { name, host } = yield* device(deviceId);
+        return yield* host.frame === undefined
+          ? fail(`There is no picture of ${name}'s frame.`)
+          : attempt(() => host.frame!(deviceId));
       }),
     );
     const captures = NodePath.join(data, "captures");
@@ -932,6 +1072,44 @@ export default Extension.make({
         EffectStream.map(([item, index]) => ({ sequence: index + 1, item })),
       ),
     );
+    yield* Stream.handle(Tools, ({ deviceId, elements = false }, { caller }) =>
+      EffectStream.unwrap(
+        Effect.gen(function* () {
+          yield* byPerson(caller);
+          const { serial, name, host } = yield* running(deviceId);
+          const { tools } = host;
+          if (tools === undefined) return yield* fail(`${name} has no settings to read.`);
+          let known:
+            | { readonly settings: Settings; readonly at: number; readonly after: unknown }
+            | undefined;
+          const settings = async () => {
+            const after = activity.of(deviceId);
+            if (
+              known === undefined ||
+              known.after !== after ||
+              known.at < Date.now() - SETTINGS_LAST
+            )
+              known = { settings: await tools.settings(serial), at: Date.now(), after };
+            return known.settings;
+          };
+          const noted = whenever((listener) => activity.follow(deviceId, listener));
+          return EffectStream.merge(EffectStream.tick(LOOK_EVERY), noted).pipe(
+            EffectStream.mapEffect(() =>
+              attempt(() => Promise.all([tools.look(serial, elements), settings()])),
+            ),
+            EffectStream.map(([seen, now]) => ({
+              ...seen,
+              settings: now,
+              activity: activity.of(deviceId) ?? [],
+            })),
+            EffectStream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
+          );
+        }),
+      ).pipe(
+        EffectStream.zipWithIndex,
+        EffectStream.map(([item, index]) => ({ sequence: index + 1, item })),
+      ),
+    );
     const openedFor = (caller: Caller) =>
       [...opened.values()].filter(
         ({ threadId }) => Claims.isPerson(caller) || threadId === Claims.agentThread(caller),
@@ -970,7 +1148,12 @@ export default Extension.make({
         Effect.map(here, (name) =>
           whenever(listen).pipe(
             EffectStream.mapEffect(() => look),
-            EffectStream.mapEffect((all) => Effect.map(decoderState, (state) => ({ all, state }))),
+            EffectStream.mapEffect((all) =>
+              Effect.map(Effect.all([decoderState, frameState]), ([state, framing]) => ({
+                all,
+                state: { ...state, ...framing },
+              })),
+            ),
             EffectStream.map(
               ({ all: { devices, problems, missing }, state }): typeof Changes.item.Type => ({
                 ...state,
@@ -979,6 +1162,9 @@ export default Extension.make({
                 devices: devices.map((each) => ({
                   ...plain(each),
                   agentActing: claims.sees(each.id, caller) && claims.agentActing(each.id),
+                  can: canOf(each.host),
+                  ...(each.system === undefined ? {} : { system: each.system }),
+                  ...(each.turned === true ? { turned: true } : {}),
                 })),
                 missing,
                 opened: openedFor(caller),

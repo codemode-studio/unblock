@@ -57,7 +57,7 @@ export const open = async (
         for (const text of parts(event.text)) send({ type: "text", text });
       } else if (event.key === "home" || event.key === "back" || event.key === "recents") {
         send({ type: event.key });
-      } else send({ type: "key", keycode: KEYS[event.key] });
+      } else if (event.key !== "rotate") send({ type: "key", keycode: KEYS[event.key] });
     },
     run: async ({ size, picture }) => {
       const over = new AbortController();

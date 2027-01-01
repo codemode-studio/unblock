@@ -91,9 +91,13 @@ export const make = (folder: string) => {
 
   const serveSim = once(async () => {
     const unpacked = await fetchNpmPackage(SERVE_SIM, NodePath.join(folder, "serve-sim"));
+    const settings = NodePath.join(unpacked, "dist", "simax", "serve-sim-ax-settings");
+    // npm packs it without leave to run.
+    NodeFS.chmodSync(settings, 0o700);
     return {
       node: await openNode(folder),
       module: NodePath.join(unpacked, "dist", "native", "serve-sim-native.node"),
+      settings,
     };
   });
 

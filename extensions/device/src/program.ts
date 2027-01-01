@@ -5,6 +5,8 @@ const OUTPUT_MOST = 32 * 1024 * 1024;
 export interface RunOptions {
   readonly timeout?: number;
   readonly signal?: AbortSignal | undefined;
+  /** What it reads from its input. */
+  readonly input?: string;
 }
 
 /** A command line program of the platform's own tools. */
@@ -19,9 +21,9 @@ export interface Program {
 }
 
 export const make = (path: string): Program => {
-  const all = (args: ReadonlyArray<string>, { timeout = 30_000, signal }: RunOptions = {}) =>
+  const all = (args: ReadonlyArray<string>, { timeout = 30_000, signal, input }: RunOptions = {}) =>
     new Promise<{ stdout: Buffer; stderr: Buffer }>((resolve, reject) => {
-      NodeChildProcess.execFile(
+      const child = NodeChildProcess.execFile(
         path,
         [...args],
         { timeout, maxBuffer: OUTPUT_MOST, encoding: "buffer", ...(signal ? { signal } : {}) },
@@ -30,6 +32,7 @@ export const make = (path: string): Program => {
             ? resolve({ stdout, stderr })
             : reject(new Error(stderr.toString().trim() || error.message)),
       );
+      if (input !== undefined) child.stdin?.end(input);
     });
   const read: Program["read"] = async (args, options) => (await all(args, options)).stdout;
   return {

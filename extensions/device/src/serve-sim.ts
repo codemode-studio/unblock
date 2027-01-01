@@ -153,8 +153,9 @@ export const open = async (endpoint: Endpoint, signal: AbortSignal): Promise<Ses
       case "key":
         if (event.key === "home") send(SENT.button, { button: "home" });
         else if (event.key === "recents") send(SENT.button, { button: "app_switcher" });
-        else if (event.key !== "back") key(USAGES[event.key]);
-        else if (endpoint.back === true) send(SENT.button, { button: "back" });
+        else if (event.key === "back") {
+          if (endpoint.back === true) send(SENT.button, { button: "back" });
+        } else if (event.key !== "lock" && event.key !== "rotate") key(USAGES[event.key]);
     }
   };
 

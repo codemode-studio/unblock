@@ -2068,6 +2068,18 @@ fn zoom_image() -> HostNode {
     })
 }
 
+/// Turns its child clockwise around its middle, and keeps the room it had upright.
+fn turn() -> HostNode {
+    HostNode::new("turn", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let degrees = args.number("degrees").ok_or("Missing degrees")? as f32;
+        Ok(child.rotate(degrees.to_radians()))
+    })
+    .props(|p| p == "degrees")
+}
+
 /// Floats its child over the selected text, under it when there is no room above, and hides it while
 /// the selection is scrolled out of sight. With `onDismiss` the child is a dialog about that text: it
 /// can take the focus, which clears the selection, so the text stays marked and the dialog in view.
@@ -5376,6 +5388,7 @@ impl View {
             .node(window_drag())
             .node(image())
             .node(zoom_image())
+            .node(turn())
             .node(selection_toolbar(markdown_state.clone()))
             .node(crate::canvas::node(canvases.clone()))
             .node(crate::canvas::action(canvases))

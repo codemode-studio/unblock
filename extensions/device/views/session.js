@@ -3,6 +3,8 @@ const device = require("./device");
 
 /** What each tab shows, kept while another tab is in front. */
 const chosenIn = new Map();
+/** The picture around each device's screen: null while it is on its way, false when there is none. */
+const frames = new Map();
 const FALLBACK = "That didn’t reach the device. Try again.";
 const RETRY_MS = 3000;
 const keyOf = (each) => (each.machine ?? "") + "/" + each.deviceId;
@@ -40,6 +42,16 @@ module.exports = function session({ threadId, tab, machine: runsOn }, call, inte
   /** The device each call under way is for. */
   const pending = new Map();
   const started = new Map();
+  /** The frame each call under way is for. */
+  const framing = new Map();
+  /** Whether the frame shows, from the press until this machine says so itself. */
+  let framed = null;
+  let savingFramed = null;
+  let toolsOpen = false;
+  /** What Tools shows of one running device, and what was asked of it that it doesn't show yet. */
+  let tools = null;
+  /** The last form's, so the next one's fields are replaced. */
+  let formVersion = 0;
 
   const follow = (machine, state) => {
     const { id, input } = at({ machine }, "machines.watch", "stream", "device.changes", {});
@@ -102,7 +114,101 @@ module.exports = function session({ threadId, tab, machine: runsOn }, call, inte
       ...input,
     });
     error = null;
-    pending.set(call("command.invoke", id, sent), keyOf(each));
+    const key = call("command.invoke", id, sent);
+    pending.set(key, keyOf(each));
+    return key;
+  };
+
+  const closeTools = () => {
+    if (tools?.stream) interrupt(tools.stream);
+    clearTimeout(tools?.retry);
+    formVersion = tools?.form.version ?? formVersion;
+    tools = null;
+  };
+  /** Reads the tools of the device on screen while something here shows them. */
+  const readTools = (each) => {
+    const about = each?.state === "on" && each.can?.includes("tools") ? keyOf(each) : null;
+    if (tools && tools.about !== about) closeTools();
+    if (!about || (!tools && !toolsOpen)) return;
+    tools ??= {
+      about,
+      outlined: false,
+      asked: new Map(),
+      form: {
+        menu: null,
+        permission: "camera",
+        city: null,
+        latitude: "",
+        longitude: "",
+        version: formVersion + 1,
+      },
+    };
+    const wanted = toolsOpen || tools.outlined ? { elements: tools.outlined } : null;
+    if (tools.stream && tools.reads !== wanted?.elements) {
+      interrupt(tools.stream);
+      tools.stream = null;
+    }
+    if (!wanted || tools.stream || tools.retry) return;
+    const { id, input } = at(each, "machines.watch", "stream", "device.tools", {
+      deviceId: each.deviceId,
+      ...wanted,
+    });
+    tools.reads = wanted.elements;
+    tools.stream = call("stream.subscribe", id, input);
+  };
+  const heardTools = (frame) => {
+    if (!frame.chunk) {
+      const ended = tools;
+      ended.stream = null;
+      if (frame.error && !ended.item) error = rpc.reason(frame.error, FALLBACK);
+      ended.retry = setTimeout(() => {
+        ended.retry = null;
+        readTools(current());
+      }, RETRY_MS);
+      return;
+    }
+    for (const { item } of frame.result) {
+      if (current()?.machine && "away" in item) continue;
+      tools.item = current()?.machine ? item.item : item;
+      for (const [name, { answered }] of tools.asked) if (answered) tools.asked.delete(name);
+    }
+  };
+  const set = (each, name, value) => {
+    const { asked } = tools;
+    const key = invoke(each, "adjust", { change: { do: "set", settings: { [name]: value } } });
+    asked.set(name, { key, value });
+  };
+  const shownTools = (each) => {
+    if (!tools) return null;
+    const { item, asked, form, outlined } = tools;
+    const settings = item && {
+      ...item.settings,
+      ...Object.fromEntries([...asked].map(([name, { value }]) => [name, value])),
+    };
+    return {
+      item: item && { ...item, settings },
+      form,
+      outlined,
+      outline: () => (tools.outlined = !outlined),
+      set: (name, value) => set(each, name, value),
+      adjust: (change) => invoke(each, "adjust", { change }),
+      launch: (app) => invoke(each, "act", { action: { do: "open", app } }),
+      close: () => (toolsOpen = false),
+    };
+  };
+
+  const showFrame = () => framed ?? machines.get("").item?.showFrame ?? true;
+  const frameOf = (each) => {
+    if (!each.can?.includes("frame") || !showFrame()) return false;
+    const about = keyOf(each);
+    if (!frames.has(about)) {
+      frames.set(about, null);
+      const { id, input } = at(each, "machines.call", "command", "device.frame", {
+        deviceId: each.deviceId,
+      });
+      framing.set(call("command.invoke", id, input), each);
+    }
+    return frames.get(about);
   };
 
   function open(each) {
@@ -130,8 +236,13 @@ module.exports = function session({ threadId, tab, machine: runsOn }, call, inte
         const next = machine ? item.item : item;
         const known = !!state.item;
         const order = opened()?.order;
+        // What could not be read while it was away can be now.
+        if (state.away)
+          for (const [about, art] of frames)
+            if (art === false && about.startsWith(machine + "/")) frames.delete(about);
         state.away = false;
         state.item = next;
+        if (!machine && next.showFrame === framed) framed = null;
         // An agent that opens a device shows it, whatever was chosen before.
         const latest = opened()?.order;
         if (known && latest && latest !== order) choose(null);
@@ -173,7 +284,24 @@ module.exports = function session({ threadId, tab, machine: runsOn }, call, inte
         download = { error: frame.error ? rpc.reason(frame.error, "The download failed.") : null };
         return true;
       }
+      if (tools?.stream && frame.id === tools.stream) {
+        heardTools(frame);
+        return true;
+      }
+      if (framing.has(frame.id)) {
+        const each = framing.get(frame.id);
+        framing.delete(frame.id);
+        const { error: failed, result } = frame;
+        frames.set(keyOf(each), failed ? false : each.machine ? result.output : result);
+        return true;
+      }
       if (!pending.has(frame.id)) return false;
+      if (frame.id === savingFramed && frame.error) framed = null;
+      for (const [name, each] of tools?.asked ?? []) {
+        if (each.key !== frame.id) continue;
+        if (frame.error) tools.asked.delete(name);
+        else each.answered = true;
+      }
       const about = pending.get(frame.id);
       pending.delete(frame.id);
       const shown = current();
@@ -184,6 +312,8 @@ module.exports = function session({ threadId, tab, machine: runsOn }, call, inte
       for (const machine of machines.keys()) unfollow(machine);
       if (linked) interrupt(linked);
       linked = null;
+      closeTools();
+      for (const each of framing.values()) frames.delete(keyOf(each));
     },
     render(input) {
       const shown = current();
@@ -193,6 +323,7 @@ module.exports = function session({ threadId, tab, machine: runsOn }, call, inte
         status = size = null;
         if (running) error = null;
       }
+      readTools(shown);
       if (running && decoder() === "needed" && !download) getDecoder();
       if (decoder() === "ready" || decoder() === "off") download = null;
       return device({
@@ -221,6 +352,18 @@ module.exports = function session({ threadId, tab, machine: runsOn }, call, inte
           stop: (each) => invoke(each, "stop"),
           key: (each, key) => invoke(each, "input", { events: [{ type: "key", key }] }),
           at,
+          frame: shown && frameOf(shown),
+          showFrame: showFrame(),
+          toggleFrame: () => {
+            framed = !showFrame();
+            const layer = machines.get("").item?.showFrameLayer;
+            const sent = { id: "device.showFrame", value: framed, ...(layer && { layer }) };
+            savingFramed = call("command.invoke", "settings.set", sent);
+            pending.set(savingFramed, keyOf(shown));
+          },
+          toolsOpen: toolsOpen && !!tools,
+          toggleTools: () => (toolsOpen = !toolsOpen),
+          tools: shownTools(shown),
           report: (state) => {
             status = state.status;
             error = state.error ?? null;

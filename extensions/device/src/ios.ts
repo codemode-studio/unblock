@@ -3,9 +3,13 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTimers from "node:timers/promises";
 
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
 import type { Action, Found, Host, Session, Snapshot } from "./host.ts";
 import * as Program from "./program.ts";
 import * as Simulator from "./simulator.ts";
+import { type Change, Frame, type Look, Settings, type Tools } from "./tools.ts";
 
 const START_MOST = 180_000;
 const STOP_MOST = 60_000;
@@ -29,9 +33,37 @@ interface Listed {
       readonly name: string;
       readonly state: string;
       readonly isAvailable: boolean;
+      readonly deviceTypeIdentifier: string;
     }>
   >;
 }
+
+/** What serve-sim's helper inside the simulator calls the settings `simctl ui` doesn't have. */
+const INSIDE = {
+  liquidGlass: "liquid-glass",
+  colorFilter: "color-filter",
+  reduceMotion: "reduce-motion",
+  reduceTransparency: "reduce-transparency",
+  showBorders: "show-borders",
+  voiceOver: "voiceover",
+} as const satisfies Partial<Record<keyof Settings, string>>;
+const isInside = (name: string): name is keyof typeof INSIDE => name in INSIDE;
+const ON = /^(on|enabled)$/;
+const OFF = /^(off|disabled)$/;
+/** What `said` has for each setting, without those this iOS doesn't know. */
+const settingsFrom = (said: Partial<Record<keyof Settings, string | undefined>>) =>
+  Object.entries(said).reduce<Settings>((known, [name, words = ""]) => {
+    const word = words.trim().toLowerCase();
+    const value = ON.test(word) ? true : OFF.test(word) ? false : word;
+    return Option.match(Schema.decodeUnknownOption(Settings)({ [name]: value }), {
+      onNone: () => known,
+      onSome: (one) => ({ ...known, ...one }),
+    });
+  }, {});
+
+const nothing = () => undefined;
+
+const FRAME_ART = NodePath.join(import.meta.dirname, "frame-art.js");
 
 /** `com.apple.CoreSimulator.SimRuntime.iOS-27-0` as "iOS 27.0", or undefined for a watch or a TV. */
 const systemOf = (runtime: string) => {
@@ -72,8 +104,12 @@ const once = (
 };
 
 export interface Options {
-  /** A Node that may load serve-sim's module, and the module. */
-  readonly serveSim: () => Promise<{ readonly node: string; readonly module: string }>;
+  /** A Node that may load serve-sim's module, the module, and its helper for settings. */
+  readonly serveSim: () => Promise<{
+    readonly node: string;
+    readonly module: string;
+    readonly settings: string;
+  }>;
   readonly env?: NodeJS.ProcessEnv;
 }
 
@@ -82,9 +118,12 @@ export const make = ({ serveSim, env = process.env }: Options): Host | undefined
   const xcode = xcodeIn(env);
   if (xcode === undefined) return undefined;
   const simctl = Program.make(NodePath.join(xcode, "usr/bin/simctl"));
+  const osascript = Program.make("/usr/bin/osascript");
   const starting = new Map<string, Promise<void>>();
   const stopping = new Map<string, Promise<void>>();
-  /** The process agents reach each simulator through, until none used it for a while. */
+  /** The simulators that lie on their side. Only what turned one knows. */
+  const turned = new Set<string>();
+  /** The process agents and tools reach each simulator through, until none used it for a while. */
   const agents = new Map<
     string,
     { readonly simulator: Promise<Simulator.Simulator>; idle: NodeJS.Timeout | undefined }
@@ -100,6 +139,7 @@ export const make = ({ serveSim, env = process.env }: Options): Host | undefined
       return found.filter((each) => each.isAvailable).map((each) => ({ ...each, system }));
     });
     const running = all.toSorted((a, b) => isOn(b) - isOn(a));
+    for (const { udid, state } of all) if (state === "Shutdown") turned.delete(udid);
     return running.map(({ udid, name, state, system }) => ({
       id: udid,
       name: all.some((other) => other.name === name && other.udid !== udid)
@@ -115,6 +155,8 @@ export const make = ({ serveSim, env = process.env }: Options): Host | undefined
           : state === "Shutdown"
             ? "off"
             : "starting",
+      system,
+      ...(turned.has(udid) ? { turned: true } : {}),
     }));
   };
 
@@ -142,8 +184,10 @@ export const make = ({ serveSim, env = process.env }: Options): Host | undefined
     return is;
   };
 
-  const launch = async (udid: string) =>
-    Simulator.launch({ udid, xcode, env, ...(await serveSim()) });
+  const launch = async (udid: string) => {
+    const { node, module } = await serveSim();
+    return Simulator.launch({ udid, xcode, env, node, module, isTurned: () => turned.has(udid) });
+  };
 
   const release = async (udid: string) => {
     const agent = agents.get(udid);
@@ -198,6 +242,9 @@ export const make = ({ serveSim, env = process.env }: Options): Host | undefined
       input: (event, size) => {
         void isTaken(udid).then((is) => (lost = is));
         if (lost) throw new Error(HUB);
+        if (event.type === "key" && event.key === "rotate" && !turned.delete(udid)) {
+          turned.add(udid);
+        }
         session.input(event, size);
       },
     };
@@ -215,7 +262,107 @@ export const make = ({ serveSim, env = process.env }: Options): Host | undefined
     }
   };
 
+  const ui = (udid: string, ...args: ReadonlyArray<string>) => simctl.run(["ui", udid, ...args]);
+  const inside = async (udid: string, ...args: ReadonlyArray<string>) =>
+    simctl.run(["spawn", udid, (await serveSim()).settings, ...args]);
+
+  const settings = async (udid: string): Promise<Settings> => {
+    const [appearance, textSize, increaseContrast, own] = await Promise.all([
+      ui(udid, "appearance").catch(nothing),
+      ui(udid, "content_size").catch(nothing),
+      ui(udid, "increase_contrast").catch(nothing),
+      inside(udid, "status").then(
+        (said) => JSON.parse(said) as Record<string, string>,
+        () => ({}) as Record<string, string>,
+      ),
+    ]);
+    return settingsFrom({
+      appearance,
+      textSize,
+      increaseContrast,
+      liquidGlass: own[INSIDE.liquidGlass],
+      colorFilter: own[INSIDE.colorFilter],
+      reduceMotion: own[INSIDE.reduceMotion],
+      reduceTransparency: own[INSIDE.reduceTransparency],
+      showBorders: own[INSIDE.showBorders],
+      voiceOver: own[INSIDE.voiceOver],
+    });
+  };
+
+  const set = async (udid: string, wanted: Settings) => {
+    const { appearance, textSize, increaseContrast, ...rest } = wanted;
+    if (appearance !== undefined) await ui(udid, "appearance", appearance);
+    if (textSize !== undefined) await ui(udid, "content_size", textSize);
+    if (increaseContrast !== undefined) {
+      await ui(udid, "increase_contrast", increaseContrast ? "enabled" : "disabled");
+    }
+    for (const [name, value] of Object.entries(rest)) {
+      if (!isInside(name)) continue;
+      const word = typeof value === "boolean" ? (value ? "on" : "off") : value;
+      await inside(udid, "set", INSIDE[name], word);
+    }
+  };
+
+  const change = async (udid: string, wanted: Change) => {
+    switch (wanted.do) {
+      case "set":
+        return set(udid, wanted.settings);
+      case "locate": {
+        const { at } = wanted;
+        const place = at === null ? ["clear"] : ["set", `${at.latitude},${at.longitude}`];
+        return void (await simctl.run(["location", udid, ...place]));
+      }
+      case "permit": {
+        const { access, permission, app } = wanted;
+        return void (await simctl.run(["privacy", udid, access, permission, app]));
+      }
+      case "notify": {
+        const { app, text } = wanted;
+        const said = JSON.stringify({ aps: { alert: text, sound: "default" } });
+        await simctl.run(["push", udid, app, "-"], { input: said }).catch((error: unknown) => {
+          throw String(error).includes("not authorized")
+            ? new Error(`${app} isn't allowed to send notifications. Allow them in the app first.`)
+            : error;
+        });
+      }
+    }
+  };
+
+  const tools: Tools = {
+    look: async (udid, elements) => (await ask(udid, { do: "look", elements })) as Look,
+    settings,
+    change,
+  };
+
+  const frames = new Map<string, Promise<Frame>>();
+  const drawFrame = async (type: string) => {
+    const { devicetypes } = JSON.parse(await simctl.run(["list", "devicetypes", "--json"])) as {
+      readonly devicetypes: ReadonlyArray<{ readonly identifier: string; bundlePath: string }>;
+    };
+    const { bundlePath } = devicetypes.find(({ identifier }) => identifier === type) ?? {};
+    if (bundlePath === undefined) throw new Error("Xcode has no frame for this simulator.");
+    const drawn = await osascript.run(["-l", "JavaScript", FRAME_ART, bundlePath]);
+    return Schema.decodeUnknownSync(Frame)(JSON.parse(drawn));
+  };
+  const frame = async (udid: string) => {
+    const { devices } = JSON.parse(await simctl.run(["list", "devices", "--json"])) as Listed;
+    const one = Object.values(devices)
+      .flat()
+      .find((each) => each.udid === udid);
+    if (one === undefined) throw new Error("That simulator is gone.");
+    const { deviceTypeIdentifier: type } = one;
+    const known = frames.get(type);
+    if (known !== undefined) return known;
+    const drawing = drawFrame(type);
+    frames.set(type, drawing);
+    drawing.catch(() => frames.delete(type));
+    return drawing;
+  };
+
   return {
+    buttons: ["lock", "rotate"],
+    tools,
+    frame,
     list,
     start,
     stop,

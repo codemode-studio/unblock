@@ -166,6 +166,76 @@ describe("iOS Simulators", () => {
     expect((await ios.screenshot("A")).toString()).toBe("a picture");
   });
 
+  it("turns a phone on its side, where the swipe home and an agent's taps follow its screen", async () => {
+    const { session, until, leave } = await watching();
+    await until(1);
+    session.input({ type: "key", key: "rotate" }, SIZE);
+    session.input({ type: "touch", phase: "down", x: 0.005, y: 0.5 }, SIZE);
+    session.input({ type: "touch", phase: "up", x: 0.4, y: 0.5 }, SIZE);
+    expect((await ios.list())[0]).toMatchObject({ id: "A", turned: true });
+    session.input({ type: "key", key: "rotate" }, SIZE);
+    session.input({ type: "key", key: "lock" }, SIZE);
+    expect((await ios.list())[0]).not.toHaveProperty("turned");
+    await leave();
+    expect(fake.log.slice(1)).toEqual([
+      ["orientation", 3],
+      ["touch", "begin", 0.005, 0.5, 1],
+      ["touch", "end", 0.4, 0.5, 1],
+      ["orientation", 1],
+      ["button", "lock"],
+    ]);
+
+    fake.write("sideways", "");
+    await ios.snapshot("A");
+    await ios.act("A", { do: "tap", ref: "e1" });
+    const [x, y] = (fake.log.at(-1) ?? []).slice(2);
+    expect([x, y]).toEqual([expect.closeTo(0.2), expect.closeTo(0.625)]);
+
+    fake.write("asks", "");
+    expect(await ios.tools!.look("A", true)).toEqual({
+      elements: [{ x: 0.3, y: 0.55, width: 0.1, height: 0.2 }],
+    });
+  });
+
+  it("reads an app on a new simulator, which has to be told to say what it shows", async () => {
+    fake.write("new", "");
+    expect((await ios.snapshot("A")).app).toBe("Settings");
+    expect(await ios.tools!.look("A", true)).toMatchObject({
+      app: "com.apple.Preferences",
+      elements: [{ x: 0.05, y: 0.475, width: 0.9, height: 0.05 }, {}, {}],
+    });
+    fake.write("locked", "");
+    expect(await ios.tools!.look("A", false)).toEqual({});
+  });
+
+  it("reads and changes the settings a simulator has, and leaves out those it doesn't know", async () => {
+    const { settings, change } = ios.tools!;
+    const before = { reduceMotion: false, increaseContrast: false, colorFilter: "none" };
+    expect(await settings("A")).toEqual({ appearance: "light", textSize: "large", ...before });
+    const wanted = { appearance: "dark", reduceMotion: true, increaseContrast: true } as const;
+    await change("A", { do: "set", settings: wanted });
+    expect(await settings("A")).toEqual({ textSize: "large", colorFilter: "none", ...wanted });
+  });
+
+  it("gives an app a place, a permission and a notification, and says who has to allow those", async () => {
+    const { change } = ios.tools!;
+    const app = "com.example.app";
+    await change("A", { do: "locate", at: { latitude: -23.5, longitude: 0 } });
+    await change("A", { do: "locate", at: null });
+    await change("A", { do: "permit", app, permission: "photos", access: "grant" });
+    await change("A", { do: "notify", app, text: 'Say "hi"' });
+    expect(fake.log).toEqual([
+      ["location", "A", "set", "-23.5,0"],
+      ["location", "A", "clear"],
+      ["privacy", "A", "grant", "photos", app],
+      ["push", "A", app, "-"],
+      ["pushed", '{"aps":{"alert":"Say \\"hi\\"","sound":"default"}}'],
+    ]);
+    await expect(
+      change("A", { do: "notify", app: "com.example.silent", text: "hi" }),
+    ).rejects.toThrow("isn't allowed to send notifications");
+  });
+
   it("says so when Device Hub has the simulator's input", async () => {
     fake.write("hub", "");
     await expect(ios.act("A", { do: "home" })).rejects.toThrow("Quit Device Hub");

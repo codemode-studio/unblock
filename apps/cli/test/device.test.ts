@@ -332,6 +332,58 @@ describe("devices", () => {
     expect(await ask(here, "stop", pixel)).toEqual({});
   });
 
+  it(
+    "lets an agent change only the simulator it opened, here or on a linked machine, and keeps what a person sees to people",
+    SLOW,
+    async () => {
+      const xcode = new FakeXcode();
+      xcodes.push(xcode);
+      const [here, studio] = await Promise.all([
+        machine("here", false),
+        machine("studio", true, xcode),
+      ]);
+      await link(here, studio, "full-access");
+      const one = agent("t1");
+      const dark = { change: { do: "set", settings: { appearance: "dark" } } };
+      const phone = { deviceId: "A", machine: "studio" };
+      const changes = async () => await firstOf(studio, "device.changes", {});
+
+      expect(await ask(here, "adjust", { ...phone, ...dark }, one)).toContain(
+        "Open iPhone 18 Pro with device.open",
+      );
+      expect(await ask(here, "open", phone, one)).toEqual({});
+      expect(await ask(here, "adjust", { ...phone, ...dark }, one)).toEqual({});
+      expect(xcode.log).toContainEqual(["ui", "A", "appearance", "dark"]);
+      expect(await ask(studio, "adjust", { deviceId: "A", ...dark }, agent("t2"))).toContain(
+        "Open iPhone 18 Pro with device.open",
+      );
+      expect(await ask(studio, "adjust", { ...pixel, ...dark })).toContain(
+        "has no settings to change from here",
+      );
+      expect(await ask(studio, "frame", { deviceId: "A" }, one)).toContain(
+        "not available to agents",
+      );
+      expect(await firstOf(studio, "device.tools", { deviceId: "A" }, one)).toContain("person");
+
+      expect(await changes()).toMatchObject({
+        showFrame: true,
+        devices: [
+          { name: "Pixel 9", can: ["lock", "rotate"] },
+          { name: "Small Phone" },
+          { name: "iPhone 18 Pro", can: ["lock", "rotate", "tools", "frame"], system: "iOS 27.0" },
+          {},
+          {},
+        ],
+      });
+      await studio.run(invoke("settings.set", { id: "device.showFrame", value: false }));
+      expect(await changes()).toMatchObject({ showFrame: false });
+      await studio.run(invoke("spaces.create", { id: "work" }));
+      const space = { id: "device.showFrame", value: true, layer: "space" };
+      await studio.run(invoke("settings.set", space));
+      expect(await changes()).toMatchObject({ showFrame: true, showFrameLayer: "space" });
+    },
+  );
+
   it.runIf(RUNS_X86SIM)(
     "brings x86sim's phones to this machine and the ones linked to it, until it is turned off",
     SLOW,

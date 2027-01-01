@@ -1307,6 +1307,7 @@ fn live_thread_sources() -> ViewSources {
         )
         .with("session.js", extension_view!("terminal/views/session.js"))
         .with("device.js", extension_view!("device/views/device.js"))
+        .with("device-tools.js", extension_view!("device/views/tools.js"))
         .with(
             "device-session.js",
             extension_view!("device/views/session.js"),

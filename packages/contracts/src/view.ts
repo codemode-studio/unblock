@@ -174,6 +174,15 @@ export const ViewImage = Schema.Struct({
 });
 export type ViewImage = typeof ViewImage.Type;
 
+/**
+ * Turns its single child clockwise around its middle, with what it draws and where it is pressed.
+ * The child keeps the room it takes upright, and a change turns it on a spring.
+ */
+export const ViewTurn = Schema.Struct({
+  degrees: Schema.Finite,
+});
+export type ViewTurn = typeof ViewTurn.Type;
+
 /** Sweeps a highlight across its single keyed label while work goes on; still under reduced motion. */
 export const ViewShimmer = Schema.Struct({});
 export type ViewShimmer = typeof ViewShimmer.Type;

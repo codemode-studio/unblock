@@ -1530,6 +1530,7 @@ function popover(
 function select({
   key,
   menuKey,
+  shrink = false,
   title,
   symbol,
   symbolColor,
@@ -1565,6 +1566,7 @@ function select({
     open,
     compact,
     fill,
+    shrink,
     disabled,
     onPress: disabled ? undefined : () => (open ? onDismiss?.() : onOpen?.()),
   });
@@ -1594,7 +1596,7 @@ function select({
         });
       })
     : [label(emptyText, "meta", { px: 8, py: 6 })];
-  return ui.row({ shrink: false, ...(fill ? { w: "full" } : {}) }, [
+  return ui.row({ shrink, ...(shrink ? { minW: 0 } : {}), ...(fill ? { w: "full" } : {}) }, [
     trigger,
     ui.anchored({ anchor: key, side, align, gap, focusReturn: key, onDismiss: dismiss }, [
       menu({ key: menuKey ?? key + "-menu", label: title, width, height, header }, rows),
@@ -2686,6 +2688,7 @@ function selectTrigger({
   open,
   compact = false,
   fill = false,
+  shrink = false,
   disabled,
   tooltip: tip = fill ? false : undefined,
   tooltipSide,
@@ -2702,7 +2705,8 @@ function selectTrigger({
       px: compact ? 10 : 12,
       gap: 6,
       align: "center",
-      shrink: false,
+      shrink,
+      ...(shrink ? { minW: 0 } : {}),
       ...(fill ? { w: "full" } : {}),
       radius: radius.lg,
       shadow: "button",
@@ -2717,7 +2721,7 @@ function selectTrigger({
       valueNode ??
         label(valueText, "control", {
           color: disabled ? "text-weaker" : (valueColor ?? "text-strong"),
-          ...(fill ? { grow: 1, minW: 0 } : { maxW: 240 }),
+          ...(fill ? { grow: 1, minW: 0 } : { maxW: 240, ...(shrink ? { minW: 0 } : {}) }),
           truncate: true,
         }),
       icon("down", disabled ? "icon-weaker" : "icon-base", 12),
@@ -3270,6 +3274,7 @@ module.exports = {
   videoStill,
   image: ui.image,
   zoomImage: ui.zoomImage,
+  turn: ui.turn,
   textField: ui.textField,
   toolbar,
   toolbarLayout,

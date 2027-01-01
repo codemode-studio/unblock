@@ -1,3 +1,5 @@
+import type { Frame, Tools } from "./tools.ts";
+
 export interface Found {
   /** Stays the same across restarts: a virtual device's name or id, or a phone's serial. */
   readonly id: string;
@@ -7,6 +9,10 @@ export interface Found {
   /** What its own tools call it while it runs. An emulator may get another's old one. */
   readonly serial: string | undefined;
   readonly state: "off" | "starting" | "on";
+  /** The system it runs, such as "iOS 27.0". */
+  readonly system?: string;
+  /** It lies on its left side, and its pictures still come as if it stood. */
+  readonly turned?: boolean;
 }
 
 export interface Size {
@@ -43,7 +49,9 @@ export type Key =
   | "down"
   | "home"
   | "back"
-  | "recents";
+  | "recents"
+  | "lock"
+  | "rotate";
 
 /** Where a screen's pictures come from. */
 export interface Pictures {
@@ -87,10 +95,17 @@ export type Action =
   | { readonly do: "scroll"; readonly direction: "up" | "down" }
   | { readonly do: "back" | "home" };
 
+/** The buttons only some hosts can press. */
+export type Button = Extract<Key, "lock" | "rotate">;
+
 /** Where some of the devices come from: this machine's own tools, or a pool elsewhere. */
 export interface Host {
   /** What to install here before it has any devices, or undefined once it is there. */
   readonly needs?: () => string | undefined;
+  readonly buttons?: ReadonlyArray<Button>;
+  readonly tools?: Tools;
+  /** The frame around the screen of the device `id`, if there is a picture of it. */
+  readonly frame?: (id: string) => Promise<Frame>;
   readonly list: () => Promise<ReadonlyArray<Found>>;
   /** Starts a device, or waits with whoever already is. `thread` is where it was asked for. */
   readonly start: (id: string, thread?: string) => Promise<void>;
