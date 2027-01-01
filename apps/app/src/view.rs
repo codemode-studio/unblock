@@ -1034,7 +1034,7 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
                 }
                 let footer_h = state.footer_h.clone();
                 let redraw = motion.clone();
-                footer = Some(node.on_layout_tx(move |_: &mut Window, [_, _, _, h], tx| {
+                footer = Some(node.chain_on_layout_tx(move |_: &mut Window, [_, _, _, h], tx| {
                     footer_h.set(h);
                     if opening {
                         redraw.invalidate();
@@ -5398,6 +5398,9 @@ impl View {
             .node(record_shortcut())
             .node(drag_handle(animations.clone()))
             .node(slide_row(animations.clone()))
+            .node(crate::floating::floating_box())
+            .node(crate::floating::drag_grip())
+            .node(crate::floating::measured())
             .node(wrap_anywhere())
             .node(copy_text())
             .node(discard_draft())

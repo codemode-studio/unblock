@@ -30,6 +30,7 @@ const sampleTab = (overrides: Partial<Sessions.BrowserTab> = {}): Sessions.Brows
   window: null,
   reveal: true,
   revealSeq: 1,
+  size: null,
   updatedAt: "2026-12-21T00:00:00.000Z",
   ...overrides,
 });

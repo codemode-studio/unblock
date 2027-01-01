@@ -1,5 +1,6 @@
 const rpc = require("./rpc");
 const browser = require("./browser");
+const { isTurned } = require("./browser-size");
 const { signIn } = require("./browser-sign-in");
 
 const FALLBACK_ERROR = "Browser request failed. Check the address and try again.";
@@ -23,9 +24,13 @@ module.exports = function session({ threadId, tab, machine }, call, interrupt, o
   let error = null;
   let opening = null;
   let going = null;
+  let resizing = null;
   let detached = false;
   /** An address to open once it is known that no tab has it. */
   let wanted = tab.browserTabId ? null : (tab.url ?? null);
+
+  const known = browser.known.get(threadId + "-" + activeTabId);
+  if (known) tabs.set(activeTabId, known);
 
   const offered = signIn(
     call,
@@ -63,6 +68,29 @@ module.exports = function session({ threadId, tab, machine }, call, interrupt, o
     error = null;
     if (!tabs.has(activeTabId)) return openUrl(url);
     going = invoke("navigate", { tabId: activeTabId, url });
+  }
+
+  /** Shows the page at `size` at once, and as it was if the kernel refuses. */
+  function resize(size) {
+    const entry = tabs.get(activeTabId);
+    if (detached || !entry) return;
+    error = null;
+    tabs.set(entry.tabId, { ...entry, size });
+    const { device, width, height } = size ?? {};
+    const input = device ? { device, turned: isTurned(size) } : size ? { width, height } : {};
+    resizing = {
+      id: invoke("resize", { tabId: entry.tabId, ...input }),
+      before: resizing ? resizing.before : entry,
+    };
+  }
+
+  function resized(frame) {
+    const { before } = resizing;
+    resizing = null;
+    if (!frame.error) return changed(frame.result.tab);
+    error = rpc.reason(frame.error, FALLBACK_ERROR);
+    const entry = tabs.get(before.tabId);
+    if (entry) tabs.set(before.tabId, { ...entry, size: before.size });
   }
 
   function changed(entry) {
@@ -103,6 +131,10 @@ module.exports = function session({ threadId, tab, machine }, call, interrupt, o
       return true;
     }
     if (offered.receive(frame)) return true;
+    if (resizing && frame.id === resizing.id) {
+      resized(frame);
+      return true;
+    }
     if (frame.id !== opening && frame.id !== going) return false;
     const opened = frame.id === opening;
     if (opened) opening = null;
@@ -116,6 +148,7 @@ module.exports = function session({ threadId, tab, machine }, call, interrupt, o
   function receive(frame) {
     const heard = hear(frame);
     const shown = heard && tabs.get(activeTabId);
+    if (shown) browser.known.set(threadId + "-" + activeTabId, shown);
     if (shown?.status === "ready") offered.follow(shown.url);
     return heard;
   }
@@ -143,6 +176,7 @@ module.exports = function session({ threadId, tab, machine }, call, interrupt, o
             error = null;
           },
           go,
+          resize,
         },
       });
     },

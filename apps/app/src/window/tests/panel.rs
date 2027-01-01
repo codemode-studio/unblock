@@ -543,14 +543,14 @@ fn an_agent_opening_a_browser_tab_reveals_it_in_the_selected_thread() {
 }
 
 #[test]
-fn an_agents_pages_stay_out_of_sight_for_someone_who_turned_that_off() {
+fn an_agents_pages_open_where_someone_wants_them() {
     let (mut rt, rx) = live_runtime();
     let stream = connect_thread(&mut rt, &rx);
     let preferences = next_call(&rx, "settings.changes");
     deliver(
         &mut rt,
         preferences["id"].as_str().unwrap(),
-        json!({"_tag":"Snapshot","settings":[{"id":"browser.showAgentPages","value":false}]}),
+        json!({"_tag":"Snapshot","settings":[{"id":"browser.agentPages","value":"hidden"}]}),
     );
     let extensions = rx
         .try_iter()
@@ -582,6 +582,77 @@ fn an_agents_pages_stay_out_of_sight_for_someone_who_turned_that_off() {
     };
     assert!(!reveal("tab-7", "agent"));
     assert!(reveal("tab-8", "person"));
+}
+
+#[test]
+fn a_page_floats_over_its_thread_until_someone_opens_it_or_closes_it() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect_thread(&mut rt, &rx);
+    let shell_watch = browser_running(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":[]}}),
+    );
+    deliver(&mut rt, &shell_watch, json!({"type":"snapshot","tabs":[]}));
+    let mut tab = browser_tab("http://127.0.0.1:4123/", 1, "ready", "Orders");
+    tab["reveal"] = json!(true);
+    tab["revealSeq"] = json!(1);
+    deliver(
+        &mut rt,
+        &shell_watch,
+        json!({"type":"updated","tab":tab.clone()}),
+    );
+    rt.frame(0.4);
+    assert!(rt.find("browser-float").is_none(), "the panel shows it");
+
+    let close_panel = |rt: &mut Runtime<Window>| {
+        rt.click("right-panel");
+        rt.frame(0.016);
+        let watch = rx
+            .try_iter()
+            .filter(|frame| frame["params"]["id"] == "browser.tabs")
+            .last()
+            .expect("the page that floats follows its tab");
+        deliver(
+            rt,
+            watch["id"].as_str().unwrap(),
+            json!({"type":"snapshot","tabs":[tab]}),
+        );
+        for _ in 0..40 {
+            rt.frame(0.016);
+        }
+    };
+    close_panel(&mut rt);
+    let before = element(&rt, "browser-float").rect;
+    let thread = element(&rt, "thread-body").rect;
+    let gap = thread[0] + thread[2] - before[0] - before[2];
+    assert!((gap - 12.).abs() < 1., "it stopped {gap} from the side");
+    let from = [before[0] + before[2] / 2., before[1] + before[3] / 2.];
+    rt.pointer_down(from[0], from[1]);
+    for step in 1..=4 {
+        rt.pointer_move(from[0] - 130. * step as f32, from[1] + 100. * step as f32);
+        rt.frame(0.1);
+    }
+    rt.pointer_up(from[0] - 520., from[1] + 400.);
+    for _ in 0..60 {
+        rt.frame(0.016);
+    }
+    let after = element(&rt, "browser-float").rect;
+    assert!((after[0] - thread[0] - 12.).abs() < 1., "{thread:?} {after:?}");
+    assert!(after[1] > before[1], "{before:?} {after:?}");
+
+    rt.click("browser-float-close");
+    rt.frame(0.4);
+    assert!(rt.find("browser-float").is_none());
+    rt.click("right-panel");
+    rt.frame(0.4);
+    assert!(rt.find("browser-view").is_some());
+    close_panel(&mut rt);
+    assert!(
+        rt.find("browser-float").is_some(),
+        "it floats once it was seen again"
+    );
 }
 
 #[test]

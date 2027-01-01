@@ -23,6 +23,7 @@ import { checkMcpServers, withoutBrowser } from "./verify-mcp-servers.mjs";
 import { checkMedia } from "./verify-media.mjs";
 import { checkModels } from "./verify-models.mjs";
 import { checkPages } from "./verify-pages.mjs";
+import { checkPageSizes } from "./verify-page-sizes.mjs";
 import { checkPairing } from "./verify-pairing.mjs";
 import { checkSecrets } from "./verify-secrets.mjs";
 import { checkSideChats } from "./verify-side-chats.mjs";
@@ -38,6 +39,7 @@ const JOURNEYS = [
   "terminal",
   "browser",
   "page-comments",
+  "page-sizes",
   "pages",
   "media",
   "models",
@@ -1457,6 +1459,7 @@ const check = async (socket) => {
       terminal: () => checkTerminal({ ...page, repo, gone }),
       browser: () => checkBrowser({ ...page, un, home, repo, socket, gone, display: display.env }),
       "page-comments": () => checkPageComments({ ...page, repo, gone, type }),
+      "page-sizes": () => checkPageSizes({ ...page, repo, gone }),
       pages: () => checkPages({ ...page, call, repo, gone, type }),
       media: () => checkMedia({ ...page, call, repo, gone, type }),
       models: () => checkModels({ ...page, call, repo, gone, type }),
@@ -1488,8 +1491,8 @@ const check = async (socket) => {
       throw error;
     }
   };
-  const surroundings = chosen.some(
-    (journey) => journey === "browser" || journey === "page-comments",
+  const surroundings = chosen.some((journey) =>
+    ["browser", "page-comments", "page-sizes"].includes(journey),
   )
     ? withFirefox(display.env, join(home, "../person"))
     : display.env;

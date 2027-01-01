@@ -17,6 +17,18 @@ Type an address, or words to search for them. **Settings → Browser** has the s
 
 Agents can click, type, take screenshots, read console errors and run JavaScript in the page.
 
+## Try a page at another size
+
+Press the phone beside the address, then pick a phone, tablet or laptop, type a width and height, or drag the page's edges. A page larger than the panel is drawn smaller and keeps its real size. Agents can change the size too.
+
+Phones and tablets have touch and say they run Android. Reload the page if its server should see that too.
+
+**Settings → Browser → Page size** sets the size new pages open at.
+
+## Keep a page in view
+
+Close the right panel while it shows a page, and the page floats over the thread. Drag it to any corner, drag its inner corner to resize it, or press it to open it in the panel again. Turn this off with **Settings → Browser → Float the page when the right panel closes**.
+
 ## Comment on a page
 
 Point at part of a page and write a comment. It goes into your message with a picture of that place, so "make this smaller" needs no description.
@@ -39,6 +51,6 @@ An agent can use any site signed in there, as you. Import only what it needs.
 
 ## Keep agents out
 
-Agents' pages open beside the thread by themselves. Turn off **Show the pages agents open** to keep them out of sight until you look.
+Agents' pages open beside the thread by themselves. Set **Settings → Browser → Pages agents open** to **Floating** to have them float over it, or to **Hidden** to keep them out of sight until you look.
 
 To stop agents from using the browser at all, turn off **Settings → Browser → Agents can use the browser**. A project's own page has the same switch for that project alone.

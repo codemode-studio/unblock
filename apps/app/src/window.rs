@@ -1044,6 +1044,14 @@ impl Window {
                     "browser-address.js",
                     extension_view!("browser/views/address.js"),
                 )
+                .with(
+                    "browser-devices.js",
+                    extension_view!("browser/views/devices.js"),
+                )
+                .with(
+                    "browser-size.js",
+                    extension_view!("browser/views/size.js"),
+                )
                 .with("terminal-fixture.js", app_view!("terminal-fixture.js"))
                 .with("rpc.js", app_view!("rpc.js"))
                 .with("remote.js", app_view!("remote.js"))
@@ -1311,6 +1319,18 @@ fn live_thread_sources() -> ViewSources {
         .with(
             "browser-address.js",
             extension_view!("browser/views/address.js"),
+        )
+        .with(
+            "browser-devices.js",
+            extension_view!("browser/views/devices.js"),
+        )
+        .with(
+            "browser-size.js",
+            extension_view!("browser/views/size.js"),
+        )
+        .with(
+            "browser-float.js",
+            extension_view!("browser/views/float.js"),
         )
         .with(
             "browser-sign-in.js",

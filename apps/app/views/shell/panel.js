@@ -14,6 +14,10 @@ let sidebarWidth = 280;
 let sidebarDrag;
 let showSidebar;
 let terminalRequest = null;
+/** Whether a page floats over its thread once the panel that showed it closes. */
+let floatsOnClose = true;
+/** Where the page that floats was left, which the thread says. */
+let floatPlace = null;
 
 const surfaces = [
   { kind: "browser", title: "Browser", symbol: "globe", key: "B" },
@@ -104,6 +108,12 @@ function select(panel, tab) {
   if (tab.kind === "terminal") tab.serial++;
   panel.active = tab;
   panel.visible = true;
+  if (panel.floating === tab) panel.floating = null;
+}
+
+function hide(panel) {
+  if (floatsOnClose && panel.active?.browserTabId != null) panel.floating = panel.active;
+  panel.visible = false;
 }
 
 /** A side chat's tab keeps the id of the request that starts it, so repeating it never starts two. */
@@ -164,7 +174,7 @@ const cwdOf = (thread, project) => thread.worktreePath ?? project?.workspaceRoot
 
 function toggle(panel) {
   if (panel.visible) {
-    panel.visible = false;
+    hide(panel);
     panel.full = false;
     panel.adding = false;
   } else if (panel.active) select(panel, panel.active);
@@ -505,6 +515,7 @@ function layout(
   },
 ) {
   const live = connected !== undefined;
+  floatsOnClose = preferences?.["browser.floatOnClose"] !== false;
   const threadId = thread?.threadId;
   const panel = bot ? botPanel : threadId && state(threadId);
   const sizes = bot ? botWidth : threadWidth;
@@ -881,7 +892,15 @@ module.exports = {
       tab = { ...tab, side: { ...tab.side, from: { title: shown.title, side: shown.side } } };
     if (tab.uncoverThread) {
       panel.full = false;
-      if (panel.covers) panel.visible = false;
+      if (panel.covers) hide(panel);
+      return;
+    }
+    if (tab.floatAt) {
+      floatPlace = tab.floatAt;
+      return;
+    }
+    if (tab.closeFloat) {
+      panel.floating = null;
       return;
     }
     if (tab.close || tab.closeBrowserTab)
@@ -907,6 +926,24 @@ module.exports = {
       if (existing) return select(panel, existing);
     }
     activate(panel, tab);
+  },
+  /** Shows the page of a Browser tab small over its thread, unless the panel shows it. */
+  float(id, tab) {
+    const panel = state(id);
+    let floating = panel.tabs.find((item) => item.browserTabId === tab.browserTabId);
+    if (floating) Object.assign(floating, tab);
+    else {
+      floating = { ...tab, symbol: kinds.get(tab.kind).symbol, serial: ++panel.serial };
+      panel.tabs.push(floating);
+    }
+    panel.active ??= floating;
+    if (!panel.visible || panel.active !== floating) panel.floating = floating;
+  },
+  /** The page that floats over the thread, and where a person left the last one. */
+  floating(id) {
+    const { tabs: open, floating } = panels.get(id) ?? {};
+    if (!floating || !open.includes(floating)) return null;
+    return { browserTabId: floating.browserTabId, place: floatPlace };
   },
   /** Shows the question that ending the shell of `tabId` waits for. */
   askToEnd(id, tabId) {
@@ -980,6 +1017,7 @@ module.exports = {
       botInspectorWidth: savedWidth(botWidth),
       botInspectorOpen: botPanel.visible,
       sidebarWidth: Math.round(sidebarDrag ?? sidebarWidth),
+      ...(floatPlace ? { floatPlace } : {}),
       ...(Object.keys(savedPanels).length ? { panels: savedPanels } : {}),
     };
   },
@@ -991,6 +1029,7 @@ module.exports = {
     ])
       if (width >= sizes.min && width <= sizes.max) sizes.preferred = width;
     botPanel.visible = saved?.botInspectorOpen !== false;
+    floatPlace ??= saved?.floatPlace ?? null;
     if (
       Number.isFinite(saved?.sidebarWidth) &&
       saved.sidebarWidth >= sidebarRange.min &&

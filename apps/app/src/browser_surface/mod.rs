@@ -20,7 +20,7 @@ use browser_pane::{
     BrowserHost, ContextKind, ContextMenuCommand, EngineStatus, PermissionDecision, installer,
 };
 use link::{Link, News, Spec, What};
-use page::{Calls, LEAVES, Name, Page, Picture, PictureStep, Place, Surface, Waits};
+use page::{Calls, LEAVES, Name, Page, Picture, PictureStep, Place, Size, Surface, Waits};
 use recording::Recording;
 use rune::{Drag, El, Ime, Key, KeyEvent, Phase, PointerButton, Tx, el, time::Instant};
 use rune_psychoscript::{Data, Host, HostNode, NodeArgs, Press, Val};
@@ -114,6 +114,8 @@ pub(crate) struct Browser {
     tell: Sender<News>,
     serial: u64,
     focused: bool,
+    /// The pixels of this window's display in a point.
+    density: f32,
     kept: HashMap<String, Vec<Value>>,
     jobs: Vec<Job>,
     recordings: Vec<Recording>,
@@ -145,6 +147,7 @@ impl Default for Browser {
             tell,
             serial: 0,
             focused: false,
+            density: 1.,
             kept: HashMap::new(),
             jobs: Vec::new(),
             recordings: Vec::new(),
@@ -370,8 +373,15 @@ impl Browser {
     }
 
     /// Opens the tab's page, or sends the one it has where the kernel has the tab now.
-    fn show(&mut self, name: &Name, place: &Place, opened_by: &str) -> Result<u64, String> {
+    fn show(
+        &mut self,
+        name: &Name,
+        place: &Place,
+        opened_by: &str,
+        size: &Value,
+    ) -> Result<u64, String> {
         if let Some(page) = self.pages.get_mut(name) {
+            page.size.clone_from(size);
             if place.revision > page.place.revision {
                 let again = self
                     .host
@@ -401,7 +411,8 @@ impl Browser {
         let id = self
             .host
             .open_tab_with_context(&place.url, Vec::new(), context, false, false);
-        let page = Page::new(id, place.clone(), opened_by.to_owned());
+        let mut page = Page::new(id, place.clone(), opened_by.to_owned());
+        page.size.clone_from(size);
         self.pages.insert(name.clone(), page);
         Ok(id)
     }
@@ -537,7 +548,7 @@ impl Browser {
             url: text(&tab["url"]),
             revision: tab["revision"].as_i64().unwrap_or_default(),
         };
-        let page = match self.show(&name, &place, &text(&tab["openedBy"])) {
+        let page = match self.show(&name, &place, &text(&tab["openedBy"]), &tab["size"]) {
             Ok(page) => page,
             Err(error) => return self.answer(&name, id, Err(error)),
         };
@@ -590,7 +601,7 @@ impl Browser {
                 let method = text(&ask["method"]);
                 let params = ask["params"].clone();
                 if method == "Page.captureScreenshot" && params["captureBeyondViewport"] == true {
-                    return match Whole::start(&mut self.host, page) {
+                    return match Whole::start(&mut self.host, page, self.density) {
                         Ok(whole) => self.screenshots.push(Screenshot {
                             name,
                             takes: Takes::Whole(whole),
@@ -765,6 +776,7 @@ impl Browser {
                 "title": tab.map_or("", |tab| &tab.title),
                 "revision": page.place.revision,
                 "openedBy": page.opened_by,
+                "size": page.size,
             }));
         }
         if kept != self.kept {
@@ -969,7 +981,7 @@ impl Browser {
             "screenshot" => {
                 let whole = value["whole"] == true;
                 let taken = match whole {
-                    true => Whole::start(&mut self.host, id).map(Takes::Whole),
+                    true => Whole::start(&mut self.host, id, self.density).map(Takes::Whole),
                     false => {
                         let take = json!({"format": "png"});
                         let call = self.host.send_cdp(id, "Page.captureScreenshot", take, None);
@@ -1199,12 +1211,34 @@ impl Browser {
         (events, None)
     }
 
-    /// Points at what is at `x` and `y` of a page that shows what can be pointed at.
-    fn pick(&mut self, id: u64, x: f32, y: f32) {
+    /// Points at what is at `x` and `y` of a page that shows what can be pointed at, as it is drawn.
+    fn pick(&mut self, id: u64, x: f32, y: f32, scale: f32) {
         let shows = |page: &Page| page.id == id && page.point.shown.is_some();
         let zoom = self.host.tab(id).map(|tab| tab.zoom);
         if let Some(zoom) = zoom.filter(|_| self.pages.values().any(shows)) {
-            tell_page(&mut self.host, id, page::pick(x, y, zoom));
+            tell_page(&mut self.host, id, page::pick(x / scale, y / scale, zoom));
+        }
+    }
+
+    /// Gives every page the size the kernel has for it. A page in `seen` is laid out at it by what
+    /// draws it.
+    fn resize(&mut self, seen: &[u64]) {
+        for page in self.pages.values_mut() {
+            let wanted = Size::read(&page.size);
+            let tab = self.host.tab(page.id);
+            let laid = tab.is_none_or(|tab| tab.laid_viewport().is_some() || tab.device.is_some());
+            if wanted == page.sized && laid {
+                continue;
+            }
+            let device = wanted.as_ref().and_then(Size::device);
+            self.host.set_device(page.id, device);
+            if !seen.contains(&page.id) {
+                let (width, height) = wanted
+                    .as_ref()
+                    .map_or(UNSEEN, |size| (size.width, size.height));
+                self.host.embed_resize(page.id, width, height, self.density);
+            }
+            page.sized = wanted;
         }
     }
 
@@ -1230,7 +1264,7 @@ impl Browser {
             if surface.holder.as_deref() == Some(&*self.window) {
                 surface.asked = None;
                 let (name, place) = (surface.name.clone(), surface.place.clone());
-                if let Err(error) = self.show(&name, &place, &surface.opened_by) {
+                if let Err(error) = self.show(&name, &place, &surface.opened_by, &surface.size) {
                     surface.refused = Some(error);
                 }
             } else if surface.holder.is_none()
@@ -1453,6 +1487,7 @@ pub(crate) fn poll(window: &mut Window, focused: bool, tx: &mut Tx) -> bool {
     if let Some(surface) = shown.first() {
         browser.host.set_default_zoom(surface.borrow().zoom);
     }
+    browser.density = tx.scale().max(1.);
     if let Some(hz) = REFRESH.get() {
         browser.host.set_display_hz(hz);
         browser.shown_pages.host().set_display_hz(hz);
@@ -1512,14 +1547,8 @@ pub(crate) fn poll(window: &mut Window, focused: bool, tx: &mut Tx) -> bool {
                 due = Some(due.map_or(until, |due| due.min(until)));
             }
         }
-        let laid = browser
-            .host
-            .tab(page.id)
-            .is_none_or(|tab| tab.laid_viewport().is_some());
-        if !laid && !seen.contains(&page.id) {
-            browser.host.pre_resize_tab(page.id, UNSEEN.0, UNSEEN.1, 1.);
-        }
     }
+    browser.resize(&seen);
     for id in asleep {
         browser.host.set_tab_unthrottled(id, false);
     }
@@ -1644,7 +1673,7 @@ pub(crate) fn register(host: &mut Host<'_>) {
     host.register_module("@unblock/browser", act);
 }
 
-fn mount(args: &NodeArgs, picker: &Picker) -> Result<Rc<RefCell<Surface>>, String> {
+fn mount(args: &NodeArgs, picker: &Picker, scale: f32) -> Result<Rc<RefCell<Surface>>, String> {
     let need = |name: &str| {
         args.string(name)
             .filter(|value| !value.is_empty())
@@ -1663,6 +1692,7 @@ fn mount(args: &NodeArgs, picker: &Picker) -> Result<Rc<RefCell<Surface>>, Strin
     };
     let holder = args.string("holder").map(str::to_owned);
     let opened_by = args.string("openedBy").unwrap_or("person").to_owned();
+    let size = args.data("size").map_or(Value::Null, |size| size.to_json());
     let (state, menu) = (args.press_later("onState"), args.press_later("onMenu"));
     let on_point = args.press_later("onPoint");
     let on_capture = args.press_later("onCapture");
@@ -1691,6 +1721,8 @@ fn mount(args: &NodeArgs, picker: &Picker) -> Result<Rc<RefCell<Surface>>, Strin
                 name,
                 place: place.clone(),
                 opened_by: opened_by.clone(),
+                size: Value::Null,
+                scale: 1.,
                 holder: None,
                 asked: None,
                 refused: None,
@@ -1718,6 +1750,11 @@ fn mount(args: &NodeArgs, picker: &Picker) -> Result<Rc<RefCell<Surface>>, Strin
         }
         surface.place = place;
         surface.opened_by = opened_by;
+        surface.size = size;
+        if surface.scale != scale {
+            surface.scale = scale;
+            surface.region.invalidate();
+        }
         surface.holder = holder;
         surface.state = state;
         surface.menu = menu;
@@ -1765,7 +1802,7 @@ fn comments_on_focused(window: &Window, tx: &Tx) -> bool {
 
 /// Lies over a page being commented on and takes every press. The page can't do that itself: it
 /// has nothing over it until it loaded.
-fn cover(key: &str, page: u64) -> El {
+fn cover(key: &str, page: u64, scale: f32) -> El {
     el().key(format!("{key}-cover"))
         .absolute(0., 0.)
         .w_full()
@@ -1778,7 +1815,7 @@ fn cover(key: &str, page: u64) -> El {
                     browser.host.focus_tab(page);
                 }
                 Phase::Up if !drag.cancelled && tx.button() == PointerButton::Primary => {
-                    browser.pick(page, drag.x, drag.y);
+                    browser.pick(page, drag.x, drag.y, scale);
                 }
                 Phase::Move | Phase::Up => {}
             }
@@ -1795,7 +1832,9 @@ pub(crate) fn node(colors: Colors, picker: Picker) -> HostNode {
         };
         let (w, h) = (side("width")? as f32, side("height")? as f32);
         let label = args.string("label").unwrap_or("Browser").to_owned();
-        let surface = mount(args, &picker)?;
+        let scale = args.number("scale").unwrap_or(1.) as f32;
+        let surface = mount(args, &picker, scale)?;
+        let pictured = args.flag("pictured");
         // The surface owns the region, so what it draws must not own it back.
         let (drawn, name) = (Rc::downgrade(&surface), surface.borrow().name.clone());
         let colors = colors.clone();
@@ -1814,17 +1853,17 @@ pub(crate) fn node(colors: Colors, picker: Picker) -> HostNode {
                 let dark = surface.borrow().dark.unwrap_or(dark);
                 browser.host.set_color_scheme(dark);
                 browser.host.set_render_tier(cx.render_tier());
-                let (key, covered) = {
+                let (key, covered, scale) = {
                     let surface = surface.borrow();
-                    (surface.key.clone(), surface.picks())
+                    (surface.key.clone(), surface.picks(), surface.scale)
                 };
-                browser
+                let drawn = browser
                     .host
                     .surface_el_with_read(
                         key.clone(),
                         page.id,
                         cx.env().scale,
-                        1.,
+                        1. / scale,
                         |window: &Window| &window.browser.host,
                         |window: &mut Window| &mut window.browser.host,
                         |window: &mut Window, id| {
@@ -1835,7 +1874,15 @@ pub(crate) fn node(colors: Colors, picker: Picker) -> HostNode {
                     .label(label.clone())
                     .no_focus_ring()
                     .size(w, h)
-                    .children(covered.then(|| cover(&key, page.id)))
+                    .children(covered.then(|| cover(&key, page.id, scale)));
+                let drawn = match scale < 1. {
+                    true => drawn.surface_unscaled(false),
+                    false => drawn,
+                };
+                match pictured {
+                    true => drawn.inert(),
+                    false => drawn,
+                }
             }))
     })
     .props(|name| {
@@ -1848,6 +1895,9 @@ pub(crate) fn node(colors: Colors, picker: Picker) -> HostNode {
                 | "revision"
                 | "holder"
                 | "openedBy"
+                | "size"
+                | "scale"
+                | "pictured"
                 | "width"
                 | "height"
                 | "label"

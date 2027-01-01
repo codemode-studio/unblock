@@ -8,6 +8,7 @@ mod file_icons;
 mod files;
 #[cfg(target_os = "linux")]
 mod film;
+mod floating;
 mod frame_log;
 mod html_page;
 mod icons;

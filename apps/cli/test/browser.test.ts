@@ -302,6 +302,7 @@ describe("browser extension", () => {
         "browser_eval",
         "browser_list",
         "browser_open",
+        "browser_resize",
         "browser_screenshot",
         "browser_snapshot",
       ]);

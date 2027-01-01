@@ -1572,6 +1572,7 @@ function select({
   const dismiss = () => onDismiss?.();
   const rows = options.length
     ? options.map((opt, index) => {
+        if (opt.heading) return menuHeading(opt.heading);
         const optValue = "value" in opt ? opt.value : opt.id;
         return menuItem({
           key: opt.key ?? key + "-" + String(optValue ?? index),
@@ -3339,6 +3340,9 @@ module.exports = {
   recordShortcut: ui.recordShortcut,
   keymap: shortcuts,
   dragHandle: ui.dragHandle,
+  dragGrip: ui.dragGrip,
+  floatingBox: ui.floatingBox,
+  measured: ui.measured,
   grip,
   slideRow: ui.slideRow,
   slideOf,

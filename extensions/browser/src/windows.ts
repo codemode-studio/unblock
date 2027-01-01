@@ -3,6 +3,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as EffectStream from "effect/Stream";
 
+import { PageSize } from "./devices.ts";
 import {
   CALL_TIMEOUT_MS,
   type CdpEvent,
@@ -25,6 +26,7 @@ export const Kept = Schema.Struct({
   title: Schema.String,
   revision: Schema.Int,
   openedBy: Schema.Literals(["person", "agent"]),
+  size: Schema.optional(Schema.NullOr(PageSize)),
 });
 export type Kept = typeof Kept.Type;
 
@@ -78,6 +80,7 @@ export const Work = Schema.Union([
       url: Schema.String,
       revision: Schema.Int,
       openedBy: Schema.Literals(["person", "agent"]),
+      size: Schema.NullOr(PageSize),
     }),
     ask: Ask,
   }),
@@ -173,13 +176,13 @@ export const make = (epoch: string, navTimeoutMs: number = NAV_TIMEOUT_MS): Wind
         new Error("Browser tab has no URL yet. Call browser.open with a url first."),
       );
     }
-    const { threadId, tabId, url, revision, openedBy } = tab;
+    const { threadId, tabId, url, revision, openedBy, size } = tab;
     return offer(
       window,
       (id) => ({
         type: "ask",
         id,
-        tab: { threadId, tabId, url, revision, openedBy },
+        tab: { threadId, tabId, url, revision, openedBy, size },
         ask: request,
       }),
       ms,

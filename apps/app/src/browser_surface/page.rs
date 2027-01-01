@@ -2,7 +2,10 @@
 //! the kernel waits to hear.
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use browser_pane::{BrowserTab, DialogKind};
+use browser_pane::{
+    BrowserTab, DialogKind,
+    device::{Device, Profile},
+};
 use rune::{RetainedRegion, time::Instant};
 use rune_psychoscript::Press;
 use serde_json::{Map, Value, json};
@@ -43,6 +46,40 @@ pub(super) struct Place {
     pub(super) revision: i64,
 }
 
+/// The size a page keeps wherever it is drawn. Without one it has the size it is drawn at.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Size {
+    pub(super) width: f32,
+    pub(super) height: f32,
+    profile: Profile,
+}
+
+impl Size {
+    pub(super) fn read(value: &Value) -> Option<Self> {
+        Some(Self {
+            width: value["width"].as_f64()? as f32,
+            height: value["height"].as_f64()? as f32,
+            profile: match value["kind"].as_str() {
+                Some("phone") => Profile::Phone,
+                Some("tablet") => Profile::Tablet,
+                _ => Profile::Desktop,
+            },
+        })
+    }
+
+    /// What the engine has the page believe it is on, when that isn't this computer. It lays the
+    /// page out at its own size and only the drawing is scaled.
+    pub(super) fn device(&self) -> Option<Device> {
+        (self.profile != Profile::Desktop).then_some(Device {
+            width: self.width as u16,
+            height: self.height as u16,
+            preset: None,
+            profile: self.profile,
+            scale: Some(1.),
+        })
+    }
+}
+
 /// What the kernel waits for.
 pub(super) enum Waits {
     Settled,
@@ -54,6 +91,9 @@ pub(super) struct Page {
     pub(super) id: u64,
     pub(super) place: Place,
     pub(super) opened_by: String,
+    /// The kernel's own words for its size, and that size once the engine has it.
+    pub(super) size: Value,
+    pub(super) sized: Option<Size>,
     pub(super) left_at: Instant,
     pub(super) waiting: Vec<(i64, Waits)>,
     /// Agents asked for it, so it says what its console does.
@@ -97,6 +137,8 @@ impl Page {
             id,
             place,
             opened_by,
+            size: Value::Null,
+            sized: None,
             left_at: Instant::now(),
             waiting: Vec::new(),
             heard: false,
@@ -234,6 +276,9 @@ pub(super) struct Surface {
     pub(super) name: Name,
     pub(super) place: Place,
     pub(super) opened_by: String,
+    pub(super) size: Value,
+    /// How much smaller than its page this draws it.
+    pub(super) scale: f32,
     /// The window that has the page, as the kernel said.
     pub(super) holder: Option<String>,
     /// The kernel answered that this window may show it, or why not.

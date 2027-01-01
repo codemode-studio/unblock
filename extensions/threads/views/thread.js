@@ -5647,6 +5647,10 @@ module.exports = {
       (actions ? !!actions.canCenterEmpty : true);
     const drawComposer = () =>
       composer(thread, activeRequest, providers, actions, null, failure, false);
+    const docks = (node) => {
+      const docked = col({ w: "full", shrink: false }, [node]);
+      return actions?.dock ? actions.dock(docked) : docked;
+    };
     const body = emptyPane
       ? col({ key: "thread-empty-" + threadId, w: "full", grow: 1, minH: 0 }, [
           box({ grow: 1, minH: 0 }),
@@ -5726,19 +5730,21 @@ module.exports = {
             },
           },
           [box({ h: itemGap, shrink: false })],
-          actions?.drawing
-            ? view.Memo(
-                "thread-composer",
-                state.comments.length
-                  ? actions.drawing +
-                      "\0" +
-                      state.comments
-                        .map((c) => (c.url ?? c.path + ":" + c.number) + "=" + c.text)
-                        .join("\0")
-                  : actions.drawing,
-                () => col({ w: "full", shrink: false }, [drawComposer()]),
-              )
-            : drawComposer(),
+          docks(
+            actions?.drawing
+              ? view.Memo(
+                  "thread-composer",
+                  state.comments.length
+                    ? actions.drawing +
+                        "\0" +
+                        state.comments
+                          .map((c) => (c.url ?? c.path + ":" + c.number) + "=" + c.text)
+                          .join("\0")
+                    : actions.drawing,
+                  () => col({ w: "full", shrink: false }, [drawComposer()]),
+                )
+              : drawComposer(),
+          ),
         );
     const dropTarget =
       !actions?.readOnly && !activeRequest && thread.move?.state !== "departed" && !!actions?.pick;

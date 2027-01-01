@@ -175,6 +175,8 @@ export async function checkPageComments(tools) {
     passed(
       "Send from a zoomed page took every comment and its picture along, and cleared the page",
     );
+    await tap("browser-zoom");
+    await until("The page stayed zoomed", () => value(`devicePixelRatio === ${unzoomed}`));
     return { url };
   } finally {
     server.close();

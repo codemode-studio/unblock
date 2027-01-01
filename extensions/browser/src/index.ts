@@ -19,6 +19,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as EffectStream from "effect/Stream";
 
 import * as Chromium from "./chromium.ts";
+import * as Devices from "./devices.ts";
 import * as Driver from "./driver.ts";
 import { ConsoleEntry } from "./page.ts";
 import * as Sessions from "./sessions.ts";
@@ -51,20 +52,72 @@ const Agents = Setting.make("browser.agents", {
   },
 });
 
-const ShowAgentPages = Setting.make("browser.showAgentPages", {
-  title: "Show the pages agents open",
-  description: "Whether a page an agent opens comes up beside its thread by itself.",
+const AgentPages = Setting.make("browser.agentPages", {
+  title: "Pages agents open",
+  description:
+    "Where a page an agent opens comes up by itself: in the right panel, floating over the thread, or nowhere.",
   sync: true,
-  schema: Schema.Boolean,
-  default: true,
+  schema: Schema.Literals(["panel", "floating", "hidden"]),
+  default: "panel",
   ui: {
     page: "browser",
     sectionKey: "section.agents",
     sectionOrder: 20,
     order: 20,
     scopes: ["user", "space"],
-    labelKey: "setting.showAgentPages.label",
+    labelKey: "setting.agentPages.label",
+    control: "select",
+    options: [
+      { value: "panel", labelKey: "setting.agentPages.panel" },
+      { value: "floating", labelKey: "setting.agentPages.floating" },
+      { value: "hidden", labelKey: "setting.agentPages.hidden" },
+    ],
+  },
+});
+
+const FloatOnClose = Setting.make("browser.floatOnClose", {
+  title: "Float the page when the right panel closes",
+  description: "Whether a page stays in sight over its thread after its panel closes.",
+  sync: true,
+  schema: Schema.Boolean,
+  default: true,
+  ui: {
+    page: "browser",
+    sectionKey: "page.browser.title",
+    sectionOrder: 10,
+    order: 60,
+    scopes: ["user", "space"],
+    labelKey: "setting.floatOnClose.label",
     control: "switch",
+  },
+});
+
+const PageSize = Setting.make("browser.pageSize", {
+  title: "Page size",
+  description:
+    "The size pages open at: fitting the panel, or that of a device. Change an open one with browser.resize.",
+  sync: true,
+  schema: Schema.Literals(["fit", ...Devices.DeviceId.literals]),
+  default: "fit" as const,
+  ui: {
+    page: "browser",
+    sectionKey: "page.browser.title",
+    sectionOrder: 10,
+    order: 45,
+    scopes: ["user", "space"],
+    labelKey: "setting.pageSize.label",
+    control: "select",
+    options: [
+      { value: "fit", labelKey: "setting.pageSize.fit" },
+      { value: "iphone-se", label: "iPhone SE" },
+      { value: "iphone-16-pro", label: "iPhone 16 Pro" },
+      { value: "pixel-7", label: "Pixel 7" },
+      { value: "ipad-mini", label: "iPad mini" },
+      { value: "ipad-air", label: "iPad Air" },
+      { value: "laptop", labelKey: "setting.pageSize.laptop" },
+      { value: "desktop", labelKey: "setting.pageSize.desktop" },
+      { value: "large-desktop", labelKey: "setting.pageSize.largeDesktop" },
+    ],
   },
 });
 
@@ -359,6 +412,23 @@ const Reload = Command.make("browser.reload", {
     tabId: Schema.optional(TabId),
   }),
   output: Schema.Struct({ tab: Sessions.BrowserTab, reloaded: Schema.Boolean }),
+});
+
+const Resize = Command.make("browser.resize", {
+  title: "Resize a browser page",
+  description:
+    "Gives a tab's page the size of a device, or a width and height. With neither it fits its panel. A phone or tablet also gets touch and its own user agent, which a server sees after a reload.",
+  access: "write",
+  expose: agents,
+  input: Schema.Struct({
+    threadId: Schema.optional(ThreadId.annotate({ description: "Omit for your own thread." })),
+    tabId: Schema.optional(TabId),
+    device: Schema.optional(Devices.DeviceId),
+    turned: Schema.optional(Schema.Boolean.annotate({ description: "The device on its side." })),
+    width: Schema.optional(Devices.Width),
+    height: Schema.optional(Devices.Height),
+  }),
+  output: Schema.Struct({ tab: Sessions.BrowserTab }),
 });
 
 const Close = Command.make("browser.close", {
@@ -761,7 +831,17 @@ export default Extension.make({
       navGroupKey: "navGroup.workspace",
       order: 110,
       scopes: ["user", "space"],
-      keywords: ["cookies", "import", "sign-ins", "agents", "links", "search", "recording"],
+      keywords: [
+        "cookies",
+        "import",
+        "sign-ins",
+        "agents",
+        "links",
+        "search",
+        "recording",
+        "device",
+        "floating",
+      ],
     });
     yield* Setting.declareSection({
       id: "browser.signIns",
@@ -782,9 +862,11 @@ export default Extension.make({
     yield* Setting.declare(OpenLinksIn);
     yield* Setting.declare(SearchEngine);
     yield* Setting.declare(Zoom);
+    yield* Setting.declare(PageSize);
     yield* Setting.declare(Appearance);
+    yield* Setting.declare(FloatOnClose);
     yield* Setting.declare(Agents);
-    yield* Setting.declare(ShowAgentPages);
+    yield* Setting.declare(AgentPages);
     yield* Setting.declare(CaptureTo);
     yield* Setting.declare(RecordingRate);
     yield* Setting.declare(RecordPresses);
@@ -908,8 +990,12 @@ export default Extension.make({
       Effect.gen(function* () {
         const threadId = yield* threadOf(caller, input.threadId, "write");
         yield* ensureThread(threadId, caller, "write");
+        const device = yield* Setting.get(PageSize).pipe(
+          Effect.mapError((error) => fail(error.message)),
+        );
         const tab = yield* sessions.open({
           threadId,
+          size: device === "fit" ? null : Devices.sizeOf(device),
           url: input.url,
           tabId: input.tabId,
           reuseExistingTab: input.reuseExistingTab,
@@ -957,6 +1043,26 @@ export default Extension.make({
         const result = yield* sessions.reload(threadId, input.tabId);
         yield* follow(result.tab);
         return result;
+      }),
+    );
+
+    yield* Command.handle(Resize, ({ tabId, device, turned, width, height, ...input }, caller) =>
+      Effect.gen(function* () {
+        const threadId = yield* threadOf(caller, input.threadId, "write");
+        yield* ensureThread(threadId, caller, "write");
+        const byHand = width !== undefined || height !== undefined;
+        if (byHand && (device !== undefined || width === undefined || height === undefined)) {
+          return yield* fail("Pass a device, or both width and height.");
+        }
+        const size =
+          device !== undefined
+            ? Devices.sizeOf(device, turned)
+            : width !== undefined && height !== undefined
+              ? { width, height, device: null, kind: "desktop" as const }
+              : null;
+        const tab = yield* sessions.resize(threadId, tabId, size);
+        yield* follow(tab);
+        return { tab };
       }),
     );
 

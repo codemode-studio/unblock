@@ -1,11 +1,14 @@
 //! A picture of a page with what lies below its window. The engine only draws what is in the window
 //! and repeats it for the rest, so the page is as tall as what is on it while its picture is taken.
 
-use browser_pane::BrowserHost;
+use browser_pane::{BrowserHost, device::Device};
 use serde_json::{Value, json};
 
 /// The most pixels Chromium draws on one side.
 const MOST: f32 = 16_384.;
+
+/// The tallest screen the engine emulates. A taller page is drawn without, at the same width.
+const EMULATED: f32 = 4_096.;
 
 /// Waits in a page that grew until it is drawn at its height, with the images that came into view.
 const RESTS: &str = "(async () => {
@@ -37,18 +40,26 @@ pub(super) struct Whole {
     step: Step,
     /// What the page goes back to.
     size: Option<(f32, f32, f32)>,
+    /// What it is emulated as, which alone says how tall it is.
+    device: Option<Device>,
     scrolled: (f64, f64),
 }
 
 impl Whole {
-    pub(super) fn start(host: &mut BrowserHost, page: u64) -> Result<Self, String> {
+    pub(super) fn start(host: &mut BrowserHost, page: u64, density: f32) -> Result<Self, String> {
         let call = host.send_cdp(page, "Page.getLayoutMetrics", json!({}), None)?;
-        let size = host.tab(page).and_then(|tab| tab.laid_viewport());
+        let tab = host.tab(page);
+        let device = tab.and_then(|tab| tab.device.clone());
+        let size = match &device {
+            Some(device) => Some((device.width.into(), device.height.into(), density)),
+            None => tab.and_then(|tab| tab.laid_viewport()),
+        };
         Ok(Self {
             page,
             call,
             step: Step::Measures,
             size,
+            device,
             scrolled: (0., 0.),
         })
     }
@@ -71,7 +82,7 @@ impl Whole {
                 let css = match self.size {
                     Some((width, height, scale)) => {
                         let tall = ((css * zoom) as f32).ceil().min(MOST / scale).max(height);
-                        host.embed_resize(self.page, width, tall, scale);
+                        self.resize(host, width, tall, scale);
                         f64::from(tall) / zoom
                     }
                     None => 0.,
@@ -105,9 +116,20 @@ impl Whole {
         }
     }
 
+    fn resize(&self, host: &mut BrowserHost, width: f32, height: f32, scale: f32) {
+        host.embed_resize(self.page, width, height, scale);
+        if let Some(device) = &self.device {
+            let emulated = (height <= EMULATED).then(|| Device {
+                height: height as u16,
+                ..device.clone()
+            });
+            host.set_device(self.page, emulated);
+        }
+    }
+
     fn leave(&self, host: &mut BrowserHost) {
         if let Some((width, height, scale)) = self.size {
-            host.embed_resize(self.page, width, height, scale);
+            self.resize(host, width, height, scale);
             let zoom = host.tab(self.page).map_or(1., |tab| tab.zoom);
             let (left, top) = self.scrolled;
             let returns = RETURNS

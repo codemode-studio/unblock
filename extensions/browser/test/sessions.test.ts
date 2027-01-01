@@ -4,6 +4,7 @@ import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vite-plus/test";
 
+import * as Devices from "../src/devices.ts";
 import * as Sessions from "../src/sessions.ts";
 
 describe("browser sessions", () => {
@@ -85,6 +86,35 @@ describe("browser sessions", () => {
       revision: result.nav.revision + 1,
     });
     expect(result.failed).toMatchObject({ status: "error", error: "Connection refused" });
+  });
+
+  it("keeps the size a page was given while it moves on, and after a restart", async () => {
+    const result = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const before = yield* Sessions.make;
+          const url = "http://127.0.0.1:8080/";
+          const { threadId, tabId } = yield* before.open({
+            threadId: "t1",
+            url,
+            openedBy: "person",
+            size: Devices.sizeOf("pixel-7"),
+          });
+          const turned = Devices.sizeOf("ipad-mini", true);
+          yield* before.resize(threadId, tabId, turned);
+          const moved = yield* before.navigate({ threadId, tabId, url: url + "two" });
+          const after = yield* Sessions.make;
+          const kept = { ...moved, url: url + "two" };
+          const { size: _, ...older } = kept;
+          yield* after.restore("window", kept);
+          yield* after.restore("window", { ...older, tabId: "older" });
+          return { moved, turned, restored: after.list(threadId) };
+        }),
+      ),
+    );
+    expect(result.turned).toMatchObject({ width: 1024, height: 768, kind: "tablet" });
+    expect(result.moved.size).toEqual(result.turned);
+    expect(result.restored.map(({ size }) => size)).toEqual([result.turned, null]);
   });
 
   it("reuses agent tabs by default, sets revealSeq, and streams updates and resume", async () => {

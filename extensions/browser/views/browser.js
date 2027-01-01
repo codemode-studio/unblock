@@ -4,6 +4,7 @@ const { label, col, row, box, icon, iconButton, radius, tooltip } = ui;
 const release = require("@unblock/releasePicked");
 const comments = require("./browser-comments");
 const addressOf = require("./browser-address");
+const pageSize = require("./browser-size");
 const tabs = new Map();
 
 const hostOf = (url) => (url ?? "").replace(/^[a-z]+:\/\//i, "").split("/")[0];
@@ -147,7 +148,7 @@ function endFind(state) {
 }
 
 function contextMenu(state, input) {
-  const { menu } = state;
+  const { menu, at } = state;
   const done = (run) => () => {
     state.menu = null;
     run();
@@ -163,7 +164,12 @@ function contextMenu(state, input) {
     ui.menuItem({ key: "browser-menu-" + kind, title, symbol, onPress: command(kind) });
   const { told } = state;
   return [
-    box({ key: "browser-menu-at", pin: { left: menu.x, top: menu.y }, w: 1, h: 1 }),
+    box({
+      key: "browser-menu-at",
+      pin: { left: menu.x * at.scale, top: menu.y * at.scale },
+      w: 1,
+      h: 1,
+    }),
     ui.anchored(
       { anchor: "browser-menu-at", side: "bottom", align: "start", gap: 4, onDismiss: dismiss },
       [
@@ -544,7 +550,14 @@ function renderLive(input) {
   const go = (text) => live.go(addressOf(text, preferences["browser.searchEngine"]));
   const current = live.tab;
   const key = threadId + "-" + (current?.tabId ?? input.tab.id);
-  if (!tabs.has(key)) tabs.set(key, { id: key, editing: false, told: {}, comments: comments(key) });
+  if (!tabs.has(key))
+    tabs.set(key, {
+      id: key,
+      editing: false,
+      told: {},
+      comments: comments(key),
+      size: pageSize(key),
+    });
   const state = tabs.get(key);
   const { told } = state;
   const url = told.url && told.shown ? told.url : (current?.url ?? null);
@@ -559,7 +572,12 @@ function renderLive(input) {
     });
   const above = notice(state, live);
   const width = Math.max(1, Math.round(input.width || 520));
-  const height = Math.max(1, Math.round((input.height || 480) - TOOLBAR - (above ? TOOLBAR : 0)));
+  const sized = !!state.size.current(live);
+  const bars = TOOLBAR + (sized ? pageSize.BAR : 0) + (above ? TOOLBAR : 0);
+  const height = Math.max(1, Math.round((input.height || 480) - bars));
+  const at = state.size.place(live, width, height);
+  state.at = at;
+  if (!sized) state.laid = { width, height };
   const instead = current?.url ? stand(state, url) : null;
   const { composer = null } = input;
   const page = { url, title: told.title || current?.title };
@@ -591,6 +609,7 @@ function renderLive(input) {
           ])
         : null,
       current?.openedBy === "agent" ? agentBadge() : null,
+      current?.url ? state.size.button(live) : null,
       state.comments.button(composer, told.shown && !instead),
       told.shown && !instead ? captureButton(state, { ...input, preferences }) : null,
       iconButton({
@@ -600,65 +619,92 @@ function renderLive(input) {
         onPress: () => input.open("terminal"),
       }),
     ]),
+    sized ? state.size.bar(live, at.scale) : null,
     above,
     told.dialog ? pageDialog(state) : null,
     told.auth ? signIn(state) : null,
-    col({ key: "browser-body", w: "full", h: height, shrink: false, clip: true }, [
-      current?.url
-        ? ui.browserSurface({
-            id: state.id,
-            machine: live.machine,
-            threadId,
-            tabId: current.tabId,
-            url: current.url,
-            revision: current.revision,
-            holder: current.window ?? undefined,
-            openedBy: current.openedBy,
-            label: current.title || "Browser",
-            width,
-            height,
-            defaultZoom: zoom,
-            appearance: preferences["browser.appearance"],
-            onCapture: ({ event }) => captured(state, input, event),
-            onState: (next) => {
-              state.told = next;
-            },
-            onMenu: (menu) => {
-              state.menu = menu;
-            },
-            ...state.comments.surface(composer, page),
-          })
-        : ui.emptyState({
-            symbol: "globe",
-            title: "Open a page",
-            action: ui.button({
-              key: "browser-open",
-              title: "Search or enter address",
-              onPress: () => {
-                state.editing = true;
+    col(
+      {
+        key: "browser-body",
+        w: "full",
+        h: height,
+        shrink: false,
+        clip: true,
+        ...(sized ? { fill: "bg-weak" } : {}),
+      },
+      [
+        current?.url
+          ? col(
+              {
+                key: "browser-frame",
+                pin: { left: at.left, top: at.top },
+                w: at.width,
+                h: at.height,
+                ...(sized ? { radius: radius.md, shadow: "raised" } : {}),
               },
+              [
+                col({ w: "full", h: "full", ...(sized ? { radius: radius.md } : {}), clip: true }, [
+                  ui.browserSurface({
+                    id: state.id,
+                    machine: live.machine,
+                    threadId,
+                    tabId: current.tabId,
+                    url: current.url,
+                    revision: current.revision,
+                    holder: current.window ?? undefined,
+                    openedBy: current.openedBy,
+                    label: current.title || "Browser",
+                    width: at.width,
+                    height: at.height,
+                    size: current.size ? at.size : undefined,
+                    scale: at.scale,
+                    defaultZoom: zoom,
+                    appearance: preferences["browser.appearance"],
+                    onCapture: ({ event }) => captured(state, input, event),
+                    onState: (next) => {
+                      state.told = next;
+                    },
+                    onMenu: (menu) => {
+                      state.menu = menu;
+                    },
+                    ...state.comments.surface(composer, page),
+                  }),
+                ]),
+                ...(state.menu ? contextMenu(state, input) : []),
+                ...state.comments.editor(composer, (told.zoom ?? 100) * at.scale),
+              ],
+            )
+          : ui.emptyState({
+              symbol: "globe",
+              title: "Open a page",
+              action: ui.button({
+                key: "browser-open",
+                title: "Search or enter address",
+                onPress: () => {
+                  state.editing = true;
+                },
+              }),
             }),
-          }),
-      instead
-        ? col(
-            {
-              key: "browser-instead",
-              pin: { left: 0, right: 0, top: 0, bottom: 0 },
-              fill: "bg-base",
-              enter: "none",
-              exit: "none",
-            },
-            [instead],
-          )
-        : null,
-      state.find
-        ? col({ key: "browser-find-bar", pin: { right: 12, top: 8 } }, [
-            ui.findBar(state.id, findState(state), null, () => endFind(state)),
-          ])
-        : null,
-      ...(state.menu ? contextMenu(state, input) : []),
-      ...state.comments.editor(composer, told.zoom),
-    ]),
+        instead
+          ? col(
+              {
+                key: "browser-instead",
+                pin: { left: 0, right: 0, top: 0, bottom: 0 },
+                fill: "bg-base",
+                enter: "none",
+                exit: "none",
+              },
+              [instead],
+            )
+          : null,
+        state.find
+          ? col({ key: "browser-find-bar", pin: { right: 12, top: 8 } }, [
+              ui.findBar(state.id, findState(state), null, () => endFind(state)),
+            ])
+          : null,
+        ...(instead ? [] : state.size.grips(live, at)),
+      ],
+    ),
   ]);
 }
 
@@ -756,3 +802,9 @@ module.exports = (input) => {
     ),
   ]);
 };
+
+/** Each tab as the kernel said it last, which a page shown in another place starts from. */
+module.exports.known = new Map();
+
+/** The size the page of a tab had when the panel showed it last. */
+module.exports.laid = (threadId, tabId) => tabs.get(threadId + "-" + tabId)?.laid ?? null;

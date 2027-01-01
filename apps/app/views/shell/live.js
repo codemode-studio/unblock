@@ -345,8 +345,9 @@ function browserChanged(name, watch, frame) {
       const before = reveals.get(tab.tabId) ?? 0;
       reveals.set(tab.tabId, tab.revealSeq);
       if (!tab.reveal || tab.revealSeq <= before) continue;
-      if (tab.openedBy === "agent" && !wants("browser.showAgentPages")) continue;
-      panels.open(tab.threadId, {
+      const where = tab.openedBy === "agent" ? preferences["browser.agentPages"] : "panel";
+      if (where === "hidden") continue;
+      panels[where === "floating" ? "float" : "open"](tab.threadId, {
         kind: "browser",
         id: "browser-" + tab.tabId,
         browserTabId: tab.tabId,
@@ -2049,6 +2050,7 @@ module.exports = {
                     input: {
                       ...conversation,
                       panel: panel.active,
+                      floating: known && connected ? panels.floating(known.threadId) : null,
                       draft,
                       source: draft ? (draftMember ?? last) : null,
                       ...draftInput,

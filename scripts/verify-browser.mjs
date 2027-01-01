@@ -563,6 +563,18 @@ export async function checkLinkedBrowser({ there, threadId, pid, wait, tap, inpu
     await shot("2d-browser-comment");
     await input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
     await tap("browser-comment");
+    await there.run("browser.resize", { threadId, tabId: tab.tabId, device: "laptop" });
+    while ((await value("innerWidth")) !== 1280) {
+      assert.ok(Date.now() < deadline + 20_000, "The page never took the size of a laptop");
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    }
+    await tap("right-panel");
+    await wait({ key: "browser-float" });
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    await shot("2d-browser-float");
+    assert.equal(await value("innerWidth"), 1280, "Floating the page laid it out again");
+    await tap("browser-float-open");
+    await wait({ key: `browser-page-${threadId}-${tab.tabId}` });
   } finally {
     site.close();
   }

@@ -8,6 +8,7 @@ const {
   feedback,
   fileKind,
   keymap,
+  measured,
   motion,
   noProject,
 } = require("./view");
@@ -29,6 +30,7 @@ const checkout = require("./checkout");
 const session = require("./session");
 const pullRequestSession = require("./pull-request-live");
 const browserSession = require("./browser-session");
+const browserFloat = require("./browser-float");
 const deviceSession = require("./device-session");
 const linkedView = require("./linked");
 const avatars = require("./avatars");
@@ -66,6 +68,9 @@ let reader;
 let terminal;
 let pullRequest;
 let browser;
+/** The page that floats over the thread, and how large the thread and its composer are. */
+let float = null;
+const around = { thread: null, composer: null };
 let device;
 let linked;
 let media = null;
@@ -1602,6 +1607,47 @@ function previewFile(entry, focusReturn, among = [entry], owner = active ?? draf
 /** Shows a file kept on this machine until its message goes to a bot on another, as a draft's. */
 const previewStaged = (entry, focusReturn) => previewFile(entry, focusReturn, undefined, draftId);
 
+/** Keeps the page that floats the one the window says, and where it says a person left it. */
+function followFloat(threadId, floating) {
+  const tabId = floating?.browserTabId;
+  if (float && (float.threadId !== threadId || float.tabId !== tabId)) {
+    float.detach();
+    float = null;
+  }
+  if (!floating) return;
+  float ??= browserFloat(
+    { threadId, tabId, machine: placed.get(threadId), place: floating.place },
+    call,
+    interrupt,
+  );
+}
+
+function measure(part, node) {
+  if (!float) return node;
+  const onSize = ({ width, height }) => {
+    around[part] = { width, height };
+  };
+  return measured({ ...around[part], onSize }, [node]);
+}
+
+/** Draws the thread with the page that floats over it. */
+function underFloat(children) {
+  const over = float && around.thread ? float.render(floatRoom()) : null;
+  return measure("thread", col({ w: "full", minH: 0, grow: 1 }, [...children, over]));
+}
+
+function floatRoom() {
+  const { threadId, tabId } = float;
+  const panelOf = (openPanel) => timeline.patch(threadId, { openPanel });
+  return {
+    area: around.thread,
+    floor: around.thread.height - (around.composer?.height ?? 0),
+    keep: (floatAt) => panelOf({ floatAt }),
+    open: () => panelOf({ kind: "browser", browserTabId: tabId }),
+    close: () => panelOf({ closeFloat: true }),
+  };
+}
+
 function filePreview() {
   if (!previewed) return null;
   const { entry, among, focusReturn, owner } = previewed;
@@ -2469,7 +2515,7 @@ function receive(answer) {
     return;
   }
   if (terminal?.receive(frame)) return;
-  if (browser?.receive(frame)) return;
+  if (browser?.receive(frame) || float?.receive(frame)) return;
   if (device?.receive(frame)) return;
   if (avatars.receive(frame)) return;
   if (issueView.receiveComment(frame, issue) || issue?.receive(frame) || linked?.receive(frame))
@@ -2729,6 +2775,8 @@ function offline() {
   pullRequest = null;
   browser?.detach();
   browser = null;
+  float?.detach();
+  float = null;
   device?.detach();
   device = null;
   linked = null;
@@ -3288,6 +3336,7 @@ function content(view, input, drawing) {
   drawnAnswered = botAnswered();
   const actions = {
     drawing,
+    dock: (node) => measure("composer", node),
     answered: drawnAnswered,
     refreshModels,
     allProviders: orderedProviders,
@@ -4139,9 +4188,8 @@ module.exports = {
     );
   },
   thread(view, input, drawing) {
-    const frame = { w: "full", minH: 0, grow: 1 };
     if (drawnThread && drawnThread.drawing === drawing)
-      return col(frame, [drawnThread.draw(view), filePreview(), timeline.fullPage(active, room)]);
+      return underFloat([drawnThread.draw(view), filePreview(), timeline.fullPage(active, room)]);
     drawnThread = null;
     const { thread, connected, draft } = input;
     if (input.bot && thread) followBot(thread);
@@ -4247,7 +4295,8 @@ module.exports = {
     if (connected && thread && !draft) changeCards.follow();
     if (!draft) timeline.resetDraft();
     if (connected) reconnected();
-    return col(frame, [
+    followFloat(thread?.threadId, input.floating);
+    return underFloat([
       content(view, input, drawing),
       filePreview(),
       timeline.fullPage(active, room),

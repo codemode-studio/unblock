@@ -6,6 +6,7 @@ import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as EffectStream from "effect/Stream";
 
+import { PageSize } from "./devices.ts";
 import type { Kept } from "./windows.ts";
 
 export const MAX_TABS_PER_THREAD = 16;
@@ -30,6 +31,8 @@ export const BrowserTab = Schema.Struct({
   canGoForward: Schema.Boolean,
   revision: Schema.Int,
   openedBy: TabOwner,
+  /** The size its page keeps, or null when it fits where it is shown. */
+  size: Schema.NullOr(PageSize),
   /** The desktop window that has the page open. */
   window: Schema.NullOr(Schema.String),
   reveal: Schema.Boolean,
@@ -195,6 +198,8 @@ export const make = Effect.gen(function* () {
     readonly reuseExistingTab?: boolean | undefined;
     readonly reveal?: boolean | undefined;
     readonly openedBy: TabOwner;
+    /** The size of a new tab. */
+    readonly size?: PageSize | null;
   }) {
     const normalized = input.url === undefined ? undefined : yield* normalizeUrl(input.url);
     const tabs = threadTabs(input.threadId);
@@ -232,6 +237,7 @@ export const make = Effect.gen(function* () {
         canGoForward: false,
         revision: normalized === undefined ? 0 : 1,
         openedBy: input.openedBy,
+        size: input.size ?? null,
         window: null,
         reveal: shouldReveal,
         revealSeq: shouldReveal ? ++nextReveal : 0,
@@ -269,6 +275,17 @@ export const make = Effect.gen(function* () {
     tab.revision += 1;
     tab.updatedAt = now();
     return { tab: yield* changed(tab), reloaded: true };
+  });
+
+  const resize = Effect.fnUntraced(function* (
+    threadId: string,
+    tabId: string | undefined,
+    size: PageSize | null,
+  ) {
+    const tab = yield* pickTab(threadId, tabId);
+    tab.size = size;
+    tab.updatedAt = now();
+    return yield* changed(tab);
   });
 
   const close = Effect.fnUntraced(function* (threadId: string, tabId: string) {
@@ -349,6 +366,7 @@ export const make = Effect.gen(function* () {
       canGoForward: false,
       revision: kept.revision,
       openedBy: kept.openedBy,
+      size: kept.size ?? null,
       window,
       reveal: false,
       revealSeq: 0,
@@ -396,6 +414,7 @@ export const make = Effect.gen(function* () {
     open,
     navigate,
     reload,
+    resize,
     close,
     reportStatus,
     setWindow,

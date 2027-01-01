@@ -27,6 +27,8 @@ import type * as Sessions from "./sessions.ts";
 
 const LAUNCH_TIMEOUT_MS = 15_000;
 const PROFILE_PREFIX = "unblock-browser-cdp-";
+/** The size of a page nobody looks at that has none of its own. */
+const UNSEEN = { width: 1280, height: 800 };
 
 const hasExited = (child: NodeChildProcess.ChildProcess): boolean =>
   child.exitCode !== null || child.signalCode !== null;
@@ -353,6 +355,7 @@ class HiddenPage implements Page {
   private readonly lines: Array<ConsoleEntry> = [];
   private revision = -1;
   private address: string | null = null;
+  private size: Sessions.BrowserTab["size"] = null;
   private loading: { readonly done: Promise<void>; readonly finish: () => void } | null = null;
   private failure: string | null = null;
   private dialog: string | null = null;
@@ -432,7 +435,24 @@ class HiddenPage implements Page {
 
   readonly console = () => Promise.resolve([...this.lines]);
 
+  private readonly resize = async (size: Sessions.BrowserTab["size"]): Promise<void> => {
+    if (this.size === size) return;
+    this.size = size;
+    const { width, height, kind } = size ?? { ...UNSEEN, kind: "desktop" };
+    const mobile = kind !== "desktop";
+    await Promise.all([
+      this.send("Emulation.setDeviceMetricsOverride", {
+        width,
+        height,
+        deviceScaleFactor: 1,
+        mobile,
+      }),
+      this.send("Emulation.setTouchEmulationEnabled", { enabled: mobile }),
+    ]);
+  };
+
   readonly sync = async (tab: Sessions.BrowserTab): Promise<void> => {
+    await this.resize(tab.size);
     if (tab.url === null || (this.revision === tab.revision && this.failure === null)) return;
     const again = this.address === tab.url && this.failure === null;
     this.revision = tab.revision;
@@ -628,7 +648,7 @@ export const makeHidden = (
           cdp.send("Log.enable", {}, sessionId),
           cdp.send(
             "Emulation.setDeviceMetricsOverride",
-            { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false },
+            { ...UNSEEN, deviceScaleFactor: 1, mobile: false },
             sessionId,
           ),
         ]).then(([{ frameTree }]) => frameTree as { frame?: { id?: string } } | undefined);

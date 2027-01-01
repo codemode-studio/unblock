@@ -287,6 +287,8 @@ fn a_hidden_page_stays_open_and_follows_its_tab() {
     rt.state.browser.host.set_keep_engine(true);
     rt.click("right-panel");
     rt.frame(0.5);
+    rt.click("browser-float-close");
+    rt.frame(0.5);
     until(&mut rt, "the page out of sight", |rt| {
         rt.state.browser.host.visible_tabs().is_empty()
     });
