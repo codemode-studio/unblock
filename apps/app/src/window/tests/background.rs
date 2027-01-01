@@ -172,7 +172,7 @@ fn a_thread_its_agent_holds_open_says_waiting_on_the_island() {
     };
     let server = || task("server", "Dev server", "vp run dev");
     let pill = |rt: &Runtime<Window>| element(rt, "background-work").label;
-    let named = Some("Waiting. Run the full check".to_owned());
+    let named = Some("Run the full check".to_owned());
     let check = || waits("check", "Run the full check");
     let (rt, _rx, _) = left_running(json!([check()]));
     assert_eq!(pill(&rt), named);
@@ -188,6 +188,74 @@ fn a_thread_its_agent_holds_open_says_waiting_on_the_island() {
         server()
     ]));
     assert_eq!(pill(&rt).as_deref(), Some("Waiting on 2 commands"));
+    let command = "cd repo; vp run check > check.log 2>&1";
+    for said in [json!(null), json!(command), json!("cd repo; vp run che…")] {
+        let mut bare = waits("check", "");
+        bare["command"] = json!(command);
+        bare["description"] = said;
+        let (rt, _rx, _) = left_running(json!([bare]));
+        assert_eq!(pill(&rt).as_deref(), Some("Waiting on 1 command"));
+    }
+}
+
+#[test]
+fn a_wait_counts_on_from_the_start_of_the_work() {
+    let mut check = task("check", "Run the full check", "vp run check");
+    check["awaited"] = json!(true);
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let woken = "2099-01-01T00:00:00.000Z";
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{
+            "runs": [{"id":"r","ordinal":1,"status":"completed","workStartedAt":START,"startedAt":woken,"completedAt":woken}],
+            "providerThreads": [{"id":"p","pendingBackgroundTasks":[check]}],
+            "visibleTurnItems": []
+        }}),
+    );
+    rt.frame(0.5);
+    assert!(rt.find("island-spinner").is_some());
+    let time = element(&rt, "background-time").text;
+    assert_ne!(
+        time.as_deref(),
+        Some("0s"),
+        "counts from the run it woke in"
+    );
+}
+
+#[test]
+fn an_open_island_folds_each_time_its_state_changes() {
+    let mut check = task("check", "Run the full check", "vp run check");
+    check["awaited"] = json!(true);
+    let (mut rt, _rx, stream) = left_running(json!([check]));
+    let run = |rt: &mut Runtime<Window>, status: &str| {
+        deliver(
+            rt,
+            &stream,
+            json!({"kind":"event","event":{"type":"run.updated","payload":
+                {"id":"r2","ordinal":2,"status":status,"startedAt":START,"completedAt":(status == "completed").then_some(START)}}}),
+        );
+        deliver(
+            rt,
+            &stream,
+            json!({"kind":"event","event":{"type":"turn-item.updated","payload":
+                {"id":"plan","type":"todo_list","runId":"r2","steps":[{"step":"Read the log","status":"in_progress"}]}}}),
+        );
+        rt.frame(0.5);
+        rt.frame(0.5);
+    };
+    for (status, pill) in [
+        ("running", "working-pill"),
+        ("completed", "background-work"),
+    ] {
+        rt.click("island-toggle");
+        rt.frame(0.5);
+        assert!(rt.find("island-body").is_some(), "opens before {pill}");
+        run(&mut rt, status);
+        assert!(rt.find(pill).is_some(), "{pill} takes over");
+        assert!(rt.find("island-body").is_none(), "{pill} starts folded");
+    }
 }
 
 #[test]

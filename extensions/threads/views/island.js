@@ -8,6 +8,7 @@ const {
   label,
   radius,
   row,
+  shimmer,
   spin,
   swap,
 } = require("./view");
@@ -39,6 +40,14 @@ function leading({ lead, symbol, tone }) {
 
 function cap(state, { asks, open, toggle, alerts, queued, wide, most }) {
   const { key, tone, message, detail, time, dismiss } = state;
+  const text = label(message, "control", {
+    key: key + "-message",
+    weight: 500,
+    color: "text-strong",
+    ...(detail && message.length <= longLine
+      ? { shrink: false }
+      : { minW: 0, shrink: true, truncate: true }),
+  });
   const actions = (state.actions ?? []).filter(Boolean);
   const trailing = actions.length > 0 || !!dismiss;
   return row(
@@ -78,14 +87,7 @@ function cap(state, { asks, open, toggle, alerts, queued, wide, most }) {
         },
         [
           leading(state),
-          label(message, "control", {
-            key: key + "-message",
-            weight: 500,
-            color: "text-strong",
-            ...(detail && message.length <= longLine
-              ? { shrink: false }
-              : { minW: 0, shrink: true, truncate: true }),
-          }),
+          state.shimmers ? shimmer({ minW: 0, shrink: true }, [text]) : text,
           time ?? null,
           detail
             ? label(detail, "control", {
@@ -174,10 +176,11 @@ function wayBack(top) {
 
 /**
  * The most urgent of `states`, which come most urgent first, as one pill over the composer. It opens
- * into its own details with the other states above them, then the messages in `queue`. A `request` is
- * always on top, opens itself and only counts them. A state's `follow` hears whether its details show.
+ * into its own details with the other states above them, then the messages in `queue`, and folds when
+ * another state takes the pill, except that an open queue stays until a request or its end. A `request` is always on top, opens itself and only counts them. A
+ * state's `follow` hears whether its details show.
  */
-function island({ threadId, states, request, queue, opened, reopens = 0, list, maxW, room }) {
+function island({ threadId, states, request, queue, folds, reopens = 0, list, maxW, room }) {
   const queued = queue?.count ? queue.count + " queued" : null;
   const [top, ...rest] = [
     request,
@@ -190,10 +193,8 @@ function island({ threadId, states, request, queue, opened, reopens = 0, list, m
     .map((state) => ({ tone: "neutral", ...state }));
   const asks = !!request;
   const lists = !!queued && !asks;
-  if (!queued) opened.delete("queue");
-  const group = top && (asks || top.tone !== "neutral" ? top.key : "work");
-  const groups = lists ? ["queue", group] : [group];
-  const toggled = groups.some((each) => opened.has(each));
+  if (folds.toggled !== top?.key && !(lists && folds.toggled === "queue")) folds.toggled = null;
+  const toggled = !!folds.toggled;
   const others = rest.filter((state) => !asks || state.tone !== "neutral");
   const long = top && !asks && !top.children?.length && shownText(top).length > longLine;
   const own = [
@@ -212,8 +213,7 @@ function island({ threadId, states, request, queue, opened, reopens = 0, list, m
             open,
             toggle: expandable
               ? () => {
-                  if (toggled) for (const each of groups) opened.delete(each);
-                  else opened.add(groups[0]);
+                  folds.toggled = toggled ? null : lists ? "queue" : top.key;
                 }
               : undefined,
             queued: top.key === "queue-tray" ? null : queued,

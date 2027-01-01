@@ -5135,6 +5135,49 @@ fn a_reopened_thread_lands_on_its_latest_state_at_once() {
 }
 
 #[test]
+fn the_island_keeps_its_width_when_a_reopened_thread_catches_up_to_the_same_pill() {
+    let start = "2099-01-01T00:00:00.000Z";
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    other_thread(&mut rt);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{
+            "runs":[{"id":"run","ordinal":1,"status":"running","startedAt":start}],
+            "visibleTurnItems":[{"item":{"id":"a","runId":"run","type":"assistant_message","text":"Started"}}]
+        }}),
+    );
+    rt.frame(1.);
+    let pill = rect(&rt, "island");
+    rt.click("other");
+    rt.frame(0.5);
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":stream,"error":{"message":"gone"}})),
+    );
+    rx.try_iter().for_each(drop);
+    rt.click("t");
+    rt.frame(0.5);
+    assert_eq!(rect(&rt, "island"), pill);
+    let resumed = rx
+        .try_iter()
+        .find(|frame| frame["params"]["id"] == "threads.thread")
+        .unwrap();
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":resumed["id"],"chunk":true,"result":[
+            {"sequence":2,"item":{"kind":"event","event":{"type":"turn-item.updated",
+                "payload":{"id":"b","runId":"run","type":"assistant_message","text":"Missed"}}}}]})),
+    );
+    for _ in 0..3 {
+        rt.update(|s, _| s.rows.motion.invalidate());
+        rt.frame(0.5);
+        assert_eq!(rect(&rt, "island"), pill);
+    }
+}
+
+#[test]
 fn a_reopened_thread_is_whole_and_in_place_from_its_first_frame() {
     let start = "2099-01-01T00:00:00.000Z";
     let (mut rt, rx) = live_runtime();

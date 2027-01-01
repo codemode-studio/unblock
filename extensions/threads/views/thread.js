@@ -387,7 +387,7 @@ function stateOf(threadId) {
       adding: false,
       replyTo: null,
       parked: null,
-      islandOpened: new Set(),
+      islandFolds: { toggled: null },
       reopens: 0,
       ran: null,
       done: null,
@@ -2976,10 +2976,11 @@ function launchOf(threadId, message) {
   return same ? launched.launch : null;
 }
 
-function workingSince(threadId, { startedAt, requestedAt, userMessageId }) {
+/** When the work of a run began. One that a finished task woke goes on with the work before it. */
+function workingSince(threadId, { workStartedAt, startedAt, requestedAt, userMessageId }) {
   const { launched } = stateOf(threadId);
   const sent = userMessageId && launchOf(threadId, { messageId: userMessageId });
-  return sent ? launched.sentAt : (startedAt ?? requestedAt);
+  return sent ? launched.sentAt : (workStartedAt ?? startedAt ?? requestedAt);
 }
 
 function drawRow(entry, first, last, threadId, links) {
@@ -4020,7 +4021,7 @@ function movedNotice(thread, actions) {
     island({
       threadId: thread.threadId,
       states: [actions?.background?.()],
-      opened: stateOf(thread.threadId).islandOpened,
+      folds: stateOf(thread.threadId).islandFolds,
       list: "transcript-" + thread.threadId,
       maxW: column,
     }),
@@ -5027,7 +5028,7 @@ function aboveComposer(threadId, actions, failure, { list = null, request = null
               ),
           }
         : null,
-      opened: state.islandOpened,
+      folds: state.islandFolds,
       reopens: state.reopens,
       list,
       maxW,
@@ -5420,6 +5421,7 @@ module.exports = {
     launches++;
     return launch;
   },
+  workingSince,
   /** The message on its way to the queue. */
   waiting: (threadId) => {
     const sent = transcripts[threadId]?.submitted;

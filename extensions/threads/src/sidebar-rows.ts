@@ -418,9 +418,9 @@ const woke = (thread: EnvironmentThreadShell, now: string) => {
   return !Number.isNaN(wokeAtMs) && (Number.isNaN(lastVisitedAtMs) || lastVisitedAtMs < wokeAtMs);
 };
 
-/** A finished run waits since it ended; one held by a thread it waits for, since it started. */
+/** A wait is part of the work, so it counts from when the run that waits started. */
 const waitingSince = (thread: EnvironmentThreadShell) =>
-  thread.latestRun?.completedAt ?? resolveThreadWorkingStartedAt(thread) ?? thread.updatedAt;
+  resolveThreadWorkingStartedAt(thread) ?? thread.latestRun?.startedAt ?? thread.updatedAt;
 
 const rowOf = (
   thread: EnvironmentThreadShell,

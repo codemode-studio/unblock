@@ -1148,6 +1148,7 @@ function leftRunning(outliving = outlivingSubagents()) {
       : items,
     runs,
     since: run?.completedAt,
+    workSince: run && timeline.workingSince(active, run),
   });
 }
 

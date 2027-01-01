@@ -3042,8 +3042,10 @@ function threadStatus({ needsYou, working, waitingSince }) {
 const threadStatuses = {
   attention: { text: "Needs attention", color: "status-warning", size: 14 },
   working: { text: "Working", color: "text-interactive", size: 12 },
-  waiting: { text: "Waiting on background work", color: "icon-weaker", size: 14 },
+  waiting: { text: "Waiting on background work", color: "text-interactive", size: 14 },
 };
+
+const waitingTurnSeconds = 4;
 
 function threadStatusIcon(status, side) {
   if (!status) return null;
@@ -3067,8 +3069,12 @@ function threadState(thread, { age, live = true, prefix = "" }) {
   if (status === "waiting")
     return ui.tooltip({ text: threadStatuses.waiting.text, side: "right" }, [
       ui.row({ key: prefix + "waiting-" + threadId, gap: 4, align: "center", shrink: false }, [
-        icon("waiting", "icon-weaker", 14),
-        live ? elapsed(timer, waitingSince, "meta", { color: "text-weaker" }) : aged("text-weaker"),
+        ui.spin({ id: prefix + "waiting-" + threadId, active: live, seconds: waitingTurnSeconds }, [
+          icon("waiting", "text-interactive", 14),
+        ]),
+        live
+          ? elapsed(timer, waitingSince, "meta", { color: "text-interactive" })
+          : aged("text-interactive"),
       ]),
     ]);
   if (live && working && workingSince)

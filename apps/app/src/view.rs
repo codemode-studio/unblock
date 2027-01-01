@@ -87,8 +87,10 @@ struct SwapState {
     mounted: Weak<()>,
 }
 
-/// The size an `island` last measured, and what it was showing then.
+/// The size an `island` last measured, and what it was showing then. `serial` keys what measures it,
+/// since Rune reports the layout of an element it already has only when that changes.
 struct IslandState {
+    serial: u64,
     width: rune::Live<f32>,
     height: rune::Live<f32>,
     room: rune::Live<f32>,
@@ -128,6 +130,7 @@ pub(crate) struct Motion {
     widths: RefCell<HashMap<String, rune::Live<f32>>>,
     swaps: RefCell<HashMap<String, SwapState>>,
     islands: RefCell<HashMap<String, IslandState>>,
+    island_serial: Cell<u64>,
     height: Cell<f32>,
     now: Cell<f64>,
     epoch: std::cell::OnceCell<f64>,
@@ -313,6 +316,7 @@ fn oscillate(motion: Rc<Motion>) -> HostNode {
 
 struct Spin {
     angle: rune::Live<f32>,
+    seconds: f64,
     active: bool,
     start: Option<f64>,
     turns: f64,
@@ -325,6 +329,7 @@ fn spin(motion: Rc<Motion>) -> HostNode {
         let child = args.children.pop().ok_or("Expected a child")?;
         let id = args.string("id").ok_or("Missing spin id")?.to_owned();
         let active = args.flag("active");
+        let seconds = args.number("seconds").unwrap_or(SPIN_SECONDS).max(0.1);
         let mut spins = motion.spins.borrow_mut();
         let known = spins
             .remove(&id)
@@ -333,6 +338,7 @@ fn spin(motion: Rc<Motion>) -> HostNode {
             let mounted = Arc::new(());
             let spin = Spin {
                 angle: rune::Live::new(0.),
+                seconds,
                 active: false,
                 start: None,
                 turns: 0.,
@@ -341,6 +347,7 @@ fn spin(motion: Rc<Motion>) -> HostNode {
             (mounted, spin)
         });
         spin.active = active;
+        spin.seconds = seconds;
         let node = child.live_rotation(&spin.angle).data(mounted);
         spins.insert(id, spin);
         let starter = active.then(|| {
@@ -354,7 +361,7 @@ fn spin(motion: Rc<Motion>) -> HostNode {
         });
         Ok(rune::row().child(node).children(starter))
     })
-    .props(|p| matches!(p, "id" | "active"))
+    .props(|p| matches!(p, "id" | "active" | "seconds"))
 }
 
 const SHIMMER_RADIUS: f32 = 24.;
@@ -726,7 +733,7 @@ impl Motion {
                 return true;
             }
             let start = *spin.start.get_or_insert(now);
-            let turns = (now - start) / SPIN_SECONDS;
+            let turns = (now - start) / spin.seconds;
             if spin.active {
                 spin.turns = turns.floor() + 1.;
             } else if turns >= spin.turns {
@@ -2221,7 +2228,10 @@ fn island(motion: Rc<Motion>) -> HostNode {
         let (mounted, mut island) = previous
             .unwrap_or_else(|| {
                 let mounted = Arc::new(());
+                let serial = motion.island_serial.get() + 1;
+                motion.island_serial.set(serial);
                 let island = IslandState {
+                    serial,
                     width: rune::Live::new(0.),
                     height: rune::Live::new(0.),
                     room: rune::Live::new(0.),
@@ -2351,7 +2361,9 @@ fn island(motion: Rc<Motion>) -> HostNode {
         let widest = island.widest.clone();
         let width = island.width.clone();
         let redraw = motion.clone();
-        let frame = rune::row().w_full();
+        let frame = rune::row()
+            .key(format!("{id}-{}", island.serial))
+            .w_full();
         let frame = if lands {
             frame
         } else {

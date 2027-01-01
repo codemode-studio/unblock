@@ -166,6 +166,50 @@ export async function checkSubagents(tools) {
 
   await checkOneFromBefore(tools);
   await checkOneClaudeRuns(tools);
+  await checkAWaitOnACommand(tools);
+}
+
+/** A thread that waits on a command still looks at work, and its open island folds as it wakes. */
+async function checkAWaitOnACommand(tools) {
+  const { run, nextTurn, passed, modelSelection, repo, wait, gone, tap, capture } = tools;
+  const answer = answers(run);
+  const { threadId } = await run("threads.create", {
+    folder: repo,
+    title: "Check the offline queue",
+    modelSelection,
+    accessMode: "auto-accept-edits",
+  });
+  await run("threads.send", { threadId, text: "Run the checks" });
+  const turn = await nextTurn(threadId);
+  const suite = { taskId: "suite", kind: "command", command: "cd repo; vp run check > check.log" };
+  const waitOn = async (each, task) => {
+    await run("scripted.background", { turn: each.turn, tasks: [task] });
+    await each.run("threads.awaitBackground", { taskIds: [task.taskId] });
+  };
+  await waitOn(turn, { ...suite, description: "Run the full check" });
+  await answer(turn, "started", "I'll report the result when it finishes.");
+  await tap(threadId);
+  await wait({ key: "background-work", text: "Run the full check" });
+  await wait({ key: "island-spinner" });
+  const waiting = await capture("command-waited-on");
+  assert.ok(!waiting.some(({ text }) => text?.includes("vp run check")));
+  passed("The island names the command a thread waits on and keeps its text in the card");
+
+  await tap("island-toggle");
+  await wait({ key: "island-body" });
+  await capture("command-waited-on-open");
+  await run("threads.send", { threadId, text: "How far is it?" });
+  const next = await nextTurn(threadId);
+  await wait({ key: "working-pill" });
+  await gone("island-body");
+  await waitOn(next, suite);
+  await answer(next, "far", "Halfway.");
+  await wait({ key: "background-work", text: "Waiting on 1 command" });
+  const back = await capture("command-nobody-described");
+  assert.ok(!back.some(({ key }) => key === "island-body"));
+  passed(
+    "The open island folded as its state changed and stayed so, counting what nobody described",
+  );
 }
 
 /**

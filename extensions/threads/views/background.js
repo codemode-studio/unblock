@@ -11,6 +11,7 @@ const {
   wrapAnywhere,
 } = require("./view");
 const dock = require("./dock");
+const { spinner } = require("./island");
 const rpc = require("./rpc");
 
 const KINDS = {
@@ -31,6 +32,15 @@ const holds = ({ awaited, kind }) =>
 
 const line = (text) => text.trim().split("\n", 1)[0];
 
+/** Whether `text` only repeats `command`, whole or cut, as agents do for one they didn't describe. */
+const repeats = (text, command) =>
+  !!command &&
+  command.trim().startsWith(
+    line(text)
+      .replace(/(…|\.{3})$/, "")
+      .trim(),
+  );
+
 const nouns = { subagent: "subagent", command: "command", monitor: "monitor" };
 
 /** What `tasks` are, counted by kind, such as "2 subagents and 1 command". */
@@ -42,31 +52,34 @@ function counted(tasks) {
   return [parts.slice(0, -1).join(", "), parts.at(-1)].filter(Boolean).join(" and ");
 }
 
-/** What the pill says of `tasks`. Those the agent waits on name it, not what only runs beside them. */
+/**
+ * What the pill says of `tasks`. Those the agent waits on name it, not what only runs beside them. A
+ * command nobody described is counted, never shown.
+ */
 function saying(tasks) {
   const waits = tasks.filter((task) => task.waits);
   const runs = tasks.filter(({ kind }) => kind !== "watch");
   const named = waits.length ? waits : runs.length ? runs : tasks;
-  const [{ kind, name, since, leftAt }] = named;
-  if (named.length > 1)
+  const [{ kind, name, described, since, workSince }] = named;
+  const alone = named.length === 1;
+  if (waits.length)
     return {
-      message: waits.length
-        ? "Waiting on " + counted(waits)
-        : runs.length
-          ? "Running " + counted(runs)
-          : "Watching " + named.length + " pull requests",
-      since: waits.length ? leftAt : null,
+      message: alone && described && kind !== "subagent" ? name : "Waiting on " + counted(waits),
+      since: workSince ?? since,
     };
-  if (kind === "watch") return { message: name, since };
-  if (kind === "subagent") return { message: "Waiting on 1 subagent", since };
-  return { message: waits.length ? "Waiting" : "Running", detail: name, since };
+  if (kind === "watch")
+    return alone
+      ? { message: name, since }
+      : { message: "Watching " + named.length + " pull requests" };
+  if (alone && described) return { message: "Running", detail: name, since };
+  return { message: "Running " + counted(runs), since: alone ? since : null };
 }
 
 /** Items an agent listed as background work. Once it lists one no more, the work has ended. */
 const listed = new Set();
 
 /** What `thread` still runs after its run ended, those its agent waits on first. */
-function running({ thread, agents, items, runs, since }) {
+function running({ thread, agents, items, runs, since, workSince }) {
   const found = new Map();
   const own = [...items.values()].filter((item) => {
     const ended = runs.get(item.runId)?.status;
@@ -79,7 +92,8 @@ function running({ thread, agents, items, runs, since }) {
   });
   const add = (task, item) => {
     const command = task.command ?? (item?.type === "command_execution" ? item.input : undefined);
-    const name = task.description || item?.title || command || item?.prompt || item?.toolName;
+    const said = task.description || item?.title;
+    const name = said || command || item?.prompt || item?.toolName;
     const hasRow = item?.type === "subagent";
     const kind = hasRow ? "subagent" : task.kind;
     found.set(task.taskId, {
@@ -88,6 +102,7 @@ function running({ thread, agents, items, runs, since }) {
       waits: holds({ ...task, kind }),
       forUser: !!task.needsUserAction,
       name: line(name ?? "Background task"),
+      described: said ? !repeats(said, command) : !command,
       command,
       output:
         item?.type === "command_execution"
@@ -96,7 +111,7 @@ function running({ thread, agents, items, runs, since }) {
       hasRow,
       child: task.childThreadId ?? item?.childThreadId ?? null,
       since: item?.startedAt ?? since,
-      leftAt: since,
+      workSince,
     });
   };
   for (const [id, tasks] of agents) {
@@ -300,9 +315,16 @@ module.exports = function background({ call, callFor, interrupt, failed, openSub
       const asked = [...stopping].filter((each) => each.threadId === threadId);
       const all = asked.some(({ taskId }) => !taskId);
       const { message, detail, since } = forUser.length
-        ? { message: "Waiting on you", detail: forUser.map(({ name }) => name).join(", ") }
+        ? {
+            message: "Waiting on you",
+            detail: forUser
+              .filter(({ described }) => described)
+              .map(({ name }) => name)
+              .join(", "),
+          }
         : saying(tasks);
       const waits = tasks.some((task) => task.waits);
+      const works = waits && !forUser.length;
       return {
         key: "background-work",
         tone: forUser.length ? "warning" : "neutral",
@@ -311,6 +333,8 @@ module.exports = function background({ call, callFor, interrupt, failed, openSub
           : waits
             ? "waiting"
             : (alone && SYMBOLS[tasks[0].kind]) || "terminal",
+        lead: works ? () => spinner("working-" + threadId) : undefined,
+        shimmers: works,
         message,
         detail,
         time: since ? elapsed("background-time", since, "control", { color: "text-weaker" }) : null,

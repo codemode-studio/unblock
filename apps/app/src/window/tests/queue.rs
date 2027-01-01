@@ -113,7 +113,7 @@ fn the_working_pill_counts_the_queue_and_opens_to_it_in_order() {
 }
 
 #[test]
-fn an_approval_hides_the_open_queue_and_gives_it_back() {
+fn an_approval_folds_the_open_queue() {
     let (mut rt, _rx, stream) = open_thread(2);
     let approval = |status: &str| {
         json!({"id":"ap","runId":"r1","type":"approval_request","status":status,
@@ -125,7 +125,7 @@ fn an_approval_hides_the_open_queue_and_gives_it_back() {
     assert!(rt.find("queue-list").is_none());
     event(&mut rt, &stream, "turn-item.updated", approval("completed"));
     rt.frame(0.5);
-    assert!(rt.find("queue-list").is_some());
+    assert!(shows(&rt, "2 queued") && rt.find("queue-list").is_none());
 }
 
 #[test]
