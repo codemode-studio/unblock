@@ -1981,6 +1981,7 @@ module.exports = {
           noProject: known.noProject,
           title: known.title,
           machine: known.machine,
+          machineLabel: known.machineLabel,
           machineIcon: contentThread.machineIcon,
           section: known.section,
           needsYou: known.needsYou,
@@ -2029,6 +2030,15 @@ module.exports = {
                           device: pages.enabled("device"),
                           snoozePresets: snapshot.snoozePresets,
                           ...draftInput,
+                          ...(draft && {
+                            room: {
+                              width: stepped(chrome.width - panel.sidebarSize - 8),
+                              height: conversation.room.height,
+                            },
+                            machines: conversation.machines,
+                            machineLabels: conversation.machineLabels,
+                            machineIcons: conversation.machineIcons,
+                          }),
                           compact: panel.compact || chrome.width - panel.sidebarSize - 16 < 520,
                           connected,
                         },

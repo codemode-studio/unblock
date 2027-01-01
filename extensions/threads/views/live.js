@@ -45,7 +45,7 @@ const references = require("./references");
 const attachments = require("./attachments");
 const pageNotes = require("./page-notes");
 const secrets = require("./secrets");
-const { orderProviders, visibleProviders } = require("./pickers");
+const { machineSymbol, machineTitle, orderProviders, visibleProviders } = require("./pickers");
 const { resolveNewThreadModelSelection } = require("./usage-limits");
 let serial = 1;
 const outgoing = [];
@@ -181,6 +181,9 @@ let seenModelPresets = null;
 
 /** The machine each thread that isn't on this one runs on. */
 const placed = new Map();
+/** What each linked machine calls itself, by its link's name. */
+const linkLabels = new Map();
+const labelOf = (link) => linkLabels.get(link) ?? link;
 /** Threads whose machine can't be reached for now, with why. */
 const away = new Map();
 /** The agents of each linked machine a thread was opened on. */
@@ -502,6 +505,7 @@ const changeCards = require("./change-card")({
 const shownFiles = require("./shown-files")({
   call,
   machineOf: (threadId) => placed.get(threadId),
+  labelOf,
   isDraft: (threadId) => threadId === draftId,
   changed: () => loaded && refresh(),
 });
@@ -516,6 +520,17 @@ const backgroundWork = require("./background")({
   failed: (threadId, reason) => commandErrors.set(threadId, { reason }),
   openSubagent: (subagent) => openSubagent(active, subagent),
   callFor,
+});
+
+let switchError = null;
+const draftCheckout = require("./draft-checkout")({
+  call,
+  interrupt,
+  changed(reason) {
+    if (commandErrors.get("new") === switchError) commandErrors.delete("new");
+    switchError = reason ? { reason } : null;
+    if (switchError) commandErrors.set("new", switchError);
+  },
 });
 
 function subscribe(threadId) {
@@ -2346,6 +2361,7 @@ function receive(answer) {
   if (changeCards.receive(frame) || backgroundWork.receive(frame)) return;
   if (waitingForBots.receive(frame) || botMoving.receive(frame) || cloudStart.receive(frame))
     return;
+  if (draftCheckout.receive(frame)) return;
   if (shownFiles.receive(frame, rpc.reason)) return loaded ? refresh() : undefined;
   for (const known of catalogs.values()) {
     if (!known.key || known.key !== frame.id) continue;
@@ -2758,6 +2774,7 @@ function retryLater(pending) {
 function offline() {
   changeCards.disconnect();
   shownFiles.disconnect();
+  draftCheckout.disconnect();
   for (const start of sideStarts.values()) start.key = null;
   remote.clear();
   away.clear();
@@ -2978,9 +2995,9 @@ function parseModelSelection(value) {
   };
 }
 
-/** What the details and the hover card call the machine `threadId` runs on. */
-function machineOf(threadId, name = placed.get(threadId)) {
-  return name ? { name } : machine;
+/** What the details and the hover card call the machine a thread runs on. */
+function machineOf({ threadId, machine: link = placed.get(threadId), machineLabel }) {
+  return link ? { name: machineLabel ?? labelOf(link) } : machine;
 }
 
 function parseRuntimeMode(value) {
@@ -2996,6 +3013,7 @@ function setDraftChoice(key, patch) {
   if (modelSelection && typeof next.pickedOver === "string") choice.pickedOver = next.pickedOver;
   if (runtimeMode) choice.runtimeMode = runtimeMode;
   if (typeof next.worktree === "boolean") choice.worktree = next.worktree;
+  if (nonblank(next.baseBranch)) choice.baseBranch = next.baseBranch;
   if (nonblank(next.machine)) choice.machine = next.machine;
   if (Object.keys(choice).length) draftChoices.set(key, choice);
   else draftChoices.delete(key);
@@ -3109,11 +3127,18 @@ function draftComposer(view, input) {
       setDraftChoice(pickKey(draftId, activeChoiceKey), choice);
     },
     machines: base.group ? undefined : placements(input),
-    create(selected, worktree, text, { modelSelection, runtimeMode }, groupId, runsOn) {
-      const workspace =
-        selected.noProject || worktree === undefined
-          ? undefined
-          : { type: worktree ? "worktree" : "folder" };
+    checkout(selected, runsOn) {
+      const place = connected ? checkoutOn(selected, runsOn) : null;
+      draftCheckout.follow(place);
+      const status = draftCheckout.status(place);
+      return {
+        ...status,
+        isRepo: !!status,
+        branches: draftCheckout.branches,
+        forgetBranches: draftCheckout.forgetBranches,
+      };
+    },
+    create(selected, workspace, text, { modelSelection, runtimeMode }, groupId, runsOn) {
       if (pendings.has("new") || !projectReady || !base.projects.includes(selected)) return;
       created = {
         threadId: "new",
@@ -3128,13 +3153,45 @@ function draftComposer(view, input) {
           ...(groupId && { groupId }),
           modelSelection,
           accessMode: runtimeMode,
-          ...(workspace && { workspace }),
+          ...(!selected.noProject && workspace && { workspace }),
           ...(runsOn && runsOn !== "here" && { machine: runsOn }),
         },
       };
       submit({ threadId: "new" }, text, false);
     },
   });
+}
+
+/** The folder a new thread of `project` starts from on `runsOn`, once one is known. */
+function checkoutOn(project, runsOn) {
+  if (project.noProject || runsOn === "auto") return null;
+  if (runsOn === "here") return { folder: project.workspaceRoot };
+  const candidate = placing?.candidates?.find((each) => each.machine === runsOn);
+  return candidate?.folder ? { folder: candidate.folder, link: runsOn } : null;
+}
+
+/** What the header says a new thread starts from. */
+function startOf(project, input) {
+  const places = input.group ? undefined : placements(input);
+  const {
+    worktree,
+    baseBranch,
+    machine: runsOn,
+  } = timeline.draftStart(
+    project,
+    input.defaultWorkspace,
+    places,
+    secrets.loose("composer-" + input.draftId).length > 0,
+  );
+  const name = runsOn === "here" ? machine?.name : machineTitle(runsOn, places.labels);
+  const status = draftCheckout.status(checkoutOn(project, runsOn));
+  return {
+    room: input.room,
+    machine: name && { name, icon: machineSymbol(runsOn, input.machineIcons ?? {}) },
+    worktree: project.noProject ? undefined : worktree,
+    branch: worktree ? (baseBranch ?? status?.branch) : status?.branch,
+    changes: status?.changes,
+  };
 }
 
 /** Where a new thread can run, or nothing when no machine is linked. */
@@ -3583,7 +3640,8 @@ function threadError(threadId, connected, symbol = "machines") {
     return {
       key: "machine-away",
       symbol,
-      reason: placed.get(threadId) + " isn’t answering. This thread continues when it does.",
+      reason:
+        labelOf(placed.get(threadId)) + " isn’t answering. This thread continues when it does.",
     };
   return null;
 }
@@ -3734,9 +3792,8 @@ module.exports = {
     return threadRow(view, { ...input, driver });
   },
   preview(view, input) {
-    const { threadId, machine: name } = input.thread;
-    const there = name && catalogs.get(name)?.providers;
-    return threadPreview(view, input, machineOf(threadId, name), there ?? providers);
+    const there = catalogs.get(input.thread.machine)?.providers;
+    return threadPreview(view, input, machineOf(input.thread), there ?? providers);
   },
   changes(since) {
     tellHeld();
@@ -3919,7 +3976,8 @@ module.exports = {
           : base.project
             ? timeline.draftProject(base, true)
             : input.project;
-      return header.draft(project, input.compact);
+      const starting = project && created?.threadId !== input.selected;
+      return header.draft(project, input.compact, starting ? startOf(project, input) : null);
     }
     const {
       thread: { threadId },
@@ -3958,7 +4016,7 @@ module.exports = {
             timeline.patch(threadId, { openPanel: "diff" });
           }
         : undefined;
-    return header(view, { ...input, project }, machineOf(threadId), {
+    return header(view, { ...input, project }, machineOf(input.thread), {
       details,
       scripts: input.terminal !== false && project?.scripts?.length ? project.scripts : [],
       addScript:
@@ -4193,6 +4251,9 @@ module.exports = {
       return underFloat([drawnThread.draw(view), filePreview(), timeline.fullPage(active, room)]);
     drawnThread = null;
     const { thread, connected, draft } = input;
+    for (const [link, called] of Object.entries(input.machineLabels ?? {}))
+      linkLabels.set(link, called);
+    if (input.bot?.machine) linkLabels.set(input.bot.machine, input.bot.machineName);
     if (input.bot && thread) followBot(thread);
     else if (thread?.machine) placed.set(thread.threadId, thread.machine);
     if (
@@ -4287,6 +4348,8 @@ module.exports = {
     }
     room = input.room;
     if (previewed && previewed.threadId !== (thread?.threadId ?? draftId)) previewed = null;
+    if (connected && draft) machine ??= { key: call("command.invoke", "machines.status", {}) };
+    if (!draft) draftCheckout.follow(null);
     if (connected && thread && !details && !draft && !input.bot && !input.sideChatOf) {
       machine ??= { key: call("command.invoke", "machines.status", {}) };
       folderApps ??= { key: call("command.invoke", "projects.apps", {}) };

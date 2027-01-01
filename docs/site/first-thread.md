@@ -19,7 +19,7 @@ Press <kbd>Ctrl</kbd> <kbd>N</kbd> or <kbd>⌘</kbd> <kbd>N</kbd>. Before you wr
 
 - **Model.** The agent and model that will do the work.
 - **Access.** What the agent may do without asking. New threads start with **Full access**, which runs commands and edits files with no approval. Choose **Ask for approval** if you want to see each step first. [Permissions](/unblock/docs/permissions) compares the four modes.
-- **Working copy.** **New worktree** gives the thread its own branch and files, so your checkout stays as it is. **Current checkout** works in the folder you have open.
+- **Working copy.** **New worktree** gives the thread its own branch and files, so your checkout stays as it is. **Current checkout** works in the folder you have open. The button at the right, below the message field, names the branch the thread starts from and lets you pick another.
 
 Ask for something small and checkable, such as:
 

@@ -103,6 +103,16 @@ function derive({ thread, runs, store }) {
   return { byRunId, latest, rewindTo };
 }
 
+const count = (text, color) => label(text, "reference", { color, tabular: true });
+
+/** How many lines a change adds and removes, leaving out a zero. */
+function lineCounts({ additions, deletions }) {
+  return row({ gap: 5, align: "center", shrink: false }, [
+    additions > 0 ? count("+" + additions, "status-success") : null,
+    deletions > 0 ? count("−" + deletions, "status-danger") : null,
+  ]);
+}
+
 function turnChanges({ checkpoint, onOpenDiff }) {
   if (!checkpoint || !(checkpoint.fileCount > 0)) return null;
   const files =
@@ -143,22 +153,7 @@ function turnChanges({ checkpoint, onOpenDiff }) {
             }),
           ]),
           hasStats ? box({ w: 1, h: 12, fill: "border-base", shrink: false }) : null,
-          hasStats
-            ? row({ gap: 5, align: "center", shrink: false }, [
-                checkpoint.additions > 0
-                  ? label("+" + checkpoint.additions, "reference", {
-                      color: "status-success",
-                      tabular: true,
-                    })
-                  : null,
-                checkpoint.deletions > 0
-                  ? label("−" + checkpoint.deletions, "reference", {
-                      color: "status-danger",
-                      tabular: true,
-                    })
-                  : null,
-              ])
-            : null,
+          hasStats ? lineCounts(checkpoint) : null,
         ],
       ),
     ],
@@ -220,4 +215,4 @@ function noticeText(notice) {
     : "Rewound to " + point + ". Files kept as they were.";
 }
 
-module.exports = { createStore, derive, turnChanges, confirmRewind, noticeText };
+module.exports = { createStore, derive, lineCounts, turnChanges, confirmRewind, noticeText };

@@ -699,13 +699,22 @@ const check = async (socket) => {
       await tap("new-thread");
       await tap("draft-project");
       await tap("draft-project-" + empty.id);
+      await wait({ key: "details-branch" });
       const draftControls = await capture("draft");
       const breadcrumb = draftControls.find((e) => e.key === "header-project");
       assert.equal(breadcrumb?.text, empty.title);
       assert.ok(!draftControls.some((e) => e.key === "thread-options"));
-      assert.equal(draftControls.find((e) => e.key === "draft-workspace")?.label, "New worktree");
+      const from = draftControls.find((e) => e.key === "details-branch")?.label;
+      assert.match(from, /^From \S/);
+      assert.equal(
+        draftControls.find((e) => e.key === "draft-workspace")?.label,
+        "New worktree " + from.replace("From", "from"),
+      );
       await tap("draft-workspace");
       await tap("draft-worktree");
+      await capture("draft-checkout");
+      await input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
+      await gone("draft-workspace-menu");
       await tap("access");
       await tap("access-auto-accept-edits");
       const fresh = "Check the sync settings.";

@@ -28,6 +28,7 @@ const {
   radius,
   reveal,
   row,
+  searchDivider,
   settingsControlGap,
   shortcuts,
   textField,
@@ -967,6 +968,7 @@ function modelMenu(pick, providers, change, actions, dismiss = close, presetStor
           },
           [
             modelSearch(first),
+            ready || (actions?.onClear && !needle) ? searchDivider() : null,
             actions?.onClear && !needle
               ? menuItem({
                   key: "model-none",
@@ -985,7 +987,6 @@ function modelMenu(pick, providers, change, actions, dismiss = close, presetStor
                   }),
                 })
               : null,
-            ready ? divider() : null,
             ready
               ? col(
                   {
@@ -1825,6 +1826,81 @@ const machineTitle = (name, labels) =>
 const machineSymbol = (name, icons) => icons[name] ?? "machines";
 
 /**
+ * The branches of a checkout, and the one the search names when there is none yet and `create` can
+ * make it.
+ */
+function branchMenu({
+  key = "details-branch-menu",
+  width = 260,
+  placeholder = "Find or create a branch",
+  header,
+  refs,
+  loading,
+  error,
+  query: asked,
+  marked = (ref) => ref.current,
+  search,
+  choose,
+  create,
+  dismiss,
+}) {
+  const run = (action) => () => {
+    action();
+    dismiss();
+  };
+  const typed = asked.trim();
+  const shown = refs.filter(({ name }) => name.toLowerCase().includes(typed.toLowerCase()));
+  const makes = create && typed && !loading && !refs.some(({ name }) => name === typed);
+  const first = shown.length ? "branch-" + shown[0].name : makes ? "branch-create" : undefined;
+  return menu(
+    {
+      key,
+      width,
+      maxH: 340,
+      label: "Branches",
+      header,
+      search: {
+        id: "branch-search",
+        name: placeholder,
+        placeholder,
+        autoFocus: true,
+        downTo: first,
+        onChange: ({ text }) => search(text),
+        onSubmit: () => {
+          if (shown.length) run(() => choose(shown[0]))();
+          else if (makes) run(() => create(typed))();
+        },
+      },
+      footer: makes
+        ? menuItem({
+            key: "branch-create",
+            symbol: "plus",
+            title: "Create “" + typed + "”",
+            onPress: run(() => create(typed)),
+          })
+        : null,
+    },
+    error
+      ? [label(error, "control", { color: "status-danger", wrap: true, pad: 6 })]
+      : shown.length
+        ? shown.map((ref) =>
+            menuItem({
+              key: "branch-" + ref.name,
+              title: ref.name,
+              titleStyle: "reference",
+              marked: marked(ref),
+              onPress: run(() => choose(ref)),
+            }),
+          )
+        : [
+            row({ h: 32, px: menuLayout.rowPad, align: "center" }, [
+              label(loading ? "Loading branches…" : "No branch matches", "meta"),
+            ]),
+          ],
+  );
+}
+
+/**
  * Where new work runs: Auto, this machine or the linked machine `names`. `found` is what
  * threads.placeOptions answered; `linkedBlocked` says why a linked machine can't be picked.
  */
@@ -1881,6 +1957,7 @@ module.exports = {
   openModel,
   fromKernelPreset,
   machineMenu,
+  branchMenu,
   machineSymbol,
   machineTitle,
   orderProviders,

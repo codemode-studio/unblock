@@ -16,6 +16,8 @@ A project is a repository or folder your threads work in. Add one from the comma
 
 New worktrees are the default. Change that in **Settings → Threads → Workspace**, or for one project on its own page.
 
+The button at the right, below the message field, sets both for one thread. With **Current checkout**, picking a branch switches your folder to it. With **New worktree**, it only sets the branch the worktree starts from, which is otherwise the one you have checked out.
+
 You can also start a thread with **no project**, for questions that need no code. It gets a folder of its own.
 
 A new worktree has only what Git tracks. Files it ignores, such as `.env` and `node_modules`, aren't in it. Keep a script that creates them, or tell the agent how in the repository's `AGENTS.md` or `CLAUDE.md`.

@@ -22,7 +22,6 @@ const {
   radius,
   row,
   shortcuts,
-  searchField,
   textField,
   tile,
   toolbarActions,
@@ -30,7 +29,8 @@ const {
   tooltip,
 } = require("./view");
 const { snoozeItems } = require("./snooze");
-const { turnChanges } = require("./checkpoints");
+const { lineCounts, turnChanges } = require("./checkpoints");
+const { branchMenu } = require("./pickers");
 const {
   formatResetTime,
   percentUsed,
@@ -85,74 +85,6 @@ function headerCtrl(threadId) {
       patch(threadId, { openHandoff: true });
     },
   };
-}
-
-/** The branches of the thread's checkout, and the one the search names when there is none yet. */
-function branchMenu({ refs, loading, error, query, search, choose, create }) {
-  const typed = query.trim();
-  const shown = refs.filter(({ name }) => name.toLowerCase().includes(typed.toLowerCase()));
-  const makes = typed && !loading && !refs.some(({ name }) => name === typed);
-  const first = shown.length ? "branch-" + shown[0].name : makes ? "branch-create" : undefined;
-  return menu(
-    {
-      key: "details-branch-menu",
-      width: 260,
-      maxH: 340,
-      label: "Branches",
-      header: row(
-        {
-          w: "full",
-          h: 38,
-          px: menuLayout.pad + menuLayout.rowPad,
-          align: "center",
-          shrink: false,
-        },
-        [
-          searchField(
-            {
-              id: "branch-search",
-              name: "Find or create a branch",
-              placeholder: "Find or create a branch",
-              autoFocus: true,
-              downTo: first,
-              onChange: ({ text }) => search(text),
-              onSubmit: () => {
-                if (shown.length) act(() => choose(shown[0]))();
-                else if (makes) act(() => create(typed))();
-              },
-            },
-            null,
-            true,
-          ),
-        ],
-      ),
-      footer: makes
-        ? menuItem({
-            key: "branch-create",
-            symbol: "plus",
-            title: "Create “" + typed + "”",
-            onPress: act(() => create(typed)),
-          })
-        : null,
-    },
-    error
-      ? [label(error, "control", { color: "status-danger", wrap: true, pad: 6 })]
-      : shown.length
-        ? shown.map((ref) =>
-            menuItem({
-              key: "branch-" + ref.name,
-              title: ref.name,
-              titleStyle: "reference",
-              marked: ref.current,
-              onPress: act(() => choose(ref)),
-            }),
-          )
-        : [
-            row({ h: 32, px: menuLayout.rowPad, align: "center" }, [
-              label(loading ? "Loading branches…" : "No branch matches", "meta"),
-            ]),
-          ],
-  );
 }
 
 function waitsOnYou(thread) {
@@ -1167,7 +1099,7 @@ module.exports = function header(
             align: "start",
             gap: 4,
           },
-          [branchMenu(branches.look())],
+          [branchMenu({ ...branches.look(), dismiss: close })],
         )
       : null,
     open === "details" && sub === "script" && scripts?.length
@@ -1296,7 +1228,64 @@ module.exports.contextMenu = function contextMenu(
   ]);
 };
 
-module.exports.draft = (project, compact) =>
-  heading("new", project, compact, [
-    label("New thread", "card", { key: "header-title", minW: 0, truncate: true }),
+/** Whether the details of a new thread show, once the user has opened or closed them. */
+let draftDetails = null;
+
+/** The details fit beside the composer, or above it, without covering it. */
+const roomy = ({ width, height }) => width >= 1370 || height >= 660;
+
+module.exports.draft = (project, compact, start) => {
+  const title = label("New thread", "card", { key: "header-title", minW: 0, truncate: true });
+  if (!start) return heading("new", project, compact, [title]);
+  const shown = draftDetails ?? roomy(start.room);
+  return heading("new", project, compact, [
+    title,
+    box({ grow: 1 }),
+    iconButton({
+      key: "thread-details",
+      title: "Thread details",
+      symbol: "details",
+      pressed: shown,
+      onPress: () => (draftDetails = !shown),
+    }),
+    shown
+      ? anchored(
+          {
+            key: "popover-draft-details",
+            anchor: "thread-details",
+            side: "bottom",
+            align: "end",
+            gap: 6,
+          },
+          [startDetails(start)],
+        )
+      : null,
   ]);
+};
+
+const startItem = (key, symbol, title, rest) =>
+  menuItem({ key: "details-" + key, symbol, title, readOnly: true, height: 34, ...rest });
+
+/** What a new thread starts from. It only says so; the composer changes it. */
+function startDetails({ machine, worktree, branch, changes }) {
+  return menu({ key: "thread-details-menu", width: 300, label: "Thread details" }, [
+    machine ? startItem("machine", machine.icon, machine.name) : null,
+    machine && worktree !== undefined ? menuDivider() : null,
+    worktree === undefined
+      ? null
+      : startItem("folder", "folder", worktree ? "New worktree" : "Current checkout"),
+    branch
+      ? worktree
+        ? startItem("branch", "branch", "From " + branch, {
+            titleNode: row({ grow: 1, gap: 6, minW: 0, align: "center" }, [
+              label("From", "control", { shrink: false }),
+              label(branch, "reference", { color: "text-strong", truncate: true, minW: 0 }),
+            ]),
+          })
+        : startItem("branch", "branch", branch, { titleStyle: "reference" })
+      : null,
+    changes && !worktree
+      ? startItem("changes", "diff", "Uncommitted changes", { trailing: [lineCounts(changes)] })
+      : null,
+  ]);
+}

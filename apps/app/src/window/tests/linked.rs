@@ -172,7 +172,7 @@ fn threads_of_a_linked_machine_are_listed_and_everything_they_ask_goes_there() {
     rt.frame(0.3);
 
     deliver(&mut rt, stream, json!({"away":"The connection ended."}));
-    assert!(shows(&rt, "studio isn’t answering"));
+    assert!(shows(&rt, "Studio isn’t answering"));
     assert!(shows(&rt, "Hello from the studio"));
     deliver(&mut rt, stream, json!({"item":{"kind":"synchronized"}}));
     assert!(rt.find("machine-away").is_none());
@@ -187,6 +187,33 @@ fn threads_of_a_linked_machine_are_listed_and_everything_they_ask_goes_there() {
     );
     rt.frame(0.5);
     assert!(rt.find("far").is_none() && rt.find("t").is_some());
+}
+
+#[test]
+fn a_linked_machine_goes_by_its_own_name_in_the_hover_card_and_the_details() {
+    let (mut rt, rx, _, [.., linked]) =
+        linked_with_bots(json!({"id":"p","title":"Project","workspaceRoot":"/repo"}));
+    assert!(!shows(&rt, "Studio"));
+    toasts::hover(&mut rt, "far");
+    assert!(rt.find("preview-far").is_some() && shows(&rt, "Studio"));
+
+    open_far(&mut rt, &rx);
+    rt.click("thread-details");
+    rt.frame(0.3);
+    assert_eq!(
+        element(&rt, "details-machine").label.as_deref(),
+        Some("Studio")
+    );
+    deliver(
+        &mut rt,
+        linked["id"].as_str().unwrap(),
+        json!({"links":[{"name":"studio","label":"Render box","level":"full-access","ended":false}]}),
+    );
+    rt.frame(0.3);
+    assert_eq!(
+        element(&rt, "details-machine").label.as_deref(),
+        Some("Render box")
+    );
 }
 
 #[test]
@@ -689,7 +716,7 @@ fn a_large_video_on_another_machine_comes_over_once_it_is_opened_and_says_why_wh
         asked[0]["params"]["input"],
         json!({"threadId":"far","path":"/files/demo.mp4","machine":"studio"})
     );
-    assert!(shows(&rt, "Copying from studio…") && rt.find("file-preview-open").is_none());
+    assert!(shows(&rt, "Copying from Studio…") && rt.find("file-preview-open").is_none());
     receive(
         &mut rt,
         Data::from_json(&json!({"id":asked[0]["id"],"error":{"message":"It is too large"}})),
@@ -739,7 +766,7 @@ fn a_link_to_a_file_on_another_machine_never_opens_the_same_path_here() {
         asked[0]["params"]["input"],
         json!({"threadId":"far","path":here,"machine":"studio"})
     );
-    assert!(shows(&rt, "Copying from studio…"));
+    assert!(shows(&rt, "Copying from Studio…"));
 }
 
 #[test]
@@ -828,7 +855,7 @@ fn the_gallery_of_a_thread_elsewhere_draws_copies_of_its_images() {
     );
     rt.click(&format!("gallery-{here}"));
     rt.frame(0.3);
-    assert!(shows(&rt, "Copying from studio…"));
+    assert!(shows(&rt, "Copying from Studio…"));
     assert!(rt.find("gallery-copy").is_some() && !shows(&rt, "Show in thread"));
 }
 
@@ -988,7 +1015,7 @@ fn files_attached_to_a_draft_go_along_to_the_machine_it_starts_on() {
     rt.paste("Look at this");
     press(&mut rt, rune::Key::Enter);
     rt.frame(0.2);
-    let place = rx.try_recv().expect("place the thread");
+    let place = past_checkout(&rx).expect("place the thread");
     assert_eq!(place["params"]["id"], "threads.place");
     assert_eq!(place["params"]["input"]["machine"], "auto");
     assert_eq!(
@@ -1045,7 +1072,7 @@ fn a_new_thread_starts_on_the_machine_picked_under_the_composer() {
         &look,
         json!({"auto":"studio","candidates":[
             {"machine":"here","label":"PC","weight":"normal","eligible":true,"reason":"3 of 16 busy"},
-            {"machine":"studio","label":"Studio","weight":"chosen","eligible":true,"reason":"1 of 8 busy"}
+            {"machine":"studio","label":"Studio","weight":"chosen","eligible":true,"reason":"1 of 8 busy","folder":"/there"}
         ]}),
     );
     assert!(shows(&rt, "1 of 8 busy") && shows(&rt, "3 of 16 busy"));
@@ -1061,12 +1088,29 @@ fn a_new_thread_starts_on_the_machine_picked_under_the_composer() {
         element(&rt, "draft-machine").label.as_deref(),
         Some("Studio")
     );
+    let branch = there(&rx, "git.status");
+    assert_eq!(branch["params"]["input"]["machine"], "studio");
+    assert_eq!(branch["params"]["input"]["input"]["folder"], "/there");
+    deliver(
+        &mut rt,
+        branch["id"].as_str().unwrap(),
+        json!({"item":{"_tag":"snapshot","remote":null,"local":{"isRepo":true,"isDefaultRef":false,
+            "refName":"on-studio","hasWorkingTreeChanges":false,
+            "workingTree":{"files":[],"insertions":0,"deletions":0}}}}),
+    );
+    rt.frame(0.3);
+    assert!(
+        element(&rt, "draft-workspace")
+            .label
+            .unwrap()
+            .ends_with("on-studio")
+    );
 
     rt.click("composer-new");
     rt.paste("Build it there");
     press(&mut rt, rune::Key::Enter);
     rt.frame(0.2);
-    let place = rx.try_recv().expect("place the thread");
+    let place = past_checkout(&rx).expect("place the thread");
     assert_eq!(place["params"]["id"], "threads.place");
     assert_eq!(place["params"]["input"]["machine"], "studio");
     receive(&mut rt, interrupted_there(&place));

@@ -16,7 +16,7 @@ function drawn(shown) {
 }
 
 /** Where the files a thread shows are on this machine, which the kernel says for each path. */
-module.exports = function createShownFiles({ call, machineOf, isDraft, changed }) {
+module.exports = function createShownFiles({ call, machineOf, labelOf, isDraft, changed }) {
   const threads = new Map();
   const web = new Map();
   let version = 0;
@@ -68,7 +68,7 @@ module.exports = function createShownFiles({ call, machineOf, isDraft, changed }
       return emptyState({
         symbol,
         title,
-        detail: machine ? `Copying from ${machine}…` : undefined,
+        detail: machine ? `Copying from ${labelOf(machine)}…` : undefined,
       });
     return emptyState({
       symbol,

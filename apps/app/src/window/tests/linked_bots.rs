@@ -272,7 +272,7 @@ fn a_file_of_a_queued_message_is_shown_from_the_machine_the_bot_is_on() {
     desk.rt.frame(0.2);
     desk.rt.click("attachment-preview-0");
     desk.rt.frame(0.3);
-    assert!(shows(&desk.rt, "Copying from studio…"));
+    assert!(shows(&desk.rt, "Copying from Studio…"));
 }
 
 #[test]

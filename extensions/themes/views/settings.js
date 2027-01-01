@@ -11,7 +11,6 @@ const {
   radius,
   rich,
   row,
-  searchField,
   settingRow,
   tooltip,
   control,
@@ -291,36 +290,25 @@ module.exports = function createThemesSettings(host) {
           };
           const results = matches(query);
           const choose = (name) => write({ [slot]: name === defaultFont ? undefined : name });
-          const searchHeight = 38;
-          const header = row(
-            { w: "full", h: searchHeight, align: "center", px: 10, shrink: false },
-            [
-              searchField(
-                {
-                  id: key + "-search",
-                  placeholder: "Search fonts",
-                  autoFocus: true,
-                  downTo: results.length ? key + "-0" : undefined,
-                  onChange: ({ text }) => {
-                    query = text;
-                  },
-                  onSubmit: results.length
-                    ? ({ text }) => {
-                        const first = matches(text)[0];
-                        if (first) choose(first);
-                      }
-                    : undefined,
-                },
-                null,
-                true,
-              ),
-            ],
-          );
           return menu(
             {
               ...props,
-              header,
-              height: searchHeight + menuLayout.pad * 2 + Math.min(names.size, 6) * 32,
+              search: {
+                id: key + "-search",
+                placeholder: "Search fonts",
+                autoFocus: true,
+                downTo: results.length ? key + "-0" : undefined,
+                onChange: ({ text }) => {
+                  query = text;
+                },
+                onSubmit: results.length
+                  ? ({ text }) => {
+                      const first = matches(text)[0];
+                      if (first) choose(first);
+                    }
+                  : undefined,
+              },
+              height: menuLayout.search + 1 + menuLayout.pad * 2 + Math.min(names.size, 6) * 32,
             },
             results.length
               ? results.map((name, i) =>

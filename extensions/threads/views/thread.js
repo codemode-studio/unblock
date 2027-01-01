@@ -50,9 +50,18 @@ const {
   htmlPage,
   wrapAnywhere,
   videoStill,
+  menuLayout,
+  segments,
 } = require("./view");
 const { approval, pending, question } = require("./request");
-const { controls, machineMenu, machineSymbol, machineTitle, openModel } = require("./pickers");
+const {
+  branchMenu,
+  controls,
+  machineMenu,
+  machineSymbol,
+  machineTitle,
+  openModel,
+} = require("./pickers");
 const { formatResetTime } = require("./usage-limits");
 const checkpointsUi = require("./checkpoints");
 const { opensOver, sourceOf } = require("./gallery");
@@ -4109,13 +4118,15 @@ function composerAction(field, actions, canSubmit, filled) {
   ]);
 }
 
-function toolbarButton(key, title, leading, onPress) {
+function toolbarButton(key, title, leading, onPress, { face, ...props } = {}) {
   return tooltip({ text: title }, [
     row(
       {
         key,
         role: "button",
         label: title,
+        minW: 0,
+        ...props,
         focusable: !!onPress,
         onPress,
         h: 28,
@@ -4126,7 +4137,11 @@ function toolbarButton(key, title, leading, onPress) {
         fill: drafting.open === key ? "surface-press" : undefined,
         hover: "surface-hover",
       },
-      [leading, label(title, "control", { color: "text-weak" }), icon("down", "text-weaker", 12)],
+      [
+        leading,
+        ...(face ?? [label(title, "control", { color: "text-weak", truncate: true, minW: 0 })]),
+        icon("down", "text-weaker", 12),
+      ],
     ),
   ]);
 }
@@ -4172,6 +4187,7 @@ function draftProject(
     drafting.projectId = asked.id;
     if (live) {
       drafting.worktree = chosen?.worktree;
+      drafting.baseBranch = chosen?.baseBranch;
       drafting.machine = chosen?.machine;
     }
     drafting.group = draftDetached ? null : group;
@@ -4184,11 +4200,87 @@ function draftProject(
   );
 }
 
+/** Where the open draft starts: in a worktree or the checkout, from which branch, on which machine. */
+function draftStart(project, defaultWorkspace, places, keepingSecret) {
+  const preferred = (project?.defaultThreadEnvMode ?? defaultWorkspace) === "worktree";
+  const { baseBranch, machine } = drafting;
+  const named = machine === "auto" || machine === "here" || places?.names.includes(machine);
+  // A pasted secret is in a file on this machine.
+  const stays = !places || keepingSecret || stateOf("new").secrets.length > 0;
+  return {
+    preferred,
+    worktree: drafting.worktree ?? preferred,
+    baseBranch,
+    machine: stays ? "here" : named ? machine : places.preferred,
+  };
+}
+
+/** The checkout and branch a new thread starts from, as one button. */
+function checkoutButton(worktree, branch, strong, onPress) {
+  const name = worktree ? "New worktree" : "Current checkout";
+  const text = (content) => label(content, "control", { color: "text-weak", shrink: false });
+  return toolbarButton(
+    "draft-workspace",
+    !branch ? name : worktree ? name + " from " + branch : name + ", " + branch,
+    icon(worktree ? "branch" : "folder", "text-weaker", 14),
+    onPress,
+    {
+      shrink: true,
+      face: [
+        !branch ? text(name) : worktree ? text(name + " from") : null,
+        branch
+          ? label(branch, "reference", {
+              color: strong ? "text-strong" : "text-weak",
+              maxW: 200,
+              truncate: true,
+              minW: 0,
+            })
+          : null,
+      ],
+    },
+  );
+}
+
+function checkoutMenu({ worktree, branch, checkout, startFrom, dismiss }) {
+  const key = "draft-workspace-menu";
+  const width = 320;
+  const sides = segments(
+    [
+      { key: "folder", title: "Current checkout", symbol: "folder" },
+      { key: "worktree", title: "New worktree", symbol: "branch" },
+    ],
+    worktree ? "worktree" : "folder",
+    (side) => startFrom({ worktree: side === "worktree" }),
+    "draft",
+  );
+  if (!checkout?.isRepo) return menu({ key, width, label: "Workspace" }, [sides]);
+  const { choose, create, ...branches } = checkout.branches();
+  return branchMenu({
+    key,
+    width,
+    header: row({ w: "full", px: menuLayout.pad, pt: menuLayout.pad, shrink: false }, [sides]),
+    ...branches,
+    ...(worktree
+      ? {
+          placeholder: "Start from a branch",
+          marked: ({ name }) => name === branch,
+          choose: ({ name }) => startFrom({ worktree: true, baseBranch: name }),
+        }
+      : { choose, create }),
+    dismiss,
+  });
+}
+
 function draft(view, input, providers, actions) {
   const { group, projects, template } = input;
   const project = input.project && draftProject(input, !!actions);
-  const preferred = (project?.defaultThreadEnvMode ?? input.defaultWorkspace) === "worktree";
-  const worktree = drafting.worktree ?? preferred;
+  const places = actions?.machines;
+  const { preferred, worktree, baseBranch, machine } = draftStart(
+    project,
+    input.defaultWorkspace,
+    places,
+    actions?.keepingSecret,
+  );
   const thread = actions
     ? project
       ? actions.template(project)
@@ -4199,7 +4291,6 @@ function draft(view, input, providers, actions) {
         runtimeMode: template.runtimeMode,
       };
   const field = "composer-" + thread.threadId;
-  const places = actions?.machines;
   const placing =
     project && thread.modelSelection
       ? places?.look({
@@ -4208,19 +4299,18 @@ function draft(view, input, providers, actions) {
           accessMode: thread.runtimeMode,
         })
       : null;
-  // A pasted secret is in a file on this machine.
-  const machine =
-    !places || actions.keepingSecret || stateOf(thread.threadId).secrets.length
-      ? "here"
-      : drafting.machine === "auto" ||
-          drafting.machine === "here" ||
-          places.names.includes(drafting.machine)
-        ? drafting.machine
-        : places.preferred;
+  const checkout = project ? actions?.checkout(project, machine, placing) : null;
+  const branch = worktree ? (baseBranch ?? checkout?.branch) : checkout?.branch;
   const submit = (message, selection) => {
     if (!message.trim() && !actions?.attachments.length) return;
     if (actions) {
-      const workspace = drafting.worktree ?? (preferred ? undefined : false);
+      const workspace = !worktree
+        ? { type: "folder" }
+        : baseBranch
+          ? { type: "worktree", baseBranch }
+          : preferred && drafting.worktree === undefined
+            ? undefined
+            : { type: "worktree" };
       return actions.create(project, workspace, message, selection, drafting.group?.id, machine);
     }
     const threadId = startThread(project, firstLine(message.trim()), selection, drafting);
@@ -4239,6 +4329,11 @@ function draft(view, input, providers, actions) {
   const dismiss = () => {
     drafting.open = null;
   };
+  const startFrom = (choice) => {
+    Object.assign(drafting, choice);
+    actions?.place(choice);
+  };
+  if (drafting.open !== "draft-workspace") checkout?.forgetBranches();
   const toolbar = row(
     {
       key: "draft-toolbar",
@@ -4265,14 +4360,6 @@ function draft(view, input, providers, actions) {
                   }
                 : undefined,
             ),
-            project.noProject
-              ? null
-              : toolbarButton(
-                  "draft-workspace",
-                  worktree ? "New worktree" : "Current checkout",
-                  icon(worktree ? "branch" : "folder", "text-weaker", 14),
-                  toggleMenu("draft-workspace"),
-                ),
             group
               ? toolbarButton(
                   "draft-group",
@@ -4289,6 +4376,15 @@ function draft(view, input, providers, actions) {
                   toggleMenu("draft-machine"),
                 )
               : null,
+            box({ grow: 1 }),
+            project.noProject
+              ? null
+              : checkoutButton(
+                  worktree,
+                  branch,
+                  worktree ? !!baseBranch : checkout?.isDefault === false,
+                  toggleMenu("draft-workspace"),
+                ),
           ],
   );
   const strip = fallbackStrip(
@@ -4325,7 +4421,7 @@ function draft(view, input, providers, actions) {
                 marked: entry.id === project.id,
                 onPress: choose(() => {
                   if (actions && drafting.projectId !== entry.id)
-                    drafting.worktree = drafting.machine = undefined;
+                    drafting.worktree = drafting.baseBranch = drafting.machine = undefined;
                   drafting.projectId = entry.id;
                   if (actions) patch("new", { draftProject: entry.id });
                 }),
@@ -4333,28 +4429,7 @@ function draft(view, input, providers, actions) {
             ),
           )
         : drafting.open === "draft-workspace"
-          ? menu({ key: "draft-workspace-menu", width: 220, label: "Workspace" }, [
-              menuItem({
-                key: "draft-worktree",
-                symbol: "branch",
-                title: "New worktree",
-                marked: worktree,
-                onPress: choose(() => {
-                  drafting.worktree = true;
-                  actions?.place({ worktree: true });
-                }),
-              }),
-              menuItem({
-                key: "draft-folder",
-                symbol: "folder",
-                title: "Current checkout",
-                marked: !worktree,
-                onPress: choose(() => {
-                  drafting.worktree = false;
-                  actions?.place({ worktree: false });
-                }),
-              }),
-            ])
+          ? checkoutMenu({ worktree, branch, checkout, startFrom, dismiss })
           : drafting.open === "draft-group" && group
             ? menu({ key: "draft-group-menu", width: 220, label: "Group" }, [
                 menuItem({
@@ -4385,8 +4460,7 @@ function draft(view, input, providers, actions) {
                   value: machine,
                   onSelect: (name) =>
                     choose(() => {
-                      drafting.machine = name;
-                      actions?.place({ machine: name });
+                      startFrom({ machine: name, baseBranch: undefined });
                     })(),
                 })
               : null;
@@ -4416,7 +4490,7 @@ function draft(view, input, providers, actions) {
           {
             anchor: drafting.open,
             side: "top",
-            align: "start",
+            align: drafting.open === "draft-workspace" ? "end" : "start",
             gap: 6,
             onDismiss: dismiss,
             focusReturn: field,
@@ -5472,6 +5546,7 @@ module.exports = {
   startThread,
   draft,
   draftProject,
+  draftStart,
   changes: patchesSince,
   resetDraft() {
     drafting.from = null;

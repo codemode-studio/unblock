@@ -165,6 +165,8 @@ fn drafts_keep_their_own_checkout_and_project_after_reopening() {
     write_draft(&mut rt, &rx, "The other way");
     press_key(&mut rt, &rx, "draft-workspace");
     press_key(&mut rt, &rx, other);
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.3);
     let picked = checkout(&rt);
     assert_ne!(picked, usual);
     write_draft(&mut rt, &rx, "No project here");
@@ -287,4 +289,195 @@ fn every_wrapped_line_of_a_quote_starts_beside_its_bar() {
         starts.values().all(|x| (x - plain - 14.).abs() < 1.),
         "{plain} {starts:?}"
     );
+}
+
+fn status(branch: Value, changes: [u32; 2]) -> Value {
+    json!({"_tag":"snapshot","remote":null,"local":{"isRepo":true,"hasPrimaryRemote":false,
+        "isDefaultRef":branch == "main","refName":branch,"hasWorkingTreeChanges":changes != [0, 0],
+        "workingTree":{"files":[],"insertions":changes[0],"deletions":changes[1]}}})
+}
+
+/// A new thread in a project whose checkout is on `branch`, and the stream that says so.
+fn draft_on(branch: Value, changes: [u32; 2]) -> (Runtime<Window>, Receiver<Value>, String) {
+    let (mut rt, rx) = live_header();
+    rt.click("new-thread");
+    rt.frame(0.3);
+    let sent: Vec<Value> = rx.try_iter().collect();
+    let asked = |id| sent.iter().find(|call| call["params"]["id"] == id).unwrap();
+    reply(
+        &mut rt,
+        asked("projects.list"),
+        json!({"projects":[
+            {"id":"p","title":"Project","workspaceRoot":"/repo","defaultModelSelection":{"instanceId":"agent","model":"demo"}},
+            {"id":"other","title":"Other","workspaceRoot":"/other","defaultThreadEnvMode":"worktree"}
+        ]}),
+    );
+    let stream = asked("git.status");
+    assert_eq!(
+        stream["params"]["input"],
+        json!({"folder":"/repo","omitFiles":true})
+    );
+    let stream = stream["id"].as_str().unwrap().to_owned();
+    deliver(&mut rt, &stream, status(branch, changes));
+    rt.frame(0.3);
+    (rt, rx, stream)
+}
+
+fn asks(rx: &Receiver<Value>, id: &str) -> Value {
+    rx.try_iter()
+        .find(|call| call["params"]["id"] == id)
+        .unwrap_or_else(|| panic!("nothing asked {id}"))
+}
+
+fn start(rt: &Runtime<Window>) -> String {
+    element(rt, "draft-workspace").label.unwrap()
+}
+
+/// Opens the checkout's menu on `side` with the branches it can start from.
+fn open_branches(rt: &mut Runtime<Window>, rx: &Receiver<Value>, side: &str) {
+    rt.click("draft-workspace");
+    rt.frame(0.3);
+    rt.click(side);
+    rt.frame(0.3);
+    let refs = asks(rx, "git.refs");
+    reply(
+        rt,
+        &refs,
+        json!({"isRepo":true,"refs":[
+            {"name":"main","current":false,"isDefault":true,"worktreePath":null},
+            {"name":"side/work","current":true,"isDefault":false,"worktreePath":null}
+        ]}),
+    );
+    rt.frame(0.3);
+}
+
+#[test]
+fn a_new_thread_says_and_switches_the_branch_of_its_checkout() {
+    let (mut rt, rx, stream) = draft_on(json!("side/work"), [12, 3]);
+    open_branches(&mut rt, &rx, "draft-folder");
+    assert_eq!(start(&rt), "Current checkout, side/work");
+    rt.click("branch-main");
+    rt.frame(0.3);
+    assert!(rt.find("draft-workspace-menu").is_none());
+    let switch = asks(&rx, "git.switch");
+    assert_eq!(
+        switch["params"]["input"],
+        json!({"folder":"/repo","name":"main"})
+    );
+    receive(
+        &mut rt,
+        Data::from_json(
+            &json!({"id":switch["id"],"error":{"message":"Your changes would be overwritten."}}),
+        ),
+    );
+    rt.frame(0.3);
+    assert!(shows(&rt, "Your changes would be overwritten"));
+    assert_eq!(start(&rt), "Current checkout, side/work");
+
+    open_branches(&mut rt, &rx, "draft-folder");
+    rt.click("branch-main");
+    rt.frame(0.3);
+    reply(&mut rt, &asks(&rx, "git.switch"), json!({"refName":"main"}));
+    rt.frame(0.3);
+    assert!(!shows(&rt, "Your changes would be overwritten"));
+
+    deliver(&mut rt, &stream, status(json!("main"), [0, 0]));
+    rt.frame(0.3);
+    assert_eq!(start(&rt), "Current checkout, main");
+    deliver(&mut rt, &stream, status(Value::Null, [0, 0]));
+    rt.frame(0.3);
+    assert_eq!(start(&rt), "Current checkout", "no branch is checked out");
+}
+
+#[test]
+fn a_new_worktree_starts_from_the_branch_picked_for_it() {
+    let (mut rt, rx, _) = draft_on(json!("side/work"), [0, 0]);
+    open_branches(&mut rt, &rx, "draft-worktree");
+    assert_eq!(
+        start(&rt),
+        "New worktree from side/work",
+        "the kernel starts one from the checked-out branch"
+    );
+    rt.click("branch-main");
+    rt.frame(0.3);
+    assert_eq!(start(&rt), "New worktree from main");
+    rt.click("composer-new");
+    rt.paste("From main");
+    rt.click("send");
+    rt.frame(0.1);
+    let sent: Vec<Value> = rx.try_iter().collect();
+    assert!(sent.iter().all(|call| call["params"]["id"] != "git.switch"));
+    let create = sent
+        .iter()
+        .find(|call| call["params"]["id"] == "threads.create")
+        .unwrap();
+    assert_eq!(
+        create["params"]["input"]["workspace"],
+        json!({"type":"worktree","baseBranch":"main"})
+    );
+}
+
+#[test]
+fn the_branch_picked_for_a_worktree_stays_with_its_project() {
+    let (mut rt, rx, _) = draft_on(json!("side/work"), [0, 0]);
+    open_branches(&mut rt, &rx, "draft-worktree");
+    rt.click("branch-main");
+    rt.frame(0.3);
+    open_projects(&mut rt, &rx);
+    rt.click("draft-project-other");
+    rt.frame(0.3);
+    assert_eq!(start(&rt), "New worktree");
+}
+
+#[test]
+fn the_details_of_a_new_thread_open_where_they_fit_and_stay_closed_once_closed() {
+    let (mut rt, rx, _) = draft_on(json!("side/work"), [12, 3]);
+    rt.set_viewport((1440., 900.), 1.);
+    rt.frame(0.5);
+    let details = rect(&rt, "thread-details-menu");
+    let area = rect(&rt, "composer-area");
+    assert!(
+        details[1] + details[3] <= area[1] || details[0] >= area[0] + area[2],
+        "{details:?} covers {area:?}"
+    );
+    assert_eq!(
+        element(&rt, "details-branch").label.as_deref(),
+        Some("side/work")
+    );
+    assert!(shows(&rt, "+12") && shows(&rt, "−3"));
+    rt.click("composer-new");
+    rt.paste("Typed beside the details");
+    rt.frame(0.1);
+    assert_eq!(composer(&rt), "Typed beside the details");
+    assert!(rt.find("thread-details-menu").is_some());
+
+    rt.click("thread-details");
+    rt.frame(0.3);
+    assert!(rt.find("thread-details-menu").is_none());
+    press_key(&mut rt, &rx, "new-thread");
+    assert!(rt.find("thread-details-menu").is_none());
+
+    rt.click("thread-details");
+    rt.frame(0.3);
+    press_key(&mut rt, &rx, "draft-project");
+    press_key(&mut rt, &rx, "draft-project-none");
+    assert!(rt.find("draft-workspace").is_none() && rt.find("details-folder").is_none());
+}
+
+#[test]
+fn a_small_window_starts_with_the_details_of_a_new_thread_closed() {
+    let (mut rt, rx) = live_runtime();
+    rt.set_viewport((900., 560.), 1.);
+    rt.frame(0.3);
+    let (rt, _) = drafting((rt, rx));
+    assert!(rt.find("thread-details").is_some() && rt.find("thread-details-menu").is_none());
+}
+
+#[test]
+fn a_long_branch_name_leaves_its_button_short() {
+    let long = "fix/offline-queue-retries-when-the-connection-comes-back-after-a-long-sleep";
+    let (rt, _, _) = draft_on(json!(long), [0, 0]);
+    assert_eq!(start(&rt), format!("Current checkout, {long}"));
+    let width = rect(&rt, "draft-workspace")[2];
+    assert!(width <= 260., "{width}");
 }

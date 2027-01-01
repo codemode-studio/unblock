@@ -66,6 +66,7 @@ const menuLayout = {
   rowPad: 6,
   lead: 16,
   gap: 10,
+  search: 38,
   get rowRadius() {
     return inside(radius.panel, menuPad);
   },
@@ -358,7 +359,14 @@ function titlebar(children) {
   );
 }
 
-function menu({ key, width, height, maxH, label: name, header, footer }, children) {
+/** The line between a popup's search field and what it finds, which starts where the rows' text does. */
+function searchDivider(px = menuLayout.rowPad) {
+  return ui.row({ w: "full", px, shrink: false }, [divider()]);
+}
+
+/** `search` is a text field's props, for a menu that finds its items by name. */
+function menu({ key, width, height, maxH, label: name, header, search, footer }, children) {
+  const edge = menuLayout.pad + menuLayout.rowPad;
   return ui.col(
     {
       key,
@@ -375,6 +383,14 @@ function menu({ key, width, height, maxH, label: name, header, footer }, childre
     },
     [
       ...(header ? [header] : []),
+      ...(search
+        ? [
+            ui.row({ w: "full", h: menuLayout.search, px: edge, align: "center", shrink: false }, [
+              searchField(search, null, true),
+            ]),
+            searchDivider(edge),
+          ]
+        : []),
       ui.col(
         {
           w: "full",
@@ -3310,6 +3326,7 @@ module.exports = {
   dialogActions,
   confirmDialog,
   searchField,
+  searchDivider,
   findButton,
   findBar,
   menu,

@@ -1302,6 +1302,10 @@ fn live_thread_sources() -> ViewSources {
         .with("background.js", extension_view!("threads/views/background.js"))
         .with("context.js", extension_view!("threads/views/context.js"))
         .with(
+            "draft-checkout.js",
+            extension_view!("threads/views/draft-checkout.js"),
+        )
+        .with(
             "change-card.js",
             extension_view!("extensions/views/change-card.js"),
         )
@@ -3792,6 +3796,20 @@ mod tests {
         drafting(live_runtime())
     }
 
+    /// The next frame, past those a new thread sends to follow its checkout.
+    fn past_checkout(rx: &Receiver<Value>) -> Result<Value, std::sync::mpsc::TryRecvError> {
+        rx.try_iter()
+            .find(|frame| {
+                let of = |value: &Value| {
+                    value["id"] == "git.status"
+                        || value["id"] == "machines.status"
+                        || value["input"]["stream"] == "git.status"
+                };
+                frame["method"] != "@effect/rpc/Interrupt" && !of(&frame["params"])
+            })
+            .ok_or(std::sync::mpsc::TryRecvError::Empty)
+    }
+
     fn drafting(
         (mut rt, rx): (Runtime<Window>, Receiver<Value>),
     ) -> (Runtime<Window>, Receiver<Value>) {
@@ -4231,6 +4249,7 @@ mod tests {
                     call["id"].as_str().unwrap(),
                     json!([{"id":"agent","driver":"codex","models":[{"slug":"demo","name":"Demo model"}]}]),
                 ),
+                "machines.status" => {}
                 "spaces.list" => reply(&mut rt, &call, json!({"current":"default","spaces":[]})),
                 id => panic!("unexpected {id}"),
             }
@@ -4502,6 +4521,8 @@ mod tests {
         rt.frame(0.3);
         rt.click("draft-folder");
         rt.frame(0.3);
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
         offline(&mut rt);
         restore_sidebar(&mut rt);
         let listing = rx
@@ -4521,6 +4542,8 @@ mod tests {
         rt.frame(0.3);
         rt.click("draft-worktree");
         rt.frame(0.3);
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
         rt.click("access");
         rt.frame(0.3);
         rt.click("access-auto-accept-edits");
@@ -4539,7 +4562,10 @@ mod tests {
         rt.frame(0.3);
         rt.click("speed-menu-fast");
         rt.frame(0.3);
-        assert_eq!(rx.try_recv().unwrap()["params"]["id"], "threads.providers");
+        assert_eq!(
+            past_checkout(&rx).unwrap()["params"]["id"],
+            "threads.providers"
+        );
         rt.click("model-demo");
         rt.frame(0.3);
         assert_model_face(&rt, "Demo model", "High", Some("fast"));
@@ -4547,7 +4573,7 @@ mod tests {
         rt.paste("Test the app");
         rt.click("send");
         rt.frame(0.1);
-        let create = rx.try_recv().unwrap();
+        let create = past_checkout(&rx).unwrap();
         let input = &create["params"]["input"];
         assert_eq!(input["folder"], "/other");
         assert_eq!(
@@ -4851,7 +4877,7 @@ mod tests {
         rt.frame(0.2);
         reply(
             &mut rt,
-            &rx.try_recv().unwrap(),
+            &past_checkout(&rx).unwrap(),
             json!([{"id":"agent","driver":"codex","name":"Codex","models":[
                 {"slug":"demo","name":"Demo"},
                 {"slug":"gpt-6-luna","name":"GPT-6-Luna"}
@@ -4880,7 +4906,7 @@ mod tests {
             .collect::<Vec<_>>();
         reply(
             &mut rt,
-            &rx.try_recv().unwrap(),
+            &past_checkout(&rx).unwrap(),
             json!([
                 {"id":"agent","driver":"codex","name":"Short","models":[{"slug":"demo","name":"Demo"}]},
                 {"id":"other","driver":"claudeAgent","name":"Long","models":models}
@@ -5911,7 +5937,7 @@ mod tests {
             rt.frame(1. / 60.);
             let sub = rx
                 .try_iter()
-                .find(|v| v["method"] == "stream.subscribe")
+                .find(|v| v["params"]["id"] == "threads.thread")
                 .unwrap();
             let pending = provider(&mut rt);
             assert_eq!(sub["params"]["after"].is_number(), saved);
@@ -6554,6 +6580,8 @@ mod tests {
         rt.frame(0.3);
         rt.click("draft-folder");
         rt.frame(0.3);
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
         offline(&mut rt);
         restore_sidebar(&mut rt);
         refresh(&mut rt);
@@ -6564,7 +6592,7 @@ mod tests {
         );
         rt.click("send");
         rt.frame(0.2);
-        let create = rx.try_recv().unwrap();
+        let create = past_checkout(&rx).unwrap();
         assert_create(
             &create,
             json!({
@@ -9421,7 +9449,7 @@ diff --git a/unresolved "b/\377"
     }
 
     fn checkout_read(rx: &Receiver<Value>, folder: &str) -> Value {
-        let git = rx.try_recv().expect("read selected checkout");
+        let git = past_checkout(rx).expect("read selected checkout");
         assert_eq!(
             git["params"],
             json!({"id":"git.refresh","input":{"folder":folder,"omitFiles":true}})

@@ -449,7 +449,7 @@ fn add_project_ignores_stale_browse_replies_and_handles_new_project_and_git_url(
     );
     rt.frame(0.3);
     assert!(rt.find("vorea-id").is_some());
-    assert!(rx.try_recv().is_err());
+    assert!(past_checkout(&rx).is_err());
 
     rt.click("add-project");
     rt.frame(0.1);

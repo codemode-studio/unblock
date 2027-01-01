@@ -59,6 +59,8 @@ const Candidate = Schema.Struct({
   reason: Schema.String,
   runs: Schema.optional(Schema.Int),
   cpus: Schema.optional(Schema.Int),
+  /** Its checkout of the asked folder's repository, where a linked machine has one. */
+  folder: Schema.optional(Schema.String),
 });
 type Candidate = typeof Candidate.Type;
 
@@ -296,6 +298,7 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
           reason: runs === undefined || cpus === undefined ? "answering" : busy(runs, cpus),
           ...(runs === undefined ? {} : { runs }),
           ...(cpus === undefined ? {} : { cpus }),
+          ...(target === undefined ? {} : { folder: target.folder }),
         },
         folder: target?.folder ?? null,
         key: link.machine,

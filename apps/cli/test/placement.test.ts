@@ -149,7 +149,12 @@ const waitingOnB = (count: number) =>
 
 interface Options {
   readonly auto: string | null;
-  readonly candidates: ReadonlyArray<{ machine: string; eligible: boolean; reason: string }>;
+  readonly candidates: ReadonlyArray<{
+    machine: string;
+    eligible: boolean;
+    reason: string;
+    folder?: string;
+  }>;
 }
 
 describe("placing a new thread", () => {
@@ -175,6 +180,7 @@ describe("placing a new thread", () => {
         ["b", true],
         ["c", true],
       ]);
+      expect(untouched.candidates.map(({ folder }) => folder)).toEqual([undefined, b.repo, c.repo]);
 
       await here.run(
         invoke("settings.set", { id: "threads.placement", value: { b: "normal", c: "normal" } }),
