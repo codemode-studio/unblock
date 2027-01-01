@@ -219,16 +219,23 @@ export const loggedSince = (kernel: Kernel, from: number, ...parts: ReadonlyArra
     .slice(from)
     .filter((line) => parts.every((part) => line.includes(part)));
 
-/** Resolves once the kernel's log has what `found` looks for. */
+/**
+ * Resolves once the kernel's log has what `found` looks for. `tail` follows the log, because macOS
+ * tells a folder's watcher nothing about a file while it stays open.
+ */
 export const inLog = (kernel: Kernel, found: () => boolean) =>
-  new Promise<void>((resolve) => {
-    const watcher = NodeFS.watch(NodePath.join(kernel.home, "logs"), () => check());
-    const check = () => {
+  new Promise<void>((resolve, reject) => {
+    const log = NodePath.join(kernel.home, "logs", "kernel.log");
+    const tail = NodeChildProcess.spawn("tail", ["-n", "+1", "-f", log], {
+      stdio: ["ignore", "pipe", "ignore"],
+      ...runOptions(),
+    });
+    tail.once("error", reject);
+    tail.stdout.on("data", () => {
       if (!found()) return;
-      watcher.close();
+      tail.kill();
       resolve();
-    };
-    check();
+    });
   });
 
 const loggedOf = (message: string) => (kernel: Kernel, from: number, command: string) =>

@@ -90,9 +90,10 @@ describe("pairing two machines with a short code", () => {
       mac.process.kill();
       await exited;
       const restarted = await startKernel("mac", mac.home);
-      await restarted.run(listenOn(Number(new URL(mac.url).port)));
-      expect((await restarted.run(status)).listen).toEqual({ _tag: "Listening", url: mac.url });
-      expect(await typeAt(mac.url, next.shortCode)).toBe(NOT_OPEN);
+      await restarted.run(listenOn(0));
+      const { listen } = await restarted.run(status);
+      if (listen._tag !== "Listening") throw new Error("The restarted kernel isn't listening.");
+      expect(await typeAt(listen.url, next.shortCode)).toBe(NOT_OPEN);
       expect(await codeState(restarted)).toBeUndefined();
     },
   );

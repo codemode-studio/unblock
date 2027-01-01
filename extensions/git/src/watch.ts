@@ -3,6 +3,7 @@ import * as NodePath from "node:path";
 
 import type * as GitVcsDriver from "@unblock/orchestration/vcs/GitVcsDriver";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -18,6 +19,8 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 const QUIET = Duration.millis(200);
 const LONGEST_WAIT = Duration.seconds(3);
 const MAX_DIRECTORIES = 5_000;
+/** macOS reports nothing that changes in the first moments after a watch starts. */
+const UNREPORTED = Duration.millis(100);
 const STATE_IN_GIT_DIRECTORY = new Set([
   "HEAD",
   "index",
@@ -170,18 +173,30 @@ export const watchCheckout = (
       Queue.offerUnsafe(events, { rescan: renamed && kind !== "git" });
     };
     const watchTree = (tree: string) =>
-      fs.watch(tree, { recursive: true }).pipe(
-        Stream.runForEach((event) =>
-          Effect.sync(() => {
-            const path = NodePath.join(tree, event.path);
-            const kind = wanted.get(NodePath.dirname(path));
-            if (kind !== undefined) {
-              notice(kind, NodePath.basename(path), event._tag !== "Update");
-            }
-          }),
-        ),
-        Effect.ignore,
-      );
+      Effect.gen(function* () {
+        const ready = yield* Deferred.make<void>();
+        yield* Deferred.await(ready).pipe(
+          Effect.andThen(Effect.sleep(UNREPORTED)),
+          Effect.andThen(Queue.offer(events, { rescan: false })),
+          Effect.forkScoped,
+        );
+        yield* fs
+          .watch(tree, {
+            recursive: true,
+            onReady: () => Deferred.doneUnsafe(ready, Exit.void),
+          })
+          .pipe(
+            Stream.runForEach((event) =>
+              Effect.sync(() => {
+                const path = NodePath.join(tree, event.path);
+                const kind = wanted.get(NodePath.dirname(path));
+                if (kind !== undefined) {
+                  notice(kind, NodePath.basename(path), event._tag !== "Update");
+                }
+              }),
+            ),
+          );
+      }).pipe(Effect.scoped, Effect.ignore);
     const watch = (directory: string, kind: Kind) => {
       if (watchers.has(directory)) return;
       try {

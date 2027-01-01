@@ -13,6 +13,7 @@ import type { Bot } from "../../../extensions/bots/src/model.ts";
 import {
   endsOf,
   gatedRelay,
+  inLog,
   invoke,
   type Kernel,
   link,
@@ -142,15 +143,7 @@ const addProject = async (kernel: Kernel, folder: string, remote: string) => {
   return { id: project.id, folder: at };
 };
 const followsThreads = (kernel: Kernel) =>
-  new Promise<void>((resolve) => {
-    const check = () => {
-      if (loggedSince(kernel, 0, "Following threads for automations").length === 0) return;
-      watcher.close();
-      resolve();
-    };
-    const watcher = NodeFS.watch(NodePath.join(kernel.home, "logs"), check);
-    check();
-  });
+  inLog(kernel, () => loggedSince(kernel, 0, "Following threads for automations").length > 0);
 
 beforeAll(async () => {
   makeRoot("bot-moves-");
