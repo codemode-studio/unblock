@@ -279,10 +279,10 @@ fn screen(rt: &mut Runtime<Window>) -> String {
 
 fn menu(rt: &mut Runtime<Window>) {
     let [left, top, _, h] = rect(rt, "terminal-body");
-    let (x, below_quote_bar) = (left + 60., top + h / 2.);
-    rt.pointer_move(x, below_quote_bar);
-    rt.secondary_down(x, below_quote_bar);
-    rt.secondary_up(x, below_quote_bar);
+    let (right_of_quote_bar, y) = (left + 200., top + h / 2.);
+    rt.pointer_move(right_of_quote_bar, y);
+    rt.secondary_down(right_of_quote_bar, y);
+    rt.secondary_up(right_of_quote_bar, y);
     until(rt, "the terminal's menu", |rt| {
         rt.find("terminal-copy").is_some()
     });

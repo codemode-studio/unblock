@@ -170,6 +170,8 @@ fn a_custom_snooze_refuses_what_has_passed_and_counts_a_duration_from_the_press(
     );
     rt.click("snooze-date");
     rt.frame(0.3);
+    press(&mut rt, rune::Key::PageUp);
+    rt.frame(0.1);
     rt.click(&today);
     rt.frame(0.3);
     retype(&mut rt, "snooze-time", "12:00 AM");

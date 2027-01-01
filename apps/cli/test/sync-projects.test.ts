@@ -133,6 +133,7 @@ describe("syncing projects between two computers", () => {
       const folder = NodePath.join(mac.home, "clones", "from-the-address");
       await mac.run(invoke("threads.clone", { url: vorea!.address, folder }));
       await until(mac, (now) => !offered(now));
+      await caughtUp(pc, mac);
       const cloned = (await projects(mac)).find(({ workspaceRoot }) => workspaceRoot === folder);
       const last = await status(mac);
 
@@ -254,6 +255,7 @@ describe("syncing projects between two computers", () => {
       );
       await add(mac, second.workspaceRoot, { repository: REPOSITORY });
       await until(mac, (now) => !offered(now));
+      await caughtUp(pc, mac);
 
       expect(beside).toEqual(["Shared", "Experiments"]);
       expect(unclear).toEqual([[], ["Shared", "Experiments"], ["Shared"]]);
