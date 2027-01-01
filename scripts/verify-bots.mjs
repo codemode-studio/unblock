@@ -130,4 +130,19 @@ export async function checkBots(tools) {
   passed("The bot's panel closes for every bot and opens again beside a narrow chat");
   resize(1280, 800);
   await capture("bot-long-light");
+
+  const notice =
+    "The Scripted agent's terms don't allow automations on its Coding Plan or Token Plan. Use an API key instead.";
+  await run("scripted.offer-again", { unattended: { allowed: true, notice } });
+  await run("settings.set", { id: "bots.defaultModel", value: modelSelection });
+  await tap("spaces");
+  await tap("open-settings");
+  await tap("settings-nav-bots");
+  await wait({ text: notice });
+  await capture("bot-default-model-notice");
+  await run("scripted.offer-again", {});
+  await run("settings.reset", { id: "bots.defaultModel" });
+  await key("Escape");
+  await gone("settings-nav-bots");
+  passed("The default model for new bots shows what its agent's terms limit");
 }

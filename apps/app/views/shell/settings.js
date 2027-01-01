@@ -722,6 +722,7 @@ module.exports = function createView({
     title,
     hint,
     issue,
+    notice,
     disabled,
     leadingControls = [],
     rightControl,
@@ -740,13 +741,14 @@ module.exports = function createView({
             wrap: true,
           })
         : null,
+      notice,
     ]);
 
     return row(
       {
         key: "setting-row-" + setting.id,
         w: "full",
-        ...(issue || hint ? { minH: 54, py: 7 } : { h: 43 }),
+        ...(issue || hint || notice ? { minH: 54, py: 7 } : { h: 43 }),
         align: "center",
         gap: 10,
         shrink: false,

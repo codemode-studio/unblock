@@ -217,11 +217,27 @@ const botOn = (instanceId: string) =>
   });
 
 const startAs = (instanceId: string, who: Caller["who"]) =>
-  invoke(
+  invoke<{ threadId: string }>(
     "threads.create",
     { folder: folder(), modelSelection: swift(instanceId), accessMode: "approval-required" },
     { who, level: "full-access" },
   );
+
+const inThread = (threadId: string) =>
+  ({ who: "agent", thread: threadId, level: "full-access" }) as const;
+
+const sendAs = (threadId: string, caller: Caller, input: object = {}) =>
+  invoke("threads.send", { threadId, text: "hang until stopped", ...input }, caller);
+
+const startFrom = (threadId: string, instanceId: string) =>
+  invoke<{ threadId: string }>(
+    "threads.create",
+    { folder: folder(), modelSelection: swift(instanceId), accessMode: "approval-required" },
+    inThread(threadId),
+  );
+
+const delegateFrom = (threadId: string) =>
+  invoke("threads.delegate", { task: "hello", modelSelection: swift("kimi") }, inThread(threadId));
 
 /** Waits until the thread's stream carries `text`, so the agent has the prompt. */
 const shows = (threadId: string, text: string) =>
@@ -629,6 +645,60 @@ describe("ACP agents", () => {
           notice: { allowed: true, notice: expect.stringContaining("Token Plan") },
           started: "done",
         },
+      });
+    },
+  );
+
+  it(
+    "holds an automation's or bot's thread, and the threads its agent starts, to those terms until a person writes there",
+    SLOW,
+    async () => {
+      const automation = { who: "automation", level: "full-access" } as const;
+      const result = await run(
+        Effect.gen(function* () {
+          const { threadId: ofBot } = yield* startAs("opencode", "bot");
+          const { threadId } = yield* startAs("opencode", "automation");
+          yield* sendAs(threadId, automation);
+          yield* shows(threadId, "Working on it");
+          const { threadId: child } = yield* startFrom(threadId, "opencode");
+          const unattended = {
+            bot: yield* outcome(startFrom(ofBot, "kimi")),
+            starts: yield* outcome(startFrom(threadId, "kimi")),
+            sends: yield* outcome(
+              sendAs(child, inThread(threadId), { modelSelection: swift("kimi") }),
+            ),
+            delegates: yield* outcome(delegateFrom(threadId)),
+            child: yield* outcome(startFrom(child, "kimi")),
+          };
+          yield* send(threadId, "hang until stopped");
+          const attended = {
+            starts: yield* outcome(startFrom(threadId, "kimi")),
+            delegates: yield* outcome(delegateFrom(threadId)),
+          };
+          yield* invoke("threads.interrupt", { threadId });
+
+          const byPerson = yield* thread("kimi");
+          const overLink = { who: "agent", level: "full-access" } as const;
+          const fromAnotherMachine = {
+            automation: yield* outcome(sendAs(byPerson, overLink, { unattended: true })),
+            agent: yield* outcome(sendAs(byPerson, overLink)),
+          };
+          yield* invoke("threads.interrupt", { threadId: byPerson });
+          return { unattended, attended, fromAnotherMachine };
+        }),
+      );
+
+      const refused = expect.stringContaining("Kimi's terms allow only interactive use");
+      expect(result).toEqual({
+        unattended: {
+          bot: refused,
+          starts: refused,
+          sends: refused,
+          delegates: refused,
+          child: refused,
+        },
+        attended: { starts: "done", delegates: "done" },
+        fromAnotherMachine: { automation: refused, agent: "done" },
       });
     },
   );

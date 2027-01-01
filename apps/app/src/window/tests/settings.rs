@@ -1364,6 +1364,7 @@ fn new_bot_model_saves_effort_and_speed_and_resets_to_provider_default() {
     rt.click("settings-nav-bots");
     rt.frame(0.2);
     let catalog = json!([{"id":"agent","name":"Demo","driver":"codex","available":true,
+    "unattended":{"allowed":true,"notice":"Use an API key."},
     "models":[{"slug":"base","name":"Base model"},{"slug":"demo","name":"Demo model","capabilities":{"optionDescriptors":[
       {"id":"effort","type":"select","label":"Effort","options":[{"id":"low","label":"Low"},{"id":"high","label":"High"}]},
       {"id":"fastMode","type":"boolean","label":"Fast"}
@@ -1371,6 +1372,7 @@ fn new_bot_model_saves_effort_and_speed_and_resets_to_provider_default() {
     let initial_providers = next_page_rpc(&rx, "threads.providers");
     reply(&mut rt, &initial_providers, catalog.clone());
     assert!(shows(&rt, "Base model"));
+    assert!(shows(&rt, "Use an API key."));
     rt.click("setting-model");
     rt.frame(0.2);
     reply(

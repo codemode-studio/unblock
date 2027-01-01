@@ -131,6 +131,7 @@ interface Wanted {
   readonly folder: string | null;
   readonly model: Model;
   readonly accessMode?: AccessLevel | undefined;
+  readonly unattended?: boolean | undefined;
 }
 /** As long as a dial waits for a machine that took the connection, such as one whose kernel SSH starts, and its answer. */
 const ASK_DEADLINE = "12 seconds";
@@ -192,9 +193,9 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
   const placing = yield* KeyedLock.make<string>();
   const weights = Setting.get(Weights).pipe(Effect.orElseSucceed(() => ({})));
 
-  const here = ({ caller, folder, model }: Wanted) =>
+  const here = ({ caller, folder, model, unattended }: Wanted) =>
     Effect.gen(function* () {
-      const usable = yield* Effect.result(drive.checkModel(model, caller));
+      const usable = yield* Effect.result(drive.checkModel(model, caller, unattended));
       const runs = yield* drive.runningCount.pipe(Effect.orElseSucceed(() => 0));
       const cpus = NodeOS.availableParallelism();
       return {
@@ -276,7 +277,10 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
         return no(answer.agent.reason ?? `${wanted.model.instanceId} isn't available there`);
       }
       if (!answer.agent.modelListed) return no(`no model ${wanted.model.model} there`);
-      const refused = Provider.refusesUnattended(wanted.caller, answer.agent);
+      const refused = Provider.refusesUnattended(
+        yield* drive.isUnattended(wanted.caller, wanted.unattended),
+        answer.agent,
+      );
       if (refused !== undefined) return no(refused);
       const target = answer.targets[0];
       if (wanted.folder !== null && target === undefined) {
@@ -346,24 +350,25 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
   ) =>
     chosen.machine === HERE
       ? drive.startThread(input, caller)
-      : links
-          .call(chosen.machine, {
-            command: "threads.create",
-            input: { ...input, folder: chosen.folder },
-            caller,
-          })
-          .pipe(
-            Effect.flatMap((output) =>
-              decodeCreated(output).pipe(
-                Effect.mapError(
-                  () =>
-                    new Command.Failure({
-                      reason: `${chosen.machine} started the thread but answered in a way this machine can't read. Read it there with machines.call threads.list.`,
-                    }),
-                ),
+      : drive.isUnattended(caller, input.unattended).pipe(
+          Effect.flatMap((unattended) =>
+            links.call(chosen.machine, {
+              command: "threads.create",
+              input: { ...input, folder: chosen.folder, ...(unattended ? { unattended } : {}) },
+              caller,
+            }),
+          ),
+          Effect.flatMap((output) =>
+            decodeCreated(output).pipe(
+              Effect.mapError(
+                () =>
+                  new Command.Failure({
+                    reason: `${chosen.machine} started the thread but answered in a way this machine can't read. Read it there with machines.call threads.list.`,
+                  }),
               ),
             ),
-          );
+          ),
+        );
 
   /** The caller's uploads on `machine`, made as the caller does when it attaches a file there. */
   const uploadsOn = (machine: string, caller: Caller) => {
@@ -459,6 +464,7 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
         folder: rest.folder,
         model: rest.modelSelection,
         accessMode: rest.accessMode,
+        unattended: rest.unattended,
       };
       const downstream = `place:${id}`;
       const attempt = (

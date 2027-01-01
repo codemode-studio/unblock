@@ -329,6 +329,17 @@ fn an_agent_whose_terms_rule_out_automations_is_never_offered_to_one() {
     click(&mut rt, "automation-new");
     click(&mut rt, "automation-scratch");
     assert!(shows(&rt, "Use an API key.") && !shows(&rt, "Only interactive use."));
+
+    click(&mut rt, "automation-cancel");
+    click(&mut rt, "automation-describe-0");
+    rt.paste("Sweep every night");
+    settle(&mut rt);
+    click(&mut rt, "automation-describe-create");
+    assert_eq!(
+        call(&rx, "threads.create")["params"]["input"]["modelSelection"],
+        kimi,
+        "writing one is a chat with the person who asked"
+    );
 }
 
 #[test]

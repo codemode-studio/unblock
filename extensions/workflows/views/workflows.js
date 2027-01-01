@@ -131,7 +131,7 @@ module.exports = function createWorkflows({
   kinds,
   nameProject,
   automations,
-  readyModel,
+  chatModel,
   readyAccess,
   setup,
 }) {
@@ -549,7 +549,7 @@ module.exports = function createWorkflows({
   const wherever = () => (guide ? " The guide is " + guide + "." : "");
 
   function ask(text, instructions, onOpen) {
-    const modelSelection = readyModel(null);
+    const modelSelection = chatModel();
     if (!modelSelection || agent.busy() || !ctx.connected) return;
     const start = () =>
       agent.start(text, instructions, { modelSelection, accessMode: "full-access", onOpen });
@@ -828,7 +828,7 @@ module.exports = function createWorkflows({
   const stepsOf = ({ outline }) => (outline?.length ? outline : example?.steps);
 
   function changeBox(definition) {
-    if (!readyModel(null)) return null;
+    if (!chatModel()) return null;
     const busy = agent.busy();
     return row(
       {
@@ -1267,7 +1267,7 @@ module.exports = function createWorkflows({
   }
 
   function describeBox(width) {
-    if (!readyModel(null)) {
+    if (!chatModel()) {
       return automations.modelsRead()
         ? button({
             key: "workflow-connect",

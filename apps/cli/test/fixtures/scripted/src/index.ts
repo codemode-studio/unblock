@@ -173,7 +173,12 @@ export default Extension.make({
     );
     const usage = Provider.reportedUsageLimits();
     let offered: Scope.Closeable | undefined;
-    const offer = (unavailable?: string, textGeneration = true, switchesModeInSession = true) =>
+    const offer = (
+      unavailable?: string,
+      textGeneration = true,
+      switchesModeInSession = true,
+      unattended?: Provider.Unattended,
+    ) =>
       Effect.gen(function* () {
         modeSwitchInSession = switchesModeInSession;
         if (offered !== undefined) yield* Scope.close(offered, Exit.void);
@@ -189,6 +194,7 @@ export default Extension.make({
             supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"],
             textGeneration,
             textFromCode: textGeneration,
+            ...(unattended === undefined ? {} : { unattended }),
             auth: {
               status: "authenticated",
               label: "Scripted account",
@@ -247,11 +253,12 @@ export default Extension.make({
           unavailable: Schema.optional(Schema.String),
           textGeneration: Schema.optional(Schema.Boolean),
           switchesModeInSession: Schema.optional(Schema.Boolean),
+          unattended: Schema.optional(Provider.Unattended),
         }),
         Schema.Struct({}),
       ),
-      ({ unavailable, textGeneration, switchesModeInSession }) =>
-        offer(unavailable, textGeneration, switchesModeInSession).pipe(Effect.as({})),
+      ({ unavailable, textGeneration, switchesModeInSession, unattended }) =>
+        offer(unavailable, textGeneration, switchesModeInSession, unattended).pipe(Effect.as({})),
     );
     yield* ExtensionPoint.contribute(ThreadIssues.point, {
       descriptor: { title: "Scripted issues" },

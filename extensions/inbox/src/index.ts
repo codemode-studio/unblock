@@ -488,6 +488,7 @@ export default Extension.make({
               modelSelection: input.modelSelection,
               accessMode: input.accessMode,
               title: listed(item).ref,
+              unattended: caller.who === "automation" || caller.who === "bot",
               ...(input.workspace === undefined ? {} : { workspace: { type: input.workspace } }),
             },
             as,

@@ -108,6 +108,7 @@ function makePickerView(host, settingId, { writer = false, fallback, unattended 
         title,
         hint,
         disabled,
+        notice: picker.shown.notice,
         rightControl: picker.trigger,
         extra: [picker.overlay, picker.options],
       });

@@ -337,7 +337,12 @@ const makeThreads = (
             };
         const started = { threadId, ...(machine === HERE ? {} : { machine }) };
         if (input.text === undefined) return { ...started, runId: null };
-        const message = { threadId, text: input.text, messageId: `bot.${requestId}` };
+        const message = {
+          threadId,
+          text: input.text,
+          messageId: `bot.${requestId}`,
+          unattended: true,
+        };
         if (machine === HERE) {
           const { runId } = yield* call(input.accessMode, "threads.send", message, Sent);
           return { ...started, runId };

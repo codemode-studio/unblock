@@ -236,7 +236,7 @@ module.exports = function createPage({
       openSettings,
       kinds,
       nameProject,
-      readyModel,
+      chatModel,
       readyAccess,
       setup: {
         controls: workControls,
@@ -451,7 +451,7 @@ module.exports = function createPage({
   const projectOf = (id) => ctx.projects.get(id);
   const projectTitle = (id) => projectOf(id)?.title ?? (ctx.projectsReady ? "Deleted project" : "");
 
-  function readyModel(projectId) {
+  function readyModel(projectId, suits = worksUnattended) {
     const chosen = [
       projectOf(projectId)?.defaultModelSelection,
       ctx.preferences["threads.defaultModel"],
@@ -459,12 +459,15 @@ module.exports = function createPage({
       (each) =>
         each?.instanceId &&
         each.model &&
-        worksUnattended(providers?.find(({ id }) => id === each.instanceId)),
+        suits(providers?.find(({ id }) => id === each.instanceId)),
     );
     if (chosen) return chosen;
-    const [provider] = readyProviders();
+    const [provider] = readyProviders(suits);
     return provider ? { instanceId: provider.id, model: provider.models[0].slug } : null;
   }
+
+  /** For a chat with the person, who asks an agent to write something. */
+  const chatModel = () => readyModel(null, () => true);
 
   function readyAccess(projectId) {
     return (
@@ -693,7 +696,7 @@ module.exports = function createPage({
 
   function ask() {
     const text = request.trim();
-    const modelSelection = readyModel(null);
+    const modelSelection = chatModel();
     if (!text || !modelSelection || !ctx.connected) return;
     agent.start(
       "Set up a task: " + text,
@@ -950,14 +953,14 @@ module.exports = function createPage({
     openMenu = openMenu === name ? null : name;
   }
 
-  const readyProviders = () =>
+  const readyProviders = (suits = worksUnattended) =>
     (providers ?? []).filter(
       (each) =>
         each.available !== false &&
         each.installed !== false &&
         each.auth?.status !== "unauthenticated" &&
         each.models?.length &&
-        worksUnattended(each),
+        suits(each),
     );
 
   const linkTo = (id) => links.find((each) => each.machine === id);
@@ -1634,7 +1637,7 @@ module.exports = function createPage({
     );
 
   function describeBox(width) {
-    const ready = !!readyModel(null);
+    const ready = !!chatModel();
     if (!ready) {
       return providers
         ? button({

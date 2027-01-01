@@ -758,12 +758,9 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   const terminalSignIn = signInTerminal({
     invoke: (target, command, input) =>
       host ? host.invokeOnMachine(target, command, input) : invoke(command, input),
-    onEnd(p, problem) {
-      if (problem) {
-        authErrors.set(p.id, problem);
-        return;
-      }
-      if (connectingId === p.id) connectingId = null;
+    onFailure: (p, problem) => authErrors.set(p.id, problem),
+    onExit(p, signedIn) {
+      if (signedIn && connectingId === p.id) connectingId = null;
       const extension = runtimeFor(p)?.extension;
       if (extension) pendingProbes.set(extension, false);
       refresh();

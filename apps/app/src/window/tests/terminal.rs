@@ -836,7 +836,7 @@ fn a_recorded_terminal_answers_what_is_typed() {
 }
 
 #[test]
-fn an_agents_own_sign_in_runs_over_settings_and_rechecks_the_agent_once_it_succeeds() {
+fn an_agents_own_sign_in_runs_over_settings_and_rechecks_the_agent_however_it_ends() {
     let shell = Shell::new();
     let (mut rt, rx) = header_on(shell.runtime());
     workspace_action(&mut rt, "open-settings");
@@ -860,15 +860,16 @@ fn an_agents_own_sign_in_runs_over_settings_and_rechecks_the_agent_once_it_succe
         rt.frame(0.2);
     };
     click(&mut rt, "settings-nav-providers");
+    let signed_out = json!([{"id": "claudeAgent", "name": "Claude Code", "driver": "claudeAgent",
+        "installed": true, "available": false, "auth": {"status": "unauthenticated"},
+        "terminalSignIn": true, "canLogout": true, "models": [],
+        "authMethods": [
+            {"id": "claudeai", "name": "Claude subscription", "type": "agent"},
+            {"id": "console", "name": "Anthropic Console", "type": "agent"}]}]);
     reply(
         &mut rt,
         &next_page_rpc(&rx, "threads.providers"),
-        json!([{"id": "claudeAgent", "name": "Claude Code", "driver": "claudeAgent",
-            "installed": true, "available": false, "auth": {"status": "unauthenticated"},
-            "terminalSignIn": true, "canLogout": true, "models": [],
-            "authMethods": [
-                {"id": "claudeai", "name": "Claude subscription", "type": "agent"},
-                {"id": "console", "name": "Anthropic Console", "type": "agent"}]}]),
+        signed_out.clone(),
     );
     assert!(rt.find("provider-copy-command").is_none());
 
@@ -893,6 +894,10 @@ fn an_agents_own_sign_in_runs_over_settings_and_rechecks_the_agent_once_it_succe
     until(&mut rt, "the keyboard in the sign-in", |rt| on_terminal(rt));
     shell.says(json!({"type": "exited", "exitCode": 1}));
     until(&mut rt, "a way to try again", |rt| shows(rt, "Try again"));
+    let recheck = next_page_rpc(&rx, "agent-claude.refresh");
+    reply(&mut rt, &recheck, json!([]));
+    reply(&mut rt, &next_page_rpc(&rx, "threads.providers"), signed_out);
+    assert!(rt.find("provider-sign-in-terminal").is_some());
 
     click(&mut rt, "terminal-restart");
     let close = next_page_rpc(&rx, "terminal.close");

@@ -101,6 +101,16 @@ const ranBy = (automationId: string) =>
     );
   });
 
+const answer = (of: { threadId?: string } = {}) =>
+  Effect.gen(function* () {
+    const { turn, threadId } = (yield* invoke("scripted.next-turn", of)) as {
+      turn: number;
+      threadId: string;
+    };
+    yield* invoke("scripted.complete", { turn });
+    return threadId;
+  });
+
 const CHUNK_BYTES = 160 * 1024;
 const sha256 = (bytes: Buffer) => NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 const beginning = (name: string, bytes: Buffer) => ({
@@ -462,6 +472,67 @@ describe("placing a new thread", () => {
       expect(await threadsOn(b)).toHaveLength(1);
       expect(await here.run(ranBy(fromPerson ?? ""))).toBe("succeeded");
       expect(await threadsOn(b)).toHaveLength(2);
+    },
+  );
+
+  it(
+    "holds the threads an automation or a bot has on another machine to what their agent's terms allow there",
+    SLOW,
+    async () => {
+      const [here, b] = await Promise.all([machine("here"), machine("b")]);
+      await link(here, b);
+      await here.run(invoke("settings.set", { id: "threads.placement", value: { b: "prefer" } }));
+      const startsFrom = (thread: string) =>
+        why(
+          invoke(
+            "threads.create",
+            { folder: b.repo, modelSelection: scripted, accessMode: "full-access" },
+            { who: "agent", thread, level: "full-access" },
+          ),
+        );
+      const { project } = (await here.run(invoke("projects.add", { folder: here.repo }))) as {
+        project: { id: string };
+      };
+      const { automation } = (await here.run(
+        invoke("automations.create", {
+          name: "Sweep",
+          triggers: [{ kind: "manual" }],
+          prompt: "Sweep the floor.",
+          modelSelection: scripted,
+          accessMode: "full-access",
+          projectId: project.id,
+          threadMode: "continue",
+        }),
+      )) as { automation: { id: string } };
+      const first = here.run(ranBy(automation.id));
+      const threadId = await b.run(answer());
+      expect(await first).toBe("succeeded");
+
+      const { bot } = (await here.run(
+        invoke("bots.create", {
+          name: "Auto",
+          modelSelection: scripted,
+          accessMode: "full-access",
+        }),
+      )) as { bot: { id: string } };
+      const ofBot = (await here.run(
+        invoke("bots.startThread", {
+          bot: bot.id,
+          projectId: project.id,
+          workspace: "folder",
+          requestId: "tidy",
+          text: "Tidy the README.",
+        }),
+      )) as { threadId: string; machine?: string };
+      expect(ofBot.machine).toBe("b");
+      await b.run(answer({ threadId: ofBot.threadId }));
+
+      const notice = "Interactive use only.";
+      await b.run(invoke("scripted.offer-again", { unattended: { allowed: false, notice } }));
+      expect(await b.run(startsFrom(threadId))).toContain(notice);
+      expect(await b.run(startsFrom(ofBot.threadId))).toContain(notice);
+      const ran = b.run(Effect.as(answer({ threadId }), "ran")).catch(() => "never ran");
+      expect(await Promise.race([ran, here.run(ranBy(automation.id))])).toBe("failed");
     },
   );
 });

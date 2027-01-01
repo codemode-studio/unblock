@@ -5,6 +5,7 @@ import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
 
 import * as KernelClient from "@unblock/client";
+import type { Caller } from "@unblock/contracts/caller";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -78,10 +79,10 @@ export const startKernel = async (name: string, home = newHome(name)) => {
   return { home, process: kernel, run };
 };
 
-export const invoke = (id: string, input: unknown = {}) =>
+export const invoke = (id: string, input: unknown = {}, caller?: Caller) =>
   Effect.gen(function* () {
     const client = yield* KernelClient.KernelClient;
-    return yield* client["command.invoke"]({ id, input });
+    return yield* client["command.invoke"]({ id, input, caller });
   });
 
 export interface Status {

@@ -82,6 +82,7 @@ import type { Membership } from "./groups.ts";
 import * as Provider from "./provider.ts";
 import * as Origin from "./origin.ts";
 import * as ThreadRead from "./thread-read.ts";
+import type * as Unattended from "./unattended.ts";
 import * as Workspaces from "./workspaces.ts";
 
 type Member = (typeof OrchestrationV2Command.members)[number];
@@ -148,6 +149,7 @@ export const CreateInput = Schema.Struct({
   ),
   startedBy: Origin.StartedBy,
   taskDepth: Schema.optional(NonNegativeInt),
+  unattended: Schema.optional(Schema.Boolean),
 });
 
 export const CreateOutput = Schema.Struct({
@@ -332,6 +334,7 @@ const Send = Command.make("threads.send", {
     instructions: Schema.optional(
       Schema.String.check(Schema.isMaxLength(8_000)).annotate({ description: "For the app only." }),
     ),
+    unattended: Schema.optional(Schema.Boolean),
   }),
   output: Schema.Struct({
     threadId: ThreadId,
@@ -793,16 +796,6 @@ const ownerFor = (caller: Caller, owner: ThreadRead.ThreadOwner | undefined) =>
           "Only an extension running commands as an automation or a bot makes a thread a step of its run; a person, an agent or a linked machine starts a thread of its own.",
         );
 
-const unattendedRefusal = (
-  caller: Caller,
-  instanceId: string,
-  listed: ReadonlyArray<Provider.Descriptor>,
-) =>
-  Provider.refusesUnattended(
-    caller,
-    listed.find(({ id }) => id === instanceId),
-  );
-
 export const register = Effect.fnUntraced(function* (
   agents: Agents,
   linkFolders: Effect.Effect<ReadonlyArray<string>>,
@@ -810,6 +803,7 @@ export const register = Effect.fnUntraced(function* (
   machine: EnvironmentId,
   groups: Membership,
   starts: Origin.Starts,
+  unattended: Unattended.Marks,
   isPrivate: (folder: string) => boolean,
 ) {
   const registry = yield* Registry;
@@ -937,26 +931,50 @@ export const register = Effect.fnUntraced(function* (
         } satisfies ThreadWorkspaces.Workspace,
       };
     });
+  /**
+   * Whether work comes from an automation or a bot, or from a thread one of them drives. `said` is
+   * what the sender says: a link, or an extension acting for a person, hides who started it.
+   */
+  const isUnattended = (caller: Caller, said?: boolean) =>
+    Effect.gen(function* () {
+      if (said ?? (caller.who === "automation" || caller.who === "bot")) return true;
+      let threadId = caller.thread === undefined ? null : ThreadId.make(caller.thread);
+      while (threadId !== null) {
+        if (yield* unattended.has(threadId)) return true;
+        threadId = yield* threadRecord(threadId).pipe(
+          Effect.map(({ lineage }) =>
+            lineage.relationshipToParent === "subagent" ? lineage.parentThreadId : null,
+          ),
+          Effect.orElseSucceed(() => null),
+        );
+      }
+      return false;
+    });
   /** The agent a model choice names, when threads.providers lists it as available with that model. */
-  const checkModel = (selection: ModelSelection, caller: Caller) =>
-    Effect.flatMap(Effect.andThen(agents.checked(selection.instanceId), agents.list), (listed) => {
-      const refused = unattendedRefusal(caller, selection.instanceId, listed);
-      if (refused !== undefined) return refuse(refused);
+  const checkModel = (selection: ModelSelection, caller: Caller, said?: boolean) =>
+    Effect.gen(function* () {
+      yield* agents.checked(selection.instanceId);
+      const listed = yield* agents.list;
+      const refused = Provider.refusesUnattended(
+        yield* isUnattended(caller, said),
+        listed.find(({ id }) => id === selection.instanceId),
+      );
+      if (refused !== undefined) return yield* refuse(refused);
       const agent = listed.find(
         (descriptor) => descriptor.id === selection.instanceId && descriptor.available,
       );
       if (agent === undefined) {
-        return refuse(
+        return yield* refuse(
           agents.reasonFor(selection.instanceId) ??
             `No agent named ${selection.instanceId} is available. Turn on the extension that provides it, or choose an agent from threads.providers.`,
         );
       }
-      return agent.models === undefined ||
-        agent.models.some((model) => model.slug === selection.model)
-        ? Effect.succeed(agent)
-        : refuse(
-            `${agent.name} has no model ${selection.model}. Choose one of the models threads.providers lists for ${agent.id}.`,
-          );
+      if (agent.models?.some((model) => model.slug === selection.model) === false) {
+        return yield* refuse(
+          `${agent.name} has no model ${selection.model}. Choose one of the models threads.providers lists for ${agent.id}.`,
+        );
+      }
+      return agent;
     });
   /** As `ownThread`, and a thread's agent also acts on the tasks it delegated. */
   const ownThreadOrTask = (caller: Caller, threadId: ThreadId) =>
@@ -1213,7 +1231,7 @@ export const register = Effect.fnUntraced(function* (
     Effect.gen(function* () {
       yield* atLeast(caller, input.accessMode, `Starting a thread at ${input.accessMode}`);
       const owner = yield* ownerFor(caller, input.owner);
-      yield* checkModel(input.modelSelection, caller);
+      yield* checkModel(input.modelSelection, caller, input.unattended);
       if (input.folder === null && fenced(caller)) {
         return yield* refuse("Work from a link needs a repository listed in threads.linkFolders.");
       }
@@ -1283,11 +1301,14 @@ export const register = Effect.fnUntraced(function* (
   /** Starts a thread here as `caller`; the same requestId and input give the same thread. */
   const startThread = (input: typeof CreateInput.Type, caller: Caller) =>
     Effect.tap(startOnce(input, caller), ({ threadId }) =>
-      starts.remember(threadId, caller, input),
+      Effect.andThen(
+        starts.remember(threadId, caller, input),
+        Effect.when(unattended.set(threadId), isUnattended(caller, input.unattended)),
+      ),
     );
 
   const startOnce = (input: typeof CreateInput.Type, caller: Caller) => {
-    const { requestId, ...asked } = input;
+    const { requestId, unattended: _, ...asked } = input;
     if (requestId === undefined) {
       return create(input, caller, {
         threadId: ThreadId.make(newId("thread")),
@@ -1368,11 +1389,16 @@ export const register = Effect.fnUntraced(function* (
   ) =>
     Effect.gen(function* () {
       const threadId = thread.id;
-      if (input.modelSelection !== undefined) yield* checkModel(input.modelSelection, caller);
-      else {
+      const fromUnattended = yield* isUnattended(caller, input.unattended);
+      if (input.modelSelection !== undefined) {
+        yield* checkModel(input.modelSelection, caller, input.unattended);
+      } else {
         const { instanceId } = thread.modelSelection;
         yield* agents.checked(instanceId);
-        const refused = unattendedRefusal(caller, instanceId, yield* agents.list);
+        const refused = Provider.refusesUnattended(
+          fromUnattended,
+          (yield* agents.list).find(({ id }) => id === instanceId),
+        );
         if (refused !== undefined) return yield* refuse(refused);
       }
       const { messageId, commandId } =
@@ -1419,6 +1445,8 @@ export const register = Effect.fnUntraced(function* (
         ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
         ...provenance(caller),
       };
+      if (fromUnattended) yield* unattended.set(threadId);
+      else if (sending.createdBy === "user") yield* unattended.clear(threadId);
       const sent = yield* (
         attachments.length === 0
           ? threads.sendToThread(sending)
@@ -2165,6 +2193,7 @@ export const register = Effect.fnUntraced(function* (
         commandId: CommandId.make(newId("command")),
         threadId,
       });
+      yield* Effect.forEach([threadId, ...chats], unattended.clear, { discard: true });
       const afterDeletion = (error: { readonly message: string }) =>
         new Command.Failure({ reason: `Thread ${threadId} is deleted, but ${error.message}` });
       yield* Effect.forEach(
@@ -2231,6 +2260,7 @@ export const register = Effect.fnUntraced(function* (
     dispatch,
     failure,
     checkModel,
+    isUnattended,
     linkFolder,
     linkRepository,
     underLinkCaps,

@@ -8,7 +8,7 @@ const HEIGHT = 380;
 let serial = 0;
 
 /** An agent's own sign-in program, in a terminal over the page. `target` is where it runs. */
-module.exports = function signInTerminal({ invoke, onEnd }) {
+module.exports = function signInTerminal({ invoke, onExit, onFailure }) {
   let current = null;
   /** The calls that close a terminal, and those still opening one that nobody waits for. */
   const closing = new Map();
@@ -68,10 +68,10 @@ module.exports = function signInTerminal({ invoke, onEnd }) {
   function heard(told) {
     if (!current || told.status !== "exited" || current.exited) return;
     current.exited = true;
-    if (told.exitCode !== 0) return;
     const { provider } = current;
-    close();
-    onEnd(provider, null);
+    const signedIn = told.exitCode === 0;
+    if (signedIn) close();
+    onExit(provider, signedIn);
   }
 
   return {
@@ -89,7 +89,7 @@ module.exports = function signInTerminal({ invoke, onEnd }) {
       if (frame.error) {
         const { provider } = current;
         forget();
-        onEnd(provider, rpc.reason(frame.error, "The terminal couldn’t open."));
+        onFailure(provider, rpc.reason(frame.error, "The terminal couldn’t open."));
       } else started(frame.result);
       return true;
     },

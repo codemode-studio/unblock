@@ -809,7 +809,16 @@ describe("the inbox", IN_ORDER, () => {
         "needs the auto level",
       );
       expect(await count()).toBe(before + 1);
-      await start(pull, monodriveAgain);
+      const interactiveOnly = { allowed: false, notice: "Interactive use only." };
+      await kernel.run(invoke("scripted.offer-again", { unattended: interactiveOnly }));
+      try {
+        expect(
+          await kernel.run(refusal(command, request, { who: "automation", level: "auto" })),
+        ).toContain(interactiveOnly.notice);
+        await start(pull, monodriveAgain);
+      } finally {
+        await kernel.run(invoke("scripted.offer-again", {}));
+      }
     },
   );
 

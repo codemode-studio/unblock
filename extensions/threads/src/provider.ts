@@ -249,12 +249,12 @@ const withoutAccount = ({ signIn: _signIn, ...descriptor }: Descriptor): Descrip
   return { ...descriptor, auth };
 };
 
-/** Why this caller may not put the agent to work, when its terms rule out automations and bots. */
+/** Why the agent may not take this work, when its terms rule out automations and bots. */
 export const refusesUnattended = (
-  caller: Caller,
+  isUnattended: boolean,
   descriptor: Pick<Descriptor, "unattended"> | undefined,
 ) =>
-  (caller.who === "automation" || caller.who === "bot") && descriptor?.unattended?.allowed === false
+  isUnattended && descriptor?.unattended?.allowed === false
     ? descriptor.unattended.notice
     : undefined;
 

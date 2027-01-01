@@ -93,6 +93,7 @@ import * as Storage from "./storage.ts";
 import * as Offered from "./offered.ts";
 import * as Subagents from "./subagents.ts";
 import * as ThreadStream from "./thread-stream.ts";
+import * as Unattended from "./unattended.ts";
 import { agentCaller, register as offerWorkspaces } from "./workspace-offer.ts";
 import { AgentModelSelection, runs } from "./workspaces.ts";
 import * as Writing from "./writing.ts";
@@ -821,6 +822,7 @@ export default Extension.make({
     const isPrivate = GitFolders.privateIn(kernelHome, NodePath.join(folder, "worktrees"));
     const groups = yield* Groups.membership.pipe(Effect.provideContext(services));
     const starts = yield* Origin.starts;
+    const unattended = yield* Unattended.marks;
     yield* Origin.register(starts).pipe(Effect.provideContext(services));
     const drive = yield* register(
       agents,
@@ -829,6 +831,7 @@ export default Extension.make({
       machine,
       groups,
       starts,
+      unattended,
       isPrivate,
     ).pipe(Effect.provideContext(services));
     yield* Lifecycle.register(drive);

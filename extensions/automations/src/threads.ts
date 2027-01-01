@@ -249,7 +249,7 @@ export const make = (
       call(
         automation,
         "threads.send",
-        { threadId, text, mode, messageId: `automation.${run.id}` },
+        { threadId, text, mode, messageId: `automation.${run.id}`, unattended: true },
         Sent,
         { machine },
       ),
