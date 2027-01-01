@@ -380,7 +380,7 @@
       "upstream": "packages/contracts/src/settings.ts",
       "local": "src/settings.ts",
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
-      "patch": "Allow first-class Grok Build provider instances to run instead of forcing driver === grok disabled"
+      "patch": "Allow first-class Grok Build provider instances to run instead of forcing driver === grok disabled. Agent feedback defaults to off, because this build serves no feedback tool."
     },
     {
       "upstream": "packages/contracts/src/settingsSecretValue.ts",

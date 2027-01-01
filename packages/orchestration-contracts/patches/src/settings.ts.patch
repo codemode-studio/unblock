@@ -1,6 +1,15 @@
 --- a/src/settings.ts
 +++ b/src/settings.ts
-@@ -2019,7 +2019,6 @@ const defaultEnabledForDriver = (driver: ProviderDriverKind): boolean =>
+@@ -1575,7 +1575,7 @@ export const ServerSettings = Schema.Struct({
+   ),
+   agentFeedback: Schema.Struct({
+     mode: AgentFeedbackMode.pipe(
+-      Schema.withDecodingDefaultKey(Effect.succeed("on-request" as const)),
++      Schema.withDecodingDefaultKey(Effect.succeed("off" as const)),
+     ),
+   }).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+   /** This host's telemetry choice. Set it through `server.setTelemetryTier`, which checks locks. */
+@@ -2128,7 +2128,6 @@ const defaultEnabledForDriver = (driver: ProviderDriverKind): boolean =>
  export const resolveProviderInstanceEnabled = (
    instance: Pick<ProviderInstanceConfig, "driver" | "enabled" | "config">,
  ): boolean => {
@@ -8,7 +17,7 @@
    const configEnabled = providerInstanceConfigEnabledFlag(instance.config);
    if (instance.enabled === false || configEnabled === false) {
      return false;
-@@ -2035,7 +2034,6 @@ export const resolveProjectProviderInstanceEnabled = (
+@@ -2144,7 +2143,6 @@ export const resolveProjectProviderInstanceEnabled = (
    const instanceConfig = Object.hasOwn(settings.providerInstances, instanceId)
      ? settings.providerInstances[instanceId]
      : undefined;

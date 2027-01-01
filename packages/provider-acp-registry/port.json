@@ -125,7 +125,7 @@
       "upstream": "packages/provider-acp-registry/src/server/adapter.ts",
       "local": "src/server/adapter.ts",
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
-      "patch": "Exports acpRegistryCapabilities, the capabilities the adapter declares from its settings alone, so an agent's listing carries them without starting its program."
+      "patch": "Exports acpRegistryCapabilities, the capabilities the adapter declares from its settings alone, so an agent's listing carries them without starting its program. OpenCode 2 is listed every tool, because its own search covers them and sends none up front; a short list hid the rest from it. OpenCode 1 sends every schema it is listed, so it keeps the short list, as does one whose version isn't known."
     },
     {
       "upstream": "packages/provider-acp-registry/src/server/auth.ts",

@@ -78,7 +78,7 @@ export const settingsFields = {
 
 const Create = Command.make("automations.create", {
   title: "Create an automation",
-  description: "Starts a project thread or runs a command when triggered.",
+  description: "Starts a project thread or runs a command on a schedule or when an event happens.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({

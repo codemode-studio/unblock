@@ -290,7 +290,6 @@ export const adapterFor = (chosen: Chosen, identity: Identity = DEFAULT_IDENTITY
         driver: DRIVER,
         capabilities,
         compactViaAdvertisedCommand: true,
-        deferMcpTools: "proxy",
         mcpOverHttp: true,
         followAgentWorkState: true,
         preferResumeSession: true,

@@ -13,6 +13,9 @@ export const breakAcp = (isBroken: boolean) => flag("broken", isBroken);
 
 export const signOutAcp = (signedOut: boolean) => flag("signed-out", signedOut);
 
+/** OpenCode 1 sends its model every tool it is listed; OpenCode 2 searches them. */
+export const ageOpenCode = (isOld: boolean) => flag("old-opencode", isOld);
+
 /** Holds every message a fake agent reads from the first one calling `method` until let go. */
 export const holdAcp = (method: string, held: boolean) =>
   flag(`hold-${method.replace("/", "-")}`, held);
@@ -45,7 +48,7 @@ export const acpCalls = () => {
     : [];
 };
 
-/** The Unblock instructions the last fake agent session was given with its first prompt. */
+/** Everything Unblock added to the first prompt of the last fake agent session. */
 export const acpInstructions = () => {
   const file = NodePath.join(folder(), "instructions.txt");
   return NodeFS.existsSync(file) ? NodeFS.readFileSync(file, "utf8") : "";

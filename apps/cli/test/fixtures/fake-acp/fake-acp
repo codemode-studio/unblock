@@ -173,10 +173,15 @@ const textOf = (result) => result?.content?.[0]?.text ?? "";
 const useTools = (server) =>
   overMcp(server, async (request) => {
     const tools = (await request("tools/list")).tools.map((tool) => tool.name);
+    const listedAThread = (result) => result?.isError !== true && textOf(result).includes('"threads"');
+    if (!tools.includes("searchTools")) {
+      const called = await request("tools/call", { name: "threads_list", arguments: {} });
+      return { tools, first: "threads_list in my list", called: listedAThread(called) };
+    }
     const found = textOf(await request("tools/call", { name: "searchTools", arguments: { query: "list threads" } }));
     const first = found.startsWith("{") ? JSON.parse(found).tools[0]?.name : undefined;
     const called = await request("tools/call", { name: "callTool", arguments: { name: first, arguments: {} } });
-    return { tools, first, called: called?.isError !== true && textOf(called).includes('"threads"') };
+    return { tools, first: `${first} by searching`, called: !tools.includes(first) && listedAThread(called) };
   });
 
 const useNotes = (server) =>
@@ -225,9 +230,9 @@ const prompt = async (id, { sessionId, prompt: blocks }) => {
   const text = userText(blocks);
   const instructions = blocks
     .filter((block) => block.type === "text")
-    .map((block) => /<un_instructions>\n([\s\S]*)\n<\/un_instructions>/.exec(block.text)?.[1])
-    .find((found) => found !== undefined);
-  if (instructions !== undefined && state !== "") {
+    .map((block) => block.text.replace(/<user_request>\n[\s\S]*\n<\/user_request>/, ""))
+    .join("\n");
+  if (instructions.includes("<un_instructions>") && state !== "") {
     fs.mkdirSync(state, { recursive: true });
     fs.writeFileSync(path.join(state, "instructions.txt"), instructions);
   }
@@ -266,18 +271,13 @@ const prompt = async (id, { sessionId, prompt: blocks }) => {
     const server = mcpServers.get(sessionId)?.find((entry) => entry.name === "un");
     const used = server === undefined ? undefined : await useTools(server);
     log(`tools ${used === undefined ? "missing" : "listed"}`);
-    const short =
-      used !== undefined &&
-      used.tools.includes("searchTools") &&
-      used.tools.includes("threads_read") &&
-      !used.tools.includes("threads_list");
     update(sessionId, {
       sessionUpdate: "agent_message_chunk",
       content: {
         type: "text",
         text:
-          short && used.first === "threads_list" && used.called
-            ? "I found threads_list and listed threads."
+          used?.called === true
+            ? `I found ${used.first} and listed threads.`
             : `No tools: ${JSON.stringify(used)}`,
       },
     });
@@ -364,7 +364,7 @@ const handle = (message) => {
             promptCapabilities: { audio: false, embeddedContext: true, image: false },
           },
           authMethods: [{ id: "fake-login", name: "Fake login" }],
-          agentInfo: { name, version: "1.2.3" },
+          agentInfo: { name, version: name === "opencode" && !flag("old-opencode") ? "2.6.7" : "1.2.3" },
         },
       });
       return;

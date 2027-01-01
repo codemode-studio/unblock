@@ -61,6 +61,8 @@ const CEILINGS = {
   "big tool output in the lists": { bytes: 0 },
   "big tool output on the thread": { items: 24, bytes: 31_150 },
   "agent's MCP tools": { bytes: 142_300, tools: 224 },
+  "names of the agent's MCP tools": { bytes: 4_350 },
+  "what the agent is told about Unblock": { bytes: 2_300 },
   "agent's short MCP tools": { bytes: 13_700, tools: 11 },
   "agent's listing of the user's MCP tools": { bytes: 24_500 },
   "agent's tool search page": { bytes: 8_060, tools: 8 },
@@ -186,6 +188,7 @@ const Created = Schema.Struct({ threadId: Schema.String });
 const Sent = Schema.Struct({ runId: Schema.String });
 const NextTurn = Schema.Struct({
   turn: Schema.Number,
+  instructions: Schema.String,
   mcp: Schema.optional(Schema.Struct({ url: Schema.String, authorization: Schema.String })),
 });
 type NextTurn = typeof NextTurn.Type;
@@ -840,6 +843,8 @@ describe("what the kernel sends stays within its budget", () => {
           const threadId = yield* createIn("mcp", "Tools");
           const thread = yield* followThread(threadId);
           let tools: ReadonlyArray<unknown> = [];
+          let names: ReadonlyArray<string> = [];
+          let told = "";
           let short: ReadonlyArray<unknown> = [];
           let page: { readonly tools: ReadonlyArray<unknown> } = { tools: [] };
           let listing = "";
@@ -848,6 +853,8 @@ describe("what the kernel sends stays within its budget", () => {
               if (next.mcp === undefined) throw new Error("The scripted turn got no MCP endpoint.");
               tools = await toolsOf(next.mcp.url, next.mcp.authorization);
               short = await toolsOf(next.mcp.url, next.mcp.authorization, SHORT_LIST);
+              names = await (await connect(next.mcp.url, next.mcp.authorization)).tools();
+              told = next.instructions;
               const agent = await connect(next.mcp.url, next.mcp.authorization, SHORT_LIST);
               const found = await agent.call("searchTools", { query: "thread" });
               page = JSON.parse(found.text) as typeof page;
@@ -858,6 +865,8 @@ describe("what the kernel sends stays within its budget", () => {
           for (const name of servers) yield* invokeRaw("mcp-servers.remove", { name });
           return [
             ...violations("agent's MCP tools", { bytes: bytesOf(tools), tools: tools.length }),
+            ...violations("names of the agent's MCP tools", { bytes: bytesOf(names) }),
+            ...violations("what the agent is told about Unblock", { bytes: bytesOf(told) }),
             ...violations("agent's short MCP tools", {
               bytes: bytesOf(short),
               tools: short.length,

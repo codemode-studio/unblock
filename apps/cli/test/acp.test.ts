@@ -16,7 +16,15 @@ import * as Stream from "effect/Stream";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { socketPaths } from "../src/paths.ts";
-import { acpCalls, acpInstructions, acpLogs, breakAcp, holdAcp, signOutAcp } from "./fake-acp.ts";
+import {
+  acpCalls,
+  acpInstructions,
+  acpLogs,
+  ageOpenCode,
+  breakAcp,
+  holdAcp,
+  signOutAcp,
+} from "./fake-acp.ts";
 import "./fake-claude.ts";
 import "./fake-codex.ts";
 import "./fake-tailscale.ts";
@@ -262,6 +270,40 @@ const helloOn = (id: string, model?: string) =>
 const models = (id: string) =>
   Effect.map(listed(id), (agent) => agent?.models?.map((model) => model.slug));
 
+/** The tools `instructions` names that the kernel doesn't serve to agents. */
+const unservedIn = (instructions: string) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    const served = new Set([
+      "searchTools",
+      "callTool",
+      ...(yield* client["command.list"]())
+        .filter((command) => command.expose.includes("agent"))
+        .map((command) => command.id.replaceAll(".", "_")),
+    ]);
+    const named = [
+      ...instructions
+        .replaceAll(/<\/?[a-z_]+>/g, "")
+        .matchAll(/\b[a-z]+(?:[-_][a-z]+)*_[A-Za-z]+\b/g),
+      ...instructions.matchAll(/(?<=`)[a-z]+[A-Z][A-Za-z]*(?=[`(])/g),
+    ].map(([name]) => name);
+    return [...new Set(named)].filter((name) => !served.has(name));
+  });
+
+/** What an agent finds when asked to list its tools, and what Unblock told it. */
+const toolsOf = (id: string) =>
+  Effect.gen(function* () {
+    const threadId = yield* thread(id);
+    yield* send(threadId, "list your tools");
+    yield* wait(threadId);
+    const instructions = acpInstructions();
+    return {
+      answers: yield* answers(threadId),
+      proxyNote: instructions.includes("`searchTools`"),
+      unserved: yield* unservedIn(instructions),
+    };
+  });
+
 const shellOf = (id: string) =>
   Effect.gen(function* () {
     const threadId = yield* thread(id, id === "opencode" ? "fake-swift" : "default");
@@ -493,18 +535,6 @@ describe("ACP agents", () => {
           yield* send(threadId, "list your tools");
           const toolsListed = (yield* wait(threadId)).status;
           const instructions = acpInstructions();
-          const client = yield* KernelClient.KernelClient;
-          const served = new Set([
-            "searchTools",
-            "callTool",
-            ...(yield* client["command.list"]())
-              .filter((command) => command.expose.includes("agent"))
-              .map((command) => command.id.replaceAll(".", "_")),
-          ]);
-          const named = [
-            ...instructions.matchAll(/acp-mcp-call ([A-Za-z_]+)/g),
-            ...instructions.matchAll(/`([a-z]+(?:_[A-Za-z]+)+|[a-z]+[A-Z][A-Za-z]*)[`(]/g),
-          ].map((match) => match[1] ?? "");
 
           yield* send(threadId, "hang until stopped");
           yield* shows(threadId, "Working on it");
@@ -514,7 +544,7 @@ describe("ACP agents", () => {
             answered,
             listed: toolsListed,
             proxyNote: instructions.includes("`searchTools`"),
-            unserved: [...new Set(named)].filter((name) => !served.has(name)),
+            unserved: yield* unservedIn(instructions),
             asked: asked.pendingRequestIds.length,
             approved,
             interrupted,
@@ -527,7 +557,7 @@ describe("ACP agents", () => {
       expect(result).toEqual({
         answered: "completed",
         listed: "completed",
-        proxyNote: true,
+        proxyNote: false,
         unserved: [],
         asked: 1,
         approved: "completed",
@@ -535,11 +565,40 @@ describe("ACP agents", () => {
         answers: [
           "Fake ACP opencode answered.",
           "Wrote fake.txt.",
-          "I found threads_list and listed threads.",
+          "I found threads_list in my list and listed threads.",
           "Working on it",
         ],
         permission: ["permission allowed"],
       });
+    },
+  );
+
+  it(
+    "gives an agent that can't search tools itself a few, and the rest to find",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const gemini = yield* toolsOf("gemini");
+          ageOpenCode(true);
+          yield* refresh;
+          return { gemini, openCode1: yield* toolsOf("opencode") };
+        }).pipe(
+          Effect.ensuring(
+            Effect.andThen(
+              Effect.sync(() => ageOpenCode(false)),
+              Effect.orDie(refresh),
+            ),
+          ),
+        ),
+      );
+
+      const searched = {
+        answers: ["I found threads_list by searching and listed threads."],
+        proxyNote: true,
+        unserved: [],
+      };
+      expect(result).toEqual({ gemini: searched, openCode1: searched });
     },
   );
 

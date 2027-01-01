@@ -1,6 +1,15 @@
 --- a/src/server/adapter.ts
 +++ b/src/server/adapter.ts
-@@ -185,6 +185,21 @@ function makeAcpRegistryRuntime(
+@@ -81,6 +81,8 @@ const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
+ export interface AcpRegistryAdapterOptions {
+   readonly instanceId: Parameters<typeof makeAcpAdapter>[0]["instanceId"];
+   readonly settings: AcpRegistrySettings;
++  /** The agent's own version, when it has been checked. */
++  readonly version?: string | undefined;
+   readonly environment: NodeJS.ProcessEnv;
+   readonly selfInvocation: SelfInvocation;
+   readonly nativeLogging?: Parameters<typeof makeAcpAdapter>[0]["nativeLogging"];
+@@ -204,6 +206,21 @@ function makeAcpRegistryRuntime(
      });
  }
  
@@ -22,7 +31,7 @@
  const isHermes = (
    initializeResult: AcpSessionRuntime.AcpSessionRuntimeStartResult["initializeResult"],
  ) => initializeResult.agentInfo?.name === "hermes-agent";
-@@ -216,10 +231,7 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
+@@ -235,10 +252,7 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
          options.settings.commandPath.split(/[\\/]/).pop() ?? "",
        ));
    // Local installs launch the `copilot` binary directly with no registry id.
@@ -34,7 +43,15 @@
    const isKimi =
      registryAgentId === "kimi-code" ||
      (options.settings.source === "local" &&
-@@ -263,13 +275,7 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
+@@ -275,6 +289,7 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
+     ? yield* makeKimiPromptOutcomeWatch(options.environment.KIMI_CODE_HOME)
+     : undefined;
+   const copilotRouting = isCopilot ? makeCopilotSubagentRouting() : undefined;
++  const searchesTools = isClaude || (isOpenCode && Number.parseInt(options.version ?? "", 10) >= 2);
+   // Copilot CLI 1.0.105 rejects stdio MCP servers from the client, and Command Code cannot
+   // start the stdio bridge on Windows (it spawns MCP commands through cmd.exe, which splits
+   // the unquoted "Unblock (Beta).exe" path). Both take Unblock's MCP endpoint over ACP HTTP.
+@@ -282,17 +297,11 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
      copilotRouting !== undefined || prefersHttpMcpTransport(options.settings);
    const flavor: AcpAdapterFlavor = {
      driver: ACP_REGISTRY_PROVIDER,
@@ -48,4 +65,10 @@
 +    capabilities: acpRegistryCapabilities(options.settings),
      customModels: readCustomModelEntries(options.settings.customModels).map((entry) => entry.slug),
      compactViaAdvertisedCommand: true,
-     // Claude Code has native ToolSearch; Copilot uses dynamic tools/list_changed; other ACP agents defer via tool_search/tool_call.
+-    // Claude Code has native ToolSearch; Copilot uses dynamic tools/list_changed; other ACP agents defer via tool_search/tool_call.
+-    ...(isClaude ? {} : { deferMcpTools: "proxy" as const }),
++    // Claude Code and OpenCode 2 search tools themselves, and OpenCode 1 sends every schema; Copilot uses dynamic tools/list_changed; other ACP agents defer via tool_search/tool_call.
++    ...(searchesTools ? {} : { deferMcpTools: "proxy" }),
+     ...(isAntigravityCli ? { wakeOnDetachedRequest: true, replyEndsWithUsageUpdate: true } : {}),
+     promptFailure: (cause) =>
+       acpRegistryPromptFailure(isVibe ? "mistral-vibe" : registryAgentId, cause),

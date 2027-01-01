@@ -15,7 +15,7 @@
 -// `home_widgets` feature flag serve `un_widget_set`, so only they carry it.
 -const WIDGET_ROUTING = `- A widget for the user's own phone Home Screen: \`un_widget_set\`, never widget code. Code only for a widget their project's app ships.
 -`;
-+You are working in a thread of Unblock, an app for working with coding agents. The \`un\` MCP server in this session is this thread's connection to the app: its tools are the app's commands, and each call acts as this thread's agent, within what the thread's access mode allows. A refused call says why. Ordinary coding tasks need none of them.`,
++You are working in a thread of Unblock, an app for working with coding agents. The \`un\` MCP server in this session is this thread's connection to the app: its tools are the app's commands, for threads and their worktrees, the inbox, schedules and other automations, workflows, bots, the shared browser and devices, settings, themes, shortcuts, extensions and linked machines. When the user asks about one of these or about Unblock, search these tools by what they do before you answer, use a tool of your own or say it can't be done. Ordinary coding tasks need none of them. Each call acts as this thread's agent, within what the thread's access mode allows. A refused call says why.`,
 +  `### Delegating
  
 -export interface UnblockOrchestrationOptions {
@@ -127,14 +127,17 @@
  
  const UNBLOCK_ACP_DEFAULT_MODE_INSTRUCTIONS = `## Unblock interaction mode: Default
  
-@@ -131,9 +94,7 @@ export function unblockAcpInstructions(state: UnblockAcpInstructionState): strin
+@@ -131,10 +94,9 @@ export function unblockAcpInstructions(state: UnblockAcpInstructionState): strin
            ...(state.hasBrowserTools ? [UNBLOCK_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
            ...(state.hasDeviceTools ? [UNBLOCK_DEVICE_TOOL_INSTRUCTIONS] : []),
            UNBLOCK_ORCHESTRATION_INSTRUCTIONS.trim(),
 -          ...(state.toolExposure === "deferred-proxy"
 -            ? [UNBLOCK_ACP_DEFERRED_PROXY_INSTRUCTIONS]
 -            : []),
-+          ...(state.toolExposure === undefined ? [] : [UNBLOCK_ACP_DEFERRED_PROXY_INSTRUCTIONS]),
-           UNBLOCK_ACP_MCP_FALLBACK_INSTRUCTIONS,
+-          UNBLOCK_ACP_MCP_FALLBACK_INSTRUCTIONS,
++          ...(state.toolExposure === undefined
++            ? []
++            : [UNBLOCK_ACP_DEFERRED_PROXY_INSTRUCTIONS, UNBLOCK_ACP_MCP_FALLBACK_INSTRUCTIONS]),
          ]
        : []),
+   ].join("\n\n");

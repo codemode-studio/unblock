@@ -262,6 +262,10 @@ export const adapterFor = (agent: Agent, descriptor: Provider.Descriptor) =>
         });
       }
       default:
-        return yield* makeAcpRegistryAdapter({ ...common, settings: settingsFor(resolved) });
+        return yield* makeAcpRegistryAdapter({
+          ...common,
+          settings: settingsFor(resolved),
+          version: descriptor.version,
+        });
     }
   }).pipe(Effect.provide(catalogOver(ProviderHostFromConfig.layer)));

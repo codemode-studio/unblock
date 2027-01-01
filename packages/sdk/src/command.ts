@@ -36,9 +36,9 @@ export interface Command<Input, Output> {
    */
   readonly acceptsAutomations?: boolean | undefined;
   /**
-   * Agents get this command in their tool list up front. Every other command
-   * exposed to agents is found with the `searchTools` tool, so mark only what
-   * a thread's agent needs in nearly every thread.
+   * An agent that can't search tools itself gets this command in its tool list
+   * up front and finds every other one exposed to agents with `searchTools`, so
+   * mark only what a thread's agent needs in nearly every thread.
    */
   readonly listedToAgents?: boolean | undefined;
 }
