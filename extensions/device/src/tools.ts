@@ -15,6 +15,7 @@ export const TEXT_SIZES = [
   "accessibility-extra-extra-large",
   "accessibility-extra-extra-extra-large",
 ] as const;
+export type TextSize = (typeof TEXT_SIZES)[number];
 
 /** How a device is set up. One it has no such setting for is left out. */
 export const Settings = Schema.Struct({
@@ -35,7 +36,22 @@ export type Settings = typeof Settings.Type;
 const App = Schema.String.check(
   Schema.isPattern(/^[A-Za-z0-9][\w-]*(\.[\w-]+)+$/),
   Schema.isMaxLength(256),
-).annotate({ description: "Its bundle id, such as com.apple.Preferences." });
+).annotate({ description: "Its bundle id or package, such as com.apple.Preferences." });
+
+const Permission = Schema.Literals([
+  "camera",
+  "microphone",
+  "notifications",
+  "photos",
+  "contacts",
+  "calendar",
+  "reminders",
+  "location",
+  "motion",
+  "media-library",
+  "siri",
+]);
+export type Permission = typeof Permission.Type;
 
 export const Change = Schema.Union([
   Schema.Struct({ do: Schema.Literal("set"), settings: Settings }),
@@ -52,18 +68,7 @@ export const Change = Schema.Union([
   Schema.Struct({
     do: Schema.Literal("permit"),
     app: App,
-    permission: Schema.Literals([
-      "camera",
-      "microphone",
-      "photos",
-      "contacts",
-      "calendar",
-      "reminders",
-      "location",
-      "motion",
-      "media-library",
-      "siri",
-    ]),
+    permission: Permission,
     access: Schema.Literals(["grant", "revoke", "reset"]),
   }),
   Schema.Struct({
@@ -105,4 +110,6 @@ export interface Tools {
   readonly look: (serial: string, elements: boolean) => Promise<Look>;
   readonly settings: (serial: string) => Promise<Settings>;
   readonly change: (serial: string, change: Change) => Promise<void>;
+  /** What the event log says of changed settings, for a system with its own names for them. */
+  readonly note?: (settings: Settings) => string;
 }

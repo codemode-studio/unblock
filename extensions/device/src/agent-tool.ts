@@ -4,10 +4,10 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import type { Answer, Remote, Request } from "./agent-tool-process.ts";
+import type { Answer, Rect, Remote, Request } from "./agent-tool-process.ts";
 import type { Action, Snapshot } from "./host.ts";
 
-export type { Remote } from "./agent-tool-process.ts";
+export type { Rect, Remote } from "./agent-tool-process.ts";
 
 /** What the tool does on the screen here. Opening an app is ours: the tool closes the ones it opens. */
 export type Reads = Exclude<Action, { readonly do: "open" | "back" | "home" }>;
@@ -36,6 +36,7 @@ const environmentIn = (folder: string, env: NodeJS.ProcessEnv): NodeJS.ProcessEn
 
 export interface AgentTool {
   readonly snapshot: (serial: string) => Promise<Snapshot>;
+  readonly observe: (serial: string) => Promise<ReadonlyArray<Rect>>;
   readonly act: (serial: string, action: Reads) => Promise<void>;
   /** Forgets a device that stopped or was given up. */
   readonly release: (serial: string) => Promise<void>;
@@ -112,6 +113,7 @@ export const make = (folder: string, entry: () => Promise<string>): AgentTool =>
   };
   return {
     snapshot: (serial) => ask({ serial, do: { do: "snapshot" } }) as Promise<Snapshot>,
+    observe: (serial) => ask({ serial, do: { do: "observe" } }) as Promise<ReadonlyArray<Rect>>,
     act: async (serial, action) => void (await ask({ serial, do: action })),
     release,
     elsewhere: (serial, remote) => ({

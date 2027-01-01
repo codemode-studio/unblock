@@ -12,12 +12,59 @@ let rest = "";
 socket.on("data", (chunk) => {
   rest += chunk;
   for (let at; (at = rest.indexOf("\\n")) >= 0; rest = rest.slice(at + 1)) {
-    const { out, code, deaf } = JSON.parse(rest.slice(0, at));
+    const { out, code, deaf, script } = JSON.parse(rest.slice(0, at));
+    if (script !== undefined) {
+      const shell = require("node:child_process").spawn("bash", ["-c", script], { stdio: "inherit" });
+      shell.on("close", (ended) => {
+        process.exitCode = ended;
+        socket.end();
+      });
+    }
     if (deaf) process.on("SIGTERM", () => {});
     if (out !== undefined) process.stdout.write(Buffer.from(out, "base64"));
     if (code !== undefined) process.exitCode = code;
   }
 });
+`;
+
+/** Android's own programs, for a script sent to a device's shell. What they change is in files. */
+const SHELL = `
+settings() {
+  case $1 in
+    get) cat "$2.$3" 2>/dev/null || echo null ;;
+    put) echo "$4" > "$2.$3" ;;
+    delete) rm -f "$2.$3" ;;
+  esac
+}
+cmd() {
+  if [ $1 = uimode ]; then echo "$3" > night; else echo "\${@:3}" >> location; fi
+}
+dumpsys() {
+  case $1 in
+    uimode) echo " mComputedNightMode=$(grep -q yes night 2>/dev/null && echo true || echo false) " ;;
+    package) cat "$2.package" 2>/dev/null || echo "Unable to find package: $2" ;;
+    activity) echo "  topResumedActivity=ActivityRecord{1 $(cat front 2>/dev/null || echo u0) com.example.shop/.Main t1}" ;;
+    window)
+      echo "  Display: mDisplayId=14 (organized)"
+      echo "    init=50x100 cur=50x100"
+      echo "  Display: mDisplayId=0 (organized)"
+      echo "    init=100x200 cur=100x200"
+      ;;
+  esac
+}
+pm() {
+  if [ $1 = path ]; then echo "package:/talkback.apk"; return; fi
+  if [ -f refuses ] && grep -q "$(echo "$*" | grep -o 'android.permission.[A-Z_]*')" refuses; then
+    cat refuses >&2
+    return 255
+  fi
+  echo "$*" >> pm
+}
+getprop() { echo 35; }
+appops() { :; }
+am() { if [ $1 = get-current-user ]; then echo 0; fi; }
+monkey() { :; }
+input() { :; }
 `;
 
 const size = (width: number, height: number) => {
@@ -105,6 +152,11 @@ export class FakeAndroid {
     socket.on("data", hear);
   });
 
+  /** The file where the devices' shell keeps what `name` was told. */
+  kept(name: string) {
+    return NodePath.join(this.folder, "device", name);
+  }
+
   get env(): Record<string, string> {
     return {
       ANDROID_HOME: this.folder,
@@ -122,6 +174,7 @@ export class FakeAndroid {
   }
 
   async start() {
+    NodeFS.mkdirSync(NodePath.join(this.folder, "device"));
     NodeFS.writeFileSync(NodePath.join(this.folder, "package.json"), '{"type":"commonjs"}\n');
     for (const [folder, name] of [
       ["platform-tools", "adb"],
@@ -201,7 +254,10 @@ export class FakeAndroid {
       this.devices.delete(serial);
       return;
     }
-    if (!command.includes("com.genymobile.scrcpy.Server")) return done();
+    if (!command.includes("com.genymobile.scrcpy.Server")) {
+      const script = `cd '${this.kept("")}'\n${SHELL}\n${command}`;
+      return void socket.write(`${JSON.stringify({ script })}\n`);
+    }
     await this.hold;
     const encoder = this.encoders.findLast((each) => each.serial === serial);
     if (encoder === undefined || socket.destroyed) return;

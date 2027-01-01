@@ -17,6 +17,7 @@ afterEach(() => {
 const remotes: Array<Remote> = [];
 const tool: ReturnType<typeof agentTool> = {
   snapshot: async () => ({ elements: [] }),
+  observe: async () => [],
   act: async () => {},
   release: async () => {},
   close: async () => {},

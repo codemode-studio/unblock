@@ -873,6 +873,28 @@ fn a_setting_shows_what_was_asked_until_the_device_answers_or_refuses() {
 }
 
 #[test]
+fn an_android_device_offers_its_own_settings_under_its_own_names() {
+    let (mut rt, rx) = live_header();
+    open_surface(&mut rt, "surface-phone");
+    let follow = next_call(&rx, "device.changes");
+    let android = json!({"name":"Pixel 9","platform":"android","can":["tools"]});
+    deliver(&mut rt, follow["id"].as_str().unwrap(), simulator(android));
+    rt.frame(0.2);
+    rt.click("device-tools");
+    rt.frame(0.4);
+    let tools = next_call(&rx, "device.tools");
+    assert!(shows(&rt, "Font size") && !shows(&rt, "Liquid Glass"));
+    deliver(
+        &mut rt,
+        tools["id"].as_str().unwrap(),
+        json!({"settings":{"textSize":"extra-extra-large","voiceOver":true},"activity":[]}),
+    );
+    rt.frame(0.2);
+    assert!(shows(&rt, "TalkBack") && shows(&rt, "130%"));
+    assert!(!shows(&rt, "VoiceOver") && !shows(&rt, "Push notification"));
+}
+
+#[test]
 fn coordinates_typed_for_one_device_are_not_shown_for_the_next() {
     let (mut rt, rx) = live_header();
     open_surface(&mut rt, "surface-phone");

@@ -314,6 +314,9 @@ export const make = ({ serveSim, env = process.env }: Options): Host | undefined
       }
       case "permit": {
         const { access, permission, app } = wanted;
+        if (permission === "notifications") {
+          throw new Error("Only the app itself can ask to send notifications on iOS.");
+        }
         return void (await simctl.run(["privacy", udid, access, permission, app]));
       }
       case "notify": {

@@ -17,6 +17,8 @@ export interface Request {
   readonly do:
     | Action
     | { readonly do: "snapshot" }
+    /** Where the elements are. Agents keep the refs of their last snapshot. */
+    | { readonly do: "observe" }
     | { readonly do: "release" }
     | { readonly do: "screenshot"; readonly path: string };
 }
@@ -25,6 +27,14 @@ export interface Answer {
   readonly id: number;
   readonly result?: unknown;
   readonly error?: string;
+}
+
+/** A part of the screen, in the device's own pixels. */
+export interface Rect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
 }
 
 /** The part of agent-device this uses. */
@@ -46,6 +56,8 @@ interface Client {
         readonly type?: string;
         readonly label?: string;
         readonly value?: string;
+        readonly rect?: Rect;
+        readonly visibleToUser?: boolean;
       }>;
     }>;
     readonly screenshot: (options: object) => Promise<unknown>;
@@ -68,11 +80,8 @@ const clientOn = async (serial: string, remote: Remote | undefined) => {
   library ??= import(NodeUrl.pathToFileURL(entry).href) as Promise<Library>;
   const { createAgentDeviceClient, ensureDaemon } = await library;
   if (remote === undefined) {
-    daemon ??= ensureDaemon();
-    await daemon.catch((error: unknown) => {
-      daemon = undefined;
-      throw error;
-    });
+    daemon ??= ensureDaemon().finally(() => (daemon = undefined));
+    await daemon;
   }
   const known = sessions.get(serial);
   if (known !== undefined) return known.client;
@@ -110,6 +119,12 @@ const answer = async ({ serial, remote, do: wanted }: Request): Promise<unknown>
           ...(node.value ? { value: node.value } : {}),
         })),
       } satisfies Snapshot;
+    }
+    case "observe": {
+      const seen = await capture.snapshot({ ...on, interactiveOnly: true, observeOnly: true });
+      return seen.nodes.flatMap(({ rect, visibleToUser }) =>
+        rect === undefined || visibleToUser === false ? [] : [rect],
+      );
     }
     case "tap":
       return press({ ...on, ref: `@${wanted.ref}` });

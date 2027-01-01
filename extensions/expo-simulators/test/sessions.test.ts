@@ -25,6 +25,7 @@ const remotes: Array<Remote> = [];
 const nothing = { snapshot: async () => ({ elements: [] }), act: async () => {} };
 const tool: ReturnType<typeof agentTool> = {
   ...nothing,
+  observe: async () => [],
   release: async () => {},
   close: async () => {},
   elsewhere: (_, remote) => {

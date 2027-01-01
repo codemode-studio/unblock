@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import * as NodeTimers from "node:timers/promises";
 
 import * as AgentTool from "./agent-tool.ts";
+import * as AndroidTools from "./android-tools.ts";
 import type { Action, Found, Host } from "./host.ts";
 import * as Program from "./program.ts";
 import * as Scrcpy from "./scrcpy.ts";
@@ -47,6 +48,7 @@ export const make = ({
   const adb = Program.make(NodePath.join(sdk, "platform-tools", "adb"));
   const emulator = NodePath.join(sdk, "emulator", "emulator");
   const tool = AgentTool.make(folder, agentDevice);
+  const { tools, close } = AndroidTools.make(adb, tool.observe);
   const starting = new Map<string, Promise<void>>();
   const stopping = new Map<string, Promise<void>>();
   const closing = new AbortController();
@@ -246,6 +248,7 @@ export const make = ({
 
   return {
     buttons: ["lock", "rotate"],
+    tools,
     list,
     start,
     stop,
@@ -257,7 +260,7 @@ export const make = ({
     follow,
     close: async () => {
       closing.abort();
-      await tool.close();
+      await Promise.all([tool.close(), close()]);
     },
   };
 };

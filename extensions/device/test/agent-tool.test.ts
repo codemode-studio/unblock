@@ -91,6 +91,22 @@ describe("the agents' tool", () => {
     ]);
   });
 
+  it("says where the visible elements are without taking the agents' snapshot", async () => {
+    const tool = AgentTool.make(folder, async () => LIBRARY);
+    const rect = { x: 10, y: 20, width: 30, height: 40 };
+    expect(await tool.observe("emulator-5554")).toEqual([rect]);
+    expect(noted().at(-1)).toBe("observed");
+    await tool.close();
+  });
+
+  it("starts its daemon again once that left with its last session", async () => {
+    const tool = AgentTool.make(folder, async () => LIBRARY);
+    await tool.snapshot("emulator-5554");
+    await tool.release("emulator-5554");
+    expect((await tool.snapshot("emulator-5554")).elements).toHaveLength(1);
+    await tool.close();
+  });
+
   it("tries again after its daemon didn't start", async () => {
     process.env.ANDROID_FAKE_BROKEN_ONCE = "yes";
     const tool = AgentTool.make(folder, async () => LIBRARY);

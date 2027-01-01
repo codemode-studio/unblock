@@ -186,6 +186,7 @@ module.exports = function session({ threadId, tab, machine: runsOn }, call, inte
       ...Object.fromEntries([...asked].map(([name, { value }]) => [name, value])),
     };
     return {
+      platform: each.platform,
       item: item && { ...item, settings },
       form,
       outlined,

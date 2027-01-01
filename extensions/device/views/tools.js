@@ -34,13 +34,6 @@ const FILTERS = [
   { value: "green-red", title: "Green/Red" },
   { value: "blue-yellow", title: "Blue/Yellow" },
 ];
-const SWITCHES = [
-  ["reduceMotion", "Reduce Motion"],
-  ["increaseContrast", "Increase Contrast"],
-  ["reduceTransparency", "Reduce Transparency"],
-  ["showBorders", "Show Borders"],
-  ["voiceOver", "VoiceOver"],
-];
 const CITIES = [
   { value: "san-francisco", title: "San Francisco", latitude: 37.7749, longitude: -122.4194 },
   { value: "sao-paulo", title: "São Paulo", latitude: -23.5505, longitude: -46.6333 },
@@ -53,12 +46,58 @@ const PERMISSIONS = [
   { value: "photos", title: "Photos" },
   { value: "contacts", title: "Contacts" },
   { value: "calendar", title: "Calendar" },
-  { value: "reminders", title: "Reminders" },
   { value: "location", title: "Location" },
   { value: "motion", title: "Motion" },
-  { value: "media-library", title: "Media library" },
-  { value: "siri", title: "Siri" },
 ];
+/** What each system calls its settings, and what it has of each. */
+const SYSTEMS = {
+  ios: {
+    text: ["Text size", TEXT_SIZES],
+    switches: [
+      ["reduceMotion", "Reduce Motion"],
+      ["increaseContrast", "Increase Contrast"],
+      ["reduceTransparency", "Reduce Transparency"],
+      ["showBorders", "Show Borders"],
+      ["voiceOver", "VoiceOver"],
+    ],
+    permissions: [
+      ...PERMISSIONS,
+      { value: "reminders", title: "Reminders" },
+      { value: "media-library", title: "Media library" },
+      { value: "siri", title: "Siri" },
+    ],
+    pushes: true,
+    filter: "Color filter",
+    lacks: [],
+  },
+  android: {
+    text: [
+      "Font size",
+      [
+        { value: "small", title: "85%" },
+        { value: "large", title: "100%" },
+        { value: "extra-large", title: "115%" },
+        { value: "extra-extra-large", title: "130%" },
+        { value: "extra-extra-extra-large", title: "150%" },
+        { value: "accessibility-medium", title: "180%" },
+        { value: "accessibility-large", title: "200%" },
+      ],
+    ],
+    switches: [
+      ["reduceMotion", "Remove animations"],
+      ["increaseContrast", "High contrast text"],
+      ["voiceOver", "TalkBack"],
+    ],
+    permissions: [
+      ...PERMISSIONS,
+      { value: "media-library", title: "Music and audio" },
+      { value: "notifications", title: "Notifications" },
+    ],
+    pushes: false,
+    filter: "Color correction",
+    lacks: ["liquidGlass"],
+  },
+};
 
 const section = (title, children) =>
   col({ key: "device-tools-" + title, w: "full", gap: 4, shrink: false }, [
@@ -84,7 +123,8 @@ const degrees = (text, most) => {
 function tools(model, width) {
   const { item, form, set, adjust, launch, close } = model;
   const { app, settings, activity } = item ?? {};
-  const has = (name) => !item || settings[name] !== undefined;
+  const system = SYSTEMS[model.platform];
+  const has = (name) => (item ? settings[name] !== undefined : !system.lacks.includes(name));
 
   const choose = (name, title, options, value, onSelect, rest = {}) =>
     ui.select({
@@ -209,12 +249,12 @@ function tools(model, width) {
     ]),
     section("Display", [
       either("appearance", "Appearance", APPEARANCES),
-      picked("textSize", "Text size", TEXT_SIZES),
+      picked("textSize", ...system.text),
       either("liquidGlass", "Liquid Glass", GLASS),
-      picked("colorFilter", "Color filter", FILTERS),
+      picked("colorFilter", system.filter, FILTERS),
     ]),
     section("Accessibility", [
-      ...SWITCHES.map(([name, title]) =>
+      ...system.switches.map(([name, title]) =>
         has(name) ? toggle(name, title, settings?.[name], () => set(name, !settings[name])) : null,
       ),
       toggle("elements", "Element frames", model.outlined, model.outline),
@@ -263,7 +303,7 @@ function tools(model, width) {
         choose(
           "permission",
           "Permission",
-          PERMISSIONS,
+          system.permissions,
           form.permission,
           (value) => (form.permission = value),
         ),
@@ -274,9 +314,11 @@ function tools(model, width) {
         permit("reset", "Reset", true),
       ]),
     ]),
-    section("Push notification", [
-      ask("push", "Alert text", "Send", (text) => adjust({ do: "notify", app, text }), !app),
-    ]),
+    system.pushes
+      ? section("Push notification", [
+          ask("push", "Alert text", "Send", (text) => adjust({ do: "notify", app, text }), !app),
+        ])
+      : null,
     activity?.length
       ? section(
           "Event log",

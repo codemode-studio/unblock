@@ -357,9 +357,13 @@ describe("devices", () => {
       expect(await ask(studio, "adjust", { deviceId: "A", ...dark }, agent("t2"))).toContain(
         "Open iPhone 18 Pro with device.open",
       );
-      expect(await ask(studio, "adjust", { ...pixel, ...dark })).toContain(
-        "has no settings to change from here",
-      );
+      const larger = { do: "set", settings: { appearance: "dark", textSize: "extra-extra-large" } };
+      expect(await ask(studio, "adjust", { ...pixel, change: larger })).toEqual({});
+      expect(await firstOf(studio, "device.tools", pixel)).toMatchObject({
+        app: "com.example.shop",
+        settings: larger.settings,
+        activity: [{ what: "Appearance: dark, Font size: 130%" }],
+      });
       expect(await ask(studio, "frame", { deviceId: "A" }, one)).toContain(
         "not available to agents",
       );
@@ -368,7 +372,7 @@ describe("devices", () => {
       expect(await changes()).toMatchObject({
         showFrame: true,
         devices: [
-          { name: "Pixel 9", can: ["lock", "rotate"] },
+          { name: "Pixel 9", can: ["lock", "rotate", "tools"] },
           { name: "Small Phone" },
           { name: "iPhone 18 Pro", can: ["lock", "rotate", "tools", "frame"], system: "iOS 27.0" },
           {},
@@ -419,6 +423,8 @@ describe("devices", () => {
       expect(await ask(here, "act", act, one)).toContain("Open iPhone 18 Pro with device.open");
       expect(await ask(here, "open", phone, one)).toEqual({});
       expect(await ask(here, "act", act, one)).toEqual({});
+      const change = { do: "set", settings: { appearance: "dark" } };
+      expect(await ask(here, "adjust", { ...phone, change }, one)).toContain("has no settings");
       expect(await ask(here, "snapshot", phone, one)).toMatchObject({
         elements: [{ label: "General" }, { value: "Search" }],
       });

@@ -27,7 +27,7 @@ import type { Found, Host, Key } from "./host.ts";
 import * as Ios from "./ios.ts";
 import * as Screens from "./screens.ts";
 import * as Source from "./source.ts";
-import { Area, Change, Frame, Settings } from "./tools.ts";
+import { Area, Change, Frame, Settings, type Tools as HostTools } from "./tools.ts";
 
 const CAPTURES_KEPT = 20;
 /** The most a whole picture from another machine may take. */
@@ -239,7 +239,7 @@ const Act = Command.make("device.act", {
 const Adjust = Command.make("device.adjust", {
   title: "Change a device's settings",
   description:
-    "On an iOS Simulator your thread opened: sets its appearance, text size and accessibility settings, pretends to be somewhere, grants an app a permission, or sends an app a notification.",
+    "On a simulator, emulator or Android phone your thread opened: sets its appearance, text size and accessibility settings, pretends to be somewhere, grants an app a permission, or, on iOS, sends an app a notification.",
   access: "write",
   expose: ["cli", "agent", "link"],
   input: Schema.Struct({ ...Anywhere.fields, change: Change }),
@@ -481,15 +481,17 @@ const PRESSED: Partial<Record<Key, string>> = {
 const GIVEN = { grant: "Granted", revoke: "Revoked", reset: "Reset" } as const;
 const wordsOf = (name: string) =>
   name.charAt(0).toUpperCase() + name.slice(1).replaceAll(/[A-Z]/g, (at) => ` ${at.toLowerCase()}`);
-const noteOf = (change: Change): string => {
+const noteOfSettings = (settings: Settings) =>
+  Object.entries(settings)
+    .map(([name, value]) => {
+      const word = typeof value === "boolean" ? (value ? "on" : "off") : value;
+      return `${wordsOf(name)}: ${word.replaceAll("-", " ")}`;
+    })
+    .join(", ");
+const noteOf = (change: Change, { note = noteOfSettings }: HostTools): string => {
   switch (change.do) {
     case "set":
-      return Object.entries(change.settings)
-        .map(([name, value]) => {
-          const word = typeof value === "boolean" ? (value ? "on" : "off") : value;
-          return `${wordsOf(name)}: ${word.replaceAll("-", " ")}`;
-        })
-        .join(", ");
+      return note(change.settings);
     case "locate":
       return change.at === null
         ? "Location cleared"
@@ -976,7 +978,7 @@ export default Extension.make({
         if (tools === undefined) return yield* fail(`${name} has no settings to change from here.`);
         yield* acting(deviceId, name, caller);
         yield* attempt(() => tools.change(serial, change));
-        activity.note(deviceId, noteOf(change));
+        activity.note(deviceId, noteOf(change, tools));
         return {};
       }),
     );

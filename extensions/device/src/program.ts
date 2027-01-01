@@ -18,6 +18,8 @@ export interface Program {
     args: ReadonlyArray<string>,
   ) => Promise<{ readonly stdout: string; readonly stderr: string }>;
   readonly spawn: (args: ReadonlyArray<string>) => NodeChildProcess.ChildProcess;
+  /** For one that keeps reading its input. */
+  readonly talk: (args: ReadonlyArray<string>) => NodeChildProcess.ChildProcessWithoutNullStreams;
 }
 
 export const make = (path: string): Program => {
@@ -43,5 +45,6 @@ export const make = (path: string): Program => {
       return { stdout: stdout.toString(), stderr: stderr.toString() };
     },
     spawn: (args) => NodeChildProcess.spawn(path, [...args], { stdio: ["ignore", "pipe", "pipe"] }),
+    talk: (args) => NodeChildProcess.spawn(path, [...args]),
   };
 };
