@@ -85,4 +85,17 @@ See [Development](docs/development.md) for the rest and [CONTRIBUTING.md](CONTRI
 
 ## License
 
-MIT; see [LICENSE](LICENSE). Code from other projects keeps its own notice, in the `LICENSE-*` file beside it. The Unblock name and icon are not under that license; see [TRADEMARK.md](TRADEMARK.md). Agent orchestration follows [T3 Code](https://github.com/pingdotgg/t3code).
+MIT; see [LICENSE](LICENSE). Code from other projects keeps its own notice, in the `LICENSE-*` file beside it. Agent orchestration follows [T3 Code](https://github.com/pingdotgg/t3code).
+
+## Trademarks and forks
+
+The MIT License applies only to the source code. It doesn't grant any rights to DS Technologies LLC's trademarks or branding, including the Unblock name, the **un** mark and the app icons.
+
+If you fork, redistribute or build on Unblock's source code:
+
+- **Use your own branding.** Replace the Unblock name, the **un** mark and the app icons in any public fork, redistributed build, website, package or app store listing.
+- **Make it clear that your project is unofficial.** Say prominently that it isn't affiliated with or endorsed by DS Technologies LLC.
+
+Using our name, mark or icons in a way that suggests official status or affiliation is trademark infringement, and we will act against projects that pose as an official version of Unblock.
+
+See [TRADEMARK.md](TRADEMARK.md) for the full policy, including what you can do without asking.

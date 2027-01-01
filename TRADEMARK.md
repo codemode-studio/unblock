@@ -1,6 +1,6 @@
 # Trademarks and branding
 
-The [MIT License](LICENSE) covers the source code. It doesn't give you rights to the Unblock name or its branding.
+The [MIT License](LICENSE) applies only to the source code. It doesn't grant any rights to DS Technologies LLC's trademarks or branding.
 
 ## What is ours
 
@@ -21,10 +21,12 @@ You don't need permission to:
 
 You can fork, change and redistribute the code under the MIT License. If you publish the result:
 
-- Give it its own name and icon. Don't use Unblock in the name of the project, its domain, package or store listing in a way that suggests it is ours.
-- Say clearly that it is unofficial and not affiliated with or endorsed by Unblock. For example: "An unofficial fork based on the Unblock source code."
+- **Use your own branding.** Replace the Unblock name, the **un** mark and the app icons, including in its website, domain, package and app store listing.
+- **Make it clear that it is unofficial.** Say prominently that it isn't affiliated with or endorsed by DS Technologies LLC. For example: "An unofficial fork based on the Unblock source code."
 
 A build you keep to yourself needs none of this.
+
+Using our name, mark or icons in a way that suggests official status or affiliation is trademark infringement, and we will act against projects that pose as an official version of Unblock.
 
 ## Other companies' marks
 
