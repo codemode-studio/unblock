@@ -1,3 +1,5 @@
+import * as NodeFS from "node:fs";
+
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import * as Android from "../src/android.ts";
@@ -190,6 +192,23 @@ describe("a device's screen", () => {
     await encoder.until(() => encoder.got(17).length === 2);
     encoder.send("key", "latest");
     expect(await skipped).toBe("[sps]latest");
+  });
+
+  it.each([
+    { auto: "1", turned: ["1", "0"], back: ["0", "1"] },
+    { auto: "0", turned: ["1", "0"], back: ["0", "0"] },
+  ])("turns a device and back, and leaves Auto-rotate at $auto", async ({ auto, turned, back }) => {
+    const names = ["user_rotation", "accelerometer_rotation"];
+    const now = () =>
+      names.map((name) => NodeFS.readFileSync(fake.kept(`system.${name}`), "utf8").trim());
+    names.forEach((name, at) =>
+      NodeFS.writeFileSync(fake.kept(`system.${name}`), ["0", auto][at]!),
+    );
+    await watching();
+    for (const wanted of [turned, back]) {
+      screens.input("Pixel_9", [{ type: "key", key: "rotate" }]);
+      await fake.until(() => `${now()}` === `${wanted}`);
+    }
   });
 
   it("splits text into what scrcpy reads at once, between characters", () => {

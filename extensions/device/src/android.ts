@@ -6,7 +6,7 @@ import * as NodeTimers from "node:timers/promises";
 
 import * as AgentTool from "./agent-tool.ts";
 import * as AndroidTools from "./android-tools.ts";
-import type { Action, Found, Host } from "./host.ts";
+import type { Action, Found, Host, Session } from "./host.ts";
 import * as Program from "./program.ts";
 import * as Scrcpy from "./scrcpy.ts";
 
@@ -15,6 +15,9 @@ const STOP_MOST = 20_000;
 const LOOK_EVERY = 500;
 const APP = /^[A-Za-z][\w]*(\.[\w]+)+$/;
 const LINK = /^[a-z][a-z0-9+.-]*:\/\/\S+$/i;
+
+/** How far the device's own display is turned, in quarters. */
+const LIES = /displayId=0,[^}]*?orientation=(\d)/;
 
 const sdkIn = (env: NodeJS.ProcessEnv) =>
   [
@@ -229,6 +232,41 @@ export const make = ({
 
   const screenshot = (serial: string) => adb.read(["-s", serial, "exec-out", "screencap", "-p"]);
 
+  /** How each device lay when Rotate turned its Auto-rotate off, to give both back. */
+  const held = new Map<string, number>();
+  const rotate = async (serial: string) => {
+    const shell = (script: string) => adb.run(["-s", serial, "shell", script]);
+    const said = await shell(
+      "settings get system accelerometer_rotation; dumpsys display | grep DisplayViewport; true",
+    );
+    const isAuto = said.startsWith("1");
+    const lies = Number(LIES.exec(said)?.[1] ?? 0);
+    const before = isAuto ? undefined : held.get(serial);
+    const next = before ?? (lies % 2 === 0 ? 1 : 0);
+    if (isAuto) held.set(serial, lies);
+    // One that lies flat stays as it is under Auto-rotate, so it is turned first. Android then
+    // locks a locked screen that came upright once more, which would undo Auto-rotate at once.
+    await shell(
+      before === undefined
+        ? `settings put system user_rotation ${next} && settings put system accelerometer_rotation 0`
+        : `settings put system user_rotation ${next} && sleep 1 && settings put system accelerometer_rotation 1`,
+    );
+    if (!isAuto) held.delete(serial);
+  };
+
+  const screen = async (serial: string, signal: AbortSignal): Promise<Session> => {
+    const session = await Scrcpy.start(adb, serial, await scrcpyServer(), signal);
+    let turning = Promise.resolve();
+    return {
+      ...session,
+      input: (event, size) => {
+        if (event.type === "key" && event.key === "rotate") {
+          turning = turning.then(() => rotate(serial)).catch(() => {});
+        } else session.input(event, size);
+      },
+    };
+  };
+
   /** Calls `changed` whenever a device comes, goes or changes state, until `signal`. */
   const follow = async (changed: () => void, signal: AbortSignal) => {
     while (!signal.aborted) {
@@ -252,7 +290,7 @@ export const make = ({
     list,
     start,
     stop,
-    screen: async (serial, signal) => Scrcpy.start(adb, serial, await scrcpyServer(), signal),
+    screen,
     snapshot: tool.snapshot,
     act,
     screenshot,

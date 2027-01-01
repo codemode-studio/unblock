@@ -44,6 +44,11 @@ dumpsys() {
     uimode) echo " mComputedNightMode=$(grep -q yes night 2>/dev/null && echo true || echo false) " ;;
     package) cat "$2.package" 2>/dev/null || echo "Unable to find package: $2" ;;
     activity) echo "  topResumedActivity=ActivityRecord{1 $(cat front 2>/dev/null || echo u0) com.example.shop/.Main t1}" ;;
+    display)
+      lies=$(settings get system user_rotation)
+      if [ "$(settings get system accelerometer_rotation)" = 1 ]; then lies=0; fi
+      echo "  mViewports=[DisplayViewport{type=VIRTUAL, displayId=14, orientation=3}, DisplayViewport{type=INTERNAL, displayId=0, uniqueId='local:1', orientation=$lies}]"
+      ;;
     window)
       echo "  Display: mDisplayId=14 (organized)"
       echo "    init=50x100 cur=50x100"
@@ -140,6 +145,7 @@ export class FakeAndroid {
   readonly #server = NodeNet.createServer((socket) => {
     let line = "";
     socket.on("error", () => {});
+    socket.on("close", () => this.#wake());
     const hear = (chunk: Buffer) => {
       line += chunk.toString();
       if (!line.includes("\n")) return;

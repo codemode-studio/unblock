@@ -24,6 +24,8 @@ The first time you use a device, Unblock downloads the tools it needs to show an
 
 The toolbar has buttons for **Home**, **App switcher**, **Rotate**, **Lock** and **Turn off**, and **Back** on Android. **Device frame** shows or hides the phone around its screen.
 
+On Android, **Rotate** turns off the device's Auto-rotate so the screen stays turned. Press it again to get both back.
+
 On an iOS Simulator, an Android Emulator or an Android phone, **Tools** lets you:
 
 - open a link or an app
