@@ -12,6 +12,12 @@ use std::{
     time::Duration,
 };
 
+#[cfg(target_arch = "wasm32")]
+pub fn open_folder() -> HostNode {
+    crate::web::hidden("openFolder")
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn open_folder() -> HostNode {
     HostNode::new("openFolder", |args| {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
@@ -73,6 +79,12 @@ fn named_as(path: &Path, extensions: &[&str]) -> bool {
         .is_some_and(|extension| extensions.contains(&extension.to_ascii_lowercase().as_str()))
 }
 
+#[cfg(target_arch = "wasm32")]
+pub fn open_media() -> HostNode {
+    crate::web::hidden("openMedia")
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn open_media() -> HostNode {
     HostNode::new("openMedia", |args| {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
