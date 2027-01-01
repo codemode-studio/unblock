@@ -105,6 +105,8 @@ Use Node 22.20 or newer, Bun for Tear and Vite+ (`vp`) for all tasks. Install wi
 
 Most changes need no documentation. Agents can read the code. Rewrite cross-package decisions in `ARCHITECTURE.md` where they belong. Keep plans, research and scratch files in the ignored `.scratch/`. Keep feature inventories and file maps out of this guide.
 
+[docs/site/](docs/site/) holds the user docs at codemode.studio/unblock/docs. They name the app's labels, commands and defaults, so correct the page in the same change that alters one. A new page also goes in `sidebar.json`. The website builds them from `main` once a day.
+
 ## Design
 
 [DESIGN.md](DESIGN.md) is the source of truth. Paper is only a reference. Use tokens from `extensions/themes/` and real icons from `assets/`. Keep the [native catalog](apps/app/examples/components/) on the same helpers as the app. Regenerate app icon PNGs from their Icon Composer projects with `scripts/icons` on a Mac.

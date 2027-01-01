@@ -1,0 +1,16 @@
+[
+  { "label": "Start here", "pages": ["index", "install", "first-thread", "updates"] },
+  {
+    "label": "Threads",
+    "pages": ["threads", "messages", "permissions", "projects", "review", "subagents", "inbox"]
+  },
+  { "label": "Tools beside a thread", "pages": ["browser", "terminal", "devices"] },
+  { "label": "Work that starts itself", "pages": ["automations", "bots", "workflows"] },
+  { "label": "Agents", "pages": ["providers", "mcp-servers"] },
+  { "label": "Machines and spaces", "pages": ["machines", "sync", "spaces"] },
+  { "label": "Extend Unblock", "pages": ["extensions", "write-an-extension", "outside-agents"] },
+  {
+    "label": "Reference",
+    "pages": ["cli", "settings", "shortcuts", "privacy", "backup", "troubleshooting"]
+  }
+]
