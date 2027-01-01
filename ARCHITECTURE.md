@@ -85,7 +85,7 @@ vp run un run greeting.hello --input '{"name":"Ana"}'
 vp run un run extensions.commit --input '{"id":"greeting","title":"Add a greeting"}'
 ```
 
-The generated command returns `"Hello, Ana"`. To customize it, edit `src/index.ts` in the folder returned by `extensions.create` before checking and recording it. Files go live on save. Each agent change belongs in a separate commit in the space's extension repository so the user can inspect, keep or undo it. See [Writing an extension](docs/writing-an-extension.md) for the full authoring guide (and [the README](README.md#development) for a minimal command example).
+The generated command returns `"Hello, Ana"`. To customize it, edit `src/index.ts` in the folder returned by `extensions.create` before checking and recording it. Files go live on save. Each agent change belongs in a separate commit in the space's extension repository so the user can inspect, keep or undo it. See [Writing an extension](docs/writing-an-extension.md) for the full authoring guide (and [Try an extension](docs/development.md#try-an-extension) for a minimal command example).
 
 ### Views
 
