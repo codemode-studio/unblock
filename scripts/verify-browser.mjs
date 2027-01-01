@@ -261,6 +261,56 @@ export async function checkBrowser(tools) {
     }
     passed("The page follows a precise wheel at once, and eases one with notches");
 
+    await ask("scrollTo(0, 300)");
+    const full = await run("browser.screenshot", { ...target, fullPage: true });
+    for (const part of readFileSync(full.path, "base64").match(/.{1,16000}/g)) {
+      await ask(`void (window.picture = (window.picture ?? "") + "${part}")`);
+    }
+    const { value: differs } = await ask(`(async () => {
+      const bytes = Uint8Array.fromBase64(window.picture);
+      const all = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+      const part = (top) => {
+        const canvas = new OffscreenCanvas(all.width, innerHeight);
+        canvas.getContext("2d").drawImage(all, 0, -top);
+        return canvas.getContext("2d").getImageData(0, 0, all.width, innerHeight).data;
+      };
+      const [first, second] = [part(0), part(innerHeight)];
+      return all.height > innerHeight && first.some((value, at) => value !== second[at]);
+    })()`);
+    assert.equal(differs, true, "The picture of the whole page repeats what is in the window");
+    await until(
+      "The page never went back to where it was",
+      ({ value }) => value === 300,
+      () => ask("scrollY"),
+    );
+    passed("A picture of the whole page has what is below the window");
+
+    const capturing = async (how) => {
+      await tap("browser-capture");
+      await tap("browser-capture-" + how);
+    };
+    await ask("scrollTo(0, 0)");
+    await tap("browser-capture");
+    await wait({ key: "browser-capture-record" });
+    await capture("browser-capture-menu");
+    await tap("browser-capture-screenshot");
+    await wait({ key: "attachment-0" });
+    await capturing("record");
+    await wait({ key: "browser-stop-recording" });
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    await click("#add");
+    await capture("browser-recording");
+    await tap("browser-stop-recording");
+    await wait({ key: "attachment-1" });
+    await capture("browser-recorded");
+    await run("settings.set", { id: "browser.captureTo", value: "downloads" });
+    await capturing("screenshot");
+    await wait({ key: "browser-captured" });
+    await capture("browser-captured");
+    await tap("browser-captured-dismiss");
+    await run("settings.reset", { id: "browser.captureTo" });
+    passed("Screenshots and recordings go in the message, or in Downloads");
+
     await run("browser.eval", { ...target, expression: "scrollTo(0, 0)" });
     await click("#next");
     await until("The link never loaded", (now) => now.url.endsWith("/next"), tab);
@@ -318,10 +368,17 @@ export async function checkBrowser(tools) {
     await tap("spaces");
     await tap("open-settings");
     await tap("settings-nav-browser");
+    await wait({ key: "setting-row-browser.agents" });
+    const settings = await capture("browser-settings");
+    const [x, y] = settings.find((e) => e.key === "setting-row-browser.agents").rect;
+    /** Scrolls the page down to where people import and clear sign-ins. */
+    const toSignIns = () =>
+      input({ type: "move", x, y }, { type: "wheel", x, y, dy: -2000, precise: true });
     /** Imports one site's sign-in into the space Settings shows. */
     const importSite = async (host, picture) => {
       // The rows of the space before stay, out of reach, until this one's are in.
       const opens = async (tries) => {
+        await toSignIns();
         await tap("browser-import-0");
         const shows = wait({ key: "browser-import-some", timeout: 1 });
         await (tries ? shows.catch(() => opens(tries - 1)) : shows);
@@ -335,6 +392,7 @@ export async function checkBrowser(tools) {
       await wait({ text: "Imported" });
     };
     await wait({ key: "browser-import-0" });
+    await toSignIns();
     await tap("browser-import-0");
     await wait({ key: "browser-import-all" });
     await capture("browser-import");
@@ -379,6 +437,7 @@ export async function checkBrowser(tools) {
       await tap("settings-space");
       await tap("settings-space-default");
       await wait({ key: "browser-import-0" });
+      await toSignIns();
       await tap("browser-clear-data");
       await wait({ key: "browser-clear-confirm" });
       await capture("browser-clear");

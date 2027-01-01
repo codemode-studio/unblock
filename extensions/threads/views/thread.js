@@ -692,7 +692,15 @@ function pageIn(id, spec, links, width) {
       label("Unable to load " + title, "body", { color: "text-weak" }),
     ]);
   return box({ ...place, hoverGroup: true, hoverTransition: 0.15 }, [
-    htmlPage({ id, title, ...source, width, height, onOpenHere: links?.openHere }),
+    htmlPage({
+      id,
+      title,
+      ...source,
+      width,
+      height,
+      onFollow: links?.follow,
+      onOpenHere: links?.openHere,
+    }),
     links?.threadId
       ? box({ pin: { top: 8, right: 8 }, revealOnHover: true, hoverTransition: 0.15 }, [
           iconButton({
@@ -709,6 +717,7 @@ function pageIn(id, spec, links, width) {
                 source,
                 height,
                 zoom: 1,
+                follow: links.follow,
                 openHere: links.openHere,
               };
             },
@@ -771,6 +780,7 @@ function fullPage(threadId, room) {
           maxHeight: Math.round(Math.min(room.height * 0.86, room.height - 160)),
           zoom: open.zoom,
           dialog: true,
+          onFollow: open.follow,
           onOpenHere: open.openHere,
         }),
       ]),
@@ -964,7 +974,9 @@ function toolDetail(item, links) {
               }),
             ],
           );
-          return url && /^https?:\/\//i.test(url) ? openUrl({ url }, [itemRow]) : itemRow;
+          return url && /^https?:\/\//i.test(url)
+            ? openUrl({ url, onFollow: links?.follow }, [itemRow])
+            : itemRow;
         }),
       ]);
     }
@@ -2165,6 +2177,7 @@ function renderProse(
           if (path) links.previewFile?.(entryAt(path), null);
         }
       : undefined,
+    onFollow: links?.follow,
     onOpenHere: links?.openHere,
     onMedia:
       links?.previewFile && links.here
@@ -5216,6 +5229,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       state.citing = { ...citation, comment: citation.comment ?? "", at, anchor };
     },
     ...(!actions?.keepSecret ? {} : { onPasteSecret: actions.keepSecret }),
+    onFollow: actions?.follow,
     onNotes: ({ notes }) => {
       state.secrets = notes.filter(({ link }) => secrets.holds(link));
       state.pageNotes = notes.flatMap(({ at, link }) =>
@@ -5697,6 +5711,7 @@ module.exports = {
                   unavailable: actions?.unavailable,
                   rewind: actions?.rewind,
                   previewFile: actions?.previewFile,
+                  follow: actions?.follow,
                   openHere: actions?.openHere,
                   here: !thread.machine,
                   drawChange: actions?.drawChange,

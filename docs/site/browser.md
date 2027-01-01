@@ -13,11 +13,23 @@ Open the right panel with <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>B</kbd> or <kbd>�
 Start the dev server, open the settings page and check that the form works on a narrow screen.
 ```
 
+Type an address, or words to search for them. **Settings → Browser** has the search engine, zoom and light or dark pages.
+
 Agents can click, type, take screenshots, read console errors and run JavaScript in the page.
 
 ## Comment on a page
 
 Point at part of a page and write a comment. It goes into your message with a picture of that place, so "make this smaller" needs no description.
+
+## Take a screenshot or a recording
+
+Press the camera beside the address, then **Take screenshot**, **Take full-page screenshot** or **Start recording**. It goes into your message. **Settings → Browser** can send it to Downloads instead, and decides what a recording shows: 30 or 60 frames a second, mouse presses and keys. Keys typed in password fields never show.
+
+## Choose where links open
+
+A link to a pull request or issue opens beside its thread. If none of your projects has its repository, it opens as a page in the thread's browser. Other links, in messages and in the terminal, open in your default browser.
+
+Change either in **Settings → Browser**. Hold <kbd>Ctrl</kbd> or <kbd>⌘</kbd> on a link in a thread to open it in your default browser once, or right-click it for both choices. In the terminal that key follows the link, and <kbd>Shift</kbd> with it opens your default browser.
 
 ## Use sites you're signed in to
 
@@ -27,4 +39,6 @@ An agent can use any site signed in there, as you. Import only what it needs.
 
 ## Keep agents out
 
-Turn off **Settings → Browser → Agents can use the browser**. A project's own page has the same switch for that project alone.
+Agents' pages open beside the thread by themselves. Turn off **Show the pages agents open** to keep them out of sight until you look.
+
+To stop agents from using the browser at all, turn off **Settings → Browser → Agents can use the browser**. A project's own page has the same switch for that project alone.

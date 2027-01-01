@@ -454,6 +454,8 @@ function createView({
         if (target.url) openExternal?.(target.url);
         return;
       }
+      const outside = ctx.preferences["browser.openItemsIn"] === "default-browser";
+      if (target.follows && !target.here && outside) return openExternal?.(target.url);
       if ((target.kind === "issue" || target.kind === "pull-request") && target.url) {
         if (root && target.kind === root.tab.kind && issueView.sameUrl(target.url, root.tab.url)) {
           detailStack = [];

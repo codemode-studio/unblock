@@ -5,7 +5,7 @@
 use crate::{
     browser_surface::tunnel::{self, Proxy},
     images,
-    markdown::{LightboxImage, link_menu, pick_link},
+    markdown::{LightboxImage, follow_link, link_menu, pick_link},
     surface_link::lock,
     theme::{Colors, Palette},
     view::Motion,
@@ -156,6 +156,7 @@ struct Page {
     /// The view its row is in, which lays it out again when its height changes.
     drawn_by: Rc<Motion>,
     open_here: Option<Press>,
+    follow: Option<Press>,
     /// Where it is drawn in the window.
     place: Live<[f32; 4]>,
     source: Source,
@@ -691,7 +692,9 @@ pub(crate) fn poll(window: &mut Window, tx: &mut Tx) -> Polled {
         }
         match wish {
             Wish::Link(url) => {
-                let _ = tx.open_url(&url);
+                let page = all.iter().find(|(of, _)| *of == id);
+                let follow = page.and_then(|(_, page)| page.borrow().follow.clone());
+                follow_link(window, &url, follow.as_ref(), tx);
             }
             Wish::Image { src, alt } => {
                 if src.starts_with("data:")
@@ -969,6 +972,7 @@ fn mount(
                     title: String::new(),
                     drawn_by: view.clone(),
                     open_here: None,
+                    follow: None,
                     place: Live::new([0.; 4]),
                     source: source.clone(),
                     revision,
@@ -1002,6 +1006,7 @@ fn mount(
         page.title = named("title").unwrap_or("this page").to_owned();
         page.drawn_by = view.clone();
         page.open_here = args.press_later("onOpenHere");
+        page.follow = args.press_later("onFollow");
         page.size = (width, height);
         page.zoom = args.number("zoom").unwrap_or(1.);
         page.wheel_zooms = args.flag("wheelZooms");
@@ -1179,6 +1184,7 @@ pub(crate) fn node(colors: Colors, view: Rc<Motion>) -> HostNode {
                 | "sans"
                 | "mono"
                 | "dialog"
+                | "onFollow"
                 | "onOpenHere"
         )
     })

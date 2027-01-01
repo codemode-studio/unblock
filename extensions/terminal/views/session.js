@@ -218,7 +218,7 @@ module.exports = function session(
               ending: input.tab.ending === current.info.terminalId,
               onState: heard,
               follow: ({ url, path, line }) => {
-                if (url) return open({ kind: "browser", url });
+                if (url) return open({ kind: "link", url });
                 const file = inside(path, cwd);
                 if (file) open({ kind: "code", path: file, line: line ?? null });
               },

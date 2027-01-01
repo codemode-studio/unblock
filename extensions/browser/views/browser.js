@@ -1,12 +1,14 @@
 const act = require("@unblock/browser");
 const ui = require("./view");
 const { label, col, row, box, icon, iconButton, radius, tooltip } = ui;
+const release = require("@unblock/releasePicked");
 const comments = require("./browser-comments");
+const addressOf = require("./browser-address");
 const tabs = new Map();
 
 const hostOf = (url) => (url ?? "").replace(/^[a-z]+:\/\//i, "").split("/")[0];
 
-function addressBar(state, url, go, normalizeLocally) {
+function addressBar(state, url, go) {
   const edit = () => {
     state.editing = true;
   };
@@ -31,7 +33,7 @@ function addressBar(state, url, go, normalizeLocally) {
       id: "browser-url",
       name: "Address",
       mono: true,
-      placeholder: "Enter URL",
+      placeholder: "Search or enter address",
       autoFocus: true,
       selectAll: true,
       transient: true,
@@ -48,9 +50,8 @@ function addressBar(state, url, go, normalizeLocally) {
         onPress: cancel,
       }),
       onSubmit: ({ text }) => {
-        const value = text.trim();
         state.editing = false;
-        go(normalizeLocally && !/^[a-z]+:\/\//i.test(value) ? "http://" + value : value);
+        go(text);
       },
       onSubmitBlank: cancel,
       onEscape: cancel,
@@ -67,12 +68,16 @@ function addressBar(state, url, go, normalizeLocally) {
       },
       [
         icon(url?.startsWith("https://") ? "lock" : "globe", "icon-weak", 14),
-        label(url ? url.replace(/^https?:\/\//, "").replace(/\/$/, "") : "Enter URL", "reference", {
-          grow: 1,
-          minW: 0,
-          truncate: true,
-          color: url ? "text-weak" : "text-weaker",
-        }),
+        label(
+          url ? url.replace(/^https?:\/\//, "").replace(/\/$/, "") : "Search or enter address",
+          "reference",
+          {
+            grow: 1,
+            minW: 0,
+            truncate: true,
+            color: url ? "text-weak" : "text-weaker",
+          },
+        ),
       ],
     ),
   ]);
@@ -332,7 +337,144 @@ function notice(state, live) {
       small("browser-popup-dismiss", "Dismiss", answer(false)),
     ]);
   }
-  return live.signIn.render(TOOLBAR);
+  return captureNotice(state) ?? live.signIn.render(TOOLBAR);
+}
+
+const two = (number) => String(number).padStart(2, "0");
+
+/** What a capture of a page made now is called. */
+function captureName(type) {
+  const now = new Date();
+  const day = [now.getFullYear(), two(now.getMonth() + 1), two(now.getDate())].join("-");
+  const time = [now.getHours(), now.getMinutes(), now.getSeconds()].map(two).join(".");
+  return `${type === "screenshot" ? "Screenshot" : "Recording"} ${day} at ${time}`;
+}
+
+/** Takes a screenshot of the page or starts to record it, for the message or Downloads. */
+function capture(state, { attach, preferences }, type, more) {
+  state.captured = null;
+  act(state.id, type, {
+    type,
+    name: captureName(type),
+    to: attach && preferences["browser.captureTo"] !== "downloads" ? "message" : "downloads",
+    ...more,
+  });
+}
+
+function captured(state, { attach, covers }, event) {
+  if (event.file && attach) attach(event.file, event.name);
+  else if (event.file) release(event.file.pick);
+  state.captured = event.file && attach && !covers ? null : event;
+}
+
+const clock = (seconds) => Math.floor(seconds / 60) + ":" + two(seconds % 60);
+
+/** Opens the ways to capture the page, or ends the recording that is being made of it. */
+function captureButton(state, input) {
+  const { preferences } = input;
+  const { recording } = state.told;
+  if (recording !== undefined && recording !== null)
+    return tooltip({ text: "Stop recording", side: "bottom" }, [
+      row(
+        {
+          key: "browser-stop-recording",
+          role: "button",
+          label: "Stop recording",
+          focusable: true,
+          h: ui.toolbarLayout.size,
+          px: 8,
+          gap: 6,
+          align: "center",
+          shrink: false,
+          radius: radius.md,
+          hover: "surface-hover",
+          onPress: () => act(state.id, "stopRecording"),
+        },
+        [
+          icon("stop", "status-danger", 16),
+          label(clock(recording), "reference", { color: "status-danger" }),
+        ],
+      ),
+    ]);
+  const close = () => {
+    state.capturing = false;
+  };
+  const item = (key, title, symbol, run) =>
+    ui.menuItem({
+      key: "browser-capture-" + key,
+      title,
+      symbol,
+      onPress() {
+        close();
+        run();
+      },
+    });
+  return row({ shrink: false }, [
+    iconButton({
+      key: "browser-capture",
+      title: "Capture the page",
+      symbol: "camera",
+      pressed: state.capturing,
+      onPress() {
+        state.capturing = !state.capturing;
+      },
+    }),
+    state.capturing
+      ? ui.anchored(
+          {
+            anchor: "browser-capture",
+            side: "bottom",
+            align: "end",
+            gap: 4,
+            focusReturn: "browser-capture",
+            onDismiss: close,
+          },
+          [
+            ui.menu({ key: "browser-capture-menu", width: 232, label: "Capture the page" }, [
+              item("screenshot", "Take screenshot", "image", () =>
+                capture(state, input, "screenshot"),
+              ),
+              item("full", "Take full-page screenshot", "file", () =>
+                capture(state, input, "screenshot", { whole: true }),
+              ),
+              item("record", "Start recording", "video", () =>
+                capture(state, input, "record", {
+                  rate: preferences["browser.recordingRate"] ?? 30,
+                  pointer: preferences["browser.recordPresses"] !== false,
+                  keys: preferences["browser.recordKeys"] !== false,
+                }),
+              ),
+            ]),
+          ],
+        )
+      : null,
+  ]);
+}
+
+/** Says where a capture went when that can't be seen, or why there is none. */
+function captureNotice(state) {
+  const event = state.captured;
+  if (!event) return null;
+  const dismiss = () => {
+    state.captured = null;
+  };
+  const what = event.type === "screenshot" ? "Screenshot" : "Recording";
+  if (event.error)
+    return box({ w: "full", px: 12, py: 8, shrink: false }, [
+      ui.feedback("browser-capture-error", event.error, { title: what + " failed", dismiss }),
+    ]);
+  return bar(
+    "browser-captured",
+    what + (event.folder ? " saved to Downloads" : " added to the message"),
+    [
+      event.folder
+        ? ui.openFolder({ folder: event.folder }, [
+            small("browser-captured-folder", "Open folder", () => {}),
+          ])
+        : null,
+      small("browser-captured-dismiss", "Dismiss", dismiss),
+    ],
+  );
 }
 
 const megabytes = (bytes) => Math.round(bytes / 1_000_000);
@@ -397,7 +539,9 @@ const PAGE_KEYS = {
 };
 
 function renderLive(input) {
-  const { threadId, live } = input;
+  const { threadId, live, preferences = {} } = input;
+  const zoom = preferences["browser.zoom"] ?? 100;
+  const go = (text) => live.go(addressOf(text, preferences["browser.searchEngine"]));
   const current = live.tab;
   const key = threadId + "-" + (current?.tabId ?? input.tab.id);
   if (!tabs.has(key)) tabs.set(key, { id: key, editing: false, told: {}, comments: comments(key) });
@@ -440,14 +584,15 @@ function renderLive(input) {
           ],
         ),
       ]),
-      addressBar(state, url, live.go, false),
-      told.zoom && told.zoom !== 100
+      addressBar(state, url, go),
+      told.zoom && told.zoom !== zoom
         ? tooltip({ text: "Reset zoom", side: "bottom" }, [
             small("browser-zoom", told.zoom + "%", () => act(state.id, "zoom", 0)),
           ])
         : null,
       current?.openedBy === "agent" ? agentBadge() : null,
       state.comments.button(composer, told.shown && !instead),
+      told.shown && !instead ? captureButton(state, { ...input, preferences }) : null,
       iconButton({
         key: "browser-terminal",
         title: "New terminal",
@@ -472,6 +617,9 @@ function renderLive(input) {
             label: current.title || "Browser",
             width,
             height,
+            defaultZoom: zoom,
+            appearance: preferences["browser.appearance"],
+            onCapture: ({ event }) => captured(state, input, event),
             onState: (next) => {
               state.told = next;
             },
@@ -482,10 +630,10 @@ function renderLive(input) {
           })
         : ui.emptyState({
             symbol: "globe",
-            title: "Open a preview URL",
+            title: "Open a page",
             action: ui.button({
               key: "browser-open",
-              title: "Enter URL",
+              title: "Search or enter address",
               onPress: () => {
                 state.editing = true;
               },
@@ -529,7 +677,9 @@ module.exports = (input) => {
     const current = state.history[index];
     input.title(current?.split("/")[2] || "Browser");
   }
-  function go(target) {
+  function go(text) {
+    const typed = addressOf(text, input.preferences?.["browser.searchEngine"]);
+    const target = /^[a-z]+:\/\//i.test(typed) ? typed : "http://" + typed;
     if (target === url) return load(state.index);
     state.history.splice(state.index + 1, Infinity, target);
     load(state.index + 1);
@@ -572,7 +722,7 @@ module.exports = (input) => {
           ],
         ),
       ]),
-      addressBar(state, url, go, true),
+      addressBar(state, url, go),
       iconButton({
         key: "browser-terminal",
         title: "New terminal",
@@ -592,11 +742,11 @@ module.exports = (input) => {
         page ||
           ui.emptyState({
             symbol: "globe",
-            title: url ? "Preview unavailable" : "Open a preview URL",
+            title: url ? "Preview unavailable" : "Open a page",
             detail: url,
             action: ui.button({
               key: "browser-open",
-              title: url ? "Change URL" : "Enter URL",
+              title: url ? "Change address" : "Search or enter address",
               onPress: () => {
                 state.editing = true;
               },

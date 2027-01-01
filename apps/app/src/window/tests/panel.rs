@@ -543,6 +543,48 @@ fn an_agent_opening_a_browser_tab_reveals_it_in_the_selected_thread() {
 }
 
 #[test]
+fn an_agents_pages_stay_out_of_sight_for_someone_who_turned_that_off() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect_thread(&mut rt, &rx);
+    let preferences = next_call(&rx, "settings.changes");
+    deliver(
+        &mut rt,
+        preferences["id"].as_str().unwrap(),
+        json!({"_tag":"Snapshot","settings":[{"id":"browser.showAgentPages","value":false}]}),
+    );
+    let extensions = rx
+        .try_iter()
+        .find(|frame| frame["method"] == "extension.watch")
+        .expect("watch extensions");
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":extensions["id"],"chunk":true,"result":[
+            {"_tag":"Snapshot","extensions":[{"id":"browser","state":"active"}]}
+        ]})),
+    );
+    let watch = next_call(&rx, "browser.tabs");
+    let shell_watch = watch["id"].as_str().unwrap();
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":[]}}),
+    );
+    deliver(&mut rt, shell_watch, json!({"type":"snapshot","tabs":[]}));
+    let mut reveal = |id: &str, by: &str| {
+        let mut tab = browser_tab("http://127.0.0.1:4123/", 1, "loading", "127.0.0.1:4123");
+        tab["tabId"] = json!(id);
+        tab["openedBy"] = json!(by);
+        tab["reveal"] = json!(true);
+        tab["revealSeq"] = json!(1);
+        deliver(&mut rt, shell_watch, json!({"type":"updated","tab":tab}));
+        rt.frame(0.4);
+        rt.find(&format!("panel-tab-browser-{id}")).is_some()
+    };
+    assert!(!reveal("tab-7", "agent"));
+    assert!(reveal("tab-8", "person"));
+}
+
+#[test]
 fn turning_the_browser_off_closes_its_tabs_and_sends_links_to_the_system_browser() {
     let (mut rt, rx) = live_runtime();
     let stream = connect_thread(&mut rt, &rx);

@@ -154,7 +154,7 @@ impl BrowserHost {
         let want_zoom = if is_site && self.tabs.iter().any(|t| t.id == tab_id && !t.context.is_isolated()) {
             self.site_zoom.get(&url)
         } else {
-            1.0
+            self.site_zoom.default
         };
         let remote_proxies = &self.remote_proxies;
         let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab_id) else {
@@ -305,6 +305,31 @@ impl BrowserHost {
         self.send(HostMsg::Stop { tab_id });
     }
 
+    /// Zooms every page whose site has no zoom of its own to `zoom`, now and when it opens.
+    pub fn set_default_zoom(&mut self, zoom: f64) {
+        let before = std::mem::replace(&mut self.site_zoom.default, zoom);
+        if before == zoom {
+            return;
+        }
+        let mut zoomed = Vec::new();
+        for tab in &mut self.tabs {
+            let wanted = match tab.context.is_isolated() {
+                true if tab.zoom == before => zoom,
+                true => tab.zoom,
+                false => self.site_zoom.get(&tab.url),
+            };
+            if tab.zoom != wanted {
+                tab.zoom = wanted;
+                if tab.has_engine_tab {
+                    zoomed.push(tab.id);
+                }
+            }
+        }
+        for tab_id in zoomed {
+            self.send(HostMsg::SetZoom { tab_id, factor: zoom });
+        }
+    }
+
     pub fn step_zoom(&mut self, tab_id: u64, dir: i32) {
         // Chromium's 17 zoom presets (`packages/gui-plugins/src/browser/chromium.ts:118, 144-150`).
         const STEPS: [f64; 17] = [
@@ -315,7 +340,7 @@ impl BrowserHost {
         };
         let cur = t.zoom;
         let z = if dir == 0 {
-            1.0
+            self.site_zoom.default
         } else if dir > 0 {
             STEPS.into_iter().find(|&s| s > cur + 0.001).unwrap_or(cur)
         } else {

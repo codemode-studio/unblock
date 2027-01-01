@@ -1705,6 +1705,7 @@ function composerBeside(threadId) {
   return {
     ...held,
     quote: (text) => timeline.quoteTerminal(threadId, text),
+    attach: (file, name) => attachments.attach(queuedEdit.filesKey(threadId), file, name),
     put(note, file, send) {
       const picture = file && pageNotes.pictureOf(note.id);
       if (file) attachments.attach(queuedEdit.filesKey(threadId), file, picture);
@@ -1783,8 +1784,13 @@ function panel(view, input) {
       const runsOn = { machine: placed.get(threadId) };
       browser = browserSession({ ...input, ...runsOn }, call, interrupt, open, setTitle);
     }
+    const composer = composerBeside(threadId);
     return motion({ w: "full", grow: 1, minH: 0 }, [
-      browser.render({ ...input, composer: input.covers ? null : composerBeside(threadId) }),
+      browser.render({
+        ...input,
+        composer: input.covers ? null : composer,
+        attach: composer?.attach,
+      }),
     ]);
   }
   if (browser) {
@@ -3397,8 +3403,10 @@ function content(view, input, drawing) {
     secretRequest: secretCard(threadId, unavailable),
     previewFile,
     previewStaged: bot && !edit ? previewStaged : undefined,
+    follow: ({ href }) => timeline.patch(threadId, { openPanel: { kind: "link", url: href } }),
     openHere: input.browser
-      ? ({ href }) => timeline.patch(threadId, { openPanel: { kind: "browser", url: href } })
+      ? ({ href }) =>
+          timeline.patch(threadId, { openPanel: { kind: "link", url: href, here: true } })
       : undefined,
     show: jumpTo,
     running,

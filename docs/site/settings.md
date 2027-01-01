@@ -18,20 +18,21 @@ A reset arrow appears beside a value you changed. It goes back to the next one i
 
 ## Find a setting
 
-| Page                     | What's there                                                       |
-| ------------------------ | ------------------------------------------------------------------ |
-| **Appearance**           | Theme, light and dark, fonts                                       |
-| **Shortcuts**            | [Keyboard shortcuts](/unblock/docs/shortcuts)                      |
-| **Notifications**        | What notifies you, and the sounds                                  |
-| **Spaces**               | [Spaces](/unblock/docs/spaces)                                     |
-| **Providers**            | [Agents and accounts](/unblock/docs/providers), default models     |
-| **Tools & MCP**          | [MCP servers](/unblock/docs/mcp-servers)                           |
-| **Projects**             | Each project's name, model, working copy and scripts               |
-| **Threads**              | Default permissions and working copy, settling, snoozing, storage  |
-| **Browser**, **Devices** | Whether agents can use them                                        |
-| **Source control**       | Accounts on GitHub and other code hosts                            |
-| **Machines**             | This computer's name, who can reach it, starting with the computer |
-| **About**                | Version, updates and the update track                              |
+| Page               | What's there                                                       |
+| ------------------ | ------------------------------------------------------------------ |
+| **Appearance**     | Theme, light and dark, fonts                                       |
+| **Shortcuts**      | [Keyboard shortcuts](/unblock/docs/shortcuts)                      |
+| **Notifications**  | What notifies you, and the sounds                                  |
+| **Spaces**         | [Spaces](/unblock/docs/spaces)                                     |
+| **Providers**      | [Agents and accounts](/unblock/docs/providers), default models     |
+| **Tools & MCP**    | [MCP servers](/unblock/docs/mcp-servers)                           |
+| **Projects**       | Each project's name, model, working copy and scripts               |
+| **Threads**        | Default permissions and working copy, settling, snoozing, storage  |
+| **Browser**        | Where links open, search engine, recordings, sign-ins and agents   |
+| **Devices**        | Whether agents can use them                                        |
+| **Source control** | Accounts on GitHub and other code hosts                            |
+| **Machines**       | This computer's name, who can reach it, starting with the computer |
+| **About**          | Version, updates and the update track                              |
 
 ## From a terminal
 

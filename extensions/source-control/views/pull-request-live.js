@@ -571,8 +571,9 @@ function session({ threadId, cwd, tab }, call, interrupt) {
             if (tab.link?.projectId) target.link.projectId = tab.link.projectId;
             if (!input.standalone && (viaIssue || !sameRepository(target.url, request?.url))) {
               const issue = input.thread?.issues?.find((item) => sameUrl(item.url, target.url));
-              if (!issue) return open({ kind: "browser", url: target.url });
-              target.link.projectId = issue.projectId;
+              if (!issue && target.follows) delete target.link.projectId;
+              else if (!issue) return open({ kind: "browser", url: target.url });
+              else target.link.projectId = issue.projectId;
             }
           }
           open(target);

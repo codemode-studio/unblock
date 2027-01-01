@@ -111,9 +111,10 @@ pub fn open_url() -> HostNode {
         let auto_open =
             args.flag("autoOpen") && (url.starts_with("http://") || url.starts_with("https://"));
         let press_url = url.clone();
+        let follow = args.press_later("onFollow");
         let node = child.disabled(false).focusable(true).on_press(
-            move |_: &mut Window, tx: &mut rune::Tx| {
-                let _ = tx.open_url(&press_url);
+            move |window: &mut Window, tx: &mut rune::Tx| {
+                crate::markdown::follow_link(window, &press_url, follow.as_ref(), tx);
             },
         );
         if let Some(key) = args.string("key").filter(|k| !k.is_empty()) {
@@ -132,7 +133,7 @@ pub fn open_url() -> HostNode {
             Ok(node)
         }
     })
-    .props(|p| matches!(p, "key" | "url" | "autoOpen"))
+    .props(|p| matches!(p, "key" | "url" | "autoOpen" | "onFollow"))
 }
 
 /// Rune reports a dialog the desktop failed to open as one the person cancelled. Nobody cancels
@@ -319,9 +320,17 @@ impl Picker {
     }
 
     /// Holds a picture for a view to read, and names it for that view.
-    pub fn hold_picture(&self, png: Vec<u8>) -> Data {
-        let name = "picture.png".to_owned();
-        match self.hold([PickedItem::Image { name, png }]).1 {
+    pub fn hold_picture(&self, name: String, png: Vec<u8>) -> Data {
+        Self::only(self.hold([PickedItem::Image { name, png }]))
+    }
+
+    /// Holds the file at `path` the same way.
+    pub fn hold_file(&self, path: PathBuf) -> Data {
+        Self::only(self.hold([PickedItem::Path(path)]))
+    }
+
+    fn only((_, files): Picked) -> Data {
+        match files {
             Data::List(mut files) => files.pop().unwrap_or_default(),
             _ => Data::Nil,
         }

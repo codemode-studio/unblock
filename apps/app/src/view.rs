@@ -3910,6 +3910,7 @@ struct TextField {
     on_backspace: Option<Press>,
     on_paste_files: Option<Press>,
     on_citation: Option<Press>,
+    on_follow: Option<Press>,
     on_trigger: Option<Press>,
     trigger: Option<reference::Trigger>,
     on_choose: Option<Press>,
@@ -4526,6 +4527,7 @@ fn text_field(
         field.on_backspace = args.press_later("onBackspace");
         field.on_paste_files = args.press_later("onPasteFiles");
         field.on_citation = args.press_later("onCitation");
+        field.on_follow = args.press_later("onFollow");
         let cites = field.on_citation.is_some();
         field.on_notes = args.press_later("onNotes");
         field.on_paste_secret = args.press_later("onPasteSecret");
@@ -4828,7 +4830,11 @@ fn text_field(
                         )
                         .on_pill_press(move |window: &mut Window, link, _, tx: &mut rune::Tx| {
                             if let Some(address) = reference::address(link) {
-                                let _ = tx.open_url(address);
+                                let follow = fields
+                                    .borrow()
+                                    .get(&pressed)
+                                    .and_then(|f| f.on_follow.clone());
+                                crate::markdown::follow_link(window, address, follow.as_ref(), tx);
                                 return true;
                             }
                             let handler = fields
@@ -5087,6 +5093,7 @@ fn text_field(
                 | "onCitation"
                 | "onNotes"
                 | "onPasteSecret"
+                | "onFollow"
                 | "citation"
                 | "citationRequest"
                 | "citationAt"

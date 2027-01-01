@@ -186,6 +186,8 @@ static ICONS: &[IconEntry] = &[
     myna_icon!("servers"),
     myna_icon!("workflows"),
     myna_icon!("play"),
+    myna_icon!("camera"),
+    myna_icon!("video"),
     myna_icon!("pause"),
     myna_icon!("audio"),
     myna_icon!("volume"),

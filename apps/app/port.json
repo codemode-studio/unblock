@@ -48,7 +48,8 @@
     {
       "upstream": "crates/browser-pane/src/client/navigation.rs",
       "local": "crates/browser-pane/src/client/navigation.rs",
-      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "a default zoom a person can set, for sites without one of their own"
     },
     {
       "upstream": "crates/browser-pane/src/client/poll/cdp.rs",
@@ -74,7 +75,8 @@
     {
       "upstream": "crates/browser-pane/src/client/residency.rs",
       "local": "crates/browser-pane/src/client/residency.rs",
-      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "a default zoom a person can set, for sites without one of their own"
     },
     {
       "upstream": "crates/browser-pane/src/client/snapshot.rs",
@@ -203,7 +205,8 @@
     {
       "upstream": "crates/browser-pane/src/find/open.rs",
       "local": "crates/browser-pane/src/find/open.rs",
-      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "a default zoom a person can set, for sites without one of their own"
     },
     {
       "upstream": "crates/browser-pane/src/find/remote.rs",
@@ -339,7 +342,8 @@
     {
       "upstream": "crates/browser-pane/src/site_zoom.rs",
       "local": "crates/browser-pane/src/site_zoom.rs",
-      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8"
+      "commit": "015fd9139798e77a7f8a1de9cf5e7d4be256acb8",
+      "patch": "a default zoom a person can set, for sites without one of their own"
     },
     {
       "upstream": "crates/browser-pane/src/surface.rs",

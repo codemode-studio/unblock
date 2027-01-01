@@ -498,6 +498,7 @@ function layout(
     hasLinkedItems,
     sideChats = [],
     conversation,
+    preferences,
     onCloseTab,
     onEndTerminal,
     drawView,
@@ -610,6 +611,7 @@ function layout(
                 ),
               }
             : {}),
+          ...(active.kind === "browser" ? { preferences } : {}),
           ...(active.kind === "browser" || active.kind === "terminal" ? { covers: expanded } : {}),
           ...(active.kind === "browser" ||
           active.kind === "device" ||

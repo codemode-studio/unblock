@@ -411,8 +411,9 @@ function render(input, model) {
       target.link.viaIssue = issue.url;
     } else if (foreign && !input.standalone) {
       const linked = input.thread?.issues?.find((entry) => sameUrl(entry.url, target.url));
-      if (!linked) return model.open({ kind: "browser", url: target.url });
-      target.link.projectId = linked.projectId;
+      if (!linked && target.follows) delete target.link.projectId;
+      else if (!linked) return model.open({ kind: "browser", url: target.url });
+      else target.link.projectId = linked.projectId;
     }
     model.open(target);
   };

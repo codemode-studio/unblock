@@ -42,11 +42,229 @@ const Agents = Setting.make("browser.agents", {
   default: true,
   ui: {
     page: "browser",
+    sectionKey: "section.agents",
+    sectionOrder: 20,
+    order: 10,
+    scopes: ["user", "space"],
+    labelKey: "setting.agents.label",
+    control: "switch",
+  },
+});
+
+const ShowAgentPages = Setting.make("browser.showAgentPages", {
+  title: "Show the pages agents open",
+  description: "Whether a page an agent opens comes up beside its thread by itself.",
+  sync: true,
+  schema: Schema.Boolean,
+  default: true,
+  ui: {
+    page: "browser",
+    sectionKey: "section.agents",
+    sectionOrder: 20,
+    order: 20,
+    scopes: ["user", "space"],
+    labelKey: "setting.showAgentPages.label",
+    control: "switch",
+  },
+});
+
+const LinkTarget = Schema.Literals(["unblock", "default-browser"]);
+const linkTargets = [
+  { value: "unblock", labelKey: "setting.linkTarget.unblock" },
+  { value: "default-browser", labelKey: "setting.linkTarget.defaultBrowser" },
+];
+
+const OpenItemsIn = Setting.make("browser.openItemsIn", {
+  title: "Open pull requests and issues in",
+  description:
+    "Where a link to a pull request or issue opens: in Unblock's own view, or in the person's default browser.",
+  sync: true,
+  schema: LinkTarget,
+  default: "unblock" as const,
+  ui: {
+    page: "browser",
     sectionKey: "page.browser.title",
     sectionOrder: 10,
     order: 10,
     scopes: ["user", "space"],
-    labelKey: "setting.agents.label",
+    labelKey: "setting.openItemsIn.label",
+    hintKey: "setting.openItemsIn.hint",
+    control: "select",
+    options: linkTargets,
+  },
+});
+
+const OpenLinksIn = Setting.make("browser.openLinksIn", {
+  title: "Open other links in",
+  description: "Where any other web link in a thread or terminal opens.",
+  sync: true,
+  schema: LinkTarget,
+  default: "default-browser" as const,
+  ui: {
+    page: "browser",
+    sectionKey: "page.browser.title",
+    sectionOrder: 10,
+    order: 20,
+    scopes: ["user", "space"],
+    labelKey: "setting.openLinksIn.label",
+    control: "select",
+    options: linkTargets,
+  },
+});
+
+const SearchUrl = Schema.String.check(
+  Schema.isMaxLength(Sessions.MAX_URL_LENGTH),
+  Schema.makeFilter((url) =>
+    /^https?:\/\/[^/?#\s%]+[/?][^\s]*%s/.test(url)
+      ? undefined
+      : "Enter a web address with %s where the search goes.",
+  ),
+);
+
+const SearchEngine = Setting.make("browser.searchEngine", {
+  title: "Search engine",
+  description:
+    "What the address bar searches with when what is typed isn't an address. Or the address of another engine with %s where the search goes.",
+  sync: true,
+  schema: Schema.Union([
+    Schema.Literals(["duckduckgo", "google", "bing", "brave", "kagi", "ecosia"]),
+    SearchUrl,
+  ]),
+  default: "duckduckgo",
+  ui: {
+    page: "browser",
+    sectionKey: "page.browser.title",
+    sectionOrder: 10,
+    order: 30,
+    scopes: ["user", "space"],
+    labelKey: "setting.searchEngine.label",
+    placeholderKey: "setting.searchEngine.placeholder",
+    control: "select",
+    options: [
+      { value: "duckduckgo", label: "DuckDuckGo" },
+      { value: "google", label: "Google" },
+      { value: "bing", label: "Bing" },
+      { value: "brave", label: "Brave Search" },
+      { value: "kagi", label: "Kagi" },
+      { value: "ecosia", label: "Ecosia" },
+    ],
+    allowCustom: "string",
+  },
+});
+
+const ZOOMS = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200] as const;
+
+const Zoom = Setting.make("browser.zoom", {
+  title: "Page zoom",
+  description: "In percent, for every site someone hasn't zoomed by itself.",
+  sync: true,
+  schema: Schema.Literals(ZOOMS),
+  default: 100,
+  ui: {
+    page: "browser",
+    sectionKey: "page.browser.title",
+    sectionOrder: 10,
+    order: 40,
+    scopes: ["user", "space"],
+    labelKey: "setting.zoom.label",
+    control: "select",
+    options: ZOOMS.map((value) => ({ value, label: `${value}%` })),
+  },
+});
+
+const Appearance = Setting.make("browser.appearance", {
+  title: "Page appearance",
+  description: "Whether pages that have both are asked for their light or dark colors.",
+  sync: true,
+  schema: Schema.Literals(["app", "light", "dark"]),
+  default: "app",
+  ui: {
+    page: "browser",
+    sectionKey: "page.browser.title",
+    sectionOrder: 10,
+    order: 50,
+    scopes: ["user", "space"],
+    labelKey: "setting.appearance.label",
+    control: "select",
+    options: [
+      { value: "app", labelKey: "setting.appearance.app" },
+      { value: "light", labelKey: "setting.appearance.light" },
+      { value: "dark", labelKey: "setting.appearance.dark" },
+    ],
+  },
+});
+
+const CaptureTo = Setting.make("browser.captureTo", {
+  title: "Add screenshots and recordings to",
+  description:
+    "Where a screenshot or recording a person makes of a page goes: the message they are writing, or their Downloads folder.",
+  sync: true,
+  schema: Schema.Literals(["message", "downloads"]),
+  default: "message",
+  ui: {
+    page: "browser",
+    sectionKey: "section.captures",
+    sectionOrder: 30,
+    order: 10,
+    scopes: ["user", "space"],
+    labelKey: "setting.captureTo.label",
+    control: "select",
+    options: [
+      { value: "message", labelKey: "setting.captureTo.message" },
+      { value: "downloads", labelKey: "setting.captureTo.downloads" },
+    ],
+  },
+});
+
+const RecordingRate = Setting.make("browser.recordingRate", {
+  title: "Recording frame rate",
+  description: "The most pictures a second a recording of a page has.",
+  sync: true,
+  schema: Schema.Literals([30, 60]),
+  default: 30,
+  ui: {
+    page: "browser",
+    sectionKey: "section.captures",
+    sectionOrder: 30,
+    order: 20,
+    scopes: ["user", "space"],
+    labelKey: "setting.recordingRate.label",
+    control: "select",
+    options: [30, 60].map((value) => ({ value, label: `${value} fps` })),
+  },
+});
+
+const RecordPresses = Setting.make("browser.recordPresses", {
+  title: "Show mouse presses in recordings",
+  description: "Whether a recording marks where the mouse is pressed.",
+  sync: true,
+  schema: Schema.Boolean,
+  default: true,
+  ui: {
+    page: "browser",
+    sectionKey: "section.captures",
+    sectionOrder: 30,
+    order: 30,
+    scopes: ["user", "space"],
+    labelKey: "setting.recordPresses.label",
+    control: "switch",
+  },
+});
+
+const RecordKeys = Setting.make("browser.recordKeys", {
+  title: "Show keys in recordings",
+  description: "Whether a recording shows the keys pressed, except those in a password field.",
+  sync: true,
+  schema: Schema.Boolean,
+  default: true,
+  ui: {
+    page: "browser",
+    sectionKey: "section.captures",
+    sectionOrder: 30,
+    order: 40,
+    scopes: ["user", "space"],
+    labelKey: "setting.recordKeys.label",
+    hintKey: "setting.recordKeys.hint",
     control: "switch",
   },
 });
@@ -543,14 +761,14 @@ export default Extension.make({
       navGroupKey: "navGroup.workspace",
       order: 110,
       scopes: ["user", "space"],
-      keywords: ["cookies", "import", "sign-ins", "agents"],
+      keywords: ["cookies", "import", "sign-ins", "agents", "links", "search", "recording"],
     });
     yield* Setting.declareSection({
       id: "browser.signIns",
       page: "browser",
-      titleKey: "page.browser.title",
-      sectionOrder: 10,
-      order: 20,
+      titleKey: "section.signIns",
+      sectionOrder: 40,
+      order: 10,
       scopes: ["user", "space"],
       view: "browser.settings.signIns",
       searchTerms: [
@@ -560,7 +778,17 @@ export default Extension.make({
         },
       ],
     });
+    yield* Setting.declare(OpenItemsIn);
+    yield* Setting.declare(OpenLinksIn);
+    yield* Setting.declare(SearchEngine);
+    yield* Setting.declare(Zoom);
+    yield* Setting.declare(Appearance);
     yield* Setting.declare(Agents);
+    yield* Setting.declare(ShowAgentPages);
+    yield* Setting.declare(CaptureTo);
+    yield* Setting.declare(RecordingRate);
+    yield* Setting.declare(RecordPresses);
+    yield* Setting.declare(RecordKeys);
     yield* Setting.declare(AgentProjects);
     yield* Setting.declare(DeclinedSignIns);
     const calls = yield* Calls.Calls;

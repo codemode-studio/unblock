@@ -1,6 +1,7 @@
 const nativeBrowser = require("@unblock/browser");
 const remote = require("./remote");
 const rpc = require("./rpc");
+const { linkTarget } = require("./review-items");
 const { windowOverlay } = require("@rune/ui");
 const {
   divider,
@@ -232,9 +233,42 @@ function initialWorkspace() {
   }
 }
 
+/** The project here whose checkout has the repository of `link`, the thread's own first. */
+function projectWith(threadId, { host, repository }) {
+  const thread = snapshot.threads.get(threadId);
+  const key = (host + "/" + repository).toLowerCase();
+  const machine = machineOf(threadId);
+  if (machine) {
+    const own = machines.get(machine)?.repositories?.get(thread?.projectId);
+    return own?.toLowerCase() === key ? {} : null;
+  }
+  const has = (project) => project?.repositoryIdentity?.canonicalKey?.toLowerCase() === key;
+  const own = projects?.get(thread?.projectId);
+  return has(own) ? own : projects?.values().find(has);
+}
+
+/** What a pressed link opens here, or nothing when it went to the person's default browser. */
+function followed(threadId, { follows: _, here, ...tab }) {
+  const isPage = tab.kind === "browser";
+  const inUnblock = isPage
+    ? preferences["browser.openLinksIn"] === "unblock"
+    : preferences["browser.openItemsIn"] !== "default-browser";
+  if (!here && !inUnblock) {
+    pages.openExternal(tab.url);
+    return null;
+  }
+  if (isPage || tab.link.projectId) return tab;
+  const project = pages.enabled("source-control") && projectWith(threadId, tab.link);
+  if (!project) return { kind: "browser", url: tab.url };
+  return { ...tab, link: { ...tab.link, projectId: project.id } };
+}
+
 /** Opens a surface in the panel of `threadId`, on the worktree of the subagent `from` if it has one. */
 function openPanel(threadId, asked, from) {
   if (asked.endTerminal) return endTerminal(threadId, asked.endTerminal);
+  if (asked.kind === "link") asked = { ...linkTarget(asked.url), here: asked.here };
+  if (asked.follows) asked = followed(threadId, asked);
+  if (!asked) return;
   const checkout = worktrees.get(from);
   const request =
     checkout && checkout.cwd !== snapshot.threads.get(threadId)?.worktreePath
@@ -311,6 +345,7 @@ function browserChanged(name, watch, frame) {
       const before = reveals.get(tab.tabId) ?? 0;
       reveals.set(tab.tabId, tab.revealSeq);
       if (!tab.reveal || tab.revealSeq <= before) continue;
+      if (tab.openedBy === "agent" && !wants("browser.showAgentPages")) continue;
       panels.open(tab.threadId, {
         kind: "browser",
         id: "browser-" + tab.tabId,
@@ -1776,6 +1811,7 @@ module.exports = {
       hasLinkedItems,
       sideChats: known?.sideChats,
       conversation,
+      preferences,
       onEndTerminal: endTerminal,
       onCloseTab(threadId, closed) {
         if (connected && closed?.kind === "browser" && closed.browserTabId) {

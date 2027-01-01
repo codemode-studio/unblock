@@ -634,3 +634,77 @@ fn a_model_in_a_sent_message_shows_and_opens_the_delegate_it_went_to() {
     let opened = next_call(&rx, "threads.thread");
     assert_eq!(opened["params"]["input"]["threadId"], "thread:review");
 }
+
+#[test]
+fn a_link_opens_where_the_settings_say() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect_thread(&mut rt, &rx);
+    let mut prefs = None;
+    for call in rx.try_iter().collect::<Vec<_>>() {
+        match call["params"]["id"].as_str() {
+            Some("projects.list") => reply(
+                &mut rt,
+                &call,
+                json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo",
+                    "repositoryIdentity":{"canonicalKey":"github.com/donnes/monodrive"}}]}),
+            ),
+            Some("settings.changes") => prefs = call["id"].as_str().map(str::to_owned),
+            _ => {}
+        }
+    }
+    let prefs = prefs.expect("the settings");
+    let links = [
+        ("The fix", "https://github.com/donnes/monodrive/pull/160"),
+        ("The other", "https://github.com/donnes/elsewhere/issues/7"),
+        ("The docs", "https://unblock.dev/docs"),
+    ];
+    let items: Vec<_> = links
+        .iter()
+        .map(|(title, url)| {
+            json!({"item":{"id":title,"messageId":title,"type":"assistant_message","runId":"r1",
+                "text":format!("[{title}]({url})")}})
+        })
+        .collect();
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},
+            "runs":[{"id":"r1","ordinal":1,"status":"completed"}],"visibleTurnItems":items}}),
+    );
+    rt.frame(0.3);
+    let follow = |rt: &mut Runtime<Window>, title: &str| {
+        let at = rt
+            .elements()
+            .iter()
+            .find(|e| e.text.as_deref() == Some(title))
+            .unwrap_or_else(|| panic!("no {title}"))
+            .rect;
+        rt.pointer_down(at[0] + 10., at[1] + 8.);
+        rt.pointer_up(at[0] + 10., at[1] + 8.);
+        rt.frame(0.3);
+        rt.take_url_requests()
+    };
+    let tab = |rt: &mut Runtime<Window>, kind: &str| {
+        let key = format!("panel-tab-{kind}");
+        until(rt, kind, |rt| {
+            let of = |e: &rune::ElementInfo| e.key.as_deref().is_some_and(|e| e.starts_with(&key));
+            rt.elements().iter().any(of)
+        });
+    };
+
+    assert_eq!(follow(&mut rt, "The docs"), [links[2].1]);
+    assert!(follow(&mut rt, "The fix").is_empty());
+    tab(&mut rt, "request-");
+    assert!(follow(&mut rt, "The other").is_empty());
+    tab(&mut rt, "browser");
+
+    deliver(
+        &mut rt,
+        &prefs,
+        json!({"_tag":"Snapshot","settings":[
+            {"id":"browser.openItemsIn","value":"default-browser"},
+            {"id":"browser.openLinksIn","value":"unblock"}]}),
+    );
+    assert_eq!(follow(&mut rt, "The fix"), [links[0].1]);
+    assert!(follow(&mut rt, "The docs").is_empty());
+}

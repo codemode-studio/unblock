@@ -229,7 +229,7 @@ impl BrowserHost {
         let initial_zoom = init
             .zoom
             .filter(|z| z.is_finite() && (0.25..=5.0).contains(z))
-            .unwrap_or_else(|| if !init.context.is_isolated() { self.site_zoom.get(&init.url) } else { 1.0 });
+            .unwrap_or_else(|| if !init.context.is_isolated() { self.site_zoom.get(&init.url) } else { self.site_zoom.default });
         let mut tab = crate::preview::new_tab(id, init.url, surface, (width_pt, height_pt), scale, init.context);
         tab.title = init.title;
         tab.favicon = init.favicon;

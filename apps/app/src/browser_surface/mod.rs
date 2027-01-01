@@ -4,8 +4,10 @@
 
 mod link;
 mod page;
+mod recording;
 mod sign_ins;
 pub(crate) mod tunnel;
+mod whole;
 
 use crate::{
     files::Picker,
@@ -19,6 +21,7 @@ use browser_pane::{
 };
 use link::{Link, News, Spec, What};
 use page::{Calls, LEAVES, Name, Page, Picture, PictureStep, Place, Surface, Waits};
+use recording::Recording;
 use rune::{Drag, El, Ime, Key, KeyEvent, Phase, PointerButton, Tx, el, time::Instant};
 use rune_psychoscript::{Data, Host, HostNode, NodeArgs, Press, Val};
 use serde_json::{Map, Value, json};
@@ -36,6 +39,7 @@ use std::{
     time::Duration,
 };
 use tunnel::Proxy;
+use whole::Whole;
 
 /// The size a page nobody looks at has.
 const UNSEEN: (f32, f32) = (1280., 800.);
@@ -45,6 +49,29 @@ const ASKS_AGAIN: Duration = Duration::from_millis(300);
 const AWAKE: Duration = Duration::from_secs(10);
 
 type Fields = Vec<(&'static str, Data)>;
+
+/// A picture of a page on its way.
+struct Screenshot {
+    name: Name,
+    takes: Takes,
+    wanted: Wanted,
+}
+
+enum Takes {
+    Window(u64),
+    Whole(Whole),
+}
+
+/// Who a picture is for: a person, as they asked for it, or the agent that waits for an answer.
+enum Wanted {
+    Person(Value),
+    Agent(i64),
+}
+
+enum Made {
+    Picture(Vec<u8>),
+    Video(PathBuf),
+}
 
 /// What a view asked, taken up by the next poll.
 enum Asked {
@@ -89,6 +116,10 @@ pub(crate) struct Browser {
     focused: bool,
     kept: HashMap<String, Vec<Value>>,
     jobs: Vec<Job>,
+    recordings: Vec<Recording>,
+    screenshots: Vec<Screenshot>,
+    /// What was recorded or pictured, until the view over its page takes it.
+    captured: Vec<(Name, Value, Option<Made>)>,
     /// The kernel it serves, when that isn't the window's own.
     source: Option<Source>,
     /// The browser of the space Settings shows, which has no pages here.
@@ -116,6 +147,9 @@ impl Default for Browser {
             focused: false,
             kept: HashMap::new(),
             jobs: Vec::new(),
+            recordings: Vec::new(),
+            screenshots: Vec::new(),
+            captured: Vec::new(),
             source: None,
             other: None,
         }
@@ -390,6 +424,11 @@ impl Browser {
 
     fn close(&mut self, name: &Name) {
         if let Some(page) = self.pages.remove(name) {
+            for recording in &mut self.recordings {
+                if recording.name == *name {
+                    recording.stop();
+                }
+            }
             self.host.close_tab(page.id);
             self.calls.retain(|_, (each, _)| each != name);
         }
@@ -550,6 +589,16 @@ impl Browser {
                 self.listen(&name);
                 let method = text(&ask["method"]);
                 let params = ask["params"].clone();
+                if method == "Page.captureScreenshot" && params["captureBeyondViewport"] == true {
+                    return match Whole::start(&mut self.host, page) {
+                        Ok(whole) => self.screenshots.push(Screenshot {
+                            name,
+                            takes: Takes::Whole(whole),
+                            wanted: Wanted::Agent(id),
+                        }),
+                        Err(error) => self.answer(&name, id, Err(error)),
+                    };
+                }
                 // The engine wants to know the frame of a typed call, which a plain one leaves out.
                 let sent = match browser_pane::check_cdp(&method, &params, true) {
                     Ok(()) => self.host.send_cdp(page, method, params, None),
@@ -770,9 +819,7 @@ impl Browser {
     /// Puts what a person downloads in their Downloads folder.
     fn save_downloads(&mut self) {
         while let Some(asked) = self.host.pop_download_save_request() {
-            let folder = rune::dirs::AppDirs::new("unblock")
-                .and_then(|dirs| dirs.downloads().map(Path::to_owned));
-            let path = folder.map(|folder| unused(&folder, &asked.name));
+            let path = downloads().map(|folder| unused(&folder, &asked.name));
             let path = path.as_deref().and_then(Path::to_str).map(str::to_owned);
             self.host.answer_download_save(asked.tab_id, asked.id, path);
         }
@@ -831,6 +878,10 @@ impl Browser {
                 told.insert("found".to_owned(), json!({"index": index, "total": total}));
             }
             page::questions(tab, &mut told);
+        }
+        let recording = self.recordings.iter().find(|it| it.name == surface.name);
+        if let Some(seconds) = recording.and_then(Recording::seconds) {
+            told.insert("recording".to_owned(), json!(seconds));
         }
         Value::Object(told)
     }
@@ -915,12 +966,158 @@ impl Browser {
                     });
                 }
             }
+            "screenshot" => {
+                let whole = value["whole"] == true;
+                let taken = match whole {
+                    true => Whole::start(&mut self.host, id).map(Takes::Whole),
+                    false => {
+                        let take = json!({"format": "png"});
+                        let call = self.host.send_cdp(id, "Page.captureScreenshot", take, None);
+                        call.map(Takes::Window)
+                    }
+                };
+                match taken {
+                    Ok(takes) => self.screenshots.push(Screenshot {
+                        name,
+                        takes,
+                        wanted: Wanted::Person(value.clone()),
+                    }),
+                    Err(error) => self.fail_to_capture(name, value, error),
+                }
+            }
+            "record" => {
+                let mut options = value.clone();
+                options["color"] = json!(surface.color);
+                let Some(folder) = self.folder.clone() else {
+                    return;
+                };
+                if self.recordings.iter().any(|each| each.name == name) {
+                    return;
+                }
+                let started = Recording::start(&mut self.host, name.clone(), id, &folder, options);
+                match started {
+                    Ok(recording) => self.recordings.push(recording),
+                    Err(error) => self.fail_to_capture(name, value, error),
+                }
+            }
+            "stopRecording" => {
+                for recording in &mut self.recordings {
+                    if recording.name == name {
+                        recording.stop();
+                    }
+                }
+            }
             "menu" => {
                 let command = serde_json::from_value::<ContextMenuCommand>(value["run"].clone());
                 self.host.run_context_menu_action(id, prompt, command.ok());
             }
             _ => {}
         }
+    }
+
+    fn fail_to_capture(&mut self, name: Name, asked: &Value, error: String) {
+        let said = json!({"type": asked["type"], "error": error});
+        self.captured.push((name, said, None));
+    }
+
+    /// Puts a finished picture or video where the person wants it: in the message beside the page,
+    /// or in their Downloads folder when it is too big for one or the page is gone.
+    fn keep_capture(&mut self, name: Name, asked: &Value, made: Made) -> Result<(), String> {
+        let failed = |error: std::io::Error| format!("It can’t be saved: {error}");
+        let (size, most, end) = match &made {
+            Made::Picture(png) => (png.len() as u64, 10, "png".to_owned()),
+            Made::Video(path) => (
+                path.metadata().map_err(failed)?.len(),
+                50,
+                path.extension()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+        };
+        let file = format!("{}.{end}", text(&asked["name"]));
+        let fits = size <= most * 1024 * 1024;
+        if asked["to"] == "message" && fits && self.pages.contains_key(&name) {
+            let made = match made {
+                Made::Video(path) => {
+                    let named = unused(path.parent().unwrap_or(Path::new("")), &file);
+                    std::fs::rename(&path, &named).map_err(failed)?;
+                    Made::Video(named)
+                }
+                picture => picture,
+            };
+            let said = json!({"type": asked["type"], "name": file});
+            self.captured.push((name, said, Some(made)));
+            return Ok(());
+        }
+        let folder = downloads().ok_or("There is no Downloads folder to save it in.")?;
+        std::fs::create_dir_all(&folder).map_err(failed)?;
+        let path = unused(&folder, &file);
+        match made {
+            Made::Picture(png) => std::fs::write(&path, png).map_err(failed)?,
+            Made::Video(from) => {
+                std::fs::copy(&from, &path).map_err(failed)?;
+                let _ = std::fs::remove_file(from);
+            }
+        }
+        let said = json!({"type": asked["type"], "folder": folder});
+        self.captured.push((name, said, None));
+        Ok(())
+    }
+
+    /// Goes on with the pictures and videos being made. Returns when to look again.
+    fn capture(&mut self, now: Instant) -> Option<Instant> {
+        let mut finished = Vec::new();
+        for mut shot in std::mem::take(&mut self.screenshots) {
+            let answer = match &mut shot.takes {
+                Takes::Window(call) => self.host.take_cdp_response(*call),
+                Takes::Whole(whole) => whole.step(&mut self.host),
+            };
+            let Some(answer) = answer else {
+                if self.pages.contains_key(&shot.name) {
+                    self.screenshots.push(shot);
+                }
+                continue;
+            };
+            let outcome = answer.map_err(|error| text(&error["message"]));
+            let asked = match shot.wanted {
+                Wanted::Person(asked) => asked,
+                Wanted::Agent(ask) => {
+                    self.answer(&shot.name, ask, outcome);
+                    continue;
+                }
+            };
+            let made = outcome.and_then(|answer| {
+                let png = STANDARD.decode(text(&answer["data"])).ok();
+                let png = png.filter(|png| !png.is_empty());
+                png.map(Made::Picture)
+                    .ok_or("The page has no picture.".to_owned())
+            });
+            finished.push((shot.name, asked, made));
+        }
+        let mut due = None;
+        for mut recording in std::mem::take(&mut self.recordings) {
+            match recording.step(&mut self.host, now) {
+                Err(next) => {
+                    due = due.into_iter().chain([next]).min();
+                    self.recordings.push(recording);
+                }
+                Ok(made) => {
+                    let page = self.pages.get(&recording.name);
+                    if let Some(page) = page.filter(|page| page.awake_until.is_none()) {
+                        self.host.set_tab_unthrottled(page.id, false);
+                    }
+                    finished.push((recording.name, recording.options, made.map(Made::Video)));
+                }
+            }
+        }
+        for (name, asked, made) in finished {
+            let kept = made.and_then(|made| self.keep_capture(name.clone(), &asked, made));
+            if let Err(error) = kept {
+                self.fail_to_capture(name, &asked, error);
+            }
+        }
+        due
     }
 
     /// Has the page of `surface` show what a person can point at, and takes what they pointed at.
@@ -1047,6 +1244,10 @@ impl Browser {
     }
 }
 
+fn downloads() -> Option<PathBuf> {
+    rune::dirs::AppDirs::new("unblock").and_then(|dirs| dirs.downloads().map(Path::to_owned))
+}
+
 /// A name in `folder` no file has yet.
 fn unused(folder: &Path, name: &str) -> PathBuf {
     let name = Path::new(name)
@@ -1086,7 +1287,7 @@ fn menu_fields(menu: &browser_pane::PageContextMenu) -> Fields {
 }
 
 fn fields(value: &Value) -> Fields {
-    const NAMES: [&str; 32] = [
+    const NAMES: [&str; 33] = [
         "engine",
         "engineError",
         "done",
@@ -1106,6 +1307,7 @@ fn fields(value: &Value) -> Fields {
         "permission",
         "auth",
         "popup",
+        "recording",
         "id",
         "x",
         "y",
@@ -1132,7 +1334,10 @@ fn pointed(mut event: Value, picker: &Picker) -> Fields {
     let picture = picture.as_str().and_then(|data| STANDARD.decode(data).ok());
     let mut event = Data::from_json(&event);
     if let (Data::Map(event), Some(png)) = (&mut event, picture) {
-        event.insert("file".to_owned(), picker.hold_picture(png));
+        event.insert(
+            "file".to_owned(),
+            picker.hold_picture("picture.png".to_owned(), png),
+        );
     }
     vec![("event", event)]
 }
@@ -1245,6 +1450,9 @@ pub(crate) fn poll(window: &mut Window, focused: bool, tx: &mut Tx) -> bool {
     if !shown.is_empty() && browser.host.status() == EngineStatus::Unchecked {
         browser.start();
     }
+    if let Some(surface) = shown.first() {
+        browser.host.set_default_zoom(surface.borrow().zoom);
+    }
     if let Some(hz) = REFRESH.get() {
         browser.host.set_display_hz(hz);
         browser.shown_pages.host().set_display_hz(hz);
@@ -1257,12 +1465,8 @@ pub(crate) fn poll(window: &mut Window, focused: bool, tx: &mut Tx) -> bool {
     }
     browser.present(&shown);
     browser.host.poll_slice();
-    let has_engine = |host: &BrowserHost| {
-        matches!(
-            host.status(),
-            EngineStatus::Installed | EngineStatus::Ready
-        )
-    };
+    let has_engine =
+        |host: &BrowserHost| matches!(host.status(), EngineStatus::Installed | EngineStatus::Ready);
     let has_engine = has_engine(&browser.host) || has_engine(browser.shown_pages.host());
     if !browser.installed && has_engine {
         browser.installed = true;
@@ -1277,13 +1481,16 @@ pub(crate) fn poll(window: &mut Window, focused: bool, tx: &mut Tx) -> bool {
     browser.report();
     browser.open_popups();
     browser.save_downloads();
+    due = due.into_iter().chain(browser.capture(now)).min();
     let copied: Vec<_> = browser.host.drain_copied_texts().collect();
     for text in copied {
         tx.copy(text);
     }
 
     let html = crate::html_page::poll(window, tx);
-    let html_due = html.due.map(|at| now + Duration::from_secs_f64((at - tx.clock()).max(0.)));
+    let html_due = html
+        .due
+        .map(|at| now + Duration::from_secs_f64((at - tx.clock()).max(0.)));
     due = due.into_iter().chain(html_due).min();
     let browser = &mut window.browser;
     let mut seen = Vec::new();
@@ -1295,8 +1502,9 @@ pub(crate) fn poll(window: &mut Window, focused: bool, tx: &mut Tx) -> bool {
     }
     browser.host.set_visible_tabs(&seen);
     let mut asleep = Vec::new();
-    for page in browser.pages.values_mut() {
-        if let Some(until) = page.awake_until {
+    for (name, page) in &mut browser.pages {
+        let recorded = browser.recordings.iter().any(|each| each.name == *name);
+        if let Some(until) = page.awake_until.filter(|_| !recorded) {
             if now >= until {
                 page.awake_until = None;
                 asleep.push(page.id);
@@ -1352,6 +1560,23 @@ pub(crate) fn poll(window: &mut Window, focused: bool, tx: &mut Tx) -> bool {
         if let Some(press) = &surface.on_point {
             for event in events {
                 runs.push((press.clone(), pointed(event, &surface.picker)));
+            }
+        }
+        if let Some(press) = &surface.on_capture {
+            let (captured, others) = std::mem::take(&mut browser.captured)
+                .into_iter()
+                .partition(|(name, ..)| *name == surface.name);
+            browser.captured = others;
+            for (_, said, made) in captured {
+                let mut event = Data::from_json(&said);
+                let file = made.map(|made| match made {
+                    Made::Picture(png) => surface.picker.hold_picture(text(&said["name"]), png),
+                    Made::Video(path) => surface.picker.hold_file(path),
+                });
+                if let (Data::Map(event), Some(file)) = (&mut event, file) {
+                    event.insert("file".to_owned(), file);
+                }
+                runs.push((press.clone(), vec![("event", event)]));
             }
         }
     }
@@ -1440,6 +1665,7 @@ fn mount(args: &NodeArgs, picker: &Picker) -> Result<Rc<RefCell<Surface>>, Strin
     let opened_by = args.string("openedBy").unwrap_or("person").to_owned();
     let (state, menu) = (args.press_later("onState"), args.press_later("onMenu"));
     let on_point = args.press_later("onPoint");
+    let on_capture = args.press_later("onCapture");
     let ink = |name: &str| args.palette(name).map(|color| color.hex());
     let point = args.string("point").and_then(|point| {
         let mut point: Value = serde_json::from_str(point).ok()?;
@@ -1447,6 +1673,13 @@ fn mount(args: &NodeArgs, picker: &Picker) -> Result<Rc<RefCell<Surface>>, Strin
         point["ink"] = json!(ink("bg-base")?);
         Some(point)
     });
+    let color = ink("text-interactive").unwrap_or_default();
+    let zoom = args.number("defaultZoom").unwrap_or(100.) / 100.;
+    let dark = match args.string("appearance") {
+        Some("dark") => Some(true),
+        Some("light") => Some(false),
+        _ => None,
+    };
     let surface = SURFACES.with_borrow_mut(|surfaces| {
         let known = surfaces.get(&id);
         let same = known
@@ -1467,6 +1700,10 @@ fn mount(args: &NodeArgs, picker: &Picker) -> Result<Rc<RefCell<Surface>>, Strin
                 menu: None,
                 point: None,
                 on_point: None,
+                on_capture: None,
+                zoom: 1.,
+                dark: None,
+                color: String::new(),
                 picker: picker.clone(),
                 told: Value::Null,
             }));
@@ -1490,6 +1727,13 @@ fn mount(args: &NodeArgs, picker: &Picker) -> Result<Rc<RefCell<Surface>>, Strin
             surface.region.invalidate();
         }
         surface.on_point = on_point;
+        surface.on_capture = on_capture;
+        surface.color = color;
+        surface.zoom = zoom;
+        if surface.dark != dark {
+            surface.dark = dark;
+            surface.region.invalidate();
+        }
     }
     wake();
     Ok(surface)
@@ -1567,6 +1811,7 @@ pub(crate) fn node(colors: Colors, picker: Picker) -> HostNode {
                 };
                 let palette = colors.borrow();
                 let dark = palette["bg-base"].luminance() < palette["text-strong"].luminance();
+                let dark = surface.borrow().dark.unwrap_or(dark);
                 browser.host.set_color_scheme(dark);
                 browser.host.set_render_tier(cx.render_tier());
                 let (key, covered) = {
@@ -1610,6 +1855,9 @@ pub(crate) fn node(colors: Colors, picker: Picker) -> HostNode {
                 | "onMenu"
                 | "point"
                 | "onPoint"
+                | "onCapture"
+                | "defaultZoom"
+                | "appearance"
         )
     })
 }

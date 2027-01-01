@@ -22,6 +22,7 @@ export const MYNAUI_ICONS = {
   calendar: "calendar",
   "calendar-down": "calendar-arrow-down",
   "calendar-up": "calendar-arrow-up",
+  camera: "camera",
   chat: "chat",
   check: "check",
   circuitry: "microchip",
@@ -132,6 +133,7 @@ export const MYNAUI_ICONS = {
   usage: "chart-no-axes-column",
   waiting: "circle-dashed",
   workflows: "path",
+  video: "video",
   volume: "volume-high",
   working: "circle",
 } as const satisfies Record<string, string>;

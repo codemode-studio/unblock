@@ -1040,6 +1040,10 @@ impl Window {
                     "browser-comments.js",
                     extension_view!("browser/views/comments.js"),
                 )
+                .with(
+                    "browser-address.js",
+                    extension_view!("browser/views/address.js"),
+                )
                 .with("terminal-fixture.js", app_view!("terminal-fixture.js"))
                 .with("rpc.js", app_view!("rpc.js"))
                 .with("remote.js", app_view!("remote.js"))
@@ -1303,6 +1307,10 @@ fn live_thread_sources() -> ViewSources {
         .with(
             "browser-comments.js",
             extension_view!("browser/views/comments.js"),
+        )
+        .with(
+            "browser-address.js",
+            extension_view!("browser/views/address.js"),
         )
         .with(
             "browser-sign-in.js",

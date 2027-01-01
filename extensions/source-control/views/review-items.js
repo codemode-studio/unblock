@@ -131,14 +131,15 @@ function itemTab(kind, item) {
   };
 }
 
+/** The tab a pressed link opens. The window decides by the person's settings what becomes of it. */
 function linkTarget(href) {
   const found =
     /^(https?:\/\/([a-z0-9.-]+(?::\d+)?)\/([\w.-]+\/[\w.-]+)\/(issues|pull)\/([1-9]\d*))\/?(?:[?#].*)?$/i.exec(
       href,
     );
-  if (!found) return { kind: "browser", url: href };
+  if (!found) return { kind: "browser", url: href, follows: true };
   const [, url, host, repository, kind, number] = found;
-  return itemTab(kind === "issues" ? "issue" : "pull-request", {
+  const tab = itemTab(kind === "issues" ? "issue" : "pull-request", {
     url,
     host,
     repository,
@@ -146,6 +147,7 @@ function linkTarget(href) {
     key: number,
     displayKey: "#" + number,
   });
+  return { ...tab, follows: true };
 }
 
 function markdown(key, text, width, open) {
@@ -156,7 +158,7 @@ function markdown(key, text, width, open) {
     selectable: true,
     webOnly: true,
     onLink: open ? ({ href }) => open(linkTarget(href)) : undefined,
-    onOpenHere: open ? ({ href }) => open({ kind: "browser", url: href }) : undefined,
+    onOpenHere: open ? ({ href }) => open({ ...linkTarget(href), here: true }) : undefined,
     maxWidth: width == null ? undefined : Math.max(1, width),
   });
 }
@@ -486,6 +488,7 @@ module.exports = {
   section,
   skeletonBar,
   itemTab,
+  linkTarget,
   markdown,
   noEdits,
   note,

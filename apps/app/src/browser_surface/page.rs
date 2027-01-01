@@ -246,6 +246,13 @@ pub(super) struct Surface {
     /// What a person can point at in the page, when they can.
     pub(super) point: Option<Value>,
     pub(super) on_point: Option<Press>,
+    pub(super) on_capture: Option<Press>,
+    /// The zoom of a page whose site has none of its own.
+    pub(super) zoom: f64,
+    /// Whether pages are asked for their dark colors, or as the theme is.
+    pub(super) dark: Option<bool>,
+    /// What a press is drawn in on a recording.
+    pub(super) color: String,
     pub(super) picker: crate::files::Picker,
     pub(super) told: Value,
 }

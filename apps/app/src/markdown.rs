@@ -579,6 +579,17 @@ fn is_web(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("http://")
 }
 
+/// Follows a pressed link to the web: where `follow` takes it, or to the default browser without one
+/// or with ⌘ or Ctrl held.
+pub(crate) fn follow_link(window: &mut Window, url: &str, follow: Option<&Press>, tx: &mut Tx) {
+    match follow.filter(|_| !tx.mods().primary()) {
+        Some(follow) => follow.run(window, tx, vec![("href", Data::String(url.to_owned()))]),
+        None => {
+            let _ = tx.open_url(url);
+        }
+    }
+}
+
 /// What a right-click on the link to `url` offers, and what its copy item copies.
 pub(crate) fn link_menu(url: &str, here: bool) -> Option<(PopupMenu, String)> {
     let menu = PopupMenu::new();
@@ -754,6 +765,7 @@ pub fn node(
         let max_width = args.number("maxWidth").map(|n| n as f32);
         let on_link = args.press_later("onLink");
         let on_open_here = args.press_later("onOpenHere");
+        let on_follow = args.press_later("onFollow");
         let on_media = args.press_later("onMedia");
         let on_load_image = args.press_later("onLoadImage");
         let elsewhere = args.flag("elsewhere");
@@ -942,15 +954,13 @@ pub fn node(
                 }
                 return;
             }
-            if trimmed.starts_with("http://")
-                || trimmed.starts_with("https://")
-                || (!web_only && trimmed.starts_with("mailto:"))
-            {
-                if web_only && let Some(handler) = &on_link {
-                    handler.run(window, tx, vec![("href", Data::String(trimmed.to_owned()))]);
-                } else {
-                    let _ = tx.open_url(trimmed);
-                }
+            if is_web(trimmed) {
+                let follow = if web_only { &on_link } else { &on_follow };
+                follow_link(window, trimmed, follow.as_ref(), tx);
+                return;
+            }
+            if !web_only && trimmed.starts_with("mailto:") {
+                let _ = tx.open_url(trimmed);
                 return;
             }
             if web_only {
@@ -1342,6 +1352,7 @@ pub fn node(
                 | "elsewhere"
                 | "images"
                 | "onLink"
+                | "onFollow"
                 | "onOpenHere"
                 | "onLoadImage"
                 | "onMedia"
