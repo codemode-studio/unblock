@@ -4064,7 +4064,7 @@ mod tests {
         assert_eq!(focused(&rt).as_deref(), Some("rename-p-group-g"));
         press(&mut rt, rune::Key::Escape);
         assert!(rect(&rt, "p")[1] < rect(&rt, "empty")[1]);
-        tap(&mut rt, "options-internal");
+        tap(&mut rt, "options-no-project");
         assert!(rt.find("project-new-thread").is_some());
         assert!(rt.find("project-copy-path").is_none() && rt.find("project-pin").is_none());
         press(&mut rt, rune::Key::Escape);

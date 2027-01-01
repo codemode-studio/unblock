@@ -82,13 +82,21 @@ function listsUnderProject(section, layout) {
   return layout === "by-project" && (section === "active" || section === "working");
 }
 
-function groupKey({ section, group, projectId }, layout) {
-  return (listsUnderProject(section, layout) ? projectId : section) + "-group-" + group.id;
+/** The project `thread` is listed under, which the machines that have its repository share. */
+function projectOf({ listedAs }, { projectId, noProject: loose }) {
+  return loose ? "no-project" : (listedAs?.get(projectId) ?? projectId);
 }
 
-function revealThread(thread, layout) {
-  if (listsUnderProject(thread.section, layout)) expanded.set(thread.projectId, true);
-  if (thread.group) expanded.set(groupKey(thread, layout), true);
+function groupKey(snapshot, thread, layout) {
+  const scope = listsUnderProject(thread.section, layout)
+    ? projectOf(snapshot, thread)
+    : thread.section;
+  return scope + "-group-" + thread.group.id;
+}
+
+function revealThread(snapshot, thread, layout) {
+  if (listsUnderProject(thread.section, layout)) expanded.set(projectOf(snapshot, thread), true);
+  if (thread.group) expanded.set(groupKey(snapshot, thread, layout), true);
   generation++;
 }
 
@@ -308,8 +316,8 @@ function nameStartedGroup(snapshot, layout) {
   if (thread?.group?.id !== startedGroup.groupId) return;
   startedGroup = null;
   if (!listsUnderProject(thread.section, layout)) expanded.set(thread.section, true);
-  revealThread(thread, layout);
-  renamingGroup = { key: groupKey(thread, layout), members: [thread] };
+  revealThread(snapshot, thread, layout);
+  renamingGroup = { key: groupKey(snapshot, thread, layout), members: [thread] };
 }
 
 /** The groups a thread can move to: those with threads on its own machine. */
@@ -1177,6 +1185,7 @@ function versionOf(entry, unsent) {
 
 function buildList(snapshot, layout, height, shelved, liveBots = null, selection = null) {
   const entries = [];
+  const onOneMachine = new Set();
 
   let gap = sidebarLayout.gap.status;
   function push(entry) {
@@ -1268,6 +1277,8 @@ function buildList(snapshot, layout, height, shelved, liveBots = null, selection
         listed.forEach(push);
         continue;
       }
+      if (entry.machine && rows.every(({ machine }) => machine === entry.machine))
+        onOneMachine.add(id);
       const project = header(id, rows, entry);
       push({ ...project, children: project.open ? listed : [] });
     }
@@ -1342,6 +1353,7 @@ function buildList(snapshot, layout, height, shelved, liveBots = null, selection
     height,
     generation,
     entries,
+    onOneMachine,
     positions,
     keyIndex,
     focusOrder,
@@ -1355,6 +1367,7 @@ function indexSidebar(snapshot, providers, bots, spaces, now) {
   const threads = new Map();
   const projectRows = new Map();
   const projectById = new Map(snapshot.projects.map((p) => [p.id, p]));
+  projectById.set("no-project", noProject);
   for (const section of sections) {
     const rows = bySection.get(section);
     if (!rows) continue;
@@ -1363,10 +1376,11 @@ function indexSidebar(snapshot, providers, bots, spaces, now) {
       threads.set(thread.threadId, thread);
       if (thread.noProject) projectById.set(thread.projectId, noProject);
       if (section !== "active" && section !== "working") continue;
-      let project = projectRows.get(thread.projectId);
+      const id = projectOf(snapshot, thread);
+      let project = projectRows.get(id);
       if (!project) {
         project = [];
-        projectRows.set(thread.projectId, project);
+        projectRows.set(id, project);
       }
       project.push(thread);
     }
@@ -1871,6 +1885,9 @@ function render(
         age: threadAge(thread, snapshot.now),
         unsent: !!snapshot.unsent?.has(key),
         byProject,
+        machineNamed:
+          listsUnderProject(thread.section, layout) &&
+          model.onOneMachine.has(projectOf(snapshot, thread)),
         actionsOpen: showActions || !!caps,
       };
       return item(
@@ -2005,7 +2022,8 @@ function render(
     const menuOpen = projectMenu === key;
     const held = menuOpen || settlingHeader === key;
     const count = label(String(members.length), "meta");
-    const trailing = project.machine
+    const machineNamed = model.onOneMachine.has(key);
+    const trailing = machineNamed
       ? row({ shrink: false, align: "center", gap: 6 }, [
           urgent,
           count,
@@ -2038,7 +2056,7 @@ function render(
       [
         lead(tile(project, sidebarLayout.lead)),
         disclosureTitle(
-          project.machine
+          machineNamed
             ? row({ minW: 0, gap: 6, align: "center" }, [
                 name,
                 label(project.machineLabel ?? project.machine, "meta", {
@@ -2236,6 +2254,7 @@ function render(
 module.exports = {
   indexSidebar,
   render,
+  projectOf,
   revealThread,
   overlay,
   closeGroup,

@@ -15,7 +15,7 @@ const {
 
 module.exports = function render(
   view,
-  { thread, project, selected, live, age, unsent, byProject, driver, actionsOpen },
+  { thread, project, selected, live, age, unsent, byProject, machineNamed, driver, actionsOpen },
 ) {
   const state = threadState(thread, { age, live });
   const trailing = thread.needsYou ? trail(state) : state;
@@ -46,7 +46,7 @@ module.exports = function render(
       thread.titling
         ? row({ grow: 1, minW: 0 }, [shimmer({ minW: 0, shrink: true }, [title])])
         : title,
-      thread.machine && !byProject && !actionsOpen
+      thread.machine && !machineNamed && !actionsOpen
         ? hideOnHover([
             tooltip({ text: thread.machineLabel ?? thread.machine, side: "right" }, [
               icon(thread.machineIcon ?? "machines", "icon-weak", 14),

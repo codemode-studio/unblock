@@ -533,6 +533,10 @@ await there.verify(async () => {
             layer: "user",
           });
           await wait({ text: "Projects" });
+          const headed = async (title) =>
+            (await elements()).filter((e) => e.text === title && e.rect[0] < 200).length;
+          assert.equal(await headed("Monodrive"), 1, "a repository on two machines is one project");
+          assert.equal(await headed("Unblock"), 1, "a project only there is listed");
           await shot("2e-by-project");
           const { machine: studio } = await there.run("machines.status");
           await set(here, "machines.icons", { [studio]: "cloud" });

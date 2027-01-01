@@ -33,7 +33,9 @@ pub(super) fn linked_with_bots(
     deliver(
         &mut rt,
         settings["id"].as_str().unwrap(),
-        json!({"_tag":"Snapshot","settings":[]}),
+        json!({"_tag":"Snapshot","settings":[
+            {"id":"threads.projectOrder","layer":"user","value":"name"}
+        ]}),
     );
     calls.extend(rx.try_iter());
     let extensions = calls
@@ -420,6 +422,86 @@ fn a_project_on_two_machines_shows_its_own_icon_or_the_one_it_has_here() {
     );
     rt.frame(0.1);
     assert!(far_says(&rt, "🌿"));
+}
+
+fn sidebar_says(rt: &Runtime<Window>, text: &str) -> usize {
+    rt.elements()
+        .iter()
+        .filter(|e| e.text.as_deref() == Some(text) && e.rect[0] < 280.)
+        .count()
+}
+
+#[test]
+fn grouped_by_project_a_repository_is_one_project_whichever_machines_its_threads_are_on() {
+    let repository = json!({"canonicalKey":"github.com/example/monodrive"});
+    let (mut rt, rx, sidebar) = linked_beside(json!({
+        "id":"p","title":"Project","workspaceRoot":"/repo","repositoryIdentity":repository
+    }));
+    let loose = |id: &str| {
+        json!({"kind":"row.updated","row":{
+            "threadId":id,"projectId":"project:scratch","noProject":true,"title":id,
+            "section":"active","orderKey":"c","updatedAt":"2026-12-15T10:10:00Z",
+            "providerInstanceId":"scripted",
+            "modelSelection":{"instanceId":"scripted","model":"scripted-model"}
+        }})
+    };
+    sidebar_change(&mut rt, loose("loose-here"));
+    deliver(&mut rt, &sidebar, json!({"item":loose("loose-there")}));
+    workspace_action(&mut rt, "by-project");
+    rt.frame(0.5);
+    assert_eq!(
+        sidebar_says(&rt, "Project"),
+        2,
+        "nothing says yet they are one repository"
+    );
+    assert_eq!(sidebar_says(&rt, "Studio"), 1);
+
+    reply(
+        &mut rt,
+        &there(&rx, "projects.list"),
+        json!({"machine":"key","output":{"projects":[
+            {"id":"p","title":"Project","workspaceRoot":"/there/repo","repositoryIdentity":repository}
+        ]}}),
+    );
+    rt.frame(0.5);
+    assert_eq!(sidebar_says(&rt, "Project"), 1);
+    assert_eq!(
+        sidebar_says(&rt, "Studio"),
+        0,
+        "the project is on both machines"
+    );
+    assert_eq!(sidebar_says(&rt, "No project"), 1);
+    let [project, here, far] = ["p", "t", "far"].map(|id| rect(&rt, id)[1]);
+    assert!(project < here && here < far);
+
+    rt.click("p");
+    rt.frame(0.5);
+    assert!(rt.find("t").is_none() && rt.find("far").is_none());
+
+    workspace_action(&mut rt, "by-status");
+    rt.frame(0.5);
+    rt.click("far");
+    workspace_action(&mut rt, "by-project");
+    rt.frame(0.5);
+    assert!(
+        rt.find("far").is_some(),
+        "the open thread is shown under its project"
+    );
+
+    let mut shown = Data::Nil;
+    rt.update(|s, _| {
+        if let Some(Ok(Data::String(saved))) = s.shell.eval("remember", &[]) {
+            shown = Data::from_json(&serde_json::from_str(&saved).unwrap());
+        }
+    });
+    let (mut rt, _rx) = live_runtime();
+    rt.update(|s, _| s.shell.script.call("recall", [shown.clone()]).unwrap());
+    rt.frame(0.5);
+    assert_eq!(
+        sidebar_says(&rt, "Project"),
+        1,
+        "the next window opens on it"
+    );
 }
 
 #[test]

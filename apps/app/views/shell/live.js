@@ -572,25 +572,31 @@ function linkedProjectsListed(name, machine, frame) {
   return true;
 }
 
-/** Gives each project the look its tile draws, which those of one repository share. */
-function dressProjects() {
-  const repositories = new Map();
-  for (const [repository, { id }] of projectsByRepository) repositories.set(id, repository);
+/** The projects of each one's repository, by project, with this machine's first. */
+function projectsTogether() {
   const groups = new Map([...projectsByRepository].map(([key, project]) => [key, [project]]));
+  for (const machine of machines.values()) {
+    for (const project of machine.projects) {
+      const repository = machine.repositories?.get(project.id);
+      if (!repository) continue;
+      if (!groups.has(repository)) groups.set(repository, []);
+      groups.get(repository).push(project);
+    }
+  }
+  return new Map([...groups.values()].flatMap((group) => group.map(({ id }) => [id, group])));
+}
+
+/** Gives each project the look its tile draws, which those of one repository share. */
+function dressProjects(together) {
   const everyProject = [...data.projects, ...(projects?.values() ?? [])];
   for (const machine of machines.values()) {
     for (const project of machine.projects) {
       icons.ask(project, machine.rows, machine.images, invoke);
       everyProject.push(project);
-      const repository = machine.repositories?.get(project.id);
-      if (!repository) continue;
-      repositories.set(project.id, repository);
-      if (!groups.has(repository)) groups.set(repository, []);
-      groups.get(repository).push(project);
     }
   }
   for (const project of everyProject)
-    project.look = icons.lookOf(project, groups.get(repositories.get(project.id)) ?? []);
+    project.look = icons.lookOf(project, together.get(project.id) ?? []);
 }
 
 /** Goes on with the stream that lists more settled threads once it has sent them. */
@@ -861,7 +867,8 @@ function arranged(rows) {
 }
 
 function reindex() {
-  dressProjects();
+  const together = projectsTogether();
+  dressProjects(together);
   const listedRows = arranged(everyRow());
   const visibleRows =
     preferences["threads.separateWorking"] === false && layout === "by-status"
@@ -880,6 +887,7 @@ function reindex() {
       olderSettled: data.olderSettled.concat(
         ...machines.values().map((machine) => machine.olderSettled),
       ),
+      listedAs: new Map([...together].map(([id, [first]]) => [id, first.id])),
     },
     [],
     null,
@@ -903,8 +911,8 @@ function reindex() {
   const activity = new Map();
   if (order === "activity") {
     for (const item of listedRows) {
-      if (item.updatedAt > (activity.get(item.projectId) ?? ""))
-        activity.set(item.projectId, item.updatedAt);
+      const id = sidebar.projectOf(snapshot, item);
+      if (item.updatedAt > (activity.get(id) ?? "")) activity.set(id, item.updatedAt);
     }
   }
   snapshot.projectRows = new Map(
@@ -952,7 +960,7 @@ function setLayout(next, fromMenu = true) {
   else revealProject = null;
   reindex();
   const current = snapshot.threads.get(selection);
-  if (current) sidebar.revealThread(current, layout);
+  if (current) sidebar.revealThread(snapshot, current, layout);
 }
 
 function listed(project) {
@@ -1367,12 +1375,13 @@ module.exports = {
       offPage,
       listed: projects && [...projects.values()],
       machines: [...machines].map(
-        ([name, { label: called, icon, rows, projects: theirs, olderSettled }]) => ({
+        ([name, { label: called, icon, rows, projects: theirs, repositories, olderSettled }]) => ({
           name,
           label: called,
           icon,
           rows,
           projects: theirs,
+          repositories: [...(repositories ?? [])],
           olderSettled,
         }),
       ),
@@ -1390,8 +1399,14 @@ module.exports = {
   }) {
     data = rest;
     layout = grouped;
-    for (const { name, ...machine } of linked)
-      machines.set(name, { olderSettled: [], settledLimit: 0, ...machine, images: new Map() });
+    for (const { name, repositories, ...machine } of linked)
+      machines.set(name, {
+        olderSettled: [],
+        settledLimit: 0,
+        ...machine,
+        repositories: new Map(repositories),
+        images: new Map(),
+      });
     pages.recall(around);
     preferences = valuesOf(pages.preferences());
     if (known) keepProjects(known);
@@ -1646,7 +1661,7 @@ module.exports = {
       current &&
       (current.section !== previous?.section || current.group?.id !== previous?.group?.id)
     )
-      sidebar.revealThread(current, layout);
+      sidebar.revealThread(snapshot, current, layout);
   },
   adjacentRow(id, direction) {
     return sidebar.adjacentRow(snapshot, id, direction);
