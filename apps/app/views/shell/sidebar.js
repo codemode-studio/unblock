@@ -2213,6 +2213,7 @@ function render(
       titlebar,
       col({ grow: 1, minH: 0, mx: -1 }, [body]),
       live?.notice,
+      live?.pages?.agentUpdates.draw(),
       footer(snapshot.spaces, layout, setLayout, live, snapshot.devtools),
       settlingHeader
         ? afterFrame({

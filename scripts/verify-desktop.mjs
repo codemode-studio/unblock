@@ -12,6 +12,7 @@ import { publish } from "../apps/cli/test/fake-git-server.ts";
 import { credentialHelper, privateGitServer } from "../apps/cli/test/private-git-server.ts";
 import { SCRATCH, gitEnvWith } from "./git-isolation.ts";
 import { verification } from "./verification.ts";
+import { checkAgentUpdates } from "./verify-agent-updates.mjs";
 import { checkAutomations, checkGitHubTriggers } from "./verify-automations.mjs";
 import { checkBots } from "./verify-bots.mjs";
 import { checkBrowser, forgetBrowsers, withFirefox } from "./verify-browser.mjs";
@@ -52,6 +53,7 @@ const JOURNEYS = [
   "references",
   "secrets",
   "mcp-servers",
+  "agent-updates",
   "sign-in",
   "side-chats",
   "subagents",
@@ -1473,6 +1475,7 @@ const check = async (socket) => {
       references: () => checkReferences({ ...page, repo, env, gone, until }),
       secrets: () => checkSecrets({ ...page, repo, gone, type }),
       "mcp-servers": () => checkMcpServers({ ...page, home, gone }),
+      "agent-updates": () => checkAgentUpdates({ ...page, call, home, gone, until }),
       "sign-in": () => checkSignIn({ ...page, home, gone }),
       "side-chats": () => checkSideChats({ ...page, repo, gone, type }),
       subagents: () => checkSubagents({ ...page, repo, gone }),

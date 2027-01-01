@@ -141,6 +141,12 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
+      "upstream": "apps/server/src/background/KeepAwake.ts",
+      "local": "src/background/KeepAwake.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
+      "patch": "Keep only what tells other kernels that agents are working; this build holds no sleep inhibitor"
+    },
+    {
       "upstream": "apps/server/src/checkpointing/CheckpointDiffQuery.ts",
       "local": "src/checkpointing/CheckpointDiffQuery.ts",
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
@@ -2047,6 +2053,16 @@
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
+      "upstream": "apps/server/src/provider/Drivers/ClaudeMaintenance.test.ts",
+      "local": "src/provider/Drivers/ClaudeMaintenance.test.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
+    },
+    {
+      "upstream": "apps/server/src/provider/Drivers/ClaudeMaintenance.ts",
+      "local": "src/provider/Drivers/ClaudeMaintenance.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
+    },
+    {
       "upstream": "apps/server/src/provider/Drivers/ClaudeSkillDispatch.ts",
       "local": "src/provider/Drivers/ClaudeSkillDispatch.ts",
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
@@ -2114,6 +2130,16 @@
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
+      "upstream": "apps/server/src/provider/ProviderAutoUpdate.ts",
+      "local": "src/provider/ProviderAutoUpdate.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
+    },
+    {
+      "upstream": "apps/server/src/provider/ProviderInstallationGate.test.ts",
+      "local": "src/provider/ProviderInstallationGate.test.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
+    },
+    {
       "upstream": "apps/server/src/provider/ProviderInstallationGate.ts",
       "local": "src/provider/ProviderInstallationGate.ts",
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
@@ -2141,6 +2167,35 @@
     {
       "upstream": "apps/server/src/provider/model-manifest.json",
       "local": "src/provider/model-manifest.json",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
+    },
+    {
+      "upstream": "apps/server/src/provider/providerCompatibility.test.ts",
+      "local": "src/provider/providerCompatibility.test.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
+      "patch": "Keep the published manifest's own key"
+    },
+    {
+      "upstream": "apps/server/src/provider/providerCompatibility.ts",
+      "local": "src/provider/providerCompatibility.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
+      "patch": "Rate versions against the T3 Code release this port matches, under the published manifest's own key; raise PORTED_RELEASE with the port"
+    },
+    {
+      "upstream": "apps/server/src/provider/providerMaintenanceCommandCoordinator.ts",
+      "local": "src/provider/providerMaintenanceCommandCoordinator.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
+      "patch": "Take machine locks from host/machine-lock.ts: proper-lockfile hooks every termination signal and can end the kernel"
+    },
+    {
+      "upstream": "apps/server/src/provider/providerMaintenanceRunner.test.ts",
+      "local": "src/provider/providerMaintenanceRunner.test.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8",
+      "patch": "Fit the stand-in provider registry and host-owned settings, and keep the published manifest's own key"
+    },
+    {
+      "upstream": "apps/server/src/provider/providerMaintenanceRunner.ts",
+      "local": "src/provider/providerMaintenanceRunner.ts",
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
@@ -2637,16 +2692,6 @@
     {
       "upstream": "apps/server/src/provider/claudeResetCredits.ts",
       "local": "src/provider/claudeResetCredits.ts",
-      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
-    },
-    {
-      "upstream": "apps/server/src/provider/providerCompatibility.ts",
-      "local": "src/provider/providerCompatibility.ts",
-      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
-    },
-    {
-      "upstream": "apps/server/src/provider/providerMaintenanceCommandCoordinator.ts",
-      "local": "src/provider/providerMaintenanceCommandCoordinator.ts",
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {

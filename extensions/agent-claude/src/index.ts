@@ -178,6 +178,8 @@ export default Extension.make({
       Effect.orElseSucceed(() => false),
     );
     let triggerRefresh: Effect.Effect<void> = Effect.void;
+    let refreshAll: Effect.Effect<unknown, unknown> = Effect.void;
+    const checkAgain = Effect.suspend(() => refreshAll);
     const offer = (
       descriptor: Provider.Descriptor,
       settings: ClaudeSettings,
@@ -274,6 +276,14 @@ export default Extension.make({
                 Effect.flatMap((loaded) => loaded.signInProgram(settings, methodId)),
                 Effect.provideContext(context),
               ),
+            maintenance: {
+              make: ({ npmCacheDir }) =>
+                Effect.flatMap(
+                  Effect.promise(() => import("./maintenance.ts")),
+                  (loaded) => loaded.make(settings, npmCacheDir),
+                ),
+              checkAgain,
+            },
             offered: (folder) =>
               Effect.promise(() => import("./skills.ts")).pipe(
                 Effect.flatMap((loaded) => loaded.offeredBy(settings, folder)),
@@ -361,6 +371,7 @@ export default Extension.make({
           return results[0]!;
         }).pipe(Effect.provideContext(context)),
     });
+    refreshAll = refresher.all;
     triggerRefresh = Provider.refreshOnAuthChange(refresher.all.pipe(Effect.ignore), outer);
 
     const initial = yield* entries;

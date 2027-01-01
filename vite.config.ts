@@ -266,6 +266,7 @@ export default defineConfig({
       CLAUDE_CODE_TASK_LIST_ID: "",
       UNBLOCK_THREAD_CREDENTIAL: "",
       UNBLOCK_MODEL_LIST_URL: "",
+      UNBLOCK_AGENT_UPDATE_CHECKS: "off",
       ...TEST_HOME_ENV,
       ...GIT_ENV,
       // `vp test` reports Vitest's cache folder as tool-managed, so a compile cache there is no

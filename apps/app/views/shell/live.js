@@ -1937,6 +1937,7 @@ module.exports = {
         pages.inboxUnread(),
         pages.workflowsWaiting(),
         pages.syncChoices(),
+        pages.agentUpdates.version(),
       ],
       () =>
         col({ h: "full", shrink: false }, [

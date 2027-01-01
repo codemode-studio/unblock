@@ -110,6 +110,8 @@ export default Extension.make({
       }
     >();
 
+    let refreshAll: Effect.Effect<unknown, unknown> = Effect.void;
+    const checkAgain = Effect.suspend(() => refreshAll);
     const offer = (
       agent: Chosen,
       descriptor: Provider.Descriptor,
@@ -126,6 +128,7 @@ export default Extension.make({
         if (current !== undefined) yield* Scope.close(current.scope, Exit.void);
         const scope = yield* Scope.fork(outer);
         offered.set(agent.id, { key, scope, agent, descriptor, probed, offers });
+        const { updates } = agent;
         yield* ExtensionPoint.contribute(Provider.point, {
           descriptor,
           implementation: {
@@ -133,6 +136,18 @@ export default Extension.make({
               acp.adapterFor(agent, descriptor),
             ),
             offered: () => Effect.succeed(offers),
+            ...(agent.on &&
+              updates && {
+                maintenance: {
+                  make: ({ npmCacheDir }) =>
+                    Effect.flatMap(
+                      Effect.promise(() => import("./maintenance.ts")),
+                      (loaded) =>
+                        loaded.make({ ...agent, updates }, descriptor.version, npmCacheDir),
+                    ),
+                  checkAgain,
+                },
+              }),
           },
         }).pipe(Scope.provide(scope));
         return descriptor;
@@ -230,6 +245,8 @@ export default Extension.make({
           );
         }).pipe(Effect.provideContext(context)),
     });
+
+    refreshAll = refresher.all;
 
     yield* announce(yield* readAgents);
     const { started } = yield* Extensions.Extensions;

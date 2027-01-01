@@ -1,4 +1,5 @@
 const rpc = require("./rpc");
+const { isUpdating, updatable } = require("./agent-updates");
 const signInTerminal = require("./sign-in-terminal");
 const {
   editPresetRow,
@@ -244,6 +245,8 @@ function usageWindow(window, keyPrefix, now = Date.now()) {
   ]);
 }
 
+const updateDot = () => box({ w: 6, h: 6, radius: 3, shrink: false, fill: "accent" });
+
 function heading(title) {
   return sectionHeading({ title, variant: "settings" });
 }
@@ -363,6 +366,16 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
 
   /** The agents that saved sessions on the machine shown, and whether Usage may count them. */
   const history = { stream: null, agents: [], answer: null };
+
+  /** Which agents are behind, the calls that update or check them, and what those refused. */
+  const updates = {
+    stream: null,
+    agents: [],
+    calls: new Map(),
+    checking: null,
+    opening: null,
+    errors: new Map(),
+  };
 
   let authSub = null;
   const authStates = new Map();
@@ -572,6 +585,160 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
         },
       }),
     ]);
+  }
+
+  function followUpdates() {
+    if (!ctx.connected || updates.stream || ctx.agentUpdates) return;
+    updates.stream = subscribe(
+      "threads.providerUpdates",
+      {},
+      ctx.target?.remote ? ctx.target.machine : undefined,
+    );
+  }
+
+  const agentsNow = () => ctx.agentUpdates ?? updates.agents;
+
+  function stopUpdates() {
+    if (updates.stream) unsubscribe(updates.stream);
+    Object.assign(updates, { stream: null, agents: [], checking: null, opening: null });
+    updates.calls.clear();
+    updates.errors.clear();
+  }
+
+  function receiveUpdates(frame) {
+    if (updates.stream && frame.id === updates.stream) {
+      if (frame.chunk) updates.agents = frame.result.at(-1)?.item ?? updates.agents;
+      else Object.assign(updates, { stream: null, agents: [] });
+      return true;
+    }
+    if (updates.checking && frame.id === updates.checking) {
+      updates.checking = null;
+      return true;
+    }
+    if (updates.opening && frame.id === updates.opening.call) {
+      const { id } = updates.opening;
+      updates.opening = null;
+      if (frame.error)
+        updates.errors.set(id, rpc.reason(frame.error, "The terminal couldn’t open."));
+      return true;
+    }
+    const ids = updates.calls.get(frame.id);
+    if (!ids) return false;
+    updates.calls.delete(frame.id);
+    if (frame.error) {
+      const reason = rpc.reason(frame.error, "The update didn’t finish.");
+      for (const id of ids) updates.errors.set(id, reason);
+    }
+    return true;
+  }
+
+  function updateAgents(agents) {
+    const ids = agents.map(({ id }) => id);
+    for (const id of ids) updates.errors.delete(id);
+    updates.calls.set(invoke("threads.updateProviders", { only: ids }), ids);
+  }
+
+  function openSystemUpdate(id) {
+    updates.errors.delete(id);
+    updates.opening = { id, call: invoke("threads.openSystemUpdate", {}) };
+  }
+
+  function updateAsked(id) {
+    return [...updates.calls.values()].some((ids) => ids.includes(id));
+  }
+
+  function updateSection(p) {
+    const agent = agentsNow().find(({ id }) => id === p.id);
+    if (!agent) return null;
+    const { version, latest, update } = agent;
+    const updating = isUpdating(agent) || updateAsked(p.id);
+    const stopped = ["failed", "unchanged"].includes(update?.status) ? update.message : null;
+    const problem = updating ? null : (stopped ?? updates.errors.get(p.id) ?? null);
+    if (!latest && !updating && !problem && !agent.checkFailed) return null;
+    const title = updating
+      ? "Updating" + (latest ? " to " + latest : "")
+      : latest
+        ? "Update available"
+        : agent.checkFailed
+          ? "Couldn’t check for updates"
+          : "Update failed";
+    const system = !updating && latest && agent.system?.canOpen ? agent.system : null;
+    const manual =
+      !updating && latest && !agent.canUpdate && !system ? (agent.message ?? null) : null;
+    const detail = updating
+      ? (update?.message ?? null)
+      : latest && !manual
+        ? [version, latest].filter(Boolean).join(" → ") +
+          (system ? ", with the rest of the system" : "")
+        : null;
+    const press = agent.canUpdate
+      ? button({
+          key: "provider-update",
+          title: updating ? "Updating" : problem ? "Try again" : "Update",
+          ...(updating && { symbol: "spinner", spinning: true }),
+          showTitle: true,
+          disabled: offline() || updating,
+          onPress: () => updateAgents([agent]),
+        })
+      : system
+        ? iconButton({
+            key: "provider-system-update",
+            title: "Update with " + system.name,
+            symbol: "update",
+            size: control.h,
+            onPress: offline() || updates.opening ? undefined : () => openSystemUpdate(p.id),
+          })
+        : !latest && agent.checkFailed
+          ? button({
+              key: "provider-check-updates",
+              title: "Check again",
+              disabled: offline() || !!updates.checking,
+              onPress: () => {
+                updates.checking = invoke("threads.providerUpdates", { fresh: true });
+              },
+            })
+          : null;
+    return col({ key: "provider-update-section", w: "full", gap: 4, py: 6, shrink: false }, [
+      row({ w: "full", minH: 32, align: "center", gap: settingsControlGap }, [
+        col({ grow: 1, minW: 0 }, [
+          label(title, "setting", { truncate: true }),
+          detail
+            ? label(
+                detail,
+                "meta",
+                updating ? { truncate: true } : { truncate: true, tabular: true },
+              )
+            : null,
+        ]),
+        press,
+      ]),
+      problem
+        ? label(problem, "meta", {
+            key: "provider-update-problem",
+            color: "status-danger",
+            wrap: true,
+            selectable: true,
+          })
+        : null,
+      manual ? label(manual, "meta", { wrap: true, selectable: true }) : null,
+    ]);
+  }
+
+  function behind(id) {
+    return agentsNow().some((agent) => agent.id === id && agent.latest);
+  }
+
+  function updateAllButton() {
+    const agents = updatable(agentsNow()).filter(({ id }) => !updateAsked(id));
+    if (agents.length < 2) return null;
+    return button({
+      key: "provider-update-all",
+      title: "Update " + agents.length + " agents",
+      symbol: "update",
+      showTitle: true,
+      disabled: offline(),
+      onPress: () => updateAgents(agents),
+    });
   }
 
   function stopAuthSub() {
@@ -924,6 +1091,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     modelDrag = null;
     stopAuthSub();
     stopHistory();
+    stopUpdates();
     clearAuthInputs();
   }
 
@@ -1124,7 +1292,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   }
 
   function receive(frame) {
-    if (receiveSignIns(frame)) return true;
+    if (receiveSignIns(frame) || receiveUpdates(frame)) return true;
     if (history.stream && frame.id === history.stream) {
       if (frame.chunk) history.agents = frame.result.at(-1)?.item.agents ?? history.agents;
       return true;
@@ -1303,6 +1471,8 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     pendingSelectId = null;
     request = signInsCall = spacesCall = null;
     history.stream = history.answer = null;
+    updates.stream = null;
+    stopUpdates();
     catalogEpoch++;
     pendingRefresh = false;
     pendingProbes.clear();
@@ -2877,6 +3047,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       },
       [
         enableControl(p),
+        updateSection(p),
         authSection(p, { showRemove: isCustomInstance, compact }),
         isCustomInstance
           ? col({ w: "full", gap: 4, py: 4, shrink: false }, [
@@ -3248,13 +3419,19 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
                   entries.map((entry) => {
                     const { key, item, account } = entry;
                     const selected = separate ? entry === separate : item === p;
+                    const updated = entry.separate
+                      ? null
+                      : agentsNow().find(({ id }) => id === item.id);
+                    const version = account && (updated?.version ?? account.version);
                     const tab = row(
                       {
                         key: "provider-" + key,
                         role: "tab",
-                        label: [item.name, ...entry.spaces.map((id) => spaceOf(id).name)].join(
-                          ", ",
-                        ),
+                        label: [
+                          item.name,
+                          ...entry.spaces.map((id) => spaceOf(id).name),
+                          ...(behind(item.id) ? ["update available"] : []),
+                        ].join(", "),
                         selected,
                         focusable: true,
                         onPress: () => {
@@ -3276,12 +3453,13 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
                         col({ grow: 1, minW: 0, gap: 3 }, [
                           row({ w: "full", align: "center", gap: 6 }, [
                             label(item.name, "card", { grow: 1, truncate: true }),
-                            account?.version && width >= 680
-                              ? label("v" + account.version, "count", {
+                            version && width >= 680
+                              ? label("v" + version, "count", {
                                   mono: true,
                                   truncate: true,
                                 })
                               : null,
+                            behind(item.id) ? updateDot() : null,
                           ]),
                           account && !item.pending
                             ? row({ w: "full", h: 16, align: "center", gap: 6 }, [
@@ -3300,6 +3478,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
                     return selected ? layer(-1, tab) : tab;
                   }),
                 ),
+                updateAllButton(),
                 row(
                   {
                     key: "provider-add",
@@ -3453,6 +3632,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     refresh,
     resumeAuth,
     followHistory,
+    followUpdates,
     runtimeChanged,
     receive,
     disconnect,
@@ -3535,6 +3715,7 @@ module.exports.settings = function providerSettings(host) {
       ctx.spaceId = state.spaceId ?? null;
       ctx.target = state.target ?? null;
       ctx.otherSpace = !!state.otherSpace;
+      ctx.agentUpdates = source === "here" ? (state.agentUpdates ?? []) : null;
       ctx.byId = state.byId;
       ctx.countsHistory = ["active", "warning"].includes(state.extensionStates?.get("usage"));
       ctx.preferences = Object.fromEntries(state.settings.map(({ id, value }) => [id, value]));
@@ -3572,6 +3753,7 @@ module.exports.settings = function providerSettings(host) {
         else page.resumeAuth();
       }
       page?.followHistory();
+      page?.followUpdates();
     },
     receive(frame, unwrap) {
       if (!page) return false;

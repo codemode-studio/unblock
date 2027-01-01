@@ -14,6 +14,10 @@ import {
 } from "@unblock/orchestration-contracts";
 import type * as OrchestrationRuntime from "@unblock/orchestration/host/OrchestrationRuntime";
 import type { ProviderAuthController } from "@unblock/provider-core/server/auth";
+import type {
+  ProviderMaintenanceCapabilities,
+  ProviderMaintenanceResolverServices,
+} from "@unblock/provider-core/server/maintenanceResolver";
 import type * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
 import type { ProviderUsageLimitsReport } from "@unblock/provider-core/server/snapshot";
 import { applyUsageLimitsUpdate, makeUsageLimits } from "@unblock/provider-core/server/usageLimits";
@@ -28,6 +32,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import type * as HttpClient from "effect/http/HttpClient";
 
 import type * as ContextParts from "./context-parts.ts";
 import type * as Workspaces from "./workspaces.ts";
@@ -264,6 +269,24 @@ export const descriptorFor = (caller: Caller) =>
 export const listFor = (caller: Caller) => (descriptors: ReadonlyArray<Descriptor>) =>
   accountShownTo(caller) ? descriptors : descriptors.map(withoutAccount);
 
+/** How an agent's program was installed and is updated. */
+export interface Maintenance {
+  /**
+   * Builds what finds out who installed the program, which is newest and what updates it. It
+   * remembers its answer until asked for a `fresh` one. `npmCacheDir` is where npm may keep what it
+   * reads about versions.
+   */
+  readonly make: (host: {
+    readonly npmCacheDir: string;
+  }) => Effect.Effect<
+    (options?: { readonly fresh?: boolean }) => Effect.Effect<ProviderMaintenanceCapabilities>,
+    never,
+    ProviderMaintenanceResolverServices | HttpClient.HttpClient
+  >;
+  /** Looks at the program again and offers what it found. */
+  readonly checkAgain: Effect.Effect<unknown, unknown>;
+}
+
 export interface Implementation {
   /**
    * Builds the adapter with the runtime's services, once while the agent is
@@ -294,6 +317,8 @@ export interface Implementation {
   readonly terminalSignIn?: (
     methodId: string | undefined,
   ) => Effect.Effect<Workspaces.SignInProgram, string>;
+  /** How its program is updated; without it Unblock looks for no newer version. */
+  readonly maintenance?: Maintenance;
   /** The skills and commands it takes from a person, for work in `folder`. */
   readonly offered?: (folder: string | undefined) => Effect.Effect<Offered, unknown>;
   /** What fills a session's context, read from its transcript; undefined when there is none. */

@@ -16,6 +16,8 @@ export interface Agent {
   readonly accentColor?: string;
   /** Upstream's own driver for this agent, when it has one. */
   readonly driver?: "kiro" | "fx";
+  /** Which installs of its program Unblock knows how to update, when it knows any. */
+  readonly updates?: "copilot" | "opencode" | "fx";
   /** What its maker's terms say about automations and bots, when they limit them. */
   readonly unattended?: Provider.Unattended;
 }
@@ -46,6 +48,7 @@ export const KNOWN: ReadonlyArray<Agent> = [
     description: "GitHub's AI coding agent in your terminal",
     program: "copilot",
     arguments: ["--acp"],
+    updates: "copilot",
   },
   {
     id: "opencode",
@@ -53,6 +56,7 @@ export const KNOWN: ReadonlyArray<Agent> = [
     description: "Open-source AI coding agent over ACP",
     program: "opencode",
     arguments: ["acp"],
+    updates: "opencode",
   },
   {
     id: "goose",
@@ -117,6 +121,7 @@ export const KNOWN: ReadonlyArray<Agent> = [
     program: "fx",
     arguments: ["acp"],
     driver: "fx",
+    updates: "fx",
   },
 ];
 

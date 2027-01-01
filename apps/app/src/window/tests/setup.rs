@@ -2703,15 +2703,15 @@ fn provider_sign_in_resumes_per_provider_and_clears_on_space_switch() {
         interrupted_agy,
         "switching spaces must interrupt active providerAuth stream"
     );
+    let work_watch = work_watch.unwrap();
     let mut work_snapshot = standard_settings_ui();
     work_snapshot["_tag"] = json!("Snapshot");
     work_snapshot["settings"] = json!([]);
-    deliver(
-        &mut rt,
-        work_watch.unwrap()["id"].as_str().unwrap(),
-        work_snapshot,
-    );
+    deliver(&mut rt, work_watch["id"].as_str().unwrap(), work_snapshot);
     reply(&mut rt, &next_page_rpc(&rx, "threads.providers"), catalog);
+    let work_updates = rx.try_recv().expect("the other space's agent updates");
+    assert_eq!(work_updates["params"]["id"], "threads.providerUpdates");
+    assert_eq!(work_updates["space"], work_watch["id"]);
     assert!(rt.find("provider-auth-cancel").is_none());
     setup_click(&mut rt, "provider-grok");
     assert!(

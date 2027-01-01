@@ -78,6 +78,7 @@ import * as Presets from "./presets.ts";
 import * as Projects from "./projects.ts";
 import * as Provider from "./provider.ts";
 import * as ProviderAuth from "./provider-auth.ts";
+import * as ProviderUpdates from "./provider-updates.ts";
 import * as Providers from "./providers.ts";
 import * as PullRequests from "./pull-requests.ts";
 import * as Queue from "./queue.ts";
@@ -722,6 +723,7 @@ export default Extension.make({
     yield* Setting.declare(CloneFolder);
     yield* Setting.declare(Writing.WriterSetting);
     yield* Notifications.declareSettings;
+    yield* ProviderUpdates.declareSettings;
     const settings = yield* Setting.Settings;
     const registry = yield* Registry;
     const { path: folder } = yield* DataDirectory;
@@ -891,6 +893,7 @@ export default Extension.make({
     }).pipe(Effect.provideContext(services));
     yield* Storage.register.pipe(Effect.provideContext(services));
     yield* ProviderAuth.register(agents);
+    yield* ProviderUpdates.register(agents, folder).pipe(Effect.provideContext(services));
     yield* SignIns.register(agents, folder);
     yield* Writing.register(agents.list, folder).pipe(Effect.provideContext(services));
     yield* ShellStream.register.pipe(Effect.provideContext(services));

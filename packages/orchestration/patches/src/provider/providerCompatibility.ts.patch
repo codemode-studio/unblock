@@ -1,0 +1,35 @@
+--- a/src/provider/providerCompatibility.ts
++++ b/src/provider/providerCompatibility.ts
+@@ -13,7 +13,9 @@ import {
+ import { brokenVersionDetail } from "@unblock/provider-core/server/compatibility";
+ import { satisfiesSemverRange } from "@unblock/orchestration-shared/semver";
+ import * as Schema from "effect/Schema";
+-import packageJson from "../../package.json" with { type: "json" };
++
++/** The release of T3 Code this port matches, which its version policies are written for. */
++const PORTED_RELEASE = "0.1.18";
+ 
+ const StableVersion = TrimmedNonEmptyString.pipe(
+   Schema.check(Schema.makeFilter((value) => /^\d+\.\d+\.\d+$/.test(value))),
+@@ -37,7 +39,7 @@ const compilePattern = (pattern: string) => {
+ };
+ const Policy = Schema.Struct({
+   driver: TrimmedNonEmptyString,
+-  unblockRange: VersionRange,
++  t3CodeRange: VersionRange,
+   /** Matches a reported version that is not plain `X.Y.Z`; its first group is the version to rate. */
+   versionPattern: Schema.optionalKey(
+     TrimmedNonEmptyString.pipe(
+@@ -77,10 +79,10 @@ export function resolveProviderCompatibility(
+   policies: ReadonlyArray<ProviderCompatibilityPolicy> | undefined,
+   driver: ProviderDriverKind,
+   version: string | null,
+-  unblockVersion = packageJson.version,
++  unblockVersion = PORTED_RELEASE,
+ ): ServerProviderCompatibilityAdvisory | undefined {
+   const policy = policies?.find(
+-    (entry) => entry.driver === driver && satisfiesSemverRange(unblockVersion, entry.unblockRange),
++    (entry) => entry.driver === driver && satisfiesSemverRange(unblockVersion, entry.t3CodeRange),
+   );
+   if (!policy) return undefined;
+   const unprefixed = version?.replace(/^v/, "");

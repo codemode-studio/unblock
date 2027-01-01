@@ -1804,6 +1804,7 @@ module.exports = function createView({
       protocol: chrome.protocol,
       kernelVersion: chrome.kernelVersion,
       extensionStates: ctx.extensionStates,
+      agentUpdates: ctx.agentUpdates(),
       appearance: ctx.appearance ?? "dark",
       themeEdits: ctx.themeEdits ?? 0,
       settings: items,

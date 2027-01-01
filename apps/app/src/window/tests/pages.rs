@@ -40,6 +40,19 @@ pub(super) fn next_page_rpc(rx: &Receiver<Value>, expected_command: &str) -> Val
     call
 }
 
+/// The Providers page's subscription to the agent updates of a linked machine.
+fn next_linked_updates(rx: &Receiver<Value>, machine: &str) -> Value {
+    let call = rx
+        .try_recv()
+        .expect("expected the page to follow the machine's agent updates");
+    assert_eq!(call["params"]["id"], "machines.watch");
+    assert_eq!(
+        call["params"]["input"],
+        json!({"machine": machine, "stream": "threads.providerUpdates", "input": {}})
+    );
+    call
+}
+
 /// Answers the inspector's reads of a bot's routines and returns the stream it follows them on.
 fn answer_routines(
     rt: &mut Runtime<Window>,

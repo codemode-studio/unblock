@@ -106,7 +106,7 @@ const probeHost = (folder: string) =>
     }),
   );
 
-const hostEnvironment = Effect.gen(function* () {
+export const hostEnvironment = Effect.gen(function* () {
   const {
     [THREAD_CREDENTIAL_ENV]: _credential,
     [THREAD_HOME_ENV]: _home,

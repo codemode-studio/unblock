@@ -193,6 +193,7 @@ const up = (
     UNBLOCK_HOME: home,
     UNBLOCK_TEST_KERNEL: "1",
     UNBLOCK_MODEL_LIST_URL: "",
+    UNBLOCK_AGENT_UPDATE_CHECKS: "off",
     PATH: [...fakes, process.env.PATH ?? ""].join(path.delimiter),
     ...COMPILE_CACHE_ENV,
     ...agentEnv,

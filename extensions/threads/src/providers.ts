@@ -214,6 +214,10 @@ export const make = Effect.gen(function* () {
       Effect.suspend(() => catchUp).pipe(
         Effect.andThen(Effect.sync(() => implementations.get(id)?.offered)),
       ),
+    maintenanceOf: (id: string) =>
+      Effect.suspend(() => catchUp).pipe(
+        Effect.andThen(Effect.sync(() => implementations.get(id)?.maintenance)),
+      ),
     contextBy: (id: string) =>
       Effect.suspend(() => catchUp).pipe(
         Effect.andThen(Effect.sync(() => implementations.get(id)?.context)),
@@ -385,3 +389,5 @@ export const make = Effect.gen(function* () {
     }),
   };
 });
+
+export type Agents = Effect.Success<typeof make>;

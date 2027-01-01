@@ -439,6 +439,7 @@ function extensionChanges(events) {
   followInboxUnread();
   followInboxAll();
   waiting.follow();
+  agentUpdateChanges.follow();
   synced.follow();
   if (!hadShortcuts && enabled("shortcuts"))
     outgoing.push({
@@ -557,6 +558,16 @@ const waiting = watched("workflows", "workflows.waiting", ({ count } = { count: 
   ctx.workflowsWaiting = count;
   return changed;
 });
+const agentUpdates = require("./agent-updates").createNotice({
+  open: () => openSettings("providers"),
+  automatic: () => ctx.preferences["threads.updateProvidersAutomatically"] === true,
+});
+ctx.agentUpdates = agentUpdates.remember;
+const agentUpdateChanges = watched(
+  "threads",
+  "threads.providerUpdates",
+  (next) => agentUpdates.take(next) || active() === "settings",
+);
 /** What of `status` tells that a project here changed, which the sidebar only hears with threads. */
 const projectsIn = (status) =>
   JSON.stringify([
@@ -2090,7 +2101,7 @@ function receive(frame) {
     return true;
   }
 
-  for (const stream of [waiting, synced]) {
+  for (const stream of [waiting, synced, agentUpdateChanges]) {
     const taken = stream.receive(frame);
     if (taken) return taken;
   }
@@ -2665,6 +2676,7 @@ function disconnect() {
   inbox.choicesKey = null;
   inbox.refreshKey = null;
   waiting.lost();
+  agentUpdateChanges.lost();
   synced.lost();
   ctx.sync = null;
   inbox.unreadStream = null;
@@ -3724,12 +3736,14 @@ module.exports = {
     page: currentPage,
     bot: currentPage === "bots" ? bots.selectedId : null,
     linkedBots: homes.session(),
+    hiddenAgentUpdates: agentUpdates.session(),
     inbox: { source: inbox.source, views: inbox.views, listWidth: inbox.listWidth },
   }),
   restore(saved) {
     ctx.canStartSpaces = saved?.canStartSpaces === true;
     lastBotStyle = saved?.lastBotStyle === "soft-matte" ? "soft-matte" : "dither";
     homes.restore(saved?.linkedBots);
+    agentUpdates.restore(saved?.hiddenAgentUpdates);
     const kept = saved?.inbox;
     if (typeof kept?.source === "string") inbox.source = kept.source;
     if (kept?.views && typeof kept.views === "object") inbox.views = kept.views;
@@ -3755,6 +3769,7 @@ module.exports = {
     bots: homes.remember(),
     inboxUnread: inbox.unread,
     workflowsWaiting: ctx.workflowsWaiting,
+    agentUpdates: agentUpdates.remember(),
   }),
   recall(saved) {
     settings.local = [...saved.settings];
@@ -3768,6 +3783,7 @@ module.exports = {
     if (saved.automations) pageOf("automations").recall(saved.automations);
     inbox.unread = saved.inboxUnread;
     ctx.workflowsWaiting = saved.workflowsWaiting;
+    agentUpdates.recall(saved.agentUpdates);
   },
   inline: () => !!currentPage,
   inboxUnread: () => inbox.unread,
@@ -3778,6 +3794,7 @@ module.exports = {
       ? ctx.sync.choices.length + ctx.sync.held.filter(({ approval }) => approval).length
       : 0,
   updates,
+  agentUpdates,
   chooseBot,
   newBot,
   botInspector,

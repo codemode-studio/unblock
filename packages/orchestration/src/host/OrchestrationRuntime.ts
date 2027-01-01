@@ -934,6 +934,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
   );
   const layerServices = Layer.mergeAll(
     AssistantTextHub.layer,
+    ProviderInstallationGate.layer,
     layerCommandOutputHub,
     ThreadViewers.layer,
     layerWriters,

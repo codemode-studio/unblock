@@ -1,31 +1,161 @@
-// Stand-in for T3 Code's apps/server/src/provider/providerCompatibility.ts at commit b8dbec2cb908aaee156880c5237606370132cce8.
-// With no compatibility advisories in this build, policies are read but never applied, and no provider version is refused as broken.
+// Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/provider/providerCompatibility.ts
+// at commit b8dbec2cb908aaee156880c5237606370132cce8.
+// Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import type {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderSetupError,
-  ServerProviderCompatibilityAdvisory,
-} from "@unblock/orchestration-contracts";
+import { TrimmedNonEmptyString } from "@unblock/orchestration-contracts/baseSchemas";
+import type { ProviderDriverKind, ProviderInstanceId } from "@unblock/orchestration-contracts/providerInstance";
+import { ProviderSetupError } from "@unblock/orchestration-contracts/providerSetup";
+import {
+  ServerProviderCompatibilityStatus,
+  type ServerProvider,
+  type ServerProviderCompatibilityAdvisory,
+} from "@unblock/orchestration-contracts/server";
+import { brokenVersionDetail } from "@unblock/provider-core/server/compatibility";
+import { satisfiesSemverRange } from "@unblock/orchestration-shared/semver";
 import * as Schema from "effect/Schema";
 
-export const ProviderCompatibilityPolicy = Schema.Unknown;
+/** The release of T3 Code this port matches, which its version policies are written for. */
+const PORTED_RELEASE = "0.1.18";
+
+const StableVersion = TrimmedNonEmptyString.pipe(
+  Schema.check(Schema.makeFilter((value) => /^\d+\.\d+\.\d+$/.test(value))),
+);
+const VersionRange = TrimmedNonEmptyString.pipe(
+  Schema.check(
+    Schema.makeFilter((value) =>
+      value.split("||").every((group) => {
+        const tokens = group.trim().split(/\s+/);
+        return tokens.every((token) => /^(?:\^|>=|>|<=|<|=)?v?\d+(?:\.\d+){0,2}$/.test(token));
+      }),
+    ),
+  ),
+);
+const compilePattern = (pattern: string) => {
+  try {
+    return new RegExp(pattern, "u");
+  } catch {
+    return undefined;
+  }
+};
+const Policy = Schema.Struct({
+  driver: TrimmedNonEmptyString,
+  t3CodeRange: VersionRange,
+  /** Matches a reported version that is not plain `X.Y.Z`; its first group is the version to rate. */
+  versionPattern: Schema.optionalKey(
+    TrimmedNonEmptyString.pipe(
+      Schema.check(Schema.makeFilter((value) => compilePattern(value) !== undefined)),
+    ),
+  ),
+  recommendedRange: Schema.optionalKey(VersionRange),
+  recommendedVersion: Schema.optionalKey(StableVersion),
+  ranges: Schema.Array(
+    Schema.Struct({
+      range: VersionRange,
+      status: ServerProviderCompatibilityStatus,
+    }),
+  ),
+});
+
+export const ProviderCompatibilityPolicy = Policy.pipe(
+  Schema.check(
+    Schema.makeFilter(
+      (policy) => {
+        const version = policy.recommendedVersion;
+        if (version === undefined) return true;
+        return (
+          (policy.recommendedRange === undefined ||
+            satisfiesSemverRange(version, policy.recommendedRange)) &&
+          policy.ranges.find((entry) => satisfiesSemverRange(version, entry.range))?.status ===
+            "supported"
+        );
+      },
+      { expected: "a recommended version in a supported range" },
+    ),
+  ),
+);
 export type ProviderCompatibilityPolicy = typeof ProviderCompatibilityPolicy.Type;
 
 export function resolveProviderCompatibility(
-  _policies: ReadonlyArray<ProviderCompatibilityPolicy> | undefined,
-  _driver: ProviderDriverKind,
-  _version: string | null,
+  policies: ReadonlyArray<ProviderCompatibilityPolicy> | undefined,
+  driver: ProviderDriverKind,
+  version: string | null,
+  unblockVersion = PORTED_RELEASE,
 ): ServerProviderCompatibilityAdvisory | undefined {
-  return undefined;
+  const policy = policies?.find(
+    (entry) => entry.driver === driver && satisfiesSemverRange(unblockVersion, entry.t3CodeRange),
+  );
+  if (!policy) return undefined;
+  const unprefixed = version?.replace(/^v/, "");
+  // Without a pattern, build hashes, revisions and prereleases stay unknown.
+  const pattern = policy.versionPattern ? compilePattern(policy.versionPattern) : undefined;
+  const stable = (pattern && unprefixed?.match(pattern)?.[1]) || unprefixed;
+  const status =
+    stable && /^\d+\.\d+\.\d+$/.test(stable)
+      ? (policy.ranges.find((entry) => satisfiesSemverRange(stable, entry.range))?.status ??
+        "unknown")
+      : "unknown";
+  const message =
+    status === "broken"
+      ? "This provider version is known to be incompatible with this Unblock release."
+      : status === "unsupported"
+        ? "This provider version is outside the supported range for this Unblock release."
+        : status === "graceful"
+          ? "This provider version has limited compatibility with this Unblock release."
+          : null;
+  const recommendedVersion = policy.recommendedVersion ?? null;
+  const recommendedRange = policy.recommendedRange ?? null;
+  const recommendation = recommendedVersion ?? recommendedRange;
+  return {
+    status,
+    message: message && recommendation ? `${message} Use ${recommendation}.` : message,
+    recommendedVersion,
+    recommendedRange,
+  };
 }
 
-export function brokenRuntimeError(_input: {
+/** The one refusal for a runtime the policy rates `broken`; `action` names how this runtime is updated. */
+export function brokenRuntimeError(input: {
   readonly instanceId: ProviderInstanceId;
   readonly name: string;
   readonly version: string;
   readonly advisory: ServerProviderCompatibilityAdvisory | undefined;
   readonly action?: string;
 }): ProviderSetupError | undefined {
-  return undefined;
+  const detail = brokenVersionDetail(input);
+  return detail === undefined
+    ? undefined
+    : new ProviderSetupError({ instanceId: input.instanceId, operation: "runtime", detail });
+}
+
+export function applyProviderCompatibility(
+  snapshot: ServerProvider,
+  policies: ReadonlyArray<ProviderCompatibilityPolicy> | undefined,
+  fallback: ReadonlyArray<ProviderCompatibilityPolicy> | undefined,
+): ServerProvider {
+  const { compatibilityAdvisory: _previous, ...base } = snapshot;
+  if (!snapshot.enabled || !snapshot.installed) return base;
+  const resolve = (version: string | null) =>
+    resolveProviderCompatibility(policies, snapshot.driver, version) ??
+    resolveProviderCompatibility(fallback, snapshot.driver, version);
+  const advisory = resolve(snapshot.version);
+  const latestVersion = snapshot.versionAdvisory?.latestVersion;
+  const latestAdvisory = latestVersion ? resolve(latestVersion) : undefined;
+  const updateCommand = snapshot.versionAdvisory?.updateCommand;
+  // The maintenance resolver emits this command only for confirmed Homebrew installs.
+  const needsHomebrewRefresh =
+    updateCommand?.startsWith("brew upgrade ") &&
+    (advisory?.status === "unsupported" || advisory?.status === "broken") &&
+    (latestAdvisory?.status === "unsupported" || latestAdvisory?.status === "broken");
+  return advisory
+    ? {
+        ...base,
+        compatibilityAdvisory: {
+          ...advisory,
+          message: needsHomebrewRefresh
+            ? `${advisory.message} Homebrew's local package metadata may be stale. Run brew update && ${updateCommand} on this environment's host, then refresh provider status.`
+            : advisory.message,
+          ...(latestAdvisory ? { latestVersionStatus: latestAdvisory.status } : {}),
+        },
+      }
+    : base;
 }

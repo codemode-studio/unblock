@@ -9,14 +9,15 @@ Your agents do send data. What you write, and the code they read, goes to the co
 
 ## What Unblock itself connects to
 
-| Where                          | Why                                                                                               | How to stop it               |
-| ------------------------------ | ------------------------------------------------------------------------------------------------- | ---------------------------- |
-| GitHub releases                | Looks for updates every hour                                                                      |                              |
-| `raw.githubusercontent.com`    | Looks for new models every hour                                                                   | Empty `threads.modelListUrl` |
-| Your code host, such as GitHub | Shows pull requests, issues and checks                                                            | Don't connect an account     |
-| Your repositories' remotes     | Fetches every 30 seconds while a repository's status is open                                      | Set `git.fetchInterval` to 0 |
-| npm, GitHub and Cisco          | Downloads the Claude Agent SDK, Android screen tools and a video decoder when you first need them |                              |
-| LiteLLM's price list on GitHub | Estimates what your usage costs                                                                   |                              |
+| Where                                                                  | Why                                                                                               | How to stop it                                             |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| GitHub releases                                                        | Looks for updates every hour                                                                      |                                                            |
+| `raw.githubusercontent.com`                                            | Looks for new models every hour                                                                   | Empty `threads.modelListUrl`                               |
+| npm, your agents' makers and, on Arch and Omarchy, your pacman mirrors | Looks for new versions of your agents every hour                                                  | Turn off **Check for updates** in **Settings → Providers** |
+| Your code host, such as GitHub                                         | Shows pull requests, issues and checks                                                            | Don't connect an account                                   |
+| Your repositories' remotes                                             | Fetches every 30 seconds while a repository's status is open                                      | Set `git.fetchInterval` to 0                               |
+| npm, GitHub and Cisco                                                  | Downloads the Claude Agent SDK, Android screen tools and a video decoder when you first need them |                                                            |
+| LiteLLM's price list on GitHub                                         | Estimates what your usage costs                                                                   |                                                            |
 
 Change a setting by its id as in [Settings](/unblock/docs/settings#from-a-terminal). Extensions you add, and links between your machines, make their own connections.
 

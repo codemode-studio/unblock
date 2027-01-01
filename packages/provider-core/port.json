@@ -138,6 +138,11 @@
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {
+      "upstream": "packages/provider-core/src/server/ProviderLatestVersions.test.ts",
+      "local": "src/server/ProviderLatestVersions.test.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
+    },
+    {
       "upstream": "packages/provider-core/src/server/ProviderLatestVersions.ts",
       "local": "src/server/ProviderLatestVersions.ts",
       "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
@@ -201,6 +206,11 @@
     {
       "upstream": "packages/provider-core/src/server/maintenance.ts",
       "local": "src/server/maintenance.ts",
+      "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
+    },
+    {
+      "upstream": "packages/provider-core/src/server/maintenanceResolver.test.ts",
+      "local": "src/server/maintenanceResolver.test.ts",
       "commit": "b8dbec2cb908aaee156880c5237606370132cce8"
     },
     {

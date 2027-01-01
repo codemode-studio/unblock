@@ -1,0 +1,57 @@
+--- a/src/provider/providerMaintenanceCommandCoordinator.ts
++++ b/src/provider/providerMaintenanceCommandCoordinator.ts
+@@ -8,12 +8,12 @@ import * as NodeFSP from "node:fs/promises";
+ import * as NodeOS from "node:os";
+ import * as NodePath from "node:path";
+ import * as KeyedLock from "@unblock/orchestration-shared/KeyedLock";
+-import { check, lock } from "proper-lockfile";
+ import * as Effect from "effect/Effect";
+ import * as Ref from "effect/Ref";
+ import * as Schedule from "effect/Schedule";
+ import * as Schema from "effect/Schema";
+ 
++import { check, lock } from "../host/machine-lock.ts";
+ import type {
+   Installation,
+   InstallingMarker,
+@@ -47,7 +47,6 @@ const acquireMachineLock = (lockKey: string) =>
+       try: async () => {
+         await NodeFSP.mkdir(lockDirectory(), { recursive: true });
+         return await lock(machineLockFile(lockKey), {
+-          realpath: false,
+           stale: 60_000,
+           update: 10_000,
+           onCompromised: () => {},
+@@ -121,7 +120,6 @@ export const workLease = Effect.fn("providerMaintenanceCommandCoordinator.workLe
+       try: async () => {
+         await NodeFSP.mkdir(directory, { recursive: true });
+         return await lock(NodePath.join(directory, WORK_LEASE_PREFIX + NodeCrypto.randomUUID()), {
+-          realpath: false,
+           stale: WORK_LEASE_STALE_MS,
+           update: 10_000,
+           onCompromised: () => onLost(),
+@@ -152,7 +150,6 @@ export const machineHasWork = (directory = lockDirectory()) =>
+             (name) =>
+               Effect.promise(() =>
+                 check(NodePath.join(directory, name.replace(/\.lock$/, "")), {
+-                  realpath: false,
+                   stale: WORK_LEASE_STALE_MS,
+                 }).catch(() => true),
+               ),
+@@ -220,7 +217,7 @@ export const fileInstallingMarker = (directory = lockDirectory()): InstallingMar
+   // A marker that cannot be read is not waited for: an unusable directory must not stop sessions.
+   const isHeld = (lockedFile: string) =>
+     Effect.promise(() =>
+-      check(lockedFile, { realpath: false, stale: INSTALLING_STALE_MS }).catch(() => false),
++      check(lockedFile, { stale: INSTALLING_STALE_MS }).catch(() => false),
+     );
+   return {
+     isInstalling: (installation) => {
+@@ -243,7 +240,6 @@ export const fileInstallingMarker = (directory = lockDirectory()): InstallingMar
+           try {
+             await NodeFSP.mkdir(directory, { recursive: true });
+             return await lock(file(installation), {
+-              realpath: false,
+               stale: INSTALLING_STALE_MS,
+               update: 5_000,
+               onCompromised: () => {},

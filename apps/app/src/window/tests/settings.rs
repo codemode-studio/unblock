@@ -1101,7 +1101,19 @@ fn settings_machine_picker_scopes_reads_and_writes_and_discards_late_replies() {
     reply(&mut rt, &providers, json!({"machine":"remote","output":setup_catalog()}));
     let sign_ins = next_page_rpc(&rx, "machines.call");
     assert_eq!(sign_ins["params"]["input"]["command"], "threads.signIns");
+    let updates = next_linked_updates(&rx, "remote");
     fail_page_rpc(&mut rt, &sign_ins, "no command named threads.signIns");
+    assert!(shows(&rt, "v1.2.3"));
+    deliver(
+        &mut rt,
+        updates["id"].as_str().unwrap(),
+        json!({"item":[{"id":"codex","name":"Codex","version":"1.3.0","canUpdate":false}]}),
+    );
+    rt.frame(0.2);
+    assert!(
+        shows(&rt, "v1.3.0") && !shows(&rt, "v1.2.3"),
+        "the list shows an updated agent's new version while the page stays open"
+    );
     assert!(shows(&rt, "Signed in"), "a machine on an older version still shows its own");
     assert!(rt.find("provider-details-codex").is_some());
     assert!(rt.find("provider-reveal-account").is_none());
@@ -3387,6 +3399,7 @@ fn switching_machines_keeps_the_page_drawn_until_the_other_one_answers() {
     assert_eq!(catalog["params"]["input"]["command"], "threads.providers");
     let sign_ins = next_page_rpc(&rx, "machines.call");
     assert_eq!(sign_ins["params"]["input"]["command"], "threads.signIns");
+    let updates = next_linked_updates(&rx, "remote");
     rt.click("provider-codex");
     rt.frame(1. / 60.);
     assert!(
@@ -3406,6 +3419,9 @@ fn switching_machines_keeps_the_page_drawn_until_the_other_one_answers() {
     rt.click("settings-machine-local");
     rt.frame(1. / 60.);
     swapped(&rt, &["Studio", "Claude there", "Opus there"], &[]);
+    let ended = rx.try_recv().expect("expected the machine's agent updates to end");
+    assert_eq!(ended["method"], "@effect/rpc/Interrupt");
+    assert_eq!(ended["params"]["requestId"], updates["id"]);
     next_page_rpc(&rx, "threads.providers");
     let sign_ins = next_page_rpc(&rx, "threads.signIns");
     let frame = json!({"id":sign_ins["id"],"result":[]});

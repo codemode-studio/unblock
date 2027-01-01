@@ -226,6 +226,7 @@ const LOCAL = [
   "tailscale.expose",
   "tailscale.program",
   "terminal.shell",
+  "threads.checkProviderUpdates",
   "threads.cloneFolder",
   "threads.continueAfterRestart",
   "threads.defaultPermissions",
@@ -234,6 +235,7 @@ const LOCAL = [
   "threads.modelListUrl",
   "threads.placement",
   "threads.pruneEventHistory",
+  "threads.updateProvidersAutomatically",
   "workflows.maxRunning",
   "workflows.maxSteps",
 ];

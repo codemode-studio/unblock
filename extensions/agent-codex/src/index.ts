@@ -158,6 +158,8 @@ export default Extension.make({
 
     let known = BUNDLED;
     let triggerRefresh: Effect.Effect<void> = Effect.void;
+    let refreshAll: Effect.Effect<unknown, unknown> = Effect.void;
+    const checkAgain = Effect.suspend(() => refreshAll);
     const offer = (
       descriptor: Provider.Descriptor,
       settings: CodexSettings,
@@ -234,6 +236,14 @@ export default Extension.make({
             usageLimits: usage.usageLimits,
             usageChanges: usage.usageChanges,
             auth,
+            maintenance: {
+              make: ({ npmCacheDir }) =>
+                Effect.flatMap(
+                  Effect.promise(() => import("./maintenance.ts")),
+                  (loaded) => loaded.make(settings, npmCacheDir),
+                ),
+              checkAgain,
+            },
             offered: (folder) =>
               Effect.flatMap(skills, (read) => read(settings, folder)).pipe(
                 Effect.provideContext(context),
@@ -300,6 +310,7 @@ export default Extension.make({
           return results[0]!;
         }).pipe(Effect.provideContext(context)),
     });
+    refreshAll = refresher.all;
     triggerRefresh = Provider.refreshOnAuthChange(refresher.all.pipe(Effect.ignore), outer);
 
     const initial = yield* entries;
