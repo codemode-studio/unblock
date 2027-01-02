@@ -3134,6 +3134,7 @@ function draftComposer(view, input) {
       return {
         ...status,
         isRepo: !!status,
+        machine: likelyOn(runsOn),
         branches: draftCheckout.branches,
         forgetBranches: draftCheckout.forgetBranches,
       };
@@ -3162,12 +3163,16 @@ function draftComposer(view, input) {
   });
 }
 
+/** The machine a new thread would run on now: the one Auto would choose, or the one picked. */
+const likelyOn = (runsOn) => (runsOn === "auto" ? placing?.auto : runsOn);
+
 /** The folder a new thread of `project` starts from on `runsOn`, once one is known. */
 function checkoutOn(project, runsOn) {
-  if (project.noProject || runsOn === "auto") return null;
-  if (runsOn === "here") return { folder: project.workspaceRoot };
-  const candidate = placing?.candidates?.find((each) => each.machine === runsOn);
-  return candidate?.folder ? { folder: candidate.folder, link: runsOn } : null;
+  const link = likelyOn(runsOn);
+  if (project.noProject || !link) return null;
+  if (link === "here") return { folder: project.workspaceRoot };
+  const candidate = placing?.candidates?.find((each) => each.machine === link);
+  return candidate?.folder ? { folder: candidate.folder, link } : null;
 }
 
 /** What the header says a new thread starts from. */

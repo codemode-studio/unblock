@@ -4255,6 +4255,8 @@ function checkoutMenu({ worktree, branch, checkout, startFrom, dismiss }) {
   );
   if (!checkout?.isRepo) return menu({ key, width, label: "Workspace" }, [sides]);
   const { choose, create, ...branches } = checkout.branches();
+  // Auto could start the thread on another machine, which doesn't have the branch picked here.
+  const { machine } = checkout;
   return branchMenu({
     key,
     width,
@@ -4264,9 +4266,18 @@ function checkoutMenu({ worktree, branch, checkout, startFrom, dismiss }) {
       ? {
           placeholder: "Start from a branch",
           marked: ({ name }) => name === branch,
-          choose: ({ name }) => startFrom({ worktree: true, baseBranch: name }),
+          choose: ({ name }) => startFrom({ worktree: true, baseBranch: name, machine }),
         }
-      : { choose, create }),
+      : {
+          choose(ref) {
+            startFrom({ machine });
+            choose(ref);
+          },
+          create(name) {
+            startFrom({ machine });
+            create(name);
+          },
+        }),
     dismiss,
   });
 }

@@ -41,7 +41,7 @@ They still have to pair before they can do anything.
 
 ## Choose where a thread runs
 
-**Runs on** in a new thread offers **Auto**, this machine and each linked one. The project has to be on the machine you choose. **Auto** leaves a linked machine out until you change **Only when chosen** to **Normal** or **Prefer** in its menu on the **Machines** page.
+**Runs on** in a new thread offers **Auto**, this machine and each linked one. The project has to be on the machine you choose. **Auto** leaves a linked machine out until you change **Only when chosen** to **Normal** or **Prefer** in its menu on the **Machines** page. With **Auto**, the branch shown is the one on the machine it would choose now. Picking a branch sets the thread to that machine.
 
 ![Choosing the machine a new thread runs on](images/runs-on.webp)
 

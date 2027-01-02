@@ -1132,6 +1132,76 @@ fn a_new_thread_starts_on_the_machine_picked_under_the_composer() {
     assert_eq!(send["params"]["input"]["input"]["text"], "Build it there");
 }
 
+#[test]
+fn auto_shows_the_branches_of_the_machine_it_would_choose_and_picking_one_settles_on_it() {
+    let (mut rt, rx, _) = linked();
+    rt.click("new-thread");
+    rt.frame(0.5);
+    let sent: Vec<Value> = rx.try_iter().collect();
+    reply(
+        &mut rt,
+        sent.iter()
+            .rfind(|call| call["params"]["id"] == "projects.list")
+            .unwrap(),
+        json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo",
+            "defaultModelSelection":{"instanceId":"agent","model":"demo"}}]}),
+    );
+    rt.frame(0.1);
+    let look = rx
+        .try_iter()
+        .filter(|call| call["params"]["id"] == "threads.placeOptions")
+        .last()
+        .unwrap();
+    reply(
+        &mut rt,
+        &look,
+        json!({"auto":"studio","candidates":[
+            {"machine":"here","label":"PC","weight":"normal","eligible":true,"reason":"3 of 16 busy"},
+            {"machine":"studio","label":"Studio","weight":"normal","eligible":true,"reason":"1 of 8 busy","folder":"/there"}
+        ]}),
+    );
+    rt.click("draft-machine");
+    rt.frame(0.3);
+    rt.click("draft-machine-auto");
+    rt.frame(0.3);
+    let status = there(&rx, "git.status");
+    assert_eq!(status["params"]["input"]["input"]["folder"], "/there");
+    deliver(
+        &mut rt,
+        status["id"].as_str().unwrap(),
+        json!({"item":{"_tag":"snapshot","remote":null,"local":{"isRepo":true,"isDefaultRef":false,
+            "refName":"on-studio","hasWorkingTreeChanges":false,
+            "workingTree":{"files":[],"insertions":0,"deletions":0}}}}),
+    );
+    rt.click("draft-workspace");
+    rt.frame(0.3);
+    rt.click("draft-folder");
+    rt.frame(0.3);
+    let refs = there(&rx, "git.refs");
+    reply(
+        &mut rt,
+        &refs,
+        json!({"machine":"key","output":{"isRepo":true,"refs":[
+            {"name":"on-studio","current":true,"isDefault":false,"worktreePath":null},
+            {"name":"main","current":false,"isDefault":true,"worktreePath":null}
+        ]}}),
+    );
+    rt.frame(0.3);
+    let label = |rt: &Runtime<Window>, key: &str| element(rt, key).label.unwrap();
+    assert_eq!(label(&rt, "draft-workspace"), "Current checkout, on-studio");
+    assert_eq!(label(&rt, "draft-machine"), "Auto", "looking keeps Auto");
+
+    rt.click("branch-main");
+    rt.frame(0.3);
+    assert_eq!(label(&rt, "draft-machine"), "Studio");
+    let switch = there(&rx, "git.switch");
+    assert_eq!(switch["params"]["input"]["machine"], "studio");
+    assert_eq!(
+        switch["params"]["input"]["input"],
+        json!({"folder":"/there","name":"main"})
+    );
+}
+
 fn interrupted_there(call: &Value) -> Data {
     Data::from_json(
         &json!({"id":call["id"],"error":{"_tag":"Cause","data":[{"_tag":"Fail","error":{
