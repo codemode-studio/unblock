@@ -22,6 +22,9 @@ pub(crate) struct Workspace {
     pub socket: PathBuf,
 }
 
+/// The file in a space's folder that keeps the window's session.
+const SESSION: &str = "desktop.json";
+
 /// Where an update keeps a home's data from before it, until it keeps the version it started.
 const BEFORE_UPDATE: &str = "before-update";
 
@@ -70,14 +73,14 @@ impl Workspace {
         first_of(launch, listening)
     }
 
-    /// The session of the space `ensure` is about to open, for a window to start with. None when it
-    /// would refuse to, or when the space has no folder yet.
-    pub fn expected_session(space: Option<&str>) -> Option<Session> {
+    /// The session file of the space `ensure` is about to open, for a window to start with. None when
+    /// it would refuse to, or when the space has no folder yet.
+    pub fn expected_session(space: Option<&str>) -> Option<PathBuf> {
         Self::check_environment(None).ok()?;
         let installed = Self::installed().ok()?;
         let (home, space) = Self::place(None, space, installed.is_some())?;
         let folder = home.join("spaces").join(space);
-        folder.is_dir().then(|| Session::in_space(&folder))
+        folder.is_dir().then(|| folder.join(SESSION))
     }
 
     fn check_environment(home: Option<&Path>) -> io::Result<()> {
@@ -332,6 +335,53 @@ fn settled(rx: &mpsc::Receiver<Update>, first: Update) -> Vec<Update> {
     updates
 }
 
+/// The size a window opens at, kept beside the session it was launched with.
+pub(crate) struct WindowSize {
+    path: PathBuf,
+    kept: Option<Size>,
+    saved: Option<Size>,
+}
+
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Size {
+    pub width: f32,
+    pub height: f32,
+}
+
+impl WindowSize {
+    pub fn beside(session: &Path) -> Self {
+        let name = session.file_stem().unwrap_or_default().to_string_lossy();
+        let path = session.with_file_name(format!("{name}-window.json"));
+        let saved = read(&path).and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        Self {
+            path,
+            kept: saved,
+            saved,
+        }
+    }
+
+    pub fn kept(&self) -> Option<Size> {
+        self.kept
+    }
+
+    pub fn follow(&mut self, width: f32, height: f32) {
+        self.kept = Some(Size { width, height });
+    }
+
+    pub fn save(&mut self) {
+        if self.kept == self.saved {
+            return;
+        }
+        let saved = serde_json::to_vec(&self.kept)
+            .map_err(io::Error::from)
+            .and_then(|bytes| write(&self.path, &bytes));
+        match saved {
+            Ok(()) => self.saved = self.kept,
+            Err(error) => eprintln!("Could not save the window's size: {error}"),
+        }
+    }
+}
+
 pub(crate) struct Session {
     pub path: PathBuf,
     /// What the last window showed, which the next draws until its kernel answers.
@@ -353,7 +403,7 @@ impl Drop for Session {
 
 impl Session {
     fn in_space(folder: &Path) -> Self {
-        Self::open(&folder.join("desktop.json"))
+        Self::open(&folder.join(SESSION))
     }
 
     /// Keeps a window's selection and layout in `path`, and its drafts and what it showed in files

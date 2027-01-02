@@ -227,3 +227,30 @@ fn a_page_opens_on_what_it_last_listed() {
     }
     std::fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn a_window_keeps_its_size_from_before_full_screen_even_when_it_says_it_is_maximized() {
+    use crate::persistent::WindowSize;
+    let folder = crate::scratch_path("window-size");
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("desktop.json");
+    let mut window = Window::opened(Kernel::new("unused.sock".into()), None, None);
+    window.size = Some(WindowSize::beside(&file));
+    for (pixels, full_screen) in [
+        ((1800, 1125), false),
+        ((1250, 875), false),
+        ((3200, 1800), true),
+    ] {
+        window.resized(rune::WindowGeometry::from_parts(
+            pixels,
+            1.25,
+            true,
+            true,
+            full_screen,
+        ));
+    }
+    window.save_size();
+    let kept = WindowSize::beside(&file).kept().unwrap();
+    assert_eq!((kept.width, kept.height), (1000., 700.));
+    std::fs::remove_dir_all(folder).unwrap();
+}

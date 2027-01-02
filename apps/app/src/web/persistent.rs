@@ -22,7 +22,7 @@ impl Workspace {
     pub fn open(_: Option<&str>) -> io::Result<(Self, Option<Launch>)> {
         Err(io::ErrorKind::Unsupported.into())
     }
-    pub fn expected_session(_: Option<&str>) -> Option<Session> {
+    pub fn expected_session(_: Option<&str>) -> Option<PathBuf> {
         None
     }
     pub fn ensure_in(_: Option<&Path>, _: Option<&str>) -> io::Result<Self> {
@@ -41,6 +41,25 @@ pub fn is_installed() -> bool {
 pub(crate) struct Drafts {
     pub text: BTreeMap<String, String>,
     pub pending: serde_json::Value,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Size {
+    pub width: f32,
+    pub height: f32,
+}
+
+pub(crate) struct WindowSize;
+
+impl WindowSize {
+    pub fn beside(_: &Path) -> Self {
+        Self
+    }
+    pub fn kept(&self) -> Option<Size> {
+        None
+    }
+    pub fn follow(&mut self, _: f32, _: f32) {}
+    pub fn save(&mut self) {}
 }
 
 pub(crate) struct Session {

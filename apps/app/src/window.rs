@@ -298,6 +298,7 @@ fn read_rss_kb() -> Option<u64> {
 
 pub struct Window {
     session: Option<crate::persistent::Session>,
+    size: Option<crate::persistent::WindowSize>,
     pub(crate) kernel: Option<Kernel>,
     pub(crate) shell: View,
     rows: Rc<View>,
@@ -1178,6 +1179,7 @@ impl Window {
         Self {
             kernel,
             session: None,
+            size: None,
             shell,
             rows,
             hover: Hover::default(),
@@ -1877,6 +1879,23 @@ impl Window {
         }
     }
 
+    fn resized(&mut self, geometry: rune::WindowGeometry) {
+        let (width, height) = geometry.physical_size;
+        if geometry.full_screen || width == 0 || height == 0 {
+            return;
+        }
+        if let Some(size) = &mut self.size {
+            let points = |pixels| (f64::from(pixels) / geometry.scale_factor).round() as f32;
+            size.follow(points(width), points(height));
+        }
+    }
+
+    fn save_size(&mut self) {
+        if let Some(size) = &mut self.size {
+            size.save();
+        }
+    }
+
     fn restore_space(
         &mut self,
         navigation: &Data,
@@ -2407,6 +2426,7 @@ impl Window {
         next.inactive_spaces
             .remove(next.kernel.as_ref().unwrap().socket_path());
         next.edits = self.edits.take();
+        next.size = self.size.take();
         crate::video_surface::leave_space();
         crate::terminal_surface::leave_space();
         crate::browser_surface::leave_space();
@@ -2972,17 +2992,39 @@ pub enum Launch {
 
 /// The app for `launch`. With `checkout`, views load from that copy of the repository and reload when edited.
 pub fn app(launch: Launch, checkout: Option<PathBuf>) -> rune::App<Window> {
+    let file = match &launch {
+        Launch::Fixture => None,
+        Launch::Socket(_, session) => session.clone(),
+        Launch::Persistent(space) => {
+            crate::persistent::Workspace::expected_session(space.as_deref())
+        }
+    };
+    let size = file.as_deref().map(crate::persistent::WindowSize::beside);
+    let mut spec = spec();
+    if let Some(kept) = size.as_ref().and_then(|size| size.kept()) {
+        spec.size = (kept.width, kept.height);
+    }
     let app = crate::frame_log::attach(
-        rune::App::new(spec())
+        rune::App::new(spec)
             .lazy_pua_fonts(crate::theme::ICON_FONTS)
             .chrome(CHROME)
             .prewarm_effects(true)
             .blur_policy(rune::BlurPolicy::Auto)
             .on_modifiers(modifiers)
-            .on_focus(|window: &mut Window, focused, _| window.focus_changed(focused))
+            .on_focus(|window: &mut Window, focused, _| {
+                window.focus_changed(focused);
+                if !focused {
+                    window.save_size();
+                }
+            })
+            .on_window_geometry(|window: &mut Window, geometry, _| {
+                window.resized(geometry);
+                false
+            })
             .on_popup_menu(crate::popup::opened)
             .on_quit(|window: &mut Window, _| {
                 window.remember();
+                window.save_size();
                 window.session.take();
                 window.browser.quit();
             })
@@ -2990,16 +3032,17 @@ pub fn app(launch: Launch, checkout: Option<PathBuf>) -> rune::App<Window> {
             .on_open_url(Window::open_link),
     );
     let checkout = checkout.map(Arc::<Path>::from);
+    let shared = checkout.clone();
+    let opened = move |kernel| {
+        let session = file.as_deref().map(crate::persistent::Session::open);
+        let mut window = Window::opened(kernel, shared, session);
+        window.size = size;
+        window
+    };
     let app = match launch {
         Launch::Fixture => app.init(move || with_shell(desktop().from_checkout(checkout))),
-        Launch::Socket(path, session) => app.init(move || {
-            let session = session.map(|file| crate::persistent::Session::open(&file));
-            Window::opened(Kernel::new(path), checkout, session)
-        }),
-        Launch::Persistent(space) => app.init(move || {
-            let session = crate::persistent::Workspace::expected_session(space.as_deref());
-            Window::opened(Kernel::persistent(space), checkout, session)
-        }),
+        Launch::Socket(path, _) => app.init(move || opened(Kernel::new(path))),
+        Launch::Persistent(space) => app.init(move || opened(Kernel::persistent(space))),
     };
     let handle = app.handle();
     app.on_ready(move |_| {
