@@ -10,12 +10,13 @@ const PROGRAM = `#!${process.execPath}
 const fs = require("node:fs");
 const args = process.argv.slice(2);
 const at = (name) => __dirname + "/" + name;
-fs.appendFileSync(at("log"), JSON.stringify(args) + "\\n");
+const log = fs.openSync(at("log"), "a");
+fs.writeSync(log, JSON.stringify(args) + "\\n");
 const command = args[0] === "--phone" ? args[2] : args[0];
 if (command === "serve") {
   console.log("x86sim serve: pid 1, listening on " + fs.readFileSync(at("address"), "utf8"));
   if (!fs.existsSync(at("own"))) {
-    process.on("SIGTERM", () => { fs.appendFileSync(at("log"), '["ended"]\\n'); process.exit(); });
+    process.on("SIGTERM", () => { fs.writeSync(log, '["ended"]\\n'); process.exit(); });
     setInterval(() => {}, 1000);
   }
 }
