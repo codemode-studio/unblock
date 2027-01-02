@@ -303,15 +303,22 @@ export const make = Effect.fnUntraced(function* (here: Here, links: Machine.Link
     return phase === "ready" ? undefined : (error ?? "The update isn’t ready.");
   }).pipe(Effect.catch(({ reason }) => Effect.succeed(reason)));
 
+  const restarting = SubscriptionRef.changes(here.state).pipe(
+    Stream.filter(({ phase }) => phase === "restarting"),
+    Stream.runHead,
+  );
+
   let restarts: Deferred.Deferred<boolean> | undefined;
+  /** Whether to restart: once the time is up or a restart began meanwhile, unless Later stops it. */
   const countdown = Effect.gen(function* () {
     restarts = yield* Deferred.make<boolean>();
     const restartAt = Date.now() + COUNTDOWN;
     yield* changeRun((run) => ({ ...run, restartAt }));
-    return yield* Effect.raceFirst(
+    return yield* Effect.raceAllFirst([
       Deferred.await(restarts),
       Effect.as(Effect.sleep(COUNTDOWN), true),
-    );
+      Effect.as(restarting, true),
+    ]);
   }).pipe(Effect.ensuring(Effect.sync(() => (restarts = undefined))));
 
   const run = (targets: ReadonlyArray<Target>, version: string | undefined, caller: Caller) =>
@@ -337,7 +344,9 @@ export const make = Effect.fnUntraced(function* (here: Here, links: Machine.Link
       };
       if (version !== undefined && problem === undefined && (yield* countdown)) {
         yield* Effect.ignore(saved.set({ at: Date.now(), version, ...outcome }));
-        const refused = yield* Effect.flip(Effect.andThen(here.restart, stoppedHere));
+        const { phase } = yield* SubscriptionRef.get(here.state);
+        const begin = phase === "restarting" ? Effect.void : here.restart;
+        const refused = yield* Effect.flip(Effect.andThen(begin, stoppedHere));
         yield* forget;
         outcome.failed.unshift({ label: "This app", reason: refused.reason });
       }

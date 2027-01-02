@@ -156,10 +156,10 @@ pub(crate) fn toolbar_actions() -> El {
     rune::row().center_y().gap(4.)
 }
 
-fn ring_canvas(fraction: f32, track: rune::Color, arc: rune::Color) -> El {
+fn ring_canvas(fraction: f32, line: Option<f32>, track: rune::Color, arc: rune::Color) -> El {
     rune::canvas_with(move |[w, h], _| {
         let size = w.min(h);
-        let line = (size / 8.).min(2.);
+        let line = line.unwrap_or((size / 8.).min(2.));
         let points = |part: f32| {
             let segments = (part * 32.).ceil().max(1.);
             (0..=segments as u32)
@@ -262,9 +262,10 @@ fn progress_ring() -> HostNode {
             .ok_or("Expected a fraction from 0 to 1")?;
         let arc = args.palette("text-weak").ok_or("Missing ring color")?;
         let track = args.palette("border-strong").unwrap_or(arc).alpha(0.16);
-        Ok(ring_canvas(fraction as f32, track, arc))
+        let line = args.number("line").map(|v| v as f32);
+        Ok(ring_canvas(fraction as f32, line, track, arc))
     })
-    .props(|p| p == "fraction")
+    .props(|p| matches!(p, "fraction" | "line"))
 }
 
 const SPIN_SECONDS: f64 = 0.9;

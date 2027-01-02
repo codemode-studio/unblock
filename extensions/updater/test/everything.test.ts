@@ -171,6 +171,24 @@ describe("updating every machine", () => {
       }),
     ));
 
+  it("keeps how it went when a restart cuts the countdown short", () =>
+    run(
+      Effect.gen(function* () {
+        const stored = new Map<string, unknown>();
+        const { did, state, everything } = yield* world(stored);
+        yield* everything.update(undefined, person);
+        yield* TestClock.adjust("4 seconds");
+        expect(stored.size).toBe(0);
+        yield* SubscriptionRef.update(state, (now): State => ({ ...now, phase: "restarting" }));
+        yield* TestClock.adjust("1 millis");
+        expect([...stored.values()]).toMatchObject([
+          { version: "0.2.0", updated: ["studio", "laptop"], failed: [] },
+        ]);
+        yield* TestClock.adjust("1 minute");
+        expect(did).not.toContain("restart here");
+      }),
+    ));
+
   it("stays on this version when Later is pressed, with the update still ready", () =>
     run(
       Effect.gen(function* () {

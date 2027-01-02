@@ -122,7 +122,7 @@ const readyIcon = () =>
 const ringed = (percent) =>
   box({ w: SIZE, h: SIZE }, [
     box({ pin: { top: 0, left: 0 }, w: SIZE, h: SIZE }, [
-      progressRing({ fraction: Math.min(1, Math.max(0, (percent ?? 0) / 100)) }),
+      progressRing({ fraction: Math.min(1, Math.max(0, (percent ?? 0) / 100)), line: 1 }),
     ]),
     row({ w: SIZE, h: SIZE, center: true }, [icon("update", "icon-strong", 16)]),
   ]);
@@ -346,32 +346,32 @@ module.exports = function updates({ subscribe, unsubscribe, invoke, active, open
   const gettingHere = (now) =>
     !!now.version && !state?.error && !["ready", "restarting"].includes(state?.phase);
 
-  /** How much of every download of the run arrived, or null once none is left. */
-  function downloading(now) {
-    const local = gettingHere(now);
-    if (!local && !now.machines.some(({ status }) => status === "downloading")) return null;
-    const parts = now.machines.map(({ status, percent }) =>
-      status === "downloading" ? (percent ?? 0) : 100,
-    );
-    if (now.version) parts.push(local ? (downloaded(state ?? {}) ?? 0) : 100);
-    return Math.floor(parts.reduce((sum, part) => sum + part, 0) / parts.length);
-  }
-
   function capsuleOf(now) {
     const seconds = secondsLeft(now);
     if (state?.phase === "restarting") return { text: "Restarting…", glyph: turning() };
     if (now.active && seconds !== null)
-      return { text: "Restart in", figure: seconds + "s", act: "Later", run: dismiss };
+      return {
+        text: "Restart in",
+        figure: seconds + "s",
+        open: () => {
+          if (!pending) call("updater.restart");
+        },
+        act: "Later",
+        run: dismiss,
+      };
     const busy = now.machines.filter((machine) => !ended(machine));
     const slowest = busy.toSorted((a, b) => a.startedAt - b.startedAt)[0];
     if (now.active) {
-      const percent = downloading(now);
       const text = slowest?.label ?? everything.here;
+      const downloading = slowest ? slowest.status === "downloading" : gettingHere(now);
+      const percent = slowest ? slowest.percent : downloaded(state ?? {});
       const slow = slowest && Date.now() - slowest.startedAt >= SLOW_AFTER;
       return {
         text,
-        spoken: percent === null ? "Restarting " + text : "Updating " + text + ", " + percent + "%",
-        glyph: percent === null ? turning() : ringed(percent),
+        spoken: downloading
+          ? "Updating " + text + (percent == null ? "" : ", " + percent + "%")
+          : "Restarting " + text,
+        glyph: downloading ? ringed(percent) : turning(),
         ...(slow && { figure: elapsed(slowest.startedAt), color: "status-warning" }),
       };
     }
@@ -396,7 +396,11 @@ module.exports = function updates({ subscribe, unsubscribe, invoke, active, open
   }
 
   function capsule(now) {
-    const { text, figure, spoken, color = "text-strong", glyph, act, run: press } = capsuleOf(now);
+    const { text, figure, spoken, color = "text-strong", glyph, ...does } = capsuleOf(now);
+    const { act, run: press } = does;
+    const toggleDetails = () => {
+      details = !details;
+    };
     const failed = !now.active;
     return row(
       {
@@ -415,9 +419,7 @@ module.exports = function updates({ subscribe, unsubscribe, invoke, active, open
             role: "button",
             label: spoken ?? (figure ? text + " " + figure : text),
             focusable: true,
-            onPress: () => {
-              details = !details;
-            },
+            onPress: does.open ?? toggleDetails,
             minW: 0,
             shrink: true,
             h: "full",

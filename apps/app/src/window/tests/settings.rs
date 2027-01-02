@@ -2089,15 +2089,12 @@ fn updating_every_machine_counts_down_in_the_footer() {
     let (mut rt, rx) = live_runtime();
     connect_thread(&mut rt, &rx);
     let (updates, machines) = follow_updates(&mut rt, &rx);
-    deliver(
-        &mut rt,
-        &updates,
-        json!({
-            "phase":"ready","track":"stable","notes":[],
-            "current":{"version":"0.1.0","commit":"7d0842275e05b5e3"},
-            "available":{"version":"0.2.0","tag":"v0.2.0","commit":"a24f01efa215"}
-        }),
-    );
+    let ready = json!({
+        "phase":"ready","track":"stable","notes":[],
+        "current":{"version":"0.1.0","commit":"7d0842275e05b5e3"},
+        "available":{"version":"0.2.0","tag":"v0.2.0","commit":"a24f01efa215"}
+    });
+    deliver(&mut rt, &updates, ready.clone());
     let mut every = json!({
         "checking":true,"here":"desk-linux",
         "machines":[
@@ -2137,7 +2134,7 @@ fn updating_every_machine_counts_down_in_the_footer() {
     deliver(&mut rt, &machines, every.clone());
     let says = |rt: &Runtime<Window>| element(rt, "update-details").label.unwrap();
     assert!(shows(&rt, "Studio Mac"));
-    assert_eq!(says(&rt), "Updating Studio Mac, 70%", "this machine has its download, and the other 40% of its own");
+    assert_eq!(says(&rt), "Updating Studio Mac, 40%", "the progress is that of the machine it names");
     let [x, _, w, _] = rect(&rt, "update");
     let [track_x, _, track_w, _] = rect(&rt, "footer");
     assert!((x + w - track_x - track_w).abs() < 1., "it ends where the button did");
@@ -2154,6 +2151,12 @@ fn updating_every_machine_counts_down_in_the_footer() {
     every["run"]["restartAt"] = json!(now_ms() + 60_000);
     deliver(&mut rt, &machines, every.clone());
     assert!(says(&rt).starts_with("Restart in "));
+    rt.click("update-details");
+    rt.frame(0.2);
+    let restart = next_page_rpc(&rx, "updater.restart");
+    assert_eq!(restart["params"]["input"], json!({}));
+    assert!(rt.find("update-run").is_none());
+    reply(&mut rt, &restart, ready);
     rt.click("update-action");
     rt.frame(0.2);
     let _ = next_page_rpc(&rx, "updater.dismiss");
