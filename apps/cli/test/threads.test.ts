@@ -1689,6 +1689,10 @@ describe("the threads extension", IN_ORDER, () => {
         delegation: own.instructions.includes("`threads_delegate`"),
         search: own.instructions.includes("`searchTools`"),
         unserved: unserved.filter((name) => own.instructions.includes(name)),
+        missing: Array.from(
+          own.instructions.matchAll(/`(threads_\w+)`/g),
+          ([, name]) => name,
+        ).filter((name) => name !== undefined && !tools.includes(name)),
         readOnlyTools: {
           all: own.mcp.readOnlyTools.toSorted(),
           some: ["threads_list", "terminal_read", "threads_send", "terminal_run"].filter((name) =>
@@ -1740,6 +1744,7 @@ describe("the threads extension", IN_ORDER, () => {
         delegation: true,
         search: false,
         unserved: [],
+        missing: [],
         readOnlyTools: { all: readTools, some: ["threads_list", "terminal_read"] },
       });
     },

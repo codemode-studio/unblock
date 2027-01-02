@@ -62,7 +62,7 @@ const CEILINGS = {
   "big tool output on the thread": { items: 24, bytes: 31_150 },
   "agent's MCP tools": { bytes: 142_300, tools: 224 },
   "names of the agent's MCP tools": { bytes: 4_350 },
-  "what the agent is told about Unblock": { bytes: 2_300 },
+  "what the agent is told about Unblock": { bytes: 2_400 },
   "agent's short MCP tools": { bytes: 13_700, tools: 11 },
   "agent's listing of the user's MCP tools": { bytes: 24_500 },
   "agent's tool search page": { bytes: 8_060, tools: 8 },
