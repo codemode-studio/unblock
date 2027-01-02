@@ -60,8 +60,6 @@ import { SecretStore } from "./settings.ts";
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
 const UNUSED_LIMIT = 30 * DAY;
-/** Connections open to one linked machine at once. */
-export const OPEN_PER_LINK = 8;
 export const INPUT_LIMIT = 256 * 1024;
 const LINKS_LIMIT = 64;
 const CANDIDATES_LIMIT = 8;
@@ -314,13 +312,9 @@ const make = Effect.gen(function* () {
         }),
     );
 
-  /** Counts a call against its link's open connections, refusing past `OPEN_PER_LINK`. */
   const register = (name: string, machine: MachineId) =>
     Effect.gen(function* () {
       const link = yield* standing(name, machine);
-      if ((calls.get(machine)?.size ?? 0) >= OPEN_PER_LINK) {
-        return yield* new CallNotSent({ machine: link.name, reason: "busy", detail: "" });
-      }
       return { link, removed: yield* removal(calls, machine) };
     });
 
@@ -345,7 +339,7 @@ const make = Effect.gen(function* () {
             );
             return yield* notSent(refusal, failure.detail);
           }
-          return yield* notSent("refused", failure.detail);
+          return yield* notSent(refusal === "busy" ? "busy" : "refused", failure.detail);
         }
         default:
           return yield* notSent("unreachable", failure.urls.join(", "));

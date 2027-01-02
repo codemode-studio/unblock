@@ -524,6 +524,21 @@ describe("Devices", () => {
     });
   });
 
+  it("doesn't count the connections of a machine linked with full access", async () => {
+    const result = await run(
+      Effect.forEach(["full-access", "auto-accept-edits"] as const, (level) =>
+        Effect.gen(function* () {
+          const macbook = peer();
+          const { code } = yield* (yield* machine).pair({ level, by: owner, kind: "link" });
+          yield* tried(macbook, { _tag: "Redeem", code, name: "macbook" });
+          for (let index = 0; index < 16; index++) yield* held(macbook);
+          return yield* tried(macbook, { _tag: "Connect" });
+        }),
+      ),
+    );
+    expect(result).toMatchObject([{ accepted: "full-access" }, { reason: "busy" }]);
+  });
+
   it("leaves a link unpaired and its code usable when all 256 connections are taken", async () => {
     const result = await run(
       Effect.gen(function* () {

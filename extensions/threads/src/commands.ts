@@ -35,7 +35,6 @@ import {
   type ProjectId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   isProviderNativeSubagentThread,
-  linkOriginIsFenced,
   RunId,
   RuntimeRequestId,
   ThreadGroup,
@@ -756,8 +755,6 @@ const notListed = (folder: string) =>
 
 const IN_PROGRESS = new Set([...STILL_WORKING, "waiting"]);
 const STATUS_PAGE = 500;
-const RUNNING_PER_LINK = 8;
-const KEPT_PER_LINK = 32;
 
 const stamp = (caller: Caller) =>
   caller.origin === undefined
@@ -847,37 +844,6 @@ export const register = Effect.fnUntraced(function* (
   /** The thread, when the caller may change it. */
   const changeable = (caller: Caller, threadId: ThreadId) =>
     threadRecord(threadId).pipe(Effect.tap((thread) => fence(caller, threadId, thread)));
-  /**
-   * For a link below full access, at most RUNNING_PER_LINK threads it started have a run in
-   * progress, besides `except`, and with `starting`, fewer than KEPT_PER_LINK of them exist,
-   * settled or not, until a person here adopts them.
-   */
-  const underLinkCaps = (caller: Caller, options: { except?: ThreadId; starting: boolean }) => {
-    if (!fenced(caller)) return Effect.void;
-    const { origin } = caller;
-    return threads.getShellSnapshot().pipe(
-      Effect.mapError(failure),
-      Effect.flatMap((snapshot) => {
-        const started = [...snapshot.threads, ...snapshot.archivedThreads].filter(
-          (shell) =>
-            shell.linkOrigin?.sessionId === origin.link && linkOriginIsFenced(shell.linkOrigin),
-        );
-        if (options.starting && started.length >= KEPT_PER_LINK) {
-          return refuse(
-            `${KEPT_PER_LINK} threads started through ${origin.label}'s link are kept on the machine this ran on, settled ones included, so nothing was started. Its owner can delete them there.`,
-          );
-        }
-        return started.filter(
-          (shell) =>
-            shell.id !== options.except && IN_PROGRESS.has(ThreadRead.listItem(shell).status),
-        ).length >= RUNNING_PER_LINK
-          ? refuse(
-              `${RUNNING_PER_LINK} threads started through ${origin.label}'s link are running on the machine this ran on, so nothing was started. Wait for one to finish.`,
-            )
-          : Effect.void;
-      }),
-    );
-  };
   /** The real folder, when it and its spelling are inside a folder threads.linkFolders lists. */
   const linkFolder = (folder: string) =>
     Effect.gen(function* () {
@@ -1250,7 +1216,6 @@ export const register = Effect.fnUntraced(function* (
       if (folder !== null && owner === undefined && caller.level !== "full-access") {
         if (isPrivate(folder)) return yield* refuse(Folders.PRIVATE);
       }
-      yield* underLinkCaps(caller, { starting: true });
       const { groupId } = input;
       if (groupId !== undefined) {
         if (owner) return yield* refuse("A step of a run cannot join a thread group.");
@@ -1488,7 +1453,6 @@ export const register = Effect.fnUntraced(function* (
           "Only the app sends instructions apart from a message. Put them in text.",
         );
       }
-      yield* underLinkCaps(caller, { except: threadId, starting: false });
       return yield* deliver(caller, thread, input);
     }),
   );
@@ -2264,7 +2228,6 @@ export const register = Effect.fnUntraced(function* (
     isUnattended,
     linkFolder,
     linkRepository,
-    underLinkCaps,
     moves,
   };
 });

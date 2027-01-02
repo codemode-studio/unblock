@@ -582,7 +582,6 @@ export const register = Effect.fnUntraced(function* (options: {
     replaced: { model?: string },
   ) =>
     Effect.gen(function* () {
-      yield* drive.underLinkCaps(caller, { starting: true });
       const found = yield* targetsFor(caller, input);
       const target = found.find((each) => each.projectId === input.projectId);
       if (target === undefined) {

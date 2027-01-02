@@ -148,7 +148,6 @@ export const register = Effect.fnUntraced(function* ({
   dispatch,
   failure,
   checkModel,
-  underLinkCaps,
 }: Drive) {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const uploads = yield* AttachmentUploads.AttachmentUploads;
@@ -301,7 +300,6 @@ export const register = Effect.fnUntraced(function* ({
         doing: "starting its queue",
         notByOwnAgent: "start or resume the queue of",
       });
-      yield* underLinkCaps(caller, { except: threadId, starting: false });
       return yield* dispatch(
         input.runId === undefined
           ? { type: "queue.resume", commandId: commandId(), threadId }

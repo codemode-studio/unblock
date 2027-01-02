@@ -147,7 +147,7 @@ export class CallNotSent extends Schema.TaggedError<CallNotSent>()("CallNotSent"
       case "unpaired":
         return `${to}: it no longer has this link. Link again with a code from \`un pair --link\` there.`;
       case "busy":
-        return `${to}: 8 calls to it are already open. Wait for one to finish.`;
+        return `${to}: it has too many connections open. Try again in a moment.`;
       case "too-large":
         return `${to}: the input is over 256 KiB.`;
       case "old-kernel":

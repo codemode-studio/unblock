@@ -82,7 +82,6 @@ class LinksApp {
   calls: Array<Call> = [];
   there: There = "paired";
   open = new Set<Deferred.Deferred<never, RemoteDialer.DialLost>>();
-  maxOpen = 0;
   /** Dials of a link its own record said had ended or expired. */
   badDials: Array<string> = [];
 
@@ -170,18 +169,10 @@ class LinksApp {
         ],
       } satisfies LinksFile),
     );
-    let dialing = 0;
     const dialer = Layer.succeed(RemoteDialer.RemoteDialer, {
       dial: ({ urls, pin }) =>
         Effect.gen({ self: this }, function* () {
           this.checkDial(yield* Clock.currentTimeMillis, pin);
-          yield* Effect.acquireRelease(
-            Effect.sync(() => {
-              dialing += 1;
-              this.maxOpen = Math.max(this.maxOpen, dialing);
-            }),
-            () => Effect.sync(() => (dialing -= 1)),
-          );
           yield* Effect.yieldNow;
           if (this.there !== "paired") {
             return yield* new RemoteDialer.DialFailed({
@@ -290,7 +281,6 @@ class LinksApp {
   observe() {
     return {
       calls: this.calls.map(({ written, outcome }) => ({ written, outcome: outcome ?? null })),
-      maxOpen: this.maxOpen,
       badDials: [...this.badDials],
     };
   }
@@ -345,11 +335,6 @@ export default test<Act, Record<string, never>, { links: typeof linksHost }>({
         );
       }
     }
-    assert(
-      snapshot.maxOpen <= 8,
-      "eight-open-per-link",
-      `${snapshot.maxOpen} connections were open to one link`,
-    );
     expect(snapshot.badDials, "ended-never-dialed").toEqual([]);
   },
 });

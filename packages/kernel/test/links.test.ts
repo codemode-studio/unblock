@@ -616,31 +616,17 @@ describe("calls to a linked machine", () => {
     });
   });
 
-  it("holds eight calls open to one machine and refuses a ninth before dialing", async () => {
+  it("reports the other machine's full connections as busy, which callers retry", async () => {
     const dialer = new FakeDialer();
-    dialer.answer = (urls) => Effect.succeed(dialer.reached(urls[0]!, () => Effect.never));
-    const result = await run(
-      Effect.gen(function* () {
-        const held = yield* Effect.forEach(Array.from({ length: 8 }), () =>
-          Effect.forkChild(call("threads.wait")),
-        );
-        yield* Effect.yieldNow;
-        const ninth = yield* call("threads.wait");
-        yield* Fiber.interrupt(held[0]!);
-        dialer.answer = (urls) => Effect.succeed(dialer.reached(urls[0]!, () => Effect.succeed(1)));
-        return { ninth, dialed: dialer.dials.length, tenth: yield* call("threads.list") };
-      }),
-      dialer,
-      fileOf(linkTo(BOT_BOX, { lastReachedAt: 0 })),
-    );
+    dialer.answer = (urls) =>
+      Effect.fail(
+        new RemoteDialer.DialFailed({ reason: "refused", refusal: "busy", urls, detail: "" }),
+      );
+    const result = await run(call("threads.wait"), dialer, fileOf(linkTo(BOT_BOX)));
 
     expect(result).toEqual({
-      ninth: {
-        error:
-          "Nothing was sent to bot-box: 8 calls to it are already open. Wait for one to finish.",
-      },
-      dialed: 8,
-      tenth: { ok: 1 },
+      error:
+        "Nothing was sent to bot-box: it has too many connections open. Try again in a moment.",
     });
   });
 

@@ -420,7 +420,9 @@ const make = Effect.gen(function* () {
         );
 
   const atCapacity = (id: DeviceId) => {
-    if ((slots.get(id) ?? 0) >= PER_DEVICE) {
+    const device = records.get(id);
+    const ownMachine = device?.kind === "link" && device.level === "full-access";
+    if (!ownMachine && (slots.get(id) ?? 0) >= PER_DEVICE) {
       return refused(
         "busy",
         "This device has too many connections to this machine. Close some and try again.",
