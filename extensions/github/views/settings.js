@@ -506,12 +506,16 @@ module.exports = function createGithubSettingsViews(host, folder) {
                     icon("github", "text-strong", 18),
                   ]),
                   col({ grow: 1, minW: 0, gap: 2 }, [
-                    label(folder ? "GitHub account" : "GitHub", "body", {
-                      size: 14,
-                      lineHeight: 20,
-                      color: "text-strong",
-                      truncate: true,
-                    }),
+                    label(
+                      folder ? "GitHub account" : (state.section?.props?.title ?? "GitHub"),
+                      "body",
+                      {
+                        size: 14,
+                        lineHeight: 20,
+                        color: "text-strong",
+                        truncate: true,
+                      },
+                    ),
                     hasSensitive && displayLogin
                       ? row({ align: "center", gap: 6 }, [
                           privateText({

@@ -25,9 +25,9 @@ A reset arrow appears beside a value you changed. It goes back to the next one i
 | **Notifications**  | What notifies you, and the sounds                                  |
 | **Spaces**         | [Spaces](/unblock/docs/spaces)                                     |
 | **Providers**      | [Agents and accounts](/unblock/docs/providers), default models     |
-| **Tools & MCP**    | [MCP servers](/unblock/docs/mcp-servers)                           |
 | **Projects**       | Each project's name, model, working copy and scripts               |
 | **Threads**        | Default permissions and working copy, settling, snoozing, storage  |
+| **Tools & MCP**    | [MCP servers](/unblock/docs/mcp-servers)                           |
 | **Browser**        | Where links and pages open, page size, recordings and sign-ins     |
 | **Devices**        | Whether agents can use them                                        |
 | **Source control** | Accounts on GitHub and other code hosts                            |

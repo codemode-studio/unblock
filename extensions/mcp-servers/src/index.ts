@@ -340,7 +340,7 @@ export default Extension.make({
       titleKey: "page.tools.title",
       icon: "mcp",
       navGroupKey: "navGroup.workspace",
-      order: 30,
+      order: 107,
       scopes: ["user", "space"],
       view: "mcp-servers.page",
       keywords: ["mcp", "servers", "tools", "connectors"],

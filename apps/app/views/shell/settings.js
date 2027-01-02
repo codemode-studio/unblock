@@ -840,6 +840,8 @@ module.exports = function createView({
   };
 
   const registeredViews = createSettingsViews(host);
+  host.view = (id) => registeredViews.get(id);
+  if (spaceManager) registeredViews.set("spaces.settings", spaceManager.settings(host));
 
   function notifyHide() {
     shownView = null;
@@ -1301,9 +1303,16 @@ module.exports = function createView({
     ]);
   }
 
-  function navigateById(pageId, { pushHistory = false, returnProjectId = null } = {}) {
+  function navigateById(
+    pageId,
+    { pushHistory = false, returnProjectId = null, returnSpace = null, projectId, space } = {},
+  ) {
     if (pushHistory && settings.group && settings.group !== pageId) {
-      navHistory.push({ group: settings.group, projectId: returnProjectId });
+      navHistory.push({
+        group: settings.group,
+        projectId: returnProjectId,
+        space: returnSpace,
+      });
     } else if (!pushHistory) {
       navHistory = [];
     }
@@ -1312,9 +1321,9 @@ module.exports = function createView({
     settings.error = null;
     clearPrivacy();
     notifyHide();
-    settings.initialProjectId = null;
     settings.group = pageId;
-    switchSettingsPage?.(pageId);
+    switchSettingsPage?.(pageId, space);
+    settings.initialProjectId = projectId ?? null;
     if (pageId === "spaces") spaceManager?.start();
     if (settings.filter) clearFilter();
   }
@@ -1329,8 +1338,11 @@ module.exports = function createView({
     notifyHide();
     settings.initialProjectId = previous.projectId ?? null;
     settings.group = previous.group;
-    switchSettingsPage?.(previous.group);
-    if (previous.group === "spaces") spaceManager?.start();
+    switchSettingsPage?.(previous.group, previous.space);
+    if (previous.group === "spaces") {
+      spaceManager?.start();
+      if (previous.space) spaceManager?.select(previous.space.id, "projects");
+    }
     if (settings.filter) clearFilter();
   }
 
@@ -1715,6 +1727,8 @@ module.exports = function createView({
         symbol: "grid",
         navGroup: "Workspace",
         order: 0,
+        view: "spaces.settings",
+        keywords: [],
         entries: [],
         sections: [],
       });
@@ -1757,10 +1771,11 @@ module.exports = function createView({
       pages[0];
     const spaces = !searching && activePage?.id === "spaces" && settings.group === "spaces";
 
+    const spaceList = spaces && !spaceManager.selected();
     const appOnly = !searching && registeredViews.get(activePage?.view)?.appOnly;
     const disconnectedOtherSpace = !remote && !!scope?.space && !scope.stream;
-    const awaitingOtherSpace = !appOnly && !spaces && (awaitingSpace || disconnectedOtherSpace);
-    const busy = (!appOnly && !spaces && scopeUnavailable()) || awaitingOtherSpace;
+    const awaitingOtherSpace = !appOnly && !spaceList && (awaitingSpace || disconnectedOtherSpace);
+    const busy = (!appOnly && !spaceList && scopeUnavailable()) || awaitingOtherSpace;
     const dialogW = Math.min(1016, Math.max(320, chrome.width - 48));
     const dialogH = Math.min(704, Math.max(240, chrome.height - 48));
     const activeView = !searching && registeredViews.get(activePage?.view);
@@ -1816,9 +1831,12 @@ module.exports = function createView({
       hasLinks: settings.links.length > 0,
       scope: currentScope(),
       scopeKey: currentScopeKey(activePage?.id),
+      scopeReady: !scopeUnavailable(),
+      scopeConnecting: !!scope?.stream && !scope.items,
+      sourceControl: pages.find((page) => page.id === "source-control")?.sections ?? [],
     };
 
-    if (!searching && !spaces && !awaitingOtherSpace && activePage) {
+    if (!searching && !awaitingOtherSpace && activePage) {
       for (const section of activePage.sections) {
         const customView = registeredViews.get(section.view);
         customView?.onShow?.({ ...viewStateBase, section });
@@ -1940,7 +1958,7 @@ module.exports = function createView({
         shrink: false,
       },
       [
-        !customTitle && navHistory.length > 0
+        navHistory.length > 0
           ? iconButton({
               key: "settings-nav-back",
               title: "Back",
@@ -1959,51 +1977,47 @@ module.exports = function createView({
           }),
         box({ key: "page-settings-spacer", grow: 1, minW: 0 }),
         activeView?.header?.(viewStateBase),
-        spaces
-          ? spaceManager.header()
-          : appOnly
-            ? null
-            : row(
-                {
-                  key: "settings-machine-controls",
-                  align: "center",
-                  gap: settingsControlGap,
-                  shrink: false,
-                },
-                [
-                  canPickSpace
-                    ? settingsSelectTrigger({
-                        key: "settings-space",
-                        title: "Space",
-                        valueText: spaceName,
-                        valueNode: row({ gap: 6, align: "center" }, [
-                          space ? spaceTile(space, 18) : icon("settings", "icon-base", 16),
-                          headerName(spaceName),
-                        ]),
-                        open: spaceMenu,
-                        disabled: locked || !!settings.writeKey || !!settings.editingId,
-                        onPress: () => {
-                          openSelect = spaceMenu ? null : "space";
-                          if (!spaceMenu) spaceManager.refresh();
-                        },
-                      })
-                    : null,
-                  settingsSelectTrigger({
-                    key: "settings-machine",
-                    symbol: currentMachine
-                      ? ctx.machineIcons.of(currentMachine.machine)
-                      : "machines",
-                    title: "Machine",
-                    valueText: selectedMachineLabel,
-                    valueNode: headerName(selectedMachineLabel),
-                    open: machineMenu,
-                    disabled: locked,
-                    onPress: () => {
-                      openSelect = machineMenu ? null : "machine";
-                    },
-                  }),
-                ],
-              ),
+        spaces || appOnly
+          ? null
+          : row(
+              {
+                key: "settings-machine-controls",
+                align: "center",
+                gap: settingsControlGap,
+                shrink: false,
+              },
+              [
+                canPickSpace
+                  ? settingsSelectTrigger({
+                      key: "settings-space",
+                      title: "Space",
+                      valueText: spaceName,
+                      valueNode: row({ gap: 6, align: "center" }, [
+                        space ? spaceTile(space, 18) : icon("settings", "icon-base", 16),
+                        headerName(spaceName),
+                      ]),
+                      open: spaceMenu,
+                      disabled: locked || !!settings.writeKey || !!settings.editingId,
+                      onPress: () => {
+                        openSelect = spaceMenu ? null : "space";
+                        if (!spaceMenu) spaceManager.refresh();
+                      },
+                    })
+                  : null,
+                settingsSelectTrigger({
+                  key: "settings-machine",
+                  symbol: currentMachine ? ctx.machineIcons.of(currentMachine.machine) : "machines",
+                  title: "Machine",
+                  valueText: selectedMachineLabel,
+                  valueNode: headerName(selectedMachineLabel),
+                  open: machineMenu,
+                  disabled: locked,
+                  onPress: () => {
+                    openSelect = machineMenu ? null : "machine";
+                  },
+                }),
+              ],
+            ),
         spaceMenu && canPickSpace
           ? anchored(
               {
@@ -2088,7 +2102,6 @@ module.exports = function createView({
       ctx.connected &&
       !settings.error &&
       !searching &&
-      !spaces &&
       (busy ||
         !!registeredViews.get(activePage?.view)?.pending?.(viewStateBase) ||
         !!activePage?.sections.some((section) =>
@@ -2100,7 +2113,6 @@ module.exports = function createView({
 
     function pageBody() {
       if (searching) return renderSearchPage(pages, needle, byId);
-      if (spaces) return spaceManager.body();
       if (activePage?.view && registeredViews.has(activePage.view)) {
         const pageNode = registeredViews.get(activePage.view).render({
           ...viewStateBase,

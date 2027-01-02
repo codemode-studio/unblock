@@ -441,6 +441,7 @@ function extensionChanges(events) {
   waiting.follow();
   agentUpdateChanges.follow();
   synced.follow();
+  spaceChanges.follow();
   if (!hadShortcuts && enabled("shortcuts"))
     outgoing.push({
       id: "app:shortcuts",
@@ -579,6 +580,11 @@ const projectsIn = (status) =>
 const synced = watched("sync", "sync.changes", (status = null) => {
   if (ctx.sync && status && projectsIn(ctx.sync) !== projectsIn(status)) ctx.projectsChanged?.();
   ctx.sync = status;
+  return true;
+});
+const spaceChanges = watched("spaces", "spaces.all", (change) => {
+  if (change?._tag !== "Snapshot") return false;
+  spaceManager.adopt(change.documents);
   return true;
 });
 
@@ -1545,7 +1551,7 @@ function defaultPageScope(pageId) {
   if (SPACE_PAGES.has(pageId)) {
     return { space: ctx.space ?? null, machine: null };
   }
-  if (pageId === "machines") {
+  if (pageId === "machines" || pageId === "spaces") {
     return { space: null, machine: localMachineTarget() };
   }
   return { space: null, machine: null };
@@ -1639,7 +1645,9 @@ function applyPageScope(pageId, { forceUserLocal = false, prevScope } = {}) {
   settingsView.onScopeChange?.();
 }
 
-function switchSettingsPage(pageId) {
+function switchSettingsPage(pageId, space) {
+  if (space) settings.pageScopes.set(pageId, { space, machine: defaultPageScope(pageId).machine });
+  else if (pageId === "spaces") settings.pageScopes.delete(pageId);
   applyPageScope(pageId);
 }
 
@@ -2101,7 +2109,7 @@ function receive(frame) {
     return true;
   }
 
-  for (const stream of [waiting, synced, agentUpdateChanges]) {
+  for (const stream of [waiting, synced, agentUpdateChanges, spaceChanges]) {
     const taken = stream.receive(frame);
     if (taken) return taken;
   }
@@ -2678,6 +2686,7 @@ function disconnect() {
   waiting.lost();
   agentUpdateChanges.lost();
   synced.lost();
+  spaceChanges.lost();
   ctx.sync = null;
   inbox.unreadStream = null;
   inbox.allStream = null;

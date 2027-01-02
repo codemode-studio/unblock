@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
-import { linkSync, mkdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
+import { on, once } from "node:events";
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  unlinkSync,
+  watch,
+} from "node:fs";
 import { createServer } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { headlessDisplay, settledFrame, withApp } from "../apps/app/inspector.mjs";
 import { socketPaths } from "../apps/cli/src/local-kernel.ts";
@@ -31,6 +39,17 @@ const wait = (call, key, text) => call("wait", { key, text, timeout: 10 });
 const tap = async (call, key) => {
   await wait(call, key);
   await call("input", { events: [{ type: "tap", key }] });
+};
+const selectionSaved = async (file, selection) => {
+  const watcher = watch(dirname(file));
+  const changes = on(watcher, "change", { signal: AbortSignal.timeout(10_000) });
+  const kept = () => existsSync(file) && JSON.parse(readFileSync(file, "utf8")).selection;
+  try {
+    while (kept() !== selection) await changes.next();
+  } finally {
+    watcher.close();
+    await changes.return();
+  }
 };
 const sidebarMoving = (e) => e.key === "sidebar-clip" && e.moving;
 
@@ -162,14 +181,12 @@ await verify(async (socket) => {
         assert.equal((await run("spaces.current")).space.id, "default");
         const lab = await un("run", "spaces.current", "--space", "lab", "--input", "{}");
         assert.equal(lab.space.id, "lab");
+        await selectionSaved(join(home, "spaces/lab/desktop.json"), "new");
       },
       ["--space", "lab"],
     );
-    assert.equal(
-      JSON.parse(readFileSync(join(home, "spaces/lab/desktop.json"), "utf8")).selection,
-      "new",
-    );
     assert.equal(readFileSync(session, "utf8"), before);
+    await un("run", "agent-codex.refresh", "--space", "lab", "--input", "{}");
     const labProviders = JSON.parse(
       await un("run", "threads.providers", "--space", "lab", "--input", "{}"),
     );
@@ -241,7 +258,8 @@ await verify(async (socket) => {
       );
       await tap(call, "spaces");
       await tap(call, "open-spaces");
-      await wait(call, "space-launch-1", "Open in new window");
+      await tap(call, "space-row-1");
+      await wait(call, "space-launch", "Open in new window");
       await tap(call, "workspace-page-close");
       await wait(call, "composer-" + other, "Uploads resume offline.");
       await call("snap", { path: join(out, "switched-back.png") });
@@ -319,8 +337,8 @@ await verify(async (socket) => {
       await wait(call, "model", "Model: GPT-6 Luna");
       await tap(call, other);
       await wait(call, "composer-" + other, "Uploads resume offline.");
+      await selectionSaved(session, other);
     });
-    assert.equal(JSON.parse(readFileSync(session, "utf8")).selection, other);
     assertOnlyLastPick();
     passed(
       "Persistent mode preserved explicit draft model/access across space switches and reopen, followed late No Project settings, and kept only the last model on send",

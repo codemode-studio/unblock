@@ -5,11 +5,13 @@ description: Keep work and personal threads, accounts and settings apart on one 
 
 A space has its own threads, settings, accounts, extensions and people. Make one for work and one for yourself, and nothing from one shows up in the other.
 
-Switch spaces from the sidebar. Add, rename and remove them in **Settings → Spaces**.
+Switch spaces from the sidebar. Add one in **Settings → Spaces**, and open a space there to rename it, change its color or delete it.
 
 ## Settings in a space
 
 A setting applies to all spaces until you change it for one. Each setting shows which value is in use, and its reset arrow goes back to the shared one. See [Settings](/unblock/docs/settings).
+
+A space's page in **Settings → Spaces** has the ones its projects start from: default model, permissions, workspace, GitHub account and merge method. Its **Projects** tab lists the space's projects and what each one overrides. A stopped space has to start before you can change these.
 
 ## From the terminal
 

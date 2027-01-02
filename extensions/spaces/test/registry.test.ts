@@ -47,6 +47,28 @@ afterEach(() => {
 });
 
 describe("spaces registry", () => {
+  it("keeps a space's color through a rename and clears it on null", async () => {
+    const id = SpaceId.make("work");
+    await Effect.runPromise(
+      withFiles(
+        Effect.gen(function* () {
+          const registry = yield* SpaceRegistry.make({
+            home: makeHome(),
+            currentSpace: SpaceId.make("default"),
+            probeSpace: () => Effect.succeed("stopped" as const),
+          });
+          yield* registry.create({ id });
+          yield* registry.update({ id, color: "blue" });
+          expect(yield* registry.update({ id, name: "Studio" })).toMatchObject({
+            name: "Studio",
+            color: "blue",
+          });
+          expect(yield* registry.update({ id, color: null })).not.toHaveProperty("color");
+        }),
+      ),
+    );
+  });
+
   it("reports a stop when a subscriber first saw a running space between file notifications", async () => {
     const home = makeHome();
     const id = SpaceId.make("work");

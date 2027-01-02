@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { DEFAULT_SPACE, Space, SpaceDescription, SpaceId, SpaceName } from "./model.ts";
+import { DEFAULT_SPACE, Space, SpaceColor, SpaceDescription, SpaceId, SpaceName } from "./model.ts";
 import * as SpaceRegistry from "./registry.ts";
 
 const everyone = ["palette", "cli", "agent"] as const;
@@ -47,13 +47,15 @@ const Create = Command.make("spaces.create", {
 
 const Update = Command.make("spaces.update", {
   title: "Update a space",
-  description: "Changes a space's display name or description.",
+  description:
+    "Changes a space's display name, description or color. A null color follows the name.",
   access: "admin",
   expose: everyone,
   input: Schema.Struct({
     id: SpaceId,
     name: Schema.optionalKey(SpaceName),
     description: Schema.optionalKey(SpaceDescription),
+    color: Schema.optionalKey(Schema.NullOr(SpaceColor)),
   }),
   output: Schema.Struct({ space: Space }),
 });

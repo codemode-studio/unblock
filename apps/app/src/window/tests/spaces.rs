@@ -32,8 +32,7 @@ fn spaces_preserve_edits_and_keep_the_current_window_on_the_original_thread() {
             {"current":false,"id":"lab","name":"Lab","running":false,"path":"/sandbox/spaces/lab"}
         ]),
     );
-    assert_eq!(rect(&rt, "space-row-0")[3], 54.);
-    assert!(rt.find("space-start-1").is_some());
+    assert_eq!(rect(&rt, "space-row-0")[3], 46.);
     rt.click("space-create");
     rt.frame(0.2);
     assert_eq!(element(&rt, "space-editor").role, "dialog");
@@ -54,19 +53,20 @@ fn spaces_preserve_edits_and_keep_the_current_window_on_the_original_thread() {
     assert!(rt.find("space-error").is_some());
     rt.click("space-cancel");
     rt.frame(0.2);
-    rt.click("space-edit-lab");
-    rt.frame(0.2);
-    let [field, cancel, save] =
-        ["space-name-box", "space-cancel", "space-save"].map(|key| rect(&rt, key));
-    assert_eq!([field[1], field[3]], [cancel[1], cancel[3]]);
-    assert_eq!([field[1], field[3]], [save[1], save[3]]);
-    assert_eq!(field[2], 240.);
-    assert_eq!(rect(&rt, "space-editor")[3], 54.);
+    setup_click(&mut rt, "space-row-1");
+    assert!(
+        rx.try_recv().is_err(),
+        "opening a stopped space's page must not start it"
+    );
+    assert_eq!(
+        element(&rt, "space-start").label.as_deref(),
+        Some("Copy start command")
+    );
     rt.click("space-name");
-    assert!(!element(&rt, "space-save").focusable);
+    assert!(rt.find("space-name-save").is_none());
     rt.paste(" two");
-    rt.click("space-save");
     rt.frame(0.2);
+    setup_click(&mut rt, "space-name-save");
     let update = next_page_rpc(&rx, "spaces.update");
     assert_eq!(update["params"]["input"]["id"], "lab");
     offline(&mut rt);
@@ -137,22 +137,35 @@ fn spaces_rename_by_name_only_and_remove_only_stopped_secondary_spaces_after_con
             {"current":false,"id":"old","name":"Old","description":"","running":false,"path":"/sandbox/spaces/old"}
         ]),
     );
-    assert!(shows(&rt, "Stopped"));
     assert!(!mentions(&rt, "Experiments"));
-    assert!(!mentions(&rt, "lab"));
-    assert!(rt.find("space-remove-lab").is_some());
-    assert!(rt.find("space-remove-default").is_none());
-    assert!(rt.find("space-remove-live").is_none());
+    for index in [0, 2] {
+        setup_click(&mut rt, &format!("space-row-{index}"));
+        if let Some(stream) = rx
+            .try_iter()
+            .find(|call| call["params"]["id"] == "settings.changes")
+        {
+            deliver(
+                &mut rt,
+                stream["id"].as_str().unwrap(),
+                json!({"_tag":"Snapshot","settings":[],"pages":[],"sections":[]}),
+            );
+            rt.frame(0.2);
+        }
+        if index == 0 {
+            assert!(rt.find("space-remove").is_none());
+        } else {
+            assert!(!element(&rt, "space-remove").focusable);
+        }
+        setup_click(&mut rt, "spaces-back");
+        while rx.try_recv().is_ok() {}
+    }
 
-    rt.click("space-edit-lab");
-    rt.frame(0.2);
-    assert!(rt.find("space-description").is_none());
-    assert!(rt.find("space-id").is_none());
+    setup_click(&mut rt, "space-row-1");
     assert!(!mentions(&rt, "Experiments"));
     rt.click("space-name");
     rt.paste(" two");
-    rt.click("space-save");
     rt.frame(0.2);
+    setup_click(&mut rt, "space-name-save");
     let update = next_page_rpc(&rx, "spaces.update");
     assert_eq!(
         update["params"]["input"],
@@ -167,7 +180,7 @@ fn spaces_rename_by_name_only_and_remove_only_stopped_secondary_spaces_after_con
     assert!(shows(&rt, "Lab two"));
     assert!(!mentions(&rt, "Experiments"));
 
-    rt.click("space-remove-lab");
+    rt.click("space-remove");
     rt.frame(0.2);
     assert!(rt.find("space-removal").is_some());
     assert!(rx.try_recv().is_err(), "removal waits for confirmation");
@@ -176,7 +189,7 @@ fn spaces_rename_by_name_only_and_remove_only_stopped_secondary_spaces_after_con
     assert!(rt.find("space-removal").is_none());
     assert!(rx.try_recv().is_err());
 
-    rt.click("space-remove-lab");
+    rt.click("space-remove");
     rt.frame(0.2);
     rt.click("space-removal-confirm");
     rt.frame(0.2);
@@ -203,7 +216,10 @@ fn spaces_rename_by_name_only_and_remove_only_stopped_secondary_spaces_after_con
     rt.frame(0.2);
     assert!(shows(&rt, "Lab two"));
 
-    rt.click("space-remove-old");
+    setup_click(&mut rt, "spaces-back");
+    while rx.try_recv().is_ok() {}
+    setup_click(&mut rt, "space-row-3");
+    rt.click("space-remove");
     rt.frame(0.2);
     rt.click("space-removal-confirm");
     rt.frame(0.2);
@@ -213,9 +229,14 @@ fn spaces_rename_by_name_only_and_remove_only_stopped_secondary_spaces_after_con
     rt.frame(0.2);
     assert!(!shows(&rt, "Old"));
     assert!(rt.find("space-error").is_none());
-    let _ = next_page_rpc(&rx, "spaces.list");
+    assert!(
+        rt.find("space-row-1").is_some(),
+        "deleting returns to the list"
+    );
+    while rx.try_recv().is_ok() {}
+    setup_click(&mut rt, "space-row-1");
 
-    rt.click("space-remove-lab");
+    rt.click("space-remove");
     rt.frame(0.2);
     rt.click("space-removal-confirm");
     rt.frame(0.2);
@@ -270,9 +291,10 @@ fn settings_spaces_preserves_explicit_open_in_new_window_action() {
         {"current": false, "id": "lab", "name": "Lab", "running": true, "path": "/sandbox/spaces/lab"}
     ]);
     open_spaces(&mut rt, &rx, spaces.clone());
-    assert!(rt.find("space-launch-1").is_some());
+    setup_click(&mut rt, "space-row-1");
+    while rx.try_recv().is_ok() {}
     assert!(shows(&rt, "Open in new window"));
-    rt.click("space-launch-1");
+    rt.click("space-launch");
     rt.frame(0.2);
     let list = next_page_rpc(&rx, "spaces.list");
     let mut result = Data::Nil;
@@ -304,4 +326,153 @@ fn settings_spaces_preserves_explicit_open_in_new_window_action() {
         element(&rt, "composer-t").text.as_deref(),
         Some("Stay in this window")
     );
+}
+
+#[test]
+fn a_running_space_edits_its_own_settings_and_shows_what_its_projects_override() {
+    let (mut rt, rx) = live_header();
+    open_spaces(
+        &mut rt,
+        &rx,
+        json!([
+            {"current":true,"id":"default","name":"Personal","running":true,"path":"/sandbox/spaces/default"},
+            {"current":false,"id":"work","name":"Work","running":true,"path":"/sandbox/spaces/work"}
+        ]),
+    );
+    while rx.try_recv().is_ok() {}
+    setup_click(&mut rt, "space-row-1");
+    let stream = rx.try_recv().expect("follow the space's settings");
+    assert_eq!(stream["params"]["id"], "settings.changes");
+    assert!(rt.find("setting-row-source-control.mergeMethod").is_none());
+    let scoped = json!(["user", "space"]);
+    deliver(
+        &mut rt,
+        stream["id"].as_str().unwrap(),
+        json!({
+            "_tag":"Snapshot",
+            "pages":[
+                {"id":"source-control","title":"Source control","order":200},
+                {"id":"projects","title":"Projects","view":"projects.settings","order":50}
+            ],
+            "sections":[],
+            "settings":[
+                {"id":"source-control.mergeMethod","title":"Preferred","layer":"user","value":"rebase","default":null,
+                 "ui":{"page":"source-control","hidden":true,"scopes":scoped}},
+                {"id":"source-control.projectAccounts","title":"Accounts","layer":"space",
+                 "value":{"github.com/donnes/vorea":"donnes-personal"},"default":{},
+                 "ui":{"page":"source-control","hidden":true,"scopes":scoped}},
+                {"id":"browser.agentProjects","title":"Browser","layer":"user","value":{"u":false},"default":{},
+                 "ui":{"page":"browser","hidden":true,"scopes":["user"]}}
+            ]
+        }),
+    );
+    rt.frame(0.2);
+    let calls: Vec<_> = rx.try_iter().collect();
+    let projects = calls
+        .iter()
+        .find(|call| call["params"]["id"] == "projects.list")
+        .expect("read the space's projects");
+    assert_eq!(projects["space"], stream["id"]);
+    reply(
+        &mut rt,
+        projects,
+        json!({"projects":[
+            {"id":"u","title":"unblock","workspaceRoot":"/work/unblock","repositoryIdentity":{"canonicalKey":"github.com/donnes/unblock"}},
+            {"id":"v","title":"vorea","workspaceRoot":"/work/vorea","repositoryIdentity":{"canonicalKey":"github.com/donnes/vorea"}}
+        ]}),
+    );
+
+    assert!(
+        rt.find("setting-reset-source-control.mergeMethod")
+            .is_none(),
+        "an inherited value has nothing to reset"
+    );
+    setup_click(&mut rt, "setting-select-source-control.mergeMethod");
+    setup_click(
+        &mut rt,
+        "setting-select-source-control.mergeMethod-option-squash",
+    );
+    let write = next_page_rpc(&rx, "settings.set");
+    assert_eq!(write["space"], stream["id"]);
+    assert_eq!(
+        write["params"]["input"],
+        json!({"id":"source-control.mergeMethod","layer":"space","value":"squash"})
+    );
+    reply(
+        &mut rt,
+        &write,
+        json!({"id":"source-control.mergeMethod","title":"Preferred","layer":"space","value":"squash","default":null,
+               "ui":{"page":"source-control","hidden":true,"scopes":["user","space"]}}),
+    );
+    assert!(
+        rt.find("setting-reset-source-control.mergeMethod")
+            .is_some()
+    );
+
+    setup_click(&mut rt, "space-tabs-projects");
+    assert_eq!(
+        element(&rt, "space-project-overrides-0").text.as_deref(),
+        Some("Browser access")
+    );
+    assert_eq!(
+        element(&rt, "space-project-overrides-1").text.as_deref(),
+        Some("GitHub account")
+    );
+    setup_click(&mut rt, "space-project-1");
+    let calls: Vec<_> = rx.try_iter().collect();
+    let opened = calls
+        .iter()
+        .find(|call| call["params"]["id"] == "projects.get")
+        .expect("open the project");
+    assert_eq!(opened["params"]["input"], json!({"projectId":"v"}));
+    assert_eq!(opened["space"], stream["id"]);
+    setup_click(&mut rt, "settings-nav-back");
+    assert_eq!(element(&rt, "space-title").text.as_deref(), Some("Work"));
+    assert!(rt.find("space-project-0").is_none() && rt.find("space-remove").is_none());
+}
+
+#[test]
+fn a_space_that_stops_elsewhere_can_be_deleted_and_opens_without_starting() {
+    let (mut rt, rx) = live_runtime();
+    connect_thread(&mut rt, &rx);
+    let spaces = |running: bool| {
+        json!([
+            {"current":true,"id":"default","name":"Personal","running":true,"path":"/sandbox/spaces/default"},
+            {"current":false,"id":"work","name":"Work","running":running,"path":"/sandbox/spaces/work"}
+        ])
+    };
+    let next = |found: &dyn Fn(&Value) -> bool| rx.try_iter().find(|call| found(call)).unwrap();
+    let preferences = next(&|call| call["params"]["id"] == "settings.changes");
+    deliver(
+        &mut rt,
+        preferences["id"].as_str().unwrap(),
+        json!({"_tag":"Snapshot","settings":[]}),
+    );
+    let list = next(&|call| call["params"]["id"] == "spaces.list");
+    let watch = next(&|call| call["method"] == "extension.watch");
+    reply(&mut rt, &list, json!({"spaces":spaces(true)}));
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":watch["id"],"chunk":true,"result":[
+            {"_tag":"Snapshot","extensions":[{"id":"spaces","generation":1,"state":"active"}]}
+        ]})),
+    );
+    rt.frame(0.2);
+    let changes = next(&|call| call["params"]["id"] == "spaces.all");
+    workspace_action(&mut rt, "open-spaces");
+    rt.frame(0.2);
+    while rx.try_recv().is_ok() {}
+    deliver(
+        &mut rt,
+        changes["id"].as_str().unwrap(),
+        json!({"_tag":"Snapshot","documents":spaces(false)}),
+    );
+    rt.frame(0.2);
+    setup_click(&mut rt, "space-row-1");
+    assert!(
+        rx.try_iter()
+            .all(|call| call["params"]["id"] != "settings.changes"),
+        "a space that stopped must not start again"
+    );
+    assert!(element(&rt, "space-remove").focusable);
 }

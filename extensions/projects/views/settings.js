@@ -639,6 +639,7 @@ module.exports = function createProjectSettingsViews(host) {
           role: onPress ? "button" : undefined,
           label: text,
           minW: 0,
+          shrink: !onPress,
           h: 28,
           align: "center",
           focusable: !!onPress && !writeKey,
@@ -649,13 +650,15 @@ module.exports = function createProjectSettingsViews(host) {
         [
           label(text, "card", {
             truncate: true,
+            minW: 0,
+            shrink: true,
             color: onPress ? "text-weak" : "text-strong",
             hoverGroupColor: onPress ? "text-strong" : undefined,
           }),
         ],
       );
     }
-    return row({ minW: 0, align: "center", gap: 8 }, [
+    return row({ minW: 0, shrink: true, align: "center", gap: 8 }, [
       crumb("projects-back", "Projects", clearSelection),
       label("/", "body", { color: "text-weaker" }),
       crumb("project-title", project.title, null),

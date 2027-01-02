@@ -15,10 +15,24 @@ export const SpaceName = Schema.String.check(
 
 export const SpaceDescription = Schema.String.check(Schema.isMaxLength(500));
 
+export const SpaceColor = Schema.Literals([
+  "gray",
+  "red",
+  "orange",
+  "yellow",
+  "green",
+  "cyan",
+  "blue",
+  "purple",
+  "pink",
+]);
+export type SpaceColor = typeof SpaceColor.Type;
+
 export const StoredSpace = Schema.Struct({
   id: SpaceId,
   name: SpaceName,
   description: SpaceDescription,
+  color: Schema.optionalKey(SpaceColor),
   createdAt: Schema.Number,
   updatedAt: Schema.Number,
 });
@@ -34,6 +48,7 @@ export const Space = Schema.Struct({
   id: SpaceId,
   name: SpaceName,
   description: SpaceDescription,
+  color: Schema.optionalKey(SpaceColor),
   path: Schema.String,
   current: Schema.Boolean,
   running: Schema.Boolean,

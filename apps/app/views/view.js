@@ -2980,7 +2980,7 @@ function identityTile(name, size, chosen, src, cwd) {
 }
 
 function spaceTile(space, size, options) {
-  const content = identityTile(space.name, size, space.avatar);
+  const content = identityTile(space.name, size, space.color && { color: space.color });
   return options ? withStatus(content, size, tileRadius(size), options) : content;
 }
 

@@ -19,6 +19,7 @@ import {
   DEFAULT_SPACE,
   defaultNameFor,
   type Space,
+  type SpaceColor,
   SpaceId,
   SpaceRegistryFile,
   type StoredSpace,
@@ -303,6 +304,7 @@ export const make = Effect.fnUntraced(function* (options: {
     readonly id: SpaceId;
     readonly name?: string | undefined;
     readonly description?: string | undefined;
+    readonly color?: SpaceColor | null | undefined;
   }) =>
     withRegistryLock(
       Effect.gen(function* () {
@@ -314,8 +316,11 @@ export const make = Effect.fnUntraced(function* (options: {
           });
         }
         const now = yield* Clock.currentTimeMillis;
+        const { color: savedColor, ...kept } = existing;
+        const color = input.color === undefined ? savedColor : input.color;
         const next: StoredSpace = {
-          ...existing,
+          ...kept,
+          ...(color == null ? {} : { color }),
           name: input.name ?? existing.name,
           description: input.description ?? existing.description,
           updatedAt: now,
