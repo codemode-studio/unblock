@@ -1759,16 +1759,17 @@ describe("work from a link", () => {
   );
 
   it(
-    "refuses a ninth thread with a run in progress from one link, to create, to send and to start a held queue, even at full access",
+    "refuses a ninth thread with a run in progress from one link, to create, to send and to start a held queue",
     SLOW,
     async () => {
       const result = await run(
         Effect.gen(function* () {
-          const link = yield* linkAs("bot-box-busy", "full-access");
+          yield* allowRepos;
+          const link = yield* linkAs("bot-box-busy", "auto-accept-edits");
           const create = link.call<{ threadId: string }>("threads.create", {
-            folder: folder(),
+            folder: repository("bot-box-busy"),
             modelSelection: scripted,
-            accessMode: "full-access",
+            accessMode: "auto-accept-edits",
           });
           const send = (threadId: string | undefined, mode?: string) =>
             link.call<{ runId: string }>("threads.send", {
@@ -1814,16 +1815,17 @@ describe("work from a link", () => {
   );
 
   it(
-    "refuses a thirty-third thread or fork from one link, even at full access and with one settled, until one is deleted",
+    "refuses a thirty-third thread or fork from one link, even with one settled, until one is deleted",
     SLOW,
     async () => {
       const result = await run(
         Effect.gen(function* () {
-          const link = yield* linkAs("bot-box-kept", "full-access");
+          yield* allowRepos;
+          const link = yield* linkAs("bot-box-kept", "auto-accept-edits");
           const create = link.call<{ threadId: string }>("threads.create", {
-            folder: folder(),
+            folder: repository("bot-box-kept"),
             modelSelection: scripted,
-            accessMode: "full-access",
+            accessMode: "auto-accept-edits",
           });
           const threads = yield* Effect.forEach(Array.from({ length: 32 }), () =>
             Effect.map(create, ({ threadId }) => threadId),
@@ -1832,7 +1834,7 @@ describe("work from a link", () => {
           const fork = yield* why(link.call("threads.fork", { threadId: threads[1] }));
           yield* link.call("threads.settle", { threadId: threads[0] });
           const afterSettle = yield* why(create);
-          yield* link.call("threads.delete", { threadId: threads[0] });
+          yield* invoke("threads.delete", { threadId: threads[0] });
           const afterDelete = yield* create;
           return {
             thirtyThird,
@@ -1852,6 +1854,28 @@ describe("work from a link", () => {
       });
     },
   );
+
+  it("lets a full-access link keep and run any number of threads", SLOW, async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const link = yield* linkAs("macbook", "full-access");
+        const create = link.call<{ threadId: string }>("threads.create", {
+          folder: folder(),
+          modelSelection: scripted,
+          accessMode: "full-access",
+        });
+        const threads = yield* Effect.forEach(Array.from({ length: 33 }), () => create);
+        const running = threads.slice(0, 9);
+        yield* Effect.forEach(running, ({ threadId }) =>
+          link.call("threads.send", { threadId, text: "Work" }),
+        );
+        const turns = yield* Effect.forEach(running, ({ threadId }) => nextTurn(threadId));
+        yield* Effect.forEach(turns, (turn) => complete(turn.turn));
+        return { kept: threads.length, ran: turns.length };
+      }),
+    );
+    expect(result).toEqual({ kept: 33, ran: 9 });
+  });
 
   it(
     "gives a secret an agent asked for to that agent alone, in a file, and keeps it out of what the agent says",

@@ -221,9 +221,7 @@ export const register = Effect.fnUntraced(function* (
           `This thread is a task ${depth} levels below the thread that started the work, and a task that deep can't delegate further. Do the work yourself.`,
         );
       }
-      if (caller.origin !== undefined) {
-        yield* drive.underLinkCaps(caller.origin, { starting: true });
-      }
+      yield* drive.underLinkCaps(caller, { starting: true });
 
       const instanceId = input.modelSelection?.instanceId ?? parent.modelSelection.instanceId;
       const sameAgent = instanceId === parent.modelSelection.instanceId;

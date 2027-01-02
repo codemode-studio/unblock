@@ -301,9 +301,7 @@ export const register = Effect.fnUntraced(function* ({
         doing: "starting its queue",
         notByOwnAgent: "start or resume the queue of",
       });
-      if (caller.origin !== undefined) {
-        yield* underLinkCaps(caller.origin, { except: threadId, starting: false });
-      }
+      yield* underLinkCaps(caller, { except: threadId, starting: false });
       return yield* dispatch(
         input.runId === undefined
           ? { type: "queue.resume", commandId: commandId(), threadId }

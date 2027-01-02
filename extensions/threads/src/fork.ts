@@ -236,9 +236,7 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
           .pipe(Effect.mapError(drive.failure));
         return { chat: known, sequence };
       }
-      if (caller.origin !== undefined) {
-        yield* drive.underLinkCaps(caller.origin, { starting: true });
-      }
+      yield* drive.underLinkCaps(caller, { starting: true });
       const { sequence } = yield* drive.dispatch({
         type: "thread.fork",
         ...provenance(caller),
@@ -277,12 +275,7 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
           next: "Ask it something with threads.send, or delete it unused with threads.closeSideChat.",
         };
       }
-      const { origin } = caller;
-      const sent = yield* (
-        origin === undefined
-          ? Effect.void
-          : drive.underLinkCaps(origin, { except: threadId, starting: false })
-      ).pipe(
+      const sent = yield* drive.underLinkCaps(caller, { except: threadId, starting: false }).pipe(
         Effect.andThen(drive.deliver(caller, chat, { text, attachments, messageId: requestId })),
         Effect.tapError(() => discardUnused(threadId)),
       );
@@ -314,9 +307,7 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
       yield* adoptedIfArrived(source, "fork it");
       yield* forkable(source);
       yield* sameOrigin(caller, source);
-      if (caller.origin !== undefined) {
-        yield* drive.underLinkCaps(caller.origin, { starting: true });
-      }
+      yield* drive.underLinkCaps(caller, { starting: true });
       const { runs, checkpoints } = yield* projections
         .getThreadRecords(threadId, ["runs", "checkpoints"])
         .pipe(Effect.mapError(drive.failure));
